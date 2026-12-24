@@ -126,6 +126,16 @@ export const artifacts = pgTable(
     sessionIdIdx: index("idx_artifacts_session_id").on(table.sessionId),
     userIdIdx: index("idx_artifacts_user_id").on(table.userId),
     /**
+     * The documents read rule's per-row probe (0567): "is this document a
+     * session's designated document?" (`sessionDocumentReadableWhere`), looked
+     * up by the object the artifact points at.
+     */
+    sessionRefIdIdx: index("idx_artifacts_session_ref_id")
+      .on(table.refId)
+      .where(
+        sql`${table.sessionId} IS NOT NULL AND ${table.refId} IS NOT NULL`
+      ),
+    /**
      * IDEMPOTENCY for the session output ledger (0246).
      *
      * Both attach-output doors did a plain INSERT, so a retry after a failed

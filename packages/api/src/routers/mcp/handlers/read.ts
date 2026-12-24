@@ -8,7 +8,10 @@
  * captured locals → `ctx` fields) changed.
  */
 
-import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
+import {
+  hiddenKindsNote,
+  hiddenViewsNote,
+} from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
@@ -156,6 +159,21 @@ function fitDocumentSlice(
     end -= 1;
   }
   return end;
+}
+
+/**
+ * The typed rows of an edge-list answer. The list door answers `{ relations }`
+ * when it is given ends; any other shape is a contract break, said loudly: an
+ * answer with no rows must never read as "this entity has no typed edges".
+ */
+function edgeRows(edges: unknown): unknown[] {
+  const rows = (edges as { relations?: unknown } | null)?.relations;
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "synap_get_relations: the edge list answered without `relations`"
+    );
+  }
+  return rows;
 }
 
 export const readHandlers = {
@@ -982,6 +1000,13 @@ export const readHandlers = {
           title: untrusted(r.title, fence),
         })),
         unavailable: found.unavailable,
+        ...(found.homeHidden
+          ? {
+              homeHidden: true,
+              homeNote:
+                'It HAS a Home that this person cannot open: not "no Home". Setting another replaces it for everyone, so ask them first.',
+            }
+          : {}),
         ...(found.hiddenByExtensions
           ? { hiddenViews: hiddenViewsNote(found.hiddenByExtensions) }
           : {}),
@@ -1474,15 +1499,21 @@ export const readHandlers = {
       const relationTypes = await relationTypesFor([null, wsId]);
       // The space's own kinds, then the ones it uses, then every other:
       // ordered BEFORE the page is cut.
-      const { profiles, relevanceError } = await orderProfilesForSpace(
-        { userId },
-        wsId,
-        (Array.isArray(result)
-          ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ??
-            [])) as Array<Record<string, unknown>>
-      );
-      const unread = relevanceError ? { relevanceError } : {};
+      const { profiles, relevanceError, hiddenByExtensions } =
+        await orderProfilesForSpace(
+          { userId },
+          wsId,
+          (Array.isArray(result)
+            ? result
+            : ((result as unknown as { profiles?: unknown[] }).profiles ??
+              [])) as Array<Record<string, unknown>>
+        );
+      const unread = {
+        ...(relevanceError ? { relevanceError } : {}),
+        ...(hiddenByExtensions
+          ? { hiddenKinds: hiddenKindsNote(hiddenByExtensions) }
+          : {}),
+      };
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1602,24 +1633,46 @@ export const readHandlers = {
     // the caller's own pod-wide edges), so nothing outside it is reachable.
     // Live stays the default; `includeReleased` adds the links let go.
     const includeReleased = args.includeReleased === true;
+    // The entity read (`getRelated`) answers the NEIGHBOURS (entities) and
+    // drops the edge rows it loaded, so an agent saw who is linked but never
+    // how. The edge list (`relations.list`, the door `GET /relations` documents)
+    // answers the typed rows; asking it for this entity's id on BOTH ends is
+    // "every edge touching it", dependency links included. Both are read
+    // together: neither depends on the other, and either failing fails the
+    // answer (a half answer would read as "no typed edges").
+    const edgeEnds = { sourceIds: [entityId], targetIds: [entityId] };
     if (!relWsId) {
-      return ok(
-        await caller.relations.listRelationsPodWide({
+      const [neighbours, edges] = await Promise.all([
+        caller.relations.listRelationsPodWide({
           userId,
           entityId,
           limit: relLimit,
           includeReleased,
-        })
-      );
+        }),
+        caller.relations.listRelationsPodWide({
+          userId,
+          ...edgeEnds,
+          limit: relLimit,
+        }),
+      ]);
+      return ok({ ...neighbours, relations: edgeRows(edges) });
     }
-    const result = await caller.relations.listRelations({
-      userId,
-      workspaceId: relWsId,
-      entityId,
-      limit: relLimit,
-      includeReleased,
-    });
-    return ok(result);
+    const [neighbours, edges] = await Promise.all([
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        entityId,
+        limit: relLimit,
+        includeReleased,
+      }),
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        ...edgeEnds,
+        limit: relLimit,
+      }),
+    ]);
+    return ok({ ...neighbours, relations: edgeRows(edges) });
   },
   synap_get_graph: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

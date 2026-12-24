@@ -18,6 +18,10 @@
  *     reader may read that session — `sessionReadableWhere`, the one session
  *     read rule.
  *
+ *  3. PROJECT floor. An event about a sub-project's link to its parent names
+ *     both projects: it is visible only to a reader who can see each one that
+ *     still exists ({@link eventProjectLinkFloor}), its own author included.
+ *
  * There is no admin branch. Owning a workspace grants that workspace's events,
  * never the pod's. A pod admin's audit of apps and computers is its own narrow
  * rule (`adminAuditEventWhere`), read only by a pod-admin door.
@@ -33,6 +37,8 @@ import {
   exists,
   inArray,
   isNull,
+  not,
+  notInArray,
   or,
   sql,
   type AnyColumn,
@@ -42,13 +48,18 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
+  projects,
   users,
   workspaces,
 } from "@synap/database/schema";
 import { uuidFromTextSql } from "@synap/database";
+import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { AccessContext } from "./context.js";
+import { grantReadPredicate } from "./grant-read.js";
+import { projectVisibleWhere } from "./project-visibility.js";
 import { rosterReadFor, sessionReadableWhere } from "./session-visibility.js";
 
 type WorkspaceLens = string | string[] | null | undefined;
@@ -107,12 +118,51 @@ export function eventVisibleWhere(
     inArray(ws, visibleWorkspaceIds)
   )!;
 
-  const floor = and(workspaceFloor, eventSessionFloor(reader, narrowing))!;
+  const floor = and(
+    // Kept for one reader of its own: no general read returns it.
+    notInArray(events.type, [...OWN_READER_EVENT_TYPES]),
+    workspaceFloor,
+    eventSessionFloor(reader, narrowing),
+    eventProjectLinkFloor(userId)
+  )!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
   }
   if (lens === null) return and(isNull(ws), floor)!;
   return and(Array.isArray(lens) ? inArray(ws, lens) : eq(ws, lens), floor)!;
+}
+
+/**
+ * The PROJECT floor: an event about a `project → project` link, only when the
+ * reader may see each project it names that still exists, under the calling
+ * key's grant too (a key limited to the sub-project never reads its parent's
+ * id). Every other event passes on its own columns, with no probe.
+ */
+function eventProjectLinkFloor(userId: string): SQL {
+  const seen = and(
+    projectVisibleWhere(AccessContext.operator({ userId })),
+    grantReadPredicate(projects, userId)
+  );
+  const hiddenEnd = (id: SQL) =>
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(projects)
+        .where(
+          and(eq(projects.id, uuidFromTextSql(id)), sql`(${seen}) IS NOT TRUE`)
+        )
+    );
+  return or(
+    sql`${events.subjectType} IS DISTINCT FROM 'link'`,
+    sql`${events.data}->>'fromType' IS DISTINCT FROM 'project'`,
+    sql`${events.data}->>'toType' IS DISTINCT FROM 'project'`,
+    not(
+      or(
+        hiddenEnd(sql`${events.data}->>'fromId'`),
+        hiddenEnd(sql`${events.data}->>'toId'`)
+      )!
+    )
+  )!;
 }
 
 /**

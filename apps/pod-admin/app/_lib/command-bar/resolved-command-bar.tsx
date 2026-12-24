@@ -14,7 +14,9 @@
  * pill) go to whichever bar it shows: the field and the cell as its show
  * message's `query`, pod admin's bar as `initialQuery`. The cell is also
  * told pod admin's own pages the viewer may open from this page
- * (`useHostPages`, frame contract 41).
+ * (`useHostPages`, frame contract 41), and its items: the person's apps and
+ * the light/dark switch (`useHostItems`, frame contract 59), which pod admin
+ * runs itself.
  */
 
 import {
@@ -51,6 +53,7 @@ import {
 import { CommandBarStarting } from "./command-bar-starting";
 import type { CommandBarSlotProps } from "./command-bar";
 import { useHostPages } from "./use-host-pages";
+import { useHostItems, type HostItemsDoor } from "./use-host-items";
 
 /**
  * The page the person is on, read from the address: its path as the router
@@ -116,10 +119,11 @@ export function ResolvedCommandBar({
   onClose,
   initialQuery = "",
   // Test seams: what reads the page and its scope, which bar resolves, the
-  // host's pages, and what draws them.
+  // host's pages and items, and what draws them.
   usePageContextSeam = usePageContext,
   useScopeSeam = useCommandBarScope,
   usePagesSeam = useHostPages,
+  useItemsSeam = useHostItems,
   useSlot = useCommandBarSlot,
   Frame = CommandBarFrame,
   Builtin = SearchModal,
@@ -127,6 +131,7 @@ export function ResolvedCommandBar({
   usePageContextSeam?: (isOpen: boolean) => CommandBarContext;
   useScopeSeam?: (page: CommandBarContext) => CommandBarContext;
   usePagesSeam?: (page: CommandBarContext) => CommandBarPage[];
+  useItemsSeam?: () => HostItemsDoor;
   useSlot?: (context: CommandBarContext) => CommandBarSlot;
   Frame?: ComponentType<Parameters<typeof CommandBarFrame>[0]>;
   Builtin?: ComponentType<CommandBarSlotProps>;
@@ -139,6 +144,7 @@ export function ResolvedCommandBar({
   // Pod admin's pages the viewer may open from this page (its project, else
   // its space, else the pod), told to the cell with each show.
   const pages = usePagesSeam(page);
+  const { items, run } = useItemsSeam();
   const cellKey = slot.kind === "cell" ? slot.cellKey : null;
   // The frame's state, per cell: a new cell starts again.
   const [frame, setFrame] = useState<{
@@ -191,6 +197,8 @@ export function ResolvedCommandBar({
           open={shows === "cell"}
           query={words}
           pages={pages}
+          items={items}
+          onItem={run}
           context={context}
           onClose={onClose}
           onState={onState}

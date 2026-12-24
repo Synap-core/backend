@@ -5,15 +5,14 @@
  * of the screen is tested without a browser.
  *
  * A choice is three things:
- *  - HOW MUCH: a preset (`AGENT_ACCESS_PRESETS`, `@synap-core/types/grants`):
- *    Normal (pre-selected, the declared AI default), Ask first, Read &
- *    suggest. Each is a built-in role's grant plus a posture. Full access is
- *    offered only for a person's own key, never for an AI.
- *  - WHERE: every space, or the spaces chosen.
- *  - HOW ITS WRITES LAND: the preset's posture, unless Customise set another.
- * Saved as the key's grant (the single limit of the AI, `apiKeys.setGrants`)
- * and the agent's posture (`agentUsers.setPosture`), each only when it
- * changed: nothing is sent that would not change anything.
+ *  - THE ROLE (founder, 22 Dec 2026): a built-in one or one of the pod's own.
+ *    Full access is never offered to an AI. Normal is pre-selected on a first
+ *    connect. The pod builds the grant (`access.change {kind: 'role'}`).
+ *  - WHERE: every space, or the spaces chosen. A role that names its spaces
+ *    keeps them.
+ *  - HOW ITS WRITES LAND: a setting of its own (the agent's posture), which
+ *    Read & suggest pre-sets to asking first.
+ * Each is sent only when it changed.
  *
  * What always asks is not a choice: it is read from the pod's mode and its
  * floors (`alwaysAsks`), so the chooser can never promise less than the pod
@@ -25,8 +24,8 @@ import {
   AI_PRESET_ALWAYS_ASKS,
   DEFAULT_AGENT_ACCESS_PRESET,
   agentAccessPreset,
-  agentAccessPresetOf,
   areaLevelsOfPermissions,
+  isFullAccess,
   levelAbove,
   normalizeGrantPermissions,
   parsePlace,
@@ -35,15 +34,11 @@ import {
   type AccessAreaId,
   type AgentAccessPresetId,
   type AreaLevel,
+  type GrantRole,
   type Place,
 } from "@synap-core/types/grants";
 import type { PodGovernanceMode } from "@synap-core/types/governance-rules";
-
-/** Full access, offered for a person's own key only. */
-export const FULL_ACCESS_PICK = "full-access" as const;
-
-/** One choice of the "How much" radio. */
-export type AccessPick = AgentAccessPresetId | typeof FULL_ACCESS_PICK;
+import { isBuiltInRole, type HeldRole } from "./roles";
 
 /** A posture as the pod stores it (`applyAgentPosture`): none follows the pod's mode. */
 export type PostureChoice = "ask-first" | "create-with-undo" | null;
@@ -63,52 +58,69 @@ export type AccessWhere =
 
 export const ALL_SPACES: AccessWhere = { kind: "all" };
 
-/** The chooser's state: the permissions it gives, its posture and where. */
+/** The role a new AI starts on: the declared default, never the first listed. */
+const DEFAULT_ROLE_ID = agentAccessPreset(DEFAULT_AGENT_ACCESS_PRESET).roleId;
+
+/** The chooser's state: the role picked, how its writes land and where. */
 export interface AccessDraft {
-  /** The grant's permissions (a preset's, or the key's own when custom). */
-  readonly permissions: readonly string[];
-  readonly posture: PostureChoice;
-  readonly where: AccessWhere;
   /**
-   * True when the key's live access is something no preset says (several
-   * scopes, a project or record limit, a hand-picked list): Save would
-   * replace it, so the chooser keeps it until a preset is picked.
+   * The role it has or will have. Null when what it holds is no role as it
+   * stands (changed under Customise, or set by hand): Save keeps that until
+   * a role is picked.
    */
-  readonly custom: boolean;
+  readonly role: string | null;
+  readonly posture: PostureChoice;
+  /** The person set how its writes land themself: a role pick keeps it. */
+  readonly postureSet: boolean;
+  readonly where: AccessWhere;
 }
 
-/** Who the chooser is for. */
-export interface ChooserHolder {
-  /** A person's own key (Full access may be offered); false for any AI. */
-  readonly personKey: boolean;
-}
+export type ChooserStart = AccessDraft & { readonly firstConnect: boolean };
 
 /**
- * The presets offered, in the order a person meets them: the AI presets, and
- * Full access only for a person's own key (founder decision 1: never offered
- * to an AI on first connect, nor anywhere an AI's access is chosen).
+ * The roles an AI may be given: every built-in and custom one that gives
+ * something, never one with Full access (founder, 19 Dec 2026; the pod
+ * refuses it too).
  */
-export function chooserPicks(holder: ChooserHolder): AccessPick[] {
-  const picks: AccessPick[] = AGENT_ACCESS_PRESETS.map((p) => p.id);
-  return holder.personKey ? [...picks, FULL_ACCESS_PICK] : picks;
+export function aiRoles(roles: readonly GrantRole[]): GrantRole[] {
+  return roles.filter(
+    (r) => r.grant.permissions.length > 0 && !isFullAccess(r.grant)
+  );
 }
 
-/** The draft a pick gives, keeping where it acts. */
-export function draftOfPick(pick: AccessPick, where: AccessWhere): AccessDraft {
-  if (pick === FULL_ACCESS_PICK)
-    return { permissions: ["*"], posture: null, where, custom: false };
-  const preset = agentAccessPreset(pick);
+/** The spaces a role names (they are kept, so Where is locked), or null. */
+export function roleSpaces(role: GrantRole | undefined): string[] | null {
+  const ids = role?.grant.workspaceIds;
+  return ids && ids.length > 0 ? [...ids] : null;
+}
+
+/** The posture a role pre-sets (Read & suggest asks first); undefined = none. */
+function presetPosture(roleId: string): PostureChoice | undefined {
+  return (
+    AGENT_ACCESS_PRESETS.find(
+      (p) => p.roleId === roleId && p.id !== "ask-first"
+    )?.posture ?? undefined
+  );
+}
+
+/** Picking a role: it, and the posture it pre-sets if it pre-sets one. */
+export function pickRole(
+  draft: AccessDraft,
+  start: ChooserStart,
+  roleId: string
+): AccessDraft {
   return {
-    permissions: normalizeGrantPermissions(preset.role.grant.permissions),
-    posture: preset.posture,
-    where,
-    custom: false,
+    ...draft,
+    role: roleId,
+    posture:
+      presetPosture(roleId) ??
+      (draft.postureSet ? draft.posture : start.posture),
   };
 }
 
 /**
  * Where a live scope acts, read through THE reach parse (`parsePlace`, as a
- * key's: no space = every space), or null when no preset can say it (a
+ * key's: no space = every space), or null when the chooser cannot say it (a
  * project or record pin, or a reach that is no place).
  */
 function whereOf(scope: LiveGrant): AccessWhere | null {
@@ -126,103 +138,99 @@ function whereOf(scope: LiveGrant): AccessWhere | null {
 }
 
 /**
- * Where the chooser starts. No live grant (a first connect): the declared AI
- * default, Normal, in every space: a declared default, never the first
- * listed (ui-composition §12), with the posture the person already chose
- * for it, if any (so an agent already set to ask first starts on Ask
- * first). Otherwise what it has now, read as a preset when one says exactly
- * that, else kept as custom.
+ * Where the chooser starts. No live grant (a first connect): Normal in every
+ * space, with the posture the person already chose for it, if any. Otherwise
+ * the role the pod says it HOLDS (`grantRoles.holders`; never matched here),
+ * none when it was changed since, and where it acts now.
  */
 export function chooserStart(
   live: readonly LiveGrant[],
-  posture: PostureChoice
-): AccessDraft & { readonly firstConnect: boolean } {
+  posture: PostureChoice,
+  held: HeldRole | undefined
+): ChooserStart {
   if (live.length === 0)
     return {
-      ...draftOfPick(DEFAULT_AGENT_ACCESS_PRESET, ALL_SPACES),
+      role: DEFAULT_ROLE_ID,
       posture,
+      postureSet: false,
+      where: ALL_SPACES,
       firstConnect: true,
     };
   const where = live.length === 1 ? whereOf(live[0]!) : null;
   return {
-    permissions: normalizeGrantPermissions(
-      live.flatMap((g) => [...g.permissions])
-    ),
+    role: held?.state === "holds" ? held.roleId : null,
     posture,
+    postureSet: false,
     where: where ?? ALL_SPACES,
-    custom: where === null,
     firstConnect: false,
   };
-}
-
-/**
- * Which radio is on for a draft: the preset whose grant AND posture it
- * holds, Full access for `*`, else none (custom: it was set under
- * Customise, and the radio says so by having nothing on).
- */
-export function pickOf(draft: AccessDraft): AccessPick | null {
-  if (draft.custom) return null;
-  if (draft.permissions.length === 1 && draft.permissions[0] === "*")
-    return FULL_ACCESS_PICK;
-  return agentAccessPresetOf(draft.permissions, draft.posture);
-}
-
-function sameSet(a: readonly string[], b: readonly string[]): boolean {
-  const x = new Set(normalizeGrantPermissions(a));
-  const y = new Set(normalizeGrantPermissions(b));
-  return x.size === y.size && [...x].every((p) => y.has(p));
 }
 
 function sameWhere(a: AccessWhere, b: AccessWhere): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "all" || b.kind === "all") return true;
-  return sameSet(a.ids, b.ids);
+  const x = new Set(a.ids);
+  const y = new Set(b.ids);
+  return x.size === y.size && [...x].every((id) => y.has(id));
 }
 
-/** What Save would change: the grant, the posture, both or nothing. */
+/** What Save would change: the role (or its place), the posture or nothing. */
 export interface ChooserChange {
-  readonly grant: boolean;
+  readonly role: boolean;
   readonly posture: boolean;
   readonly changed: boolean;
 }
 
 export function chooserChange(
-  start: AccessDraft & { readonly firstConnect: boolean },
-  draft: AccessDraft
+  start: ChooserStart,
+  draft: AccessDraft,
+  picked: GrantRole | undefined
 ): ChooserChange {
   // A first connect saves even the pre-selected default: it HAS no grant.
-  const grant =
-    start.firstConnect ||
-    (!draft.custom &&
-      (start.custom ||
-        !sameSet(start.permissions, draft.permissions) ||
-        !sameWhere(start.where, draft.where)));
+  const role =
+    picked !== undefined &&
+    (start.firstConnect ||
+      draft.role !== start.role ||
+      (!roleSpaces(picked) && !sameWhere(start.where, draft.where)));
   const posture = (start.posture ?? null) !== (draft.posture ?? null);
-  return { grant, posture, changed: grant || posture };
+  return { role, posture, changed: role || posture };
 }
 
-/** What Save sends: the grant (when it changed) and the posture (when it changed). */
+/** A role as `access.change {kind: 'role'}` takes it. */
+export interface RoleWrite {
+  readonly presetId?: string;
+  readonly roleId?: string;
+  readonly where?: string[];
+}
+
 export interface ChooserWrites {
-  readonly grants: { permissions: string[]; workspaceIds?: string[] }[] | null;
+  readonly role: RoleWrite | null;
   readonly posture: { readonly value: PostureChoice } | null;
 }
 
+/**
+ * What Save sends, each part only when it changed: the role by its id (the
+ * pod builds the grant; `where` only for a role that names no space) and the
+ * posture.
+ */
 export function chooserWrites(
-  start: AccessDraft & { readonly firstConnect: boolean },
-  draft: AccessDraft
+  start: ChooserStart,
+  draft: AccessDraft,
+  picked: GrantRole | undefined
 ): ChooserWrites {
-  const change = chooserChange(start, draft);
+  const change = chooserChange(start, draft, picked);
   return {
-    grants: change.grant
-      ? [
-          {
-            permissions: [...draft.permissions],
-            ...(draft.where.kind === "spaces"
-              ? { workspaceIds: [...draft.where.ids] }
+    role:
+      change.role && picked
+        ? {
+            ...(isBuiltInRole(picked)
+              ? { presetId: picked.id }
+              : { roleId: picked.id }),
+            ...(!roleSpaces(picked) && draft.where.kind === "spaces"
+              ? { where: [...draft.where.ids] }
               : {}),
-          },
-        ]
-      : null,
+          }
+        : null,
     posture: change.posture ? { value: draft.posture } : null,
   };
 }
@@ -230,12 +238,13 @@ export function chooserWrites(
 // ─── What always asks you ───────────────────────────────────────────────
 
 /** The kinds of act an AI holds only to ask, as the chooser names them. */
-export type AlwaysAskKind = "connect" | "sharing" | "members";
+export type AlwaysAskKind = "connect" | "sharing" | "members" | "personalities";
 
 /**
  * Which kind an always-ask act is (`AI_PRESET_ALWAYS_ASKS`, keyed
  * `<subject>.<action>`): connecting the pod to an app or a service, sharing a
- * record or a kind, or a membership. Null for an act no kind names: a test
+ * record or a kind, a membership, or a personality (how an agent behaves,
+ * decision 689e87e9). Null for an act no kind names: a test
  * fails on it, so a new always-ask act gets its words before it ships.
  */
 export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
@@ -244,6 +253,7 @@ export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
   if (subject === "share" || subject === "relation" || subject === "profile")
     return "sharing";
   if (subject.endsWith("_member")) return "members";
+  if (subject === "personality") return "personalities";
   return null;
 }
 
@@ -284,30 +294,27 @@ export function alwaysAsks(args: {
 
 /**
  * What Save will do, as ONE sentence's key and its slots (the component
- * words it): nothing; the end state as a preset ("Synap AI will have Normal
- * access in all spaces"); the access set under Customise; or, when only how
- * its writes land changed on a custom grant, that.
+ * words it): nothing; the role it will have and where; or, when only how its
+ * writes land changed, that.
  */
 export type ChooserSentence =
   | { readonly kind: "none" }
-  | {
-      readonly kind: "preset";
-      readonly pick: AccessPick;
-      readonly where: AccessWhere;
-    }
-  | { readonly kind: "custom"; readonly where: AccessWhere }
+  | { readonly kind: "role"; readonly where: AccessWhere }
   | { readonly kind: "posture"; readonly posture: PostureChoice };
 
 export function chooserSentence(
-  start: AccessDraft & { readonly firstConnect: boolean },
-  draft: AccessDraft
+  start: ChooserStart,
+  draft: AccessDraft,
+  picked: GrantRole | undefined
 ): ChooserSentence {
-  const change = chooserChange(start, draft);
+  const change = chooserChange(start, draft, picked);
   if (!change.changed) return { kind: "none" };
-  const pick = pickOf(draft);
-  if (pick) return { kind: "preset", pick, where: draft.where };
-  if (!change.grant) return { kind: "posture", posture: draft.posture };
-  return { kind: "custom", where: draft.where };
+  if (!change.role) return { kind: "posture", posture: draft.posture };
+  const spaces = roleSpaces(picked);
+  return {
+    kind: "role",
+    where: spaces ? { kind: "spaces", ids: spaces } : draft.where,
+  };
 }
 
 /**
@@ -352,15 +359,21 @@ export function whereOfSelection(
 
 /**
  * The grant a one-tap connect gives (the Permissions banner's "Connect with
- * Normal"): the declared AI default in every space, the same draft the
- * chooser pre-selects, so the tap and the chooser can never differ.
+ * Normal"): the default role in every space, with its lineage, so the tap and
+ * the chooser leave the same thing behind.
  */
 export function defaultConnectGrants(): {
   permissions: string[];
-  workspaceIds?: string[];
+  presetId: string;
 }[] {
-  const start = chooserStart([], null);
-  return chooserWrites(start, start).grants!;
+  return [
+    {
+      permissions: normalizeGrantPermissions(
+        agentAccessPreset(DEFAULT_AGENT_ACCESS_PRESET).role.grant.permissions
+      ),
+      presetId: DEFAULT_ROLE_ID,
+    },
+  ];
 }
 
 // ─── The same presets on every other screen ─────────────────────────────

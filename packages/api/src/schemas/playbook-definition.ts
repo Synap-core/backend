@@ -27,6 +27,8 @@
 
 import { z } from "zod";
 import { AskSchema } from "@synap-core/types/ask";
+import { FORMER_NAMES_MAX } from "@synap/database";
+import { goalTemplateProblems } from "./goal-template.js";
 import {
   podLocalGuidanceProblem,
   validateGuidanceList,
@@ -459,6 +461,27 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     grants: z.array(z.string()).optional(),
     status: playbookStatusSchema.default("active"),
     executor: playbookExecutorSchema.default("is-agent"),
+    /**
+     * What this playbook is known by in its template, whatever its name: an
+     * app finds the installed one by `metadata.marketSource` `{packageSlug,
+     * key}`. Never change or reuse one.
+     */
+    key: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      .max(80)
+      .optional(),
+    /**
+     * Names this template gave the playbook before: how a rename finds the
+     * installed one (`template-item-name.ts`, @synap/database).
+     */
+    formerNames: z
+      .array(z.string().trim().min(1).max(500))
+      .min(1)
+      .max(FORMER_NAMES_MAX)
+      .optional(),
+    /** The template (slug) this playbook came from: the installed one is taken over. */
+    movedFrom: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((def, ctx) => {
     // A package travels to other pods: an agent id or a playbook id names
@@ -466,6 +489,10 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     // that is a playbook is not carried by a package yet. Nor is a guidance
     // `entity:<id>` ref or a dedicated record.
     refusePodLocalPlaybookRefs(def, ctx);
+    // `metadata.goal` makes it a goal template (schemas/goal-template.ts).
+    for (const p of goalTemplateProblems(def)) {
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    }
     if (runnerNamesAgentId(def.runner)) {
       ctx.addIssue({
         code: "custom",

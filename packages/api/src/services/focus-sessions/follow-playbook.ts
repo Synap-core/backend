@@ -89,12 +89,16 @@ import {
   type PlaybookStage,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import {
+  CHECK_GATE_METADATA_KEY,
+  isTerminalSessionStatus,
+} from "@synap-core/types/focus-sessions";
 import {
   nameSharedKeyOutputs,
   LIVE_RUN_STATUSES,
 } from "@synap-core/types/units";
 import {
+  askedParamNames,
   missingParamsRefusal,
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
@@ -103,6 +107,7 @@ import {
 } from "./param-slots.js";
 import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
+import { fillRunParams } from "../playbooks/fill-run-params.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   createLinks,
@@ -118,7 +123,7 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -137,6 +142,7 @@ import {
   FOLLOWED_VIA_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
 } from "./follow-markers.js";
+import { postRoomAskCards } from "./room-ask-card.js";
 export {
   FOLLOWED_AT_METADATA_KEY,
   FOLLOWED_VIA_ATTACH,
@@ -443,10 +449,23 @@ export async function followPlaybook(
   // validator. A mistyped value is a malformed call and refuses here; an
   // unanswered required one is refused for an agent and owed by a person
   // (see `FollowPlaybookParams.params`).
-  const paramResolution = validatePlaybookParams(
-    readPlaybookParams(playbook.params),
-    params.params
+  // The session's own stored answers win over what its subject answers.
+  const declaredParams = readPlaybookParams(playbook.params);
+  const fill = await fillRunParams({
+    declared: declaredParams,
+    supplied: { ...storedRunParams(session.metadata), ...params.params },
+    subjectId: session.subjectEntityId,
+    userId,
+    workspaceId: session.workspaceId ?? null,
+    database: db,
+  });
+  const inferredValues = Object.fromEntries(
+    fill.filledNames.map((name) => [name, fill.values[name]])
   );
+  const paramResolution = validatePlaybookParams(declaredParams, {
+    ...inferredValues,
+    ...params.params,
+  });
   if (paramResolution.typeErrors.length > 0) {
     const [first] = paramResolution.typeErrors;
     return {
@@ -521,7 +540,8 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
-  // The same locked base + merge, for the needs-you notification below.
+  // The slots before and after this follow, for the room's question cards
+  // posted after commit (room-ask-card).
   let outputsBefore: ExpectedOutput[] = [];
   let outputsAfter: ExpectedOutput[] = [];
   const followTx = db.transaction(async (tx) => {
@@ -557,12 +577,21 @@ export async function followPlaybook(
       : [];
     // Read again from the LOCKED row: an answer that landed since the check
     // above is an answer, never a second card.
-    const paramSlots: ExpectedOutput[] = paramOwedSlots(
-      missingAfterStored(paramResolution.missingRequired, locked?.metadata),
-      playbook.name,
-      followedAt,
-      PARAM_SLOT_CIRCUMSTANCE.followed
-    );
+    // What an open question already asks is not asked twice, and an ended
+    // session asks nothing.
+    const alreadyAsked = new Set(currentOutputs.flatMap(askedParamNames));
+    const paramSlots: ExpectedOutput[] = isTerminalSessionStatus(locked?.status)
+      ? []
+      : paramOwedSlots(
+          missingAfterStored(
+            paramResolution.missingRequired,
+            locked?.metadata
+          ).filter((p) => !alreadyAsked.has(p.name)),
+          playbook.name,
+          followedAt,
+          PARAM_SLOT_CIRCUMSTANCE.followed,
+          fill.inferred
+        );
     const playbookAdded = sanitizeDeclaredOutputs(
       playbookSlotsMissingFrom(playbook, currentOutputs)
     );
@@ -687,7 +716,18 @@ export async function followPlaybook(
       definitionSnapshot: buildDefinitionSnapshot(playbook),
     });
 
+    // An AGENT's follow that landed person-owned slots (a playbook step
+    // declared `owner: "human"`, an unanswered required param) tells the
+    // person. The person following a playbook themselves is not news.
+    const needsYou = await oweSessionNeedsYou(tx, {
+      sessionId,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
+    });
+
     return {
+      needsYou,
       updated: row,
       addedCriteria: nextCriteria.length - currentCriteria.length,
       addedOutputs: added.length,
@@ -714,15 +754,14 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
-  // An AGENT's follow that landed person-owned slots (a playbook step declared
-  // `owner: "human"`, an unanswered required param) tells the person — once
-  // per session window. The person following a playbook themselves is not news.
-  await notifySessionNeedsYou({
+  await postRoomAskCards({
     sessionId,
-    byAgent: !!agentUserId,
+    before: outputsBefore,
+    after: outputsAfter,
     agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
   });
+
+  await dispatchNeedsYou(txResult.needsYou);
 
   // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
   // declare grades the person gives on an output; their slots are filed now,

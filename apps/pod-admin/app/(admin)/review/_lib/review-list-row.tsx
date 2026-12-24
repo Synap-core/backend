@@ -24,8 +24,13 @@ import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
-import { NotRunningReason } from "../../../_lib/object/views/session-run";
+import {
+  NotRunningReason,
+  WithWakeReason,
+} from "../../../_lib/object/views/session-run";
 import { objectViewsT } from "../../../_lib/object/views/copy";
+import { RowConfirmAnswers } from "./row-confirm-answers";
+import { DoorActs } from "../../../_lib/needs-you/door-acts";
 import { reviewRowView } from "./review-row-view";
 
 /** An ask's "Review" when its door is another page. */
@@ -80,6 +85,11 @@ export function ReviewListRow({
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
   const isAsk = view.action?.kind === "answer";
+  // A row with no decision of its own here: its action's buttons are what to do.
+  const doorAct =
+    row.detail === null || row.detail.kind === "open"
+      ? row.lens.act
+      : undefined;
   // The main door leads to the object; the decision is a quick look beside it.
   const objectHref = opensHere ? (row.objectHref ?? null) : null;
   const stretched =
@@ -119,69 +129,88 @@ export function ReviewListRow({
         </div>
       )}
       <div className="min-w-0 flex-1">
-        <RequestRowLines
-          family={view.family}
-          what={view.what}
+        <WithWakeReason
+          agent={doorAct ? row.notRunningAgent : null}
           holds={view.holds}
-          who={view.who}
-          hero={view.hero}
-          lead={
-            view.packageLabel ? (
-              <span className="font-medium text-foreground/70">
-                {view.packageLabel}
-              </span>
-            ) : undefined
-          }
-          trail={
-            view.repeat || view.hold || view.mark || view.ends ? (
-              <span
-                data-row-notes=""
-                className="text-[length:var(--synap-text-xs)] text-foreground/70"
-              >
-                {[
-                  view.repeat,
-                  // Why Approve all leaves it out: the session page's words.
-                  view.hold ? tv(`sweep.hold.${view.hold}`) : null,
-                  // Taken, marked as the session page marks it.
-                  view.mark ? tv(`sweep.hold.${view.mark}`) : null,
-                  view.ends,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            ) : undefined
-          }
-          titleSlot={
-            objectHref
-              ? (text) => (
-                  // The ROW is the link to the object (stretched over it).
-                  <Link
-                    href={objectHref}
-                    data-row-object=""
-                    aria-label={t("row.openOnObject", { title: text })}
-                    className={stretched}
-                  >
-                    {text}
-                  </Link>
-                )
-              : opensHere
-                ? (text) => (
-                    // The ROW is the button (its press area stretched over the
-                    // row); the doors and verbs inside it sit above it.
-                    <button
-                      type="button"
-                      onClick={onOpen}
-                      aria-current={active ? "true" : undefined}
-                      aria-label={t("row.openDecision", { title: text })}
-                      className={stretched}
+        >
+          {(holds, wakeFix) => (
+            <>
+              <RequestRowLines
+                family={view.family}
+                what={view.what}
+                holds={holds}
+                who={view.who}
+                hero={view.hero}
+                detail={view.detail}
+                answerSlot={
+                  row.detail?.kind === "ask" && view.answers.length > 0 ? (
+                    <RowConfirmAnswers
+                      slot={row.detail.slot}
+                      answers={view.answers}
+                    />
+                  ) : undefined
+                }
+                lead={
+                  view.packageLabel ? (
+                    <span className="font-medium text-foreground/70">
+                      {view.packageLabel}
+                    </span>
+                  ) : undefined
+                }
+                trail={
+                  view.repeat || view.hold || view.mark || view.ends ? (
+                    <span
+                      data-row-notes=""
+                      className="text-[length:var(--synap-text-xs)] text-foreground/70"
                     >
-                      {text}
-                    </button>
-                  )
-                : undefined
-          }
-        />
-        {row.notRunningAgent && (
+                      {[
+                        view.repeat,
+                        // Why Approve all leaves it out: the session page's words.
+                        view.hold ? tv(`sweep.hold.${view.hold}`) : null,
+                        // Taken, marked as the session page marks it.
+                        view.mark ? tv(`sweep.hold.${view.mark}`) : null,
+                        view.ends,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  ) : undefined
+                }
+                titleSlot={
+                  objectHref
+                    ? (text) => (
+                        // The ROW is the link to the object (stretched over it).
+                        <Link
+                          href={objectHref}
+                          data-row-object=""
+                          aria-label={t("row.openOnObject", { title: text })}
+                          className={stretched}
+                        >
+                          {text}
+                        </Link>
+                      )
+                    : opensHere
+                      ? (text) => (
+                          // The ROW is the button (its press area stretched over the
+                          // row); the doors and verbs inside it sit above it.
+                          <button
+                            type="button"
+                            onClick={onOpen}
+                            aria-current={active ? "true" : undefined}
+                            aria-label={t("row.openDecision", { title: text })}
+                            className={stretched}
+                          >
+                            {text}
+                          </button>
+                        )
+                      : undefined
+                }
+              />
+              {wakeFix && <div className="relative z-10 mt-1.5">{wakeFix}</div>}
+            </>
+          )}
+        </WithWakeReason>
+        {row.notRunningAgent && !doorAct && (
           // Why its agent can't start, and the session page's own fix.
           <div className="relative z-10 mt-1.5">
             <NotRunningReason agent={row.notRunningAgent} />
@@ -191,6 +220,7 @@ export function ReviewListRow({
       {(view.inlineApprove ||
         (view.inlineAllow && onAllow) ||
         exit ||
+        doorAct ||
         objectHref) && (
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
           {/* The same size as the row's other verbs (Approve, Review): a
@@ -233,7 +263,11 @@ export function ReviewListRow({
               {t("row.quickLook")}
             </Button>
           )}
-          {exit && <DoorButton exit={exit} />}
+          {doorAct ? (
+            <DoorActs act={doorAct} context={row.doorContext} />
+          ) : (
+            exit && <DoorButton exit={exit} />
+          )}
         </div>
       )}
     </div>

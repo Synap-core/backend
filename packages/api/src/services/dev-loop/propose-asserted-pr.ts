@@ -20,7 +20,9 @@
  * arrives first (the Action, the gap filler) withdraws the proposal.
  */
 
-import { unverifiedFactSettlesHold } from "@synap/jobs/workers/hold-resume.js";
+import { unverifiedFactHold } from "@synap/jobs/workers/hold-resume.js";
+import { automationsMovingOnFact } from "@synap/jobs/workers/move-named-on-fact.js";
+import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import {
   producerDataOf,
   proposeAcceptFact,
@@ -58,13 +60,14 @@ const text = (v: unknown): string | null =>
 
 /**
  * The sentence a person reads: what the unverified source says. Derived from
- * what the fact carries, never from its sender's prose.
+ * what the fact carries, never from its sender's prose. A free-text name goes
+ * in `quoted`, fenced, for the body only.
  */
 function sayings(
   kind: ProposeAssertedInput["kind"],
   event: SweepInput["event"] | null,
   data: Record<string, unknown>
-): { says: string; settles: string } {
+): { says: string; settles: string; quoted?: string } {
   const repo = text(data.repo) ?? "a repository";
   if (kind && event) {
     const what = `${event.repo}#${event.number}`;
@@ -88,8 +91,9 @@ function sayings(
   const workflow = text(data.workflow);
   if (workflow) {
     return {
-      says: `the "${workflow}" run finished`,
+      says: `a workflow run of ${repo} finished`,
       settles: `whatever waits on it`,
+      quoted: fenceUntrustedData(workflow, "the source's workflow name"),
     };
   }
   return {
@@ -132,23 +136,36 @@ export async function proposeAssertedFact(
       }
     }
   }
-  // Would anything have acted? An open slot the sweep would move, or a hold,
-  // a Wait or a blocker the fact would settle.
+  // Would anything have acted? An open slot the sweep would move, a hold, a
+  // Wait or a blocker the fact would settle, or one of the person's
+  // automations that would move the records its text names (`move_named`
+  // moves nothing on an unverified fact; finding 56960c4a).
+  const holdTarget = await unverifiedFactHold({
+    userId,
+    type: fact.type,
+    data: fact.data,
+  });
+  const automationNames = await automationsMovingOnFact({
+    userId,
+    eventType: fact.type,
+    data: fact.data,
+  });
   const wouldAct =
-    slots.length > 0 ||
-    (await unverifiedFactSettlesHold({
-      userId,
-      type: fact.type,
-      data: fact.data,
-    }));
+    slots.length > 0 || holdTarget !== null || automationNames.length > 0;
   if (!wouldAct) return outcomes;
 
-  const { says, settles } = sayings(kind, event, fact.data);
+  const said = sayings(kind, event, fact.data);
+  const { says, quoted } = said;
+  const settles =
+    automationNames.length > 0
+      ? `${said.settles}, and lets ${automationNames.map((n) => `"${n}"`).join(", ")} move the records it names`
+      : said.settles;
   const subjectRef = text(fact.data.subjectRef) ?? fact.eventId;
   const { proposalId } = await proposeAcceptFact({
     userId,
     eventId: fact.eventId,
     factKey: fact.factKey,
+    holdTarget,
     fact: {
       type: fact.type,
       subjectRef,
@@ -161,7 +178,8 @@ export async function proposeAssertedFact(
     reasoning:
       `A source that holds only a shared secret reported that ${says}. ` +
       `The pod recorded it but did not act on it: accepting it would settle ${settles}. ` +
-      `Approve if it is true: the pod then records it as verified and carries on.`,
+      `Approve if it is true: the pod then records it as verified and carries on.` +
+      (quoted ? `\n\n${quoted}` : ""),
   });
   for (const base of slots) {
     outcomes.push({ ...base, result: "proposed", proposalId });

@@ -144,6 +144,28 @@
  *      Synap-only fence (14) admits it: an app reads the one conversation
  *      the person opened in it, never another. Same budget, log and floor
  *      as every frame read.
+ *  16. THE COMMAND BAR FOR A KEY PINNED TO SPACES (plan "one input", lane
+ *      E; `frame-bar-grant.ts`): the Hub REST door admits such a key (the
+ *      fence's room arm) to one more surface, the pod's command bar cell,
+ *      and says so (`frameBarArm`). Then only the bar's pod-wide installed
+ *      row is read (a space's row under its key: 403 `FRAME_ROOM_ONLY`), in
+ *      a space where the key reads every subject of the frame floor whole
+ *      (`barReadsSpace`; else 403 `FRAME_SPACE_FORBIDDEN` with `missing`), a
+ *      project's reads across only those of its spaces, and never pod-wide
+ *      or with no lens (403 `FRAME_SPACE_FORBIDDEN`). Its declared reads,
+ *      the budget, the log and every op's own floor are as for any frame.
+ *
+ *  17. A PAGE ON A BOARD (`page.read`, frame contract 60): a Synap frame asks
+ *      one read AS an html page it draws. The outer call is judged as any
+ *      frame's (Synap-only, declared) and hands over to {@link readAsPage}:
+ *      the page's own floor, declaration, space and log. Two rules of its
+ *      own. THE PAGE PAYS: the read is counted against that page on that
+ *      frame, never the frame's own budget (a looping page would leave the
+ *      board none), and every page of one frame shares a ceiling
+ *      ({@link FRAME_PAGES_READ_LIMIT}), so naming many pages is no way
+ *      around it. And a page that declares NOTHING reads nothing here (403
+ *      `FRAME_READ_UNDECLARED`): it runs without anyone opening it, unlike on
+ *      its own page (3).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -241,6 +263,7 @@ import {
 } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
 import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
+import { barMissingIn, barReadsSpace } from "./frame-bar-grant.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -353,6 +376,37 @@ export const FRAME_READ_LIMIT: UserRateLimit = {
   windowMs: 60_000,
 };
 
+/**
+ * What every page drawn in ONE frame may read together (17): eight pages at
+ * the page's own budget. A page at its limit is refused before this counts,
+ * so one looping page never spends it for the others.
+ */
+export const FRAME_PAGES_READ_LIMIT: UserRateLimit = {
+  name: "frame-pages-read",
+  max: FRAME_READ_LIMIT.max * 8,
+  windowMs: FRAME_READ_LIMIT.windowMs,
+};
+
+/** Count one read, or refuse it (429) before anything is loaded or logged. */
+function chargeFrameRead(key: string, limit: UserRateLimit): void {
+  try {
+    assertUserRateLimit(key, limit);
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
+      throw new FrameReadError(429, FRAME_READ_RATE_LIMITED, err.message);
+    }
+    throw err;
+  }
+}
+
+/** The page a `page.read` names, or null (another op, or not a page's id). */
+function pageReadTarget(op: string, params: unknown): string | null {
+  if (op !== "page.read") return null;
+  const id = (params as { documentId?: unknown } | null | undefined)
+    ?.documentId;
+  return typeof id === "string" && isUuid(id) ? id.toLowerCase() : null;
+}
+
 /** The surface as the budget counts it: the host's own name for it. */
 function surfaceBudgetKey(surface: FrameSurface): string {
   switch (surface.kind) {
@@ -397,7 +451,8 @@ export class FrameReadError extends Error {
       | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN"
-      | "FRAME_ROOM_PERMISSION",
+      | "FRAME_ROOM_PERMISSION"
+      | "FRAME_ROOM_ONLY",
     message: string,
     /** The permissions a refused key lacks, when permissions would open it. */
     readonly missing?: string[]
@@ -1048,6 +1103,13 @@ export async function frameRead(
      * a review surface into real data (12).
      */
     keyHandedToApp?: boolean;
+    /**
+     * Set by the Hub REST door only: a key that does not read the whole frame
+     * floor was admitted to read the pod's command bar cell (16,
+     * `frame-bar-grant.ts`). Its lens is then judged against its grant, space
+     * by space; in-process callers never set it.
+     */
+    frameBarArm?: boolean;
   },
   input: {
     surface: FrameSurface;
@@ -1083,23 +1145,27 @@ export async function frameRead(
      */
     loadId?: unknown;
     depth?: unknown;
-  }
+  },
+  /** In process only, never from a route: how {@link readAsPage} calls it. */
+  asPage?: { inFrame: true }
 ): Promise<unknown> {
   const userId = ctx.userId;
   if (!userId) {
     throw new FrameReadError(403, "FRAME_SPACE_FORBIDDEN", "Sign in to read.");
   }
-  // The budget first: a refused read of a looping frame costs no row.
-  try {
-    assertUserRateLimit(
-      `${ctx.agentUserId ? `${userId}/${ctx.agentUserId}` : userId}:${surfaceBudgetKey(input.surface)}`,
-      FRAME_READ_LIMIT
-    );
-  } catch (err) {
-    if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
-      throw new FrameReadError(429, FRAME_READ_RATE_LIMITED, err.message);
+  // The budget first: a refused read of a looping frame costs no row. A read
+  // made as a page is counted here, on the page (17), and not again when the
+  // door runs it as that page.
+  if (!asPage) {
+    const caller = ctx.agentUserId ? `${userId}/${ctx.agentUserId}` : userId;
+    const asker = `${caller}:${surfaceBudgetKey(input.surface)}`;
+    const page = pageReadTarget(input.op, input.params);
+    if (page) {
+      chargeFrameRead(`${asker}/page:${page}`, FRAME_READ_LIMIT);
+      chargeFrameRead(asker, FRAME_PAGES_READ_LIMIT);
+    } else {
+      chargeFrameRead(asker, FRAME_READ_LIMIT);
     }
-    throw err;
   }
   const { op } = input;
   if (!isCellBridgeReadOp(op)) {
@@ -1110,6 +1176,16 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // Admitted through the command bar arm (16): a cell only (the REST door
+  // decided it is the bar); every lens below is judged against the grant.
+  const barArm = ctx.frameBarArm === true;
+  if (barArm && input.surface.kind !== "cell") {
+    throw new FrameReadError(
+      403,
+      "FRAME_ROOM_ONLY",
+      "This key reads a room or the pod's command bar through this door."
+    );
+  }
   const principal = callerPrincipal({
     userId,
     agentUserId: ctx.agentUserId,
@@ -1229,6 +1305,36 @@ export async function frameRead(
     // Pod-wide: the viewer's whole floor (a key bound to one space does not
     // reach it, `keyBindingReaches`).
     const lens = podWide ? null : (input.workspaceId ?? null);
+    // The command bar for a key pinned to spaces (16): never pod-wide, and
+    // only in a space the key reads whole; with no space, only a project's
+    // reads across its spaces (narrowed to those spaces below).
+    if (barArm) {
+      if (podWide) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "A key pinned to spaces reads no pod-wide floor through the command bar: name one of its spaces."
+        );
+      }
+      if (lens !== null && !barReadsSpace(principal.grant, lens)) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "This key's grant does not let it read the command bar in this space: it reads it only in a space where it reads every kind of the frame floor. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
+          barMissingIn(principal.grant, lens)
+        );
+      }
+      if (
+        lens === null &&
+        !(input.projectId && readsAcrossProject(op, params))
+      ) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "A key pinned to spaces reads the command bar in one of its spaces: name it."
+        );
+      }
+    }
     if (!(await callerReadsLens(principal, lens))) {
       throw new FrameReadError(
         403,
@@ -1240,6 +1346,13 @@ export async function frameRead(
     // caller reads. A project the caller cannot see reads nothing.
     if (input.projectId && readsAcrossProject(op, params)) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
+      // The command bar's key (16): the project's spaces it reads whole only.
+      if (projectSpaces && barArm) {
+        const ids = projectSpaces.ids.filter((ws) =>
+          barReadsSpace(principal.grant, ws)
+        );
+        projectSpaces = ids.length > 0 ? { ...projectSpaces, ids } : null;
+      }
       if (!projectSpaces) {
         throw new FrameReadError(
           403,
@@ -1289,6 +1402,20 @@ export async function frameRead(
           ? input.workspaceId
           : lens;
       surface = await loadCellSurface(input.surface.typeKey, cellLens);
+      // The command bar's key (16): the bar's own pod-wide installed row,
+      // never a row a space keeps under the same key.
+      if (
+        surface &&
+        barArm &&
+        (surface.cellRow?.workspaceId !== null ||
+          surface.cellRow?.trustLevel !== "installed")
+      ) {
+        throw new FrameReadError(
+          403,
+          "FRAME_ROOM_ONLY",
+          "This key reads the pod's own command bar through this door, never a space's cell under its name."
+        );
+      }
       if (surface && podWide) {
         // Pod-wide is the command bar slot's alone: any other cell is
         // refused, whatever it declares.
@@ -1327,8 +1454,11 @@ export async function frameRead(
   });
 
   const declared = surface.logDeclared ?? surface.declared !== null;
+  // A page drawn in a frame that declares nothing reads nothing (17).
+  const undeclaredInFrame = asPage !== undefined && surface.declared === null;
   const inDeclaration =
-    surface.declared === null || isReadDeclared(surface.declared, op, params);
+    !undeclaredInFrame &&
+    (surface.declared === null || isReadDeclared(surface.declared, op, params));
   // A review frame reads sample data unless the viewer opted in (B1), and
   // only a person may opt in (12).
   const reviewNoun = surface.reviewNoun;
@@ -1439,9 +1569,11 @@ export async function frameRead(
     throw new FrameReadError(
       403,
       FRAME_READ_UNDECLARED,
-      reviewNoun && !declared
-        ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
-        : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
+      undeclaredInFrame
+        ? "This page does not say what it reads, so it reads nothing on a board. Open the page on its own, or save it again with its reads listed."
+        : reviewNoun && !declared
+          ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
+          : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
   // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
@@ -1684,4 +1816,23 @@ async function placedWholeGraphFor(
 ): Promise<boolean> {
   if (op !== "graph.skeleton" || surface.kind !== "cell") return false;
   return placedWholeGraph(surface, await readActiveRendererBundleSlug());
+}
+
+/**
+ * One read made AS the html page `documentId`, for a Synap frame that draws it
+ * (17, the op `page.read`): the door again on that page, already counted.
+ */
+export function readAsPage(
+  ctx: Parameters<typeof frameRead>[0],
+  input: { documentId: string; op: string; params: Record<string, unknown> }
+): Promise<unknown> {
+  return frameRead(
+    ctx,
+    {
+      surface: { kind: "document", id: input.documentId },
+      op: input.op,
+      params: input.params,
+    },
+    { inFrame: true }
+  );
 }

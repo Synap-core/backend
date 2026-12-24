@@ -4,6 +4,7 @@ import { subjectTypesOfStreams } from "@synap-core/types/events";
 import { events } from "../schema/index.js";
 import {
   EVENTS_EPOCH,
+  OWN_READER_EVENT_TYPES,
   eventsReadWhere,
   readEvents,
   type EventsRead,
@@ -19,7 +20,7 @@ describe("readEvents: the one read door of the events log", () => {
   it("always bounds the window from below by a parameter", () => {
     const q = render({ since });
     expect(q.sql).toMatch(/"events"\."timestamp" >= \$1/);
-    expect(q.params).toEqual([since.toISOString()]);
+    expect(q.params[0]).toBe(since.toISOString());
   });
 
   it("adds the exclusive upper bound when given", () => {
@@ -51,7 +52,9 @@ describe("readEvents: the one read door of the events log", () => {
   it("narrows by stream through the subject types declared once", () => {
     const q = render({ since, streams: ["dev"] });
     expect(q.sql).toMatch(/"events"\."subject_type" in \(/);
-    expect(q.params.slice(1)).toEqual(subjectTypesOfStreams(["dev"]));
+    expect(q.params.slice(1 + OWN_READER_EVENT_TYPES.length)).toEqual(
+      subjectTypesOfStreams(["dev"])
+    );
     expect(q.params).toContain("repo_snapshot");
     expect(q.params).not.toContain("entity");
   });
@@ -65,8 +68,20 @@ describe("readEvents: the one read door of the events log", () => {
     const seen = readEvents({ since: EVENTS_EPOCH }, (ev) => ev); // read-guard: a test of the door's shape
     expect(seen.from).toBe(events);
     expect(seen.c.timestamp).toBe(events.timestamp);
-    expect(dialect.sqlToQuery(seen.where).params).toEqual([
-      new Date(0).toISOString(),
-    ]);
+    expect(dialect.sqlToQuery(seen.where).params[0]).toBe(
+      new Date(0).toISOString()
+    );
+  });
+
+  it("gives a record with its own reader only to a read that names its type", () => {
+    const own = [...OWN_READER_EVENT_TYPES];
+    for (const read of [{ since }, { since, streams: ["work"] }] as const) {
+      const q = render(read as EventsRead);
+      expect(q.sql).toMatch(/"events"\."type" not in \(\$2\)/);
+      expect(q.params[1]).toBe(own[0]);
+    }
+    const named = render({ since, types: own });
+    expect(named.sql).not.toMatch(/not in/);
+    expect(named.params.slice(1)).toEqual(own);
   });
 });

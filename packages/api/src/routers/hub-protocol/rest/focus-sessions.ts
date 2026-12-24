@@ -22,6 +22,7 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
@@ -34,9 +35,14 @@ import {
 } from "../../../services/focus-sessions/outcome-declarations.js";
 import { z } from "@hono/zod-openapi";
 import {
+  goalCriterionKeysSchema,
   sessionEvidenceSchema,
   storedSessionCriteriaSchema,
 } from "../../../schemas/session-criteria.js";
+import {
+  adoptedGoalCriteriaLine,
+  criteriaWithGoalKeys,
+} from "../../../services/tracks/goal-run-criteria.js";
 import {
   db,
   eq,
@@ -207,7 +213,10 @@ import {
   guidanceForBlockedSlots,
   newlyBlockedSlots,
 } from "../../../services/focus-sessions/block-guidelines.js";
-import { notifySessionNeedsYou } from "../../../services/focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../../../services/focus-sessions/needs-you-raised.js";
 import {
   BLOCKED_REASONS,
   readCriteria,
@@ -286,6 +295,7 @@ import {
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
 import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
+import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -578,6 +588,12 @@ const CreateBodySchema = z
      * stage; a stage the track does not declare is refused. Needs `trackId`.
      */
     trackStage: z.string().min(1).max(120).optional(),
+    /**
+     * WHICH of its goal's criteria it works on, by key: copied onto the
+     * session, never required there, so a pass counts for it. The goal is
+     * `trackId`'s or the parent's; an unknown key is refused with its own.
+     */
+    goalCriterionKeys: goalCriterionKeysSchema.optional(),
     userId: z.string().min(1),
     /** Short one-line NAME; `goal` is the outcome. Blank ⇒ untitled. */
     title: z.string().max(SESSION_TITLE_MAX).optional(),
@@ -662,6 +678,11 @@ const CreateBodySchema = z
      * `deduped: true` (near-goal sessions ride `dedupCandidates`).
      */
     forceCreate: z.boolean().optional(),
+    /**
+     * Keep an agent's start the person's DRAFT until they accept it. Without
+     * it an agent's session is born open (founder decision 6207d8da).
+     */
+    draft: z.boolean().optional(),
     /**
      * The agent this start is governed as, for a key that is not itself an
      * agent: the first-party IS naming the persona it runs (PATCH's rule,
@@ -809,6 +830,8 @@ const UpdateBodySchema = z.object({
   // agent's filing is always a proposal.
   trackId: z.string().uuid().nullable().optional(),
   trackStage: z.string().min(1).max(120).nullable().optional(),
+  // Goal criteria it works on, ADDED by key (its goal's, or this trackId's).
+  goalCriterionKeys: goalCriterionKeysSchema.optional(),
   agentUserId: z.string().uuid().optional(),
   reasoning: z.string().optional(),
 });
@@ -2562,6 +2585,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         projectId: body.projectId ?? null,
         trackId: body.trackId ?? null,
         trackStage: body.trackStage ?? null,
+        goalCriterionKeys: body.goalCriterionKeys,
         title: body.title ?? null,
         goal: body.goal,
         agentUserId,
@@ -2605,6 +2629,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         blockedBySessionIds: body.blockedBySessionIds ?? [],
         targets: body.targets,
         forceCreate: body.forceCreate,
+        ...(body.draft === true ? { draft: true } : {}),
       });
 
       if (result.status === "deduped") {
@@ -2613,6 +2638,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         return c.json({
           ...result.session,
           deduped: true,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           ...(result.candidates.length > 0
             ? { dedupCandidates: result.candidates }
             : {}),
@@ -2629,6 +2655,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           reviewUrl: result.reviewUrl,
           // Join gate that KEPT the start: replayed once the join is approved.
           ...(result.deferred ? { deferred: true, ref: result.ref } : {}),
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           session: null,
         });
       }
@@ -2647,6 +2674,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(result.playbooks ? { playbooks: result.playbooks } : {}),
         // Start offers (goals, near sessions, homes): suggestions, nothing applied.
         ...(result.offers ? { offers: result.offers } : {}),
+        // The goal's open criteria, when the session carries none of them.
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         ...(result.adopted ? { adopted: true } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
         // The agents this start handed the session to, one decision each, as
@@ -2801,6 +2830,24 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         patch.criteria = upserted.criteria as typeof patch.criteria;
       }
       delete patch.outcomes;
+      // The goal's criteria it now works on join the same list. A bad key or a
+      // session in no goal throws the refusal (400).
+      let goalNotes: string[] = [];
+      let closeWarnings: string[] = [];
+      // Filed into a goal by an agent, naming none of its criteria: told below.
+      const adoptedInto = patch.goalCriterionKeys?.length
+        ? null
+        : (patch.trackId ?? null);
+      if (patch.goalCriterionKeys?.length) {
+        const named = await criteriaWithGoalKeys({
+          session: existing,
+          patch,
+          userId,
+        });
+        patch.criteria = named.criteria as typeof patch.criteria;
+        goalNotes = named.notes;
+      }
+      delete patch.goalCriterionKeys;
       // Criteria ride on only when they DIFFER from the stored list — the
       // rule `updateFocusSession` applies (`criteriaDiffer`): an outcome-only
       // PATCH re-sends the merged list unchanged, and an AI write carrying
@@ -2920,6 +2967,24 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         patch.agentUserId !== undefined
           ? resolvedAgentUserId
           : await resolveCaptureActorUserId(c, resolvedAgentUserId);
+      const goalCriteriaOfAdoption = async (
+        pending: boolean
+      ): Promise<{ goalCriteria?: string }> => {
+        if (!agentUserId || !adoptedInto) return {};
+        // Said beside a filing already decided: a failed read never fails it.
+        try {
+          const line = await adoptedGoalCriteriaLine({
+            trackId: adoptedInto,
+            userId,
+            sessionCriteria: existing.criteria,
+            pending,
+          });
+          return line ? { goalCriteria: line } : {};
+        } catch (err) {
+          logger.warn({ err, id }, "the goal's open criteria were not read");
+          return {};
+        }
+      };
 
       // W4: what a pause waits on, and when it happened — refused up front.
       const moveRefusal = sessionMoveRefusal(
@@ -3213,6 +3278,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               summary: filing.summary,
               reviewPath: filing.reviewPath,
               reviewUrl: filing.reviewUrl,
+              ...(await goalCriteriaOfAdoption(true)),
               ...(handOffs.length > 0 ? { handOffs } : {}),
               session: null,
             });
@@ -3351,7 +3417,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           reviewPath: perm.reviewPath,
           reviewUrl: perm.reviewUrl,
           ...(filing ? { filing } : {}),
-          ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
+          ...(outcomeWarnings.length + goalNotes.length > 0
+            ? { warnings: [...outcomeWarnings, ...goalNotes] }
+            : {}),
+          ...(await goalCriteriaOfAdoption(true)),
           ...(deduped.length > 0 ? { deduped } : {}),
           session: null,
         });
@@ -3375,6 +3444,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           if (!closed) {
             return c.json({ error: `Focus session ${id} not found` }, 404);
           }
+          // What the close says (a goal's criterion that did not pass).
+          closeWarnings = closed.warnings;
         } catch (err) {
           // The same refusal `/complete` answers: the agent is handed the list.
           if (isOpenQuestionsAtCloseError(err)) {
@@ -3501,9 +3572,29 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             rosterChange.replaced = change;
           },
         });
+      // The IS hands the person a slot through THIS wholesale array too: an
+      // agent's newly person-owned slot is owed in the row's transaction.
+      let needsYou: OwedEvent | null = null;
+      const writeAndOwe = () =>
+        db.transaction(async (tx) => {
+          const rows = await writeRow(tx);
+          needsYou = await oweSessionNeedsYou(tx, {
+            sessionId: id,
+            byAgent: !!agentUserId,
+            agentUserId,
+            reason: {
+              kind: "slots",
+              before: existing.expectedOutputs,
+              after: set.expectedOutputs,
+            },
+          });
+          return rows;
+        });
       try {
         [updated] = !personReassign
-          ? await writeRow(db)
+          ? patch.expectedOutputs !== undefined
+            ? await writeAndOwe()
+            : await writeRow(db)
           : await db.transaction(async (tx) => {
               const rows = await writeRow(tx);
               // AFTER the row update, as the append below: a wholesale
@@ -3707,20 +3798,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             })
           : undefined;
 
-      // The IS hands the person a slot through THIS wholesale array too: an
-      // agent's newly person-owned slot tells them, once per session window.
       if (patch.expectedOutputs !== undefined) {
-        await notifySessionNeedsYou({
+        await postRoomAskCards({
           sessionId: id,
-          byAgent: !!agentUserId,
+          before: (existing.expectedOutputs ?? []) as ExpectedOutput[],
+          after: (set.expectedOutputs ?? []) as ExpectedOutput[],
           agentUserId,
-          reason: {
-            kind: "slots",
-            before: existing.expectedOutputs,
-            after: set.expectedOutputs,
-          },
         });
       }
+
+      await dispatchNeedsYou(needsYou);
 
       // What the session still owes — the SAME loader the MCP
       // `update_session` door answers with (`session-nudges.ts`), so an IS,
@@ -3764,8 +3851,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         )
       );
 
+      warnings.push(...goalNotes, ...closeWarnings);
+
       return c.json({
         ...updated,
+        ...(await goalCriteriaOfAdoption(!trackFiling)),
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(deduped.length > 0 ? { deduped } : {}),
         // Which hand-offs to other agents this patch asked for, and which are

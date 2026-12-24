@@ -75,7 +75,7 @@ A relation's `type` must be the slug of a relation definition the pod has. `syna
 | `references`                                | source → target | A task references a document, a note cites an article                                                                                                                                     |
 | `mentions`                                  | source → target | One entity is mentioned within another's content                                                                                                                                          |
 | `links_to`                                  | source → target | A hyperlink or explicit pointer                                                                                                                                                           |
-| `parent_of`                                 | source → target | Entity hierarchy (a kind instance of another). Not nested projects — those do not exist. A goal in a project is a track; a unit of work is a session.                                     |
+| `parent_of`                                 | source → target | Entity hierarchy (a kind instance of another). Not for projects: a sub-project names its `parentProjectId`. A goal is a track; a unit of work is a session.                               |
 | `belongs_to_project`                        | source → target | An entity filed into a project (prefer the `projectId` property — Way 1)                                                                                                                  |
 | `assigned_to`                               | source → target | A task/project assigned to a person                                                                                                                                                       |
 | `created_by`                                | source → target | A note/document authored or created by a person                                                                                                                                           |
@@ -123,7 +123,7 @@ GET /api/hub/graph/traverse?entityId={id}&maxDepth=2
 
 ## Common mistakes
 
-- **Spinning up a new project instead of linking into an existing one.** A project is a **commitment with gravity**, not a folder for a task, plan, repo, or theme (those are entities). Before `create_project`, search existing projects and file the entity into one via `belongs_to_project` (Way 1 `projectId`, or Way 2 relation). A near-duplicate project name is filed for review with the existing project shown to the person, and an agent-created project also requires **≥5 existing entities** as evidence.
+- **Spinning up a new project instead of linking into an existing one.** Search existing projects first and file the entity into the one that fits (Way 1 `projectId`, or Way 2 `belongs_to_project`). A similar name is filed for review, showing the existing project.
 - **Creating an orphan, then forgetting to link it.** Every `POST /entities` should include properties that link, OR be immediately followed by a `POST /relations`. Never close the operation with a disconnected node.
 - **Double-linking.** If you set `properties.projectId` AND also `POST /relations` with type `belongs_to_project`, the auto-sync already did it. Don't duplicate.
 - **Using `relates_to` when a specific type fits.** `relates_to` is the fallback. `created_by`, `depends_on`, `references` carry more meaning to both the user and downstream views.

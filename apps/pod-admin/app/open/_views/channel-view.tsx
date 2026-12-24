@@ -106,7 +106,12 @@ export function ChannelView({
       children: (
         <>
           <LinkedObject linked={channel.data?.linkedObject} />
-          <ChannelRoom channelId={id} workspaceId={workspaceId} title={title} />
+          <ChannelRoom
+            room={room}
+            channelId={id}
+            workspaceId={workspaceId}
+            title={title}
+          />
         </>
       ),
     });
@@ -129,6 +134,7 @@ export function ChannelView({
                   title,
                   cell: (place) => (
                     <ChannelRoom
+                      room={room}
                       channelId={id}
                       workspaceId={workspaceId}
                       title={title}

@@ -24,7 +24,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountRecoveryStatus } from "@synap-core/types/account-recovery";
 
-const seen = vi.hoisted(() => ({ passkeysReturnTo: null as string | null }));
+const seen = vi.hoisted(() => ({
+  passkeysReturnTo: null as string | null,
+  passkeysQuiet: undefined as boolean | undefined,
+}));
 
 vi.mock("../../../lib/trpc", () => {
   const stepUp = () =>
@@ -71,8 +74,9 @@ vi.mock("../../_lib/presence/use-factor-doors", () => ({
   }),
 }));
 vi.mock("../../_lib/passkeys/passkeys-card", () => ({
-  PasskeysCard: (p: { returnTo: string }) => {
+  PasskeysCard: (p: { returnTo: string; quiet?: boolean }) => {
     seen.passkeysReturnTo = p.returnTo;
+    seen.passkeysQuiet = p.quiet;
     return null;
   },
 }));
@@ -186,5 +190,36 @@ describe("ways to confirm it's you on /start/access", () => {
       expect(destinationOf(href), href).toEqual({ path: STEP, refresh: "1" });
     }
     expect(seen.passkeysReturnTo?.startsWith(`${STEP}#`)).toBe(true);
+  });
+
+  it("quiet draws no filled primary button; the same cards are filled otherwise", async () => {
+    const filled = async (quiet: boolean) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(
+          createElement(WaysInSection, {
+            returnTo: STEP,
+            status: { kind: "ready", data: STATUS },
+            onCodesChanged: async () => undefined,
+            email: "a@b.c",
+            quiet,
+          })
+        );
+      });
+      await settle();
+      const names = ["Add an authenticator app", "Create recovery codes"];
+      const out = names.map((n) =>
+        buttonNamed(n).className.includes("bg-primary")
+      );
+      act(() => root?.unmount());
+      root = null;
+      host.remove();
+      return { out, passkeys: seen.passkeysQuiet };
+    };
+    // Control: on its own page the cards keep their filled primary.
+    expect(await filled(false)).toEqual({ out: [true, true], passkeys: false });
+    expect(await filled(true)).toEqual({ out: [false, false], passkeys: true });
   });
 });

@@ -439,6 +439,16 @@ describe("Agents: grouped by how they run", () => {
 // A person's Synap AI with no access yet (unset, synap-ai-ceiling.ts): the
 // one access chooser, inline, with Normal chosen, then Connect; the grid one
 // step away, under Customise.
+/** The pod's roles as the chooser reads them: no custom one, no holder yet. */
+const withRoles = () => {
+  h.answers.set("grantRoles.list", []);
+  h.answers.set("grantRoles.holders", {
+    canManage: true,
+    scope: "pod",
+    roles: [],
+  });
+};
+
 describe("/agents/[id]: connecting the person's Synap AI", () => {
   const unset = () => {
     answer();
@@ -451,11 +461,12 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     });
     h.answers.set("agentUsers.governance", { postures: { pod: null } });
     h.answers.set("governanceRules.podMode", { mode: "optimistic" });
+    withRoles();
     h.tab = "may";
     return renderToStaticMarkup(<AgentPage />);
   };
 
-  it("offers the presets with Normal pre-selected, Connect and Customise", () => {
+  it("offers the roles with Normal pre-selected, Connect and Customise", () => {
     const html = unset();
     const page = text(html);
     expect(page).toContain("Choose what it may do");
@@ -464,14 +475,19 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     const radios = [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map(
       (m) => m[0]
     );
+    // The roles (never Full access), then how its writes land, a setting.
     expect(radios.map((r) => /value="([^"]+)"/.exec(r)?.[1])).toEqual([
-      "normal",
+      "agent-read-propose",
+      "agent-read-suggest",
+      "read-only-site",
+      "pod-default",
+      "create-with-undo",
       "ask-first",
-      "read-suggest",
     ]);
     const checked = radios.filter((r) => /\schecked(=|\s|>|\/)/.test(r));
-    expect(checked).toHaveLength(1);
-    expect(checked[0]).toContain('value="normal"');
+    expect(checked).toHaveLength(2);
+    expect(checked[0]).toContain('value="agent-read-propose"');
+    expect(checked[1]).toContain('value="pod-default"');
     expect(page).toContain("Normal");
     expect(page).toContain("Asks first");
     expect(page).toContain("Read & suggest");
@@ -671,7 +687,12 @@ describe("/agents/[id]: the four tabs", () => {
 // made here.
 describe("Agents: each row's role is the pod's answer, as a door", () => {
   const holders = (
-    roles: Array<{ roleId: string; match: "lineage" | "value"; ids: string[] }>,
+    roles: Array<{
+      roleId: string;
+      match: "lineage" | "value";
+      ids: string[];
+      state?: "holds" | "customised" | "narrowed";
+    }>,
     scope: "pod" | "mine" = "pod"
   ) => {
     answer();
@@ -683,11 +704,53 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
         roleId: r.roleId,
         stored: false,
         match: r.match,
-        holders: r.ids.map((id) => ({ kind: "agent", id, name: null })),
+        holders: r.ids.map((id) => ({
+          kind: "agent",
+          id,
+          name: null,
+          match: r.match,
+          state: r.state ?? "holds",
+        })),
       })),
     });
     return renderToStaticMarkup(<AgentsPage />);
   };
+
+  // T2 "honest holders" (founder decision D1, 22 Dec 2026): an agent given
+  // Normal and changed since reads "Normal · customised" on its chip, still
+  // opening Normal's page; never "Custom". Reverting the state branches in
+  // `heldRoleLabel` reads plain "Normal".
+  it("an agent given Normal and changed since reads Normal · customised, opening Normal's page", () => {
+    const html = holders([
+      {
+        roleId: AI_READ_PROPOSE_ROLE_ID,
+        match: "lineage",
+        ids: [OTHER],
+        state: "customised",
+      },
+    ]);
+    // Build worker's row (the last one). Synap AI's row above reads "Custom"
+    // on purpose: this answer lists it in no role ("in no role: Custom").
+    const page = text(html);
+    const row = page.slice(page.indexOf("Build worker"));
+    expect(row).toContain("Normal · customised");
+    expect(row).not.toMatch(/\bCustom\b/);
+    expect(html).toContain(
+      `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
+    );
+    expect(
+      text(
+        holders([
+          {
+            roleId: AI_READ_PROPOSE_ROLE_ID,
+            match: "lineage",
+            ids: [OTHER],
+            state: "narrowed",
+          },
+        ])
+      )
+    ).toContain("Normal · narrowed");
+  });
 
   // UX review r3 (13 Dec 2026, W3 d1fe3388): a built-in role held by value
   // reads as its plain name, as Permissions calls it.
@@ -853,8 +916,9 @@ describe("Agents, review round 3", () => {
       agentUserId: h.id,
       grants: [],
     });
-    // The chooser reads how its writes land before it offers Connect.
+    // The chooser reads how its writes land and the roles before Connect.
     h.answers.set("agentUsers.governance", { postures: { pod: null } });
+    withRoles();
     const html = renderToStaticMarkup(<AgentPage />);
     const head = text(html.slice(0, html.indexOf("</header>")));
     expect(head).not.toMatch(/\bConnect\b/);

@@ -57,6 +57,7 @@ import {
   verifyIssuerJwt,
   verifyTrustedIssuerJwt,
   grantOwnerSynapAiDefaultReach,
+  reconcileBaseDefaults,
   type VerifiedRequesterAccount,
 } from "@synap/api";
 import { configuredPodAdminBase } from "../pod-admin-config.js";
@@ -65,6 +66,7 @@ import {
   readCloudTrust,
   writeCloudTrustIfUnset,
 } from "../cloud-trust.js";
+import { probeKratosCloudMethod } from "./kratos-cloud-method.js";
 
 const logger = createLogger({ module: "federation" });
 export const federationRouter = new Hono();
@@ -399,7 +401,10 @@ export async function backfillFederationOidcCredentials(): Promise<void> {
  * button hides, the invite page's included; the Kratos hooks refuse it anyway).
  * `reason` is present only when unavailable: `not_configured` (no usable
  * issuer setting), `issuer_not_approved` (setting present, issuer not
- * approved) or `turned_off` (the owner's switch). Nothing else is
+ * approved), `turned_off` (the owner's switch) or `sign_in_unavailable` (the
+ * settings above are all fine but this pod's Kratos does not run the Cloud
+ * method, so every submit would 404: asked of Kratos itself,
+ * `kratos-cloud-method.ts`). Nothing else is
  * exposed — no client id, no secret, no user data. The issuer URL is the public
  * OIDC issuer the browser is redirected to anyway.
  */
@@ -408,7 +413,11 @@ export type CloudSignInDiscovery = {
     available: boolean;
     provider: typeof CP_OIDC_PROVIDER;
     issuerUrl: string | null;
-    reason?: "not_configured" | "issuer_not_approved" | "turned_off";
+    reason?:
+      | "not_configured"
+      | "issuer_not_approved"
+      | "turned_off"
+      | "sign_in_unavailable";
   };
 };
 
@@ -447,6 +456,19 @@ federationRouter.get("/discovery", async (c) => {
           provider: CP_OIDC_PROVIDER,
           issuerUrl,
           reason: "turned_off",
+        },
+      } satisfies CloudSignInDiscovery);
+    }
+    // The settings say yes; Kratos has the last word. `unknown` (Kratos did
+    // not answer) keeps the settings' answer: only a Kratos that says it does
+    // not offer the provider turns the door off.
+    if ((await probeKratosCloudMethod()) === "off") {
+      return c.json({
+        cloudSignIn: {
+          available: false,
+          provider: CP_OIDC_PROVIDER,
+          issuerUrl,
+          reason: "sign_in_unavailable",
         },
       } satisfies CloudSignInDiscovery);
     }
@@ -2035,6 +2057,18 @@ async function giveOwnerSynapAiReach(ownerUserId: string): Promise<void> {
   }
 }
 
+/** The spaces the owner's seed just made get their defaults now (never thrown). */
+async function seedNewSpaces(
+  seeded: Awaited<ReturnType<typeof seedAdminUser>>
+): Promise<void> {
+  for (const workspaceId of [
+    seeded.generalSpaceCreated && seeded.workspaceId,
+    seeded.podAdminSpaceCreated,
+  ])
+    if (workspaceId)
+      await reconcileBaseDefaults({ workspaceId, userId: seeded.userId });
+}
+
 export async function claimPodOwnerFromCloudSignIn(input: {
   issuerUrl: string;
   issuerSubject: string;
@@ -2076,6 +2110,7 @@ export async function claimPodOwnerFromCloudSignIn(input: {
     return { status: "failed", error };
   }
   await giveOwnerSynapAiReach(seeded.userId);
+  await seedNewSpaces(seeded);
   const approved = await approveBootstrapIssuer({
     issuerService,
     issuer,
@@ -2226,6 +2261,7 @@ federationRouter.post("/bootstrap", async (c) => {
   }
 
   await giveOwnerSynapAiReach(seeded.userId);
+  await seedNewSpaces(seeded);
 
   // Federated-native owner: attach the CP `cp` OIDC credential so the owner's
   // first "Continue with Synap Cloud" completes silently. Best-effort; the boot

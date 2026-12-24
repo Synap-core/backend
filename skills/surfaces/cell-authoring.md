@@ -173,14 +173,14 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 54. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 60. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
 - `entities.get`: `id`, `ids`
 - `views.list`: `type`, `profileSlug`, `limit`, `offset`
 - `profiles.list`: `creatableOnly`
-- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
+- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`, `search`
 - `flow.of`: `profileSlug`, `profileSlugs`, `trackId`, `windowDays`, `firstN`, `properties`
 - `lifecycle.throughput`: `profileSlug`, `trackId`, `bucket`, `count`
 - `attention.needsYou`: `profileSlug`, `profileSlugs`, `trackId`, `limit`
@@ -197,7 +197,7 @@ Frame contract 54. Every op a frame may declare in `reads` and ask with `window.
 - `playbook.scorecard`: `playbookId`
 - `project.pillars`: `id`
 - `views.get`: `id`
-- `views.execute`: `id`, `limit`, `offset`
+- `views.execute`: `id`, `limit`, `offset`, `search`, `statuses`
 - `profiles.get`: `identifier`, `fill`
 - `propertyDefs.list`: `profileId`
 - `lifecycle.get`: `profileSlug`
@@ -248,6 +248,11 @@ Frame contract 54. Every op a frame may declare in `reads` and ask with `window.
 - `files.image`: `id`
 - `sessions.outputs`: `id`
 - `chat.memberCandidates`: `channelId`
+- `attention.needsYouCount`: no params
+- `resources.recentOpened`: `limit`, `kinds`
+- `launcher.get`: no params
+- `cellInstances.get`: `id`
+- `page.read`: `documentId`, `op`, `params`
 
 <!-- generated:frame-read-ops:end -->
 

@@ -31,3 +31,13 @@ describe("hub transcription rate class", () => {
     );
   });
 });
+
+describe("hub dictation rate class", () => {
+  it("charges the POST to the AI class on both mounts, never the status read", () => {
+    for (const mount of ["hub", "hub-protocol"]) {
+      const path = `/api/${mount}/media/transcribe`;
+      expect(classifyRateLimitPath(path, "POST")).toBe("ai_interactive");
+      expect(classifyRateLimitPath(path, "GET")).toBe("crud");
+    }
+  });
+});

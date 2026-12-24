@@ -78,9 +78,12 @@ import {
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
   spaceHealthAnswer,
+  RECENT_OPENED_KINDS,
+  RECENT_OPENED_MAX,
   podForecastsAnswer,
   podHealthAnswer,
   surfacesOfAnswer,
+  cellInstanceAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -204,6 +207,20 @@ function searchRecordsParams(op: string, p: Params) {
   };
 }
 
+/**
+ * `knowledge.answer`'s result as `ask.answer` sends it: `degraded[]` goes with
+ * it and the bar draws the notice from that, so the prose does not repeat it.
+ */
+async function barAnswer(
+  result: Parameters<typeof askAnswerAnswer>[0] & {
+    answer?: string | null;
+    degraded?: string[];
+  }
+) {
+  const { withoutDegradedNotice } = await import("../knowledge/synthesize.js");
+  return askAnswerAnswer(withoutDegradedNotice(result));
+}
+
 /** `knowledge.answer`'s input from a frame's params, without its lens: brief. */
 function askAnswerParams(op: string, p: Params) {
   return {
@@ -264,14 +281,34 @@ function isoInstant(
   return at;
 }
 
+/**
+ * A frame's `statuses` list as the view-filter grammar's status filter (ONE
+ * mapping: `entities.count` ANDs it into its list's WHERE, `views.execute`
+ * ANDs it onto the saved view's own filters as a `narrow`).
+ */
+function statusesFilter(p: Params) {
+  const statuses = listOfKnown(p.statuses);
+  return statuses
+    ? [{ field: "status", operator: "in" as const, value: statuses }]
+    : [];
+}
+
+/** `views.execute`'s `narrow` from a frame's `search` and `statuses`. */
+function viewNarrowOf(p: Params) {
+  const search = str(p.search);
+  const filters = statusesFilter(p);
+  if (search === undefined && filters.length === 0) return undefined;
+  return defined({
+    search,
+    filters: filters.length > 0 ? filters : undefined,
+  });
+}
+
 /** `entities.count`'s input from a frame's params, without its lens. */
 function entitiesCountParams(op: string, p: Params) {
-  const statuses = listOfKnown(p.statuses);
   const categories = listOfKnown(p.statusCategories);
   const filters = [
-    ...(statuses
-      ? [{ field: "status", operator: "in" as const, value: statuses }]
-      : []),
+    ...statusesFilter(p),
     ...(categories
       ? [
           {
@@ -678,6 +715,7 @@ export async function runFrameReadOp(
           cursor: str(p.cursor),
           limit: int(p.limit, 1, 100),
           workedBy: bool(p.workedBy),
+          search: str(p.search),
           workspaceId: ws,
         })
       );
@@ -900,6 +938,10 @@ export async function runFrameReadOp(
         id: required(op, "an id", str(p.id)),
         ...cellBridgeViewPage(p),
         includeRelations: false,
+        // The host's search and stage filter NARROW the saved view (frame
+        // contract 54): the pod ANDs them onto its stored filters, inside
+        // the same access scope; the stored filters are never replaced.
+        narrow: viewNarrowOf(p),
       });
     }
     case "profiles.get": {
@@ -1247,7 +1289,7 @@ export async function runFrameReadOp(
       const { knowledgeRouter } = await import("../../routers/knowledge.js");
       const knowledge = knowledgeRouter.createCaller(ctx);
       const input = { ...askAnswerParams(op, p), workspaceId };
-      return askAnswerAnswer(await knowledge.answer(defined(input)));
+      return barAnswer(await knowledge.answer(defined(input)));
     }
     // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
     // `sessions.get`: the procedure's own floor decides, and an object the
@@ -1656,12 +1698,88 @@ export async function runFrameReadOp(
       const { readFrameImage } = await import("./frame-room-reads.js");
       return readFrameImage(ctx, id);
     }
+    // The command bar at rest (frame contract 58): the person's own reads,
+    // `frame-launcher-reads.ts` (their access rule is there).
+    case "attention.needsYouCount": {
+      const { readNeedsYouCount } = await import("./frame-launcher-reads.js");
+      return readNeedsYouCount(ctx);
+    }
+    case "resources.recentOpened": {
+      const { readRecentOpened } = await import("./frame-launcher-reads.js");
+      return readRecentOpened(ctx, {
+        limit: int(p.limit, 1, RECENT_OPENED_MAX),
+        kinds: listOfKnown(p.kinds, RECENT_OPENED_KINDS) as
+          Array<(typeof RECENT_OPENED_KINDS)[number]> | undefined,
+      });
+    }
+    case "launcher.get": {
+      const { readLauncher } = await import("./frame-launcher-reads.js");
+      return readLauncher(ctx);
+    }
+    // One placed cell (frame contract 60): the read its own surface makes, on
+    // the viewer's floor (their own, or their space's). Another person's is
+    // the procedure's NOT_FOUND, never an empty cell.
+    case "cellInstances.get": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id))
+        throw badRequest(`"${op}" id is not a placed cell's id.`);
+      const { cellInstancesRouter } =
+        await import("../../routers/cell-instances.js");
+      const cell = await cellInstancesRouter.createCaller(ctx).get({ id });
+      // The caller, not only the person: a key bound to one space reads a
+      // cell of that space only. The same answer as a cell that is not there.
+      const { callerPrincipal, keyBindingReaches } =
+        await import("./frame-read.js");
+      const userId = viewerCtx.userId;
+      if (
+        !userId ||
+        !keyBindingReaches(
+          callerPrincipal({ ...viewerCtx, userId }),
+          cell.workspaceId
+        )
+      ) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Cell instance not found",
+        });
+      }
+      return cellInstanceAnswer(cell);
+    }
+    // One read of an HTML page drawn inside a Synap frame (frame contract
+    // 60): THE door again, as that page. The page's floor, declaration,
+    // space, budget and log are the door's; nothing of the outer frame's
+    // reaches it. A page never asks as a page (the op is Synap-only).
+    case "page.read": {
+      const documentId = required(op, "a documentId", str(p.documentId));
+      if (!isUuid(documentId))
+        throw badRequest(`"${op}" documentId is not a page's id.`);
+      const { readAsPage } = await import("./frame-read.js");
+      return readAsPage(viewerCtx, {
+        documentId,
+        op: required(op, "an op", str(p.op)),
+        params: pageReadParams(str(p.params)),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
       throw new Error(`"${String(unanswered)}" has no frame read.`);
     }
   }
+}
+
+/** A page's own params, from the JSON `page.read` carries. Absent or not an object: refused, never "none". */
+function pageReadParams(json: string | undefined): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(required("page.read", "its params", json));
+  } catch (err) {
+    if (err instanceof TRPCError) throw err;
+    throw badRequest(`"page.read" params is not JSON.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw badRequest(`"page.read" params is not an object.`);
+  return parsed as Record<string, unknown>;
 }
 
 /** The reason a space's read failed, as the frame may read it. */
@@ -1977,7 +2095,7 @@ export async function readProjectAskAnswer(
     workspaceId: lens,
     projectId,
   };
-  return askAnswerAnswer(await knowledge.answer(defined(input)));
+  return barAnswer(await knowledge.answer(defined(input)));
 }
 
 /**

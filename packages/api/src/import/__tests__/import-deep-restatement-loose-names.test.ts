@@ -103,6 +103,62 @@ const SLUGS = new Set(KINDS.keys());
 const made = (ops: unknown[]) =>
   (ops as Op[]).filter((o) => o.op === "create_entity" && o.ref !== "src0");
 
+/** Takes a note past the atomic size (ATOMIC_NOTE_MAX_CHARS). */
+const MORE = `\n${"Autre ligne de la note. ".repeat(30)}`;
+
+describe("rule 6: an atomic note is the record, it is not split", () => {
+  const body =
+    "Electricity and magnetism are one force.\nMaxwell's equations say how.";
+  const knowledge = [
+    "Electromagnetism unifies two forces",
+    "Maxwell described the field",
+  ].map((title, n) => ({
+    tempId: `k${n}`,
+    profileSlug: "knowledge",
+    title,
+    description: "A rewording of the note.",
+    confidence: 0.9,
+  }));
+  const run = (entities: unknown[], text = body) =>
+    deepStructureImportItems(
+      [item("Electromagnetism", text)],
+      clientAnswering({ entities, relations: [] } as never),
+      { validSlugs: new Set([...SLUGS, "person"]), kindShapes: KINDS },
+      deps
+    );
+
+  it("two knowledge records of a two-line note are folded and counted", async () => {
+    const out = await run(knowledge);
+    expect(made(out.operations)).toEqual([]);
+    expect(out.stats.extractedDropped["restates-note"]).toBe(2);
+    const note = (out.operations as unknown as Op[]).find(
+      (o) => o.ref === "src0"
+    );
+    expect(note?.description).toBeUndefined();
+  });
+
+  it("a person it names is kept", async () => {
+    const out = await run([
+      ...knowledge,
+      {
+        tempId: "p",
+        profileSlug: "person",
+        title: "James Maxwell",
+        confidence: 0.9,
+      },
+    ]);
+    expect(made(out.operations).map((o) => o.title)).toEqual(["James Maxwell"]);
+  });
+
+  it("a long note keeps its records", async () => {
+    // Two sections: with no passage quoted, no record is placed in either
+    // (one record per section).
+    const out = await run(knowledge, `${body}\n## Suite${MORE}`);
+    expect(made(out.operations)).toHaveLength(2);
+    expect(out.stats.extractedDropped["restates-note"]).toBe(0);
+  });
+});
+
 describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)", () => {
   const body = [
     "# I - Pourquoi",
@@ -159,7 +215,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
 
   it("is not made; its description becomes the note's and its links go to the note; an idea stays", async () => {
     const out = await deepStructureImportItems(
-      [item("Hashguard white", body)],
+      [item("Hashguard white", body + MORE)],
       clientAnswering(answer),
       { validSlugs: SLUGS, kindShapes: KINDS },
       deps
@@ -191,7 +247,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
 
   it("a note's stand-in whose facts do not hang off it is kept (nothing to fold)", async () => {
     const out = await deepStructureImportItems(
-      [item("Hashguard white", body)],
+      [item("Hashguard white", body + MORE)],
       clientAnswering({ ...answer, relations: [] } as Answer),
       { validSlugs: SLUGS, kindShapes: KINDS },
       deps
@@ -269,7 +325,7 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
   ].join("\n");
   it("the second stand-in's description is added after the first's", async () => {
     const out = await deepStructureImportItems(
-      [item("The standard model", body)],
+      [item("The standard model", body + MORE)],
       clientAnswering({
         entities: [
           {

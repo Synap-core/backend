@@ -105,6 +105,8 @@ describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", (
     "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques environnementales.",
     "• Souveraineté numérique (Europe vs GAFAM).",
     "Jane Roe a rejoint Acme Labs l'an dernier.",
+    // Past the atomic size: a shorter note is not split (rule 6).
+    "Autre ligne de la note. ".repeat(30),
   ].join("\n");
   const answer: Answer = {
     entities: [
@@ -264,7 +266,15 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
 
   it("a short note keeps up to five", async () => {
     const out = await deepStructureImportItems(
-      [item("Court", "Une note courte avec cinq idées et une sixième.")],
+      [
+        item(
+          "Court",
+          // Short, but past the atomic size (rule 6).
+          // Two sections: with no passage quoted, the one-per-section
+          // rule places none of the ideas, so the cap is what is tested.
+          `Une note courte avec cinq idées et une sixième.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
+        ),
+      ],
       clientAnswering({
         entities: [1, 2, 3, 4, 5, 6].map((n) => ({
           tempId: `i${n}`,
@@ -374,7 +384,9 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
       [
         item(
           "Etat investisseur",
-          "Un fonds d'investissement étatique financerait les communs."
+          // Two sections, so no idea (none quotes a passage) is folded by the
+          // one-per-section rule before the merge.
+          `Un fonds d'investissement étatique financerait les communs.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({

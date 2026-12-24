@@ -381,6 +381,23 @@ const GATED_ELSEWHERE: Readonly<
     load: () => import("../services/comments/comments.js"),
     why: "an agent is refused; then grantWriteDenial on the key's read right on the object (objectCommentGrant), then the person's author-or-editor rule; shared with tRPC comments.setResolved",
   },
+  // An agent's personality ask (decision 689e87e9): one proposal each, on the
+  // human-gate floor; shared with MCP synap_create/update/archive_personality.
+  "POST /personalities": {
+    via: "proposePersonalityCreate",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.create through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_create_personality",
+  },
+  "PATCH /personalities/:slug": {
+    via: "proposePersonalityUpdate",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.update through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_update_personality",
+  },
+  "POST /personalities/:slug/archive": {
+    via: "proposePersonalityArchive",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.archive through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_archive_personality",
+  },
   "POST /installations/request": {
     via: "requestInstallation",
     load: () => import("../services/installations/request-installation.js"),

@@ -17,6 +17,7 @@ import { z } from "zod";
 import {
   and,
   drizzleSql,
+  eq,
   GENERAL_SPACE_NAMES,
   GENERAL_SPACE_TYPE,
   GENERAL_SPACE_VISIBILITY,
@@ -27,6 +28,7 @@ import {
   readControlPlaneLink,
   workspaces,
 } from "@synap/database";
+import { projects, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import { presenceWaysIn } from "@synap-core/types/presence";
@@ -34,7 +36,13 @@ import type {
   StartFacts,
   StartValues,
 } from "@synap-core/types/onboarding/start";
+import { AccessContext, scopedDb } from "../access/index.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "./tools/visibility.js";
 import { presenceFactorCounts } from "./presence/proof.js";
+import { countConnectedAgentKeys } from "../routers/api-keys.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 
 const logger = createLogger({ module: "onboarding-start" });
@@ -263,9 +271,57 @@ export async function gatherStartFacts(input: {
   } catch (err) {
     logger.warn({ err }, "could not count the owner's ways in");
   }
+  // Tools and projects, through the access layer's own predicates (the same
+  // floors `tools.list` and `projects.list` apply), never raw cross-scope
+  // SQL. A failed read is null, never 0: an EMPTY pod and a FAILED read are
+  // different facts, and only a count above zero marks a step done.
+  const access = AccessContext.from({ userId: input.userId });
+  const db = await getDb();
+  let toolsInstalled: number | null = null;
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(tools)
+      .where(
+        and(
+          scopedDb(access).predicate(tools),
+          toolNotRetiredWhere(),
+          toolNotMethodRowWhere()
+        )
+      );
+    toolsInstalled = row?.n ?? 0;
+  } catch (err) {
+    logger.warn({ err }, "could not count the tools installed on the pod");
+  }
+  let projectsCount: number | null = null;
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(projects)
+      .where(
+        and(
+          scopedDb(access).predicate(projects),
+          eq(projects.userId, input.userId)
+        )
+      );
+    projectsCount = row?.n ?? 0;
+  } catch (err) {
+    logger.warn({ err }, "could not count the person's projects");
+  }
+  // Connected AIs: the SAME keys and predicate `apiKeys.list` marks
+  // `connectedAgent` with. Null on failure, never 0.
+  let agentsConnected: number | null = null;
+  try {
+    agentsConnected = await countConnectedAgentKeys(input.userId);
+  } catch (err) {
+    logger.warn({ err }, "could not count the AIs connected for the person");
+  }
   return {
     values: input.values,
     waysIn,
+    toolsInstalled,
+    projectsCount,
+    agentsConnected,
     journeyStatus: input.journeyStatus,
   };
 }

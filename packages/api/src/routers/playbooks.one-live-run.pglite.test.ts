@@ -84,6 +84,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -455,10 +458,13 @@ describe("whose run it is", () => {
   });
 
   it("an agent's draft waiting for the person counts as live", async () => {
+    // A safe agent run would start at once (founder decision 6207d8da): it
+    // asks to stay the person's draft, so the waiting draft is tested.
     const draft = await as(USER).run({
       playbookId: PB,
       subjectId: SUBJECT,
       agentUserId: AGENT,
+      draft: true,
     });
     expect(draft.status).toBe("draft");
     const click = await as(USER).run({ playbookId: PB, subjectId: SUBJECT });
@@ -639,5 +645,58 @@ describe("edges of the one live run (backend#1079 follow-up)", () => {
     expect(again.reused).toBe(true);
     expect(again.session?.id).toBe(mine.session!.id);
     expect(await sessionsOf(PB)).toHaveLength(2);
+  });
+});
+
+describe("a run with no object, started from a goal's check", () => {
+  const PROJECT = randomUUID();
+  const goal = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
+       values ($1, $2, $3, 'Launch', '{}'::jsonb, '1', 'active', $4::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [
+        id,
+        PROJECT,
+        USER,
+        JSON.stringify(
+          ["live", "fast"].map((key) => ({
+            key,
+            statement: `It is ${key}`,
+            check: { kind: "human" },
+          }))
+        ),
+      ]
+    );
+    return id;
+  };
+
+  it("is that check's one live run: asked again it answers that run; another check, another goal and 'start another' start", async () => {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at) values ($1, $2, $3, 'Website', 'active', now(), now())`,
+      [PROJECT, USER, WS]
+    );
+    const [trackId, otherGoal] = [await goal(), await goal()];
+    const playbookId = randomUUID();
+    await insertPlaybook(playbookId, "Test with outsiders", []);
+    const run = (track: string, key: string, startAnother?: boolean) =>
+      as(USER).run({
+        playbookId,
+        workspaceId: WS,
+        trackId: track,
+        goalCriterionKeys: [key],
+        ...(startAnother ? { startAnother } : {}),
+      });
+    const first = await run(trackId, "live");
+    expect(first.status).toBe("running");
+    const again = await run(trackId, "live");
+    expect(again.status).toBe("already_running");
+    expect(again.session!.id).toBe(first.session!.id);
+    // It IS on that check, so nothing says it is not.
+    expect(again).not.toHaveProperty("goalCriteria");
+    expect((await run(trackId, "fast")).status).toBe("running");
+    expect((await run(otherGoal, "live")).status).toBe("running");
+    expect((await run(trackId, "live", true)).status).toBe("running");
+    expect(await sessionsOf(playbookId)).toHaveLength(4);
   });
 });

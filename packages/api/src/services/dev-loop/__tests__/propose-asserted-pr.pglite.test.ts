@@ -131,6 +131,7 @@ vi.mock("../../../lib/event-helpers.js", () => ({
 
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
+  automations,
   events,
   focusSessions,
   lifecycleTransitionOutbox,
@@ -142,8 +143,12 @@ import {
   registerReactionStateSource,
 } from "@synap/jobs/utils/reactions.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import { FIXES_FINDING_AUTOMATION as CARD } from "../../../../../jobs/src/workers/__fixtures__/fixes-finding-automation.js";
 import { runDevLoopObservation } from "../run-observation.js";
-import { retireAcceptFactProposals } from "../../observations/accept-unverified-fact.js";
+import {
+  proposeAcceptFact,
+  retireAcceptFactProposals,
+} from "../../observations/accept-unverified-fact.js";
 
 const USER = "user-1";
 const AGENT = "agent-ci";
@@ -229,6 +234,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(events as unknown as PgTable));
   await h.client!.exec(pgliteTableDdl(proposals as unknown as PgTable));
   await h.client!.exec(pgliteTableDdl(waits as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(automations as unknown as PgTable));
 }, 120_000);
 afterAll(async () => {
   await h.client?.close();
@@ -239,6 +245,7 @@ beforeEach(async () => {
   // names the same PR would be swept (or proposed) too.
   await q(`delete from proposals`);
   await q(`delete from focus_sessions`);
+  await q(`delete from automations`);
   h.perm.length = 0;
   registerReactionStateSource(
     async () => new Map([[OUTCOME_MET_REACTION_ID, false]])
@@ -324,6 +331,53 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
     expect(await acceptProposals()).toHaveLength(1);
   });
 
+  it("keyless and sha-keyed facts for ONE hold file ONE proposal (dedupe on the hold ref)", async () => {
+    const ask = (
+      eventId: string,
+      type: string,
+      factKey: string | null,
+      holdTarget: string
+    ) =>
+      proposeAcceptFact({
+        userId: USER,
+        eventId,
+        factKey,
+        holdTarget,
+        fact: {
+          type,
+          subjectRef: "r",
+          subjectType: "observation",
+          data: {},
+          occurredAt: null,
+          workspaceId: null,
+        },
+        title: "t",
+        reasoning: "r",
+      });
+    // A snapshot has no key: each post is its own `event:<id>`.
+    const first = await ask("s1", "dev.repo_snapshot", null, "main:o/r");
+    const second = await ask("s2", "dev.repo_snapshot", null, "main:o/r");
+    expect(second).toMatchObject({
+      proposalId: first.proposalId,
+      created: false,
+    });
+    // A CI run's key carries a sha: new key per run, same job hold.
+    const ci1 = await ask(
+      "c1",
+      "dev.ci_finished",
+      "dev.ci_finished:o/r@aaa",
+      "job:x"
+    );
+    const ci2 = await ask(
+      "c2",
+      "dev.ci_finished",
+      "dev.ci_finished:o/r@bbb",
+      "job:x"
+    );
+    expect(ci2).toMatchObject({ proposalId: ci1.proposalId, created: false });
+    expect(await acceptProposals()).toHaveLength(2);
+  });
+
   it("a fact about ANOTHER PR files its own proposal", async () => {
     await seed([prSlot(255), prSlot(256)]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
@@ -357,6 +411,42 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
   it("a fact no slot and no hold waits on files nothing", async () => {
     await seed([]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    expect(await acceptProposals()).toHaveLength(0);
+  });
+
+  it("the person's automation that would move the records a merged body names files ONE proposal, and moves nothing (finding 56960c4a)", async () => {
+    await seed([]);
+    await q(
+      `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition, state)
+       values ($1, $2, null, $3, 'active', 'event', $4::jsonb, $5::jsonb, $6::jsonb)`,
+      [
+        randomUUID(),
+        CARD.name,
+        USER,
+        JSON.stringify(CARD.triggerConfig),
+        JSON.stringify(CARD.flowDefinition),
+        JSON.stringify(CARD.state),
+      ]
+    );
+    await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", {
+        data: merged({ body: "Fixes-finding: 630ff4f7" }),
+      })
+    );
+    const filed = await acceptProposals();
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed[0]!.data)).toContain(CARD.name);
+
+    // A body that names nothing asks nothing.
+    await q(`delete from proposals`);
+    await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", {
+        data: merged({ body: "No finding named." }),
+        factKey:
+          "dev.pr_merged:synap-core/backend#255@2026-12-21T11:00:00.000Z",
+        eventId: "ev-2",
+      })
+    );
     expect(await acceptProposals()).toHaveLength(0);
   });
 

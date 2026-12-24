@@ -52,7 +52,8 @@ import {
 } from "../package-dependency-resolver.js";
 import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
 import { officialCatalogCondition } from "./catalog-cache-query.js";
-import { findContainerByAddress } from "./container-address.js";
+import { findInstalledFor } from "./container-address.js";
+import { openPackage, type OpenedPackage } from "./package-element.js";
 import { loadCapabilityTemplate } from "./create-from-definition.js";
 import {
   marketSourceGate,
@@ -153,9 +154,9 @@ export async function planPackInstall(
       );
       return null;
     }
-    let listed: Record<string, unknown>;
+    let listed: OpenedPackage;
     try {
-      listed = await resolveListedDefinition(entry);
+      listed = openPackage(kind, await resolveListedDefinition(entry));
     } catch (err) {
       fail(
         slug,
@@ -346,14 +347,16 @@ export async function planPackInstall(
       present = !!row;
     } else if (kind === "capability") {
       present =
-        !!(await findContainerByAddress(db, {
+        !!(await findInstalledFor(db, {
           templateKey: slug,
           workspaceId: null,
+          source: sourceId,
         })) ||
         (input.workspaceId
-          ? !!(await findContainerByAddress(db, {
+          ? !!(await findInstalledFor(db, {
               templateKey: slug,
               workspaceId: input.workspaceId,
+              source: sourceId,
             }))
           : false);
     } else {

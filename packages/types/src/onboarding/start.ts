@@ -15,18 +15,28 @@ import { PRESENCE_ENFORCE_MIN_WAYS } from "../presence/index.js";
 
 export const START_STEP_IDS = [
   "start:intent",
-  // Two ways to confirm it's you, before anything else is set (founder,
-  // 7 Nov 2026, session 539e519b): a pod starts in `enforce`, and an owner
-  // with one way in is locked out the day it fails (finding 7bf25c2e). Done
-  // once the owner holds two ways in, or went past it ("Skip for now"; the
-  // top bar keeps saying so until they do).
+  // The tools the pod runs on: done once one is installed on the pod, or the
+  // person went past it (Continue or Skip). (Admin onboarding, one flow,
+  // founder plan 22 Dec 2026, document 07f25702.)
+  "start:tools",
+  // The person's first project: done once they own one, or went past it.
+  "start:projects",
+  // The apps that now apply: done only when the person went past it (no pod
+  // fact says "seen the apps").
+  "start:apps",
+  // The person's AI: done once a value was recorded (Continue or Skip), or
+  // an AI is connected for them (a pod fact: a live key an agent or a
+  // computer holds for them). A failed read (null) never marks it done.
+  "start:ai",
+  // Two ways to confirm it's you, LAST (the plan moved security after the
+  // work; the top bar keeps saying so until it is done): a pod starts in
+  // `enforce`, and an owner with one way in is locked out the day it fails
+  // (finding 7bf25c2e). Done once the owner holds two ways in, or went past
+  // it ("Skip for now").
   "start:access",
-  // The pod's notable defaults, shown once as switches the owner may change
-  // (founder, 5 Nov 2026, session b064a220).
-  "start:defaults",
-  // Pod admin's onboarding ends here (founder, 7 Nov 2026, session
-  // 539e519b): the work itself (views, a first space, an agent, the first
-  // session) is the desktop's and Relay's, never a pod admin page.
+  // The journey's own status. `start:defaults` left the trail (22 Dec 2026):
+  // a stored id of it, or any unknown id, is ignored; the next step is
+  // always derived from facts.
   "start:done",
 ] as const;
 export type StartStepId = (typeof START_STEP_IDS)[number];
@@ -37,10 +47,18 @@ export interface StartValues {
   v: 1;
   intent?: { slug: string; source: "cloud" | "here"; at: string };
   /**
-   * The owner went past the defaults step (Continue). The switches
-   * themselves are written by each setting's own door, never here.
+   * LEGACY: the owner went past the retired defaults step. Kept readable
+   * because stored journeys carry it; no step reads or writes it any more.
    */
   defaults?: { at: string };
+  /** The person went past the tools step (Continue or Skip). */
+  tools?: { at: string };
+  /** The person went past the projects step (Continue or Skip). */
+  projects?: { at: string };
+  /** The person went past the apps step (Continue or Skip). */
+  apps?: { at: string };
+  /** The person went past the connect-your-AI step (Continue or Skip). */
+  ai?: { at: string };
   /**
    * The owner went past the secure-access step (Continue, or "Skip for now"
    * with fewer than two ways in). The ways themselves are added through each
@@ -71,6 +89,22 @@ export interface StartFacts {
    * the pod could not count them: a failed read never marks the step done.
    */
   waysIn: number | null;
+  /**
+   * Tools installed on the pod (as the person can see them), or null when
+   * the read failed: a failed read never marks the step done, and 0 (an
+   * empty pod) is a different fact from null.
+   */
+  toolsInstalled: number | null;
+  /**
+   * Projects the person owns, or null when the read failed (same rule as
+   * `toolsInstalled`).
+   */
+  projectsCount: number | null;
+  /**
+   * AIs connected for the person (a live key an agent or a computer holds
+   * for them), or null when the read failed (same rule as `toolsInstalled`).
+   */
+  agentsConnected: number | null;
   journeyStatus:
     "offered" | "active" | "completed" | "dismissed" | string | null;
 }
@@ -83,15 +117,28 @@ export interface StartStepState {
 /** The §2.2 table. One rule per step; each reads facts, never a stored "done". */
 const DONE_RULES: Record<StartStepId, (f: StartFacts) => boolean> = {
   "start:intent": (f) => !!f.values?.intent,
+  "start:tools": (f) =>
+    !!f.values?.tools || (f.toolsInstalled !== null && f.toolsInstalled > 0),
+  "start:projects": (f) =>
+    !!f.values?.projects || (f.projectsCount !== null && f.projectsCount > 0),
+  "start:apps": (f) => !!f.values?.apps,
+  "start:ai": (f) =>
+    !!f.values?.ai || (f.agentsConnected !== null && f.agentsConnected > 0),
   "start:access": (f) =>
     !!f.values?.access ||
     (f.waysIn !== null && f.waysIn >= PRESENCE_ENFORCE_MIN_WAYS),
-  "start:defaults": (f) => !!f.values?.defaults,
   "start:done": (f) => f.journeyStatus === "completed",
 };
 
 export function deriveStartSteps(facts: StartFacts): StartStepState[] {
-  return START_STEP_IDS.map((id) => ({ id, done: DONE_RULES[id](facts) }));
+  // A finished journey has nothing left to do: an old completed journey has no
+  // `values.apps`, and would otherwise send the person back into the steps.
+  const finished =
+    facts.journeyStatus === "completed" || facts.journeyStatus === "dismissed";
+  return START_STEP_IDS.map((id) => ({
+    id,
+    done: finished || DONE_RULES[id](facts),
+  }));
 }
 
 /** The first step not done, or null when every step is. */

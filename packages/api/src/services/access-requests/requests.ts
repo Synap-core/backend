@@ -35,6 +35,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { and, db, desc, eq, gt, inArray, or } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   accessRefusals,
   accessRequests,
@@ -445,18 +446,35 @@ async function decide(
   actorId: string,
   now: number
 ): Promise<boolean> {
-  const moved = await db
-    .update(accessRequests)
-    .set({
-      status,
-      decidedByUserId: actorId,
-      decidedAt: new Date(now),
-      updatedAt: new Date(now),
-    })
-    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
-    .returning({ id: accessRequests.id });
+  // The decision and its fact commit together: the sessions that wait on this
+  // request are lifted from the fact (`access-block.ts`).
+  const owed = await db.transaction(async (tx) => {
+    const moved = await tx
+      .update(accessRequests)
+      .set({
+        status,
+        decidedByUserId: actorId,
+        decidedAt: new Date(now),
+        updatedAt: new Date(now),
+      })
+      .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
+      .returning({ id: accessRequests.id });
+    if (moved.length === 0) return null;
+    return oweEvent(tx, {
+      subjectType: "access_request",
+      action: "decided",
+      subjectId: id,
+      userId: actorId,
+      workspaceId: null,
+      source: "api",
+      at: new Date(now),
+      data: { requestId: id, status, decidedByUserId: actorId },
+      delivery: "full",
+    });
+  });
+  if (owed) await dispatchOwed(owed);
   // Compare-and-set: true for the ONE decision that closed it.
-  return moved.length > 0;
+  return owed !== null;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -540,6 +558,8 @@ async function widenRequestLimits(
       agentUserId: step.userId,
       permissions: add,
       actorId,
+      // The person pressing Allow decides this limit too (all-or-nothing).
+      byApproval: true,
       // A computer's keys bound the agents it hosts: widening its limit
       // never re-grants them (a widening narrows nothing).
       regrantKeys: step === gap.limit,

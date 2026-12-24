@@ -1,31 +1,30 @@
 "use client";
 
 /**
- * "Add a source": a step flow, one question per screen (page grammar, Island;
- * pod document 2168f4cf §2: intent first, package first, or from scratch).
- * The step lives in the address (`?intent=&step=&service=`), so Back works
- * and a reload lands where the person was; every decision is
- * `add-source-model.ts`, this file only draws.
+ * "Add a source": ONE grid with two halves, then the step of the way chosen
+ * (Sources redesign, pod document 71c39d04). The step lives in the address
+ * (`?intent=&step=&service=`), so Back works and a reload lands where the
+ * person was; every decision is `add-source-model.ts`, this file only draws.
  *
- *   1. What do you want to bring in? One row per intake type, then
- *      "Something else". No read.
- *   2. Which service sends your {plural}? `connectors.intakeOffers`; each row
- *      a door: a connected one opens where it shows, an installed one goes
- *      on to connect it, an installable one opens the Marketplace modal on
- *      its package and goes on once the pod installed it. The last row is
- *      "From scratch": How will it reach the pod? (a pod admin's answers;
- *      a member sees them refused, with why).
- *   3. Connect it: the one connect widget (`ProviderConnectSection`); for
- *      a package that connects with a key, its own steps for getting one and
- *      ONE masked field (`capabilities.credentials.add`: the key goes to the
- *      vault, tied to the package); for a feed or a JSON API, its address
- *      (and the API's key, if any) and a space (`sourceConfigs.create`, the
- *      key sent inline so the pod keeps it in the vault), tested
- *      (`sourceConfigs.testConnection`) before it is done, removed again
- *      (`sourceConfigs.delete`) when the test fails; for a webhook, a name
- *      and a space, then the minted address shown once.
- *   4. What comes in, and Done (the connection's page). A key, a feed or an
- *      API lands on the new source's page.
+ *   grid  From a tool: `connectors.intakeOffers` (every intake type, one
+ *         read) as tiles with their logos, searchable, with ONE "What comes
+ *         in" filter chip (`?intent=`). A connected tool opens its page, an
+ *         installed one goes on to connect it, an installable one opens the
+ *         Marketplace modal on its package and goes on once the pod installed
+ *         it. From an address: a feed, a JSON address, an address that
+ *         receives (a pod admin's; a member sees them refused, with why).
+ *   then  Connect it: the one connect widget (`ProviderConnectSection`); for
+ *         a package that connects with a key, its own steps for getting one
+ *         and ONE masked field (`capabilities.credentials.add`: the key goes
+ *         to the vault, tied to the package); for a feed or a JSON API, its
+ *         address (and the API's key, if any) and a space
+ *         (`sourceConfigs.createAndFollow`, the key sent inline so the pod
+ *         keeps it in the vault), tested (`sourceConfigs.testConnection`)
+ *         before it is done, removed again (`sourceConfigs.delete`) when the
+ *         test fails; for a webhook, a name and a space, then the minted
+ *         address shown once.
+ *   done  What comes in, and Done (the connection's page). A key, a feed or
+ *         an API lands on the new source's page.
  *
  * The sign-in opens in another tab and this page waits (the widget's own
  * return path: `onChange` runs when the account reads connected), so the
@@ -47,13 +46,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import {
-  nounInSentence,
-  resolveObjectNounPlural,
-} from "@synap-core/types/vocabulary";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import {
   useConsoleLocale,
@@ -63,8 +59,13 @@ import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect"
 import { readableError } from "../../../../../lib/format";
 import { navHref } from "../../../../../lib/console-nav";
 import { PageShell } from "../../../components/page-header";
+import { FilterChip, FilterRow } from "../../../components/filter-chip";
+
 import {
-  ResourceRow,
+  ListSearch,
+  useDebouncedQuery,
+} from "../../../components/list-search-box";
+import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
@@ -81,15 +82,18 @@ import {
   useProviderConnect,
 } from "../../../../_lib/connect/provider-connect";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
+import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
   backHref,
   capRows,
   createRefusalOf,
   doneHref,
   flowHref,
-  intentRows,
+  gridTools,
+  INTAKE_FILTERS,
   keyParamOf,
   offerDoor,
+  offerOpenDoor,
   offersView,
   onlySpace,
   readFlow,
@@ -100,7 +104,9 @@ import {
   serviceEntries,
   sourcesOfIntake,
   stepPosition,
-  testOutcomeOf,
+  firstSyncPollMs,
+  firstSyncView,
+  followOutcomeOf,
   vaultKeyCall,
   vaultView,
   webhookFormReady,
@@ -137,29 +143,28 @@ export function AddSource() {
     <PageShell width="personal">
       <div
         data-add-source={step}
-        className="mx-auto flex max-w-xl flex-col gap-5"
+        className={`mx-auto flex flex-col gap-5 ${
+          step === "grid" ? "max-w-3xl" : "max-w-xl"
+        }`}
       >
-        {step === "intent" && <IntentStep />}
-        {step === "offers" && flow.intent && <OffersStep flow={flow} />}
-        {step === "scratch" && <ScratchStep flow={flow} />}
+        {step === "grid" && <GridStep flow={flow} />}
         {step === "service" && flow.service && (
           <ConnectStep flow={flow} service={flow.service} />
         )}
-        {step === "vault" && flow.intent && flow.service && (
-          <VaultStep flow={flow} intake={flow.intent} offerKey={flow.service} />
+        {step === "vault" && flow.service && (
+          <VaultStep flow={flow} offerKey={flow.service} />
         )}
         {(step === "feed" || step === "api") && (
           <ScratchFormStep key={step} flow={flow} way={step} />
         )}
         {step === "webhook" && (
-          <WebhookStep flow={flow} onMinted={setMinted} onBack={back} />
+          <WebhookStep onMinted={setMinted} onBack={back} />
         )}
-        {step === "minted" && minted && (
-          <MintedStep flow={flow} minted={minted} />
+        {step === "minted" && minted && <MintedStep minted={minted} />}
+        {step === "synced" && flow.service && (
+          <SyncedStep sourceId={flow.service} />
         )}
-        {step === "done" && flow.service && (
-          <DoneStep flow={flow} service={flow.service} />
-        )}
+        {step === "done" && flow.service && <DoneStep service={flow.service} />}
       </div>
     </PageShell>
   );
@@ -167,15 +172,13 @@ export function AddSource() {
 
 function StepHead({
   step,
-  intent,
   title,
 }: {
   step: FlowStep | "minted";
-  intent: string | null;
   title: string;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const { n, total } = stepPosition(step, intent);
+  const { n, total } = stepPosition(step);
   return (
     <header className="flex flex-col gap-1">
       <p className="type-meta text-foreground/65">
@@ -259,79 +262,13 @@ function IntakeChips({
   );
 }
 
-/**
- * A step's list: pod admin's own rows (`ResourceRow`), each a real button
- * on its primary line (Enter and Space, the focus ring, the subline and the
- * state read with the name), a click anywhere on the row pressing it.
- * The container draws the rules between rows.
- */
-function RowList({ children }: { children: ReactNode }) {
-  return (
-    <ul className="-mx-3 flex flex-col divide-y divide-foreground/[0.05]">
-      {children}
-    </ul>
-  );
-}
-
-// ─── Step 1: what comes in ──────────────────────────────────────────
-
-function IntentStep() {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
-  const names = useIntakeNames();
-  const [query, setQuery] = useState("");
-  const rows = intentRows(query, names);
-  return (
-    <>
-      <StepHead step="intent" intent={null} title={t("intent.title")} />
-      <Input
-        size="sm"
-        radius="md"
-        aria-label={t("intent.search")}
-        placeholder={t("intent.search")}
-        value={query}
-        onValueChange={setQuery}
-        isClearable
-      />
-      <RowList>
-        {rows.map((key) => (
-          <li key={key} data-add-intent={key}>
-            <ResourceRow
-              primary={names[key] ?? resolveObjectNounPlural(key)}
-              onSelect={() =>
-                router.push(flowHref({ step: "offers", intent: key }))
-              }
-            />
-          </li>
-        ))}
-        <li data-add-intent="else">
-          <ResourceRow
-            primary={t("intent.else")}
-            secondary={t("intent.elseWhy")}
-            onSelect={() => router.push(flowHref({ step: "scratch" }))}
-          />
-        </li>
-      </RowList>
-      {rows.length === 0 && (
-        <p className="type-caption text-foreground/70">
-          {t("intent.none", { query: query.trim() })}
-        </p>
-      )}
-      <BackButton
-        flow={{ step: "intent", intent: null, service: null }}
-        cancel
-      />
-    </>
-  );
-}
-
-// ─── Step 2: who brings it ──────────────────────────────────────────
+// ─── The grid ───────────────────────────────────────────────────────
 
 /** Follow an offer's door; the Marketplace modal for a package. */
-function useFollowDoor(intake: string) {
+function useFollowDoor() {
   const router = useRouter();
   const market = useMarketplaceModal();
-  const offersKey = getQueryKey(trpc.connectors.intakeOffers, { intake });
+  const offersKey = getQueryKey(trpc.connectors.intakeOffers, {});
   const follow = (door: OfferDoor): void => {
     if (door.kind !== "market") {
       router.push(door.href);
@@ -354,7 +291,7 @@ function useFollowDoor(intake: string) {
   return { follow, market };
 }
 
-/** An offer's state as the row's pill; installed with nothing to connect: none. */
+/** An offer's state as the tile's mark; installed with nothing to connect: none. */
 function useOfferStatus(): (
   offer: OfferInput
 ) => { kind: StatusKind; label: string } | undefined {
@@ -372,14 +309,23 @@ function useOfferStatus(): (
   };
 }
 
-function OffersStep({ flow }: { flow: FlowState }) {
-  const intake = flow.intent!;
+const TILE_CLASS =
+  "flex h-full w-full flex-col items-start gap-1.5 rounded-lg p-3 text-left ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+
+/**
+ * Add a source: ONE grid, two halves. From a tool: the services of
+ * `connectors.intakeOffers` (every intake type, one read), searchable, with
+ * "What comes in" as ONE filter chip (the address's `?intent=`). From an
+ * address: a feed, a JSON address, an address that receives.
+ */
+function GridStep({ flow }: { flow: FlowState }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
-  const locale = useConsoleLocale();
-  const plural = nounInSentence(resolveObjectNounPlural(intake, locale));
+  const names = useIntakeNames();
+  const isAdmin = useConsoleRole() === "admin";
+  const search = useDebouncedQuery();
   const read = trpc.connectors.intakeOffers.useQuery(
-    { intake },
+    {},
     { retry: false, staleTime: 30_000 }
   );
   useEffect(() => {
@@ -390,182 +336,265 @@ function OffersStep({ flow }: { flow: FlowState }) {
     isError: read.isError,
     data: read.data,
   });
-  const { follow, market } = useFollowDoor(intake);
+  const { follow, market } = useFollowDoor();
+  const statusOf = useOfferStatus();
   const [all, setAll] = useState(false);
-  const scratchRow = (
-    <ResourceRow
-      Icon={Webhook}
-      primary={t("scratch.row")}
-      secondary={t("scratch.rowWhy")}
-      onSelect={() =>
-        router.push(flowHref({ step: "scratch", intent: intake }))
-      }
-    />
-  );
+  const answers = scratchAnswers(isAdmin, flow.intent);
+  const tools =
+    view.state === "rows"
+      ? gridTools(view.rows, {
+          intake: flow.intent,
+          query: search.query,
+          service: flow.service,
+        })
+      : [];
+  const { shown, hidden } = capRows(tools, all);
   return (
     <>
-      <StepHead
-        step="offers"
-        intent={intake}
-        title={t("offers.title", { plural })}
-      />
-      {view.state === "loading" && <ResourceRowSkeleton />}
-      {view.state === "failed" && (
-        <ResourceRowError
-          message={t("offers.failed", { plural })}
-          retrying={read.isFetching}
-          onRetry={() => void read.refetch()}
+      <StepHead step="grid" title={t("grid.title")} />
+      <p className="type-caption text-foreground/70">{t("grid.sub")}</p>
+      <section
+        data-add-half="tools"
+        aria-labelledby="add-from-tool"
+        className="flex flex-col gap-3"
+      >
+        <h2 id="add-from-tool" className="type-section text-foreground">
+          {t("grid.tools")}
+        </h2>
+        <FilterRow
+          className=""
+          search={
+            <ListSearch
+              value={search.input}
+              onChange={search.setInput}
+              label={t("grid.search")}
+              className=""
+            />
+          }
+          filters={
+            <FilterChip
+              label={t("grid.chips")}
+              allLabel={t("grid.chips")}
+              param="intent"
+              value={flow.intent}
+              options={INTAKE_FILTERS.map((k) => ({
+                id: k,
+                label: names[k] ?? resolveObjectNounPlural(k),
+              }))}
+            />
+          }
         />
-      )}
-      {view.state === "empty" && (
-        <>
-          <p className="type-caption text-foreground/70">
-            {t("offers.empty", { plural })}
-          </p>
-          <RowList>
-            <li data-add-scratch="">{scratchRow}</li>
-          </RowList>
-          <div>
-            <Button
-              size="sm"
-              variant="flat"
-              radius="md"
-              onPress={() =>
-                market
-                  ? market.open({ filter: { kind: "capability" } })
-                  : router.push(navHref("marketplace"))
+        {flow.service && (
+          <p className="type-meta text-foreground/70" data-grid-service="">
+            {t("grid.service", { service: resolveServiceName(flow.service) })}{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() =>
+                router.replace(flowHref({ step: "grid", intent: flow.intent }))
               }
             >
-              {t("offers.browse")}
-            </Button>
-          </div>
-        </>
-      )}
-      {view.state === "rows" && (
-        <OfferRows
-          rows={view.rows}
-          unavailable={view.unavailable}
-          intake={intake}
-          all={all}
-          onToggleAll={() => setAll(!all)}
-          follow={follow}
-          scratchRow={scratchRow}
-        />
-      )}
-      <BackButton flow={flow} />
-    </>
-  );
-}
-
-function OfferRows({
-  rows,
-  unavailable,
-  intake,
-  all,
-  onToggleAll,
-  follow,
-  scratchRow,
-}: {
-  rows: OfferInput[];
-  unavailable: ("installed" | "providers" | "catalog")[];
-  intake: string;
-  all: boolean;
-  onToggleAll: () => void;
-  follow: (door: OfferDoor) => void;
-  scratchRow: ReactNode;
-}) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const { shown, hidden } = capRows(rows, all);
-  const statusOf = useOfferStatus();
-  return (
-    <>
-      {unavailable.length > 0 && (
-        <p
-          role="status"
-          data-offers-unavailable=""
-          className="type-meta text-status-down"
-        >
-          {t("offers.unavailable", {
-            places: unavailable.map((u) => t(`offers.place.${u}`)).join(", "),
-          })}
-        </p>
-      )}
-      <RowList>
-        {shown.map((offer) => (
-          <li
-            key={offer.key}
-            data-add-offer={offer.key}
-            data-offer-state={offer.state}
+              {t("grid.allTools")}
+            </button>
+          </p>
+        )}
+        {view.state === "loading" && <ResourceRowSkeleton />}
+        {view.state === "failed" && (
+          <ResourceRowError
+            message={t("grid.failed")}
+            retrying={read.isFetching}
+            onRetry={() => void read.refetch()}
+          />
+        )}
+        {view.state === "empty" && (
+          <>
+            <p className="type-caption text-foreground/70">{t("grid.empty")}</p>
+            <div>
+              <Button
+                size="sm"
+                variant="flat"
+                radius="md"
+                onPress={() =>
+                  market
+                    ? market.open({ filter: { kind: "capability" } })
+                    : router.push(navHref("marketplace"))
+                }
+              >
+                {t("grid.browse")}
+              </Button>
+            </div>
+          </>
+        )}
+        {view.state === "rows" && (
+          <>
+            {view.unavailable.length > 0 && (
+              <p
+                role="status"
+                data-offers-unavailable=""
+                className="type-meta text-status-down"
+              >
+                {t("grid.unavailable", {
+                  places: view.unavailable
+                    .map((u) => t(`grid.place.${u}`))
+                    .join(", "),
+                })}
+              </p>
+            )}
+            {tools.length === 0 ? (
+              <p className="type-caption text-foreground/70">
+                {t("grid.none")}
+              </p>
+            ) : (
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {shown.map((offer) => {
+                  const status = statusOf(offer);
+                  const openDoor = offerOpenDoor(offer, flow.intent);
+                  return (
+                    <li
+                      key={offer.key}
+                      data-add-offer={offer.key}
+                      data-offer-state={offer.state}
+                    >
+                      <button
+                        type="button"
+                        className={TILE_CLASS}
+                        onClick={() => follow(offerDoor(offer, flow.intent))}
+                      >
+                        <ServiceMark
+                          service={offer.providerId ?? offer.key}
+                          size={24}
+                          decorative
+                        />
+                        <span className="type-body font-medium text-foreground">
+                          {offer.name}
+                        </span>
+                        <span className="type-meta text-foreground/65">
+                          {offer.intakes
+                            .map((k) => names[k] ?? resolveObjectNounPlural(k))
+                            .join(", ")}
+                        </span>
+                        {status && (
+                          <span
+                            className={`type-meta ${
+                              status.kind === "healthy"
+                                ? "text-status-healthy"
+                                : "text-foreground/65"
+                            }`}
+                          >
+                            {status.label}
+                          </span>
+                        )}
+                        {openDoor && (
+                          <span className="type-meta font-medium text-primary">
+                            {t("tile.addAnother")}
+                          </span>
+                        )}
+                      </button>
+                      {openDoor && (
+                        <button
+                          type="button"
+                          className="mt-1 type-meta text-foreground/70 underline-offset-2 hover:underline"
+                          onClick={() => follow(openDoor)}
+                        >
+                          {t("tile.open")} {offer.name}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {(hidden > 0 || (all && tools.length > ROW_CAP)) && (
+              <div>
+                <Button
+                  size="sm"
+                  variant="light"
+                  radius="md"
+                  onPress={() => setAll(!all)}
+                >
+                  {all
+                    ? t("grid.showFewer")
+                    : t("grid.showAll", { n: tools.length })}
+                </Button>
+              </div>
+            )}
+            {tools.length === 0 && (flow.intent || search.query) && (
+              <div>
+                <Button
+                  size="sm"
+                  variant="light"
+                  radius="md"
+                  onPress={() => {
+                    search.setInput("");
+                    if (flow.intent) router.replace(flowHref({ step: "grid" }));
+                  }}
+                >
+                  {t("grid.clear")}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <section
+        data-add-half="address"
+        aria-labelledby="add-from-address"
+        className="flex flex-col gap-3"
+      >
+        <h2 id="add-from-address" className="type-section text-foreground">
+          {t("grid.address")}
+        </h2>
+        {answers.every((a) => a.refused) ? (
+          <p
+            className="type-caption text-foreground/70"
+            data-address-refused=""
           >
-            <ResourceRow
-              leading={
-                <ServiceMark
-                  service={offer.providerId ?? offer.key}
-                  size={16}
-                  decorative
-                />
-              }
-              primary={offer.name}
-              status={statusOf(offer)}
-              onSelect={() => follow(offerDoor(offer, intake))}
-            />
-          </li>
-        ))}
-        <li data-add-scratch="">{scratchRow}</li>
-      </RowList>
-      {(hidden > 0 || (all && rows.length > ROW_CAP)) && (
-        <div>
-          <Button size="sm" variant="light" radius="md" onPress={onToggleAll}>
-            {all
-              ? t("offers.showFewer")
-              : t("offers.showAll", { n: rows.length })}
-          </Button>
-        </div>
-      )}
+            {t("address.adminOnly")}
+          </p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {answers.map((a) => (
+              <li key={a.way} data-add-way={a.way}>
+                {/* Refused: the lock is the mark, the reason the subline, and
+                    the tile has no door. */}
+                <button
+                  type="button"
+                  disabled={a.refused}
+                  aria-disabled={a.refused}
+                  className={`${TILE_CLASS} ${a.refused ? "opacity-60" : ""}`}
+                  onClick={a.refused ? undefined : () => router.push(a.href)}
+                >
+                  {(() => {
+                    const Icon = a.refused ? Lock : SCRATCH_ICON[a.way];
+                    return (
+                      <Icon
+                        aria-hidden
+                        className="h-6 w-6 text-foreground/55"
+                      />
+                    );
+                  })()}
+                  <span className="type-body font-medium text-foreground">
+                    {t(`scratch.${a.way}`)}
+                  </span>
+                  <span className="type-meta text-foreground/65">
+                    {t(`scratch.${a.way}Why`)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <BackButton flow={flow} cancel />
     </>
   );
 }
-
-// ─── From scratch: how will it reach the pod ────────────────────────
 
 const SCRATCH_ICON: Record<ScratchWay, LucideIcon> = {
   webhook: Webhook,
   feed: Rss,
   api: KeyRound,
 };
-
-function ScratchStep({ flow }: { flow: FlowState }) {
-  const t = useT(ADD_SOURCE_CATALOGS);
-  const router = useRouter();
-  const isAdmin = useConsoleRole() === "admin";
-  const answers = scratchAnswers(isAdmin, flow.intent);
-  return (
-    <>
-      <StepHead
-        step="scratch"
-        intent={flow.intent}
-        title={t("scratch.title")}
-      />
-      <RowList>
-        {answers.map((a) => (
-          <li key={a.way} data-add-way={a.way}>
-            {/* Refused: the lock is the mark, the reason the subline, and
-                the row has no control (no door, no chevron). */}
-            <ResourceRow
-              Icon={a.refused ? Lock : SCRATCH_ICON[a.way]}
-              primary={t(`scratch.${a.way}`)}
-              secondary={
-                a.refused ? t("scratch.refused") : t(`scratch.${a.way}Why`)
-              }
-              onSelect={a.refused ? undefined : () => router.push(a.href)}
-            />
-          </li>
-        ))}
-      </RowList>
-      <BackButton flow={flow} />
-    </>
-  );
-}
 
 // ─── Step 3: a package that connects with a key ────────────────────
 
@@ -595,25 +624,17 @@ function Refusal({ title, detail }: { title: string; detail?: string }) {
 
 /**
  * "Connect {service}" for an installed package that connects with a key:
- * the offer is read again from its intake's list (the address holds its
+ * the offer is read again from the pod's list (the address holds its
  * key, never its capability id), the package's own steps for getting a key
  * and its own word for it come from its catalog card, and ONE masked field
  * saves it through `capabilities.credentials.add`, tied to the package.
  * The key is held in the field until that call, never in the address.
  */
-function VaultStep({
-  flow,
-  intake,
-  offerKey,
-}: {
-  flow: FlowState;
-  intake: string;
-  offerKey: string;
-}) {
+function VaultStep({ flow, offerKey }: { flow: FlowState; offerKey: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const read = trpc.connectors.intakeOffers.useQuery(
-    { intake },
+    {},
     { retry: false, staleTime: 30_000 }
   );
   useEffect(() => {
@@ -627,11 +648,7 @@ function VaultStep({
     view.state === "ready" ? view.offer.name : resolveServiceName(offerKey);
   return (
     <>
-      <StepHead
-        step="vault"
-        intent={flow.intent}
-        title={t("connect.title", { service: name })}
-      />
+      <StepHead step="vault" title={t("connect.title", { service: name })} />
       {view.state === "loading" && <ResourceRowSkeleton />}
       {view.state === "failed" && (
         <ResourceRowError
@@ -650,7 +667,7 @@ function VaultStep({
               color="primary"
               radius="md"
               className="min-h-11"
-              onPress={() => router.push(sourcesOfIntake(intake))}
+              onPress={() => router.push(sourcesOfIntake(flow.intent))}
             >
               {t("done.button")}
             </Button>
@@ -682,6 +699,7 @@ function VaultKeyForm({
   onBack: () => void;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
+  const tk = useT(KEY_USE_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
   const refusalWords = useRefusalWords();
@@ -700,19 +718,45 @@ function VaultKeyForm({
   );
   const [key, setKey] = useState("");
   const [tried, setTried] = useState(false);
+  // What saving the key did to the service's tools, said before moving on.
+  const [saved, setSaved] = useState<{ line: KeyUseLine; href: string } | null>(
+    null
+  );
   const add = trpc.capabilities.credentials.add.useMutation({
     onSuccess: (made) => {
       setKey("");
       void utils.connectors.intakeOffers.invalidate();
       void utils.connectors.sources.invalidate();
       void utils.capabilities.catalog.invalidate();
-      router.push(doneHref({ kind: "source", sourceId: made.id }));
+      const href = doneHref({ kind: "source", sourceId: made.id });
+      const line = keyUseLine(made.keyUse);
+      if (line) setSaved({ line, href });
+      else router.push(href);
     },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
   const call = vaultKeyCall(offer, key);
   const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
   const label = param?.label ?? t("vault.key");
+  if (saved) {
+    return (
+      <>
+        <p role="status" className="type-caption text-foreground/80">
+          {tk(`keyUse.${saved.line}`, { service: offer.name })}
+        </p>
+        <div>
+          <Button
+            color="primary"
+            radius="md"
+            className="min-h-11"
+            onPress={() => router.push(saved.href)}
+          >
+            {tk("keyUse.continue")}
+          </Button>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {param?.obtain && (
@@ -844,12 +888,10 @@ function ScratchFormStep({
   const [unreachable, setUnreachable] = useState<{
     detail: string | null;
   } | null>(null);
-  const create = trpc.sourceConfigs.create.useMutation({
+  const create = trpc.sourceConfigs.createAndFollow.useMutation({
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
-  const test = trpc.sourceConfigs.testConnection.useMutation();
-  const remove = trpc.sourceConfigs.delete.useMutation();
-  const busy = create.isPending || test.isPending || remove.isPending;
+  const busy = create.isPending;
   const problems = tried ? scratchProblems({ url, workspaceId }) : [];
   const call = scratchCall(way, { url, key, workspaceId });
 
@@ -857,31 +899,22 @@ function ScratchFormStep({
     setTried(true);
     setUnreachable(null);
     if (!call || busy) return;
-    let created: { id: string };
+    let result: Awaited<ReturnType<typeof create.mutateAsync>>;
     try {
-      created = await create.mutateAsync(call);
+      result = await create.mutateAsync(call);
     } catch {
-      // Said under the form (`create.error`), by its code.
+      // Said under the form (`create.error`), by its code. The pod removed
+      // what it had made: nothing is kept that could not be followed.
       return;
     }
     // The key has left the page: the pod holds it now, in the vault.
     setKey("");
-    let outcome: ReturnType<typeof testOutcomeOf>;
-    try {
-      outcome = testOutcomeOf(
-        created.id,
-        await test.mutateAsync({ id: created.id })
-      );
-    } catch {
-      outcome = { state: "failed", detail: null };
-    }
-    if (outcome.state === "ready") {
+    const outcome = followOutcomeOf(flow.intent, result);
+    if (outcome.state === "followed") {
       void utils.connectors.sources.invalidate();
       router.push(outcome.href);
       return;
     }
-    // Nothing is kept that could not be read.
-    await remove.mutateAsync({ id: created.id }).catch(() => undefined);
     setUnreachable({ detail: outcome.detail });
   };
 
@@ -890,7 +923,7 @@ function ScratchFormStep({
     : null;
   return (
     <>
-      <StepHead step={way} intent={flow.intent} title={t(`scratch.${way}`)} />
+      <StepHead step={way} title={t(`scratch.${way}`)} />
       <Input
         size="sm"
         radius="md"
@@ -982,11 +1015,7 @@ function ConnectStep({ flow, service }: { flow: FlowState; service: string }) {
   }, [connected]);
   return (
     <>
-      <StepHead
-        step="service"
-        intent={flow.intent}
-        title={t("connect.title", { service: name })}
-      />
+      <StepHead step="service" title={t("connect.title", { service: name })} />
       {connect && (
         <ProviderConnectSection
           connect={connect}
@@ -1004,11 +1033,9 @@ function ConnectStep({ flow, service }: { flow: FlowState; service: string }) {
 // ─── Step 3: a webhook ──────────────────────────────────────────────
 
 function WebhookStep({
-  flow,
   onBack,
   onMinted,
 }: {
-  flow: FlowState;
   onBack: () => void;
   onMinted: (m: Minted) => void;
 }) {
@@ -1040,11 +1067,7 @@ function WebhookStep({
     refusal === "other" ? readableError(create.error?.message) : undefined;
   return (
     <>
-      <StepHead
-        step="webhook"
-        intent={flow.intent}
-        title={t("webhook.title")}
-      />
+      <StepHead step="webhook" title={t("webhook.title")} />
       <Input
         size="sm"
         radius="md"
@@ -1084,6 +1107,11 @@ function WebhookStep({
           {t("back")}
         </Button>
       </div>
+      {!webhookFormReady(name, workspaceId) && (
+        <p className="type-meta text-foreground/65" data-webhook-missing="">
+          {t("webhook.missing")}
+        </p>
+      )}
     </>
   );
 }
@@ -1126,7 +1154,7 @@ function MintedValue({
   );
 }
 
-function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
+function MintedStep({ minted }: { minted: Minted }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -1134,7 +1162,6 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
     <>
       <StepHead
         step="minted"
-        intent={flow.intent}
         title={t("minted.title", { name: minted.name })}
       />
       <p className="type-caption text-foreground">{t("minted.once")}</p>
@@ -1181,9 +1208,90 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
   );
 }
 
+// ─── The landing of a followed feed or API ──────────────────────────
+
+/**
+ * "Source added", and whether its first read ran, is running, or failed and
+ * why: read from the subscription the pod made (`listBySourceConfig`), asked
+ * again every couple of seconds while it runs. A failed read says so; it is
+ * never drawn as "nothing yet".
+ */
+function SyncedStep({ sourceId }: { sourceId: string }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const locale = useConsoleLocale();
+  const router = useRouter();
+  const read = trpc.sourceSubscriptions.listBySourceConfig.useQuery(
+    { sourceConfigId: sourceId },
+    {
+      retry: false,
+      refetchInterval: (query) =>
+        firstSyncPollMs(
+          firstSyncView(
+            {
+              isLoading: false,
+              isError: query.state.status === "error",
+              data: query.state.data,
+            },
+            new Date()
+          )
+        ),
+    }
+  );
+  const view = firstSyncView(
+    { isLoading: read.isLoading, isError: read.isError, data: read.data },
+    new Date()
+  );
+  return (
+    <>
+      <StepHead step="synced" title={t("synced.title")} />
+      <div data-first-sync={view.state} className="flex flex-col gap-1">
+        {view.state === "loading" || view.state === "running" ? (
+          <p className="type-caption text-foreground/70" role="status">
+            {t("synced.checking")}
+          </p>
+        ) : view.state === "readFailed" ? (
+          <ResourceRowError
+            message={t("synced.readFailed")}
+            retrying={read.isFetching}
+            onRetry={() => void read.refetch()}
+          />
+        ) : view.state === "failed" ? (
+          <Refusal
+            title={t("synced.failed")}
+            detail={readableError(view.detail)}
+          />
+        ) : view.state === "synced" ? (
+          <p className="type-caption text-foreground/70">
+            {t("synced.ran", {
+              time: view.at.toLocaleTimeString(locale, {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            })}
+          </p>
+        ) : (
+          <p className="type-caption text-foreground/70">
+            {t(`synced.${view.state}`)}
+          </p>
+        )}
+      </div>
+      <div>
+        <Button
+          color="primary"
+          radius="md"
+          className="min-h-11"
+          onPress={() => router.push(doneHref({ kind: "source", sourceId }))}
+        >
+          {t("synced.open")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 // ─── The landing ─────────────────────────────────────────────────────────
 
-function DoneStep({ flow, service }: { flow: FlowState; service: string }) {
+function DoneStep({ service }: { service: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const { q, entries } = useServices();
@@ -1204,7 +1312,6 @@ function DoneStep({ flow, service }: { flow: FlowState; service: string }) {
     <>
       <StepHead
         step="done"
-        intent={flow.intent}
         title={t("done.title", {
           service: entry?.name ?? resolveServiceName(service),
         })}

@@ -33,9 +33,27 @@
  *  - `dryRun: true` computes the full report without writing anything.
  */
 
+import { CATALOG_SOURCE_KEY, SYNAP_CATALOG } from "./container-address.js";
 import { createLogger } from "@synap-core/core";
-import { db, eq, and, inArray, drizzleSql } from "@synap/database";
-import { capabilities, skills, tools, links } from "@synap/database/schema";
+import {
+  db,
+  eq,
+  and,
+  or,
+  isNotNull,
+  isNull,
+  liveLinkWhere,
+  inArray,
+  drizzleSql,
+} from "@synap/database";
+import {
+  automations,
+  capabilities,
+  links,
+  playbooks,
+  skills,
+  tools,
+} from "@synap/database/schema";
 import type { ToolVerbCatalogEntry } from "@synap/database/schema";
 import type { CapabilityDefinition } from "@synap/playbooks";
 
@@ -48,7 +66,9 @@ import {
   deriveToolVerbs,
   declaredContainerMetadata,
   GRANT_DEFAULT_EXEC_MODE,
+  type CapabilityDefinitionWithPlaybooks,
 } from "./create-from-definition.js";
+import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { knownIntentSetFor } from "./intent-registry.js";
 import {
   capabilityDefinitionDrift,
@@ -104,6 +124,11 @@ export interface CapabilityReconcileReport {
   /** Drift detected but re-apply could not safely resolve it (e.g. a required
    *  param the reconcile has no value for) — reported, never forced. */
   conflicts: CapabilityReconcileEntry[];
+  /**
+   * Pod-wide, switched off, beside the one a space uses: left as it is, for a
+   * person to remove. Absent when there is none.
+   */
+  secondCopies?: CapabilityReconcileEntry[];
 }
 
 /**
@@ -272,12 +297,86 @@ export function skillsAnUpdateMovesToBox(
     .map((s) => s.name);
 }
 
+/**
+ * What of `def` starts by itself and is not in the container's space: its
+ * automations, and its active playbooks that declare a trigger (which compile
+ * into live automations). Matched by the applier's own keys (name, any case,
+ * in the space), plus the container's members, so an automation installed in a
+ * space by a pod-wide container is not called missing. Missing means the
+ * template added it, or a person renamed or deleted it: either way an
+ * automatic pass must not create it.
+ */
+async function missingSelfStarters(
+  def: CapabilityDefinitionWithPlaybooks,
+  container: { id: string; workspaceId: string | null }
+): Promise<{ automations: Set<string>; playbooks: Set<string> }> {
+  const startsItself = (def.playbooks ?? []).filter((p) => {
+    const process = readPlaybookProcess(p.subjectProfile);
+    return (
+      p.status === "active" && (!!p.schedule || process.activators.length > 0)
+    );
+  });
+  const missingOf = async (
+    table: typeof automations,
+    partType: "automation" | "playbook",
+    names: string[]
+  ): Promise<Set<string>> => {
+    if (names.length === 0) return new Set();
+    const members = await db
+      .select({ fromId: links.fromId })
+      .from(links)
+      .where(
+        and(
+          eq(links.toType, "capability"),
+          eq(links.toId, container.id),
+          eq(links.linkType, "member_of"),
+          eq(links.fromType, partType),
+          liveLinkWhere()
+        )
+      );
+    const inSpace = container.workspaceId
+      ? eq(table.workspaceId, container.workspaceId)
+      : isNull(table.workspaceId);
+    const rows = await db
+      .select({ name: table.name })
+      .from(table)
+      .where(
+        members.length > 0
+          ? or(
+              inSpace,
+              inArray(
+                table.id,
+                members.map((m) => m.fromId)
+              )
+            )
+          : inSpace
+      );
+    const have = new Set(rows.map((r) => r.name.toLowerCase()));
+    return new Set(names.filter((n) => !have.has(n.toLowerCase())));
+  };
+  return {
+    automations: await missingOf(
+      automations,
+      "automation",
+      (def.automations ?? []).map((a) => a.name)
+    ),
+    playbooks: await missingOf(
+      // The two columns read here (`workspaceId`, `name`) are the same.
+      playbooks as unknown as typeof automations,
+      "playbook",
+      startsItself.map((p) => p.name)
+    ),
+  };
+}
+
 /** Build the acting Context for a governed re-apply of ONE container. Mirrors
  * `ensureSynapCoreCapability`'s inline operator ctx: attribute the write to the
  * container's own creator, scoped to its own workspace (null = pod-wide). */
 function buildContainerCtx(container: {
   createdBy: string;
   workspaceId: string | null;
+  /** An automatic pass: a playbook it creates starts nothing by itself. */
+  atStart: boolean;
 }): Context {
   return {
     db,
@@ -285,6 +384,7 @@ function buildContainerCtx(container: {
     userId: container.createdBy,
     workspaceId: container.workspaceId,
     workspaceRole: "owner",
+    atStart: container.atStart,
   } as unknown as Context;
 }
 
@@ -345,8 +445,18 @@ export async function reconcileCapabilitiesToTemplates(
     cacheRows.map((r) => [r.name.toLowerCase(), r.slug])
   );
 
+  const secondCopies = await switchedOffSecondCopies(containers);
   for (const container of containers) {
     report.checked++;
+    if (secondCopies.has(container.id)) {
+      (report.secondCopies ??= []).push({
+        containerId: container.id,
+        name: container.name,
+        templateKey: container.templateKey ?? undefined,
+        reason: "switched off, beside the one a space uses: left as it is",
+      });
+      continue;
+    }
     try {
       const metadata = (container.metadata ?? {}) as Record<string, unknown>;
       const storedTemplateKey =
@@ -383,7 +493,7 @@ export async function reconcileCapabilitiesToTemplates(
         continue;
       }
 
-      let cachedDef: CapabilityDefinition;
+      let cachedDef: CapabilityDefinitionWithPlaybooks;
       try {
         cachedDef = await loadCapabilityTemplate(templateKey);
       } catch (loadErr) {
@@ -571,7 +681,26 @@ export async function reconcileCapabilitiesToTemplates(
       // stamped like a `metadata` key, never held.
       const computerDrift = capabilityComputerDrift(metadata, cachedDef);
 
+      // What would start by itself and is not there: only a person's Apply
+      // creates it. New at this template version, it keeps the version
+      // unstamped (`stampedHash`), so the update stays offered; otherwise a
+      // person renamed or deleted it, and there is nothing to offer.
+      const starters = await missingSelfStarters(cachedDef, container);
+      const starterNames = [...starters.automations, ...starters.playbooks];
+      const newStarters =
+        cachedDef.contentHash !== storedContentHash ? starterNames : [];
+      const heldStarters = opts.applyNotifyPolicy ? [] : newStarters;
+      const stampedHash =
+        heldStarters.length > 0 ? undefined : cachedDef.contentHash;
+      const heldEntry: CapabilityReconcileEntry = {
+        containerId: container.id,
+        name: container.name,
+        templateKey,
+        reason: `waits for you: it adds what starts by itself (${heldStarters.join(", ")})`,
+      };
+
       const hasDrift =
+        (!!opts.applyNotifyPolicy && newStarters.length > 0) ||
         drift.missing.length > 0 ||
         drift.drifted.length > 0 ||
         missingTools.length > 0 ||
@@ -593,20 +722,25 @@ export async function reconcileCapabilitiesToTemplates(
           !dryRun &&
           (backfilled ||
             computerDrift ||
-            cachedDef.contentHash !== storedContentHash ||
+            (heldStarters.length === 0 &&
+              cachedDef.contentHash !== storedContentHash) ||
             // Only meaningful where a hash is actually stamped — a hash-less
             // template stamps no version either, and must not re-write on
             // every boot chasing one.
-            (!!cachedDef.contentHash &&
+            (!!stampedHash &&
               storedComparatorVersion !== DRIFT_COMPARATOR_VERSION))
         ) {
           await stampContainerMetadata(
             container.id,
             metadata,
             templateKey,
-            cachedDef.contentHash,
+            stampedHash,
             declaredContainerMetadata(cachedDef)
           );
+        }
+        if (heldStarters.length > 0) {
+          report.updatesAvailable.push(heldEntry);
+          continue;
         }
         if (computerDrift) {
           report.applied.push({
@@ -627,7 +761,7 @@ export async function reconcileCapabilitiesToTemplates(
       }
 
       const updatePolicy = cachedDef.updatePolicy ?? "auto";
-      const driftReason = `missing=[${drift.missing.join(",")}] drifted=[${drift.drifted.join(",")}]${missingTools.length > 0 ? ` missingToolMembership=[${missingTools.join(",")}]` : ""}${catalogDrift.drifted.length > 0 ? ` verbCatalogDrift=[${catalogDrift.drifted.join(",")}]` : ""}${toolMergeDrift.drifted.length > 0 ? ` toolMergeDrift=[${toolMergeDrift.drifted.join(",")}]` : ""}`;
+      const driftReason = `missing=[${drift.missing.join(",")}] drifted=[${drift.drifted.join(",")}]${missingTools.length > 0 ? ` missingToolMembership=[${missingTools.join(",")}]` : ""}${catalogDrift.drifted.length > 0 ? ` verbCatalogDrift=[${catalogDrift.drifted.join(",")}]` : ""}${toolMergeDrift.drifted.length > 0 ? ` toolMergeDrift=[${toolMergeDrift.drifted.join(",")}]` : ""}${newStarters.length > 0 ? ` newStarters=[${newStarters.join(",")}]` : ""}`;
 
       // A template that carries an install-time `{{param}}` on ANY field a
       // re-apply writes needs params this reconcile does not have — re-projecting
@@ -708,6 +842,9 @@ export async function reconcileCapabilitiesToTemplates(
         continue;
       }
 
+      // The rest of the update lands below; what starts by itself waits.
+      if (heldStarters.length > 0) report.updatesAvailable.push(heldEntry);
+
       if (dryRun) {
         report.applied.push({
           containerId: container.id,
@@ -718,6 +855,17 @@ export async function reconcileCapabilitiesToTemplates(
         continue;
       }
 
+      // One from before keys were kept: this pass has just found its key, and
+      // the applier finds a container by its key, never by its name.
+      if (backfilled) {
+        await stampContainerMetadata(
+          container.id,
+          metadata,
+          templateKey,
+          undefined
+        );
+      }
+
       // Re-apply through the GOVERNED, add-only door. `createCapabilityFromDefinition`
       // reuses the existing container + tools, and for skills matched BY NAME
       // re-projects the template-owned fields (never touches a skill the
@@ -725,11 +873,23 @@ export async function reconcileCapabilitiesToTemplates(
       // reconcile has no value for) is a genuine "can't safely resolve" —
       // reported as a conflict, not forced.
       await createCapabilityFromDefinition(
-        cachedDef,
+        opts.applyNotifyPolicy || starterNames.length === 0
+          ? cachedDef
+          : {
+              ...cachedDef,
+              contentHash: stampedHash,
+              automations: cachedDef.automations?.filter(
+                (a) => !starters.automations.has(a.name)
+              ),
+              playbooks: cachedDef.playbooks?.filter(
+                (p) => !starters.playbooks.has(p.name)
+              ),
+            },
         {},
         buildContainerCtx({
           createdBy: container.createdBy,
           workspaceId: container.workspaceId,
+          atStart: opts.applyNotifyPolicy !== true,
         }),
         // An official template (the comparator's `expected` assumes the same).
         // A person's Apply approves the new version: what they turned on
@@ -741,9 +901,10 @@ export async function reconcileCapabilitiesToTemplates(
       );
       await stampContainerMetadata(
         container.id,
-        metadata,
+        // The catalog it came from, as the applier has just recorded it.
+        { [CATALOG_SOURCE_KEY]: SYNAP_CATALOG, ...metadata },
         templateKey,
-        cachedDef.contentHash,
+        stampedHash,
         declaredContainerMetadata(cachedDef)
       );
       report.applied.push({
@@ -773,11 +934,70 @@ export async function reconcileCapabilitiesToTemplates(
       skipped: report.skipped.length,
       updatesAvailable: report.updatesAvailable.length,
       conflicts: report.conflicts.length,
+      ...(report.secondCopies
+        ? { secondCopies: report.secondCopies.map((c) => c.name) }
+        : {}),
     },
     "Capability→template reconcile pass complete"
   );
 
   return report;
+}
+
+/**
+ * The pod-wide containers with the address of one kept in a space and no part
+ * switched on: a second copy nobody uses. Read over the pod's containers, not
+ * only the ones this pass was asked for.
+ */
+async function switchedOffSecondCopies(
+  asked: ReadonlyArray<{
+    id: string;
+    workspaceId: string | null;
+    templateKey: string | null;
+  }>
+): Promise<Set<string>> {
+  const podWide = asked.filter((c) => c.workspaceId === null && c.templateKey);
+  if (podWide.length === 0) return new Set();
+  const inSpaces = await db
+    .select({ templateKey: capabilities.templateKey })
+    .from(capabilities)
+    .where(
+      and(
+        inArray(
+          capabilities.templateKey,
+          podWide.map((c) => c.templateKey!)
+        ),
+        isNotNull(capabilities.workspaceId)
+      )
+    );
+  const kept = new Set(inSpaces.map((c) => c.templateKey));
+  const out = new Set<string>();
+  for (const copy of podWide.filter((c) => kept.has(c.templateKey))) {
+    const parts = await db
+      .select({ type: links.fromType, id: links.fromId })
+      .from(links)
+      .where(
+        and(
+          eq(links.toType, "capability"),
+          eq(links.toId, copy.id),
+          eq(links.linkType, "member_of"),
+          liveLinkWhere()
+        )
+      );
+    const on = async (table: typeof skills | typeof tools, type: string) => {
+      const ids = parts.filter((p) => p.type === type).map((p) => p.id);
+      if (ids.length === 0) return false;
+      const [row] = await db
+        .select({ id: table.id })
+        .from(table)
+        .where(and(inArray(table.id, ids), eq(table.approved, true)))
+        .limit(1);
+      return row !== undefined;
+    };
+    if (!(await on(skills, "skill")) && !(await on(tools, "tool")))
+      out.add(copy.id);
+  }
+  return out;
 }
 
 /**

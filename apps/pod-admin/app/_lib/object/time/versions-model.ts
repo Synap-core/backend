@@ -39,6 +39,8 @@ export interface VersionListPage {
   versions: VersionListRow[];
   nextCursor: string | null;
   currentReleaseId: string | null;
+  /** May this reader make a release (the pod's own rule). */
+  canRelease?: boolean;
 }
 
 /** A read as the model takes it: loading, failed (with what it last had), or its pages. */

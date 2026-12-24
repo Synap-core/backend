@@ -51,6 +51,7 @@ import {
   readJsonBody,
   requireUuidParam,
 } from "./_shared.js";
+import { goalCriterionKeysSchema } from "../../../schemas/session-criteria.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { setPlaybookRunChoiceGoverned } from "../../../services/playbooks/set-run-choice.js";
 
@@ -231,6 +232,11 @@ const RunPlaybookBodySchema = z.object({
     .describe(
       "The stage of that track the run is filed at. Omit for its current stage. Needs trackId."
     ),
+  goalCriterionKeys: goalCriterionKeysSchema
+    .optional()
+    .describe(
+      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
+    ),
   handToAgentId: z
     .string()
     .uuid()
@@ -278,7 +284,7 @@ const RunPlaybookBodySchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Start a second run even though one of this playbook is live on the subject. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
+      "Start a second run even though one of this playbook is live on the subject, or with no subject on the same goal criteria. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
     ),
 });
 
@@ -544,7 +550,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
     tags: ["Playbooks"],
     summary: "Run a playbook",
     description:
-      "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId` (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
+      "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId`, or with no subject on the goal criteria `goalCriterionKeys` names (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: RunPlaybookBodySchema,
@@ -1009,6 +1015,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           projectId: body.projectId,
           trackId: body.trackId,
           trackStage: body.trackStage,
+          goalCriterionKeys: body.goalCriterionKeys,
           handToAgentId: body.handToAgentId,
           ...(body.role ? { role: body.role } : {}),
           runOn: body.runOn,

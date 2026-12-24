@@ -126,6 +126,28 @@ describe("webhook and tool webhook rows are cards like the others", () => {
   });
 });
 
+describe("a GitHub account", () => {
+  it("is a card that opens its own /sources page (the GitHub account page)", () => {
+    const [card] = cardsOf([
+      row({
+        id: "code_host:4242",
+        store: "code_host",
+        provider: "github",
+        name: "GitHub · acme",
+        intakes: [{ type: "code-activity", lastArrivalAt: null }],
+        href: "/sources/code_host%3A4242",
+      }),
+    ]);
+    expect(card).toMatchObject({
+      store: "code_host",
+      service: "github",
+      name: "GitHub · acme",
+      kinds: ["code-activity"],
+      href: "/sources/code_host%3A4242",
+    });
+  });
+});
+
 describe("pod-level pollers", () => {
   it("show as cards that need moving, with no page of their own", () => {
     const [card] = cardsOf([
@@ -172,6 +194,7 @@ describe("a store that could not be read is said, never silent", () => {
       "store.webhook_subscription",
       "store.tool_webhook",
       "store.source_config",
+      "store.code_host",
       "unavailable",
     ]) {
       expect(SOURCE_LIST_CATALOGS.en).toHaveProperty(k);

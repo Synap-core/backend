@@ -51,6 +51,7 @@ import {
   userPreferences,
   userResourceState,
   libraryGroups,
+  codeHostLandings,
   agentConfigs,
   personalities,
   focusSessions,
@@ -386,25 +387,32 @@ registerVisibility({
   query: () => db.query.documents,
   rule: {
     kind: "custom",
+    // A DELETED document (`deleted_at`, the governed `document/delete` and the
+    // Library's trash) is on no scoped read: the ONE floor every `scopedDb`
+    // documents read, `loadReadableDocument` first, inherits. A restore reads
+    // it straight from the database, not through this floor.
     predicate: (access) =>
-      accessScopeWhere({
-        workspaceIdColumn: documents.workspaceId,
-        entityIdColumn: documents.id,
-        ownerColumn: documents.userId,
-        userId: access.userId,
-        workspaceLens: access.workspaceLens,
-        projectLens: access.projectLens,
-        exposureRelationTypes: access.exposureRelationTypes,
-        // A document follows its entity: the body of a pod-shared entity is
-        // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
-        // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
-        // exposure branch used to test `documents.id` against exposure edges,
-        // which only ever carry ENTITY ids — it matched nothing.
-        documentFollowsEntity: true,
-        // A session's document follows its session (decision D1) — the same
-        // door rule as the `focusSessions` rule below.
-        sessionRoster: access.actor === "operator",
-      }),
+      and(
+        isNull(documents.deletedAt),
+        accessScopeWhere({
+          workspaceIdColumn: documents.workspaceId,
+          entityIdColumn: documents.id,
+          ownerColumn: documents.userId,
+          userId: access.userId,
+          workspaceLens: access.workspaceLens,
+          projectLens: access.projectLens,
+          exposureRelationTypes: access.exposureRelationTypes,
+          // A document follows its entity: the body of a pod-shared entity is
+          // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
+          // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
+          // exposure branch used to test `documents.id` against exposure edges,
+          // which only ever carry ENTITY ids — it matched nothing.
+          documentFollowsEntity: true,
+          // A session's document follows its session (decision D1) — the same
+          // door rule as the `focusSessions` rule below.
+          sessionRoster: access.actor === "operator",
+        })
+      ),
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
@@ -923,6 +931,20 @@ registerVisibility({
         roster: access.actor === "operator",
         lens: access.workspaceLens,
       }),
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// Code-host landings (0574): where one person's GitHub installation brings
+// its facts. The person's own (`userId`), and only while they can still see
+// the space: a landing in a space they left reads as none, so the GitHub
+// account page asks again. Written only by `setCodeHostLanding`.
+registerVisibility({
+  table: codeHostLandings,
+  query: () => db.query.codeHostLandings,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: codeHostLandings.workspaceId,
+    userColumn: codeHostLandings.userId,
     nullWorkspaceMeans: "ownerPrivate",
   },
 });

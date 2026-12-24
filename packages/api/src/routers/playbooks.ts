@@ -85,6 +85,8 @@ import type {
   FocusSession,
 } from "@synap/database/schema";
 import {
+  collectPlaybookCriteria,
+  mergeCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";
@@ -100,7 +102,16 @@ import {
   ProcessDeclarationError,
   readPlaybookProcess,
 } from "../schemas/playbook-process.js";
-import { sessionCriteriaSchema } from "../schemas/session-criteria.js";
+import {
+  goalCriterionKeysSchema,
+  sessionCriteriaSchema,
+} from "../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+} from "../services/tracks/goal-run-criteria.js";
 import {
   foldScheduleInput,
   playbookScheduleInputSchema,
@@ -125,6 +136,7 @@ import {
   stageRunnerSchema,
   requiresSchema,
 } from "../schemas/playbook-runner.js";
+import type { TriggersOnUpdate } from "../services/playbooks/playbook-activators.js";
 import { recordPlaybookVersion } from "../services/playbooks/playbook-versions.js";
 import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
@@ -200,12 +212,17 @@ import {
   resolveRunChoice,
   handedToLine,
 } from "../services/playbooks/run-playbook.js";
+import { runGoalFilingLine } from "../services/playbooks/run-goal-filing.js";
 import {
   alreadyRunningMessage,
+  findLiveRunOfGoalCriteria,
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
-import { PRE_APPROVAL_HELD_LINE } from "../services/playbooks/pre-approved-run.js";
+import {
+  PRE_APPROVAL_HELD_LINE,
+  isSafeAgentRun,
+} from "../services/playbooks/pre-approved-run.js";
 import { readPlaybookRunChoice } from "../services/playbooks/run-choice.js";
 import {
   declaresStepTools,
@@ -363,7 +380,8 @@ async function resolveVisibleSubjectId(
   if (subj) return subj.id;
   throw new TRPCError({
     code: "NOT_FOUND",
-    message: `Subject entity ${subjectId} not found in this workspace`,
+    message:
+      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
   });
 }
 
@@ -382,13 +400,21 @@ function alreadyRunningFields(
     session: FocusSession;
     run: PlaybookRun | null;
     reason: AlreadyRunningReason;
-  }
+  },
+  /** The goal criteria this call named: those the live run lacks are said. */
+  goalCriterionKeys?: string[],
+  on?: "record" | "check"
 ) {
+  const goalCriteria = goalCriteriaNotCarriedLine(
+    goalCriterionKeys,
+    live.session.criteria
+  );
   return {
+    ...(goalCriteria ? { goalCriteria } : {}),
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
-    message: alreadyRunningMessage(playbookName, live.reason),
+    message: alreadyRunningMessage(playbookName, live.reason, on),
     proposalId: null as string | null,
   };
 }
@@ -598,12 +624,36 @@ function foldScheduleOrRefuse(
 }
 
 /**
+ * This write is a pod start's own (a template or capability reconcile), with
+ * nobody accepting anything: its activator pass may start nothing. Set on the
+ * context by those passes only; no client can.
+ */
+const startPassOf = (
+  ctx: unknown
+): { atStart?: true; triggers?: TriggersOnUpdate } => {
+  const { atStart, templateTriggers } = ctx as {
+    atStart?: boolean;
+    /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
+    templateTriggers?: TriggersOnUpdate;
+  };
+  return {
+    ...(atStart === true ? { atStart: true as const } : {}),
+    ...(templateTriggers ? { triggers: templateTriggers } : {}),
+  };
+};
+
+/**
  * Converge a playbook's activator rules after its definition or status landed
  * — through the ONE non-fatal wrapper (`convergePlaybookActivatorsSafely`).
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null }
+  actor: {
+    userId: string;
+    agentUserId?: string | null;
+    atStart?: true;
+    triggers?: TriggersOnUpdate;
+  }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
@@ -2642,6 +2692,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
 
         // W6 Layer-2 context skill — persist the AI-generated "how to run this
@@ -3126,6 +3177,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
       }
 
@@ -3407,6 +3459,13 @@ export const playbooksRouter = router({
          * Needs `trackId`.
          */
         trackStage: z.string().min(1).max(120).optional(),
+        /**
+         * WHICH of that goal's criteria the run works on, by key: copied onto
+         * the run's session, never required there, so a pass counts for it
+         * (`goal-run-criteria.ts`). Needs `trackId`; an unknown key is refused
+         * with the goal's own.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
         source: z.string().optional(),
         reasoning: z.string().optional(),
         /**
@@ -3494,11 +3553,19 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */
         startAnother: z.boolean().optional(),
+        /**
+         * An agent's run stays the person's DRAFT until they accept it, even
+         * one that would start at once (a safe run, or one a rule of theirs
+         * allows). A person's run is never a draft.
+         */
+        draft: z.boolean().optional(),
         /**
          * The FRAMED VIEW asking (frame contract 24: a command bar drawn by a
          * renderer cell runs a playbook), as pod admin's frame host stamps
@@ -3670,12 +3737,27 @@ export const playbooksRouter = router({
       // here) and the 0427 index floors the race. Never for a trial.
       const oneLivePerSubject =
         !input.startAnother && !input.trial && !!subjectId;
-      if (oneLivePerSubject) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: subjectId!,
-          userId: ctx.userId,
-        });
+      // A run with no object, started from a goal's check, is the one run of
+      // that check instead: a second tab gets it back, never a twin.
+      const oneLivePerCheck =
+        !input.startAnother &&
+        !input.trial &&
+        !subjectId &&
+        !!input.trackId &&
+        !!input.goalCriterionKeys?.length;
+      if (oneLivePerSubject || oneLivePerCheck) {
+        const live = oneLivePerSubject
+          ? await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: subjectId!,
+              userId: ctx.userId,
+            })
+          : await findLiveRunOfGoalCriteria({
+              playbookId: playbook.id,
+              userId: ctx.userId,
+              trackId: input.trackId!,
+              criterionKeys: input.goalCriterionKeys!,
+            });
         if (live) {
           // "Run it this way and remember" is the person's choice for the
           // playbook, not for this click: it is kept although nothing starts
@@ -3695,7 +3777,12 @@ export const playbooksRouter = router({
           }
           const runnerOffer = await rememberRunChoice(runChoiceArgs);
           return {
-            ...alreadyRunningFields(playbook.name, live),
+            ...alreadyRunningFields(
+              playbook.name,
+              live,
+              input.goalCriterionKeys,
+              oneLivePerSubject ? "record" : "check"
+            ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
           };
@@ -3767,15 +3854,31 @@ export const playbooksRouter = router({
           message: "trackStage needs trackId — a stage belongs to a goal.",
         });
       }
+      const goalKeys = input.goalCriterionKeys ?? [];
+      let goalCriteriaLine: string | undefined;
       if (input.trackId) {
-        filedProjectId = (
-          await resolveTrackFiling({
-            trackId: input.trackId,
-            projectId: input.projectId ?? null,
-            trackStage: input.trackStage ?? null,
-            actor: { userId: ctx.userId },
-          })
-        ).projectId;
+        const filed = await resolveTrackFiling({
+          trackId: input.trackId,
+          projectId: input.projectId ?? null,
+          trackStage: input.trackStage ?? null,
+          actor: { userId: ctx.userId },
+        });
+        filedProjectId = filed.projectId;
+        const carried = mergeCriteria(
+          pickGoalCriteria(filed.goal, goalKeys),
+          collectPlaybookCriteria(playbook)
+        );
+        // A key the playbook checks differently than the goal is said; an
+        // agent's run that names none is told which are open.
+        if (playbook.executor !== "generate") {
+          goalCriteriaLine =
+            goalChecksDifferLine(filed.goal, carried) ??
+            (input.agentUserId && !approvedReplay
+              ? await openGoalCriteriaLine(filed.goal, carried)
+              : undefined);
+        }
+      } else if (goalKeys.length > 0) {
+        pickGoalCriteria(null, goalKeys);
       } else if (input.projectId) {
         const visible = await loadVisibleProject(
           database,
@@ -3825,6 +3928,40 @@ export const playbooksRouter = router({
         !!input.agentUserId &&
         !approvedReplay &&
         playbook.executor !== "generate";
+      // SAFE RUN (founder decision 6207d8da, 22 Dec 2026): an agent's run on
+      // the pod's own data and AI, with no outside tool, no hand-off and no
+      // nested playbook, starts at once (`isSafeAgentRun`). Decided HERE,
+      // before the check: a safe run is not held whole, so the agent's "asks
+      // before every change" (rung 5) still proposes it; `runPlaybook` asks
+      // again and holds it if it is no longer safe. `draft` keeps the hold.
+      // A named agent is a hand-off, never safe: not resolved a second time
+      // (`assertRunChoice` above already did).
+      const safeRun =
+        heldWhole &&
+        !input.draft &&
+        !input.trial &&
+        !input.handToAgentId?.trim()
+          ? await (async () => {
+              try {
+                const choice = await resolveRunChoice({
+                  userId: ctx.userId,
+                  workspaceId: runWorkspaceId,
+                  agentUserId: input.agentUserId,
+                  runOn: input.runOn,
+                  playbook,
+                });
+                return await isSafeAgentRun({
+                  db: database,
+                  playbook,
+                  userId: ctx.userId,
+                  handedOff: choice.handOff !== null,
+                });
+              } catch {
+                // Unknown → held, as before.
+                return false;
+              }
+            })()
+          : false;
       // A framed view's run: its trust from the pod's own rows, never from
       // the call (an approved replay's decision was the approver's).
       const viewIssuer =
@@ -3853,7 +3990,8 @@ export const playbooksRouter = router({
         // Held WHOLE only when `runPlaybook` holds it: a one-shot
         // (`executor: "generate"`) makes its model call at once, so an agent
         // whose writes need approval must still be asked (rung 5).
-        ...(heldWhole ? { heldBeforeAnyEffect: true } : {}),
+        // A safe run starts at once: not held whole (see `safeRun`).
+        ...(heldWhole && !safeRun ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.
@@ -3901,6 +4039,8 @@ export const playbooksRouter = router({
           ...(input.trackId && input.trackStage
             ? { trackStage: input.trackStage }
             : {}),
+          // The goal's criteria it works on — re-read by the replay.
+          ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
           // A gated run keeps the goal + agent it was asked with.
           ...(input.goalOverride ? { goalOverride: input.goalOverride } : {}),
           ...(input.agentType ? { agentType: input.agentType } : {}),
@@ -3940,6 +4080,7 @@ export const playbooksRouter = router({
             "Playbook run proposed for review"
           ),
           proposalId: perm.proposalId,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -3969,6 +4110,7 @@ export const playbooksRouter = router({
         ...(input.trackId && input.trackStage
           ? { trackStage: input.trackStage }
           : {}),
+        ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
         ...(input.onMissingRequired
           ? { onMissingRequired: input.onMissingRequired }
           : {}),
@@ -3981,9 +4123,11 @@ export const playbooksRouter = router({
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),
-        ...(input.agentUserId && "preApprovedByRuleId" in perm
+        // A run asked to stay a draft is held, whatever rule allows it.
+        ...(input.agentUserId && !input.draft && "preApprovedByRuleId" in perm
           ? { preApprovedByRuleId: perm.preApprovedByRuleId }
           : {}),
+        ...(safeRun ? { safeRun: true } : {}),
         // One live run per object: this door's person run holds the slot
         // (see `oneLivePerSubject` above). Only this door sets it.
         ...(oneLivePerSubject ? { oneLivePerSubject: true } : {}),
@@ -3995,17 +4139,23 @@ export const playbooksRouter = router({
       });
       const { run, session, parentLink, skipped, held, heldBecause, handedTo } =
         started;
+      const goalFiling =
+        "goalFiling" in started ? started.goalFiling : undefined;
 
       // A live run was found by the spine (the read above raced it, or a
       // concurrent start won the insert): nothing started, the live run is
       // the answer — never "Playbook run started" with no run.
       if (started.alreadyRunning) {
         return {
-          ...alreadyRunningFields(playbook.name, {
-            session: started.session,
-            run: started.run,
-            reason: started.alreadyRunning.reason,
-          }),
+          ...alreadyRunningFields(
+            playbook.name,
+            {
+              session: started.session,
+              run: started.run,
+              reason: started.alreadyRunning.reason,
+            },
+            input.goalCriterionKeys
+          ),
           status: "already_running" as const,
           ...(runnerOffer ? { runnerOffer } : {}),
         };
@@ -4041,6 +4191,8 @@ export const playbooksRouter = router({
         };
       }
 
+      const goalLine = runGoalFilingLine(goalFiling, session.id);
+
       // B6: an agent's direct run is the PERSON's draft and does NOT start
       // until they accept it (`runPlaybook` holds it); say so, so the agent
       // tells them — and never reports a run that is not running.
@@ -4052,10 +4204,13 @@ export const playbooksRouter = router({
           message:
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
-            handedToLine(handedTo),
+            handedToLine(handedTo) +
+            goalLine,
           proposalId: null as string | null,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
+          ...(goalFiling ? { goalFiling } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -4064,10 +4219,15 @@ export const playbooksRouter = router({
         run,
         session,
         status: "running" as const,
-        message: "Playbook run started" + handedToLine(handedTo),
+        message:
+          "Playbook run started" +
+          handedToLine(handedTo) +
+          (goalLine ? `${handedTo ? "" : "."}${goalLine}` : ""),
         proposalId: null as string | null,
+        ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
+        ...(goalFiling ? { goalFiling } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),
       };
     }),

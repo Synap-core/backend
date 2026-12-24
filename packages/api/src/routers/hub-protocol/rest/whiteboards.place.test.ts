@@ -211,7 +211,7 @@ vi.mock("../../../services/cells/create-cell-instance.js", () => ({
   },
   createHtmlCellInstance: async (input: Record<string, unknown>) => {
     m.htmlCells.push(input);
-    return { id: input.id };
+    return { id: input.id, sourceDocumentId: `doc-${input.id}` };
   },
 }));
 vi.mock("./_shared.js", async (importOriginal) => ({
@@ -472,9 +472,15 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       m.htmlCells.map((c) => c.id)
     );
     expect(body.created.shapeIds).toEqual(boards.map((b) => b.id));
+    // Each slide's record names its page: a frame opens it without a cell row.
+    expect(cells.map((c) => JSON.parse(c.props.cellProps))).toEqual(
+      m.htmlCells.map((c) => ({ sourceDocumentId: `doc-${c.id}` }))
+    );
 
     // Retried: the same cells (ids) are reused, never created twice.
-    m.existingCells = [{ id: "x", workspaceId: WS }];
+    m.existingCells = [
+      { id: "x", workspaceId: WS, sourceDocumentId: "doc-kept" },
+    ];
     m.htmlCells = [];
     await place({
       resources: [
@@ -491,6 +497,10 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       options: { x: 0, y: 900 },
     });
     expect(m.htmlCells).toHaveLength(0);
+    const again = m.applies.at(-1)!.put as Array<Record<string, any>>;
+    expect(
+      again.filter((r) => r.type === "cell").map((c) => c.props.cellProps)
+    ).toEqual(Array(2).fill(JSON.stringify({ sourceDocumentId: "doc-kept" })));
   });
 
   it("html, url and automation become cells as the browser placer makes them", async () => {
@@ -516,6 +526,9 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       ["cell", "iframe-embed"],
       ["cell", "automation-status"],
     ]);
+    expect(JSON.parse(put[0]!.props.cellProps)).toEqual({
+      sourceDocumentId: `doc-${m.htmlCells[0]!.id}`,
+    });
   });
 
   it("where the person made placement a proposal, NOTHING is written until approval", async () => {
@@ -1191,13 +1204,22 @@ describe("the ids a call names are checked, and the card shows the row", () => {
     ];
     await place({
       resources: [
-        { kind: "cellInstance", cellInstanceId: CELL, cellKey: "spoofed" },
+        {
+          kind: "cellInstance",
+          cellInstanceId: CELL,
+          cellKey: "spoofed",
+          title: "Fake title",
+          props: { metric: "arr" },
+        },
       ],
     });
-    expect(m.applies[0].put[0].props).toMatchObject({
+    // The reference only: no name, the caller's or the row's, and no settings.
+    expect(m.applies[0].put[0].props).toEqual({
+      w: expect.any(Number),
+      h: expect.any(Number),
       cellInstanceId: CELL,
       cellKey: "kpi",
-      title: "Revenue",
+      cellProps: "{}",
     });
   });
 });

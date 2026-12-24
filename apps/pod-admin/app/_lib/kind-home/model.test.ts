@@ -3,9 +3,7 @@ import {
   fieldsHeld,
   homeEmptyState,
   kindShape,
-  nearestProcess,
   nextMove,
-  recordsBoard,
   stageBar,
   stageGroups,
   tabsFor,
@@ -273,7 +271,8 @@ describe("the one filled button, per state (concept §5)", () => {
   const ready = { read: "ready" as const, asksYou: 0 };
   it("a kind with records and nothing waiting is made; a role is worn", () => {
     expect(nextMove({ ...ready, shape: "busy" })).toEqual({ kind: "new" });
-    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "new" });
+    // Its card holds the one filled button, so the header has none.
+    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "none" });
     expect(nextMove({ ...ready, shape: "role" })).toEqual({ kind: "mark" });
   });
   it("something waiting on you leads, except for a role", () => {
@@ -321,39 +320,5 @@ describe("what a record holds", () => {
   });
   it("a kind with few fields has nothing behind a disclosure", () => {
     expect(fieldsHeld([f("a")], 5).more).toEqual([]);
-  });
-});
-
-describe("the empty kind's nearest process", () => {
-  it("prefers an active process, else the first, else none", () => {
-    const p = (id: string, status: string) => ({ id, name: id, status });
-    expect(nearestProcess([p("a", "draft"), p("b", "active")])?.id).toBe("b");
-    expect(nearestProcess([p("a", "draft")])?.id).toBe("a");
-    expect(nearestProcess([])).toBeNull();
-  });
-});
-
-describe("the Records board", () => {
-  const stages = [
-    { key: "open", label: "Open", tone: "neutral", category: "todo", count: 2 },
-    { key: "done", label: "Done", tone: "success", category: "done", count: 1 },
-  ];
-  it("groups under declared stages in order and keeps empty ones", () => {
-    const cols = recordsBoard(stages, [
-      { id: "1", status: "done" },
-      { id: "2", status: "open" },
-    ]);
-    expect(cols.map((c) => [c.stage.key, c.items.length])).toEqual([
-      ["open", 1],
-      ["done", 1],
-    ]);
-  });
-  it("never drops a record on no declared stage", () => {
-    const cols = recordsBoard(stages, [
-      { id: "1", status: "gone" },
-      { id: "2", status: null },
-    ]);
-    expect(cols.at(-1)?.stage.key).toBe(UNCLASSIFIED_KEY);
-    expect(cols.at(-1)?.items).toHaveLength(2);
   });
 });

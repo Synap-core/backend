@@ -242,9 +242,11 @@ describe("sessionRunView", () => {
         href: `/settings/review#${GITHUB_PUSH_ANCHOR}`,
       },
     });
-    // A held code whose door has no page here: the line, no link.
     expect(ended("CODE_HOST_NOT_CONNECTED")).toMatchObject({
-      cannotRun: { code: "CODE_HOST_NOT_CONNECTED", href: null },
+      cannotRun: {
+        code: "CODE_HOST_NOT_CONNECTED",
+        href: "/settings/review#code-host",
+      },
     });
     // Transient, unknown or none: nothing beyond "Agent not running".
     expect(ended("GITHUB_MINT_FAILED")).toMatchObject({ cannotRun: null });
@@ -252,12 +254,15 @@ describe("sessionRunView", () => {
     expect(ended(null)).toMatchObject({ cannotRun: null });
   });
 
-  it("every cannot-run door maps to a pod admin page or to none, never a guessed URL", () => {
+  it("every cannot-run door but the hand-off maps to a pod admin page", () => {
     expect(cannotRunDoorHref("pod-admin:settings/review#github-push")).toBe(
       "/settings/review#github-push"
     );
     expect(cannotRunDoorHref("pod-admin:settings/updates")).toBe("/updates");
-    expect(cannotRunDoorHref("cp:mint-enabled")).toBeNull();
+    expect(cannotRunDoorHref("cp:mint-enabled")).toBe(
+      "/settings/review#code-host"
+    );
+    expect(cannotRunDoorHref("session:hand-off")).toBeNull();
     expect(cannotRunDoorHref("pod-admin:nowhere")).toBeNull();
     expect(cannotRunDoorHref(null)).toBeNull();
     for (const door of CANNOT_RUN_DOORS) {
@@ -266,7 +271,7 @@ describe("sessionRunView", () => {
     }
     expect(cannotRunOf("GITHUB_MINT_DISABLED")).toEqual({
       code: "GITHUB_MINT_DISABLED",
-      href: null,
+      href: "/settings/review#code-host",
     });
   });
 
@@ -329,6 +334,78 @@ describe("sessionRunView", () => {
     expect(view).toMatchObject({
       agent: { name: "Claude Code on devbox" },
       computer: null,
+    });
+  });
+});
+
+describe("sessionRunView — a playbook run under its own executor", () => {
+  const ended = {
+    live: false,
+    state: "ended",
+    stateSince: "2026-12-22T10:00:00.000Z",
+    lastSeenAt: "2026-12-22T10:00:00.000Z",
+    exitCode: null,
+    verdict: "failed",
+  };
+
+  it("working: names Synap AI for this playbook, not the roster agent or its computer", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          runner: null,
+          executor: { agentUserId: null, name: null, status: "running" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "live",
+      agent: { name: "Synap AI, for this playbook" },
+      computer: null,
+    });
+  });
+
+  it("names the agent the run carries", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          runner: null,
+          executor: { agentUserId: B, name: "Scout", status: "running" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "live",
+      agent: { id: B, name: "Scout" },
+    });
+  });
+
+  it("waiting on the person's answer reads live and asking, never not running", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          waitKind: "answer",
+          runner: null,
+          executor: { agentUserId: null, name: null, status: "waiting_on_you" },
+        })
+      )
+    );
+    expect(view.kind).toBe("live");
+  });
+
+  it("ended: the run's own ending is the last run", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          waitKind: "agent_stopped",
+          runner: ended,
+          executor: { agentUserId: null, name: null, status: "failed" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "ended",
+      agent: { name: "Synap AI, for this playbook" },
+      verdict: "failed",
     });
   });
 });

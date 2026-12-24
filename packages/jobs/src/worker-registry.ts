@@ -287,6 +287,15 @@ export const workerRegistry: WorkerMetadata[] = [
     outputs: [],
     category: "shared",
   },
+  {
+    id: "ended-run-grade",
+    name: "Ended Run Grading",
+    description:
+      "On-demand (enqueued when a playbook run the pod ran closes as done). Asks the AI judge once about the run's judge criteria nobody graded yet, through the session evaluation door. No capability runs. The outcome, or why it could not be graded, is kept on the session (metadata.endedRunGrade). Never a cancelled, failed or unstarted run. A run that ended before this shipped is graded only when an operator starts a batch (grade-old-runs).",
+    triggers: ["queue:ended-run-grade"],
+    outputs: ["session_evaluations.insert"],
+    category: "ai",
+  },
 
   // ============================================================================
   // Shared Workers (cross-cutting concerns)

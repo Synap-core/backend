@@ -45,6 +45,7 @@ import {
   verifyTrustedIssuerJwt,
 } from "@synap/api";
 import {
+  CONTROL_PLANE_ISSUER_SCOPES,
   getDb,
   eq,
   readControlPlaneEntitlement,
@@ -101,6 +102,23 @@ async function linkOrFailure(
       ),
     };
   }
+}
+
+/**
+ * Which issuer a CP-JWT-gated route accepts, from this pod's link: the issuer
+ * it records, or, with none recorded or no link yet, the issuer this pod
+ * approved as its Control Plane (known by its full scope set, as on the other
+ * CP-only doors). A recorded issuer needs no scope: the link already names it.
+ * Setup calls these doors before the link is written: by then the owner's
+ * bootstrap has approved the issuer with the full set (`approveBootstrapIssuer`).
+ */
+function controlPlaneIssuer(link: ControlPlaneLink | null): {
+  pinnedIssuer?: string;
+  requiredScope?: readonly string[];
+} {
+  return link?.issuer
+    ? { pinnedIssuer: link.issuer }
+    : { requiredScope: CONTROL_PLANE_ISSUER_SCOPES };
 }
 
 function retiredProvisioningEndpoint(c: Context, successor?: string) {
@@ -166,11 +184,9 @@ provisionRouter.post("/register-intelligence", async (c) => {
   }
   const token = authHeader.slice(7);
 
-  // Pin the issuer to this pod's linked CP when it has one; without a link the
-  // trusted issuer registry still gates `iss`.
   const linked = await linkOrFailure(c, "register-intelligence");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
 
   const podPublicUrl = podAudience();
   if (!podPublicUrl) {
@@ -186,13 +202,20 @@ provisionRouter.post("/register-intelligence", async (c) => {
     controlPlaneUrl: string;
     intelligenceHubUrl?: string;
   }>(token, {
-    pinnedIssuer: cpUrl,
+    ...issuer,
     audience: podPublicUrl,
   });
 
   if (!payload) {
-    logger.warn({ cpUrl }, "register-intelligence: token verification failed");
-    return c.json({ error: "Invalid or expired provision token" }, 401);
+    logger.warn(issuer, "register-intelligence: token verification failed");
+    return c.json(
+      {
+        error: linked.link?.issuer
+          ? "Invalid or expired provision token"
+          : "Invalid or expired provision token, or its sender is not approved as this pod's Control Plane. To approve it, give it every permission in pod admin.",
+      },
+      401
+    );
   }
 
   if (payload.type !== "provision") {
@@ -450,7 +473,7 @@ provisionRouter.post("/reset-intelligence", async (c) => {
   // The issuer pin and the pod id anchor: this pod's Control Plane link.
   const linked = await linkOrFailure(c, "reset-intelligence");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
   const registeredPodId = linked.link?.podId;
 
   const podPublicUrl = podAudience();
@@ -464,12 +487,12 @@ provisionRouter.post("/reset-intelligence", async (c) => {
   const payload = await verifyTrustedIssuerJwt<{ type: string; podId: string }>(
     token,
     {
-      pinnedIssuer: cpUrl,
+      ...issuer,
       audience: podPublicUrl,
     }
   );
   if (!payload) {
-    logger.warn({ cpUrl }, "reset-intelligence: token verification failed");
+    logger.warn(issuer, "reset-intelligence: token verification failed");
     return c.json({ error: "Invalid or expired provision token" }, 401);
   }
 
@@ -622,7 +645,7 @@ provisionRouter.post("/update-settings", async (c) => {
     podId?: string;
     channel?: unknown;
   }>(authHeader.slice(7), {
-    pinnedIssuer: linked.link?.issuer ?? undefined,
+    ...controlPlaneIssuer(linked.link),
     audience: podPublicUrl,
     expectedType: "update-settings",
   });
@@ -676,7 +699,7 @@ provisionRouter.post("/validate-credentials", async (c) => {
   // The issuer pin and the pod id anchor: this pod's Control Plane link.
   const linked = await linkOrFailure(c, "validate-credentials");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
   const registeredPodId = linked.link?.podId;
 
   const podPublicUrl = podAudience();
@@ -692,7 +715,7 @@ provisionRouter.post("/validate-credentials", async (c) => {
     podId: string;
     intelligenceHubUrl?: string;
   }>(token, {
-    pinnedIssuer: cpUrl,
+    ...issuer,
     audience: podPublicUrl,
   });
   if (!payload) {
@@ -858,14 +881,14 @@ provisionRouter.post("/validate-credentials", async (c) => {
  */
 async function statusReader(
   c: Context,
-  cpUrl: string | undefined
+  link: ControlPlaneLink | null
 ): Promise<"details" | "public" | "denied"> {
   const authHeader = c.req.header("Authorization");
   if (authHeader?.startsWith("Bearer ")) {
     const audience = podAudience();
     if (!audience) return "denied";
     const payload = await verifyTrustedIssuerJwt(authHeader.slice(7), {
-      pinnedIssuer: cpUrl,
+      ...controlPlaneIssuer(link),
       audience,
       expectedType: ["pod-status", "provision"],
     });
@@ -905,7 +928,7 @@ export async function podDiagnosticsReader(
 ): Promise<"details" | "public" | "denied"> {
   if (isDirectLoopbackCall(c)) return "details";
   const cp = await readControlPlaneLink();
-  return statusReader(c, cp?.issuer ?? undefined);
+  return statusReader(c, cp);
 }
 
 provisionRouter.get("/status", async (c) => {
@@ -917,7 +940,7 @@ provisionRouter.get("/status", async (c) => {
     // (the catch below), never "disconnected".
     const cp = await readControlPlaneLink();
 
-    const reader = await statusReader(c, cp?.issuer ?? undefined);
+    const reader = await statusReader(c, cp);
     if (reader === "denied") {
       return c.json({ error: "Issuer is not approved for this Pod" }, 401);
     }

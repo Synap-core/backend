@@ -52,6 +52,7 @@ import { createLogger } from "@synap-core/core";
 import { candidateSlugs } from "./skills/template-skills.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
+import { leftAsIsWarnings } from "./template-apply/start-left-as-is.js";
 import { SOURCE_ID_PATTERN } from "@synap-core/types/marketplace-source";
 import {
   requiredLinkDebtByWorkspace,
@@ -313,7 +314,9 @@ export function templateLifecycleWarning(
       : `The "${packageSlug}" template was retired.${why} It has no replacement; this space keeps working but gets no updates.`;
   }
   if (lifecycle === "unlisted") {
-    return `The "${packageSlug}" template is no longer in the catalog. This space keeps working but gets no updates.`;
+    // Hidden from the public list or removed: the pod reads only that list, so
+    // it cannot tell which. Say what is true of both.
+    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; the catalog has no new versions of it.`;
   }
   return null;
 }
@@ -765,6 +768,40 @@ export async function templateApplyWarningFor(
   });
 }
 
+/**
+ * Is this space CURRENT: up to date with its own template and with every pack
+ * switched on over it? What a question's `resolvesWhen: template:<space>` and
+ * its Wait read. Proven only: `false` when the space is gone, follows no
+ * template, or its catalog version is not known (nothing to compare is not
+ * "current"). A pack the template catalog does not know is skipped, since the
+ * ledger also records packs that were never templates.
+ */
+export async function isSpaceTemplateCurrent(
+  workspaceId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const state = readTemplateState(row?.settings);
+  if (!row || !state?.slug) return false;
+  const catalog = await resolveTemplateCatalog(templateSlugsOf(row.settings));
+  const upToDate = (h: {
+    installedVersion: string | null;
+    latestVersion: string | null;
+    drifted: boolean;
+  }) => !!h.installedVersion && !!h.latestVersion && !h.drifted;
+  return (
+    upToDate(
+      templateHealthFor(state.slug, state.version, catalog, row.settings)
+    ) &&
+    overlayHealthFor(row.settings, catalog)
+      .filter((o) => !o.off && o.latestVersion)
+      .every(upToDate)
+  );
+}
+
 // ─── Data changes an update is held for ─────────────────────────────────────
 
 /**
@@ -974,7 +1011,10 @@ export interface TemplateStepFields {
   pendingDataChanges: PendingDataChanges | null;
   /** An agent's pending update of this space. `null` = none. */
   updateProposal: TemplateUpdateProposal | null;
-  /** Row warnings about the step itself (a read that could not be checked). */
+  /**
+   * Row warnings about the step itself: a read that could not be checked, a
+   * template the last start left as it is (`leaveAsIsAtStart`).
+   */
   stepWarnings: string[];
 }
 
@@ -1010,10 +1050,12 @@ export async function templateStepsByWorkspace(
       awaitingApproval,
       pendingDataChanges,
       updateProposal: proposalByWs.get(r.id) ?? null,
-      stepWarnings:
-        dataChanges.unchecked && pendingDataChanges
+      stepWarnings: [
+        ...(dataChanges.unchecked && pendingDataChanges
           ? [DATA_CHANGES_UNCHECKED_WARNING]
-          : [],
+          : []),
+        ...leftAsIsWarnings(r.id),
+      ],
     });
   }
   return out;

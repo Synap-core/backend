@@ -57,6 +57,9 @@ import { describe, expect, it } from "vitest";
  *   undo of a failed goal birth (reason `undo`) and a conversion's revert
  *   (reason `revert`) delete through it. RAW 30 -> 24 files, LEGACY 23 -> 20,
  *   DOOR DELETES 4 -> 6 (the two honest deletes above, each looked at).
+ * - 22 Dec 2026 (projects inside projects): DOOR DELETES 6 -> 7, a deleted
+ *   project's links to its parent and sub-projects (reason `purge`: the thing
+ *   itself is going).
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 const DOOR = "api/src/services/links/links-service.ts";
@@ -124,6 +127,7 @@ const CHANGE_DELETE_ALLOWANCE: Record<string, number> = {
 const DOOR_DELETE_ALLOWANCE: Record<string, number> = {
   "api/src/services/links/dependency-links.ts": 1,
   "api/src/services/focus-sessions/session-conversion.ts": 1, // revert: promoted_to
+  "api/src/services/projects/project-parent.ts": 1, // purge: a deleted project's parent links
   "api/src/services/reversibility/safe-revert.ts": 2,
   "api/src/services/surfaces/attach.ts": 1,
   "api/src/services/tracks/tracks-service.ts": 1, // undo: a failed goal birth

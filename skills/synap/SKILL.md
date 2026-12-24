@@ -44,10 +44,10 @@ Your job is to turn unstructured input into a **connected** knowledge graph. Iso
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
-2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
-3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
+2. **`proposed` is success**: it waits for the person, else it is done; never retry; hand over `reviewSetUrl`.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse. One small thing: start it. A project, a goal or several works: show the plan, wait for one yes, file it (`from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
 
-**One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
+**One space per main thing**; projects use it (`file_into_project`, `project_use_workspace`).
 
 More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `system/synap/concepts`.
 
@@ -55,18 +55,38 @@ More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `sy
 
 ## Concepts — one word per idea
 
-The ONE glossary; other skills point here. Word = what the user sees; internal = tools and tables.
+The ONE glossary; other skills point here. Word = what the user sees; internal = tools and tables. Session and playbook are the tools' words: the person's screen says **Job** and **Process**.
+
+### How work fits
+
+Ask yourself first: **which thing is this about, what state is it in, and what is the next state?**
+
+- **Thing:** something real, with a state. _The page._
+- **Space:** the home of one main kind of thing. It never ends.
+- **Project, sub-project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough: it then says what comes next.
+- **Goal:** what we want to become true, with its criteria: which state must be reached. Reached once, or kept every week. A project has several over time. _"Visitors understand it in 10 seconds". Later, "It converts better"._
+- **Playbook:** the step by step template to reach a goal, or a part of it, or for upkeep. A goal can use several. _Create the page. Test it with outsiders. Improve conversion._
+- **Session:** one run of a playbook, or of one of its steps, with 2 to 5 checks. The person's approval is a pause in it. A check by someone else is another session.
+
+**Ask in this order:** which thing? Is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
+
+- **Small thing:** no project. An invoice or a short post needs a playbook and a session. If it grows, open its project then.
+- **Big thing:** its own project or sub-project. New wishes become new goals in it, never a new project. Live is not the end.
+- **The same small work again and again:** one goal, one playbook, one run each time. File the goal in the project it serves; if none fits, propose one.
+- One fact only: `capture`.
+
+The person says one sentence: look at what exists, then start it or show ONE plan (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook.
 
 | Word                | Internal                                  | Answers                                    | Test · e.g. · not                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Space**           | workspace                                 | which domain: kinds + tools?               | owns kinds, never done · CRM · not a project or method; findable, not emphasised                                                                                                                           |
-| **Project**         | project                                   | what am I committed to, with whom?         | ends with the commitment; spans spaces · a launch · not a task, method, or the owner's company                                                                                                             |
+| **Space**           | workspace                                 | which main thing lives here?               | home of ONE main thing, its states and the records that serve it; never ends · a library (Brand) keeps what the others use · not a project, a client, a company function or an app                         |
+| **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                                  |
 | **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
-| **Goal**            | project_tracks                            | what goal am I pursuing?                   | in ONE project; open while it matters, or its judge closes it with a verdict; criteria say when it is done; work = sessions · grow the newsletter · tools say "track"                                      |
-| **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a method                                                                                                   |
-| **Work**            | focus_session                             | what am I doing this sitting?              | one aim · no noun: "Start work"                                                                                                                                                                            |
+| **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
+| **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a playbook with stages                                                                                     |
+| **Job**             | session (focus_session)                   | what happened this time?                   | see above · its one-line `goal` is its aim                                                                                                                                                                 |
 | **Pathway**         | goal (`workKind: pathway`) + its sessions | how do I get there, step by step?          | a plan lived once: a goal, a root session, steps that wait on each other (born planned), decisions for the choices · fund to seed · a lens, not a store; not a Process (repeated work) · `from-intent` §2d |
-| **Process**         | playbook                                  | how do I reuse it?                         | kind DERIVED, never declared: scope session = process (a method a session or worker follows), project = goal process (legacy) · "Template" now names only a space template                                 |
+| **Process**         | playbook                                  | do we already know the steps?              | see above · belongs to no goal: any session may follow it · scope project = goal process, a goal template · "Template" now names only a space template                                                     |
 | **Pack**            | suite                                     | which templates come together?             | a bundle; depends on space templates, never creates a space                                                                                                                                                |
 | **Rule**            | skill rule                                | what do my agents always follow?           | a standing instruction written for agents · "always cite sources" · not an Automation, not Approvals                                                                                                       |
 | **Automation**      | automation                                | what runs by itself, when?                 | standing · "every Monday…" · not a Rule, not Approvals                                                                                                                                                     |
@@ -75,7 +95,7 @@ The ONE glossary; other skills point here. Word = what the user sees; internal =
 | **Cell**            | cell                                      | what block did I make?                     | the made UI block · "a deals summary" · one word for users and agents (23 Nov 2026) · in a bento, a document or a board · "card" is only a renderer slot · never Widget                                    |
 | **Display**         | renderer                                  | how does this kind look?                   | a cell bound to a kind's slot · "Change display" · Renderer stays an engine word                                                                                                                           |
 | **View**            | view                                      | how do I look at the data?                 | a saved arrangement of things · a table, a board · not a Cell                                                                                                                                              |
-| **App**             | built-in surface                          | what do I open in Synap?                   | CRM, Calendar, a space's own front end · never a space, never outside software                                                                                                                             |
+| **App**             | built-in surface                          | how do I see and move things?              | CRM, Calendar, a space's own front end · never the place where they live, never outside software                                                                                                           |
 | **Connected app**   | application                               | which outside software holds a grant?      | reaches the pod with a grant · not an App                                                                                                                                                                  |
 | **Account**         | provider connection                       | which of my accounts is linked?            | a person's link to an outside service · never Connection, Connector or Integration                                                                                                                         |
 | **Kind**            | profile                                   | what shape does a thing have?              | its fields and status list · never Data type, Schema or Profile                                                                                                                                            |
@@ -101,21 +121,17 @@ The ONE glossary; other skills point here. Word = what the user sees; internal =
 
 Doors: `start_track`, `start_session`, `create_rule`, `attach_facet`, `update_entity` + `expectedStatus` (a status). How they fit (sizes, workers, tenses): `work-model`.
 
-A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `direction`, a `kpi` only if the person names one; no method needed); work in it = `start_session` + `trackId`, as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
+A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `endState`, 2 to 5 `criteria`, or a goal template's `playbookId`); work in it = `start_session` + `trackId` (+ `goalCriterionKeys`, the goal's criteria it works on), as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
 
-Where a goal goes: `parentGoalId` (a goal of the same project; the first is its main parent) and `pillars: [{workspaceId, primary?}]` (the whole set; one primary: the one you mark, else the first) on `start_track` / `update_track`; a project's one main goal is `mainGoalId` on `update_project`. Rule: `goals/where-work-goes`.
+A goal may name the goal it serves (`parentGoalId`, same project) and the project's spaces it advances (`pillars`); a project has one main goal (`mainGoalId`). Detail: `work-model`.
 
-Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal process has them (`start_stage_session`; never `advance_track` without the user).
+Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a playbook that has stages has them (`start_stage_session`; never `advance_track` without the user).
 
 ---
 
 ## Work model — how work is shaped on a pod
 
-Load this before you plan, start or run work, or author a process. The long form is the pod document "The Synap work model" (36878a70-6cbb-4122-8bfa-288fdbd65218); the words are in `concepts`.
-
-### Direction (18 Nov 2026)
-
-Work is one chain. A **project** serves a **goal** and uses **spaces**; each space is a **pillar** of it. A pillar holds the **kinds** it produces. Each produced kind has a **playbook**: "when / if … do …". A playbook works through **runs**, one thing (or a batch) at a time. A run's **outputs** carry the **criteria**: the session is done when its outputs pass. **Needs you** holds only a grade or an action only the person can do; everything else is a receipt. Runs teach the playbook: a run that found a wrong or missing step proposes the change. On the Synap team pod: living document b60c4f03-ca82-4226-b16e-cc7ad6ab9420, end-state page 83bdbe65-7cab-4c02-af3e-4ee39803ce9a, plan 8daa514b-db0e-4316-8fde-723b51ececa8.
+Load this before you plan, start or run work, or author a process. How work fits and what each word means: `concepts`. This page is how work moves.
 
 ### Why
 
@@ -123,13 +139,13 @@ A process is the life of a **thing**, not a script. A lead, a post or a feature 
 
 ### The nouns
 
-| Noun                | What it is                                                                                                             | Not                                          |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| **Project**         | a commitment, and a lens across spaces                                                                                 | a method, a domain                           |
-| **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it | an entity kind; the Content OS `pillar` kind |
-| **Goal** (optional) | in one project (a _track_ in tools): direction, criteria, the workers it turns on; its judge closes it with a verdict  | a list of stages                             |
-| **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                         | a second entity for a hat                    |
-| **Session**         | the unit of work that closes: goal, criteria, room; one thing or a batch                                               | a "run" because it follows a method          |
+| Noun                | What it is                                                                                                                                          | Not                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| **Project**         | the home of all the work on a big thing                                                                                                             | a method, a domain                           |
+| **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it                              | an entity kind; the Content OS `pillar` kind |
+| **Goal** (optional) | the state that must be reached and what proves it, in one project (a _track_ in tools); the workers it turns on; its judge closes it with a verdict | a list of stages                             |
+| **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                                                      | a second entity for a hat                    |
+| **Session**         | the unit of work that closes: goal, criteria, room; one thing or a batch                                                                            | a "run" because it follows a method          |
 
 Not nouns (nobody manages them as objects): a **pipeline** is a view of a lifecycle; a **worker** is configuration (a method + a trigger + a size); a **method** is a playbook a session may follow; a **check** is a recurring verification.
 
@@ -187,8 +203,8 @@ An app that draws a kind (a board, a thing's page) reads this. It does not rebui
 
 ### Session size
 
-- **Per thing** when each item needs its own thinking: a post, a feature, a deal in negotiation.
-- **Per batch** when items are interchangeable: one session for "find 10 leads today" or "today's follow-ups".
+- **Per thing is the default:** one run works on one thing. A bigger thing (a campaign) has its own status and its own playbook, and holds smaller things that each keep theirs.
+- **Per batch** only when items are interchangeable: "today's follow-ups".
 - A session's **step is its subject's status**, both ways: move the thing and the step follows; set a stage that owns a status and the thing moves (through the same door). A stage with no `subjectStatus` leaves the thing where it is; a stage's `onApproved` is the status its APPROVED work reaches (the step then stands at the next stage).
 - **Set the subject.** A session about one thing names it: `subjectEntityId` on `start_session`, or on `update_session` the moment the thing exists (a batch names its things as targets). A session on no thing shows on the homes as "No thing yet · attach one", outside every pipeline.
 - Following a method does not turn your session into a run; it stays your work and still shows in the method's runs.
@@ -200,23 +216,24 @@ A worker is a playbook **activator**, declared on the method and owned by the li
 
 ### Agents and their templates
 
-An agent is one connected AI program (its `agent_type` = which program). Its **agent template** (catalog kind `agent`) says how a computer finds it (`detect`), how one starts it on handed work (`wake`: program + args + params, data never a shell line), whether that wake was tried on a real computer (`tried`), and the skills its agents get (`practices.skills`, attached when it links). Whether the pod can get an agent working now is its **wake**: `synap_list_agents` answers awake, can wake, or can't wake with the one reason. Read it, never guess it, before handing work to an agent. Guide: pod document `645e384c-1dfb-4dca-957c-422245f2e5af`.
+An agent is one connected AI program (its `agent_type` = which program). Its **agent template** (catalog kind `agent`) says how a computer finds it (`detect`), how one starts it on handed work (`wake`: program + args + params, data never a shell line), whether that wake was tried on a real computer (`tried`), and the skills its agents get (`practices.skills`, attached when it links). Whether the pod can get an agent working now is its **wake**: `synap_list_agents` answers awake, can wake, or can't wake with the one reason. Read it, never guess it, before handing work to an agent.
 
 ### Goals (tracks)
 
-A goal is a _track_ in every tool and field name (`start_track`, `trackId`) — say "goal" to the person; a session's one-line `goal` is its **Aim**. A goal holds an owner, a direction, instructions, the workers it turns on, and what done means (criteria, or a number measured as transitions into `done`). It has no stages. A goal can stay open as long as it matters, or finish: a person closes it with a verdict once its criteria are met (`set_track_status` `completed` + `verdict`; dropped = `archived`, with a `verdict` saying why; every move sends `expectedStatus`, the status you read). Your close is a proposal; a closed goal comes back only as a new version. Pause it while nobody should work on it. Work in it = `start_session` + `trackId`. A thing may count for two goals. Solo users may never need one: workers can run space-wide. Goals have no stages: `start_stage_session` and `add_track_stage` only serve legacy goals started from a method, never start a new one that way; never `advance_track` without the user.
+A goal is a _track_ in every tool and field name (`start_track`, `trackId`) — say "goal" to the person; a session's one-line `goal` is its **Aim**. A goal holds an owner, a direction, instructions, the workers it turns on, and what done means (criteria, or a number measured as transitions into `done`). It has no stages. A goal can stay open as long as it matters, or finish: a person closes it with a verdict once its criteria are met (`set_track_status` `completed` + `verdict`; dropped = `archived`, with a `verdict` saying why; every move sends `expectedStatus`, the status you read). Your close is a proposal; a closed goal comes back only as a new version. Pause it while nobody should work on it. Work in it = `start_session` + `trackId`. A thing may count for two goals. Solo users may never need one: workers can run space-wide. Goals have no stages: `start_stage_session` and `add_track_stage` only serve legacy goals started from a playbook with stages, never start a new one that way; never `advance_track` without the user.
 
-**Where a goal goes** (load `goals/where-work-goes`): a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the pillar(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main pillar only; in the others it is listed. A pillar's health is DERIVED from its goals (worst-of, with counts); never type one in.
+**Where a goal goes:** a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the pillar(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main pillar only; in the others it is listed. A pillar's health is DERIVED from its goals (worst-of, with counts); never type one in.
 
 **Keep the pod current (every agent, every session)** — three rules, so the next agent picks your step up from the pod alone:
 
-1. **Attach the session to its goal.** `orient`'s `startHere.openGoals` and the start reply's `offers.goals` name the open goals; start with `trackId`, or file an open session with `update_session` `trackId` (a proposal for an agent). No goal fits: say so in the room, never invent one silently.
+1. **Attach the session to its goal.** `orient`'s `startHere.openGoals` and the start reply's `offers.goals` name the open goals; start with `trackId`, or file an open session with `update_session` `trackId` (a proposal for an agent). No goal fits: say so in the room, never invent one silently. Name the goal's criteria the work is on with `goalCriterionKeys`: a goal criterion is claimed only through a session that carries its key.
 2. **Record your PR as an outcome** the moment you open it: `update_session` `outcomes: [{ key: "pr-<repo>-<n>", kind: "pull_request", label: "<repo>#<n>", ref: { url: "<PR url>" } }]`. With no `sessionId`, the pod files it on the one open session this conversation started, and refuses with the list when there are several.
 3. **Close when your outcomes are met.** When every outcome is met the `update_session` reply carries `nudges.readyToClose`: grade with `evaluate_session`, then `complete_session`. A merged PR is not always the end of the work: if more remains, declare it instead.
 
 **The rest of the goal protocol** (`set_track_participant`, `reopen_track`, `convert_to_goal`, `update_track`):
 
 - **A delegate's commitment.** The owner or judge asks someone (`add`, role `delegate`, with a `commitment`). The delegate answers only their own: `accept`, `counter` (text = what they would commit to instead), `decline`, or later `report_impossible` (text = why). A report is not the goal's verdict: the owner or judge `acknowledge`s it and re-plans. Never answer for a person; adding yourself as a delegate commits you.
+- **Say which criterion the work moves.** `start_session` (a launch too) and `update_session` take `goalCriterionKeys`: the goal's own keys. The pod copies each criterion onto the session, same words and check, never required there, so it does not hold your close and you still declare your own criteria. Named none? The start reply's `goalCriteria` line lists the open ones: add the one the work moves, or none if it moves none. An unknown key is refused with the valid ones. A pass counts by itself only against the check the goal asks NOW: an easier one under the same key (your own, or the playbook's), or the goal's before its bar was raised, is a claim the judge decides. Closing with one that did not pass says so.
 - **Claims and the judge.** A session that passes a goal criterion CLAIMS it. Only the judge (the owner unless one is named) accepts or sends back a claim, and only the judge closes the goal. Never accept your own claim.
 - **Reopen = a new version.** A closed or dropped goal never moves back: `reopen_track` starts a new version linked to it, with the same people asked again.
 - **Make it a goal.** A goal, objective or OKR entity becomes a goal once with `convert_to_goal` (its key results become measured criteria). Offer it when the person treats such an entity as live work; never convert one twice.
@@ -317,9 +334,9 @@ Extend the substrate so the need becomes expressible. Always governed — expect
 | Domain missing                          | **Template**                | `market.search(kind:template)` → install/propose **before** freehand `create_workspace`                                |
 | Capability missing                      | Marketplace                 | `market.install` (always proposes for agents)                                                                          |
 
-**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the four workspace-design conditions hold (`workspace-design.md`). Capture never invents a workspace — placement only routes into existing lenses.
+**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the space test holds (`workspace-design`). Capture never invents a workspace — placement only routes into existing lenses.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### L4 — CRYSTALLIZE after proof
 
@@ -352,13 +369,9 @@ Environment failure ≠ product bug: when Docker Hub rate-limits a pull (`429 To
 
 ## From intent — conductor for a new area of work
 
-## Apps are views of pod state
-
-Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from the declared lifecycle of the kind and from the playbook bound to the entity, and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it. Load `rules/apps-are-views-of-pod-state` (founder, 6 Nov 2026).
-
 Use this when the user states an **intent** to start or track something that may need structure (a project, domains, kinds, roles, deals-shaped things) — not when they only want to capture a fact into types that already exist (`synap` skill).
 
-This skill does **not** provision Company OS. That is `system/agent-os/skill` (install **domains** from templates). This skill decides **what the graph should be**, asks until that is clear, then loads the specialist skill for each write.
+This skill does **not** provision Company OS. That is `system/agent-os/skill` (install **domains** from templates). This skill decides **what the graph should be**, then loads the specialist skill for each write.
 
 Load: `system/synap/from-intent`.
 
@@ -374,7 +387,7 @@ Before the first write, name the layer in one word, then take its door. Most req
 | **surface**    | to SEE or SHOW something, or any new data that has no look yet (offer it, do not wait to be asked)               | Pick the body first and say which and why: records of one kind → a View; text to read → a Document (`synap_create_document`); a cockpit to monitor → a Bento (`synap_create_view` type `bento`); a page or deck for outside the pod → an HTML artifact (`synap_create_document` type `html`); thinking together → a Whiteboard. `synap_list_views` first, so you do not duplicate one; then `synap_create_view` (`tools:build`). Never copy records into a new space to show them. The full rule: `synap_load_skill("system/surfaces/skill")`. |
 | **capability** | access beyond the graph: connect Gmail, send mail, search the live web                                           | §2b: `synap_list_capabilities`, then run it or file its install. Never build a view to stand in for a capability.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **session**    | "I'm starting work on X": one bounded piece of work                                                              | `synap_start_session` with a one-line goal. Not a task.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **goal**       | a goal inside a project: "launch the new site" (a _track_)                                                       | §2c: `synap_list_tracks`, else `synap_start_track` (both on every key). Not a project, not a pack, not a playbook.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **goal**       | one sentence that must become true: "ten clients have signed" (a _track_)                                        | §2c: `synap_list_tracks`, else `synap_start_track` (both on every key). Not a project, not a pack, not a playbook.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **pathway**    | a long plan lived once: steps that wait on each other, choices and dates on the way ("fund the company to seed") | §2d: ONE `synap_capture` with the goal (`tracks[]`), a root session and one child session per step (`blockedByRefs`), choices as `decision` entities. Repeated work is a playbook; a lasting aim is a goal.                                                                                                                                                                                                                                                                                                                                    |
 | **rule**       | a standing intent: "always…", "from now on…", "every Monday…"                                                    | `synap_create_rule` (`tools:governance`) with the user's own words as `intent`; a trigger→steps reaction is `synap_create_automation` (`tools:capabilities`).                                                                                                                                                                                                                                                                                                                                                                                  |
 | **structure**  | a new area of work that needs kinds, spaces or a project                                                         | the rest of this skill, from §0.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -387,45 +400,47 @@ Two layers in one ask ("connect Gmail AND show my mail as a list"): name both an
 
 Before proposing structure:
 
-1. `synap_orient` — pending review first; projects; workspaces.
+1. `synap_orient` — pending proposals; projects; workspaces.
 2. `synap_list_profiles` — kinds **and** roles (`profileKind`, `applicableKinds`, `parentProfileId`, `entityScope`).
 3. `synap_ask` — does this intent already live as a project or a cluster of entities?
 
-If a close project exists, **reuse it**. Do not mint a twin. Name-match is enough: if orient already lists a project whose description is this company or this commitment, that **is** the project. Ask "reuse «Launch The Architech»?" — do not invent «Architech Business Model» next to it: a business-model method on that project is a **goal** on it (`synap_list_tracks` / `synap_start_track`), not a twin project.
+If a close project exists, **reuse it**. Do not mint a twin. Reuse «Launch the shop»; do not invent «Shop business model» beside it: that is a **goal** on it (`synap_list_tracks` / `synap_start_track`), not a twin project.
 
-**Pending review first.** If `startHere.pendingReview.count > 0`, offer to walk the queue before any new structure. Unreviewed work looks missing and gets duplicated.
+**Pending proposals.** If `startHere.pendingReview.count > 0`, check whether one already covers this request: revise it, never file a twin. Mention the rest of the queue in one line, at the end.
 
-4. `synap_start_session` — **name the unit of work before you build it.** Title + goal, nothing else; the session is the room the rest of this happens in, not a form to fill. Every write you make afterwards is attributed to it automatically, so the user can open ONE object and see the whole arc instead of loose proposals with no shared story. Reuse an open session that already covers this intent (`synap_list_sessions`) rather than starting a second one. If the intent is a single fact with no structure behind it, skip the session and use the `synap` skill instead — this whole conductor is the wrong door for that.
+4. `synap_start_session` — **name the unit of work before you build it.** Title, goal and 2 to 5 checks, nothing else; the session is the room the rest of this happens in, not a form to fill. Every write you make afterwards is attributed to it automatically, so the user can open ONE object and see the whole arc instead of loose proposals with no shared story. Reuse an open session that already covers this intent (`synap_list_sessions`) rather than starting a second one. If the intent is a single fact with no structure behind it, skip the session and use the `synap` skill instead — this whole conductor is the wrong door for that.
 
 **Propose its `criteria` — do not grade yourself without them.** Two to five binary, observable statements the person can validate or rewrite ("`list_profiles` returns the `grp-run` kind"), not "the pack is good". They may equally be written by the person; what is not allowed is neither. A session with no criteria leaves you nothing to report against but your own opinion, which is how "85% complete" gets said about work nobody can check. Criteria are declarable at `synap_start_session` (as `outcomes` with `kind: 'fact'`, or the older `criteria`) and upserted later with `synap_update_session` — a session created inside a plan (`synap_capture` `sessions[]`) carries both: give each step its `criteria` with its `expectedOutputs`, and they land when the plan is approved.
 
 **A discovered prerequisite is a blocking child, not a paragraph in the same session.** When the goal cannot be finished until infrastructure exists, start that infrastructure as its own session: `parentSessionId` of the goal session, plus `suspendedIntent` — one line naming what the goal was about to do. That pair links the child (`spawned_from`) and blocks the parent (`blocked_by` the child). Work the child. Do not keep building the parent goal beside it. The parent stays open and waits; when the child closes done, the parent unblocks (a child closed not done, cancelled or failed holds it) and `suspendedIntent` is what you resume. A child that is only a slice of the same goal passes `parentSessionId` alone and does not block the parent.
 
-### 1. Ask before you build (required)
+### 1. Which object? Decide it yourself
 
-Do not install templates, define kinds, or create a project until you can answer these. Ask only what is still unknown — one short pass, not a wizard. Never a 7-step implementation plan in the first reply. What each word means (project, goal, step, template, pack, role): `concepts`.
+Which thing is this about, what state is it in, and what is the next state? Find the thing first (`synap_ask`), and read its states on its kind. Words: `concepts`.
 
-| Question                                                                             | You are distinguishing                                                                  |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| What is the **commitment** (the thing we are driving toward over weeks)?             | **Project** (optional; gravity). Not a folder.                                          |
-| Which **lasting goals** will it pursue (grow the newsletter, win ten clients…)?      | **Goals** — `synap_start_track`, no template; methods are playbooks sessions follow.    |
-| Which **new kinds of things** must be recorded that no workspace owns yet?           | **Workspaces** (domains). Four-test + template-first. Missing domain → load `agent-os`. |
-| What is the **thing** vs a **hat** vs a **relationship-with-a-life** vs a **stage**? | Kind vs **facet on any kind** vs deal-pattern kind vs status/view.                      |
-| What already exists that we can **extend**?                                          | `extend-first` — never a twin slug.                                                     |
+- No state changes, a fact is worth keeping: an entity (`synap_capture`), no session.
+- No state changes, the person wants to see: a view.
+- Small thing: no project. A session on it, following the playbook that fits. If it grows, open its project then.
+- Many interchangeable things (twenty follow-ups): one session for the batch (`targets`).
+- A bigger thing holds smaller ones (a campaign and its posts): it has its own status and playbook, and each smaller thing keeps its own.
+- Something must become true, once or kept every week: a goal, with 2 to 5 checks, in the project of its thing.
+- Big thing: its own project, named after it (`subjectRef`), or a sub-project of the one it belongs to. A plan cannot place a sub-project yet: `synap_create_project` with `parentProjectId`, after the person's yes. New wishes become new goals in it, never a new project.
+- The same small work again and again: one goal, one playbook, one run each time. File the goal in the project it serves; if none fits, propose one.
+- The thing has no space that is its home: keep it in the project. Do not create a space for it.
+- The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+Take the smallest that fits. A role is a hat on **any kind** its `applicableKinds` lists. A missing kind: `extend-first`. A missing home the person agrees to add: `agent-os`.
 
-Hats are **not** limited to people and companies. A role is a hat on **whatever kind** `applicableKinds` lists (`item`, `task`, `deal`, …). “This item is an X” is a facet, not a new kind, until X has its own independent life.
+**Ask at most ONE question before the plan,** and only when two answers would give two different plans. A missing detail is not a question: put your best guess in the plan and mark it, or make it a step of the session (a price, a date, a recipient). The person corrects the plan.
 
-### 2. Propose a MINIMAL graph — one question — ONE next write
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
-After orient, your first user-facing message is:
+### 2. Propose ONE plan
 
-1. **Reuse or not** — name the existing project(s) that already match. If none, say you would create one (human / capture-plan / ≥5 evidence). Stop if they must choose.
-2. **What already covers the intent** — existing workspaces (do not onboard an **empty** domain unless this session's goal needs data there _now_; linking a space the project needs is not onboarding: `synap_project_use_workspace` after the person confirms). Existing kinds/roles (extend-first).
-3. **Exactly one next write** you want confirmed. Examples of ONE: reuse+pin project lens; install one overlay template; widen one role; **or one connected PLAN** (below). Not: project + template + onboard Finance + declare all edges + playbook filed as five separate proposals.
+- **One small thing the person asked for directly:** start it.
+- **A plan that opens a project or a goal, or starts several pieces of work:** show it in a few lines, wait for one yes, then file it.
 
-Then **wait**. After that write lands (`proposed` is success), the _next_ turn may offer the next one move.
+The lines say, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. That plan is your **one next write**. Read the reply: `proposed` waits for the person; otherwise, unless refused, it is already done. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
 
 #### ONE write may be a whole connected PLAN
 
@@ -455,10 +470,10 @@ Empty workspace ≠ broken. An empty Finance is fine until this intent needs a r
 
 ### Starting a project: the flow
 
-When the intent is a project, take these in order (one short reply per step, not a wizard):
+When the intent is a project, these are your steps, not questions to the person:
 
 1. **Understand it, reuse first.** `synap_orient` / `synap_ask`; an existing project that matches IS the project (§0). Never a twin.
-2. **Decide which spaces it runs through.** Take the spaces that fit from orient's space purposes (Brand, Content, CRM...: never invent a name), propose them, and `synap_project_use_workspace` once the person confirms. Never create a space named after the project.
+2. **Decide which spaces it runs through.** Take the spaces that fit from orient's space purposes (Brand, Content, CRM...: never invent a name), name them in the plan, and link them (`synap_project_use_workspace`) once it is approved. Never create a space named after the project.
 3. **Offer its home: a whiteboard, in one line; create it on yes.** Offer, do not impose (`layers`): "Shall I start a whiteboard to think the project through?" On yes, `synap_find_surfaces` first (`{kind: "project", id}`); else `synap_create_surface` with `anchor: {kind: "project", id}`, `body: "whiteboard"`, `slot: "detail"`. Only a surface in the project's `detail` slot is its home: a whiteboard made with `synap_create_view` is not. Board before data is the one deliberate exception to the data-first order of `layers`: the board is where the project's kinds, views, goals and structure are first drafted, with `synap_place_on_board` (`synap_read_board` to see what is there). Your placements arrive as pending proposals the person validates on the board. Once the person has validated it, the home may become a page or a bento in place of the whiteboard (Change Home on the project's page).
 4. **Hand back ONE link:** the project, `/open/project/<id>`, which opens on its home; the only link in the reply; everything else is reachable from it.
 5. **Then, in the order the intent needs:** data, a display for each kind (card or view), the engine (goals, playbooks), then sources.
@@ -485,23 +500,15 @@ A skill your plan creates IS resolvable in the same batch: the automation door l
 
 ### 2c. A goal inside a project → a GOAL (a track)
 
-A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trackId`) — say "goal" to the person, never "track". It lives inside ONE project ("Launch the new site", "Win the first ten clients"); a project runs several. A goal that FINISHES holds an `endState` (what done looks like, a short paragraph in the person's words) and **2 to 5 `criteria`** — binary checks, each with how it is checked: measured (evidence a run posts), judged by a person, handed over, or decided by an outside party. A goal kept open as long as it matters ("keep the newsletter growing") has no criteria: it steers by a `direction` (one line) and, only if the person names a number, a `kpi` `{ label, unit?, target }`. Propose its `workKind` (project, operation, investigation…) and `uncertainty`; the person confirms them. Its judge (the owner unless someone else is named, `synap_set_track_participant`) accepts what runs claim and closes it with a verdict — hitting a number never closes it. Work in it is ordinary sessions filed into it. Definitions: `concepts`.
+A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trackId`) — say "goal" to the person, never "track". It lives inside ONE project ("Ten clients have signed"); a project runs several. A goal that FINISHES holds an `endState` (what done looks like, a short paragraph in the person's words) and **2 to 5 `criteria`** — binary checks, each with how it is checked: measured (evidence a run posts), judged by a person, handed over, or decided by an outside party. A standard to keep gets checks too ("three posts went out this week"). Leave them out only when nothing can be checked: it then steers by a `direction` (one line) and, only if the person names a number, a `kpi` `{ label, unit?, target }`. Propose its `workKind` (project, operation, investigation…) and `uncertainty`; the person confirms them. Its judge (the owner unless someone else is named, `synap_set_track_participant`) accepts what runs claim and closes it with a verdict — hitting a number never closes it. Work in it is ordinary sessions filed into it. Definitions: `concepts`.
 
-**File it where it belongs** (rule: `goals/where-work-goes`). A project has ONE main goal (`synap_update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal passes `parentGoalId` (a goal of the SAME project; the first parent is its main one) and `pillars: [{ workspaceId, primary? }]` (the spaces of its project it advances; one primary: the one you mark, else the first; each must already be a space the project uses; on `synap_update_track` the list is the goal's WHOLE set and replaces the old one). It counts fully toward its main pillar and is only listed in the others. Health is derived from the goals, never typed in. A pillar is the project-to-space link with a purpose, not a kind and not the Content OS `pillar` kind.
+**Asked to pursue a goal in a project** ("get ten clients to sign"): `synap_list_tracks` for the project (already running? resume it) → none? Propose the end state and 2–5 criteria in one line each and let the person correct them, then `synap_start_track` with `projectId`, `name`, `endState`, `criteria` (and `workKind`, `uncertainty`, `parentGoalId`, `pillars`), or from a goal template (below). Leave criteria out only when nothing can be checked, and say so. Then work: `synap_start_session` with `trackId`, one session per sitting, carrying the criteria it works on (same `key`), as many as it takes.
 
-**Asked to pursue a goal in a project** ("launch the new site in Synap"): `synap_list_tracks` for the project (already running? resume it) → none? Propose the end state and 2–5 criteria in one line each and let the person correct them, then `synap_start_track` with `projectId`, `name`, `endState`, `criteria` (and `workKind`, `uncertainty`, `parentGoalId`, `pillars`) — no method needed. Leave criteria out only when the person describes something to keep doing, not something to finish. Then work: `synap_start_session` with `trackId`, one session per sitting, carrying the criteria it works on (same `key`), as many as it takes.
+**A goal steers; its sessions verify.** Start each session with the `goalCriterionKeys` it works on: without the goal's key a pass does nothing for the goal (a planned session cannot name them: add them with `update_session` once it exists). A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
 
-| The user needs…                                  | Do this                                                                                                                                                            |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| a **goal** in an existing project                | `synap_list_tracks` (already running?) → `synap_start_track` (`name`, `endState`, 2–5 `criteria`; lasting: `direction`, optional `kpi`; `parentGoalId`, `pillars`) |
-| one piece of work toward it                      | a **session** born in the goal: `synap_start_session` (a session template: `templateId`, `launch: true` to run it) with `trackId`                                  |
-| a repeatable way to do that work                 | a session template (`synap_create_playbook`, default scope) run with `trackId` — not a goal method                                                                 |
-| new **kinds of things** no workspace owns        | a workspace (four-test, `workspace-design`) — never to represent a goal                                                                                            |
-| a new long-lived commitment with its own gravity | a project — never a twin project for a goal of an existing one                                                                                                     |
+**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. Offer one when it fits; a goal needs none.
 
-**A goal steers; its sessions verify.** A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
-
-**Legacy only: goals with steps.** Goals have no stages. A goal started from a goal template (`scope: "project"`, `playbookId` on `synap_start_track`) has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new goal templates; a new goal needs none.
+**Legacy only: goals with steps.** A goal started from a project-scoped playbook that HAS stages has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new ones: put no stages on a goal.
 
 ### 2d. A pathway: a one-off long plan
 
@@ -558,22 +565,22 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Missing operational domain                   | `system/agent-os/skill`                                    |
 | Views / cards once the model exists          | `system/surfaces/skill`                                    |
 | What a word means (the one glossary)         | `system/synap/concepts`                                    |
-| Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
-| Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
+| Lenses, sessions                             | `system/synap/lenses`                                      |
+| The space test, space core, `relation:`      | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
 | How facts, waits and wakes work (the chain)  | `system/synap/event-backbone`                              |
 
 ### Firewalls (never)
 
-- Twin **project**: orient already has this company/commitment under another name.
+- Twin **project**: orient already has the one for this thing, under another name.
 - Twin kind/role whose **slug or display name** matches `list_profiles`.
-- A 7-step "right sequence" in the first confirm. One structural move per turn.
+- A 7-step "right sequence" in the first plan. One structural move per turn.
 - **Splitting one coherent structure into N proposals.** If the objects reference each other, they are ONE plan through `synap_capture`, not one `create_*` call each. N cards the reviewer must mentally re-join is the failure this conductor exists to prevent.
 - Building structure with no session open. The unit of work is named first (§0.4) or the work arrives as orphan proposals.
 - Grading yourself. "85% complete" against no criteria and no declared outputs is an opinion, not a status — propose criteria (§0.4) and expected outputs (§2) so the person can check the claim.
 - Onboard or fill an empty workspace "because it is empty."
-- Invent a workspace that fails the four-test.
-- Nested or twin projects, or a workspace, to represent a **goal or method** of an existing project. A lasting goal is a goal (`synap_start_track`); a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
+- Create a space for anything that is not a main thing with its own states.
+- A twin project, a sub-project or a workspace to represent a **goal or method** of an existing project. What should become true, with its criteria, is a goal (`synap_start_track`); a sub-project (`parentProjectId`) is the lasting home of the work on a big thing, opened once, and a new wish is a new goal in it; a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
 - Invent CLI flags or tools this door does not list.
 - A second entity for a hat (`kind_mismatch` → **widen** the role’s `applicableKinds`, then `attach_facet`).
 - Company/person-only facets. If the hat belongs on `item` (or any kind), the role’s `applicableKinds` must include that kind.
@@ -769,6 +776,7 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - `EVENTS_EPOCH` (all history) only on a line carrying a `read-guard:` comment with the reason. The tripwire refuses it otherwise.
 - "When did X enter status Y?" is a projection question: read `subject_entered_status`, never scan transition events.
 - Never name the `events` table in a new reader. The files that still do are an allowlist that may only shrink.
+- Default read windows in code: the runs feed reads 30 days (override with `since`, at most 365); the graph "nearby in time" reads 90 days.
 
 ### 5. Sources and trust
 
@@ -777,9 +785,10 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
 - **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
 - **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
+- **An `asserted` fact files one "accept it?" proposal** instead of completing a session, releasing a blocker or waking a hold. Only the owner can accept it; approving records the fact as verified and the normal flow runs once.
 - Never run branch code with a pod key.
 
-**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
+**Coming (in progress, not on main yet; do not state it as current):** provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
 
 ### 6. Read more (pod documents, by title)
 
@@ -923,15 +932,15 @@ Tool names below are stems; your door may prefix them.
 
 What each word means (workspace, project, goal, step, work): `concepts` — the one glossary. This file is only about scoping.
 
-| Lens          | Scopes                                                     | Set it (MCP / CLI)                                                 |
-| ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| **Workspace** | a domain; a thing lives in exactly ONE; default write home | `set_workspace_focus` / `synap use <name-or-id>`                   |
-| **Project**   | a commitment across workspaces; a thing can be in several  | `set_project_focus` or `projectId` / `synap project use <id>`      |
-| **Session**   | the work room for the current goal; pass its id on writes  | `start_session` / `synap session start --goal "…"` / `attach <id>` |
+| Lens          | Scopes                                                                                      | Set it (MCP / CLI)                                                 |
+| ------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Workspace** | the home of one main thing and its states; a thing lives in exactly ONE; default write home | `set_workspace_focus` / `synap use <name-or-id>`                   |
+| **Project**   | the work on a big thing, across spaces; a thing can be in several                           | `set_project_focus` or `projectId` / `synap project use <id>`      |
+| **Session**   | the work room for the current goal; pass its id on writes                                   | `start_session` / `synap session start --goal "…"` / `attach <id>` |
 
 **The project rule (one rule, every door):** a project is set ONLY when the user names it — declare it with `set_project_focus`, or pass `projectId` on the write. Filing into a project shares entities and documents with its members (a session is shared only through its room, never by filing), so never infer one from content, and never let a session decide it: a write without a `sessionId` is grouped into YOUR session — the one you started, else one opened for you, never another client's — and that door-picked session never sets the project. When nobody named a project, leave it unset. Guessing a workspace is merely untidy; guessing a project is not.
 
-**One space per domain — the lens rule (every door):** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. A second space from a template whose domain already has a live space is refused for an agent (`status: "exists"` + the space to use); a person may still create one, with the same note.
+**One space per main thing (every door):** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. A second space from a template whose domain already has a live space is refused for an agent (`status: "exists"` + the space to use); a person may still create one, with the same note.
 
 **Reads:** pod-wide by default; find by name, id or role, and pass `workspaceId` / `projectId` only to narrow a list.
 
@@ -949,7 +958,9 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 
 - A **project spans workspaces** and a **workspace spans projects**.
 - **Membership is per-entity, filed on write.** An entity belongs to a project because it was written **under that project lens** (`belongs_to_project`) — that is the data ACL/filing edge. Separately, provisioning with a `projectId` also stamps **`project --uses--> workspace`**: an INDEX of domains the engagement runs through. That index is **not** an ACL and does **not** replace entity filing — set the project lens before writing work so entities compose into the project from any workspace.
-- A lasting goal inside a project is a **goal** (a _track_ in every tool and field name — say "goal" to the person), never a child project or a workspace; a bounded piece of work is a **session** (`trackId` when it belongs to a goal). There are no nested projects.
+- A lasting goal inside a project is a **goal** (a _track_ in every tool and field name — say "goal" to the person), never a workspace; a bounded piece of work is a **session** (`trackId` when it belongs to a goal).
+- **Project, goal or sub-project?** A project is the home of all the work on a big thing, opened once, for as long as there is work. A goal is what should become true, with its criteria, reached once or kept every week. A new wish is a new goal in that home, never a new project; a small thing needs no project. A **sub-project** is a smaller project inside another: one parent project (`parentProjectId` on `create_project` / `update_project`), one home space. "Synap: landing page" sits inside Synap and has its home in Builder; it may use other spaces too. Give it that full name. At most 4 levels; the link gives nobody access. A workspace never stands for a project.
+- **Extension or sub-project?** An extension adds what a space can do (types, playbooks, tools). A sub-project is the home of the work on one thing made with it: Music gains Creation, "Album one" is made with it.
 
 - **The connection is pod-wide by design.** Your MCP/CLI link is _not_ welded to a workspace — reads default pod-wide, writes default to a sensible workspace. Pass a lens to narrow a single call; the lens is a focus, not a fence.
 - **These are per-Claude-session.** Two concurrent Claude sessions can sit on different projects/workspaces/sessions without colliding. `synap use` here rebinds **this** session only.
@@ -961,7 +972,7 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 
 1. `synap lens` — am I scoped where this work belongs?
 2. If unsure what exists → `synap orient` — it returns the **briefing**: pending review, open sessions, the kinds in use, then the projects and workspaces (names + ids), without a data dump. Never guess IDs. Drill into a workspace's profiles or a project's contents only when you actually need them.
-3. **Connect or create:** if the right project / workspace / session doesn't exist yet, create it. A **session is the normal per-task move**. Creating a **workspace (a new operational domain) is a deliberate, expected move as the work grows** — not something to avoid. A **project, though, is a COMMITMENT WITH GRAVITY**: search existing projects first (`synap orient`) and prefer **linking into an existing one** via `belongs_to_project`. Only create a new project for a real initiative that ties work together — never for a task, plan, repo, or theme (those are entities), and **never for the pod owner's own company** (the company _is_ the pod, not a project inside it). An agent-created project must cite **≥5 existing entities** as evidence or the backend rejects it, and a near-duplicate name is filed for the person to review, showing the existing project.
+3. **Connect or create:** if the right project / workspace / session doesn't exist yet, create it. A **session is the normal per-task move**. A new **workspace** only when the space test holds (`workspace-design`). A new **project** goes in the plan the person approves (`from-intent`), after you looked for one to reuse. Never for a task, a repo or a theme, and never for the pod owner's own company.
 
 **Don't re-orient mid-flow.** Once you've oriented and you're in a run of related writes, keep going — re-check only when you **start a new piece of work** or switch domains. The reflex guards the _start_ of work, not every call.
 
@@ -969,7 +980,7 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 
 A project sometimes clearly needs something it lacks. Tell the two apart first:
 
-- **A lasting goal is missing** (the talk keeps returning to a goal — growing the newsletter, landing clients… — and `list_tracks` shows none for it) → offer a **goal**: _"This project has no goal for the newsletter yet — want me to start one?"_ Then `start_track` with a `name` and `direction`; no method needed.
+- **A lasting goal is missing** (the talk keeps returning to a goal — growing the newsletter, landing clients… — and `list_tracks` shows none for it) → offer a **goal**: _"This project has no goal for the newsletter yet — want me to start one?"_ Then `start_track` with the sentence that must become true and 2 to 5 checks.
 - **A domain is missing** (new kinds of things must be recorded that no workspace owns — e.g. you are logging deals and there is no CRM) → offer a **workspace**, provisioned with the project lens active (see the `agent-os` skill). Never a workspace to stand for a method.
 
 Say it **once, at the end, in one line**. **Offer, don't auto-build.** One nudge per response, only when the gap is real — never a checklist of everything the project "could" have. **If the user has already declined it (this session or before), drop it — don't re-offer.**
@@ -2260,7 +2271,7 @@ A **focus session** is a goal-bound work room. It holds the goal, the promised o
 | record progress / outputs | `synap session update <id> --progress N` | `PATCH /api/hub/focus-sessions/:id`         | `update_session` |
 
 - If you're already in a session (or a `## Active Session` block is in your context) → that's your frame. Read its goal and the gap between _promised outputs_ and _what's produced_, and pursue that gap.
-- If the user's intent is a **unit of work with a deliverable** (research, a plan, a build, an investigation) and no session is active → **open one** with a clear goal + expected outputs, so the work has a spine that accrues results. Don't open a session for a one-shot lookup or a casual reply.
+- If the user's intent is a **unit of work with a deliverable** (research, a plan, a build, an investigation) and no session is active → **open one** with a clear aim, what it will produce and how we will know it is done; file it in the goal it serves. Don't open a session for a one-shot lookup or a casual reply.
 
 ### Decide ONE move, then make it
 
@@ -2372,9 +2383,9 @@ Everything lands as ONE reviewable proposal (or auto-applies when every op is sa
 
 ## Examples (moved from the synap_capture definition)
 
-**PLAN EXAMPLE — a project, a root session with two children (one blocked by the other), a spec document**
+**PLAN EXAMPLE: a project, its goal with checks, two sessions.** A session that carries a goal's check (same `key`) counts for the goal: an agent's own pass is a claim until the goal's judge, or a measured check someone else ran, confirms it.
 ```json
-{ "entities": [ { "ref": "acme", "profileSlug": "company", "title": "Acme Corp", "properties": { "website": "https://acme.com" } } ], "projects": [ { "ref": "p1", "name": "Acme onboarding", "subjectRef": "acme", "evidenceRefs": ["acme"] } ], "sessions": [ { "ref": "s0", "title": "Onboard Acme", "goal": "Acme is live on the platform", "projectRef": "p1", "subjectRef": "acme" }, { "ref": "s1", "title": "Write the spec", "goal": "Spec signed off by Acme", "parentRef": "s0", "projectRef": "p1" }, { "ref": "s2", "title": "Build the import", "goal": "Acme data imported", "parentRef": "s0", "projectRef": "p1", "blockedByRefs": ["s1"] } ], "documents": [ { "ref": "spec", "title": "Acme onboarding spec", "content": "# Spec\n…", "sessionRef": "s1" } ] }
+{"projects": [{"ref": "p1", "name": "The book"}], "tracks": [{"ref": "g1", "projectRef": "p1", "name": "The book is finished and two readers read it to the end", "endState": "A complete manuscript the author is happy to show.", "criteria": [{"key": "outline", "statement": "The author accepted the outline", "check": {"kind": "human"}}, {"key": "draft", "statement": "Every chapter of the outline has a full draft", "check": {"kind": "judge"}}, {"key": "readers", "statement": "Two readers read it to the end and said what they thought", "check": {"kind": "human"}}]}], "sessions": [{"ref": "s1", "title": "Agree the outline", "goal": "The author accepts an outline", "trackRef": "g1", "criteria": [{"key": "outline", "statement": "The author accepted the outline", "check": {"kind": "human"}}], "expectedOutputs": [{"kind": "document", "label": "Outline"}]}, {"ref": "s2", "title": "Draft chapter one", "goal": "Chapter one has a full draft", "trackRef": "g1", "blockedByRefs": ["s1"], "criteria": [{"key": "chapter-one", "statement": "Chapter one is drafted as the outline says", "check": {"kind": "judge"}}], "expectedOutputs": [{"kind": "document", "label": "Chapter one"}]}]}
 ```
 
 A plan document cannot hold a `:::synap-ask` definition; add the question afterwards with `synap_update_document`.
@@ -2489,7 +2500,7 @@ a `file`/`document`-kind entity and stuff the Markdown into it.
 
 ## CRM Workspaces — identity, roles, deals
 
-A CRM workspace holds `person` and `company` (identity records), the `lead` and `client` ROLES those identities wear (facets, not entities), and `deal` (the sale). Understand this pattern when proposing lead captures, deal updates, or campaign membership.
+The space that moves clients holds `person` and `company` (identity records), the `lead` and `client` ROLES those identities wear (facets, not entities), and `deal` (the sale). To the person, a lead is an early stage of the client relationship, on one path. It is stored as two roles and a deal: keep writing them as below. Understand this pattern when proposing lead captures, deal updates, or campaign membership.
 
 **The model (one lifecycle per kind or role):**
 
@@ -2681,7 +2692,7 @@ A **focus session** is a named, multi-step work room where you and AI agents col
 
 **Declare your OUTCOMES** — a new session you start must declare at least one fact (or a deliverable with `verify`), or the start is refused (`NO_CRITERIA`); continuing an existing one needs none. `outcomes: [{ key?, label, kind, verify?, owner? }]` on `synap_start_session` / `synap_update_session` (Hub: the same field on `POST`/`PATCH /focus-sessions`). One list of what the work must yield, each one verifiable. Two kinds:
 
-- **A fact** (`kind: 'fact'`) — your definition of done, a binary, observable statement ("Typecheck passes with 0 errors"), checked by `verify` (`capability` → `judge` → `human`; default `judge`) through `synap_evaluate_session`. A number the pod can count is measured, never typed: `verify: { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }`, op `entities.list` · `lifecycle.board` · `lifecycle.throughput` · `attention.count` (e.g. `{ op: 'lifecycle.board', params: { profileSlug: 'deal', column: 'won' }, threshold: 3 }`, comparator default `gte`). The pod reads it as the session owner and records the count as evidence. Two to five, not a checklist. **Propose them yourself and let the person validate or rewrite them**; they may equally be written by the person, but a session with none can only be reported on by opinion. Closing never blocks on them; unmet ones are flagged.
+- **A fact** (`kind: 'fact'`) — your definition of done, a binary, observable statement ("Typecheck passes with 0 errors"), checked by `verify` (`capability` → `judge` → `human`; default `judge`) through `synap_evaluate_session`. A number the pod can count is measured, never typed: `verify: { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }`, op `entities.list` · `lifecycle.board` · `lifecycle.throughput` · `attention.count` (e.g. `{ op: 'lifecycle.board', params: { profileSlug: 'deal', column: 'won' }, threshold: 3 }`, comparator default `gte`). The pod reads it as the session owner and records the count as evidence. Two to five, not a checklist. **Propose them yourself and let the person validate or rewrite them**; they may equally be written by the person, but a session with none can only be reported on by opinion. A required one you can still check blocks a "done" close. Evidence you post is your claim: what data cannot show goes to a separate checker or the person.
 - **A deliverable** (`kind: 'document'`, `'report'`, `'code'`, `'decision'`…). **Declare what the work will produce** — the documents, entities and decisions this session owes. That list is what makes "done" derivable instead of announced, and it is what the person's board shows as still outstanding. Give each a `key` (or one is derived from the label) and name it by that key from then on.
 
 **Criteria hang on outputs.** Declare the outputs first, then the checks on each one: a deliverable's `verify` beyond evidence (`judge`, `capability`, `human`) is stored as a criterion that names it (`outputKey`), and a criterion you write yourself names the output it checks with `outputKey: '<output key>'`. An output's checks all count: it is met when the person or a door delivers it, or when every one of its required checks passes, and the session shows the checks under it. A criterion that only SHARES an output's key does not check it; a criterion about how the work is done (`about: 'method'`, as the criteria a goal carries into its runs) names no output. Never repeat an output as a criterion of its own.
@@ -2701,7 +2712,7 @@ On `synap_update_session`, `outcomes` UPSERTS by key — a renamed label keeps i
 - **Room first.** Post progress, questions and results in the session room (below); your own chat may repeat them; show a question there with its short id, `Q-` + the first 8 characters of its message id (`Q-1a2b3c4d`).
 - **Grade before you say done.** `synap_evaluate_session { sessionId, evidence: { <criterionKey>: { passed, detail } } }` with the real evidence — the command output, the link, the count. Then close every question you asked that is still open (answer or withdraw it, below), then `synap_complete_session`: the pod refuses your close while your own room questions are undispositioned. Your `closed` close is refused (`NOT_DONE`) while a required criterion you can still check is failed or ungraded, a required outcome an agent owes (yours or a delegate's) is open and unclaimed, or a required outcome the person owes is still open: then wait for them (leave the session open or pause it). What only awaits the person's grade or review (a criterion they check, one escalated to them, an outcome you claimed, a proposal pending) never refuses and comes back as `waiting`. To close anyway, pass `reason`: it is posted as one line in the session room.
 - **The doors remind you.** `synap_update_session` and `synap_complete_session` replies (and Hub `PATCH /focus-sessions/:id` / `POST …/complete`) carry `nudges` (criteria still ungraded, no criteria, a stage never set, outputs owed by the person, and — once, on a session born without a playbook — the playbooks that fit it). `orient`'s `startHere.sessionsOwingGrade` lists your open sessions with ungraded criteria.
-- **Goal, PR, close.** File the session into the goal it serves (`trackId`: the start reply's `offers.goals` lists the project's open goals, `offers.sessions` the open sessions already on close work — continue one of those rather than opening a twin). Record each PR as an outcome `pr-<repo>-<n>` (`kind: 'pull_request'`, `ref: { url }`; `sessionId` may be left out when this conversation has exactly one open session). When every outcome is met, the reply's `nudges.readyToClose` says so: grade, then close. `synap_get_session`'s continuation carries the `goal` (end state, criteria marks, KPI), the `siblings` (parallel, before, next) and the `workUnits` (your recorded PRs and their state).
+- **Goal, PR, close.** File the session into the goal it serves (`trackId`: the start reply's `offers.goals` lists the project's open goals, `offers.sessions` the open sessions already on close work — continue one of those rather than opening a twin), and name the goal's criteria it works on (`goalCriterionKeys`; the start reply's `goalCriteria` lists the open ones when you name none): only then does a pass here count for the goal, as a claim until its judge, or a measured check someone else ran, confirms it. Record each PR as an outcome `pr-<repo>-<n>` (`kind: 'pull_request'`, `ref: { url }`; `sessionId` may be left out when this conversation has exactly one open session). When every outcome is met, the reply's `nudges.readyToClose` says so: grade, then close. `synap_get_session`'s continuation carries the `goal` (end state, criteria marks, KPI), the `siblings` (parallel, before, next) and the `workUnits` (your recorded PRs and their state).
 - **Keep the books: end what you started.** `orient`'s `startHere.looseEnds` lists YOUR leftovers — sessions you opened, idle over a week; asks you left owed by the person on sessions you ended; your proposals pending over a week; automations you made that never fired — each row with the call that ends it (`close`). Close your own idle session when no person touched it and it owes the person nothing. Archive an automation you made that never ran (`automation.archive`): it applies at once; archiving anyone else's, or one that ran, is a proposal. Otherwise withdraw its asks (`retireOutput`, the person confirms) or hand them over in its room first. A close that leaves asks with the person returns `leftOwed`: only a cancel retires them, so withdraw or hand over each one — never leave one owed without saying so.
 
 **Hub Protocol REST** (for IS → backend; always include `workspaceId`):
@@ -3134,7 +3145,8 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
 | `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
-| `work.open_without_wait` | open requests that should have a Wait and have none (`neutral`) | context; a number to drive down |
+| `work.open_without_wait`       | open requests that should have a Wait and have none (`neutral`)                      | context; a number to drive down                                            |
+| `work.reconciler_would_close`  | what the reconciler, log-only, would have closed (`neutral`)                         | context; a sample approved afterwards means the rule is wrong              |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
@@ -3228,35 +3240,36 @@ Then close the run. Nothing in the pod changes until the person approves the pac
 
 ## Workspace design — is this concern a WORKSPACE, or something smaller?
 
-Before you create a workspace, run the decision rule. A workspace (an operational **domain**) is the heaviest structure in the pod — it owns kinds, confers roles, carries its own team and automations. Most new concerns are NOT domains; they are a **hat**, an **initiative**, a **lasting goal** (a goal — `track` in tools), or a **status**. Creating a workspace for one of those is the anti-pattern that fragments the graph. Decide first, then create. What each word means: `concepts` (the one glossary).
+**A space is the home of one main thing.** Run this test before you create one. Words: `concepts`.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
-## The decision rule — a concern earns a workspace ONLY if ALL FOUR hold
+## The space test: create one only when all three hold
 
-1. **Owns kinds** — it is source-of-truth for a noun nothing else owns (CRM owns `person`/`company`; Operations owns `engagement`/`deliverable`). If it only _reads_ or _annotates_ another domain's kinds, it is not a domain.
-2. **Own team** — a distinct set of operators/collaborators works it (separation of _who_, not just _what_).
-3. **Native automations/tools** — it runs behavior its neighbors don't (its own capabilities, playbooks, triggers).
-4. **Stable** — it persists across clients and campaigns. If it is per-client or per-campaign, it is time-bound, not a domain.
+1. It has ONE main thing, and no other space is that thing's home.
+2. That thing has declared states, and work moves it through them.
+3. It never ends. One thing's work is a project; what must become true is a goal.
 
-**All four, or it is not a workspace.** Then fork it to the right lighter structure:
+The other records in it (sources, issues, ideas) serve the main thing. A few spaces are **libraries** (Brand, Strategy): they keep what the others use, and their things go from draft to approved. A team, a company function, a tool or an app is never a reason for a space: a function is only a heading above spaces, and an app is a way to see and move things.
 
-| If the concern is…                                          | It is a…    | Substrate                              | Example                                     |
-| ----------------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
-| a **role/hat** an existing entity wears in a domain         | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
-| a **cross-cutting, time-bound initiative** spanning domains | **Project** | `create_project` (a lens)              | a campaign, an engagement, a launch         |
-| a **lasting goal** a project pursues (worked in sessions)   | **Goal**    | `start_track` (no method needed)       | grow the newsletter, win ten clients        |
-| a **stage/filter WITHIN a domain**                          | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
+Otherwise it is something lighter:
+
+| If the concern is…                                  | It is a…    | Substrate                              | Example                                     |
+| --------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
+| a **role/hat** an existing entity wears in a domain | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
+| **home for the work on a big thing**                | **Project** | `create_project` (a lens)              | a product, a book, a campaign               |
+| **what must become true**, with 2 to 5 checks       | **Goal**    | `start_track`                          | ten clients have signed                     |
+| a **stage/filter WITHIN a domain**                  | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
 
 ## The decision procedure (follow in order)
 
 1. **Name the source-of-truth noun.** What kind would this workspace _own_ that no existing workspace owns? Run `list_profiles` — if the noun already lives in another domain, you have a facet or a project, not a domain. STOP.
-2. **Test all four conditions.** Owns kinds AND own team AND native automations AND stable. Any one fails → fork below.
+2. **Run the space test.** One main thing with no home yet, declared states, never ends. Any one fails → fork below.
 3. **If it's a hat** (a status/role on an entity that already exists elsewhere) → resolve the entity, `attach_facet`. Never a workspace, never a second entity. One role per name, pod-wide: a role several workspaces use is ONE role, each workspace adding properties by overlay — never a per-workspace twin (`concepts`).
-4. **If it's time-bound work across domains** → `create_project` and set it as the lens; the work files into it from whatever workspace holds the data. **A project is a COMMITMENT WITH GRAVITY** — a real initiative that ties work together (a campaign, an engagement, a client, a launch). Tasks, plans, repos, themes, and topics are **entities**, never projects. Before you create one: (a) **search existing projects first** (`synap orient` / `GET /api/hub/projects`) and prefer **linking into an existing project** via `belongs_to_project` — a near-duplicate name is filed for the person to review, showing the existing project; (b) an agent-created project must cite **≥5 existing entities** that would belong to it as `evidenceEntityIds` — the backend rejects a project with no gravity and tells you to store it as an entity or reuse an existing project instead; (c) **never create a project for the pod owner's own company** — the company _is_ the pod, not a project inside it.
-5. **If it's a lasting goal a project pursues** ("keep the content side of the launch going") → a **goal**: `list_tracks`, else `start_track` (`name`, `direction`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
+4. **If a big thing needs a home for its work** → a project: reuse one, else put it in the plan the person approves (`from-intent`).
+5. **If something must become true** ("ten clients have signed") → a **goal**: `list_tracks`, else `start_track` (`name`, `endState`, 2 to 5 `criteria`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
 6. **If it's a stage inside a domain** → it is an option of the kind's or role's declared lifecycle, never a role and never a space. Its pipeline is computed from the lifecycle: open it, don't build one. A kind with no lifecycle yet gets a `status` property def (`create_property_def`).
-7. **Only if all four held** → **template first** (escalation ladder L3):
+7. **Only if all three hold** → **template first** (escalation ladder L3):
    `market.search({query, kind: "template"})` and propose install of a matching
    template before freehand `create_workspace`. Freehand create is last resort
    and always proposed — a deliberate move, offer it to the user (see
@@ -3281,19 +3294,13 @@ Before you create a workspace, run the decision rule. A workspace (an operationa
 
 **Read what a space is before you change it.** Pin it with `synap_orient` (`workspaceId`): the brief gives purpose, kinds, rules, playbooks and skills. When the reply carries a `contract` (`detail: "full"`), it is the derived read of the core above: read it first and fill what it marks missing, instead of inventing a parallel structure.
 
-## The CRM corollary — the load-bearing example
+## The CRM corollary: one path, then the job
 
-Operational state — **prospect → client → delivered** — is a **FLOW across domains**, expressed as **facets + an engagement project** (its delivery runs as a goal), NEVER as workspaces and NEVER by bolting delivery onto the identity domain.
-
-- CRM = **who** (owns `person`/`company`, confers the `lead`/`client` facets).
-- Operations = **what we do for them** (owns `engagement`/`contract`/`deliverable`).
-- The bridge: attaching the `client` facet in CRM **triggers** an engagement project in Operations (see the _triggers_ edge in `workspace-edges.md`).
-
-Bolting delivery-ops onto CRM was the anti-pattern: it made one workspace own two unrelated source-of-truth concerns and blurred _who_ the entity is with _what work_ is happening. Split by ownership; bridge by facet + trigger.
+First contact to client is **one continuous path** of the client relationship; a lead is its early stage. It lives in the space that moves clients (which owns `person` and `company`, and gives the `lead` and `client` roles). When the work begins, the job is another thing with its own states, in the space that moves jobs (Operations: `engagement`, `deliverable`, `contract`); the `client` role can trigger it (`workspace-edges.md`). Never a space per stage, and no project per client.
 
 ## Why this matters
 
-A workspace is a boundary; a facet/project/state is a connection. Boundaries fragment the graph — they should be rare and earned. When you catch yourself about to create a workspace, check the four conditions: nine times out of ten the honest answer is a facet on an entity that already exists, a project that spans what's already there, or a status field on a kind you already own.
+A workspace is a boundary; a facet/project/state is a connection. Boundaries fragment the graph — they should be rare and earned. When you catch yourself about to create a workspace, run the space test: nine times out of ten the honest answer is a facet on an entity that already exists, a project that spans what's already there, or a status field on a kind you already own.
 
 ---
 
@@ -3305,14 +3312,14 @@ A workspace is never an island. Before you create one (or reason about an existi
 
 ## The four edge types (and their substrate)
 
-| Edge                    | Meaning                                          | Direction | Substrate                                                     | Example                                               |
-| ----------------------- | ------------------------------------------------ | --------- | ------------------------------------------------------------- | ----------------------------------------------------- |
-| **Provides / Consumes** | a domain _reads_ another's data (read redirect)  | A ← B     | `defaultSources` / `sourceRoles` on the consuming workspace   | Content **consumes** Comms' voice/ICP                 |
-| **Triggers**            | an event in A causes _work written_ into B       | A ⇒ B     | automation + `resolveWorkspacePlacement` (run-in-A → write-B) | a `client` facet in CRM ⇒ an engagement in Operations |
-| **Shares subject**      | the same atom wears a different facet per domain | A ⟷ B     | `entity_facets` (one entity, per-domain roles)                | one company is `lead` in CRM, `client` in Ops         |
-| **Spans**               | a time-bound initiative crosses domains          | A—B—C     | `projects` (a cross-cutting lens)                             | one campaign spans Marketing + Content + Social       |
+| Edge                    | Meaning                                          | Direction | Substrate                                                     | Example                                                          |
+| ----------------------- | ------------------------------------------------ | --------- | ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| **Provides / Consumes** | a domain _reads_ another's data (read redirect)  | A ← B     | `defaultSources` / `sourceRoles` on the consuming workspace   | Content **consumes** Comms' voice/ICP                            |
+| **Triggers**            | an event in A causes _work written_ into B       | A ⇒ B     | automation + `resolveWorkspacePlacement` (run-in-A → write-B) | a `client` facet in CRM ⇒ an engagement in Operations            |
+| **Shares subject**      | the same atom wears a different facet per domain | A ⟷ B     | `entity_facets` (one entity, per-domain roles)                | one company is `lead` in CRM, `client` in Ops                    |
+| **Spans**               | one project uses several spaces                  | A—B—C     | `projects` (a cross-cutting lens)                             | one launch moves a page, posts and a film, each in its own space |
 
-Read the whole graph as: **Provides/Consumes** = the read wiring · **Triggers** = the write/event wiring · **Shares subject** = shared identity · **Spans** = shared initiative.
+Read the whole graph as: **Provides/Consumes** = the read wiring · **Triggers** = the write/event wiring · **Shares subject** = shared identity · **Spans** = shared project.
 
 ## Reason about position BEFORE you create
 
@@ -3322,7 +3329,7 @@ When `workspace-design.md`'s rule says "yes, this is a domain," don't stop at cr
 2. **What does it provide?** Which domains will read _its_ output? (Declared on the consumer's side, but know the answer.)
 3. **What does it trigger — and what triggers it?** Which facet/event in a neighbor should spin up work here, or here into a neighbor? That's the automation + placement wiring (Wave 2 processor behavior).
 4. **What subject does it share?** Which atoms already exist elsewhere that this domain will confer a new facet on? (Resolve identity first, `attach_facet` — never a duplicate.)
-5. **What projects span it?** Which cross-cutting initiatives will pull its data alongside other domains'?
+5. **What projects span it?** Which projects will pull its data alongside other domains'?
 
 A domain that consumes nothing and provides nothing is a smell — re-check the decision rule; it may be a facet or a project after all.
 
@@ -3834,7 +3841,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **form** (small FLAT form; credential field types such as password, token, api key are refused: use `provide`): `{mode:'form', form:{fields:[{key, label, type, required?, help?, constraints?:{enum?, min?, max?, pattern?}}] (1-20), title?, note?}}`.
 
-**act** (a thing to DO in the world; they answer 'I did this'): `{mode:'act', url? (http(s)), steps? (up to 7, each <=200 chars)}`. Never for a decision.
+**act** (a thing to DO in the world; they answer 'I did this'): `{mode:'act', url? (http(s)), steps? (up to 7, each <=200 chars), nextTime?}`. Never for a decision. Always say how it could be automated next time: `nextTime: {line (<=200: the capability, automation, grant or playbook step that would let the pod do it without them), proposalId?}`. Attach a proposal only for a step that will repeat, never for every act (each is one more request to review): file it first (e.g. `synap_create_automation`; an identical pending one comes back, never a twin) and pass its `proposalId`: the card offers 'Automate this next time', which opens that request.
 
 **provide** (handed over through the vault; you receive a reference, never the secret): `{mode:'provide', provide: {kind:'connection', service} | {kind:'file', accept?: up to 10 types} | {kind:'secret', name, purpose?, uses?}}`.
 
@@ -3861,7 +3868,7 @@ Where asks go: a `:::synap-ask` block in a document (`synap_create_document` wit
 
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
 
-**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. A routine question that waits on a `pr:`, a `proposal:` or an `entity:` is filed parked: owed, but no card and no push. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `outcomes` item, beside its `ask`), `synap_post_message` kind `question`, and the block door.
+**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `template:<space id>` (that space is up to date with its template: a package update only the person can apply), `date:<ISO>`. Only your person's own sessions, proposals and spaces. A routine question that waits on a `pr:`, a `proposal:` or an `entity:` is filed parked: owed, but no card and no push. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `outcomes` item, beside its `ask`), `synap_post_message` kind `question`, and the block door.
 
 ---
 
@@ -3893,7 +3900,7 @@ Data with no way to see it is half done. Whenever you create an object, offer it
 | a project                    | its home: a whiteboard (`from-intent`, "Starting a project")                                                                |
 | a space                      | the view or bento that makes it usable, never an empty scaffold                                                             |
 
-A view is a saved query plus a preferred layout (decision eaea6d25): it holds no records, so changing the look never moves data. Offer, do not impose: one line and one confirm. A display is a look at the same data, never a copy of it (`rules/apps-are-views-of-pod-state`, `surfaces`).
+A view is a saved query plus a preferred layout (decision eaea6d25): it holds no records, so changing the look never moves data. Offer, do not impose: one line and one confirm. A display is a look at the same data, never a copy of it (`surfaces`).
 
 ### Reaching the person
 

@@ -35,8 +35,27 @@ const h = vi.hoisted(() => ({
   materialize: null as null | ((...a: unknown[]) => unknown),
   proposedName: "Qualify a lead",
   filedProposalId: "",
+  unreadable: false,
 }));
 
+// The space is a stand-in here: what the re-sync leaves for a person has its
+// own suites (`template-given.pglite.test.ts`, `whole-package-updates`).
+vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
+  ...(await o<Record<string, unknown>>()),
+  readTemplateItems: async () => {
+    if (h.unreadable) throw new Error("connection lost");
+    return {
+      names: [],
+      reach: [],
+      left: [],
+      moves: [],
+      removed: [],
+      doubles: [],
+      settled: [],
+      unread: null,
+    };
+  },
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -295,6 +314,19 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
     expect((await settings()).packageVersion).toBe("h-v1");
   });
 
+  it("(2a) what waits cannot be read: the apply stands, and the update stays offered", async () => {
+    h.unreadable = true;
+    const { status, body } = await apply({ actionPlacements: [] });
+    h.unreadable = false;
+    expect(status, JSON.stringify(body)).toBe(201);
+    const s = await settings();
+    expect(s.packageVersion).toBe("h-v1");
+    expect(s.template).toMatchObject({
+      state: "partial",
+      failures: [expect.stringContaining("could not be read")],
+    });
+  });
+
   it("(3) a placement naming a playbook that exists nowhere is a typed 422, not a 500", async () => {
     const { status, body } = await apply({
       actionPlacements: [PLACE("Nurture a lead")],
@@ -305,11 +337,70 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
       missing: { kind: "playbook", ref: "Nurture a lead" },
     });
     expect(body.error).toContain('missing playbook "Nurture a lead"');
-    // A failed layer 2 earns no stamp: the version layer 1 deferred is not
-    // written, and the failure is recorded durably.
+    // One item that cannot be made earns no stamp, and stops nothing else:
+    // the space stays in use, and the update stays offered with the reason.
     const s = await settings();
     expect(s.packageVersion).toBe("h-v1");
-    expect(s.provisioningStatus).toBe("failed");
+    expect(s.provisioningStatus).toBe("active");
+    expect(s.template).toMatchObject({
+      state: "partial",
+      failures: [expect.stringContaining("Nurture a lead")],
+    });
+  });
+
+  it("(3a) a button on a playbook the person archived is left out and named; the rest arrives, and it is offered again once the playbook is back", async () => {
+    const { playbooksRouter } = await import("../../playbooks.js");
+    const { db } = await import("@synap/database");
+    const person = playbooksRouter.createCaller({
+      db,
+      authenticated: true,
+      userId: OWNER,
+      workspaceId: WS,
+      workspaceRole: "owner",
+    } as never);
+    const [kept, gone] = [randomUUID(), randomUUID()];
+    for (const [id, name] of [
+      [kept, "Call back"],
+      [gone, "Write a quote"],
+    ])
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata, version)
+         values ($1,$2,$3,$4,'Go','active','is-agent','{}'::jsonb,1)`,
+        [id, WS, OWNER, name]
+      );
+    await person.archive({ id: gone });
+    const send = () =>
+      apply({
+        actionPlacements: [
+          { ...PLACE("Write a quote"), label: "Quote" },
+          { ...PLACE("Call back"), label: "Call" },
+        ],
+      });
+    const { status, body } = await send();
+    expect(status, JSON.stringify(body)).toBe(201);
+    expect(body.buttons).toEqual([
+      {
+        name: "Quote",
+        status: "kept",
+        message: "its playbook is archived",
+      },
+    ]);
+    expect(
+      ((await settings()).actionPlacements as Array<{ ref: string }>).map(
+        (p) => p.ref
+      )
+    ).toEqual([kept]);
+    await q(`update playbooks set status = 'active' where id = $1`, [gone]);
+    expect((await send()).body.buttons).toBeUndefined();
+    expect(
+      ((await settings()).actionPlacements as Array<{ ref: string }>).map(
+        (p) => p.ref
+      )
+    ).toEqual([kept, gone]);
+    await q(
+      `update workspaces set settings = settings - 'actionPlacements' where id = $1`,
+      [WS]
+    );
   });
 
   it("(3b) health reads a FAILED space as drifted even when its stamp equals the catalog (founder pod state)", async () => {
@@ -339,10 +430,10 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
 
   it("(4) once the playbook exists, the next apply places it and earns the stamp", async () => {
     h.proposedName = "";
-    // (3)'s 422 left the space "failed"; the real wrapper RESUMES a failed
-    // space (outcome "created"), which this suite's layer-1 stub does not
-    // model — and the finisher never stamps over a "failed" record. Start (4)
-    // from the resumed state.
+    // (3b) left the space "failed"; the real wrapper RESUMES a failed space
+    // (outcome "created"), which this suite's layer-1 stub does not model — and
+    // the finisher never stamps over a "failed" record. Start (4) from the
+    // resumed state.
     await q(
       `update workspaces set provisioning_status = 'active', settings = (settings - 'template') || '{"provisioningStatus":"active"}'::jsonb where id = $1`,
       [WS]

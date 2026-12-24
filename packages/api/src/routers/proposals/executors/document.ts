@@ -6,6 +6,7 @@ import {
   eq,
   and,
   transitionProposal,
+  runWithActingAgent,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
@@ -161,29 +162,35 @@ export function registerDocumentExecutors(): void {
       }
       const created = existing
         ? { id: documentId }
-        : await materializeApprovedDocument({
-            documentId,
-            title: (data.title as string) || "Untitled",
-            type: (data.type as string) || "markdown",
-            content: (data.content as string) || "",
-            url: typeof data.url === "string" ? data.url : null,
-            userId: docUserId,
-            workspaceId: proposal.workspaceId,
-            sourceProposalId: input.proposalId,
-            fields,
-            // The drafting agent: a proposal filed before its door filed or
-            // refused question definitions is refused here, never stored raw.
-            // A key with no agent identity files the person as its "agent":
-            // their own bytes are kept (`draftingAgentOf`).
-            draftedByAgentUserId: draftingAgentOf(
-              proposal.agentUserId,
-              docUserId
-            ),
-            // An html page's declared reads (`documents.metadata.reads`),
-            // carried by the create door; re-checked against the ceiling,
-            // never trusted.
-            ...declaredPageReadsOf(data),
-          });
+        : // The create's fact names the drafting agent as its actor; the
+          // person stays its owner.
+          await runWithActingAgent(
+            draftingAgentOf(proposal.agentUserId, docUserId) ?? undefined,
+            () =>
+              materializeApprovedDocument({
+                documentId,
+                title: (data.title as string) || "Untitled",
+                type: (data.type as string) || "markdown",
+                content: (data.content as string) || "",
+                url: typeof data.url === "string" ? data.url : null,
+                userId: docUserId,
+                workspaceId: proposal.workspaceId,
+                sourceProposalId: input.proposalId,
+                fields,
+                // The drafting agent: a proposal filed before its door filed or
+                // refused question definitions is refused here, never stored raw.
+                // A key with no agent identity files the person as its "agent":
+                // their own bytes are kept (`draftingAgentOf`).
+                draftedByAgentUserId: draftingAgentOf(
+                  proposal.agentUserId,
+                  docUserId
+                ),
+                // An html page's declared reads (`documents.metadata.reads`),
+                // carried by the create door; re-checked against the ceiling,
+                // never trusted.
+                ...declaredPageReadsOf(data),
+              })
+          );
 
       // A page filed by the html-embed cell routes is placed as its cell now,
       // under the id reserved at filing (idempotent: a re-approval finds it).
@@ -348,6 +355,90 @@ export function registerDocumentExecutors(): void {
                 applied: "none",
                 reason: `This version was already release ${promoted.releaseNumber}, the document's current release.`,
               },
+      };
+    },
+  });
+
+  // ── document / delete ──────────────────────────────────────────────────────
+  // A document's SOFT delete (`services/document-delete/delete-document.ts`,
+  // plan 76ca8582): `deleted_at` is set, nothing is removed, and it can be
+  // undone for 30 days. An agent asked (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); this is the only way its ask applies. It runs
+  // the SAME core as the approver, with the same refusals as the ask (another
+  // object's body, a live publication, a Library item), re-read now. Who may
+  // approve: the document's owner, an owner or admin of its space, or for a
+  // pod-wide document a pod admin. An agent credential never reaches here
+  // (`refuseAgentProposalApprover`).
+  registerProposalExecutor({
+    key: "document/delete",
+    async execute({ proposal, payload, userId, input, deps }) {
+      void payload;
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const documentId =
+        (typeof innerData.id === "string" && innerData.id) || proposal.targetId;
+      if (!documentId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This delete request names no document. Nothing was deleted.",
+        });
+      }
+      const {
+        applyDocumentDelete,
+        documentDeleteApprovalRefusal,
+        loadDeletableDocument,
+      } = await import("../../../services/document-delete/delete-document.js");
+      const doc = await loadDeletableDocument(documentId);
+      if (!doc || doc.deletedAt) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This document no longer exists (it was already deleted), so there is nothing to delete.",
+        });
+      }
+      const refusal = await documentDeleteApprovalRefusal(userId, doc);
+      if (refusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
+      }
+      const deleted = await applyDocumentDelete({
+        documentId,
+        userId,
+        proposalId: input.proposalId,
+      });
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: deleted.documentId,
+        effect: {
+          applied: "verified" as const,
+          rows: 1,
+          ids: [deleted.documentId],
+          subject: "documents",
+        },
       };
     },
   });

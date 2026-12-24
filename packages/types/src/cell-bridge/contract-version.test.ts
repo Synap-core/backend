@@ -15,6 +15,8 @@ import {
   COMMAND_BAR_MESSAGE_FIELDS,
   COMMAND_BAR_PAGE_FIELDS,
   COMMAND_BAR_PAGES_MAX,
+  COMMAND_BAR_HOST_ITEM_FIELDS,
+  COMMAND_BAR_HOST_ITEMS_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PROPOSED_DECISIONS,
@@ -32,6 +34,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
@@ -41,6 +44,13 @@ import {
   FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_DICTATION_MESSAGE_TYPES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_MAX,
+  declaresFrameDictation,
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
@@ -142,6 +152,16 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
+ * 55 is the view narrow (its params live in the read ops already hashed).
+ * 57 adds a microphone for any module frame (`dictation`: the three
+ * messages, the actions, states, reasons and the text's limit, and the live
+ * op `dictate`, which `live` already carries).
+ * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * `resources.recentOpened`, `launcher.get`).
+ * 59 adds the show message's `items`, the frame's item message and from 59
+ * also an item's fields and the most items a show carries (`commandBarItem`).
+ * 60 adds what a board places: the reads `cellInstances.get` and `page.read`,
+ * and the error code `ANSWER_TOO_LARGE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -195,6 +215,16 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
+  // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
+  57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
+  // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
+  // 59: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  59: "367bfcf2fd389a3bb411a9d2b0e18a683a8c0fb00ed6f61bcd261e15aeeb73e5",
+  // 60: computed from this file's own shape on the Mac; the devbox run checks it.
+  60: "7246a22a78163f20a5df0b1c5971e772a56478adefb7f2daa002158f6b790242",
 };
 
 describe("the frame contract's version", () => {
@@ -251,6 +281,18 @@ describe("the frame contract's version", () => {
             "hostContract",
           ],
           turnSend: FRAME_TURN_SEND_FIELDS,
+          dictation: [
+            ...FRAME_DICTATION_MESSAGE_TYPES,
+            ...FRAME_DICTATE_ACTIONS,
+            ...FRAME_DICTATION_STATES,
+            ...FRAME_DICTATED_STATES,
+            ...FRAME_DICTATED_REASONS,
+            FRAME_DICTATED_MAX,
+          ],
+          commandBarItem: [
+            ...COMMAND_BAR_HOST_ITEM_FIELDS,
+            COMMAND_BAR_HOST_ITEMS_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -297,6 +339,22 @@ describe("the frame contract's version", () => {
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
+  it("is at least 59 from host items on (the bar draws the host's own places and actions)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(59);
+    expect(COMMAND_BAR_MESSAGE_FIELDS).toContain("items");
+    expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
+  });
+
+  it("is at least 60 from what a board places on (one placed cell, a page's own reads)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(60);
+    expect(CELL_BRIDGE_READ_OPS["cellInstances.get"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["page.read"]).toEqual([
+      "documentId",
+      "op",
+      "params",
+    ]);
+  });
+
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(29);
     expect(CELL_BRIDGE_READ_OPS["entities.count"]).toEqual([
@@ -335,6 +393,8 @@ describe("the frame contract's version", () => {
       "FORBIDDEN",
       "BAD_REQUEST",
       "FRAME_READ_UNDECLARED",
+      // Frame contract 60.
+      "ANSWER_TOO_LARGE",
     ]);
   });
 
@@ -506,5 +566,48 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 55", () => {
+  it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+      "search",
+      "statuses",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+  });
+});
+
+describe("the frame contract at 57", () => {
+  it("is at least 57 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
+    expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
+      "synap:dictation",
+      "synap:dictation:ask",
+      "synap:dictate",
+      "synap:dictated",
+    ]);
+    expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
+  });
+});
+
+describe("the frame contract at 58", () => {
+  it("is at least 58 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
+    expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
+      "limit",
+      "kinds",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
+    expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
+    expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
   });
 });

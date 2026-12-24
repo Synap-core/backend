@@ -23,5 +23,5 @@ export const SESSION_WORK_LOOP: readonly string[] = [
   "Only the person can do it: add an outcome with `owner:'human'`, a `blockedReason` and an `ask` (confirm, choose with one `recommended`, form, act or provide), then `wait_for_answer`.",
   "The person answered in your own chat: `relay_answer` with their words verbatim.",
   "Work that lives elsewhere is an outcome with its `ref.url`; key a code change `pr-<repo>-<n>`.",
-  "To finish: `capture` what you learned, grade with `evaluate_session` (`tools:sessions`), close open asks, then `complete_session`.",
+  "To finish: `capture` what you learned (a wrong or missing step: propose it on the playbook), post evidence with `evaluate_session` (`tools:sessions`), leave what data cannot show to a separate checker or the person, close open asks, then `complete_session`.",
 ];

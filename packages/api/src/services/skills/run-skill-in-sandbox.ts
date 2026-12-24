@@ -68,6 +68,7 @@ import {
 import { SKILL_RUNTIME_VERSION } from "./skill-stdlib.js";
 import type { PodFileHandles } from "../capabilities/file-parameters.js";
 import { podFileBodyFor } from "./pod-file-body.js";
+import { PROVIDER_PATH_MAX_CHARS } from "../../connectors/provider-path.js";
 import { visibleSkillsWhere } from "./visibility.js";
 import type {
   RecordedEffect,
@@ -681,6 +682,11 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
       typeof path !== "string"
     ) {
       throw new Error("callProvider: provider, method, path must be strings");
+    }
+    if (path.length > PROVIDER_PATH_MAX_CHARS) {
+      throw new Error(
+        `callProvider: path is longer than ${PROVIDER_PATH_MAX_CHARS} characters`
+      );
     }
     const ALLOWED_METHODS = ["GET", "POST", "PUT", "DELETE"];
     if (!ALLOWED_METHODS.includes(method.toUpperCase())) {

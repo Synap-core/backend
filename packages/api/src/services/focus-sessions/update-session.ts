@@ -18,6 +18,7 @@ import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -136,10 +137,7 @@ import {
   type SessionFilingDecision,
   type SessionFilingPatch,
 } from "./session-filing-gate.js";
-import {
-  isUndoableSessionPatch,
-  trackFilingStampsUses,
-} from "./session-undo.js";
+import { isUndoableSessionPatch } from "./session-undo.js";
 import {
   fileFollowingSubSessions,
   findFollowingSubSessions,
@@ -172,10 +170,7 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import {
-  notifySessionNeedsYou,
-  settleSessionNeedsYou,
-} from "./notify-needs-you.js";
+import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -213,6 +208,8 @@ import {
   foldedBeforeFiling,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -227,6 +224,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -248,6 +246,7 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
+import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -421,6 +420,13 @@ export interface UpdateFocusSessionParams {
    */
   criteria?: SessionCriterion[];
   /**
+   * Goal criteria this session works on, ADDED by key onto its list (or onto
+   * `criteria` when this call sends one): `criteriaWithGoalKeys`. The goal is
+   * the one it is in, or the `trackId` of this same call. Governed as the
+   * criteria change it is.
+   */
+  goalCriterionKeys?: string[];
+  /**
    * FOLLOW a playbook with this live session — or RELEASE it with `null`.
    *
    * A followed session joins that playbook's runs (`playbookId` is written and
@@ -542,9 +548,12 @@ export type UpdateFocusSessionResult =
       work?: WorkProtocol;
       /**
        * Parts of the patch the pod did not keep, while the rest was proposed:
-       * today the questions the escalation stop took out (P11).
+       * the questions the escalation stop took out (P11), and a named goal
+       * criterion that was not simply added (`criteriaWithGoalKeys`).
        */
       warnings?: string[];
+      /** The goal's open criteria, when an agent filed it into one and named none. */
+      goalCriteria?: string;
     }
   | {
       status: "updated";
@@ -554,6 +563,8 @@ export type UpdateFocusSessionResult =
        */
       criteriaChange?: CriteriaChangeOutcome;
       session: typeof focusSessions.$inferSelect;
+      /** The goal's open criteria, when an agent filed it into one and named none. */
+      goalCriteria?: string;
       /**
        * What the patch's `completeOutput` did — present only when the patch
        * carried one. It MUST cross this boundary: the governance floor that
@@ -3024,9 +3035,69 @@ function withoutStoppedItems(
   };
 }
 
+/**
+ * An agent that files a session into a goal and names none of its criteria is
+ * told the open ones, as a start is. Never fails the update that landed.
+ */
+async function adoptionGoalCriteria(
+  params: UpdateFocusSessionParams,
+  result: Extract<UpdateFocusSessionResult, { status: "updated" | "proposed" }>
+): Promise<string | undefined> {
+  const { trackId } = params;
+  if (!params.agentUserId || !trackId || params.goalCriterionKeys?.length) {
+    return undefined;
+  }
+  try {
+    const [row] = await db
+      .select({ criteria: focusSessions.criteria })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, params.sessionId))
+      .limit(1);
+    const { adoptedGoalCriteriaLine } =
+      await import("../tracks/goal-run-criteria.js");
+    return await adoptedGoalCriteriaLine({
+      trackId,
+      userId: params.userId,
+      sessionCriteria: row?.criteria,
+      pending: !(result.status === "updated" && result.trackFiling),
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: params.sessionId },
+      "adoption: the goal's open criteria were not read"
+    );
+    return undefined;
+  }
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
+  const goalNotes: string[] = [];
+  const result = await applySessionUpdate(params, goalNotes);
+  if (result.status !== "updated" && result.status !== "proposed") {
+    return result;
+  }
+  const goalCriteria = await adoptionGoalCriteria(params, result);
+  return {
+    ...result,
+    ...(goalNotes.length > 0
+      ? { warnings: [...(result.warnings ?? []), ...goalNotes] }
+      : {}),
+    ...(goalCriteria ? { goalCriteria } : {}),
+  };
+}
+
+/**
+ * The update itself. A const, not a function: the tripwires that ask whether
+ * `updateFocusSession` reaches the governance gate read its block down to the
+ * next function, and the gate is in here.
+ */
+const applySessionUpdate = async (
+  params: UpdateFocusSessionParams,
+  /** What the goal criteria this patch named did, beside being added. */
+  goalNotes: string[]
+): Promise<UpdateFocusSessionResult> => {
   const { sessionId, userId, agentUserId } = params;
 
   // Load scoped by the operator userId — the floor that stops an agent key
@@ -3115,6 +3186,27 @@ export async function updateFocusSession(
     isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
   ) {
     params = { ...params, expectedOutputs: undefined };
+  }
+  // The goal's criteria it now works on join that list, before it is checked.
+  if (params.goalCriterionKeys !== undefined) {
+    const { goalCriterionKeys, ...rest } = params;
+    params = rest;
+    if (goalCriterionKeys.length > 0) {
+      const { criteriaWithGoalKeys } =
+        await import("../tracks/goal-run-criteria.js");
+      try {
+        const named = await criteriaWithGoalKeys({
+          session: existing,
+          patch: { ...rest, goalCriterionKeys },
+          userId,
+        });
+        goalNotes.push(...named.notes);
+        params = { ...rest, criteria: named.criteria };
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        return { status: "denied", reason: err.message };
+      }
+    }
   }
   // Criteria are a CONTROL: refused whole when malformed, never half-applied,
   // and carried on as the write schema's output (an evidence check's key
@@ -3798,17 +3890,6 @@ export async function updateFocusSession(
       },
       criteriaChange
     );
-  // A goal filing's Undo restores its columns only when it stamps no
-  // `project --uses--> space` (`session-undo.ts`). The session's space is
-  // decided by this patch's move when it has one (a move is never undoable).
-  const trackFilingWithoutUses =
-    !!trackFiling &&
-    !trackFilingStampsUses(
-      trackFiling,
-      params.workspaceId !== undefined
-        ? params.workspaceId
-        : (existing.workspaceId ?? null)
-    );
   // A GRANTED filing beside other fields is applied NOW, on its own receipt,
   // and leaves the patch: the gate already minted that receipt as applied, so
   // the rest's own verdict (a criteria change that proposes, a session that
@@ -3932,8 +4013,7 @@ export async function updateFocusSession(
   // An UNCHANGED criteria list (an MCP `outcomes` attach re-sends it) changes
   // nothing and is not written, so it must not cost the write its Undo.
   const undoable = isUndoableSessionPatch(
-    criteriaChange ? params : { ...params, criteria: undefined },
-    { trackFilingWithoutUses }
+    criteriaChange ? params : { ...params, criteria: undefined }
   );
   // The patch files the session into or out of a project (or a goal of one).
   const filesIntoProject = params.projectId !== undefined || !!trackFiling;
@@ -4150,6 +4230,8 @@ export async function updateFocusSession(
   // The agent's own question withdrawn (`retireOutput`): its fact, owed with
   // the slot write, its room question closed in the same transaction.
   let ownAskWithdrawnOwed: OwedEvent | undefined;
+  // An AGENT's hand-off to the person, owed with the slot write.
+  let needsYouOwed: OwedEvent | null = null;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4286,7 +4368,7 @@ export async function updateFocusSession(
         });
       }
       // The one session status write when `set` carries a status.
-      return writeSessionPatch(tx, {
+      const rows = await writeSessionPatch(tx, {
         sessionId,
         set,
         actor: workUnitActorOf(userId, agentUserId),
@@ -4299,6 +4381,13 @@ export async function updateFocusSession(
           ? { expectedStage: existing.currentStage ?? null }
           : {}),
       });
+      needsYouOwed = await oweSessionNeedsYou(tx, {
+        sessionId,
+        byAgent: !!agentUserId,
+        agentUserId,
+        reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
+      });
+      return rows;
     })
     .catch((err: unknown) => {
       // Moved between the read above and the write: the same conflict.
@@ -4328,7 +4417,9 @@ export async function updateFocusSession(
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionId, {
       asked: { userId, agentUserId: agentUserId ?? null },
+      handOff: { byAgent: !!agentUserId, agentUserId },
     });
+    await dispatchNeedsYou(grades.needsYou);
     askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
@@ -4338,6 +4429,15 @@ export async function updateFocusSession(
       }
       outputsAfter = grades.outputs;
     }
+  }
+  // A link this write recorded on an output says so in the room.
+  if (outputsAfter.length > 0) {
+    const { recordLinkLines } = await import("./session-record-line.js");
+    await recordLinkLines({
+      sessionId,
+      before: outputsBefore,
+      after: outputsAfter,
+    });
   }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
@@ -4591,6 +4691,12 @@ export async function updateFocusSession(
       sessionWorkspaceId: updated.workspaceId ?? null,
       projectId: updated.projectId ?? null,
       userId,
+      // The receipt that holds this filing's Undo.
+      receiptId: appliedTrackFiling
+        ? filingReceiptId
+        : undoable
+          ? receiptId
+          : undefined,
     });
     trackFilingOutcome = {
       trackId: trackFiling.set.trackId,
@@ -4625,6 +4731,9 @@ export async function updateFocusSession(
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  // The ones merged into another session's ask (check 1d).
+  const joinedAsks = mergedIntoOpenAskBeforeFiling(outputsBefore, outputsAfter);
+  await recheckMergedAsks(joinedAsks.map((j) => j.into));
   const notAskedLabels = new Set(
     notAsked.map((q) => normalizeExpectedLabel(q.label))
   );
@@ -4668,6 +4777,7 @@ export async function updateFocusSession(
         ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
           mergedIntoAccessRequestMessage
         ),
+        ...joinedAsks.map(mergedIntoOpenAskMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>
@@ -4713,14 +4823,15 @@ export async function updateFocusSession(
     onFile: onFile.filter((f) => f.skipped),
   });
 
-  // An AGENT that handed the person a slot tells them — once per session
-  // window. A no-op for the person's own write and for an unchanged array.
-  await notifySessionNeedsYou({
+  // Its question cards in the room (`outputsBefore` empty = nothing posed).
+  await postRoomAskCards({
     sessionId,
-    byAgent: !!agentUserId,
+    before: outputsBefore,
+    after: outputsAfter,
     agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
   });
+
+  await dispatchNeedsYou(needsYouOwed);
 
   // The row the FOLLOW wrote wins when there was one — it is strictly later
   // than `updated` and carries the `playbookId`, the merged criteria and the
@@ -4764,4 +4875,4 @@ export async function updateFocusSession(
       ? { subSessionsFiled }
       : {}),
   };
-}
+};

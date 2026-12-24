@@ -33,6 +33,8 @@
 
 import type { WorkspaceSettings } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { untilMovesRef } from "@synap-core/types/waits";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import {
   describeLayerItem,
   postWorkspaceLayersConverged,
@@ -136,7 +138,7 @@ export interface FinishTemplateApplyInput {
    */
   layerTwoFailed?: { error: unknown };
   /**
-   * What LAYER 1 did not converge, one line each (`lifecycleRefusalLines`:
+   * What LAYER 1 did not converge, one line each (`layerOneUnconvergedLines`:
    * a template lifecycle the re-sync could not declare). Non-empty = not
    * converged, exactly like a layer-2 item that errored: no stamp, the space
    * is recorded `partial` with these lines among its `failures`, and health
@@ -222,6 +224,19 @@ export async function finishTemplateApply(
   input: FinishTemplateApplyInput
 ): Promise<FinishTemplateApplyResult> {
   const result = await finishTemplateApplyOutcome(input);
+  // The space may be current now: judge what waits on it (`template:<space>`)
+  // at once. A wake only: the evaluator reads template health itself, and the
+  // one sweeper re-reads it every 5 minutes when this send is lost.
+  if (result.state === "converged") {
+    await wakeWaits(
+      {
+        refs: [
+          untilMovesRef({ kind: "template", workspaceId: input.workspaceId }),
+        ],
+      },
+      { eventId: null }
+    );
+  }
   if (result.state !== "failed") await fillSpaceNeedsAfterApply(input);
   return result;
 }
@@ -333,13 +348,19 @@ async function finishTemplateApplyOutcome(
     (current) => {
       const now = new Date().toISOString();
       // The hold covers the space's own stamp on an update, and a pack's
-      // version only when the pack is already recorded (its update — a
-      // pack's first install converts nothing).
+      // version only when the pack is already recorded WITH a version (its
+      // update). A first install converts nothing: compose records the pack
+      // (without a version) during that same install, so a recorded slug alone
+      // is not an update.
       const versionHeld = !!hold && !!pendingVersionStamp && !built;
       const packHeld =
         !!hold &&
         !!pendingPack &&
-        !!current?.packs?.some((p) => p.slug === pendingPack.slug);
+        !!current?.packs?.some(
+          (p) =>
+            p.slug === pendingPack.slug &&
+            !(!!p.firstInstall && p.firstInstall === pendingPack.version)
+        );
       const pack =
         pendingPack && packHeld
           ? { slug: pendingPack.slug, version: undefined }

@@ -50,6 +50,7 @@ import {
 } from "./convert-starters.js";
 
 const WS = "55555555-5555-4555-8555-555555555555";
+const USER = "person-of-the-space";
 const NO_SUBJECT = { profileKind: "kind" as const, lifecycleProperty: null };
 
 const DECLARED: PlaybookParam[] = [
@@ -423,6 +424,10 @@ function recorder(over: Partial<StarterConversionDeps> = {}) {
 describe("convertStartersToActivators", () => {
   beforeAll(async () => {
     await h.client!.exec(pgliteAllTablesDdl());
+    await h.client!.query(
+      "insert into workspaces (id, owner_id, name, settings) values ($1, $2, 'Space', '{}')",
+      [WS, USER]
+    );
   });
   beforeEach(async () => {
     await h.client!.exec(
@@ -437,7 +442,11 @@ describe("convertStartersToActivators", () => {
       params: { audience: "A", count: "10" },
     });
     const { deps, calls } = recorder();
-    const out = await convertStartersToActivators({ deps, workspaceId: WS });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       automationId: starter,
@@ -471,7 +480,11 @@ describe("convertStartersToActivators", () => {
       params: { audience: "B" },
     });
     const { deps, calls } = recorder();
-    const out = await convertStartersToActivators({ deps, workspaceId: WS });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
     expect(out.map((o) => o.status)).toEqual(["converted", "converted"]);
     const last = calls.declared.at(-1)!.subjectProfile
       .activators as PlaybookActivator[];
@@ -486,7 +499,11 @@ describe("convertStartersToActivators", () => {
       flow: flowOf({ playbookId: pb }, true),
     });
     const { deps, calls } = recorder();
-    const out = await convertStartersToActivators({ deps, workspaceId: WS });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
     expect(out).toEqual([
       expect.objectContaining({ automationId: flow, status: "skipped" }),
     ]);
@@ -498,7 +515,11 @@ describe("convertStartersToActivators", () => {
     const pb = await insertPlaybook({ name: "Prospect list" });
     await insertStarter(pb, { name: "old", status: "paused" });
     const { deps, calls } = recorder();
-    const out = await convertStartersToActivators({ deps, workspaceId: WS });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
     expect(out[0]).toMatchObject({ status: "skipped" });
     expect(calls.declared).toEqual([]);
   });
@@ -509,6 +530,7 @@ describe("convertStartersToActivators", () => {
     const { deps, calls } = recorder();
     const out = await convertStartersToActivators({
       deps,
+      userId: USER,
       workspaceId: WS,
       dryRun: true,
     });
@@ -525,8 +547,33 @@ describe("convertStartersToActivators", () => {
         throw new Error("denied");
       },
     });
-    const out = await convertStartersToActivators({ deps, workspaceId: WS });
+    const out = await convertStartersToActivators({
+      deps,
+      userId: USER,
+      workspaceId: WS,
+    });
     expect(out[0]).toMatchObject({ status: "failed", reason: "denied" });
     expect(calls.archived).toEqual([]);
+  });
+
+  it("reads only the starters of spaces the caller can see", async () => {
+    const pb = await insertPlaybook({ name: "Prospect list" });
+    const starter = await insertStarter(pb, {
+      name: "A",
+      params: { audience: "A" },
+    });
+    const { deps } = recorder();
+    const seenBy = async (userId: string, workspaceId: string | null) =>
+      (
+        await convertStartersToActivators({
+          deps,
+          userId,
+          workspaceId,
+          dryRun: true,
+        })
+      ).map((o) => o.automationId);
+    expect(await seenBy(USER, null)).toEqual([starter]);
+    expect(await seenBy("someone-else", null)).toEqual([]);
+    expect(await seenBy("someone-else", WS)).toEqual([]);
   });
 });

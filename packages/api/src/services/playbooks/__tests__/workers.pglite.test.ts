@@ -160,6 +160,8 @@ import {
   proposals,
   focusSessions,
   playbookAutomations,
+  db,
+  setAutomationStatus,
 } from "@synap/database";
 import {
   WORKER_SCOPE_OVERLAP,
@@ -691,7 +693,7 @@ describe("convergeActivatorsAtBoot — D4: once per compile version", () => {
       )
     ).rows[0]!.v;
 
-  it("converges the playbooks behind the compile version and stamps them; skips the current and the paused", async () => {
+  it("passes over the playbooks behind the compile version and stamps them, starting nothing; skips the current and the paused", async () => {
     const CREATED = [{ on: "created", mode: "propose" }];
     const behind = await playbook({ activators: CREATED });
     const current = await playbook({
@@ -713,7 +715,8 @@ describe("convergeActivatorsAtBoot — D4: once per compile version", () => {
 
     const r = await convergeActivatorsAtBoot();
     expect(r.failed).toBe(0);
-    expect(await rulesOf(behind)).toBe(1);
+    // Its declared trigger never had a rule: a pod start does not create one.
+    expect(await rulesOf(behind)).toBe(0);
     expect(await versionOf(behind)).toBe(String(ACTIVATOR_COMPILE_VERSION));
     expect(await rulesOf(current)).toBe(0);
     expect(await rulesOf(paused)).toBe(0);
@@ -1317,7 +1320,7 @@ describe("a SESSION starts a worker (scope `session`)", () => {
  * that rule settled does it pause and unlink the cron automation that drove
  * it and clear the column.
  */
-describe("convergeActivatorsAtBoot — a retired schedule becomes an activator", () => {
+describe("a retired schedule becomes an activator, on a write and never at a pod start", () => {
   async function scheduled(o: {
     schedule: unknown;
     subjectProfile?: unknown;
@@ -1396,7 +1399,7 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
     return real.applyPlaybookActivators({ playbookId: pbId, userId: USER });
   };
 
-  it("a subject-less daily run keeps its UTC: one live rule, the old automation stopped, a second boot adds nothing", async () => {
+  it("a subject-less daily run keeps its UTC: one live rule, the old automation stopped, a later start adds nothing", async () => {
     await q(`update users set timezone = 'Asia/Kolkata' where id = $1`, [USER]);
     vi.mocked(createRuleGoverned).mockClear();
     const pb = await scheduled({
@@ -1404,7 +1407,16 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
       driver: "active",
     });
     try {
+      // A pod start replaces nothing: the schedule's own automation still runs.
       expect((await convergeActivatorsAtBoot()).failed).toBe(0);
+      expect((await row(pb.id)).schedule).not.toBeNull();
+      expect(await driver(pb.id, pb.automationId)).toEqual({
+        status: "active",
+        linked: 1,
+      });
+      expect(createsFor(pb.id)).toHaveLength(0);
+
+      await pass(pb.id);
       const after = await row(pb.id);
       expect(after.schedule).toBeNull();
       expect(after.subject_profile.activators).toEqual([
@@ -1465,7 +1477,7 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
       driver: "paused",
     });
     try {
-      await convergeActivatorsAtBoot();
+      await pass(pb.id);
       const after = (await row(pb.id)).subject_profile;
       expect(after.filter).toBe(filter);
       expect(after.activators).toEqual([
@@ -1497,7 +1509,7 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
       driver: "active",
     });
     try {
-      await convergeActivatorsAtBoot();
+      await pass(pb.id);
       expect((await row(pb.id)).schedule).toEqual({
         cron: "0 8 * * *",
         enabled: true,
@@ -1507,7 +1519,7 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
         status: "active",
         linked: 1,
       });
-      await convergeActivatorsAtBoot();
+      await pass(pb.id);
       expect((await row(pb.id)).schedule).toBeNull();
       expect(await driver(pb.id, pb.automationId)).toEqual({
         status: "paused",
@@ -1524,7 +1536,7 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
       driver: "active",
     });
     try {
-      await convergeActivatorsAtBoot();
+      await pass(pb.id);
       const [rule] = await ruleOf(pb.id);
       // The person pauses the rule (a draft this module did not retire).
       await updateRuleGoverned({ ruleId: rule!.id, draft: true } as never);
@@ -1600,5 +1612,96 @@ describe("convergeActivatorsAtBoot — a retired schedule becomes an activator",
         [pb.id, person.id],
       ]);
     }
+  });
+
+  describe("a pod start never switches such an automation back on", () => {
+    const UNSAYABLE = { cron: "*/15 * * * *", enabled: true };
+    const setPlaybookStatus = (id: string, status: string) =>
+      q(`update playbooks set status = $2 where id = $1`, [id, status]);
+    /** A person's switch from before a move cleared the mark: it stays. */
+    const byHand = (automationId: string, status: string) =>
+      q(`update automations set status = $2 where id = $1`, [
+        automationId,
+        status,
+      ]);
+    const statusOf = async (pb: { id: string; automationId: string }) =>
+      (await driver(pb.id, pb.automationId)).status;
+
+    it("one a person paused by hand on a live playbook, though an old mark says we did", async () => {
+      const pb = await scheduled({ schedule: UNSAYABLE, driver: "active" });
+      try {
+        // The playbook is paused: this pass pauses the automation and marks it.
+        await setPlaybookStatus(pb.id, "paused");
+        await pass(pb.id);
+        expect(await statusOf(pb)).toBe("paused");
+        // The person switches it on by hand, then the playbook: the mark stays.
+        await byHand(pb.automationId, "active");
+        await setPlaybookStatus(pb.id, "active");
+        await pass(pb.id);
+        // Later, the person pauses it on purpose.
+        await byHand(pb.automationId, "paused");
+
+        expect((await convergeActivatorsAtBoot()).failed).toBe(0);
+        expect(await statusOf(pb)).toBe("paused");
+      } finally {
+        await q(`delete from playbooks where id = $1`, [pb.id]);
+      }
+    });
+
+    it("a person's switch by hand clears the mark: no later save undoes their pause", async () => {
+      const pb = await scheduled({ schedule: UNSAYABLE, driver: "active" });
+      // The one place every door moves a status through.
+      const move = (from: "active" | "paused", to: "active" | "paused") =>
+        setAutomationStatus(db, { id: pb.automationId, from, to });
+      try {
+        await setPlaybookStatus(pb.id, "paused");
+        await pass(pb.id);
+        expect(await move("paused", "active")).toHaveLength(1);
+        await setPlaybookStatus(pb.id, "active");
+        expect(await move("active", "paused")).toHaveLength(1);
+
+        await pass(pb.id);
+        expect(await statusOf(pb)).toBe("paused");
+      } finally {
+        await q(`delete from playbooks where id = $1`, [pb.id]);
+      }
+    });
+
+    it("a person pausing what we had already paused makes it theirs: the playbook coming back leaves it", async () => {
+      const pb = await scheduled({ schedule: UNSAYABLE, driver: "active" });
+      try {
+        await setPlaybookStatus(pb.id, "paused");
+        await pass(pb.id);
+        expect(
+          await setAutomationStatus(db, {
+            id: pb.automationId,
+            from: "paused",
+            to: "paused",
+          })
+        ).toHaveLength(1);
+
+        await setPlaybookStatus(pb.id, "active");
+        await pass(pb.id);
+        expect(await statusOf(pb)).toBe("paused");
+      } finally {
+        await q(`delete from playbooks where id = $1`, [pb.id]);
+      }
+    });
+
+    it("one whose playbook came back while its pass failed: the next save resumes it", async () => {
+      const pb = await scheduled({ schedule: UNSAYABLE, driver: "active" });
+      try {
+        await setPlaybookStatus(pb.id, "paused");
+        await pass(pb.id);
+        await setPlaybookStatus(pb.id, "active"); // its own pass failed
+
+        expect((await convergeActivatorsAtBoot()).failed).toBe(0);
+        expect(await statusOf(pb)).toBe("paused");
+        await pass(pb.id);
+        expect(await statusOf(pb)).toBe("active");
+      } finally {
+        await q(`delete from playbooks where id = $1`, [pb.id]);
+      }
+    });
   });
 });

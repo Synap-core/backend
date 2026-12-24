@@ -19,7 +19,7 @@
  *   • Why its agent's run cannot run (`cannotRunOf`): the held code of the
  *     one cannot-run vocabulary the holder's runner carries (`reasonCode`,
  *     0557), its line, and the ONE pod admin page its door opens
- *     (`cannotRunDoorHref`; a door with no page here shows the line only).
+ *     (`cannotRunDoorHref`; `session:hand-off` shows the line only).
  *   • Who else could take a session nobody runs, and takes its work
  *     (`handOffCandidates`), which act leads (`notRunningActs`: another
  *     agent when one can take it, else resuming a paused agent in place, else
@@ -30,6 +30,7 @@
  * Pure: no React, no tRPC. Words through the vocabulary door.
  */
 import {
+  CANNOT_RUN_DOORS,
   ROUTE_REFUSAL_REASONS,
   cannotRunDoor,
   heldCannotRunCode,
@@ -41,12 +42,15 @@ import {
   type CannotRunDoor,
   type RouteRefusalReason,
 } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../lib/console-nav";
+import { GITHUB_PUSH_ANCHOR, needsYouDoorHref } from "../needs-you/door-route";
 import type { Locale } from "@synap-core/types/i18n";
 import { resolveWaitKindState, type UnitTone } from "@synap-core/types/units";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 
 /** The holder's agent, as the holder names it (`HolderAgent`). */
+/** Who runs a playbook run that names no agent: Synap AI itself. */
+export const EXECUTOR_SYNAP_AI = "Synap AI, for this playbook";
+
 export interface HolderAgentLike {
   agentUserId: string;
   name: string | null;
@@ -86,6 +90,16 @@ export interface HolderLike {
   since: string | null;
   agent: HolderAgentLike | null;
   runner: HolderRunnerLike | null;
+  /**
+   * The session's newest playbook run, when it ran more recently than the
+   * agent's runner: who actually runs it. The `agent` stays the one it was
+   * handed to. Absent on an older pod.
+   */
+  executor?: {
+    agentUserId: string | null;
+    name: string | null;
+    status: string;
+  };
 }
 
 export type HolderSectionLike =
@@ -174,29 +188,18 @@ export interface CannotRunWhy {
   href: string | null;
 }
 
-/** The anchor of the review settings' "agents may push to GitHub" card. */
-export const GITHUB_PUSH_ANCHOR = "github-push";
+export { GITHUB_PUSH_ANCHOR };
 
 /**
- * THE pod admin page each cannot-run door opens (`CANNOT_RUN_DOORS`, keys,
- * never URLs). Exhaustive on purpose: a new door decides here whether pod
- * admin has its page; null = none yet, and the reason shows its line with
- * no button (never a dead link).
+ * The page a cannot-run door opens in pod admin (THE door map,
+ * `needsYouDoorHref`), or null: an unknown door, and `session:hand-off`, which
+ * is done on the session the line is drawn about.
  */
-const CANNOT_RUN_DOOR_PAGES: Record<CannotRunDoor, (() => string) | null> = {
-  "pod-admin:settings/review#github-push": () =>
-    `${navHref("settings")}#${GITHUB_PUSH_ANCHOR}`,
-  "pod-admin:code-host/connect": null,
-  "pod-admin:settings/control-plane": null,
-  "pod-admin:settings/updates": () => navHref("updates"),
-  "cp:mint-enabled": null,
-};
-
-/** The page a cannot-run door opens in pod admin, or null when it has none. */
 export function cannotRunDoorHref(door: unknown): string | null {
-  if (typeof door !== "string" || !Object.hasOwn(CANNOT_RUN_DOOR_PAGES, door))
-    return null;
-  return CANNOT_RUN_DOOR_PAGES[door as CannotRunDoor]?.() ?? null;
+  if (door === "session:hand-off") return null;
+  return (CANNOT_RUN_DOORS as readonly unknown[]).includes(door)
+    ? needsYouDoorHref(door as CannotRunDoor, { rowKey: "" })
+    : null;
 }
 
 /**
@@ -243,6 +246,18 @@ export function sessionRunView(
   if (!section || section.status !== "ok") return { kind: "failed" };
   const { holder } = section;
   const agent = holder.agent;
+  // A playbook run turning under its own executor: it is who runs it, by the
+  // name the run carries, else "Synap AI, for this playbook".
+  const executor = holder.executor;
+  const whoRuns = (a: HolderAgentLike): RunAgent =>
+    executor
+      ? {
+          id: executor.agentUserId ?? "synap-ai",
+          name:
+            executor.name?.trim() ||
+            (executor.agentUserId ? runAgent(a).name : EXECUTOR_SYNAP_AI),
+        }
+      : runAgent(a);
   if (!agent)
     return open && holder.kind === "nobody" && holder.reason === "no_agent"
       ? { kind: "unhanded" }
@@ -250,8 +265,8 @@ export function sessionRunView(
   if (holder.waitKind === "agent_not_running") {
     return {
       kind: "not_running",
-      agent: runAgent(agent),
-      computer: runComputer(agent),
+      agent: whoRuns(agent),
+      computer: executor ? null : runComputer(agent),
       tone: resolveWaitKindState(holder.waitKind).tone,
       label: resolveWaitKindLabel(holder.waitKind),
       since: holder.since,
@@ -268,13 +283,24 @@ export function sessionRunView(
     };
   }
   const runner = holder.runner;
+  // The run waits on the person's answer: its executor is live, asking.
+  if (executor && !runner && holder.waitKind === "answer") {
+    return {
+      kind: "live",
+      agent: whoRuns(agent),
+      computer: null,
+      tone: resolveWaitKindState(holder.waitKind).tone,
+      label: resolveWaitKindLabel(holder.waitKind),
+      since: holder.since,
+    };
+  }
   if (!runner) {
     // Working by the roster's live rule, with no runner row to name.
     if (holder.waitKind === "agent_work") {
       return {
         kind: "live",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState(holder.waitKind).tone,
         label: resolveWaitKindLabel(holder.waitKind),
         since: holder.since,
@@ -285,19 +311,19 @@ export function sessionRunView(
     if (open && holder.waitKind === "agent_stopped") {
       return {
         kind: "starting",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState("agent_work").tone,
       };
     }
     return { kind: "none" };
   }
   if (runner.live) {
-    const computer = runComputer(agent);
+    const computer = executor ? null : runComputer(agent);
     const took = runner.tookOver;
     return {
       kind: "live",
-      agent: runAgent(agent),
+      agent: whoRuns(agent),
       computer,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label:
@@ -317,8 +343,8 @@ export function sessionRunView(
   }
   return {
     kind: "ended",
-    agent: runAgent(agent),
-    computer: runComputer(agent),
+    agent: whoRuns(agent),
+    computer: executor ? null : runComputer(agent),
     ...lastRunOf(runner),
   };
 }

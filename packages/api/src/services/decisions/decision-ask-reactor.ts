@@ -34,6 +34,9 @@
  *   otherwise a minimal one-slot session named after the decision. Answering
  *   the slot UPDATES the decision (`slot.decisionId`).
  *
+ * RECORDED FROM THE PERSON'S ANSWER (`cited-answer.ts`): the ask is one
+ * CONFIRM instead, with their words, whatever alternatives it lists.
+ *
  * ON ANY OTHER STATUS — an owed slot still asking about it is moot (decided on
  * the entity itself): retired `decision_resolved`. An ANSWERED slot is left
  * alone — the agent still has to pick its answer up.
@@ -82,6 +85,7 @@ import {
   SESSION_TITLE_MAX,
 } from "@synap-core/types/focus-sessions";
 import { stampDefaultOptionAuthor } from "./decision-timeout.js";
+import { citedConfirm, citedWordsOfDecision } from "./cited-answer.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import { oweSlotsAsked } from "../focus-sessions/slot-asked-event.js";
@@ -103,6 +107,7 @@ export const DECISION_PROFILE_SLUG = "decision";
  */
 export const DECISION_ASK_SESSION_KEY = "decisionAskFor";
 const LABEL_MAX = 120;
+const RECOMMENDED_MARK = "(recommended)";
 
 function clip(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -134,7 +139,11 @@ export function alternativesAsOptions(text: unknown): AskOption[] {
   for (const line of text.split("\n")) {
     const m = /^\s*(?:[-*\u2022]|\d+[.)])\s+(.+)$/.exec(line);
     if (!m) continue;
-    const item = m[1]!.replace(/\s*\(recommended\)\s*$/i, "").trim();
+    let item = m[1]!.trimEnd();
+    if (item.toLowerCase().endsWith(RECOMMENDED_MARK)) {
+      item = item.slice(0, -RECOMMENDED_MARK.length);
+    }
+    item = item.trim();
     const [head, ...rest] = item.split(" \u2014 ");
     const label = clip(head!.trim(), ASK_LIMITS.optionLabelMaxChars);
     if (!label) continue;
@@ -241,7 +250,9 @@ export function decisionSlot(
   decision: Pick<DecisionRow, "id" | "title" | "properties">,
   takenLabels: ReadonlySet<string>,
   ask: SlotAsk,
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** Said instead of the summary: the words a cited decision came from. */
+  said?: string
 ): ExpectedOutput {
   const title = decisionTitle(decision);
   const label = uniqueLabel(title, takenLabels);
@@ -251,7 +262,7 @@ export function decisionSlot(
       : "";
   // The summary minus the title it opens with (a title cut from the summary's
   // first sentence, the 10-18 backfill), or nothing when that is all it says.
-  const why = stripLeadingRestatement(summary, title);
+  const why = said ?? stripLeadingRestatement(summary, title);
   return reconcileOwedSince(
     {
       kind: "decision",
@@ -447,7 +458,12 @@ export async function ensureDecisionAsk(
   decision: DecisionRow,
   writingSessionId: string | null | undefined
 ): Promise<{ sessionId: string; created: boolean } | null> {
-  const ask = askForDecision(decision.properties, decisionTitle(decision));
+  const words = await citedWordsOfDecision(decision);
+  const cited = words
+    ? citedConfirm(decisionTitle(decision), decision.properties.summary, words)
+    : null;
+  const ask =
+    cited?.ask ?? askForDecision(decision.properties, decisionTitle(decision));
   if (!ask) return null;
   const carrying = await sessionsCarrying(decision);
   for (const s of carrying) {
@@ -512,12 +528,13 @@ export async function ensureDecisionAsk(
     }
   }
 
-  let before: ExpectedOutput[] = [];
-  let after: ExpectedOutput[] = [];
   let wrote = false;
   // The ask AS POSED (`focus_session.slot_asked`), owed in the write's own
   // transaction (durable events E2) and delivered after it.
   let askedOwed: OwedEvent[] = [];
+  let needsYou: OwedEvent | null = null;
+  const { dispatchNeedsYou, oweSessionNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
   await updateExpectedOutputsLocked(
     homeId,
     (current) => {
@@ -526,11 +543,10 @@ export async function ensureDecisionAsk(
       const taken = new Set(
         current.map((o) => normalizeExpectedLabel(o?.label) ?? "")
       );
-      before = current;
       // A slot that already carries this decision (answered, retired) is
       // re-asked IN PLACE rather than duplicated.
       const prior = current.findIndex((o) => o?.decisionId === decision.id);
-      const fresh = decisionSlot(decision, taken, ask);
+      const fresh = decisionSlot(decision, taken, ask, new Date(), cited?.why);
       const asked =
         prior >= 0
           ? current.map((o, i) => {
@@ -559,7 +575,7 @@ export async function ensureDecisionAsk(
               };
             })
           : [...current, fresh];
-      after = fileAskList(current, asked, {
+      const after = fileAskList(current, asked, {
         door: "decision_reactor",
         provenance: {
           askedBy: decision.agentUserId,
@@ -578,20 +594,19 @@ export async function ensureDecisionAsk(
           after: slots.after,
           agentUserId: decision.agentUserId,
         });
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId: homeId,
+          // An agent proposing a decision is handing the person a question;
+          // the person filing their own open decision is not news.
+          byAgent: decision.createdByKind === "ai_agent",
+          reason: { kind: "slots", ...slots },
+        });
       },
     }
   );
   if (wrote) {
     await dispatchOwed(askedOwed);
-    const { notifySessionNeedsYou } =
-      await import("../focus-sessions/notify-needs-you.js");
-    await notifySessionNeedsYou({
-      sessionId: homeId,
-      // An agent proposing a decision is handing the person a question; the
-      // person filing their own open decision is not news.
-      byAgent: decision.createdByKind === "ai_agent",
-      reason: { kind: "slots", before, after },
-    });
+    await dispatchNeedsYou(needsYou);
   }
   return { sessionId: homeId, created: wrote };
 }

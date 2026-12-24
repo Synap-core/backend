@@ -24,6 +24,7 @@ import {
   narrowHomeToSpace,
   parseCellBridgeMessage,
   pickBridgeParams,
+  parseCellFrameViewNarrow,
   CELL_BRIDGE_BATCH_MAX,
   cellBridgeListKeys,
   projectPillarsAnswer,
@@ -488,6 +489,9 @@ describe("the read allowlist", () => {
         "lifecycle.throughput",
         "attention.needsYou",
         "attention.count",
+        "attention.needsYouCount",
+        "resources.recentOpened",
+        "launcher.get",
         "sessions.list",
         "lifecycle.home",
         "lifecycle.moving",
@@ -555,8 +559,24 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 60: what a board places.
+        "cellInstances.get",
+        "page.read",
       ].sort()
     );
+  });
+
+  it("a page's own read keeps its whole params, and no other op's text grows", () => {
+    const long = JSON.stringify({ ids: "x".repeat(900) });
+    const asked = { documentId: "d1", op: "entities.get", params: long };
+    expect(pickBridgeParams("page.read", asked)).toEqual(asked);
+    // Past the cap it is dropped: the pod then refuses the read (no params).
+    expect(
+      pickBridgeParams("page.read", { ...asked, params: "x".repeat(4_001) })
+    ).toEqual({ documentId: "d1", op: "entities.get" });
+    expect(
+      pickBridgeParams("page.read", { ...asked, op: "x".repeat(201) })
+    ).toEqual({ documentId: "d1", params: long });
   });
 
   it("the count door carries the list's filters, never a page or the lens", () => {
@@ -577,6 +597,41 @@ describe("the read allowlist", () => {
       statuses: "closed,won",
       createdAfter: "2026-12-01T00:00:00.000Z",
     });
+  });
+
+  it("a view read forwards the host's search and statuses (narrow, never the stored filters)", () => {
+    expect(
+      pickBridgeParams("views.execute", {
+        id: "v1",
+        search: "acme",
+        statuses: ["open", "won", "open"],
+        filters: [{ field: "status", operator: "eq", value: "x" }],
+        limit: 20,
+      })
+    ).toEqual({ id: "v1", search: "acme", statuses: "open,won", limit: 20 });
+    expect(
+      pickBridgeParams("lifecycle.board", {
+        profileSlug: "deal",
+        search: "acme",
+      })
+    ).toEqual({ profileSlug: "deal", search: "acme" });
+  });
+
+  it("parseCellFrameViewNarrow trims the search, caps it and reads the statuses as a list", () => {
+    expect(
+      parseCellFrameViewNarrow({
+        search: "  acme  ",
+        statuses: "open, won",
+        other: 1,
+      })
+    ).toEqual({ search: "acme", statuses: ["open", "won"] });
+    expect(parseCellFrameViewNarrow({ search: "x".repeat(201) })).toBe(
+      undefined
+    );
+    expect(parseCellFrameViewNarrow({ search: "   " })).toBe(undefined);
+    expect(parseCellFrameViewNarrow({ statuses: [1] })).toBe(undefined);
+    expect(parseCellFrameViewNarrow(null)).toBe(undefined);
+    expect(parseCellFrameViewNarrow([])).toBe(undefined);
   });
 
   it("the work reads name one object by its id, and nothing else", () => {
@@ -714,11 +769,13 @@ describe("the read allowlist", () => {
     expect(cellBridgeListKeys(" , ")).toBeNull();
   });
 
-  it("a view's rows are read one page at a time: limit and offset, never its filters", () => {
+  it("a view's rows are read one page at a time: limit and offset, never its stored filters", () => {
     expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
       "id",
       "limit",
       "offset",
+      "search",
+      "statuses",
     ]);
     expect(
       pickBridgeParams("views.execute", {
@@ -1157,6 +1214,13 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
       { source: "shares", error: "refused" },
     ]);
     expect(JSON.stringify(answer)).not.toContain("pod.example");
+    expect(answer).not.toHaveProperty("homeHidden");
+  });
+
+  it("surfaces.of says a Home is set that the reader cannot open, never no Home", () => {
+    expect(
+      surfacesOfAnswer({ rows: [], unavailable: [], homeHidden: true })
+    ).toEqual({ rows: [], unavailable: [], homeHidden: true });
   });
 
   it("an answer without its list was not that read: it throws, never an empty space", () => {

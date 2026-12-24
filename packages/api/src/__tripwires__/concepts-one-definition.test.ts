@@ -19,8 +19,8 @@
  *   2. The glossary reaches the doors: `_teaching.json` (alwaysOn — without an
  *      entry `ensureSystemSkills` defaults it to alwaysOn:false and it never
  *      reaches the IS prompt), `_order.txt`, and the assembled `SKILL.md`.
- *   3. Retired phrasings are ABSENT from every skill file, the IS prompt
- *      sections, the CLI source and the team docs.
+ *   3. Retired phrasings are ABSENT from every skill file, the MCP prompts and
+ *      tool texts, the IS prompt sections, the CLI source and the team docs.
  *   4. The files that used to define the words POINT at `concepts` instead.
  *
  * WHAT IT CANNOT SEE, stated rather than implied:
@@ -71,6 +71,10 @@ const ALIGNED: Record<string, string> = {
   Cell: "cell",
   View: "view",
   "Connected app": "application",
+  // The label a person's screen shows for a run of work and for a method. AIs
+  // say session and playbook, the tools' words.
+  Job: "session",
+  Process: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -121,10 +125,6 @@ const WORK_KIND: Record<string, string> = {
 };
 /** No registry row carries this word, and why. */
 const NO_ROW: Record<string, string> = {
-  // D1 (founder, 2026-11-16): a playbook is a Process ("Template" now names
-  // only a space template).
-  Process: "derived — resolveTemplateNoun(scope), checked below",
-  Work: "no noun by design; the action is 'Start work'",
   Approvals: "governance rules are not an object kind in the registry",
   "To review":
     "list-header COPY over the `proposal` kind (vocabulary.md: copy is not vocabulary)",
@@ -276,6 +276,13 @@ const SIBLING_FILES = [
   ...filesUnder(join(MONOREPO, "synap-cli/src"), /\.ts$/),
 ].filter((p) => existsSync(p));
 
+/** This repo's own MCP texts: an agent reads them before any skill. */
+const MCP_TEXTS = [
+  "prompts/index.ts",
+  "tools/index.ts",
+  "entry-instructions.ts",
+].map((f) => resolve(HERE, "../routers/mcp", f));
+
 describe("tripwire: retired concept phrasings are gone", () => {
   const skillFiles = filesUnder(SKILLS_DIR, /\.md$/);
 
@@ -306,13 +313,15 @@ describe("tripwire: retired concept phrasings are gone", () => {
     );
   });
 
-  it("no skill, IS prompt, CLI or team doc carries a retired phrasing", () => {
-    const offenders = [...skillFiles, ...SIBLING_FILES].flatMap((f) => {
-      const text = flat(f);
-      return RETIRED.filter((re) => re.test(text)).map(
-        (re) => `${relative(MONOREPO, f)}: ${re}`
-      );
-    });
+  it("no skill, MCP text, IS prompt, CLI or team doc carries a retired phrasing", () => {
+    const offenders = [...skillFiles, ...MCP_TEXTS, ...SIBLING_FILES].flatMap(
+      (f) => {
+        const text = flat(f);
+        return RETIRED.filter((re) => re.test(text)).map(
+          (re) => `${relative(MONOREPO, f)}: ${re}`
+        );
+      }
+    );
     expect(
       offenders,
       "Concept words are defined once in skills/synap/concepts.md — point there instead."

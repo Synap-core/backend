@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * Overview tab — workspace metadata + owner card + settings JSON.
- * Mirrors the content that was previously in WorkspaceDrawer on the list page.
+ * Overview tab — workspace metadata, the owner card, and the space's own
+ * approval settings (their one home). No raw settings (founder, 22 Dec 2026).
  */
 
 import { useMemo } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { SectionCard } from "../../../components/section-card";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import { formatRelative, formatTimestamp } from "../../../../../lib/format";
+import { ApprovalSettings } from "./approval-settings";
 
 interface Workspace {
   id: string;
@@ -60,8 +62,6 @@ export function OverviewTab({ ws }: { ws: Workspace }) {
     );
   }, [membersQuery.data]);
 
-  const settingsPretty = JSON.stringify(ws.settings ?? {}, null, 2);
-
   return (
     <div className="flex flex-col gap-5">
       <SectionCard title="Details">
@@ -71,7 +71,7 @@ export function OverviewTab({ ws }: { ws: Workspace }) {
               {ws.description}
             </p>
           ) : null}
-          <DetailRow label="Type" value={ws.type} />
+          <DetailRow label="Type" value={humanizeToken(ws.type)} />
           <DetailRow
             label="Members"
             value={`${ws.memberCount} ${ws.memberCount === 1 ? "member" : "members"}`}
@@ -113,11 +113,7 @@ export function OverviewTab({ ws }: { ws: Workspace }) {
         )}
       </SectionCard>
 
-      <SectionCard title="Settings">
-        <pre className="max-h-[300px] overflow-auto rounded-md border border-foreground/[0.06] bg-foreground/[0.02] p-3 font-mono text-[10.5px] text-foreground/70 mt-1">
-          {settingsPretty}
-        </pre>
-      </SectionCard>
+      <ApprovalSettings ws={ws} />
     </div>
   );
 }

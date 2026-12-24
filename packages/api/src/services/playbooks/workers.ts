@@ -186,6 +186,16 @@ interface PlaybookRow {
   createdBy: string;
 }
 
+/**
+ * A playbook with workers: declared ones, or (no subject) a clock a person
+ * chose when enabling it (`chosenClockActivator`).
+ */
+export const hasWorkersWhere = () =>
+  or(
+    drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
+    drizzleSql`coalesce(${playbooks.subjectProfile}->>'profileSlug', '') = ''`
+  )!;
+
 async function visiblePlaybooks(input: {
   userId: string;
   playbookId?: string;
@@ -217,12 +227,7 @@ async function visiblePlaybooks(input: {
               drizzleSql`${playbooks.subjectProfile}->>'profileSlug' = ${input.profileSlug}`,
             ]
           : []),
-        // A playbook with workers: declared ones, or (no subject) a clock a
-        // person chose when enabling it (`chosenClockActivator`).
-        or(
-          drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
-          drizzleSql`coalesce(${playbooks.subjectProfile}->>'profileSlug', '') = ''`
-        )
+        hasWorkersWhere()
       )
     );
 }

@@ -170,22 +170,40 @@ async function eligibleHumanIds(
       );
     return rows.map((r) => r.id);
   }
-  const ownerWorkspaces = db
+  return (await peopleSharingASpace(room.userId, candidateIds)).map(
+    (p) => p.id
+  );
+}
+
+/**
+ * The people who share a space with this person: whom they may be told by
+ * name. `onlyIn` narrows it to one space (a key bound to it).
+ */
+export async function peopleSharingASpace(
+  userId: string,
+  candidateIds?: string[],
+  onlyIn?: string
+): Promise<Array<{ id: string; name: string | null }>> {
+  const theirs = db
     .select({ id: workspaceMembers.workspaceId })
     .from(workspaceMembers)
-    .where(eq(workspaceMembers.userId, room.userId));
-  const rows = await db
-    .selectDistinct({ id: users.id })
+    .where(
+      and(
+        eq(workspaceMembers.userId, userId),
+        onlyIn ? eq(workspaceMembers.workspaceId, onlyIn) : undefined
+      )
+    );
+  return db
+    .selectDistinct({ id: users.id, name: users.name })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(
       and(
-        inArray(workspaceMembers.workspaceId, ownerWorkspaces),
-        humansOnly,
-        narrow
+        inArray(workspaceMembers.workspaceId, theirs),
+        ne(users.userType, "agent"),
+        candidateIds ? inArray(users.id, candidateIds) : undefined
       )
     );
-  return rows.map((r) => r.id);
 }
 
 export interface RoomPersonCandidate {

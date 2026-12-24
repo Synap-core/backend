@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   SERVICE_MARKS,
+  resolveServiceFamily,
   GENERIC_SERVICE_PATH,
   normalizeServiceId,
   resolveAgentName,
@@ -10,6 +11,8 @@ import {
   namesConnectionBroker,
   serviceOwnsUrl,
   sourceDisplayName,
+  resolveServiceIdForHookName,
+  stripConnectionBroker,
   type ServiceMarkDef,
 } from "./index.js";
 
@@ -264,5 +267,49 @@ describe("serviceOwnsUrl: a provider's fix link is followed only on its own doma
       false
     );
     expect(serviceOwnsUrl("email", "https://mail.example")).toBe(false);
+  });
+});
+
+describe("service families", () => {
+  it("every declared family is a registered id", () => {
+    for (const [id, def] of ENTRIES) {
+      if (def.family) {
+        expect(normalizeServiceId(def.family), id).toBe(def.family);
+      }
+    }
+  });
+
+  it("Google's products share one family; others are their own", () => {
+    for (const id of [
+      "gmail",
+      "google-calendar",
+      "google-contacts",
+      "google-drive",
+      "google",
+    ]) {
+      expect(resolveServiceFamily(id)).toBe("google");
+    }
+    expect(resolveServiceFamily("gcal")).toBe("google");
+    expect(resolveServiceFamily("github")).toBe("github");
+    expect(resolveServiceFamily("nope")).toBeNull();
+  });
+});
+
+describe("hook names and broker prefixes", () => {
+  it("a hook joins a service only by its whole name plus filler words", () => {
+    expect(resolveServiceIdForHookName("GitHub")).toBe("github");
+    expect(resolveServiceIdForHookName("Github changes")).toBe("github");
+    expect(resolveServiceIdForHookName("Linear regression alerts")).toBeNull();
+    expect(resolveServiceIdForHookName("Weekly sync hook")).toBeNull();
+    expect(resolveServiceIdForHookName("")).toBeNull();
+  });
+  it("a package name loses a leading broker only", () => {
+    expect(stripConnectionBroker("Nango - Google Calendar")).toBe(
+      "Google Calendar"
+    );
+    expect(stripConnectionBroker("Google Calendar sync")).toBe(
+      "Google Calendar sync"
+    );
+    expect(stripConnectionBroker("  ")).toBeNull();
   });
 });

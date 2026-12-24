@@ -26,8 +26,7 @@ describe("a credential param slot never takes the secret as an answer", () => {
     );
     expect(paramValueFromAnswer(plain, { type: "text" }, "AI")).toEqual({
       status: "value",
-      name: "topic",
-      value: "AI",
+      values: { topic: "AI" },
     });
   });
 });

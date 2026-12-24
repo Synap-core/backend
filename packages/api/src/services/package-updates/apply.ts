@@ -19,6 +19,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import { UNTIL_TEMPLATE_PREFIX } from "@synap-core/types/waits";
 import {
   applyPackageUpdateInputSchema,
   packageUpdateComparedBy,
@@ -67,7 +68,7 @@ function refuseUngovernedAgentWrite(
       throw packageUpdateRefusal(
         "FORBIDDEN",
         "NEEDS_PERSON",
-        `An agent cannot change a view through a package update yet: views have no review step for agents. A person applies it on pod admin: ${packageUpdateReviewPath(slug)}.`,
+        `An agent cannot change a view through a package update yet: views have no review step for agents. A person applies it on pod admin: ${packageUpdateReviewPath(slug)}. An act ask for it closes only when they answer: resolvesWhen "${UNTIL_TEMPLATE_PREFIX}<space id>" works only for the update of a whole space.`,
         { reviewUrl: packageUpdateReviewPath(slug) }
       );
     }

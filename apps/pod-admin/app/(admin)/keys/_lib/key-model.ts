@@ -184,14 +184,14 @@ export function holderHref(k: UnifiedKey): string | null {
 
 /**
  * Where a key row opens: its holder's page first; a key confined to one space
- * with no holder page opens on that space's keys tab, focused on the key.
+ * with no holder page opens on Keys filtered to that space, focused on it.
  * null = nothing to open — the row stays a row.
  */
 export function keyHref(k: UnifiedKey): string | null {
   const holder = holderHref(k);
   if (holder) return holder;
   if (!k.workspaceId) return null;
-  return `${navHref("spaces")}/${encodeURIComponent(k.workspaceId)}?tab=api-keys&focus=${encodeURIComponent(k.id)}`;
+  return navHref("keys", { space: k.workspaceId, focus: k.id });
 }
 
 /**
@@ -269,6 +269,8 @@ export interface KeyListQuery {
   /** null = every type. */
   type: KeyCategory | null;
   status: KeyStatusFilter;
+  /** Only the keys confined to this space; null or absent = every key. */
+  space?: string | null;
 }
 
 function matchesStatus(k: UnifiedKey, status: KeyStatusFilter): boolean {
@@ -325,6 +327,7 @@ export function queryKeys(
     .filter(
       (k) =>
         matchesStatus(k, q.status) &&
+        (!q.space || k.workspaceId === q.space) &&
         (q.type === null || categorize(k) === q.type) &&
         matchesSearch(k, q.search)
     )
@@ -345,4 +348,21 @@ export function keyTypeCounts(
     counts.set(c, (counts.get(c) ?? 0) + 1);
   }
   return counts;
+}
+
+/**
+ * The values of the Keys list's Space chip (`?space=`, a space's Keys door):
+ * a space is offered once a key is confined to it, and the chosen one always
+ * is, so the chip never filters while reading "All".
+ */
+export function keySpaceOptions(
+  spaces: readonly { readonly id: string; readonly name: string }[],
+  keys: readonly UnifiedKey[],
+  chosen: string | null
+): { id: string; label: string }[] {
+  const holding = new Set(keys.map((k) => k.workspaceId));
+  return spaces
+    .filter((s) => s.id === chosen || holding.has(s.id))
+    .map((s) => ({ id: s.id, label: s.name }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }

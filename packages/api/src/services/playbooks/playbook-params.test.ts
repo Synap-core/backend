@@ -410,8 +410,20 @@ describe("a subject-bound run answers its entity param with the subject", () => 
     expect(metadataOf()[RUN_PARAMS_METADATA_KEY]).toEqual({});
     const slots = (sessionRow().expectedOutputs ?? []) as Array<{
       kind?: string;
+      ask?: unknown;
     }>;
-    expect(slots.filter((s) => s.kind === PARAM_SLOT_KIND)).toHaveLength(2);
+    // Both are asked, in ONE form (plan aad5dabc S7), neither pre-filled.
+    const asked = slots.filter((s) => s.kind === PARAM_SLOT_KIND);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.ask).toEqual({
+      mode: "form",
+      form: {
+        fields: [
+          { key: "a", label: "A", type: "entity-link", required: true },
+          { key: "b", label: "B", type: "entity-link", required: true },
+        ],
+      },
+    });
   });
 });
 
@@ -453,6 +465,49 @@ describe("a run on a subject answers what the playbook declares the subject answ
       properties,
     })) as never;
   };
+
+  const paramSlots = () =>
+    (sessionRow().expectedOutputs as Array<Record<string, unknown>>).filter(
+      (s) => s.kind === PARAM_SLOT_KIND
+    );
+
+  it("everything the subject answers: the run asks nothing (plan aad5dabc S7)", async () => {
+    PLAYBOOK = produceContent();
+    SUBJECT_KINDS = ["post"];
+    withPost({ "post-platform": "Instagram", "post-format": "Short Video" });
+    await instantiateSession({
+      ...RUN,
+      subjectId: POST,
+      onMissingRequired: "owe",
+    });
+    expect(paramSlots()).toEqual([]);
+  });
+
+  it("one value missing: ONE form, pre-filled with what the subject answers", async () => {
+    PLAYBOOK = produceContent();
+    SUBJECT_KINDS = ["post"];
+    withPost({ "post-format": "Short Video" });
+    await instantiateSession({
+      ...RUN,
+      subjectId: POST,
+      onMissingRequired: "owe",
+    });
+    const slots = paramSlots();
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      label: "Answer: Platform",
+      paramName: "platform",
+      ask: {
+        mode: "form",
+        form: {
+          fields: [
+            { key: "platform", label: "Platform", required: true },
+            { key: "format", label: "Format", initial: "Short Video" },
+          ],
+        },
+      },
+    });
+  });
 
   it("an activator's run (no params, the post as subject) starts with the post, its platform and its format", async () => {
     PLAYBOOK = produceContent();

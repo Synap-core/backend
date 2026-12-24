@@ -41,6 +41,14 @@
  * its row still holds the text (a hard-deleted document's old edit, a create's
  * body), so it is withheld from everyone the gate does not admit.
  *
+ * A PROJECT proposal that names a parent the viewer may not see keeps all but
+ * the parent's id (`withoutHiddenParents`, `services/projects/project-parent.ts`).
+ *
+ * A GOAL proposal that opens a sub-project says it in the viewer's words, with
+ * only the spaces they can see (`goalHomesInWords`, `services/tracks/`); one
+ * that moves to another project names it only to who sees it
+ * (`goalMovesInWords`).
+ *
  * Every proposal read door runs rows through this ONE function:
  * `enrichProposalsForDisplay` (tRPC list/get, Hub `GET /proposals/:id`, MCP
  * `get_proposal`), `proposals.groups`, Hub `listProposals`, MCP
@@ -280,9 +288,22 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
  * preserved.
  */
 export async function redactUnreadableSessionTargets<R extends RedactableRow>(
-  rows: R[],
+  inputRows: R[],
   reader: SessionReader
 ): Promise<R[]> {
+  let rows = inputRows;
+  if (rows.some((r) => r.targetType === "project")) {
+    // Loaded here, as the document floor below: most readers have none.
+    const { withoutHiddenParents } =
+      await import("../projects/project-parent.js");
+    rows = await withoutHiddenParents(rows, reader.userId);
+  }
+  if (rows.some((r) => r.targetType === "track")) {
+    const { goalHomesInWords } = await import("../tracks/goal-home-words.js");
+    rows = await goalHomesInWords(rows, reader.userId);
+    const { goalMovesInWords } = await import("../tracks/goal-move-words.js");
+    rows = await goalMovesInWords(rows, reader.userId);
+  }
   const [hidden, hiddenDocumentRows] = await Promise.all([
     unreadableTargetSessionIds(rows, reader),
     withheldDocumentTargetRows(rows, reader.userId),

@@ -436,6 +436,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
+      // A proposal's decision, owed by its move: its bell rows are actioned
+      // and the channel it came from is told.
+      api.registerProposalSettleReactor();
       // Same seam for session dependencies: the close door emits
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
@@ -477,10 +480,24 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // A fact that changes a needs-you row: one projection job (off unless
+      // the pod setting `needsYouProjection` is true).
+      api.registerNeedsYouProjectionReactor();
+      // An agent's hand-off to the person, owed by its write: the push.
+      api.registerSessionNeedsYouReactor();
+      // A refused agent's session is marked blocked; the person's Allow (the
+      // owed `access_request.decided`) lifts it.
+      api.registerAccessBlockReactor();
+      // A playbook run the pod ran has closed: one job grades its criteria.
+      api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
       // trigger (rate-limited) and the pod's own sweep of what it acts on.
       // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
       api.registerObservationReactors();
+      // A stored code-host delivery (`inbound_deliveries`, source
+      // `github-app`) is acted on from its row by this handler, in the door's
+      // inline attempt and in the sweeper's retries, whichever process runs it.
+      api.registerCodeHostDeliveryHandler();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -799,8 +816,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         } = await import("@synap/jobs/workers/messaging-sync.js");
         const { registerSessionRecallRunner } =
           await import("@synap/jobs/workers/session-recall-worker.js");
+        const { registerEndedRunGrader } =
+          await import("@synap/jobs/workers/ended-run-grade-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
+        const { registerSessionBlockSweeper } =
+          await import("@synap/jobs/workers/playbook-run-reaper.js");
         const { registerInboundAttachmentIngestRunner } =
           await import("@synap/jobs/workers/inbound-attachment-worker.js");
         const { registerEntityMediaCopyRunner } =
@@ -837,6 +858,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
+        const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
+          await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
@@ -845,6 +868,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/hold-resume.js");
         const {
           registerAskCloser,
+          registerTemplateCurrentReader,
           registerWaitCoveragePass,
           registerWaitEffect,
           regradeGateWaitEffect,
@@ -912,6 +936,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // The blocks a clock raises or lifts (never started, AI back).
+        registerSessionBlockSweeper(() => api.sweepSessionBlocks());
         // ... and its Wait grades it through the same slot (W-off-a): the
         // hold's Wait and hold-resume each claim that Wait first, so the
         // dual-run runs the judge once. Unfilled, the Wait stays
@@ -952,6 +978,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
         registerAskCloser((executor, input) =>
           api.closeAskOnWait(executor, input)
+        );
+        // A Wait on `template:<space>` reads template health, in every role
+        // (the question doors judge it at birth).
+        registerTemplateCurrentReader((workspaceId) =>
+          api.isSpaceTemplateCurrent(workspaceId)
         );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
@@ -996,6 +1027,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // pod-care card runs the fix the pod owner picked.
         registerReactionEffect(api.askReactionEffect);
         registerReactionEffect(api.routeAnswerReactionEffect);
+        // One card per cause (`builtin:ended-ask-settles-merged`,
+        // `builtin:ended-session-frees-merged`): the asks merged into one
+        // that ended are settled by it, or the next one becomes the card.
+        registerReactionEffect(api.settleMergedAsksReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
@@ -1055,6 +1090,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // Session recall (on start / the sweep floor) delegates to the
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
+        registerEndedRunGrader((d) => api.gradeEndedRun(d));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());
@@ -1153,6 +1189,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
+        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

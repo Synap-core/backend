@@ -89,10 +89,12 @@ import {
   deliverableOwedBy,
   isDeliverableOutstanding,
   isOwedByYouIn,
+  deriveSlotKeys,
 } from "@synap-core/types/units";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import {
+  askCauseKeyOf,
   askEndsWithSession,
   effectiveSlotAsk,
   effectiveAskCause,
@@ -319,6 +321,13 @@ export interface OwedSlot {
    * surface hands the whole row to the card adapter (`askCardSlotOf`).
    */
   paramName?: string;
+  /** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
+  causeKey?: string;
+  /**
+   * How many asks this one stands for, itself included, when others were
+   * merged into it. Set by the NEEDS-YOU read only (`needsYouLens`).
+   */
+  askCount?: number;
   /**
    * The blocker as DECLARED (`ExpectedOutput.blocks` / `blockerKey` /
    * `clearedBy`, plan e7f753db §9): which thing and status it holds up, its
@@ -573,10 +582,48 @@ export function projectOwedSlots(
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
       ...(slot.paramName ? { paramName: slot.paramName } : {}),
+      ...causeOfAsk(slot),
       ...blockerOf(slot),
     });
   }
   return owed;
+}
+
+function causeOfAsk(slot: ExpectedOutput): Pick<OwedSlot, "causeKey"> {
+  const causeKey = askCauseKeyOf(slot);
+  return causeKey ? { causeKey } : {};
+}
+
+/**
+ * Each slot with a cause, with how many asks were merged into it: one read for
+ * the page (`countMergedAsks`), none when no slot names a cause.
+ */
+async function withAskCounts(
+  userId: string,
+  rows: ReadonlyArray<{ id: string; expectedOutputs: unknown }>,
+  slots: OwedSlot[]
+): Promise<OwedSlot[]> {
+  const sessionIds = slots.flatMap((s) => (s.causeKey ? [s.sessionId] : []));
+  if (sessionIds.length === 0) return slots;
+  const { countMergedAsks, mergedAskCountKey } =
+    await import("./merged-asks.js");
+  const merged = await countMergedAsks(userId, sessionIds);
+  if (merged.size === 0) return slots;
+  const outputsOf = new Map(
+    rows.map((r) => [r.id, (r.expectedOutputs ?? []) as ExpectedOutput[]])
+  );
+  return slots.map((s) => {
+    if (!s.causeKey) return s;
+    const outputs = outputsOf.get(s.sessionId) ?? [];
+    const i = outputs.findIndex(
+      (o) => o?.label === s.label && isOwedSlot(o, outputs)
+    );
+    const key = deriveSlotKeys(outputs)[i];
+    const n = key
+      ? merged.get(mergedAskCountKey({ sessionId: s.sessionId, key }))
+      : undefined;
+    return n ? { ...s, askCount: n + 1 } : s;
+  });
 }
 
 /** `why`, plus the "+N more" line when folded questions wait behind it (A5). */
@@ -655,12 +702,13 @@ function uuidArrayParam(ids: readonly string[]): SQL {
  * use): the read the page and the count make when the caller shares none.
  * One loader for both, so this generic file names the dev module once.
  */
-function readBlockingOpenPr(
+export function readBlockingOpenPr(
   userId: string,
-  ids: readonly string[]
+  ids: readonly string[],
+  roster?: boolean
 ): Promise<Set<string>> {
   return import("../dev-loop/open-pr-blocking.js").then((m) =>
-    m.sessionIdsBlockingOpenPr({ userId }, ids)
+    m.sessionIdsBlockingOpenPr({ userId, roster }, ids)
   );
 }
 
@@ -839,12 +887,14 @@ export async function listOwedSlots(
           (a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0)
       )
       .slice(0, limit);
-  const stamp = (slots: OwedSlot[]) =>
-    stampOwedSlots(userId, slots, {
+  const stamp = async (slots: OwedSlot[]) => {
+    const stamped = await stampOwedSlots(userId, slots, {
       // An option flag, absent = off (the truthiness the read always used).
       blockedThings:
         params.needsYouLens === true && !params.withoutBlockedThings,
     });
+    return params.needsYouLens ? withAskCounts(userId, rows, stamped) : stamped;
+  };
 
   // The needs-you rule reads whether the session blocks an open PR: one read
   // for the page, the same helper every other classifier calls (or the

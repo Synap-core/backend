@@ -18,7 +18,8 @@
  *      contract `marketplace-install.ts`'s `resolveDefinition` uses for
  *      capability/template installs, reused in spirit (not import — that
  *      helper THROWS on failure for an install caller that wants a hard stop;
- *      this resolver wants silent, resilient bundle fallback instead).
+ *      this resolver wants silent, resilient bundle fallback instead). A body
+ *      fetched and admitted once is kept in this process (`admittedBodies`).
  *   2. On ANY miss/failure (cache row absent, CP unreachable, malformed body)
  *      — fall back to the frozen `@synap-core/workspace-templates` bundle.
  *      Never throws. Cache-miss behavior is BYTE-IDENTICAL to before this
@@ -45,8 +46,12 @@
  */
 
 import { db, and, eq } from "@synap/database";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { cpCatalogCache } from "@synap/database/schema";
-import { officialCatalogCondition } from "./catalog-cache-query.js";
+import {
+  officialCatalogAtAnyAddress,
+  officialCatalogCondition,
+} from "./catalog-cache-query.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import {
   getWorkspaceTemplate,
@@ -63,6 +68,12 @@ export interface ResolvedWorkspaceTemplate {
   source: "cache" | "bundle" | "source";
   /** CP content-hash / version stamp for this template, when known (cache only). */
   version?: string;
+  /**
+   * Bundle, read with `atStart`, only: has the official catalog ever served
+   * this pod a template? Unless it is known that it never did, the bundle may
+   * be older than what a space has (`leaveAsIsAtStart`).
+   */
+  catalogReached?: boolean;
   dependencies: NonNullable<PackageDefinitionOutput["dependencies"]>;
   /**
    * Ready for `applyLayerOne` /
@@ -122,6 +133,11 @@ function toWorkspaceDefinitionInput(
     ...({
       intent: (pkg as { intent?: unknown }).intent,
     } as Record<string, unknown>),
+    // Names the template gave its space before (a rename): same reason.
+    ...({
+      formerWorkspaceNames: (pkg as { formerWorkspaceNames?: unknown })
+        .formerWorkspaceNames,
+    } as Record<string, unknown>),
     // The template's documents (`utils/template-documents.ts`): same reason,
     // read untyped until the installed templates package declares them.
     ...({
@@ -155,6 +171,7 @@ async function fetchFullDefinitionResilient(
     : `${source}/api/packages/${encodeURIComponent(slug)}`;
   try {
     const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
@@ -168,18 +185,93 @@ async function fetchFullDefinitionResilient(
 }
 
 /**
- * The Control Plane serves `_meta: {slug}`: a template's tags are only on its
- * catalog row. Put them back on the definition, where the pack rule
- * (`isPackDefinition`, D8) reads them, as the frozen bundle does. `_meta` is
- * never part of a content hash, and the version is the row's own.
+ * Bodies already fetched from the official catalog AND admitted by the
+ * signature rule, as JSON text (each reader parses its own copy, so none can
+ * change another's). The catalog sync stores rows without their body, so
+ * without this every read of a template is one more request.
+ *
+ * Only what the fetch would return again is kept: the key holds the row's
+ * source and version, and a version is used only when it is a content hash
+ * (`h-…`). Being here is not being admitted: the caller asks the signature
+ * rule again on EVERY read, against the policy and the signed index of that
+ * moment, and drops a body it refuses. A failed fetch is never kept.
  */
-function withCatalogTags(
+const admittedBodies = new Map<string, string>();
+const MAX_BODIES = 64;
+/** Characters, over all bodies: a template is far below a megabyte. */
+const MAX_BODIES_SIZE = 16_000_000;
+/** One request for callers that ask for the same body at the same time. */
+const fetching = new Map<string, Promise<PackageDefinitionOutput | null>>();
+
+const bodyKey = (
+  row: { source: string; version: string | null },
+  slug: string
+) =>
+  row.version?.startsWith("h-")
+    ? JSON.stringify([row.source, slug, row.version])
+    : null;
+
+function keepBody(key: string, body: PackageDefinitionOutput): void {
+  // Set again = most recently used; the oldest leave first.
+  const text = admittedBodies.get(key) ?? JSON.stringify(body);
+  admittedBodies.delete(key);
+  admittedBodies.set(key, text);
+  let size = 0;
+  for (const kept of admittedBodies.values()) size += kept.length;
+  for (const [oldest, kept] of admittedBodies) {
+    if (admittedBodies.size <= MAX_BODIES && size <= MAX_BODIES_SIZE) break;
+    admittedBodies.delete(oldest);
+    size -= kept.length;
+  }
+}
+
+/** Test-only: a fixture serves other contents under one version. */
+export function __forgetTemplateBodiesForTest(): void {
+  admittedBodies.clear();
+}
+
+/** The row's body, kept or fetched. The caller has it admitted before use. */
+async function officialBody(
+  row: { source: string; version: string | null },
+  slug: string
+): Promise<PackageDefinitionOutput | null> {
+  const key = bodyKey(row, slug);
+  if (!key) return fetchFullDefinitionResilient(row.source, slug, row.version);
+  const kept = admittedBodies.get(key);
+  if (kept) return JSON.parse(kept) as PackageDefinitionOutput;
+  let request = fetching.get(key);
+  if (!request) {
+    request = fetchFullDefinitionResilient(
+      row.source,
+      slug,
+      row.version
+    ).finally(() => fetching.delete(key));
+    fetching.set(key, request);
+  }
+  const body = await request;
+  return body && structuredClone(body);
+}
+
+/**
+ * The Control Plane serves `_meta: {slug}`: a template's name and tags are only
+ * on its catalog row. Put them back on the definition: the pack rule
+ * (`isPackDefinition`, D8) reads the tags, and an extension is called by its
+ * own name (its `workspaceName` is its base space's). `_meta` is never part of
+ * a content hash, and the version is the row's own.
+ */
+function withCatalogRow(
   definition: PackageDefinitionOutput,
-  rowTags: string[] | null
+  row: { name: string; tags: string[] | null }
 ): PackageDefinitionOutput {
-  if (!rowTags?.length) return definition;
-  const tags = [...new Set([...(definition._meta?.tags ?? []), ...rowTags])];
-  return { ...definition, _meta: { ...definition._meta, tags } };
+  const tags = [
+    ...new Set([...(definition._meta?.tags ?? []), ...(row.tags ?? [])]),
+  ];
+  const _meta = {
+    ...definition._meta,
+    ...(row.name ? { name: row.name } : {}),
+    ...(tags.length ? { tags } : {}),
+  };
+  return { ...definition, _meta };
 }
 
 function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
@@ -202,6 +294,27 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
 }
 
 /**
+ * Has the official catalog ever served this pod a template? The sync never
+ * empties the cache (a failed or empty answer keeps its rows), so one row,
+ * retired or not, from this address or a former one, is proof. A failed read answers yes: "could not read" is
+ * never "never reached".
+ */
+async function hasReachedCatalog(): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ id: cpCatalogCache.id })
+      .from(cpCatalogCache)
+      .where(
+        and(officialCatalogAtAnyAddress(), eq(cpCatalogCache.kind, "template"))
+      )
+      .limit(1);
+    return rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Resolve ONE workspace template — `cp_catalog_cache`-first (the FRESHEST
  * template a synced pod knows about), frozen-bundle fallback on any cache
  * miss or CP failure. Never throws.
@@ -209,10 +322,17 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
  * `fetchBody: false` (a READ such as template health, which must never wait
  * on the Control Plane): a cache row without its body falls back to the
  * bundle instead of fetching it.
+ *
+ * `atStart: true` (the pod start's own pass): a bundle answer also says
+ * whether the catalog ever served this pod (`catalogReached`).
  */
 export async function resolveWorkspaceTemplate(
   slug: string,
-  opts: { fetchBody?: boolean; source?: string | null } = {}
+  opts: {
+    fetchBody?: boolean;
+    source?: string | null;
+    atStart?: boolean;
+  } = {}
 ): Promise<ResolvedWorkspaceTemplate | null> {
   const official = await resolveOfficialTemplate(slug, opts);
   if (official || !opts.source) return official;
@@ -288,7 +408,7 @@ async function resolveSourceTemplate(
 
 async function resolveOfficialTemplate(
   slug: string,
-  opts: { fetchBody?: boolean }
+  opts: { fetchBody?: boolean; atStart?: boolean }
 ): Promise<ResolvedWorkspaceTemplate | null> {
   try {
     const [row] = await db
@@ -296,6 +416,7 @@ async function resolveOfficialTemplate(
         source: cpCatalogCache.source,
         version: cpCatalogCache.version,
         definition: cpCatalogCache.definition,
+        name: cpCatalogCache.name,
         tags: cpCatalogCache.tags,
         retiredAt: cpCatalogCache.retiredAt,
       })
@@ -317,11 +438,11 @@ async function resolveOfficialTemplate(
     // replacement is the person's call (retire-into).
     if (row?.retiredAt) return null;
     if (row) {
+      const stored =
+        row.definition as unknown as PackageDefinitionOutput | null;
       const fetched =
-        (row.definition as unknown as PackageDefinitionOutput | null) ??
-        (opts.fetchBody === false
-          ? null
-          : await fetchFullDefinitionResilient(row.source, slug, row.version));
+        stored ??
+        (opts.fetchBody === false ? null : await officialBody(row, slug));
       // Synap's signature rule: a template its signed index does not vouch
       // for is not used (enforced), so the bundle answers instead.
       const admitted =
@@ -336,8 +457,11 @@ async function resolveOfficialTemplate(
         ).admitted
           ? fetched
           : null;
+      const key = stored || !fetched ? null : bodyKey(row, slug);
+      if (key && admitted) keepBody(key, admitted);
+      else if (key) admittedBodies.delete(key);
       if (admitted) {
-        const packageDefinition = withCatalogTags(admitted, row.tags);
+        const packageDefinition = withCatalogRow(admitted, row);
         return {
           source: "cache",
           version: row.version ?? undefined,
@@ -354,5 +478,8 @@ async function resolveOfficialTemplate(
     // Cache read failed — fall through to the bundle.
   }
 
-  return fromBundle(slug);
+  const bundled = fromBundle(slug);
+  return bundled && opts.atStart
+    ? { ...bundled, catalogReached: await hasReachedCatalog() }
+    : bundled;
 }

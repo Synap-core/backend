@@ -25,6 +25,7 @@ import { getTableName } from "drizzle-orm";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   EVENTS_EPOCH,
+  OWN_READER_EVENT_TYPES,
   readEvents,
   type EventsRead,
 } from "../events/read-events.js";
@@ -162,10 +163,10 @@ function doorRead(
     from: getTableName(ev.from),
     where: ev.where,
   }));
-  // A window from the epoch with no end and no selector cuts nothing: no
-  // predicate (and no parameter) rather than `timestamp >= 1970-01-01`.
+  // A window from the epoch with no end and no selector cuts nothing but the
+  // records with their own reader: no `timestamp >= 1970-01-01`, no parameter.
   if (!read.until && !read.types && !read.streams && +read.since === 0) {
-    return { from: door.from, where: "true", params: [] };
+    return { from: door.from, where: NOT_FOR_OTHERS, params: [] };
   }
   const compiled = visibilityDialect.sqlToQuery(door.where);
   return {
@@ -266,16 +267,26 @@ function profileSlugOfSql(column: "data" | "metadata"): string {
   return `(CASE WHEN jsonb_typeof(${direct}) = 'string' THEN ${direct} #>> '{}' WHEN jsonb_typeof(${nested}) = 'string' THEN ${nested} #>> '{}' END)`;
 }
 
+const isOwnReaderEvent = (type: string) =>
+  (OWN_READER_EVENT_TYPES as readonly string[]).includes(type);
+
+/** The records with a reader of their own ({@link OWN_READER_EVENT_TYPES}). */
+const NOT_FOR_OTHERS = `type NOT IN (${OWN_READER_EVENT_TYPES.map((t) => `'${t}'`).join(", ")})`;
+
 function openEventsWhere(
   select: string,
   visibleWhere: SQL | undefined
 ): { query: string; params: unknown[]; paramIndex: number } {
   if (!visibleWhere) {
-    return { query: `${select} WHERE 1=1`, params: [], paramIndex: 1 };
+    return {
+      query: `${select} WHERE ${NOT_FOR_OTHERS}`,
+      params: [],
+      paramIndex: 1,
+    };
   }
   const compiled = visibilityDialect.sqlToQuery(visibleWhere);
   return {
-    query: `${select} WHERE (${compiled.sql})`,
+    query: `${select} WHERE ${NOT_FOR_OTHERS} AND (${compiled.sql})`,
     params: [...compiled.params],
     paramIndex: compiled.params.length + 1,
   };
@@ -477,10 +488,13 @@ export class EventRepository {
 
       // Notify hooks (real-time broadcasting, etc.)
       // Fire and forget - don't block the response
-      this.notifyHooks(eventRecord).catch((err) => {
-        // Log but don't throw - hooks failing shouldn't break event storage
-        console.error("Event hook error:", err);
-      });
+      // A record with a reader of its own is nobody else's: no hook hears it.
+      if (!isOwnReaderEvent(eventRecord.eventType)) {
+        this.notifyHooks(eventRecord).catch((err) => {
+          // Log but don't throw - hooks failing shouldn't break event storage
+          console.error("Event hook error:", err);
+        });
+      }
 
       return eventRecord;
     } catch (error) {

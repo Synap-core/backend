@@ -4,11 +4,11 @@
  * An agent's role, as a chip that opens its home in Permissions › Roles
  * (polish rule 5: one home per object; everywhere else a read-only chip that
  * opens it). The role and its words are Permissions' (`heldRoleLabel`,
- * `roleHref`, lane W3): "Standard" here is "Standard" there, a built-in
- * role held by value included; only a custom one held by value says "Same
- * access as …". Access that
- * equals no role reads "Custom" and opens the roles list. Nothing known
- * draws nothing.
+ * `roleHref`, lane W3): "Normal" here is "Normal" there, a built-in role
+ * held by value included; a role it was given and that has moved since
+ * keeps its name, "Normal · customised" or "Normal · narrowed" (T2); only a
+ * custom one held by value says "Same access as …". Access that equals no
+ * role reads "Custom" and opens the roles list. Nothing known draws nothing.
  */
 
 import { LockKeyhole } from "lucide-react";

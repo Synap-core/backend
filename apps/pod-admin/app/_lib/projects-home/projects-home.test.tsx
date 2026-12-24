@@ -288,13 +288,22 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
   });
 
-  it("the pill is the doorway to the bar: no attach or microphone of its own, send is the one filled control", async () => {
+  it("the pill is the doorway to the bar: no attach of its own, a microphone when the pod can write speech down, send is the one filled control", async () => {
     pod.voiceShown = true;
     const html = await drawHome();
     expect(html).not.toContain(barEn["attach.add"]);
-    expect(html).not.toContain(barEn["voice.start"]);
+    expect(html).toContain(barEn["voice.start"]);
+    expect(html).toContain('data-voice-control="start"');
+    // HeroUI's filled button is the one whose colour fills it: the microphone
+    // is a light button, so send stays the page's one filled control.
+    expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
+  });
+
+  it("the pill draws no microphone while the pod cannot write speech down", async () => {
+    pod.voiceShown = false;
+    const html = await drawHome();
+    expect(html).not.toContain(barEn["attach.add"]);
     expect(html).not.toContain("data-voice-control");
-    // HeroUI's filled button is the one whose colour fills it.
     expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
   });
 
@@ -535,11 +544,11 @@ describe("pod administration left Home for the Status and Safety pages", () => {
   const moved = (html: string) =>
     [...html.matchAll(/data-moved="([a-z-]+)"/g)].map((m) => m[1]);
 
-  it("an admin's Home draws none of it", async () => {
-    expect(moved(await drawHome("admin"))).toEqual([]);
+  it("an admin's Home draws none of it, only the morning brief: it is about the work", async () => {
+    expect(moved(await drawHome("admin"))).toEqual(["morning-brief"]);
   });
 
-  it("the Status page draws the brief, the health checks and the glance; Safety the security ask, first", async () => {
+  it("the Status page draws the health checks and the glance, never the brief; Safety the security ask, first", async () => {
     const { default: StatusPage } = await import("../../(admin)/status/page");
     const { default: SafetyPage } = await import("../../(admin)/safety/page");
     const draw = (Page: () => ReactNode) =>
@@ -550,7 +559,7 @@ describe("pod administration left Home for the Status and Safety pages", () => {
       );
     const status = draw(StatusPage);
     expect(status).toContain('data-hub="status"');
-    expect(moved(status)).toEqual(["morning-brief", "health-band", "glance"]);
+    expect(moved(status)).toEqual(["health-band", "glance"]);
     // The admin's band, on the anchor Home's stuck line opens.
     expect(status).toContain('data-admin="true"');
     expect(status).toMatch(

@@ -54,6 +54,9 @@ export const CELL_BRIDGE_READ_OPS = {
     "cursor",
     "limit",
     "workedBy",
+    // Frame contract 55: the host's search, ANDed onto the board's own
+    // conditions once (narrows, never replaces).
+    "search",
   ],
   // A kind's or role's FLOW (`flow.of`, `services/lifecycle/flow-read.ts`):
   // its states in declared order, the playbook stage that owns each, the
@@ -107,7 +110,11 @@ export const CELL_BRIDGE_READ_OPS = {
   "project.pillars": ["id"],
   // What a view adapter reads to draw (renderer bundles, decision c91d26dc):
   // a view's definition and its rows (`views.get`, `views.execute`, the
-  // stored query only: no ephemeral filters; one PAGE of it with `limit` and
+  // stored query, narrowed and never replaced (frame contract 55: `search`
+  // and `statuses` are ANDed onto the view's own stored filters, inside the
+  // same access scope, so they can only remove rows, never add one; the
+  // stored filters themselves are never sent or overridden by a frame); one
+  // PAGE of it with `limit` and
   // `offset`, so a frame reads past the first 100 rows), a kind (`profiles.get`, by
   // slug or id), its fields (`propertyDefs.list`: with a profileId the host
   // asks `profileIds: [profileId]`, without one every field of its own
@@ -116,7 +123,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `views.execute` answers the rows without `relations` (frame contract 29:
   // the key is absent, not read); a page that needs links reads `graph.of`.
   "views.get": ["id"],
-  "views.execute": ["id", "limit", "offset"],
+  "views.execute": ["id", "limit", "offset", "search", "statuses"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
   // table's derived columns read (`useDerivedKindColumns`); opt-in, a boolean.
   "profiles.get": ["identifier", "fill"],
@@ -400,7 +407,58 @@ export const CELL_BRIDGE_READ_OPS = {
   // and agents not in it yet), both one object by its id.
   "sessions.outputs": ["id"],
   "chat.memberCandidates": ["channelId"],
+  // The command bar AT REST (frame contract 58): the PERSON's own, never the
+  // page's space. `attention.needsYouCount`: how much waits on them and the
+  // first of it (`CellBridgeNeedsYouCountAnswer`); `resources.recentOpened`:
+  // what they OPENED last, not what changed (`user_resource_state`: entities
+  // and views; `CellBridgeRecentOpenedAnswer`); `launcher.get`: their pins
+  // and apps (`CellBridgeLauncherAnswer`).
+  "attention.needsYouCount": [],
+  "resources.recentOpened": ["limit", "kinds"],
+  "launcher.get": [],
+  // What a board places (frame contract 60). `cellInstances.get` is ONE
+  // placed cell by its id (`cellInstanceAnswer`: its type, config, name and
+  // page), on the viewer's own floor. `page.read` is one read of an HTML
+  // page drawn inside a Synap frame: `op` with `params` (a JSON object, always
+  // sent) answered AS the page `documentId`, by the frame read door itself:
+  // the page's own declaration, space and log, never the outer frame's.
+  "cellInstances.get": ["id"],
+  "page.read": ["documentId", "op", "params"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/**
+ * The longest `params` a `page.read` carries (JSON characters): room for a
+ * list param of `CELL_BRIDGE_BATCH_MAX` ids. Longer is dropped, and the pod
+ * refuses a `page.read` with no `params` (never a read with none).
+ */
+export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
+
+/** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
+export interface CellInstanceAnswer {
+  id: string;
+  cellType: string;
+  config: Record<string, unknown>;
+  name: string | null;
+  /** The HTML page an html cell places, else null. */
+  sourceDocumentId: string | null;
+}
+
+/** One `cell_instances` row, lean: never its owner, provenance or trust. */
+export function cellInstanceAnswer(row: {
+  id: string;
+  cellType: string;
+  config?: Record<string, unknown> | null;
+  name?: string | null;
+  sourceDocumentId?: string | null;
+}): CellInstanceAnswer {
+  return {
+    id: row.id,
+    cellType: row.cellType,
+    config: row.config ?? {},
+    name: row.name ?? null,
+    sourceDocumentId: row.sourceDocumentId ?? null,
+  };
+}
 
 /** The most messages one `chat.messages` page carries. */
 export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
@@ -461,6 +519,15 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "files.image",
     "sessions.outputs",
     "chat.memberCandidates",
+    // Frame contract 58: what the person opened, pinned and connected is
+    // theirs. A third-party pack or a generated cell never reads it.
+    "resources.recentOpened",
+    "launcher.get",
+    // Frame contract 60: a placed cell's config is the space's, and only a
+    // frame of ours may ask as a page it draws. A page or a third-party cell
+    // that could ask as another page would read past its own declaration.
+    "cellInstances.get",
+    "page.read",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -773,7 +840,69 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "files.image": "unaffected",
   "sessions.outputs": "unaffected",
   "chat.memberCandidates": "unaffected",
+  // The person's own (frame contract 58): never a set of the page's records.
+  "attention.needsYouCount": "unaffected",
+  "resources.recentOpened": "unaffected",
+  "launcher.get": "unaffected",
+  // One placed cell by its id; a page reads in its own space (frame contract
+  // 60): neither is a set of the space's records.
+  "cellInstances.get": "unaffected",
+  "page.read": "unaffected",
 };
+
+/** The most records one `resources.recentOpened` answers, and its default. */
+export const RECENT_OPENED_MAX = 8;
+export const RECENT_OPENED_DEFAULT = 5;
+/** The kinds whose opens the pod records today (`resourceState.open`). */
+export const RECENT_OPENED_KINDS = ["entity", "view"] as const;
+/** The most apps one `launcher.get` answers. */
+export const LAUNCHER_APPS_MAX = 30;
+
+/** `attention.needsYouCount`: the badge's own number and its first row. */
+export interface CellBridgeNeedsYouCountAnswer {
+  count: number;
+  top?: { id: string; kind: string; title: string };
+  /** `count` is a floor: a part of the read hit its scan cap. */
+  truncated?: true;
+  /** Parts this key's grant does not let it read: `count` leaves them out. */
+  withheld?: string[];
+}
+
+export interface CellBridgeRecentOpenedItem {
+  kind: (typeof RECENT_OPENED_KINDS)[number];
+  id: string;
+  title: string;
+  /** An entity's kind slug. */
+  profileSlug?: string;
+  lastOpenedAt: string;
+}
+
+export interface CellBridgeRecentOpenedAnswer {
+  items: CellBridgeRecentOpenedItem[];
+}
+
+export interface CellBridgeLauncherPin {
+  /** A kind's surface (`id` = its slug), a saved view of it, or a document. */
+  kind: "kind" | "view" | "document";
+  id: string;
+  title: string;
+}
+
+export interface CellBridgeLauncherApp {
+  kind: "app" | "website";
+  /** An app's public id, or a website's entity id. */
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface CellBridgeLauncherAnswer {
+  /** In the person's own rail order. */
+  pins: CellBridgeLauncherPin[];
+  apps: CellBridgeLauncherApp[];
+  /** `apps` is not all of them. */
+  truncated?: true;
+}
 
 /**
  * One space's part of a project read: the op's own one-space answer, or the
@@ -1505,8 +1634,9 @@ export function playbookOutputKinds(p: Record<string, unknown>): string[] {
 /**
  * The `surfaces.of` answer: the surfaces one object carries, without their
  * address (a page knows no pod URL; it opens an object by kind and id) or the
- * store that answered. A store that could not be read stays listed: it is
- * not "nothing there".
+ * store that answered. A store that could not be read stays listed, and
+ * `homeHidden` says a Home is set that the reader cannot open: neither is
+ * "nothing there".
  */
 export function surfacesOfAnswer(answer: unknown): {
   rows: Array<{
@@ -1521,6 +1651,7 @@ export function surfacesOfAnswer(answer: unknown): {
     readOnly: boolean;
   }>;
   unavailable: Array<{ source: string; error: string }>;
+  homeHidden?: true;
 } {
   const rows = listOf(answer, "rows", "The object's surfaces");
   const unavailable = recordOf(answer).unavailable;
@@ -1548,6 +1679,9 @@ export function surfacesOfAnswer(answer: unknown): {
           error: textOrNull(u.error, 280) ?? "",
         }))
       : [],
+    ...(recordOf(answer).homeHidden === true
+      ? { homeHidden: true as const }
+      : {}),
   };
 }
 
@@ -2789,6 +2923,48 @@ export function cellBridgeListKeys(value: unknown): string[] | null {
   return keys.length > 0 && keys.length <= CELL_BRIDGE_BATCH_MAX ? keys : null;
 }
 
+/**
+ * What a host's search box and stage chip say to a view drawn in a frame
+ * (frame contract 55): they NARROW the saved view, never replace its stored
+ * filters and never widen it (the pod ANDs them inside the same access
+ * scope). `search` is free text (at most 200 characters, trimmed);
+ * `statuses` are lifecycle keys.
+ */
+export interface CellFrameViewNarrow {
+  search?: string;
+  statuses?: string[];
+}
+
+/** The longest search a narrow carries (the bridge's string cap). */
+export const CELL_FRAME_NARROW_SEARCH_MAX = 200;
+
+/**
+ * Read a narrow off anything a frame or host hands over. A bad value is
+ * dropped like any bad bridge param; no usable part is `undefined`.
+ */
+export function parseCellFrameViewNarrow(
+  value: unknown
+): CellFrameViewNarrow | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const given = value as Record<string, unknown>;
+  const out: CellFrameViewNarrow = {};
+  if (typeof given.search === "string") {
+    const search = given.search.trim();
+    if (search.length > 0 && search.length <= CELL_FRAME_NARROW_SEARCH_MAX) {
+      out.search = search;
+    }
+  }
+  if (given.statuses !== undefined) {
+    const statuses = cellBridgeListKeys(given.statuses);
+    if (statuses) out.statuses = statuses;
+  }
+  return out.search !== undefined || out.statuses !== undefined
+    ? out
+    : undefined;
+}
+
 /** One key's part of a batch read. */
 export type CellBridgeBatchItem =
   | { key: string; status: "ok"; answer: unknown }
@@ -2834,7 +3010,11 @@ export function pickBridgeParams(
       continue;
     }
     if (typeof value === "string") {
-      if (value.length > 0 && value.length <= 200) out[name] = value;
+      const max =
+        op === "page.read" && name === "params"
+          ? PAGE_READ_PARAMS_MAX_CHARS
+          : 200;
+      if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;
     } else if (typeof value === "boolean") {

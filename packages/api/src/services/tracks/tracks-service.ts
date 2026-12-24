@@ -136,6 +136,17 @@ import {
 } from "@synap-core/types/focus-sessions";
 import type { ActivityActor } from "@synap-core/types/activity";
 import { trackRepository } from "./track-repo.js";
+import type { GoalHomeChoice, GoalHomeOpening } from "./goal-home-input.js";
+import type { GoalHomePlan, GoalHomeReading } from "./goal-home.js";
+import {
+  goalContentFromTemplate,
+  goalOriginOf,
+  goalStartedFrom,
+  isGoalTemplate,
+  readGoalOrigin,
+  recountForGoal,
+  type GoalOrigin,
+} from "./goal-template.js";
 import {
   agentSwitchesLoopOn,
   hasTrackGoalInput,
@@ -215,6 +226,7 @@ import {
 } from "./stage-domain.js";
 import {
   checkPermissionOrPropose,
+  previewPermissionDecision,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
@@ -225,6 +237,12 @@ import {
 } from "../playbooks/stage-gate.js";
 
 const logger = createLogger({ module: "tracks" });
+
+/**
+ * The home a goal template opens, loaded when a start needs it: it brings the
+ * project door with it, which most readers of this file never use.
+ */
+const goalHomes = () => import("./goal-home.js");
 
 /** Who is acting. `agentUserId` set ⇒ an AI drove it (governed ladder). */
 export interface TrackActor {
@@ -317,6 +335,8 @@ export interface TrackView {
   verdictBy: string | null;
   /** ISO-8601 — when it was closed; `null` when not recorded (before 0344). */
   verdictAt: string | null;
+  /** ISO-8601 — when it last changed project; `null` or absent = it never did. */
+  movedAt?: string | null;
   /** What "done" looks like, in words (0345) — `null` when unsaid. */
   endState: string | null;
   /**
@@ -379,6 +399,12 @@ export interface TrackView {
  * fills each stage's `sessionCount`; without it the key is absent — "not
  * counted", never a fabricated 0. Every read door uses {@link loadTrackViews}.
  */
+/** When it last changed project (`goal-move-apply.ts`), never from where. */
+function readMovedAt(metadata: unknown): string | null {
+  const at = (metadata as Record<string, unknown> | null)?.movedAt;
+  return typeof at === "string" ? at : null;
+}
+
 export function toTrackView(
   track: ProjectTrack,
   sessionsByStage?: Readonly<Record<string, number>>,
@@ -419,6 +445,7 @@ export function toTrackView(
     verdictReason: track.verdictReason ?? null,
     verdictBy: track.verdictBy ?? null,
     verdictAt: track.verdictAt ? new Date(track.verdictAt).toISOString() : null,
+    movedAt: readMovedAt(track.metadata),
     endState: readEndState(track.endState),
     criteria:
       goal?.criteria ??
@@ -617,6 +644,9 @@ export function buildTrackSnapshot(playbook: Playbook) {
       Array.isArray(playbook.params) ? playbook.params : []
     ),
     version: playbook.version,
+    // Where the goal came from. A goal template is copied, not run, so its
+    // goal has no `playbook_id`: this is then the only record of it.
+    playbookId: playbook.id,
   };
 }
 
@@ -825,15 +855,19 @@ export async function countProjectsUsingMethods(
   if (ids.length === 0) return new Map();
   const db = await getDb();
   const access = AccessContext.from(actor);
+  // The method, or the goal template it was copied from (`goalStartedFrom`).
+  const startedFrom = drizzleSql<
+    string | null
+  >`coalesce(${projectTracks.playbookId}::text, ${projectTracks.definitionSnapshot} ->> 'playbookId')`;
   const rows = await db
     .select({
-      playbookId: projectTracks.playbookId,
+      playbookId: startedFrom,
       n: drizzleSql<number>`count(distinct ${projectTracks.projectId})`,
     })
     .from(projectTracks)
     .where(
       and(
-        inArray(projectTracks.playbookId, ids),
+        inArray(startedFrom, ids),
         ne(projectTracks.status, "archived"),
         // A key's grant narrows the count like any read of these rows (a
         // scoped key reads `GET /playbooks/:id` through the seams).
@@ -849,7 +883,7 @@ export async function countProjectsUsingMethods(
         )
       )
     )
-    .groupBy(projectTracks.playbookId);
+    .groupBy(startedFrom);
   return new Map(
     rows
       .filter((r): r is { playbookId: string; n: number } => !!r.playbookId)
@@ -889,15 +923,26 @@ export interface StartTrackInput {
    * The METHOD — optional (work model W1, 2026-10-11): a track is a goal;
    * stages are optional. Absent/null ⇒ a stage-less track,
    * and `name` is then required (there is no method name to default to).
+   * A project-scoped playbook with NO stages is a GOAL TEMPLATE: its end
+   * state and checks are copied onto the goal, which keeps no method
+   * (`goal-template.ts`).
    */
   playbookId?: string | null;
+  /**
+   * The goal template this goal was ALREADY copied from, as it was then
+   * (`GoalOrigin`). Set only by a reopen and by the approval replay, never by
+   * a public door: the content comes with it (`endState`, `criteria`), the
+   * template is not read again, and the goal has no method.
+   */
+  goalOrigin?: GoalOrigin | null;
   /** Display name. Absent ⇒ the method's name (required with no method). */
   name?: string;
   /**
    * Initial answers to the method's declared params (0274). Validated against
    * the method (`resolveTrackParams`): a mistyped value or an undeclared key
    * refuses. A required param left out is NOT refused — it is owed on the
-   * stage session that needs it.
+   * stage session that needs it. A goal template has no stage session, so
+   * there it IS refused (`goalContentFromTemplate`).
    */
   params?: Record<string, unknown>;
   /** Where the track is heading, one line (0302). */
@@ -924,6 +969,15 @@ export interface StartTrackInput {
    */
   parentGoalId?: unknown;
   pillars?: unknown;
+  /**
+   * The sub-project a goal template opens (`goal-home.ts`): the caller's
+   * choice when a home may already be there or a space cannot be used.
+   */
+  home?: GoalHomeChoice;
+  /** The home an approved request opens: ONLY the approval replay passes it. */
+  approvedHome?: GoalHomeOpening | null;
+  /** The project had ended and opens again: ONLY the approval replay says so. */
+  approvedReopen?: boolean;
   /**
    * "MAKE IT A GOAL" (D2): the `goal` / `objective` / `okr` entity this goal
    * is made from (`convertEntityToGoal` maps its fields onto the input above).
@@ -974,6 +1028,8 @@ export type StartTrackResult = (
    * back to the project's home workspace (and say so) until one is installed.
    */
   missingDomains: string[];
+  /** The home the goal is in, when this start opened or chose one. */
+  home?: { projectId: string; name: string; opened: boolean };
 };
 
 /**
@@ -995,16 +1051,34 @@ export async function startTrack(
   const { actor } = input;
   const db = await getDb();
 
-  const project = await loadVisibleProject(db, input.projectId, actor.userId);
-  if (!project) {
+  const chosen = await loadVisibleProject(db, input.projectId, actor.userId);
+  if (!chosen) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
   }
 
   // The method — OPTIONAL (W1): a track is a goal, and stages are optional. With one, its own visibility floor applies
   // (`scopedDb` + the `playbooks` rule) and only `scope: "project"` is a method.
-  const playbook = input.playbookId
-    ? await loadTrackMethod(input.playbookId, actor)
-    : null;
+  const pinned = input.goalOrigin ?? null;
+  const playbook =
+    input.playbookId && !pinned
+      ? await loadTrackMethod(input.playbookId, actor)
+      : null;
+  // A goal template is copied. A REOPENED goal that names a playbook runs it
+  // as its method, as it did (a copied one reopens through `goalOrigin`).
+  const template =
+    playbook && !input.replacesTrackId && isGoalTemplate(playbook)
+      ? playbook
+      : null;
+  if (template && input.approval) {
+    // Filed with no origin: before goals were copied, or while this playbook
+    // still had stages. The person never saw what it would copy now.
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `"${template.name}" changed since this goal was proposed: it is now a template whose checks would be copied, and you have not seen them. Nothing was started. Reject this, then start the goal again.`,
+    });
+  }
+  /** What the goal was started from, whichever way it came. */
+  const startedFrom = playbook?.id ?? pinned?.playbookId ?? null;
   if (!playbook && !input.name?.trim()) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -1012,7 +1086,12 @@ export async function startTrack(
         'Name the track — with no method there is no name to default to (e.g. name: "Grow the newsletter").',
     });
   }
-  if (!playbook && input.params && Object.keys(input.params).length > 0) {
+  if (
+    !playbook &&
+    !pinned &&
+    input.params &&
+    Object.keys(input.params).length > 0
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -1020,7 +1099,67 @@ export async function startTrack(
     });
   }
 
-  await assertProjectWrite(project, actor.userId);
+  await assertProjectWrite(chosen, actor.userId);
+
+  // The sub-project a template needs: the goal goes in the home that is there,
+  // or its home opens with it. Settled before anything is filed or written.
+  let home: GoalHomePlan | null = null;
+  if (input.approvedHome) {
+    home = await (
+      await goalHomes()
+    ).recheckGoalHome({
+      opening: input.approvedHome,
+      project: chosen,
+      userId: actor.userId,
+    });
+  } else if (input.approvedReopen) {
+    home = {
+      kind: "existing",
+      projectId: chosen.id,
+      name: chosen.name,
+      reopen: await (await goalHomes()).recheckReopen(chosen, actor.userId),
+    };
+  } else if (template) {
+    home = await (
+      await goalHomes()
+    ).planGoalHome({
+      template,
+      answers: input.params
+        ? resolveTrackParams(template.params, input.params)
+        : {},
+      project: chosen,
+      choice: input.home,
+      userId: actor.userId,
+    });
+  } else if (input.home) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "home is for a goal template that opens a sub-project.",
+    });
+  }
+  let project = chosen;
+  if (home?.kind === "existing") {
+    const there = await loadVisibleProject(db, home.projectId, actor.userId);
+    if (!there) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+    }
+    await assertProjectWrite(there, actor.userId);
+    project = there;
+  }
+  const opening = home?.kind === "open" ? home.opening : null;
+  if (
+    opening &&
+    (input.fromEntity ||
+      input.spawnedFromTrackId ||
+      input.parentGoalId ||
+      (Array.isArray(input.pillars) && input.pillars.length > 0))
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This goal opens its own sub-project, so it cannot start from another goal or an entity, under a goal, or with pillars. Start it, then place it.",
+    });
+  }
 
   // Re-checked on every call, the approval replay included: the old version
   // must still be closed and still unreplaced when the new one is born.
@@ -1041,9 +1180,23 @@ export async function startTrack(
     ? await listMissingStageDomains(db, playbook.stages, actor.userId)
     : [];
 
+  // The template a pinned origin names, for the edge and the reply only: gone
+  // or no longer visible, the goal still starts as it was approved.
+  const originPlaybook = pinned
+    ? ((await scopedDb(AccessContext.from(actor)).findFirst<Playbook>(
+        playbooks,
+        { where: eq(playbooks.id, pinned.playbookId) }
+      )) ?? null)
+    : null;
   const playbookRef = playbook
     ? { id: playbook.id, name: playbook.name, version: playbook.version }
-    : null;
+    : originPlaybook && pinned
+      ? {
+          id: originPlaybook.id,
+          name: originPlaybook.name,
+          version: pinned.version,
+        }
+      : null;
 
   const trackName = input.name?.trim() || playbook!.name;
 
@@ -1051,7 +1204,9 @@ export async function startTrack(
   // runs under this name gets it back, rather than a proposal to create what
   // exists — read through the repository's live-name lookup, the index's
   // predicate.
-  const live = await (await repo()).findLiveByName(project.id, trackName);
+  const live = opening
+    ? null
+    : await (await repo()).findLiveByName(project.id, trackName);
   if (live) {
     // A conversion never hands back an unrelated live goal as if it were the
     // entity's: it would read "made a goal" with nothing linked.
@@ -1061,7 +1216,7 @@ export async function startTrack(
         message: `A live goal on this project is already named "${live.name}" — make "${input.fromEntity!.title}" a goal under another name.`,
       });
     }
-    assertNameHeldBySameMethod(live, playbook);
+    assertNameHeldBySameMethod(live, startedFrom, playbook?.name);
     // Reopening: the live track holding the name must BE the new version (a
     // repeated reopen), never an unrelated goal handed back as if it were.
     // Keeping a goal running: the live goal holding the name must be the
@@ -1099,9 +1254,10 @@ export async function startTrack(
 
   // Refused BEFORE governance, so a malformed answer is told to its author
   // rather than filed for a human to approve.
+  const declaredParams = playbook ? playbook.params : pinned?.params;
   const trackParams =
-    input.params && playbook
-      ? resolveTrackParams(playbook.params, input.params)
+    input.params && declaredParams
+      ? resolveTrackParams(declaredParams, input.params)
       : {};
   const direction = resolveTrackDirection(input.direction);
   // A KPI given at start is a WHOLE one (label + target); the `current`
@@ -1112,10 +1268,20 @@ export async function startTrack(
   // to the author. The parsed input rides the proposal; the replay resolves
   // it again, as the approving person (who thereby confirms the kind).
   // A loop the start does not name takes the birth default (W4, OFF).
+  // A goal template's end state and checks are copied here, before
+  // governance: the person reviews, and the replay writes, this very text.
+  // What the caller says itself wins over the template.
+  const said = pickTrackGoalInput(input as unknown as Record<string, unknown>);
+  const continues = replaces?.track.id ?? spawnedFrom?.track.id;
+  if (continues && said.criteria) {
+    said.criteria = recountForGoal(said.criteria, continues, trackId);
+  }
+  const copied =
+    template && !("endState" in said && "criteria" in said)
+      ? goalContentFromTemplate(template, trackParams, trackId)
+      : {};
   const goalInput = withBirthLoopDefault(
-    parseTrackGoalInput(
-      pickTrackGoalInput(input as unknown as Record<string, unknown>)
-    )
+    parseTrackGoalInput({ ...copied, ...said })
   );
   const goalPatch = resolveTrackGoalPatch(
     null,
@@ -1147,6 +1313,21 @@ export async function startTrack(
     });
   }
 
+  // A person whose own project creates are reviewed is not let round by a goal.
+  const openingIsReviewed =
+    opening && !input.approval && !actor.agentUserId
+      ? await projectCreateIsReviewed(chosen, opening.name, actor.userId)
+      : false;
+
+  const origin =
+    pinned ?? (template ? readGoalOrigin(buildTrackSnapshot(template)) : null);
+  if (template && !origin) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${template.name}" cannot be recorded as this goal's template: its version or params are unreadable.`,
+    });
+  }
+
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
     agentUserId: actor.agentUserId ?? undefined,
@@ -1158,19 +1339,24 @@ export async function startTrack(
     // An agent switching the loop on is always reviewed (W4). So is an
     // agent's conversion of an entity that had ended: the goal is born closed
     // or dropped, and a close is a person's act.
+    // So is an agent's start that opens a sub-project or picks one, and any
+    // start that opens one where opening a project is itself reviewed.
     ...(agentSwitchesLoopOn(goalInput, actor.agentUserId) ||
-    (actor.agentUserId && endedAs)
+    (actor.agentUserId && (endedAs || home)) ||
+    openingIsReviewed
       ? { forcePropose: true }
       : {}),
     source: actor.source,
     reasoning: actor.reasoning,
-    // EVERYTHING the replay needs. Nothing DERIVED (the snapshot) is stored:
-    // the replay re-reads the method, re-checks its scope and both visibility
-    // floors, and pins the definition as it stands at approval.
+    // EVERYTHING the replay needs. A METHOD's snapshot is not stored: the
+    // replay re-reads it, re-checks its scope and both visibility floors, and
+    // pins it as it stands at approval. A goal TEMPLATE's is (`goalOrigin`):
+    // its text is copied below, and the person approves that text.
     data: {
       id: trackId,
       projectId: project.id,
-      ...(playbook ? { playbookId: playbook.id } : {}),
+      ...(startedFrom ? { playbookId: startedFrom } : {}),
+      ...(origin ? { goalOrigin: origin } : {}),
       name: trackName,
       // The answers ride the proposal; the replay re-validates them against
       // the method as it stands at approval.
@@ -1186,6 +1372,8 @@ export async function startTrack(
       ...(input.fromEntity ? { fromEntity: input.fromEntity } : {}),
       // Its parent goal and pillars — re-checked by the door at approval.
       ...pickGoalPlacementInput(placement),
+      // The sub-project, in words and as it will be written.
+      ...(home ? { home: (await goalHomes()).goalHomePayload(home) } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -1208,37 +1396,93 @@ export async function startTrack(
     };
   }
 
-  const snapshot = playbook ? buildTrackSnapshot(playbook) : null;
+  const snapshot = origin
+    ? { stages: [], ...origin }
+    : playbook
+      ? buildTrackSnapshot(playbook)
+      : null;
   // The fact's id and time, shared by the repository's echo and the owed
   // fact: the delivery adopts the echo as the ONE events row (no second).
   const createdFact = { id: randomUUID(), at: new Date() };
+  const row = {
+    id: trackId,
+    // The METHOD the goal runs: none for a goal template (copied above).
+    playbookId: template ? null : (playbook?.id ?? null),
+    name: trackName,
+    // A stage-less track pins nothing: the column defaults (`{}` / "1").
+    definitionSnapshot: snapshot ?? {},
+    methodVersion: snapshot ? String(snapshot.version) : "1",
+    // Seeded at birth, like a session's first stage: nobody "advanced into"
+    // the first stage, so the gate is not consulted here.
+    currentStage: snapshot ? firstStageKey(snapshot.stages) : null,
+    params: trackParams,
+    direction,
+    kpi: kpiInput
+      ? resolveTrackKpi(null, kpiInput, actor.agentUserId ?? actor.userId)
+      : null,
+    ...(goalPatch ? { goal: goalPatch } : {}),
+  };
+  if (opening) {
+    const { HomeJustOpenedError, openHomeWithGoal } = await goalHomes();
+    const born = await openHomeWithGoal({
+      opening,
+      known: home?.kind === "open" ? home.known : [],
+      parent: chosen,
+      track: row,
+      playbookId: playbookRef?.id ?? null,
+      fact: createdFact,
+      factData: { playbookId: startedFrom, methodVersion: row.methodVersion },
+      userId: actor.userId,
+      agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
+      sessionId: actor.sessionId,
+      proposalId: input.approval?.proposalId,
+      door:
+        actor.source === "mcp"
+          ? "mcp"
+          : actor.isHubProtocol
+            ? "hub-rest"
+            : "trpc",
+    }).catch((err: unknown) => {
+      if (err instanceof HomeJustOpenedError) return err;
+      throw err;
+    });
+    if (born instanceof HomeJustOpenedError) {
+      // Someone opened this very home at the same moment: the goal goes in
+      // it, through this same door, if this person may see it.
+      const first = born.projectId
+        ? await loadVisibleProject(db, born.projectId, actor.userId)
+        : null;
+      if (!first) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Someone else was starting this at the same moment. Nothing was started. Look again, then start the goal.",
+        });
+      }
+      return {
+        ...(await startTrack({
+          ...input,
+          projectId: first.id,
+          home: undefined,
+          approvedHome: null,
+        })),
+        home: { projectId: first.id, name: first.name, opened: false },
+      };
+    }
+    return {
+      status: "started",
+      track: born.track,
+      playbook: playbookRef,
+      missingDomains,
+      home: { projectId: born.projectId, name: opening.name, opened: true },
+    };
+  }
   const { track, created } = await (
     await repo()
-  ).createOrGet(
-    {
-      id: trackId,
-      projectId: project.id,
-      playbookId: playbook?.id ?? null,
-      name: trackName,
-      // A stage-less track pins nothing: the column defaults (`{}` / "1").
-      definitionSnapshot: snapshot ?? {},
-      methodVersion: snapshot ? String(playbook!.version) : "1",
-      // Seeded at birth, like a session's first stage: nobody "advanced into"
-      // the first stage, so the gate is not consulted here.
-      currentStage: snapshot ? firstStageKey(snapshot.stages) : null,
-      params: trackParams,
-      direction,
-      kpi: kpiInput
-        ? resolveTrackKpi(null, kpiInput, actor.agentUserId ?? actor.userId)
-        : null,
-      ...(goalPatch ? { goal: goalPatch } : {}),
-    },
-    actor.userId,
-    createdFact
-  );
+  ).createOrGet({ ...row, projectId: project.id }, actor.userId, createdFact);
 
   // A concurrent start of ANOTHER method under the same name won the insert.
-  if (!created) assertNameHeldBySameMethod(track, playbook);
+  if (!created) assertNameHeldBySameMethod(track, startedFrom, playbook?.name);
 
   // A NEW goal is born whole or not at all (code-core F9): its people, its
   // edges (method, the version it reopens, the entity it is made from) and a
@@ -1254,13 +1498,16 @@ export async function startTrack(
         input,
         track,
         project,
-        playbook,
+        playbook: playbook ?? originPlaybook,
         replaces,
         spawnedFrom,
         source,
         endedAs,
         placement,
       });
+      if (home?.kind === "existing" && home.reopen) {
+        await (await goalHomes()).reopenHome(project.id, actor.userId);
+      }
     } catch (err) {
       await undoTrackBirth(track.id, actor.userId);
       throw err;
@@ -1278,7 +1525,7 @@ export async function startTrack(
       data: {
         trackId: track.id,
         projectId: project.id,
-        playbookId: playbook?.id ?? null,
+        playbookId: startedFrom,
         methodVersion: track.methodVersion,
       },
       delivery: "full",
@@ -1290,7 +1537,66 @@ export async function startTrack(
     track: born,
     playbook: playbookRef,
     missingDomains,
+    ...(home?.kind === "existing"
+      ? { home: { projectId: project.id, name: home.name, opened: false } }
+      : {}),
   };
+}
+
+/**
+ * The home a start of this template would open or find, for a page to show
+ * before the yes. `null` = it opens none. Reads only.
+ */
+export async function previewGoalHome(input: {
+  projectId: string;
+  playbookId: string;
+  params?: Record<string, unknown>;
+  actor: TrackActor;
+}): Promise<GoalHomeReading | null> {
+  const { actor } = input;
+  const project = await loadVisibleProject(
+    await getDb(),
+    input.projectId,
+    actor.userId
+  );
+  if (!project) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+  }
+  await assertProjectWrite(project, actor.userId);
+  const template = await loadTrackMethod(input.playbookId, actor);
+  if (!isGoalTemplate(template)) return null;
+  const read = await (
+    await goalHomes()
+  ).readGoalHome({
+    template,
+    answers: input.params
+      ? resolveTrackParams(template.params, input.params)
+      : {},
+    project,
+    userId: actor.userId,
+  });
+  if (!read) return null;
+  const { record: _record, ...home } = read;
+  return home;
+}
+
+/** Is opening this sub-project reviewed for this person? Refused = thrown. */
+async function projectCreateIsReviewed(
+  parent: GateProject,
+  name: string,
+  userId: string
+): Promise<boolean> {
+  const verdict = await previewPermissionDecision({
+    userId,
+    workspaceId: parent.workspaceId ?? undefined,
+    subjectType: "project",
+    action: "create",
+    data: { name, parentProjectId: parent.id },
+  });
+  if (verdict.decision === "deny") {
+    throw new TRPCError({ code: "FORBIDDEN", message: verdict.reason });
+  }
+  return verdict.decision === "propose";
 }
 
 /**
@@ -1369,6 +1675,15 @@ async function completeTrackBirth(p: {
         message: `Goal "${track.name}" could not be linked to the version it reopens, so it was not started: ${linked.error}`,
       });
     }
+    // It opens on what the closed version opened on (its Home).
+    const { carryTrackHome } = await import("../surfaces/scope-home.js");
+    await carryTrackHome({
+      fromTrackId: replaces.track.id,
+      toTrackId: track.id,
+      userId: actor.userId,
+      agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
+      proposalId: input.approval?.proposalId ?? null,
+    });
   }
   if (spawnedFrom) {
     // R6: the operation says where it came from (the neighbourhood reads
@@ -1458,15 +1773,17 @@ async function undoTrackBirth(trackId: string, userId: string): Promise<void> {
  */
 function assertNameHeldBySameMethod(
   live: ProjectTrack,
-  playbook: { id: string; name: string } | null
+  startedFrom: string | null,
+  methodName: string | undefined
 ): void {
-  // Same method — or both method-less: the live track IS the one asked for.
-  if (live.playbookId === (playbook?.id ?? null)) return;
+  // Same method or goal template — or neither: the live track IS the one
+  // asked for.
+  if (goalStartedFrom(live) === startedFrom) return;
   throw new TRPCError({
     code: "CONFLICT",
-    message: playbook
+    message: methodName
       ? `A live track on this project is already named "${live.name}" and does ` +
-        `not run "${playbook.name}" — pass another name to start it.`
+        `not run "${methodName}" — pass another name to start it.`
       : `A live track on this project is already named "${live.name}" and ` +
         `runs a method — pass another name to start a new track.`,
   });
@@ -1555,13 +1872,19 @@ export async function reopenTrack(input: {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
   }
   const kpi = readTrackKpi(old.kpi);
+  // A goal copied from a template carries its origin as it was: the template
+  // is not read again, and nothing is copied from it a second time.
+  const goalOrigin = goalOriginOf(old);
   const params =
-    old.playbookId && old.params && Object.keys(old.params).length > 0
+    (old.playbookId || goalOrigin) &&
+    old.params &&
+    Object.keys(old.params).length > 0
       ? old.params
       : undefined;
   return startTrack({
     projectId: old.projectId,
     playbookId: old.playbookId,
+    goalOrigin,
     name: input.name?.trim() || old.name,
     ...(params ? { params } : {}),
     ...(old.direction ? { direction: old.direction } : {}),
@@ -2513,6 +2836,8 @@ export interface TrackFiling {
   trackName: string;
   /** The method's DECLARED params, as pinned — what `params` answers. */
   methodParams: unknown;
+  /** The goal itself — whose criteria the run may name (`goal-run-criteria.ts`). */
+  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria" | "workKind">;
 }
 
 /**
@@ -2560,6 +2885,7 @@ export async function resolveTrackFiling(params: {
     trackStage: resolveFilingStage(track, params.trackStage),
     trackName: track.name,
     methodParams: track.definitionSnapshot?.params,
+    goal: track,
   };
 }
 
@@ -2712,7 +3038,7 @@ async function retireTrackParamSlots(
     );
   if (open.length === 0) return;
   const [
-    { retireSuppliedParamSlots },
+    { retireSuppliedParamSlots, askedParamNames },
     { updateExpectedOutputsLocked },
     { withRunParam },
   ] = await Promise.all([
@@ -2730,11 +3056,10 @@ async function retireTrackParamSlots(
           const next = retireSuppliedParamSlots(current, names, now);
           retired = next
             ? names.filter((name) =>
-                next.some(
+                current.some(
                   (o, i) =>
-                    o.paramName === name &&
-                    o.retiredAt &&
-                    !current[i]?.retiredAt
+                    askedParamNames(o).includes(name) &&
+                    !askedParamNames(next[i]).includes(name)
                 )
               )
             : [];
@@ -3313,12 +3638,6 @@ export async function acceptGoalCriterion(input: {
     });
   }
   const note = input.note?.trim() || null;
-  if (
-    criterion.acceptance?.decision === input.decision &&
-    (criterion.acceptance.note ?? null) === note
-  ) {
-    return { status: "unchanged", track };
-  }
   // What the judge may record depends on where the criterion stands NOW —
   // derived by the read every goal view uses (F14): accepting needs a claim,
   // or, for an outside party's decision, a note naming its source (stored on
@@ -3331,6 +3650,15 @@ export async function acceptGoalCriterion(input: {
       code: "INTERNAL_SERVER_ERROR",
       message: `The criterion "${criterion.key}" could not be read — try again.`,
     });
+  }
+  // The same decision again changes nothing, unless a claim waits: an
+  // operation's new week, or work sent back and passed again.
+  if (
+    view.mark !== "claimed" &&
+    criterion.acceptance?.decision === input.decision &&
+    (criterion.acceptance.note ?? null) === note
+  ) {
+    return { status: "unchanged", track };
   }
   const stand = goalAcceptanceRefusal({
     decision: input.decision,

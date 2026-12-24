@@ -68,6 +68,10 @@ import {
   type ProposalSetup,
 } from "../../services/proposals/proposal-setup.js";
 import {
+  readInstallReplaces,
+  withInstallReplaces,
+} from "../../services/proposals/install-replaces.js";
+import {
   entityFacets,
   profiles,
   documents,
@@ -99,6 +103,7 @@ import type { EventRecord } from "@synap/database";
 import type {
   ProposalRemoval,
   ProposalReviewEvent,
+  ProposalReviewChange,
   ProposalReviewModel,
   ProposalTrack,
   StoredProposalData,
@@ -1404,6 +1409,7 @@ export async function enrichProposalsForDisplay(
     rows.filter((row) => isLiveProposalStatus(row.status)),
     userId
   );
+  const installReplaces = await readInstallReplaces(rows, userId);
   // What a tool run will call: its action, its tool, every argument's value.
   // Every status: a decided run still reads as the call it was.
   // Where a message sent outside or a tool run lands: the service, the
@@ -2150,10 +2156,12 @@ export async function enrichProposalsForDisplay(
         isLiveProposalStatus(row.status)
       ),
       ...playbookUpdateReads(row, playbookTargetById),
+      ...personalityUpdateReads(row, request.data),
       ...(isLiveProposalStatus(row.status)
         ? { stepSkills: stepSkillsFor(row.workspaceId) }
         : {}),
       turnsOn: turnsOnById.get(row.id),
+      installReplaces: installReplaces.get(row.id),
       toolRun: toolRunById.get(row.id),
       outbound: outboundById.get(row.id),
       events: request.correlationId
@@ -2362,6 +2370,28 @@ function playbookUpdateReads(
   if (!isPlaybookUpdateRow(row) || !isLiveProposalStatus(row.status)) return {};
   const values = playbookById.get(row.targetId);
   return values ? { targetBefore: values } : {};
+}
+
+/**
+ * A personality edit's fields as they stood when it was filed (`__before`,
+ * stored by `services/personalities/propose-personality.ts`; its approval
+ * refuses when they moved since): the before of each row, so the text agents
+ * wear reads as a change (`OBJECT_TEXT_PATH`). Stored, so it holds after the
+ * approval too.
+ */
+function personalityUpdateReads(
+  row: ProposalRow,
+  payload: unknown
+): { targetBefore?: Readonly<Record<string, unknown>> } {
+  if (row.targetType !== "personality") return {};
+  if (row.proposalType.replace(/^personality\./, "") !== "update") return {};
+  const before =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>).__before
+      : undefined;
+  return before && typeof before === "object" && !Array.isArray(before)
+    ? { targetBefore: before as Record<string, unknown> }
+    : {};
 }
 
 /** A skill as an update's review reads it: its name and its values now. */
@@ -2573,6 +2603,8 @@ function buildProposalReviewModel(params: {
   stepSkills?: StepSkillLookup;
   /** A pending `capability.enable` only: what it would turn on. */
   turnsOn?: ProposalReviewModel["turnsOn"];
+  /** A pending `capability.install` only: what is here that it would replace. */
+  installReplaces?: ProposalReviewChange;
   /** A `capability.run` only: the call it makes. */
   toolRun?: ProposalReviewModel["toolRun"];
   /** A message sent outside or a tool run: where it lands. */
@@ -2592,6 +2624,7 @@ function buildProposalReviewModel(params: {
     targetBefore,
     stepSkills,
     turnsOn,
+    installReplaces,
     toolRun,
     outbound,
     events,
@@ -2658,14 +2691,18 @@ function buildProposalReviewModel(params: {
     // list them as changes ("Homes", "Bindings", "GraphSource").
     changes: graph
       ? []
-      : buildProposalChanges(
-          requestData,
-          request.changeType,
-          current,
-          previousData,
-          // Drift is a question about a proposal NOT YET applied: once
-          // applied, the live row holds the proposed value by construction.
-          { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+      : withInstallReplaces(
+          buildProposalChanges(
+            requestData,
+            request.changeType,
+            current,
+            previousData,
+            // Drift is a question about a proposal NOT YET applied: once
+            // applied, the live row holds the proposed value by construction.
+            { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+          ),
+          row.proposalType,
+          installReplaces
         ),
     ...(graph ? { graph } : {}),
     ...(removal ? { removal } : {}),

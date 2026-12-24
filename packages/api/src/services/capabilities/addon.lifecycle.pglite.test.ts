@@ -326,6 +326,52 @@ describe("market.install of a capability honours what it requires", () => {
     expect(await containerByKey("apify-social-posts")).toBeDefined();
   });
 
+  it.each([
+    ["for the whole pod", null],
+    ["in the space", WS],
+  ])(
+    "an added catalog's add-on finds its own catalog's base, installed %s",
+    async (_where, home) => {
+      const scope = home ? ("workspace" as const) : ("pod" as const);
+      const key = `acme-base-${scope}`;
+      const from = { catalogSource: "acme" };
+      const ctx = { ...(CTX as object), workspaceId: home } as never;
+      const base = {
+        key,
+        name: `Acme base ${scope}`,
+        vault: [],
+        tools: [{ name: `${key}_api`, kind: "api" }],
+        skills: [skill(`${key}_read`, scope, [`${key}_api`])],
+      };
+      const addOn = (suffix: string) => ({
+        key: `${key}-${suffix}`,
+        name: `Acme ${suffix} ${scope}`,
+        extends: key,
+        vault: [],
+        tools: [],
+        skills: [skill(`${key}_${suffix}`, scope, [`${key}_api`])],
+      });
+      await applyCapabilityDefinition(base as never, {}, ctx, from);
+      const done = await applyCapabilityDefinition(
+        addOn("more") as never,
+        {},
+        ctx,
+        from
+      );
+      expect(done.dependencies).toEqual([
+        expect.objectContaining({ slug: key, action: "found" }),
+      ]);
+      expect(await containersByKey(key)).toHaveLength(1);
+      expect(await containerByKey(`${key}-more`)).toBeDefined();
+      // Another catalog's add-on does not take it for its own base.
+      await expect(
+        applyCapabilityDefinition(addOn("other") as never, {}, ctx, {
+          catalogSource: "elsewhere",
+        })
+      ).rejects.toThrow(`needs "${key}" installed first`);
+    }
+  );
+
   it("a plain capability's declared require is installed first", async () => {
     h.catalog = { mailer: MAILER };
     const result = await marketInstall("digest", DIGEST);

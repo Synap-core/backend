@@ -6,8 +6,9 @@
  * A pod admin gets the projects Home (founder, 9 Dec 2026, decision 22027855,
  * mockup "Home D2"): the page of someone who OPERATES PROJECTS, not the pod
  * (`_lib/projects-home/projects-home.tsx`: the pill, the projects row, Needs
- * you, Agents at work and one line for stuck work). Running the pod left for
- * the Status page (`status/page.tsx`: the morning brief, the health checks,
+ * you, Agents at work and one line for stuck work), then the morning brief:
+ * it is about the work, so it is Home's for everyone. Running the pod left
+ * for the Status page (`status/page.tsx`: the health checks,
  * `_lib/health-band.tsx`, and "Pod at a glance") and the Safety page
  * (`safety/page.tsx`: the security nudge).
  *
@@ -34,6 +35,7 @@ import { SecurityNudge } from "../components/recovery-codes-nudge";
 import { useNeedsYouCount } from "../components/side-nav-badges";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
+import { FinishSetupLine } from "./_lib/finish-setup-line";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
@@ -56,7 +58,16 @@ export default function HomePage() {
         <StartUnavailableBand />
       </Suspense>
 
-      {isAdmin ? <ProjectsHome /> : <MemberHome />}
+      {isAdmin ? (
+        <>
+          <ProjectsHome />
+          <div className="mt-4">
+            <MorningBriefCard />
+          </div>
+        </>
+      ) : (
+        <MemberHome />
+      )}
     </PageShell>
   );
 }
@@ -68,6 +79,7 @@ function MemberHome() {
       {/* Their OWN account's security (a way to confirm it's them, recovery
           codes): theirs to act on, unlike the pod's health. */}
       <SecurityNudge />
+      <FinishSetupLine />
 
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <MorningBriefCard />

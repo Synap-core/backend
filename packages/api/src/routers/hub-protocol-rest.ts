@@ -88,6 +88,7 @@ import {
   registerDesignsRoutes,
   registerCommentsRoutes,
   registerChatRoutes,
+  registerMediaTranscribeRoutes,
   registerLibraryRoutes,
   registerToolsRoutes,
   registerTerminalRoutes,
@@ -316,6 +317,7 @@ registerProposalsRoutes(app); // /proposals*
 registerSkillsRoutes(app); // /skills/system (static doc)
 registerBriefsRoutes(app); // GET /briefs (AI Teaching Substrate composed teaching briefs)
 registerChatRoutes(app); // /chat/turns (+ events, cancel: an app's durable chat turn) and /chat/stream (deprecated), bounded by its grant
+registerMediaTranscribeRoutes(app); // /media/transcribe: an app's dictation (chat.stream)
 registerLibraryRoutes(app); // /library/{add,list,search} — first-party Library doors (never agents)
 registerSkillsCrudRoutes(app); // POST/GET /skills (capability-substrate CRUD seam)
 registerToolsRoutes(app); // POST/GET /tools, GET /tools/:id (capability-substrate CRUD seam)

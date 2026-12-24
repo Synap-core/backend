@@ -43,6 +43,7 @@ import {
   db,
   eq,
   and,
+  isNull,
   documents,
   focusSessions,
   users,
@@ -55,7 +56,8 @@ import {
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { documentWriteActor } from "./document-write-actor.js";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
@@ -160,7 +162,8 @@ export async function loadPatchDocument(
       refreshAutomationId: documents.refreshAutomationId,
     })
     .from(documents)
-    .where(eq(documents.id, documentId))
+    // A deleted document takes no edit (its undo window keeps the row).
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
@@ -410,6 +413,10 @@ export async function writePatch(args: {
   rename: PatchRename | null;
   /** Scope / refresher the patch sets, already read through the floor. */
   fields?: DocumentScopeFields;
+  /** The session the write belongs to. */
+  sessionId?: string | null;
+  /** The request the write went through, and the person who decided it. */
+  decision?: { proposalId: string; reviewedBy?: string };
 }): Promise<AppliedPatchWrite> {
   const { doc, base, baseContent, newContent, author, message, rename } = args;
   const fields = args.fields ?? {};
@@ -417,7 +424,8 @@ export async function writePatch(args: {
   if ((rename || hasFields) && newContent === baseContent) {
     return writeFieldsOnly({ doc, base, rename, fields });
   }
-  const claimed = await db.transaction(async (tx) => {
+  const actor = await documentWriteActor(db, doc.userId, author);
+  const { claimed, owed } = await db.transaction(async (tx) => {
     // The name first: compare-and-set on the name renamed from (row-locking
     // it), so a refusal lands BEFORE the claim uploads any content.
     if (rename) {
@@ -433,7 +441,24 @@ export async function writePatch(args: {
     if (hasFields) {
       await tx.update(documents).set(fields).where(eq(documents.id, doc.id));
     }
-    return claimDocumentRevision(
+    // THE FACT: the new version and its `document.update.completed` commit
+    // together. Owed BEFORE the claim, whose body upload is the last step.
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: doc.id,
+      userId: actor.userId,
+      agentUserId: actor.agentUserId,
+      workspaceId: doc.workspaceId ?? null,
+      sessionId: args.sessionId ?? null,
+      data: {
+        id: doc.id,
+        title: rename?.after ?? doc.title,
+        ...args.decision,
+      },
+      delivery: "full",
+    });
+    const revision = await claimDocumentRevision(
       tx,
       doc.id,
       base.revision,
@@ -446,6 +471,7 @@ export async function writePatch(args: {
         checkpoint: { message },
       }
     );
+    return { claimed: revision, owed: owedUpdate };
   });
   // A checkpointed claim always cuts (or reuses) the pre-image and cuts the
   // new row; their absence would be a broken door, not an empty result.
@@ -466,6 +492,8 @@ export async function writePatch(args: {
       "document:content-replaced emit failed after a document patch — open editors were not told"
     );
   }
+  // Deliver it (the events row, search re-index, webhooks, automations).
+  await dispatchOwed(owed);
   if (args.diagnostics.items) {
     const stamped = await storeDocumentDiagnostics(
       doc.id,
@@ -1129,6 +1157,8 @@ export async function applyDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: provenanceSessionId ?? null,
+    ...(receiptId ? { decision: { proposalId: receiptId } } : {}),
   });
   // The auto-approved receipt records what this write changed, so its Undo
   // puts back exactly that (decision 6c5e9642). Best-effort: the write is
@@ -1477,6 +1507,10 @@ export async function applyApprovedDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: proposal.sessionId ?? null,
+    ...(proposal.id
+      ? { decision: { proposalId: proposal.id, reviewedBy: approverUserId } }
+      : {}),
   });
   return {
     ...applied,

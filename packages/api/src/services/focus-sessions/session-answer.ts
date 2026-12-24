@@ -129,7 +129,11 @@ import {
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
-import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
+import {
+  endRefusedRunOnKeepGoing,
+  readRunTurns,
+  runTurnForAnswer,
+} from "../runs/run-turn-end.js";
 import { runWorkerOf } from "../runs/run-holder.js";
 import { newestRunOf } from "../runs/newest-run.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
@@ -151,7 +155,7 @@ import {
 import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { checkProvideRef } from "./provide-ref.js";
 import {
@@ -637,6 +641,19 @@ function wakeTargetLabel(target: WakeTarget | null): string | null {
   return target?.agentType ?? null;
 }
 
+/** The answer is a YES to keep a run going that a gate refused: it ended. */
+function refusedRunStopsAnswer(p: {
+  sessionId: string;
+  slotLabel?: string | null;
+  value?: SlotAnswerValue;
+}): Promise<boolean> {
+  return endRefusedRunOnKeepGoing({
+    sessionId: p.sessionId,
+    slotLabel: p.slotLabel,
+    approved: p.value?.type === "confirm" && p.value.confirmed,
+  });
+}
+
 /**
  * Wake a resolved target at a message already in the session room: an IS turn
  * (with the live run's turn context) or the dispatch agent's `send`. True when
@@ -664,6 +681,9 @@ export async function wake(p: {
   freeMessage?: boolean;
 }): Promise<boolean> {
   if (!p.target) return false;
+  // A YES to keep a run going that a gate refused wakes nobody: the run ends
+  // saying what to allow (`endRefusedRunOnKeepGoing`, root causes ed69d327).
+  if (await refusedRunStopsAnswer(p)) return false;
   if (p.target.reach === "dispatch") {
     // An external agent the pod dispatches to: its binding's `send` verb, the
     // ONE loop-back door. Never an IS turn under its name.
@@ -727,6 +747,17 @@ async function wakeOnAnswer(
 ): Promise<boolean> {
   const { answeredAt, ...input } = p;
   if (!input.target || !input.slotLabel) return wake(input);
+  // The run a gate refused ended on this YES: its Wait must not wake the
+  // agent later either, so it is ended here, untaken by any wake.
+  if (await refusedRunStopsAnswer(input)) {
+    await endAnswerWakesWithoutWake(
+      input.sessionId,
+      input.slotLabel,
+      answeredAt,
+      "answer_run_refused"
+    );
+    return false;
+  }
   let take: AnswerWakeTake;
   try {
     take = await takeAnswerWakes(input.sessionId, input.slotLabel, answeredAt);
@@ -761,7 +792,7 @@ async function endAnswerWakesWithoutWake(
   sessionId: string,
   slotLabel: string,
   answeredAt: Date,
-  outcomeCode: "answer_turn" | "answer_relayed"
+  outcomeCode: "answer_turn" | "answer_relayed" | "answer_run_refused"
 ): Promise<void> {
   try {
     const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
@@ -2641,33 +2672,42 @@ export async function relaySessionAnswer(p: {
     const lock: {
       refused?: "unknown_label" | "already_done" | "retired" | "ask_changed";
     } = {};
-    const stamped = await updateExpectedOutputsLocked(session.id, (current) => {
-      const again = selectSlotToAnswer(current, slot.label);
-      if ("refused" in again) {
-        lock.refused = again.refused;
-        return null;
+    // The one interrupt a relay raises: the agent is stopped until the person
+    // taps, and they may be nowhere near the pod. Owed with the stamp.
+    let needsYou: OwedEvent | null = null;
+    const stamped = await updateExpectedOutputsLocked(
+      session.id,
+      (current) => {
+        const again = selectSlotToAnswer(current, slot.label);
+        if ("refused" in again) {
+          lock.refused = again.refused;
+          return null;
+        }
+        const live = current[again.index]!;
+        if (!isOpenAsk(live)) return null;
+        if (askFingerprint(effectiveSlotAsk(live)) !== seenAsk) {
+          lock.refused = "ask_changed";
+          return null;
+        }
+        return current.map((o, i) =>
+          i === again.index ? { ...o, pendingRelay } : o
+        );
+      },
+      {
+        owe: async (tx) => {
+          needsYou = await oweSessionNeedsYou(tx, {
+            sessionId: session.id,
+            byAgent: true,
+            reason: { kind: "relay", slot: { ...slot, pendingRelay } },
+          });
+        },
       }
-      const live = current[again.index]!;
-      if (!isOpenAsk(live)) return null;
-      if (askFingerprint(effectiveSlotAsk(live)) !== seenAsk) {
-        lock.refused = "ask_changed";
-        return null;
-      }
-      return current.map((o, i) =>
-        i === again.index ? { ...o, pendingRelay } : o
-      );
-    });
+    );
     if (!stamped) return { status: lock.refused ?? "not_open" };
     const onQuestion = question
       ? await stampOpenQuestion(question.id, "pendingRelay", pendingRelay)
       : false;
-    // The one interrupt a relay raises: the agent is stopped until the person
-    // taps, and they may be nowhere near the pod.
-    await notifySessionNeedsYou({
-      sessionId: session.id,
-      byAgent: true,
-      reason: { kind: "relay", slot: { ...slot, pendingRelay } },
-    });
+    await dispatchNeedsYou(needsYou);
     return {
       status: "awaiting_tap",
       stakes: "commitment",

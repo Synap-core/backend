@@ -46,7 +46,7 @@
  * as it is where the change belongs.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import type {
   AttachedSurfaceRef,
@@ -57,11 +57,15 @@ import {
   MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
+  cellMayDictate,
   cellPresentation,
+  declaresFrameDictation,
   pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
+  type CellFrameViewNarrow,
 } from "@synap-core/types/cell-bridge";
+import { proposedInputOf } from "./proposed-input-name";
 import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
@@ -74,6 +78,8 @@ import {
   type ModuleCellSource,
 } from "./markdown-model";
 import { HtmlFrame, NotRun } from "./html-frame";
+import { keepsPageStarts, pageStartsOf, type PageStarts } from "./page-starts";
+import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
 import { moduleFrameAnchor } from "./use-frame-context";
 import {
@@ -230,6 +236,7 @@ export function ModuleCell({
   failedContent,
   room,
   turn,
+  dictate,
   acts,
   proposed,
   review,
@@ -238,6 +245,8 @@ export function ModuleCell({
   local,
   bundleSlug,
   pageInit,
+  pageStarts,
+  narrow,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -270,6 +279,8 @@ export function ModuleCell({
   room?: FrameRoomTarget | null;
   /** The page's channel, when the cell may send in it (`turnTargetFor`). */
   turn?: FrameTurnTarget | null;
+  /** The frame may be lent the microphone: its cell declares `dictate` (`cellMayDictate`). */
+  dictate?: boolean;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -297,6 +308,10 @@ export function ModuleCell({
   bundleSlug?: string;
   /** A page cell's place, for its init (`ModuleFrame`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`page-starts.ts`). */
+  pageStarts?: PageStarts;
+  /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
@@ -355,6 +370,7 @@ export function ModuleCell({
           failedContent={failedContent}
           room={room}
           turn={turn}
+          dictate={dictate}
           acts={acts}
           proposed={proposed}
           review={review}
@@ -363,9 +379,37 @@ export function ModuleCell({
           readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
           {...(pageInit ? { pageInit } : {})}
+          {...(pageStarts ? { pageStarts } : {})}
+          {...(narrow ? { narrow } : {})}
         />
       );
   }
+}
+
+/**
+ * Synap's own board: a `ModuleCell` whose frame keeps the notes of its pages'
+ * starts for the person reading (`page-starts.ts`). It waits to know who that
+ * is; when that read fails the board runs without the notes.
+ */
+function BoardCell(props: ComponentProps<typeof ModuleCell>) {
+  const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
+  const userId = me.data?.id;
+  const pageStarts = useMemo(
+    () => (userId ? pageStartsOf(userId) : undefined),
+    [userId]
+  );
+  if (me.isLoading)
+    return (
+      <>
+        {props.cover ?? (
+          <RendererSkeleton
+            fill={props.fill}
+            subject={props.subject ?? "cell"}
+          />
+        )}
+      </>
+    );
+  return <ModuleCell {...props} {...(pageStarts ? { pageStarts } : {})} />;
 }
 
 /**
@@ -402,6 +446,7 @@ export function CellByKey({
   failedContent = fallback,
   review,
   page,
+  narrow,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -468,6 +513,11 @@ export function CellByKey({
    * (`pageCellInitFields`, the one rule); any other cell, nothing.
    */
   page?: PageCellPlace | null;
+  /**
+   * The host's search and stage filter on the view the cell draws (frame
+   * contract 55): sent in its init and, when it changes, as a live update.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -495,6 +545,13 @@ export function CellByKey({
         : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
     [query.data, roomKey, roomChannelId, query.local, review]
   );
+  // The microphone is lent only to a cell that declares `dictate` (installed
+  // as a person did; a local pack's while its writes are on), never in review.
+  const dictate = review
+    ? false
+    : query.local
+      ? declaresFrameDictation((query.data as { writes?: unknown })?.writes)
+      : cellMayDictate(query.data);
   if (query.error) {
     const code = query.error.data?.code;
     if (code && HIDDEN_CODES.has(code)) return <>{fallback}</>;
@@ -534,8 +591,9 @@ export function CellByKey({
     : cellEmbedRead({ isLoading: false, error: null, data: query.data });
   // (`htmlPage`, not `page`: `page` is the place a page gave the cell.)
   const htmlPage = read?.state === "page" && !read.tooLarge ? read : null;
-  // A proposed state goes ONLY to a cell that declared it can draw one.
-  if (proposed && !cellDeclaresInput(query.data, "proposed"))
+  // A proposed state goes ONLY to a cell that declared it can draw one (a
+  // document edit: the `proposed-edit` input, `proposedInputOf`).
+  if (proposed && !cellDeclaresInput(query.data, proposedInputOf(proposed)))
     return <>{fallback}</>;
   if (sayTooLarge && read?.state === "page" && read.tooLarge) {
     const t = frameT();
@@ -572,9 +630,17 @@ export function CellByKey({
     );
   }
   if (!source) return <>{fallback}</>;
+  const Cell = keepsPageStarts({
+    cellKey,
+    row: query.data,
+    review: !!review,
+    local: !!query.local,
+  })
+    ? BoardCell
+    : ModuleCell;
   return (
     <div className="flex flex-col gap-2">
-      <ModuleCell
+      <Cell
         source={source}
         identity={{ ...identity, typeKey: cellKey }}
         workspaceId={workspaceId}
@@ -593,11 +659,14 @@ export function CellByKey({
         room={proposed ? (room ? { ...room, readOnly: true } : null) : room}
         // A proposed state sends nothing.
         turn={proposed ? null : turn}
+        // The microphone is lent to a declared cell only; a proposed state records nothing.
+        dictate={!proposed && dictate}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
+        {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
         review={review ?? null}
         initialHeight={initialHeight}
@@ -706,6 +775,7 @@ export function RenderedObject({
   sayTooLarge = false,
   hostSelects = false,
   failureAlone = false,
+  narrow,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -752,6 +822,13 @@ export function RenderedObject({
    * that sent the reader elsewhere does not belong under a failure.
    */
   failureAlone?: boolean;
+  /**
+   * The host's search and stage filter on the view a cell draws (frame
+   * contract 55): they narrow the saved view, never replace it. NOT part of
+   * the frame's key: a change is posted to the running frame as an update,
+   * so typing in a search box never reloads the frame.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -853,6 +930,7 @@ export function RenderedObject({
             ? { initialHeight: ENGINE_FRAME_HEIGHT }
             : {})}
           sayTooLarge={sayTooLarge}
+          {...(narrow ? { narrow } : {})}
           {...(record ? { cover: fallbackNode } : {})}
           // A cell of another pack than the default runs on its own kit.
           {...(framePackOf(status, cellKey)

@@ -18,6 +18,8 @@ export const en = {
   "ask.no": "No",
   "ask.didThis": "I did this",
   "ask.notMine": "Not mine",
+  "ask.nextTime": "Next time: {line}",
+  "ask.automateNextTime": "Automate this next time",
   "ask.notMineReceipt": "Not mine: {label}",
   "ask.refuseReason": "Tell the agent why (optional)",
   "ask.refuseConsequence":
@@ -125,6 +127,8 @@ export const en = {
   "ask.resolvesWhen.jobEnds":
     "{verdict, select, passed {Closes by itself when {job} passes} failed {Closes by itself when {job} fails} other {Closes by itself when {job} finishes}}",
   "ask.resolvesWhen.aiBack": "Closes by itself when this pod’s AI is back",
+  "ask.resolvesWhen.spaceCurrent":
+    "{named, select, yes {Closes by itself when “{name}” is up to date} other {Closes by itself when the space it waits on is up to date}}",
   "ask.resolvesWhen.answered":
     "{named, select, yes {Closes by itself when “{name}” is answered} other {Closes by itself when the other question is answered}}",
   "ask.resolvesWhen.proposalDecided":
@@ -167,6 +171,8 @@ export const en = {
   "ask.closedBy.job":
     "{job} {to, select, passed {passed} failed {failed} other {finished}} at {time}",
   "ask.closedBy.aiBack": "this pod’s AI was back at {time}",
+  "ask.closedBy.spaceCurrent":
+    "{named, select, yes {“{name}”} other {the space it waited on}} was up to date at {time}",
   "ask.closedBy.answered":
     "{named, select, yes {“{name}”} other {the other question}} {to, select, ended {ended without an answer} other {was answered}} at {time}",
   "ask.closedBy.date": "the date it waited for came at {time}",
@@ -179,6 +185,8 @@ export const fr: Catalog<typeof en> = {
   "ask.no": "Non",
   "ask.didThis": "Je l’ai fait",
   "ask.notMine": "Pas pour moi",
+  "ask.nextTime": "La prochaine fois : {line}",
+  "ask.automateNextTime": "Automatiser la prochaine fois",
   "ask.notMineReceipt": "Pas pour moi : {label}",
   "ask.refuseReason": "Dites à l’agent pourquoi (facultatif)",
   "ask.refuseConsequence":
@@ -277,6 +285,8 @@ export const fr: Catalog<typeof en> = {
     "{verdict, select, passed {Se ferme seule quand {job} réussit} failed {Se ferme seule quand {job} échoue} other {Se ferme seule quand {job} se termine}}",
   "ask.resolvesWhen.aiBack":
     "Se ferme seule quand l’IA de ce pod est de retour",
+  "ask.resolvesWhen.spaceCurrent":
+    "{named, select, yes {Se ferme seule quand « {name} » est à jour} other {Se ferme seule quand l’espace attendu est à jour}}",
   "ask.resolvesWhen.answered":
     "{named, select, yes {Se ferme seule quand « {name} » a sa réponse} other {Se ferme seule quand l’autre question a sa réponse}}",
   "ask.resolvesWhen.proposalDecided":
@@ -306,6 +316,8 @@ export const fr: Catalog<typeof en> = {
   "ask.closedBy.job":
     "{job} {to, select, passed {a réussi} failed {a échoué} other {s’est terminé}} à {time}",
   "ask.closedBy.aiBack": "l’IA de ce pod est revenue à {time}",
+  "ask.closedBy.spaceCurrent":
+    "{named, select, yes {« {name} »} other {l’espace attendu}} était à jour à {time}",
   "ask.closedBy.answered":
     "{named, select, yes {« {name} »} other {l’autre question}} {to, select, ended {s’est terminée sans réponse} other {a eu sa réponse}} à {time}",
   "ask.closedBy.date": "la date attendue est arrivée à {time}",

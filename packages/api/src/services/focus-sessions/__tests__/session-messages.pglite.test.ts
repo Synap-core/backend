@@ -42,6 +42,9 @@ const h = vi.hoisted(() => ({
   mentions: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -986,6 +989,39 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     // The post is still delivered into the target's room.
     const feed = await wait({ sessionId: b.id, stamp: false });
     expect((feed.events as Json[]).length).toBe(11);
+  });
+
+  it("a blocked_on_you citing an old message from a THIRD session still counts on the fresh cap: the 11th is held", async () => {
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    await session({ title: "C", clientKey: CLIENT_C });
+    // C sends A a note each round: A may cite it, but it is not B's answer.
+    // A different cause each time is a different root, so only the pair's
+    // hourly fresh cap can hold the 11th.
+    const wakes: unknown[] = [];
+    let last: Json = {};
+    for (let i = 0; i < 11; i++) {
+      await ageOut(30);
+      const old = await post(
+        { toSessionId: a.id, intent: "fyi", content: `old ${i}` },
+        CLIENT_C
+      );
+      last = await post(
+        {
+          toSessionId: b.id,
+          intent: "blocked_on_you",
+          cause: old.messageId,
+          content: `stale-cited ${i}`,
+        },
+        CLIENT_A
+      );
+      wakes.push(wakeOf(last));
+    }
+    expect(wakes).toEqual([...Array(10).fill(true), false]);
+    expect(last.sessionPost).toMatchObject({
+      wake: false,
+      wakeHeld: "fresh_limit",
+    });
   });
 
   it("a triangle A→B→C→A shares one root and its cap", async () => {

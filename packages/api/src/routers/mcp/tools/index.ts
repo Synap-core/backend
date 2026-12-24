@@ -68,6 +68,7 @@ const CREATABLE_VIEW_TYPE_KEYS = AGENT_CREATABLE_VIEW_DEFINITIONS.map(
   (d) => d.key
 );
 import {
+  PERSONALITY_MODEL_TIERS,
   PROJECT_TRACK_STATUSES,
   PROJECT_TRACK_UNCERTAINTY_LEVELS,
   PROJECT_TRACK_VERDICTS,
@@ -223,6 +224,14 @@ const START_NOW_INPUT = z
  * (`@synap-core/types`, `document-heuristic.ts`) applies, in words. One copy
  * for both doors that take a body (`synap_create_entity`, `synap_capture`).
  */
+/** `fromAnswer` on the two doors an agent records a decision through (B5). */
+const FROM_ANSWER_INPUT = z
+  .object({ messageId: z.string().optional(), quote: z.string().optional() })
+  .optional()
+  .describe(
+    "Decision: their answer (message id, else their words). One tap confirms."
+  );
+
 const LONG_FORM_BODY_RULE =
   "A long-form body (600+ characters, or 2+ headings, a code fence, 3+ list items or 4+ paragraphs)";
 
@@ -283,7 +292,7 @@ const TRACK_GOAL_INPUT = {
     .nullable()
     .optional()
     .describe(
-      `Optional: how the goal is judged done — none (a lasting goal) or ${GOAL_CRITERIA_MIN} to ${GOAL_CRITERIA_MAX} binary criteria, the same shape as a session's. A goal criterion is met when a session in the goal passes the criterion of the SAME key and the goal's judge accepts it (a measured one checked by someone other than its author is accepted at once). From an agent they are proposed for review. Written whole; null or [] clears them.`
+      `Optional: how the goal is judged done — ${GOAL_CRITERIA_MIN} to ${GOAL_CRITERIA_MAX} binary criteria (none only when nothing can be checked), the same shape as a session's. A goal criterion is met when a session in the goal passes the criterion of the SAME key and the goal's judge accepts it (a measured one checked by someone other than its author is accepted at once). From an agent they are proposed for review. Written whole; null or [] clears them.`
     ),
   dropConditions: z
     .array(z.string())
@@ -715,6 +724,14 @@ export interface ToolsListContext {
 /** Above this many newly listed tools, the unlock reply gives each one line instead of its schema. */
 const UNLOCK_INLINE_SCHEMA_MAX = 15;
 
+/**
+ * The standing rules' version the caller already holds (K2 W1): `orient`,
+ * `start_session` and `synap_standing` then answer `unchanged` instead of the
+ * words. One input, so the three doors say it the same way. No description: the
+ * served block's `how` teaches it, and the entry profile's budget has no room.
+ */
+const STANDING_VERSION_INPUT = z.string().optional();
+
 /** `synap_load_skill`'s ref: `ref`, else its aliases `skill` / `name`. */
 function loadSkillRefArg(args: Record<string, unknown>): string {
   for (const key of ["ref", "skill", "name"]) {
@@ -722,6 +739,46 @@ function loadSkillRefArg(args: Record<string, unknown>): string {
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return "";
+}
+
+const stringArg = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+
+/** The space orient's standing rules are read in: the pinned one, else the agent's focus. */
+async function orientStandingSpace(
+  args: Record<string, unknown>,
+  agentUserId: string | undefined
+): Promise<string | null> {
+  const pinned = stringArg(args.workspaceId);
+  if (pinned || !agentUserId) return pinned ?? null;
+  const { getAgentFocusWorkspaceId } =
+    await import("../../../services/agent-identity-service.js");
+  return getAgentFocusWorkspaceId(agentUserId);
+}
+
+/**
+ * The session a `synap_start_session` reply puts the caller in (`created`, or
+ * `deduped`: continue it), with its space; `null` for any other reply.
+ */
+function startedSession(
+  result: CallToolResult
+): { workspaceId: string | null } | null {
+  const first = result.content?.[0];
+  if (result.isError || first?.type !== "text") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(first.text);
+  } catch {
+    return null;
+  }
+  const reply = parsed as {
+    status?: unknown;
+    session?: { workspaceId?: unknown } | null;
+  } | null;
+  if (reply?.status !== "created" && reply?.status !== "deduped") return null;
+  if (!reply.session || typeof reply.session !== "object") return null;
+  const ws = reply.session.workspaceId;
+  return { workspaceId: typeof ws === "string" ? ws : null };
 }
 
 /**
@@ -1289,7 +1346,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
+        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (not offered to new pods) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
       input: z.object({
         driftedOnly: z
           .boolean()
@@ -1485,7 +1542,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Get all relations for an entity — inbound and outbound. Returns typed edges with sourceEntityId, targetEntityId, and relation type. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates. Use to understand an entity's connections.",
+        "Get all relations for an entity — inbound and outbound. `relations` = typed edges (type, sourceEntityId, targetEntityId); `entities` = the neighbours. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates.",
       input: z.object({
         entityId: z.string().describe("Entity UUID to get relations for"),
         workspaceId: z.string().optional().describe("Workspace ID (optional)"),
@@ -1624,7 +1681,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: the structured, deterministic sibling of synap_capture (which parses free text). Discover slugs with synap_list_profiles; synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity TOGETHER WITH its edge to another entity in one reviewable unit, use synap_capture instead, passing both `entities` and `relations` — synap_link_entities cannot target an entity this call just proposed (its id isn't live until approved). A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
+        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: synap_capture parses free text. synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity WITH an edge, use synap_capture (`entities` + `relations`): synap_link_entities cannot target one still proposed. A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
       input: z.object({
         profileSlug: z
           .string()
@@ -1697,6 +1754,7 @@ export function toolDefinitions() {
           .describe(
             "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
     defineTool({
@@ -2161,6 +2219,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_delete_document",
+      group: "data",
+      // Files the person's `document/delete` proposal: an agent never deletes
+      // (the pod floors every agent delete), it asks.
+      access: fence.WRITE,
+      annotations: {
+        title: "Delete document",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.",
+      input: z.object({
+        documentId: z
+          .string()
+          .describe(
+            "UUID of the document to delete (from synap_find or synap_get_document)."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why it should go, in the person's words, shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_request_upload",
       repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
@@ -2559,6 +2645,45 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_define_relation",
+      group: "schema",
+      access: fence.WRITE,
+      brief: {
+        governance: { subjectType: "relation_def", action: "create" },
+        postureSlug: null,
+      },
+      annotations: {
+        title: "Define relation type",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.",
+      input: z.object({
+        workspaceId: z.string().describe("The space that owns the type."),
+        slug: z
+          .string()
+          .describe(
+            "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+          ),
+        displayName: z
+          .string()
+          .describe("How the link reads from its source: 'supports'."),
+        inverseLabel: z
+          .string()
+          .optional()
+          .describe(
+            "How it reads from its target: 'supported by'. Omit for a symmetric type."
+          ),
+        description: z.string().optional().describe("When to use it."),
+        isDirectional: z
+          .boolean()
+          .optional()
+          .describe("Default true; false when A→B means the same as B→A."),
+      }),
+    }),
+    defineTool({
       name: "synap_define_kind",
       group: "schema",
       access: fence.WRITE,
@@ -2705,9 +2830,9 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The session BRIEFING — call first in every session. Leads with `startHere`: proposals you or your agents filed that await review (raise these first; the user's queue may hold more from others), open work sessions, the open goals they serve, each with where it stands (`openGoals`: file work into one with trackId), the most-used kinds, runnable actions, and the skill to load for concept depth. An agent key also gets `handedToYou`: the sessions the person handed to it (never one it started itself), then the ones that went stale in the last " +
+        "The session BRIEFING — call first in every session. Leads with `startHere`: proposals you or your agents filed that await review (check them before you file a twin; others may wait too), open work sessions, the open goals they serve, each with where it stands (`openGoals`: file work into one with trackId), the most-used kinds, runnable actions, and the skill to load for concept depth. An agent key also gets `handedToYou`: the sessions the person handed to it (never one it started itself), then the ones that went stale in the last " +
         workClockIn("stuck", "days") +
-        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects (commitments, each spanning workspaces) and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. That is the one door to 'what is this space for, and what does it know' — an unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
+        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. An unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
       input: z.object({
         detail: z
           .enum(["light", "full"])
@@ -2757,6 +2882,7 @@ export function toolDefinitions() {
           .describe(
             "Agent keys: answer only `{ handedToYou }` (a worker's poll)."
           ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -2806,7 +2932,7 @@ export function toolDefinitions() {
       // its Hub twin POST /playbooks/:id/run; a plain start is timed.
       untimed: (args) => (args.launch === true ? "model" : null),
       description:
-        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation\'s session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook\'s. Outcomes, none to retry: "draft" (the person\'s draft until they accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
+        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: born open (unless `draft: true`); your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED); another conversation\'s session is joined only by its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates; follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions): open goals, close sessions, homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes`: what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only playbook inputs. Outcomes, none to retry: "draft" (waits for the person to accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session`: same subject or check; startAnother if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
       input: z.object({
         launch: groupedInput(
           "sessions",
@@ -2827,12 +2953,19 @@ export function toolDefinitions() {
               "Create a new session even if an open one with the same goal already exists in this scope. Default false."
             )
         ),
+        draft: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z.boolean().optional().describe("true: stays the person's draft.")
+          )
+        ),
         title: z
           .string()
           .max(200)
           .optional()
           .describe(
-            "Optional short NAME for the session — one line, a few words (e.g. 'Scraping research'). This is what lists show. Omit it and lists show the goal's first line, clipped."
+            "Short NAME, one line, a few words (e.g. 'Scraping research'): what lists show. Omitted: the goal's first line, clipped."
           ),
         goal: z
           .string()
@@ -2864,7 +2997,16 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused."
+              "The goal (track UUID, synap_list_tracks) it works toward. Implies its project; a different projectId is refused."
+            )
+        ),
+        goalCriterionKeys: launchInput(
+          "launch",
+          z
+            .array(z.string())
+            .optional()
+            .describe(
+              "Keys of its goal's criteria this work is on: copied onto the session, not required there. Your own pass is a CLAIM the goal's judge decides; a check for a person needs the person."
             )
         ),
         trackStage: groupedInput(
@@ -2885,7 +3027,7 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here."
+              "UUID of the entity this session is ABOUT: the issue, feature or task (or a person, company, deal). Its kind is the session's work type. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: confirm one by passing it here."
             )
         ),
         subjectRef: groupedInput(
@@ -2998,7 +3140,7 @@ export function toolDefinitions() {
             z
               .boolean()
               .optional()
-              .describe("With launch: a second run beside a live one.")
+              .describe("With launch: a run beside a live one.")
           )
         ),
         reasoning: groupedInput(
@@ -3103,6 +3245,7 @@ export function toolDefinitions() {
               "DEPRECATED alias — prefer `outcomes`. The concrete deliverables the session should produce, so the goal can stay one line."
             )
         ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -3212,7 +3355,7 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo (the pod's 'tidy its own new work' default, which the person can switch off). Unfiling is always a proposal. REFUSED if the project is not one you can see."
+            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo. Unfiling is always a proposal. REFUSED if the project is not one you can see."
           ),
         moveToWorkspaceId: groupedInput(
           "sessions",
@@ -3229,7 +3372,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "ADOPT this existing session into a TRACK (its UUID from synap_list_tracks), or pass null to UNFILE it from its track; omit to leave it alone. Always a PROPOSAL the person approves. The session must be in the track's project; a session with no project is filed into it. The session is never moved to another space."
+            "ADOPT this session into a goal (track UUID, synap_list_tracks); null UNFILES it; omit to leave it alone. Always a PROPOSAL. It must be in the goal's project (with none, it is filed there); its space never changes."
+          ),
+        goalCriterionKeys: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "ADD criteria of its goal this session works on, by key (not required here). Your pass is a claim the goal's judge decides."
           ),
         trackStage: groupedInput(
           "sessions",
@@ -3808,7 +3957,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. " +
+        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) It files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. " +
         "Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. " +
         "PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. " +
         "`dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. " +
@@ -4689,7 +4838,7 @@ export function toolDefinitions() {
           ),
       }),
     }),
-    // ── Playbooks (reusable session templates) ──────────────────────────────
+    // ── Playbooks ────────────────────────────────────────────────────────────
     defineTool({
       name: "synap_list_playbooks",
       group: "build",
@@ -4702,7 +4851,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
+        "List processes (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
       input: z.object({
         workspaceId: z
           .string()
@@ -4751,7 +4900,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` (templateKind 'Goal process') is a method a project runs as a GOAL (a track) — start it with synap_start_track; `'session'` ('Process') is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
+        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track `playbookId`, which copies its end state and checks; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
       input: z.object({
         profileSlug: z
           .string()
@@ -5067,16 +5216,16 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n" +
-        "• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n" +
+        "THE write door for everything worth remembering. Never classify first: send the structure you have.\n" +
+        "• `text` alone → free text, AI-structured into the right entities (kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
-        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
+        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
         "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
-        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. "Queued that for your review: [Review proposal](<reviewUrl>)" — never report a proposed write as simply done, and never withhold the link.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
+        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS: you MUST give writeReceipt.reviewUrl as a markdown link, and never report it as done.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
         'A REJECTION is a CORRECT outcome — do not retry it: `status: "rejected"` with reason "already-known" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), "no-durable-content" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.',
       input: z.object({
         text: z
@@ -5219,7 +5368,7 @@ export function toolDefinitions() {
             )
             .optional()
             .describe(
-              "PLAN: projects (`projectRef`). An agent's project needs ≥5 evidence entities (`evidenceRefs` in this call + `evidenceEntityIds` you can see); below that it is filed MARKED for the reviewer and never auto-applies."
+              "PLAN: projects (`projectRef`), each with its goal in `tracks`. Under 5 evidence entities (`evidenceRefs` in this call + `evidenceEntityIds` you can see) it is MARKED for the reviewer and never auto-applies."
             )
         ),
         sessions: groupedInput(
@@ -5538,6 +5687,7 @@ export function toolDefinitions() {
           .describe(
             "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
 
@@ -5558,7 +5708,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only after workspace-design four conditions hold and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
+        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only when the space test holds (`workspace-design`) and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
       input: z.object({
         name: z.string().describe("Workspace display name"),
         definition: z
@@ -5666,7 +5816,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a project — a cross-cutting lens for an initiative/venture that organizes entities across workspaces (a workspace is a domain lens; a project cuts across them). workspaceId = its HOME workspace (optional). A PROJECT IS A COMMITMENT WITH GRAVITY: never create one per git-repo, per-feature, or per-task — those are entities (task/plan/note). Pass evidenceEntityIds: ≥5 existing entity ids that would belong to it; with fewer it is filed for review, marked. A project with the same name is reused; a similar one, or the same one still waiting for review, does not block: the create is filed for review showing it, so reuse it instead of making a near-duplicate. An agent call lands as a proposal unless governance has widened it: status="proposed" is SUCCESS — say it is awaiting review, do not retry. The reply field `nextSurface` says how to open its home.',
+        'Create a project, after the person\'s yes: the home of all the work on a big thing (a product, a book, a campaign), opened once, for as long as there is work. New wishes become new goals in it (synap_start_track), never a new project. Small thing: no project, a session is enough; a fact is an entity. workspaceId = its HOME space. Look first (synap_list_projects): the same name is reused, a similar one is filed for review showing it. With its main thing, goal or first sessions, file ONE plan with synap_capture instead (`subjectRef` names the thing). Fewer than 5 evidenceEntityIds only marks it for the reviewer, never refuses it: a project the person asked for may have none. status="proposed" is SUCCESS: it awaits review, do not retry. The reply field `nextSurface` says how to open its home.',
       input: z.object({
         reasoning: z
           .string()
@@ -5678,13 +5828,13 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "The project's HOME workspace (optional — falls back to the user's first workspace if omitted)."
+            "Its HOME space. With none, and no focus, the create is refused: name one, or file a plan."
           ),
         evidenceEntityIds: z
           .array(z.string())
           .optional()
           .describe(
-            "For agents: ≥5 existing, visible entity ids that would belong to this project (its gravity). Fewer ⇒ filed for review, marked; or store it as an entity, or reuse a project."
+            "For agents: existing, visible entity ids that belong to it. Fewer than 5 is marked for the reviewer."
           ),
         usedWorkspaceIds: z
           .array(z.string())
@@ -5692,6 +5842,10 @@ export function toolDefinitions() {
           .describe(
             "Optional: the spaces (workspace ids) this project runs through — its parts of the job. Each is linked like synap_project_use_workspace, once the project exists."
           ),
+        parentProjectId: z
+          .string()
+          .optional()
+          .describe("Project it sits inside (max 4 levels)."),
         colorSlot: z
           .number()
           .min(1)
@@ -5718,7 +5872,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
+        "List the projects you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through), parent, children (sub-projects) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
       input: z.object({
         status: z
           .enum(["active", "archived", "completed"])
@@ -5745,7 +5899,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
+        "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, parent, children (sub-projects), and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
       input: z.object({
         projectId: z.string().describe("Project UUID"),
       }),
@@ -5803,14 +5957,14 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project (a TRACK in tool and field names — say 'goal' to the person), pass a `name` in the person's words, an `endState` (what done looks like, a short paragraph) and 2 to 5 `criteria` (binary checks) — or no criteria for a goal kept open as long as it matters ('keep the newsletter growing'): it then steers by its `direction` (one line) and, only if the person names a number, a `kpi`. Propose the `workKind` and `uncertainty` too: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one rather than starting a twin. Work in it = synap_start_session with its trackId, one session per sitting. A person closes it with a verdict once its criteria are met; a number never closes it. Repeatable work under it = sessions on a playbook, or workers a status starts. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
         projectId: z.string().describe("Project UUID"),
         playbookId: z
           .string()
           .optional()
           .describe(
-            "OPTIONAL, legacy: UUID of a project-scoped playbook (a method with stages). Omit it — a track needs no method."
+            "OPTIONAL: UUID of a goal template (a project-scoped playbook with no stages); its end state and checks are copied."
           ),
         name: z
           .string()
@@ -5821,14 +5975,12 @@ export function toolDefinitions() {
         params: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe(
-            "Only with a playbookId: answers to the method's declared params, by param name. A mistyped value or an unknown name is refused; params with no method are refused."
-          ),
+          .describe("Only with a playbookId: answers to its params, by name."),
         direction: z
           .string()
           .optional()
           .describe(
-            "Optional: where the track is heading, ONE line in the person's words. May be non-verifiable — the verifiable part is each session's outcomes."
+            "Optional: where it is heading, ONE line in the person's words."
           ),
         kpi: z
           .looseObject({
@@ -5839,7 +5991,13 @@ export function toolDefinitions() {
           })
           .optional()
           .describe(
-            "Optional number the track steers by: { label, unit?, target, current? } (numbers). Only if the person names one; never invent a metric."
+            "Optional number it steers by. Only if the person names one."
+          ),
+        home: z
+          .looseObject({})
+          .optional()
+          .describe(
+            "Only when a start asks: the person's choice, { projectId } | { open: true, name } | { withoutSpaces: true }."
           ),
         ...TRACK_GOAL_INPUT,
         ...TRACK_PLACEMENT_INPUT,
@@ -6335,15 +6493,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "Legacy lifecycle label (free text, ≤120 chars). Superseded by tracks for method position: use synap_list_tracks / synap_advance_track. null clears it; omit to leave it."
+            "Legacy label (≤120 chars); a method's position is on its track (synap_list_tracks). null clears."
           ),
         targetDate: z
           .string()
           .nullable()
           .optional()
-          .describe(
-            "Deadline as an ISO-8601 date (e.g. '2026-12-15'). null clears it; omit to leave it."
-          ),
+          .describe("Deadline, ISO-8601 (e.g. '2026-12-15'); null clears."),
         sample: z
           .boolean()
           .optional()
@@ -6361,6 +6517,11 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe("One of its live goals; null clears it."),
+        parentProjectId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Project it sits inside; null clears."),
         hostedOn: z
           .record(z.string(), z.unknown())
           .nullable()
@@ -6588,24 +6749,22 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set a space or project Home",
+        title: "Set a space, project or goal Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
+        'Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z
-          .string()
-          .optional()
-          .describe("The space (workspace UUID). Not with projectId."),
+        workspaceId: z.string().optional().describe("The space (UUID)."),
         projectId: z
           .string()
           .optional()
           .describe(
-            "The project (UUID) instead of a space: its Home is a view, a document or none."
+            "The project (UUID) instead: its Home is a view, a document or none."
           ),
+        trackId: z.string().optional().describe("The goal, like projectId."),
         viewId: z
           .string()
           .optional()
@@ -8257,7 +8416,7 @@ export function toolDefinitions() {
         "FULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n" +
         "`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\n" +
         "Refusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\n" +
-        "Governed like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
+        "Governed like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
       input: z.object({
         reasoning: z
           .string()
@@ -8312,6 +8471,162 @@ export function toolDefinitions() {
           .enum(RULE_STRENGTHS)
           .optional()
           .describe("guidance or must. Omit to keep it."),
+      }),
+    }),
+    defineTool({
+      name: "synap_create_personality",
+      group: "governance",
+      // Files `personality/create`: always a person's approval (a
+      // personality's instructions are prompt text agents wear).
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose a new PERSONALITY: a stored way of working an agent wears on a turn (its instructions, the skills it loads, the tools it prefers). It is never made by you: this files ONE proposal and a person approves or refuses it, always; until then nothing wears it. `proposed` is success, never retry. A personality never grants access. Read the existing ones first (GET /api/hub/personalities); to change one, use synap_update_personality. Refused (`status: refused`, `code`, `error`): a slug already taken (live or archived), a pod-wide one your person may not change, or a key with no agent.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).describe("Its name, as the picker shows it."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_update_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality edit",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose an EDIT of a live personality (one you or your person can wear). Send only the fields that change; the rest is kept. It files ONE proposal: a person sees the text before and after and approves or refuses it, always. If the personality changes before they approve, the approval is refused and nothing is written: propose again on the current version. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, an edit that changes nothing, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).optional().describe("Its new name."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_archive_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose archiving a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose ARCHIVING a live personality: once a person approves, no agent wears it and it leaves the picker (the row stays; a person can restore it). It files ONE proposal and always waits for a person. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
       }),
     }),
     defineTool({
@@ -8443,7 +8758,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.",
+        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.",
       input: z.object({
         reasoning: z
           .string()
@@ -8540,6 +8855,34 @@ export function toolDefinitions() {
           .describe(
             "Optional: also include this workspace's skills (you must be a member). Omit to use your declared workspace focus, if any; otherwise only pod-wide and your own skills are read."
           ),
+      }),
+    }),
+    defineTool({
+      // K2 W1 (founder decision k2-outside-agents, 22 Dec 2026): the standing
+      // rules for an agent that connects, the same read `synap_orient` and
+      // `synap_start_session` hand over as `standing`. Its rows are the turn's
+      // skill read under the key's own grant (`readStandingForAgent`), so a
+      // key that may load a skill may ask, as LOAD_SKILL.
+      name: "synap_standing",
+      group: "entry",
+      access: fence.LOAD_SKILL,
+      annotations: {
+        title: "Read standing rules",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+      input: z.object({
+        sessionId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this session's space."),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this space."),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -8676,7 +9019,46 @@ export const tools = {
         );
         // The narrow read (`only`) is a machine's poll: the block it asked for, nothing added.
         if (args.only !== undefined) return result;
-        return await withYourTools(result, agentUserId, toolAccess?.keyId);
+        // K2 W1: an agent that connects gets the standing rules of the space
+        // it pins, else of its focus (`standing-reply.ts`).
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(
+          await withYourTools(result, agentUserId, toolAccess?.keyId),
+          {
+            channel: "orient",
+            agentUserId,
+            personUserId: userId,
+            workspaceId: () => orientStandingSpace(args, agentUserId),
+            knownVersion: stringArg(args.standingVersion),
+          }
+        );
+      }
+      if (name === "synap_start_session" && args.launch !== true) {
+        const { executeMCPToolViaHubProtocol } = await import("../adapter.js");
+        const result = await executeMCPToolViaHubProtocol(
+          name,
+          args,
+          userId,
+          apiKeyScopes,
+          sessionUserId,
+          agentUserId,
+          keyType,
+          keyWorkspaceId,
+          signal
+        );
+        // K2 W1: a session the agent starts or is sent back to (deduped)
+        // carries the standing rules of ITS space. A refusal, a proposal or
+        // an error names no session to work in: nothing is added.
+        const started = startedSession(result);
+        if (!started) return result;
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(result, {
+          channel: "session-start",
+          agentUserId,
+          personUserId: userId,
+          workspaceId: started.workspaceId,
+          knownVersion: stringArg(args.standingVersion),
+        });
       }
       if (name === "synap_load_skill") {
         const ref = loadSkillRefArg(args);

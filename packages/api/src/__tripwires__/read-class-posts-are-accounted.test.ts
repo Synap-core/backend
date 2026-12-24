@@ -114,6 +114,11 @@ const LEDGER: Readonly<Record<string, Row>> = {
     disposition: "reads",
     reason: "reads one file entity, calls the transcription provider",
   },
+  "POST /media/transcribe": {
+    disposition: "reads",
+    reason:
+      "calls the transcription provider on the bytes sent, stores nothing (the Synap AI gate makes the person's held AI key on first need, idempotent)",
+  },
   "POST /packages/preflight": {
     disposition: "reads",
     reason: "the write-free preview of /packages/apply",
@@ -134,6 +139,11 @@ const LEDGER: Readonly<Record<string, Row>> = {
   "POST /channels/linkedin-reach/:personId": {
     disposition: "guarded",
     reason: "writes the measured reach (finding 4d8b5f83)",
+  },
+  "POST /commands/:id/run": {
+    disposition: "guarded",
+    reason:
+      "runs an AI command: makes its thread and run and starts a Synap AI turn; a timed-out retry must not run it twice",
   },
   // ── Writes, not wrapped, with the reason (the cap only goes down) ──
   "POST /chat/turns": {

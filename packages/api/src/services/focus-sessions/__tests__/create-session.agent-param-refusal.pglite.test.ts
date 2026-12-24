@@ -109,7 +109,34 @@ beforeAll(async () => {
       ]),
     ]
   );
+  await h.client!.query(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status)
+     values ($1, null, $2, 'Produce Content', 'Produce', $3::jsonb, '{"kind":"none"}'::jsonb, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, 1, 'is-agent', 'active')`,
+    [
+      SUBJECT_PLAYBOOK,
+      USER,
+      JSON.stringify([
+        {
+          name: "platform",
+          label: "Platform",
+          type: "text",
+          required: true,
+          from: "subject.platform",
+        },
+        { name: "angle", label: "Angle", type: "text", required: true },
+        { name: "takes", label: "Takes", type: "number", required: true },
+      ]),
+    ]
+  );
+  await h.client!.query(
+    `insert into entities (id, user_id, type, title, properties)
+     values ($1, $2, 'post', 'Video 01', '{"platform":"Instagram"}'::jsonb)`,
+    [POST, USER]
+  );
 }, 120_000);
+
+const SUBJECT_PLAYBOOK = "55555555-5555-4555-8555-555555555555";
+const POST = "66666666-6666-4666-8666-666666666666";
 
 const start = (goal: string, extra: Record<string, unknown>) =>
   createFocusSession({
@@ -142,6 +169,47 @@ describe("createFocusSession — a missing playbook param an agent left out", ()
     expect(res.status).toBe("created");
     const [row] = await sessions(goal);
     expect(row!.id).toBe(sessionId(res));
+    expect(
+      row!.expected_outputs.filter((o) => o.kind === PARAM_SLOT_KIND)
+    ).toEqual([]);
+  });
+
+  // Plan aad5dabc S7: inferred first, asked once.
+  const about = { templateId: SUBJECT_PLAYBOOK, subjectEntityId: POST };
+
+  it("a person's start with several missing asks ONE form, pre-filled from the subject", async () => {
+    const goal = `Produce ${randomUUID()}`;
+    await start(goal, about);
+    const [row] = await sessions(goal);
+    const slots = row!.expected_outputs.filter(
+      (o) => o.kind === PARAM_SLOT_KIND
+    );
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      label: "Inputs for Produce Content",
+      owner: "human",
+      ask: {
+        mode: "form",
+        form: {
+          fields: [
+            { key: "angle", label: "Angle" },
+            { key: "takes", label: "Takes" },
+            { key: "platform", label: "Platform", initial: "Instagram" },
+          ],
+        },
+      },
+    });
+  });
+
+  it("an agent's start is never refused over what the subject answers, and asks nothing", async () => {
+    const goal = `Produce ${randomUUID()}`;
+    const res = await start(goal, {
+      ...about,
+      agentUserId: AGENT,
+      params: { angle: "behind the scenes", takes: 2 },
+    });
+    expect(res.status).toBe("created");
+    const [row] = await sessions(goal);
     expect(
       row!.expected_outputs.filter((o) => o.kind === PARAM_SLOT_KIND)
     ).toEqual([]);

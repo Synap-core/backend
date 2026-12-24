@@ -19,6 +19,9 @@
  * (each its own key) files one question per person and PR (or wait ref), not
  * one per post (`targetKey`).
  *
+ * A fact with no time in its key (a snapshot has no key, a CI run's key carries
+ * a sha) is about the hold or Wait it would settle: its type and that ref.
+ *
  * ONE PROPOSAL PER FACT: keyed on the fact's key (its event id when it has
  * none) and the person, whatever the proposal's status (a declined one is not
  * asked again), filed under a transaction advisory lock on that key, so two
@@ -97,6 +100,11 @@ export interface FileAcceptFactInput {
   /** The fact's key, when it has one (`observationFactKey`). */
   factKey: string | null;
   fact: AcceptableFact;
+  /**
+   * The hold or Wait ref the fact would settle (`holdDevFactOf`), when it has
+   * one: a fact with no time in its key (a snapshot, a CI run) is about it.
+   */
+  holdTarget?: string | null;
   /** What the person reads: one sentence, and why it is asked. */
   title: string;
   reasoning: string;
@@ -146,7 +154,9 @@ export async function proposeAcceptFact(
   input: FileAcceptFactInput
 ): Promise<{ proposalId: string; created: boolean }> {
   const dedupeKey = acceptFactDedupeKey(input.factKey, input.eventId);
-  const targetKey = acceptFactTarget(input.factKey);
+  const targetKey =
+    acceptFactTarget(input.factKey) ??
+    (input.holdTarget ? `${input.fact.type}|${input.holdTarget}` : null);
   const filing: CreatePendingProposalInput = {
     userId: input.userId,
     workspaceId: input.fact.workspaceId,

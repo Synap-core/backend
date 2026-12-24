@@ -447,5 +447,53 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 55: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
+ *  57  a microphone for any module frame (`frame-dictation.ts`; founder, Dec
+ *      2026: dictation in the room): the live op `dictate` a cell declares
+ *      in its `writes` (only a renderer bundle from Synap stores it). The
+ *      HOST owns the microphone and the pod's transcription door; the frame
+ *      is told `synap:dictation` (`available` or `unavailable`, once it has
+ *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
+ *      `cancel`; or `synap:dictation:ask` to be told the state again, for a frame
+ *      that mounted after the host's first one), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add, or `error` with a reason). The
+ *      vocabulary is the command bar's 52, moved to one shared file. A bundle
+ *      that declares `dictate` needs 57: an older host does not know the op
+ *      and never answers, so it holds the bundle. (Renumbered from 55: main took 55 for the view narrow, #2471 takes 56.)
+ *  58  the command bar at rest (`read-ops.ts`): the person's own reads
+ *      `attention.needsYouCount`, `resources.recentOpened` (`limit`, `kinds`)
+ *      and `launcher.get`. The last two are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). A bundle that reads one needs 58;
+ *      a pod on 57 or less refuses it, so it holds the bundle. (Planned as
+ *      56, but 57 landed first: a pod on 57 lacks these reads, so 56 stays
+ *      unused.)
+ *  59  host items in the command bar (lane B12; founder, 22 Dec 2026: every
+ *      page and app, and actions such as light and dark, from ⌘K;
+ *      `command-bar.ts`): the show message gains `items` (the host's places
+ *      and actions) and the frame may post `synap:command-bar:item` `{ id }`,
+ *      which the host runs when the id was in its last show. A bundle whose
+ *      bar draws items needs 59: a host on 58 sends none. From 59 the shape
+ *      also holds an item's fields and the most items a show carries.
+ *      (Numbered 58 at first: #2410 took 57 and #2471's launcher reads
+ *      took 58 before this landed.)
+ *  60  what a board places draws inside it: the reads `cellInstances.get`
+ *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
+ *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
+ *      HTML page the frame draws, answered by the frame read door AS that
+ *      page, under the page's own declaration; a page that declares nothing
+ *      reads nothing, and the page's own budget pays). Both are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
+ *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
+ *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
+ *      60; an older pod refuses them, so it holds the bundle. (Renumbered
+ *      from 57: 57, 58 and 59 landed first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 54;
+export const CELL_BRIDGE_CONTRACT_VERSION = 60;

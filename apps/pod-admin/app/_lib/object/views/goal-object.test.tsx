@@ -30,6 +30,16 @@ const h = vi.hoisted(() => ({
   /** `focusSessions.list({ trackId, nextMove })`: the goal's sessions. */
   sessions: [] as unknown[],
   sessionsAsked: [] as unknown[],
+  /** The address's query. */
+  search: "",
+  /** The goal's Home (`profiles.getEffectiveRenderers` by target): its look. */
+  home: null as unknown,
+  homeError: null as unknown,
+  homeAsked: [] as unknown[],
+  /** `tracks.moveState`: its last move, once it has one. */
+  moveState: undefined as unknown,
+  /** `tracks.criterionPlaybooks`: what can move an open criterion. */
+  playbooks: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -54,7 +64,16 @@ vi.mock("../../../../lib/trpc", () => {
         acceptCriterion: mutation,
         setStatus: mutation,
         reopen: mutation,
+        moveState: query(() => h.moveState),
+        undoMove: mutation,
+        rebuildWorkers: mutation,
+        criterionPlaybooks: query(() => ({
+          playbooks: h.playbooks,
+          subjectId: null,
+        })),
       },
+      playbooks: { run: mutation },
+      entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
         get: query(() => ({
@@ -95,6 +114,25 @@ vi.mock("../../../../lib/trpc", () => {
           installed: h.installed,
         })),
       },
+      profiles: {
+        getEffectiveRenderers: {
+          useQuery: (input: unknown) => {
+            h.homeAsked.push(input);
+            return {
+              data: h.homeError
+                ? undefined
+                : {
+                    attached: { "entity-detail": h.home, "entity-card": null },
+                  },
+              isLoading: false,
+              error: h.homeError,
+              refetch: () => undefined,
+            };
+          },
+        },
+      },
+      workspaces: { list: query(() => []) },
+      documents: { get: query(() => null) },
       // The cell's code, asked only when the bundle carries the cell.
       widgetDefinitions: {
         get: {
@@ -110,6 +148,8 @@ vi.mock("../../../../lib/trpc", () => {
         },
       },
       surfaces: {
+        attach: mutation,
+        create: mutation,
         context: {
           useQuery: () => ({
             data: undefined,
@@ -141,7 +181,7 @@ vi.mock("../../../../lib/trpc", () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => `/open/track/${GOAL}`,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
@@ -158,6 +198,12 @@ vi.mock("../../media/media-view", () => ({
   }) => <img data-media={media.documentId} alt={alt} />,
 }));
 
+// A Home that is a page draws in its own frame: a marker here.
+vi.mock("../content/content-block", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../content/content-block")>()),
+  DocumentContentSection: () => <div data-home-document="" />,
+}));
+
 import { goalCriteriaCount, type GoalLike } from "@synap-core/types/goal";
 import { ObjectPage } from "../object-page";
 import { GoalObject } from "./goal-object";
@@ -165,6 +211,7 @@ import type { ObjectFrame } from "./object-frame";
 import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
 import { en as WORK_MAP_EN } from "../../work-map/copy";
 import { en as GOAL_WORK_EN } from "./goal-work-copy";
+import { en as HOME_EN } from "../../scope-home/copy";
 
 const FRAME: ObjectFrame = {
   loading: (label) => <p>{label}</p>,
@@ -292,6 +339,12 @@ beforeEach(() => {
   h.cellAsked = [];
   h.outputs = [];
   h.sessionsAsked = [];
+  h.search = "";
+  h.playbooks = [];
+  h.moveState = undefined;
+  h.home = null;
+  h.homeError = null;
+  h.homeAsked = [];
   h.sessions = [
     {
       id: "s-1",
@@ -334,6 +387,26 @@ describe("GoalObject — what a goal link lands on", () => {
     const out = render();
     expect(out).not.toContain("Declare done");
     expect(out).toContain(GOAL_WORK_EN["goal.menu.aria"]);
+  });
+
+  it("just moved here: one line with Undo; a worker still paused: its line with Try again; else neither", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.moveState = {
+      undo: "yes",
+      undoUntil: null,
+      pausedWorkers: ["Weekly look"],
+    };
+    h.search = "moved=1";
+    let out = render();
+    expect(out).toContain("Moved to ");
+    expect(out).toContain("Undo");
+    expect(out).toContain("Weekly look");
+    expect(out).toContain("Try again");
+    // Opened again later: only what still needs something.
+    h.search = "";
+    h.moveState = { undo: "yes", undoUntil: null, pausedWorkers: [] };
+    out = render();
+    expect(out).not.toContain('data-testid="goal-moved"');
   });
 
   it("a claimed criterion shows its claim and the judge's Accept / Send back", () => {
@@ -548,11 +621,22 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
     holder: { status: "ok", holder: { waitKind: "answer" } },
   };
+  const LANDING = {
+    id: "9c0d1e2f-0000-4000-8000-000000000007",
+    name: "Landing page",
+    description: null,
+    why: "declared",
+    params: [],
+    workspaceId: SPACE,
+    subjectId: null,
+    blocked: null,
+    runs: { ended: 0, checked: 0 },
+  };
   const ASK2 = { ...ASK, id: "s-ask2", title: "Name the plan" };
   const idx = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
 
-  it("just created: Done when and ONE invitation with the one filled Start work; nothing else", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
+  it("just created, no criterion: Done when and ONE invitation with the one filled Start work; nothing else", () => {
+    h.goal = goalWith([]);
     h.sessions = [];
     const out = render();
     expect(out).toContain(GOAL_WORK_EN["goal.invite.title"]);
@@ -564,6 +648,71 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     expect(filled(out)).toBe(1);
   });
 
+  it("just created with criteria: the first one's Start is the one filled button, no second invitation", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [];
+    h.playbooks = [LANDING];
+    const out = render();
+    expect(idx(out, "goal-invite")).toBe(-1);
+    expect(out.match(/aria-label="Start Landing page"/g)).toHaveLength(1);
+    expect(filled(out)).toBe(1);
+    // The other open criterion is one quiet press away.
+    expect(out.split(`>${GOAL_WORK_EN["goal.next.how"]}<`).length - 1).toBe(1);
+  });
+
+  it("a criterion a session works on shows that session, and the next one leads", () => {
+    h.goal = goalWith([
+      criterion("live", "It is live.", {
+        mark: "under_way",
+        servedBy: [
+          { sessionId: "s-9", title: "Publish the page", status: "active" },
+        ],
+      }),
+      OPEN_CRITERIA[1],
+    ]);
+    h.playbooks = [LANDING];
+    const out = render();
+    const worked = out.slice(
+      out.indexOf("It is live."),
+      out.indexOf("At least one real goal")
+    );
+    expect(worked).toMatch(/Worked on in <button[^>]*>Publish the page</);
+    expect(worked).not.toContain("criterion-next");
+    expect(out.match(/aria-label="Start Landing page"/g)).toHaveLength(1);
+    expect(filled(out)).toBe(1);
+  });
+
+  it("claimed with another check: Accept is the one filled button, beside what was checked", () => {
+    h.goal = goalWith([
+      OPEN_CRITERIA[0],
+      {
+        ...CLAIMED,
+        claim: {
+          ...(CLAIMED as unknown as { claim: object }).claim,
+          sameCheck: false,
+          checkedAs: "Half the fixes",
+          askedAs: "Every must-fix",
+        },
+      },
+    ]);
+    h.playbooks = [LANDING];
+    const out = render();
+    expect(filled(out)).toBe(1);
+    expect(out).toMatch(
+      /<button[^>]*bg-primary text-primary-foreground[^>]*>Accept</
+    );
+    expect(out).toContain("Half the fixes");
+    expect(out).not.toContain(GOAL_WORK_EN["goal.nothingWaits"]);
+  });
+
+  it("claimed, seen by someone who is not its judge: says who it waits on", () => {
+    h.viewerId = STRANGER;
+    h.goal = goalWith([CLAIMED]);
+    const out = render();
+    expect(out).toContain("Waits on Antoine Servant to accept it.");
+    expect(out).not.toMatch(/<button[^>]*>Accept</);
+  });
+
   it("waiting on you: the first ask carries the one filled verb, the others a quiet verb", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     h.sessions = [ASK, ASK2];
@@ -573,12 +722,17 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     );
     expect(out.match(/<button[^>]*>Decide</g)).toHaveLength(1); // the button
     expect(out.match(/<span[^>]*>Decide</g)).toHaveLength(1); // a quiet verb
+    // One focus: while an ask leads, every criterion's move is a press away.
+    expect(out).not.toContain("criterion-next");
+    expect(out.split(`>${GOAL_WORK_EN["goal.next.how"]}<`).length - 1).toBe(2);
     expect(filled(out)).toBe(1);
     expect(out).not.toContain(GOAL_WORK_EN["goal.start"]);
   });
 
-  it("moving, nothing waits: no filled button, and it says nothing waits on you", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
+  it("moving, nothing waits and nothing to start: no filled button, and it says nothing waits on you", () => {
+    h.goal = goalWith(
+      OPEN_CRITERIA.map((c) => ({ ...c, mark: "under_way", servedBy: [] }))
+    );
     const out = render();
     expect(filled(out)).toBe(0);
     expect(out).toContain(GOAL_WORK_EN["goal.nothingWaits"]);
@@ -663,7 +817,7 @@ describe("GoalObject — the rail and Produced", () => {
     const out = render();
     const rail = out.slice(out.indexOf('data-testid="goal-progress"'));
     expect(rail).toContain("Builder");
-    expect(rail).toContain("2 open sessions");
+    expect(rail).toContain("2 open jobs");
     expect(rail).toContain("Relay");
     expect(rail).toContain("Nothing open");
     // The rail is beside the body, not above it.
@@ -724,5 +878,153 @@ describe("GoalObject — the rail and Produced", () => {
       },
     }));
     expect(render()).toContain("Lessons (100+)");
+  });
+});
+
+describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
+  const PAGE = {
+    surface: { type: "document", id: "0b1c2d3e-0000-4000-8000-000000000009" },
+    body: "html",
+    title: "The landing page",
+  };
+  const ASK = (id: string, title: string) => ({
+    id,
+    status: "active",
+    title,
+    unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
+    holder: { status: "ok", holder: { waitKind: "answer" } },
+  });
+  const filled = (out: string) =>
+    out.match(/bg-primary text-primary-foreground/g)?.length ?? 0;
+  const tabs = (out: string) => out.match(/role="radio"/g)?.length ?? 0;
+  const controls = (out: string) =>
+    out.match(/<button|<a |<input|<summary/g)?.length ?? 0;
+  const chosen = (out: string) =>
+    out.match(/aria-checked="true"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</)?.[1];
+
+  it("no Home: the standard page, no tabs, no invitation to make one", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(h.homeAsked).toContainEqual(
+      expect.objectContaining({ target: { kind: "track", id: GOAL } })
+    );
+    expect(tabs(out)).toBe(0);
+    expect(out).not.toContain('data-testid="goal-home"');
+    expect(out).not.toContain(HOME_EN["home.invite.choose"]);
+    expect(out).toContain("Done when");
+  });
+
+  it("opens on the Home even when something waits, with the one filled button above it", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.home = PAGE;
+    h.sessions = [
+      ASK("s-ask", "Pick the pricing"),
+      ASK("s-2", "Name the plan"),
+    ];
+    const out = render();
+    expect(tabs(out)).toBe(2);
+    expect(chosen(out)).toBe(HOME_EN["home.tab"]);
+    expect(out).toContain("data-home-document");
+    expect(out).not.toContain("Done when");
+    expect(filled(out)).toBe(1);
+    // The button is above the tabs, and names what it opens.
+    expect(out).toContain(">Decide: Pick the pricing<");
+    // The goal's sentence is above both tabs: switching never moves them.
+    expect(out).toContain("Find the universal shape of intended work.");
+    expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
+    // ⋯, the filled button and the two tabs: all the host draws.
+    expect(controls(out)).toBe(4);
+  });
+
+  it("Progress is named in the address: the standard page, its filled button still one, above", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.home = PAGE;
+    h.search = "tab=progress";
+    h.sessions = [
+      ASK("s-ask", "Pick the pricing"),
+      ASK("s-2", "Name the plan"),
+    ];
+    const out = render();
+    expect(chosen(out)).toBe(GOAL_WORK_EN["goal.tab.progress"]);
+    expect(out).not.toContain("data-home-document");
+    expect(out).toContain("Done when");
+    expect(out).toContain('data-testid="goal-needs-you"');
+    expect(filled(out)).toBe(1);
+    expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
+    expect(controls(out)).toBeLessThanOrEqual(15);
+  });
+
+  it("a criterion leads: from the Home the filled button goes to Progress, where Start is", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.home = PAGE;
+    h.sessions = [];
+    const home = render();
+    expect(filled(home)).toBe(1);
+    expect(home).toContain(
+      ">Next: The goal pages are in the apps the founder runs.<"
+    );
+    h.search = "tab=progress";
+    const progress = render();
+    expect(filled(progress)).toBe(1);
+    expect(progress).not.toContain(">Next: ");
+    expect(progress).toContain(GOAL_WORK_EN["goal.next.startPlain"]);
+  });
+
+  it("just created, no criterion: Start work sits above both tabs, once", () => {
+    h.goal = goalWith([]);
+    h.home = PAGE;
+    h.sessions = [];
+    for (const search of ["", "tab=progress"]) {
+      h.search = search;
+      const out = render();
+      expect(filled(out)).toBe(1);
+      expect(out.indexOf(GOAL_WORK_EN["goal.start"])).toBeLessThan(
+        out.indexOf('role="radio"')
+      );
+    }
+  });
+
+  it("a Home that cannot be read is a failure with Retry, never 'no Home'; Progress still works", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.homeError = new Error("500");
+    const out = render();
+    expect(tabs(out)).toBe(2);
+    expect(out).toContain(HOME_EN["home.failedRead"]);
+    expect(out).toMatch(/>(Retry|Try again)</);
+    h.search = "tab=progress";
+    const progress = render();
+    expect(progress).toContain("Done when");
+    expect(progress).not.toContain(HOME_EN["home.failedRead"]);
+  });
+
+  it("a Home this pod cannot draw says so with a quiet act: the header keeps the one filled button", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.home = { body: "cell", cellKey: "cell:gone:page", props: {} };
+    h.sessions = [ASK("s-ask", "Pick the pricing")];
+    const out = render();
+    expect(out).toContain(
+      HOME_EN["home.undrawable.title"].match(/goal \{([^}]+)\}/)![1]
+    );
+    expect(filled(out)).toBe(1);
+  });
+
+  it("a closed goal opens on Progress; its Home is the other tab", () => {
+    h.goal = { ...goalWith(MET_CRITERIA), status: "completed", verdict: "met" };
+    h.home = PAGE;
+    const out = render();
+    expect(chosen(out)).toBe(GOAL_WORK_EN["goal.tab.progress"]);
+    expect(out).toContain("Done when");
+    h.search = "tab=home";
+    expect(render()).toContain("data-home-document");
+  });
+
+  it("beside a page, its tab is the panel's own, never the page's", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.home = PAGE;
+    h.search = "tab=progress";
+    const beside = renderToStaticMarkup(
+      <GoalObject id={GOAL} frame={{ ...FRAME, tabParam: "besideTab" }} />
+    );
+    expect(chosen(beside)).toBe(HOME_EN["home.tab"]);
   });
 });

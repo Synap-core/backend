@@ -19,11 +19,12 @@ import {
   spaceHistoryHref,
   spacePageWidth,
   spaceReadMissing,
-  spaceSourcesHref,
   spaceTabHref,
   spaceTabShown,
-  connectionsTabRedirect,
-  KEYS_HREF,
+  movedTabRedirect,
+  spaceExceptionsHref,
+  spaceKeysHref,
+  spacePeopleHref,
 } from "./space-tabs";
 
 const { en, fr } = SPACE_MAP_CATALOGS;
@@ -35,12 +36,9 @@ describe("the space page's tabs", () => {
   it("open on the Home, keep every tab but the Map", () => {
     expect(SPACE_TABS[0]).toBe("home");
     expect([...SPACE_TABS].sort()).toEqual([
-      "api-keys",
       "extensions",
-      "governance",
       "history",
       "home",
-      "members",
       "overview",
     ]);
   });
@@ -58,7 +56,7 @@ describe("the space page's tabs", () => {
     // The Home is mounted on the page's scope, with its picker control
     // (the invitation's and an undrawable Home's door; lane H3).
     expect(home).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s*\/>/
+      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s+unbound=\{\s*isDefaultHome && \(\s*<DefaultHome\b/
     );
     // The map the Map tab drew before #1755, the same cell, under the Home,
     // focused by the link's ?layer=.
@@ -80,6 +78,14 @@ describe("the space page's tabs", () => {
     // An old map link stays on this page (no redirect to Data any more).
     expect(page).not.toContain("router.replace(");
     expect(page.match(/<SpaceMap\b/g)).toHaveLength(1);
+    // The default Home shows a picture of the map, so the live one is not
+    // drawn under it (never twice); a chosen Home keeps it.
+    expect(home).toMatch(
+      /\{liveMap && \(\s*<section\s+aria-labelledby="scope-home-map"/
+    );
+    expect(page).toMatch(
+      /const liveMap = home\.state !== "loading" && \(!isDefaultHome \|\| !!layer\);/
+    );
   });
 
   it("never prints the space's raw id under its title (finding d63cb782)", () => {
@@ -115,7 +121,7 @@ describe("the space page's width follows the tab shown", () => {
 
 describe("a link to one tab of a space", () => {
   it("names the tab, the first one by omitting ?tab=", () => {
-    expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
+    expect(spaceTabHref("w1", "overview")).toBe("/workspaces/w1?tab=overview");
     expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
   });
 
@@ -125,20 +131,6 @@ describe("a link to one tab of a space", () => {
     );
     expect(spaceHistoryHref("w1", "this-month", "last-7-days")).toBe(
       "/workspaces/w1?tab=history&range=this-month"
-    );
-  });
-
-  it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {
-    const list = source("../../page.tsx");
-    expect(list).toContain('router.push(spaceTabHref(ws.id, "members"))');
-    // The button's own push, right before its words (a row still opens the
-    // space on its map: that push stays).
-    const button = list.slice(
-      0,
-      list.indexOf("Members, keys &amp; governance")
-    );
-    expect(button.slice(button.lastIndexOf("onPress="))).toContain(
-      'spaceTabHref(ws.id, "members")'
     );
   });
 });
@@ -174,7 +166,7 @@ describe("the space page says every word through its catalog", () => {
     expect(catalogProblems(SPACE_MAP_CATALOGS)).toEqual([]);
     const fr = createT("fr", SPACE_MAP_CATALOGS);
     expect(fr("map.tab")).toBe("Carte");
-    expect(fr("space.tab.members")).toBe("Membres");
+    expect(fr("space.door.people")).toBe("Personnes");
   });
 
   it("no English label is written in the page", () => {
@@ -192,9 +184,6 @@ describe("the space page says every word through its catalog", () => {
       "space.tab.history",
       "space.tab.overview",
       "space.tab.extensions",
-      "space.tab.members",
-      "space.tab.apiKeys",
-      "space.tab.governance",
       "space.tabs.label",
     ]) {
       expect(page).toContain(`t("${key}")`);
@@ -232,29 +221,48 @@ describe("the space page says every word through its catalog", () => {
   });
 });
 
-describe("the Connections tab is gone: two doors take its place", () => {
-  it("an old ?tab=connections link goes to Sources filtered to the space", () => {
-    expect(connectionsTabRedirect("connections", "w 1")).toBe(
-      "/sources?space=w%201"
+describe("a tab that moved is a door to its one home, filtered", () => {
+  it("each old ?tab= link goes there", () => {
+    expect(movedTabRedirect("connections", "w 1")).toBe("/sources?space=w%201");
+    expect(movedTabRedirect("members", "w1")).toBe("/members?space=w1");
+    expect(movedTabRedirect("api-keys", "w1")).toBe("/keys?space=w1");
+    expect(movedTabRedirect("api-keys", "w1", "k1")).toBe(
+      "/keys?space=w1&focus=k1"
     );
-    expect(spaceSourcesHref("w1")).toBe("/sources?space=w1");
-    expect(SPACE_TABS).not.toContain("connections");
-  });
-
-  it("any other tab value stays on the page", () => {
-    for (const raw of [null, undefined, "", "members", "map", "nope"]) {
-      expect(connectionsTabRedirect(raw, "w1")).toBeNull();
+    expect(movedTabRedirect("governance", "w1")).toBe("/approvals?space=w1");
+    for (const gone of ["connections", "members", "api-keys", "governance"]) {
+      expect(SPACE_TABS).not.toContain(gone);
     }
   });
 
-  it("the page redirects through it and offers the Sources and Keys doors", () => {
+  it("any other tab value stays on the page", () => {
+    for (const raw of [null, undefined, "", "overview", "map", "nope"]) {
+      expect(movedTabRedirect(raw, "w1")).toBeNull();
+    }
+  });
+
+  it("the page redirects through it and offers the four doors", () => {
     const page = source("../page.tsx");
-    expect(page).toContain("connectionsTabRedirect(tab, id)");
-    expect(page).toContain("href={spaceSourcesHref(id)}");
-    expect(page).toContain("href={KEYS_HREF}");
-    expect(page).toContain('t("space.door.sources")');
-    expect(page).toContain('t("space.door.keys")');
-    expect(KEYS_HREF).toBe("/keys");
-    expect(page).not.toContain("ConnectionsTab");
+    expect(page).toContain(
+      'movedTabRedirect(tab, id, searchParams.get("focus"))'
+    );
+    for (const door of [
+      ["spaceSourcesHref", "space.door.sources"],
+      ["spacePeopleHref", "space.door.people"],
+      ["spaceKeysHref", "space.door.keys"],
+      ["spaceExceptionsHref", "space.door.exceptions"],
+    ]) {
+      expect(page).toContain(`href={${door[0]}(id)}`);
+      expect(page).toContain(`t("${door[1]}")`);
+    }
+    expect(spacePeopleHref("w1")).toBe("/members?space=w1");
+    expect(spaceKeysHref("w1")).toBe("/keys?space=w1");
+    expect(spaceExceptionsHref("w1")).toBe("/approvals?space=w1");
+  });
+
+  it("the Overview draws no raw settings", () => {
+    const overview = source("./overview-tab.tsx");
+    expect(overview).not.toContain("JSON.stringify");
+    expect(overview).not.toContain("<pre");
   });
 });

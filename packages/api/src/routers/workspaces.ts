@@ -96,6 +96,7 @@ import {
   planExtensionSwitch,
   readSpaceExtensions,
 } from "../services/extensions/switch.js";
+import { readDefaultHome } from "../services/extensions/default-home.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
@@ -225,6 +226,7 @@ const coreProcedures = {
             id: workspaceId,
             name: input.name,
             ownerId: ctx.userId,
+            ...(input.description ? { description: input.description } : {}),
             settings,
           },
           ctx.userId
@@ -776,6 +778,9 @@ const coreProcedures = {
     .mutation(async ({ input, ctx }) => {
       const gateOpts = {
         userId: ctx.userId,
+        // Named here too, not only by the request (`getActingAgentUserId`):
+        // an agent's start page is always judged as the agent's.
+        agentUserId: ctx.agentUserId ?? undefined,
         workspaceId: input.workspaceId,
         subjectType: "workspace" as const,
         action: "update" as const,
@@ -987,6 +992,18 @@ const coreProcedures = {
     }),
 
   /**
+   * What a space with no chosen Home shows: its extensions, each with one
+   * first step and its records, its own types, and the extensions it could
+   * add (`services/extensions/default-home.ts`).
+   */
+  defaultHome: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      await assertSpaceVisible(input.workspaceId, ctx.userId);
+      return readDefaultHome(input.workspaceId, ctx.userId);
+    }),
+
+  /**
    * Switch an extension off (its kinds and views hidden, its processes paused)
    * or back on (exactly what was hidden and paused, `services/extensions/
    * switch.ts`). No record or link is touched, and each is the other's undo.
@@ -1042,7 +1059,8 @@ const coreProcedures = {
           ...gate.data,
           spaceName: plan.space.name,
           extensionName: plan.name,
-          preview: [plan.preview, ...plan.warnings].join(" "),
+          // Read by whoever reviews it: no other space is named.
+          preview: [plan.preview, ...plan.sharedWarnings].join(" "),
         },
       });
       if ("denied" in perm && perm.denied) {
@@ -1673,7 +1691,8 @@ const coreProcedures = {
       // Purge workspace-scoped content (entities/relations/proposals/documents)
       // and delete the workspace row in ONE transaction, owing the facts of
       // what went (`purgeWorkspaceOwingFacts`). Pod-wide rows (workspaceId IS
-      // NULL) are intentionally left untouched.
+      // NULL) are intentionally left untouched, and a kind they or another
+      // space use moves to another space (`keepKindsUsedElsewhere`).
       const { purged, owed } = await purgeWorkspaceOwingFacts({
         workspaceId: input.workspaceId,
         userId: ctx.userId,
@@ -1815,6 +1834,7 @@ export const workspacesRouter = router({
   setHealthIgnore: coreProcedures.setHealthIgnore,
   extensions: coreProcedures.extensions,
   setExtension: coreProcedures.setExtension,
+  defaultHome: coreProcedures.defaultHome,
   setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,
@@ -1916,7 +1936,13 @@ export async function resolveCatalogTemplateBody(
 
 export async function installTemplateFromCatalog(
   ctx: { userId: string; agentUserId?: string | null },
-  input: { slug: string; workspaceId?: string; proposalId?: string }
+  input: {
+    slug: string;
+    workspaceId?: string;
+    proposalId?: string;
+    /** See `ApplyTemplateInput.itemChoicesMade`. */
+    itemChoicesMade?: boolean;
+  }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
     ctx.userId,
@@ -1931,6 +1957,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    itemChoicesMade: input.itemChoicesMade,
     identity: {
       packageSlug: input.slug,
       proposalId: input.proposalId,

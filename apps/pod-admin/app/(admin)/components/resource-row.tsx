@@ -210,9 +210,13 @@ export function rowClickSelects(
 
 // ─── Standardized states ────────────────────────────────────────────
 
+/** Marked busy: a screen reader and the page-timing runner know it still loads. */
 export function ResourceRowSkeleton({ count = 3 }: { count?: number }) {
   return (
-    <div className="flex flex-col divide-y divide-foreground/[0.05]">
+    <div
+      aria-busy="true"
+      className="flex flex-col divide-y divide-foreground/[0.05]"
+    >
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="flex h-14 items-center gap-3 px-3">
           <div className="h-4 w-4 shrink-0 rounded bg-foreground/10 shimmer-pulse" />

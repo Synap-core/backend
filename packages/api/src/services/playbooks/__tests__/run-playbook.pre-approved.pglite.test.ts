@@ -8,6 +8,11 @@
  * why. The rule is read again at the start: its version must be the
  * playbook's, and it must be the person's own (`principal_owner_id`).
  *
+ * SAFE RUNS (founder decision 6207d8da, 22 Dec 2026): the same eligibility,
+ * with NO rule, starts an agent's run at once when the run door found it safe
+ * (`safeRun`); every case that is not safe (runs elsewhere, declares tools,
+ * nests a playbook, an earlier version allowed) is held exactly as above.
+ *
  * Same harness as `run-playbook.agent-draft.pglite.test.ts` (real
  * `runPlaybook` on PGlite, the executor captured), plus `governance_rules`
  * for the "an earlier version was allowed" read.
@@ -27,6 +32,9 @@ const h = vi.hoisted(() => ({
   granted: [] as unknown[],
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -204,7 +212,7 @@ const allow = (version: number, owner = PERSON, id = RULE) =>
     [id, PLAYBOOK, version, owner]
   );
 
-const agentRun = (preApprovedByRuleId?: string) =>
+const agentRun = (preApprovedByRuleId?: string, safeRun?: boolean) =>
   runPlaybook({
     playbookId: PLAYBOOK,
     workspaceId: WS,
@@ -212,7 +220,10 @@ const agentRun = (preApprovedByRuleId?: string) =>
     agentUserId: AGENT,
     params: { question: "Who sells to bakeries?" },
     ...(preApprovedByRuleId ? { preApprovedByRuleId } : {}),
+    ...(safeRun ? { safeRun: true } : {}),
   });
+/** An agent's run the run door found safe, with no rule. */
+const safeAgentRun = () => agentRun(undefined, true);
 
 describe("an agent's run of a playbook the person allowed beforehand", () => {
   beforeEach(() => allow(3));
@@ -233,7 +244,7 @@ describe("an agent's run of a playbook the person allowed beforehand", () => {
     });
   });
 
-  it("CONTROL — without the rule the same run is held as the person's draft", async () => {
+  it("CONTROL — without the rule, and not found safe by the door (or asked to stay a draft), the same run is held as the person's draft", async () => {
     const r = await agentRun();
     expect(r.held).toBe(true);
     expect(r.heldBecause).toBeUndefined();
@@ -325,5 +336,85 @@ describe("an agent's run of a playbook the person allowed beforehand", () => {
     const r = await agentRun(RULE);
     expect(r.held).toBeUndefined();
     expect(h.dispatched).toHaveLength(1);
+  });
+});
+
+describe("SAFE RUNS — an agent's run on the pod's own data and AI starts with no rule (founder 6207d8da)", () => {
+  it("starts at once: run row running, dispatched once, born accepted as a safe run under no rule", async () => {
+    const r = await safeAgentRun();
+    expect(r.held).toBeUndefined();
+    expect(r.run?.status).toBe("running");
+    expect(h.dispatched).toHaveLength(1);
+    expect(await runsOf(r.session!.id)).toHaveLength(1);
+    // Still the agent's start (origin), accepted at birth.
+    expect(r.session?.origin).toBe("agent");
+    const metadata = await metadataOf(r.session!.id);
+    expect(metadata.heldRun).toBeUndefined();
+    expect(metadata.triage).toMatchObject({
+      acceptedBy: PERSON,
+      via: "safe_run",
+    });
+    expect(metadata.triage).not.toHaveProperty("preApprovedByRuleId");
+  });
+
+  it("Synap AI as the runner, a step done by the run's own runner, and pod-data run tools are safe", async () => {
+    h.playbook = {
+      runner: ["synap_ai", { synapAi: { persona: "researcher" } }],
+      tools: ["get_entity", "synap_list_sessions", "update_document"],
+      stages: [
+        { key: "s", title: "S", runner: "self", tools: ["update_document"] },
+      ],
+    };
+    const r = await safeAgentRun();
+    expect(r.held).toBeUndefined();
+    expect(h.dispatched).toHaveLength(1);
+  });
+
+  it("is held when it declares a tool beyond pod data, with no reason (no rule of the person's was broken)", async () => {
+    for (const [playbook, granted] of [
+      [{ tools: ["gmail"] }, []],
+      [{ tools: ["send_email"] }, []],
+      [{ tools: ["get_entity", "web_search"] }, []],
+      [{}, [{ kind: "tool", id: "gmail", name: "Gmail" }]],
+    ] as const) {
+      h.playbook = playbook as Record<string, unknown>;
+      h.granted = [...granted];
+      const r = await safeAgentRun();
+      expect(r.held).toBe(true);
+      expect(r.heldBecause).toBeUndefined();
+      expect((await metadataOf(r.session!.id)).heldRun).toBeTruthy();
+    }
+    expect(h.dispatched).toHaveLength(0);
+  });
+
+  it("is held when the run goes to another agent or computer", async () => {
+    for (const playbook of [
+      { executor: "external-agent" },
+      { runner: { role: "coder", computer: "devbox" } },
+      { stages: [{ key: "s", title: "S", runner: { engine: "claude-code" } }] },
+    ]) {
+      h.playbook = playbook;
+      const r = await safeAgentRun();
+      expect(r.held).toBe(true);
+    }
+    expect(h.dispatched).toHaveLength(0);
+  });
+
+  it("is held when a step runs another playbook", async () => {
+    h.playbook = {
+      stages: [
+        { key: "s", title: "S", uses: { playbookId: RULE, version: 1 } },
+      ],
+    };
+    const r = await safeAgentRun();
+    expect(r.held).toBe(true);
+    expect(h.dispatched).toHaveLength(0);
+  });
+
+  it("is held, and says so, when the person allowed an EARLIER version: that rule asks again", async () => {
+    await allow(2);
+    const r = await safeAgentRun();
+    expect(r).toMatchObject({ held: true, heldBecause: "version_changed" });
+    expect(h.dispatched).toHaveLength(0);
   });
 });

@@ -37,6 +37,12 @@ export const en = {
   "role.member.editor.line": "Changes what is in their spaces.",
   "role.member.viewer.line": "Sees their spaces.",
 
+  // Roles over the whole pod (Owner and Admin are the vocabulary's words).
+  "role.pod.member.name": "Member",
+  "role.pod.owner.line": "Owns the pod: everything in it.",
+  "role.pod.admin.line": "Runs the pod: everything in it.",
+  "role.pod.member.line": "Access comes from their spaces.",
+
   // A custom role with no description: what it allows, from its levels.
   "role.summary.full": "Everything in {areas}",
   "role.summary.change": "Changes {areas}",
@@ -69,6 +75,9 @@ export const en = {
   // A built-in role leaves no trace: its holders have the same access.
   "role.holders.sameAccess": "Same access as {role}",
   "role.holders.byAccess": "Matched by their access",
+  // A holder given a role that no longer equals it: it keeps the role's name.
+  "role.held.customised": "{role} · customised",
+  "role.held.narrowed": "{role} · narrowed",
   "role.origin.mine": "Only you",
   "role.madeBy": "Made by {name}",
   "role.where": "Where",
@@ -98,6 +107,11 @@ export const fr: Catalog<typeof en> = {
   "role.member.editor.line": "Modifie ce que contiennent ses espaces.",
   "role.member.viewer.line": "Voit ses espaces.",
 
+  "role.pod.member.name": "Membre",
+  "role.pod.owner.line": "Possède le pod : tout ce qu’il contient.",
+  "role.pod.admin.line": "Gère le pod : tout ce qu’il contient.",
+  "role.pod.member.line": "Son accès vient de ses espaces.",
+
   "role.summary.full": "Tout dans {areas}",
   "role.summary.change": "Modifie {areas}",
   "role.summary.see": "Voit {areas}",
@@ -125,6 +139,8 @@ export const fr: Catalog<typeof en> = {
   "role.holders.none": "Personne pour l’instant",
   "role.holders.sameAccess": "Même accès que {role}",
   "role.holders.byAccess": "Reconnus à leur accès",
+  "role.held.customised": "{role} · personnalisé",
+  "role.held.narrowed": "{role} · restreint",
   "role.origin.mine": "Vous seul",
   "role.madeBy": "Créé par {name}",
   "role.where": "Où",

@@ -78,6 +78,8 @@ const EFFECT_TARGET: Record<
   // R5c's acts: a question asked, an answer routed. Neither moves a status.
   ask: null,
   route_answer: null,
+  // S4's act: the merged asks' own doors move them.
+  settle_merged_asks: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */

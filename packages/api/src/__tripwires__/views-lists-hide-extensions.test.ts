@@ -80,6 +80,11 @@ const READERS: Record<string, Reader> = {
     lists: 1,
     why: "the views anchored to a thing; the other names surfaces by id",
   },
+  "packages/api/src/services/surfaces/frame-launcher-reads.ts": {
+    reads: 1,
+    lists: 1,
+    why: "the command bar's Recent: the views the person opened",
+  },
   // ── The helper and the switch ────────────────────────────────────────────
   "packages/api/src/services/extensions/hidden.ts": {
     reads: 2,
@@ -88,6 +93,10 @@ const READERS: Record<string, Reader> = {
   "packages/api/src/services/extensions/contents.ts": {
     reads: 1,
     why: "what an extension brought, hidden or not",
+  },
+  "packages/api/src/services/extensions/label-unlabelled.ts": {
+    reads: 2,
+    why: "whether an unlabelled one was made near an install, and the rows to label by id, hidden or not",
   },
   "packages/api/src/services/extensions/switch.ts": {
     reads: 3,
@@ -114,6 +123,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the view that owns a document, for its title and its access",
   },
+  "packages/api/src/services/document-delete/delete-document.ts": {
+    reads: 1,
+    why: "the view whose canvas a document is, by document id: a refusal to delete it, hidden or not",
+  },
   "packages/api/src/utils/composite-update-caller.ts": {
     reads: 1,
     why: "the row a write names",
@@ -125,6 +138,10 @@ const READERS: Record<string, Reader> = {
   "packages/api/src/services/move-to-space.ts": {
     reads: 1,
     why: "the row a move names",
+  },
+  "packages/api/src/services/focus-sessions/session-record-line.ts": {
+    reads: 1,
+    why: "the name of a view a session just created, by id",
   },
   "packages/api/src/services/view-trust-service.ts": {
     reads: 1,
@@ -196,8 +213,16 @@ const READERS: Record<string, Reader> = {
   },
   // ── Structure: a hidden view must be found, or it would be made twice ────
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
+    reads: 3,
+    why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
+  },
+  "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
-    why: "the template reconcile matches live views by name",
+    why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
+  },
+  "packages/database/src/utils/template-names.ts": {
+    reads: 2,
+    why: "which view is which template item, and the lock on the one renamed: a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,
@@ -212,8 +237,8 @@ const READERS: Record<string, Reader> = {
     why: "a template that extends a space reads all of it",
   },
   "packages/api/src/services/workspace-retire-into.ts": {
-    reads: 1,
-    why: "moving a space off a template takes everything",
+    reads: 2,
+    why: "moving a space off a template takes everything; the other finds, by name, those the target has from its extension",
   },
   "packages/api/src/services/workspace-declared-home.ts": {
     reads: 1,

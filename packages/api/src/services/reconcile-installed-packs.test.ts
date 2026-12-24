@@ -40,6 +40,11 @@ vi.mock(
   })
 );
 
+// The label pass reads the pod's own tables (its own test, with a database).
+vi.mock("./extensions/label-unlabelled.js", () => ({
+  labelUnlabelledRows: vi.fn(async () => ({ labelled: [], doubtful: 0 })),
+}));
+
 import { reconcileInstalledPacks } from "./reconcile-installed-packs.js";
 import type { TemplateCatalogView } from "./template-health.js";
 
@@ -153,6 +158,39 @@ describe("reconcileInstalledPacks", () => {
     }
   );
 
+  it.each([
+    ["the pod was served by the catalog", true, null, "skipped"],
+    ["the pack records a catalog version", false, "h-1", "skipped"],
+    ["the catalog never served either", false, null, "reconciled"],
+  ])(
+    "the pack's built-in copy, when %s",
+    async (_n, catalogReached, version, status) => {
+      playbooksMock.mockResolvedValue({ results: [], missing: [], failed: [] });
+      const out = await reconcileInstalledPacks({
+        workspaceId: "ws-f",
+        ownerId: "u",
+        settings: {
+          packageSlug: "foundation",
+          installedPacks: [
+            { slug: "business-model", version, installedAt: "t0" },
+          ],
+        },
+        resolve: async () =>
+          ({
+            source: "bundle",
+            catalogReached,
+            workspaceDefinition: { profiles: [] },
+            packageDefinition: { playbooks: [] },
+          }) as never,
+        catalog: null,
+      });
+      expect(out.map((o) => o.status)).toEqual([status]);
+      const applied = status === "reconciled" ? 1 : 0;
+      expect(reconcileMock).toHaveBeenCalledTimes(applied);
+      expect(playbooksMock).toHaveBeenCalledTimes(applied);
+    }
+  );
+
   it("WITHHOLDS the version when a playbook failed to converge", async () => {
     playbooksMock.mockResolvedValue({
       results: [],
@@ -200,6 +238,35 @@ describe("reconcileInstalledPacks", () => {
     const bm = out.find((o) => o.slug === "business-model");
     expect(bm?.status).toBe("partial");
     expect(bm?.playbooks?.proposed).toBe(1);
+  });
+
+  it("WITHHOLDS the version when the pack adds a trigger to a playbook, and says what waits", async () => {
+    playbooksMock.mockResolvedValue({
+      results: [
+        {
+          playbookId: "pb-1",
+          name: "Business Model (GRP)",
+          kind: "held",
+          applied: [],
+          ownerOwned: [],
+          held: ["activators"],
+        },
+      ],
+      missing: [],
+      failed: [],
+    });
+    const out = await reconcileInstalledPacks({
+      workspaceId: "ws-f",
+      ownerId: "u",
+      settings: SETTINGS,
+      resolve,
+      catalog: null,
+    });
+    expect(writeMock).not.toHaveBeenCalled();
+    expect(out.find((o) => o.slug === "business-model")).toMatchObject({
+      status: "partial",
+      playbooks: { held: ["Business Model (GRP).activators"] },
+    });
   });
 });
 

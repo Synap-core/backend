@@ -22,9 +22,8 @@
  * itself. Selection lands on the receiver with `?focus=<id>` so it can scroll
  * the row into view + apply the temporary highlight ring. Two routes are
  * decided per row: a PENDING issuer is a decision and goes to Review, and a
- * workspace-scoped API key goes to `/workspaces/<id>?tab=api-keys&focus=<id>`
- * (the pod-wide Keys list skips workspace keys, so focusing one there would
- * show nothing).
+ * workspace-scoped API key goes to `/keys?space=<id>&focus=<id>`, the Keys
+ * list filtered to its space.
  *
  * A member only searches what they can open — proposals, in Review. The
  * other categories' reads are admin procedures and are never sent.
@@ -687,6 +686,13 @@ export function usePodSearch({
 
 // ─── Component ─────────────────────────────────────────────────────
 
+/**
+ * @deprecated Use the one ⌘K bar: `@synap-core/react/command-bar`, or the
+ * `command-bar` renderer cell (decision 9974ccc7, founder 22 Dec 2026).
+ * Kept until its ideas move into the one bar; no new features here.
+ * It still opens as the fallback while the bar cell starts or when it failed
+ * (`_lib/command-bar/resolved-command-bar.tsx`).
+ */
 export function SearchModal({
   isOpen,
   onClose,

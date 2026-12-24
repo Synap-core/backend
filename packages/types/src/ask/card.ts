@@ -111,6 +111,10 @@ function buildAskCopy(locale: Locale) {
     no: t("ask.no"),
     didThis: t("ask.didThis"),
     notMine: t("ask.notMine"),
+    /** An act's "how the pod could do it without you", one line at rest. */
+    nextTime: (line: string): string => t("ask.nextTime", { line }),
+    /** The door to the proposal that would automate it. */
+    automateNextTime: t("ask.automateNextTime"),
     /**
      * "Not mine" said in the room as the person (`unblockOutput`), so the agent
      * that asked reads that the slot came back to it, and why.
@@ -460,6 +464,9 @@ export function describeResolvesWhen(
   }
   const name = opts.name?.trim() ?? "";
   const named = name ? "yes" : "no";
+  if (target.kind === "template") {
+    return t("ask.resolvesWhen.spaceCurrent", { named, name });
+  }
   if (target.kind === "wait") {
     // The stored slot is a KEY or a label: never shown, only a resolved name.
     return target.ref.kind === "answer"
@@ -594,6 +601,8 @@ export function describeAskClosed(
   switch (target.kind) {
     case "date":
       return t("ask.closedBy.date", { time });
+    case "template":
+      return t("ask.closedBy.spaceCurrent", { named, name, time });
     case "wait":
       return target.ref.kind === "answer"
         ? t("ask.closedBy.answered", { named, name, to, time })
@@ -1068,6 +1077,43 @@ export function actView(ask: Ask | null | undefined): ActView | null {
     url,
     host: url ? new URL(url).host || null : null,
     steps: (ask.steps ?? []).map((s) => s.trim()).filter(Boolean),
+  };
+}
+
+/** An act's "next time", as a card draws it. */
+export interface AskNextTimeView {
+  /** "Next time: …", text only. */
+  line: string;
+  /**
+   * The door to the pending proposal that would automate it, or `null` when
+   * the agent filed none. `action` has the door shape of a needs-you action
+   * (`NeedsYouAction`), so a card can carry it as is.
+   */
+  door: {
+    action: { kind: "door"; door: "proposal:review"; label: string };
+    proposalId: string;
+  } | null;
+}
+
+/** What an act says about next time; `null` when it says nothing. */
+export function askNextTimeView(
+  ask: Ask | null | undefined
+): AskNextTimeView | null {
+  const next = ask?.mode === "act" ? ask.nextTime : undefined;
+  const line = next?.line.trim();
+  if (!next || !line) return null;
+  return {
+    line: ASK_COPY.nextTime(line),
+    door: next.proposalId
+      ? {
+          action: {
+            kind: "door",
+            door: "proposal:review",
+            label: ASK_COPY.automateNextTime,
+          },
+          proposalId: next.proposalId,
+        }
+      : null,
   };
 }
 

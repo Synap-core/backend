@@ -58,6 +58,9 @@ const h = vi.hoisted(() => ({
   proposalId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
 }));
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -368,11 +371,16 @@ describe("a GATED manual run keeps its hand-off through the approval", () => {
 });
 
 describe("an agent hands a run only to itself, and the hold keeps it", () => {
-  const asAgent = (agentUserId: string, handToAgentId?: string) =>
+  const asAgent = (
+    agentUserId: string,
+    handToAgentId?: string,
+    draft?: boolean
+  ) =>
     asPerson().run({
       playbookId: PLAYBOOK,
       agentUserId,
       ...(handToAgentId ? { handToAgentId } : {}),
+      ...(draft ? { draft: true } : {}),
     });
 
   it("handing to ANOTHER agent is refused before the gate", async () => {
@@ -394,7 +402,9 @@ describe("an agent hands a run only to itself, and the hold keeps it", () => {
   });
 
   it("control: the same draft WITHOUT the field starts the built-in executor on accept", async () => {
-    const res = await asAgent(AGENT);
+    // Without a hand-off the run is safe and would start at once (founder
+    // decision 6207d8da): it asks to stay a draft, so the hold is tested.
+    const res = await asAgent(AGENT, undefined, true);
     expect(res.status).toBe("draft");
     await startHeldRun(res.session!.id);
     expect(h.dispatched.map((d) => d.ref)).toEqual(["is-agent"]);

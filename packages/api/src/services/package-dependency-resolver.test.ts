@@ -110,8 +110,9 @@ vi.mock("../routers/hub-protocol/utils.js", () => ({
 // A capability dependency's presence check (pod-wide, or in the target
 // space). Nothing is installed in these scenarios; the `found` path is pinned
 // on PGlite by `capabilities/addon.lifecycle.pglite.test.ts`.
-vi.mock("./capabilities/container-address.js", () => ({
-  findContainerByAddress: vi.fn(async () => undefined),
+vi.mock("./capabilities/container-address.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  findInstalledFor: vi.fn(async () => undefined),
 }));
 
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";

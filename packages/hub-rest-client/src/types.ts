@@ -1185,10 +1185,18 @@ export type HubSlotAsk = (
           };
           required?: boolean;
           help?: string;
+          /** The value the field opens with; the person may change it. */
+          initial?: string | number | boolean;
         }>;
       };
     }
-  | { mode: "act"; url?: string; steps?: string[] }
+  | {
+      mode: "act";
+      url?: string;
+      steps?: string[];
+      /** How the pod could do it without the person next time. */
+      nextTime?: { line: string; proposalId?: string };
+    }
   | {
       mode: "provide";
       provide:
@@ -1708,6 +1716,8 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /** The goal (its id) this was copied from: it counts for that goal only. */
+  fromGoal?: string;
 }
 
 /**
@@ -1745,6 +1755,8 @@ export interface UpdateFocusSessionInput {
   trackId?: string | null;
   /** The step key the track pinned. Omitted ⇒ the track's current step. */
   trackStage?: string | null;
+  /** Goal criteria the session works on, ADDED by key (never required there). */
+  goalCriterionKeys?: string[];
   agentUserId?: string;
   reasoning?: string;
 }
@@ -2915,6 +2927,8 @@ export interface CreateProjectInput {
   workspaceId?: string;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** The project this one sits inside (at most 4 levels). */
+  parentProjectId?: string;
   evidenceEntityIds?: string[];
 }
 
@@ -2951,6 +2965,10 @@ export interface HubProject {
   usedWorkspaceIds?: string[];
   /** GET /projects/:id only: the same ids, hydrated. */
   usedWorkspaces?: Array<{ id: string; name: string; domain: string | null }>;
+  /** The project it sits inside; null = none you can see. */
+  parent?: { id: string; name: string; status: string } | null;
+  /** Its direct sub-projects you can see. */
+  children?: Array<{ id: string; name: string; status: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -2967,6 +2985,8 @@ export interface UpdateProjectInput {
   phase?: string | null;
   /** ISO-8601 date. */
   targetDate?: string | null;
+  /** The project this one sits inside; `null` clears it. */
+  parentProjectId?: string | null;
   reasoning?: string;
 }
 
@@ -3597,7 +3617,8 @@ export interface RunPlaybookInput {
    */
   handToAgentId?: string;
   /**
-   * Start a second run although one of this playbook is live on the subject.
+   * Start a second run although one of this playbook is live on the subject,
+   * or with no subject on the same goal criteria.
    * Without it, a live run comes back as `status: "already_running"`.
    */
   startAnother?: boolean;
@@ -3654,7 +3675,8 @@ export type HubRunPlaybookResult =
   | {
       /**
        * Nothing started: you already have a live run of this playbook on the
-       * subject (`live_run`), or an agent's draft of it waits for you
+       * subject, or with no subject on the goal criteria this one names
+       * (`live_run`), or an agent's draft of it waits for you
        * (`draft_awaiting_acceptance`). `session` is that run; `run` its
        * newest ledger row, null for a draft. Pass `startAnother` to start a
        * second run.

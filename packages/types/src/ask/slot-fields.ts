@@ -28,7 +28,7 @@
  */
 import { z } from "zod";
 import { untilProblem } from "../lifecycle/hold.js";
-import { isAskInstant } from "./index.js";
+import { isAskInstant, type Ask } from "./index.js";
 
 // ─── Subject key ────────────────────────────────────────────────────────────
 
@@ -65,6 +65,30 @@ export function normalizeAskSubjectKey(key: string): string {
   return i < 0 ? k : `${k.slice(0, i).toLowerCase()}${k.slice(i)}`;
 }
 
+/**
+ * THE CAUSE of an ask, as `cause:<kind>:<ref>`, or null: two asks with the
+ * same cause are one thing for the person to do, whichever session asked
+ * (plan aad5dabc S4). Only where doing it once is a fact every asker can use:
+ *   - `provide` a connection: `cause:connection:<service>`;
+ *   - `act` naming its `subjectKey`: `cause:act:<subject key>`.
+ * Never a confirm, choose or form (the same words can mean two things in two
+ * sessions), a secret (its answer lets ONE agent read it) or a file (it has no
+ * name). Pure.
+ */
+export function askCauseKeyOf(
+  slot: { ask?: unknown; subjectKey?: unknown } | null | undefined
+): string | null {
+  const ask = slot?.ask as Ask | null | undefined;
+  if (ask?.mode === "provide" && ask.provide.kind === "connection") {
+    const service = ask.provide.service.trim().toLowerCase();
+    return service ? `cause:connection:${service}` : null;
+  }
+  if (ask?.mode === "act" && isAskSubjectKey(slot?.subjectKey)) {
+    return `cause:act:${normalizeAskSubjectKey(slot.subjectKey)}`;
+  }
+  return null;
+}
+
 export const AskSubjectKeySchema = z
   .string()
   .trim()
@@ -81,8 +105,9 @@ export const RESOLVES_WHEN_MOVES_MAX_CHARS = 600;
 
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
   moves: string;
@@ -107,7 +132,7 @@ export const AskResolvesWhenSchema = z
     // `date:` that has since passed must still parse (no `now` here).
     const problem = untilProblem(
       { ...rw, moves: rw.moves.trim() },
-      { field: "resolvesWhen", dateRef: true }
+      { field: "resolvesWhen", dateRef: true, templateRef: true }
     );
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });

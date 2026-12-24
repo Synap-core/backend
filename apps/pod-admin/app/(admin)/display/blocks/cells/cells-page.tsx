@@ -163,7 +163,7 @@ function CellsInner() {
                   color={CELL_MARK.color}
                   title={row.name}
                   chip={t(`cells.origin.${row.origin}`)}
-                  description={row.description ?? t("cells.noDescription")}
+                  description={row.description ?? undefined}
                   foot={
                     <span className="truncate">
                       {[

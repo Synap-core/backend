@@ -89,6 +89,7 @@ export const en = {
   "reading.databaseSize": "Database size",
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
+  "reading.vaultKey": "Vault key",
   "reading.search": "Search",
   "reading.console": "Console",
 
@@ -122,6 +123,7 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
+  "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
   "detail.search.ready": "Answering",
   "detail.search.notReady": "Not answering. The host restarts it by itself",
   "detail.search.degraded":
@@ -208,6 +210,15 @@ export const en = {
   "holdResume.switchedOff": "Asked to switch the old check off",
   "holdResume.switchedOn": "The old check stays on",
   "holdResume.notChanged": "Couldn’t change this setting",
+  "needsYou.title": "Needs-you projection",
+  "needsYou.hint":
+    "Keeps needs-you in one table and compares it with today’s read; nothing reads the table yet.",
+  "needsYou.failed": "Couldn’t read this setting.",
+  "needsYou.on": "On",
+  "needsYou.off": "Off",
+  "needsYou.lastRun":
+    "Last comparison {time}: {count, plural, =0 {no differences} one {# difference} other {# differences}}.",
+  "needsYou.notChanged": "Couldn’t change this setting",
   "thresholds.show": "Change thresholds",
   "thresholds.hide": "Hide thresholds",
   "thresholds.hint":
@@ -321,6 +332,7 @@ export const fr: Catalog<typeof en> = {
   "reading.databaseSize": "Taille de la base de données",
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
+  "reading.vaultKey": "Clé du coffre",
   "reading.search": "Recherche",
   "reading.console": "Console",
 
@@ -356,6 +368,8 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.failed":
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.vaultKey":
+    "Absente : les secrets de signature des webhooks restent en clair",
   "detail.search.ready": "Répond",
   "detail.search.notReady": "Ne répond pas. L’hôte la redémarre de lui-même",
   "detail.search.degraded":
@@ -444,6 +458,15 @@ export const fr: Catalog<typeof en> = {
   "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
   "holdResume.switchedOn": "L’ancienne vérification reste active",
   "holdResume.notChanged": "Impossible de modifier ce réglage",
+  "needsYou.title": "Projection de « Pour vous »",
+  "needsYou.hint":
+    "Garde ce qui vous attend dans une seule table et la compare à la lecture actuelle ; rien ne lit encore la table.",
+  "needsYou.failed": "Impossible de lire ce réglage.",
+  "needsYou.on": "Activée",
+  "needsYou.off": "Arrêtée",
+  "needsYou.lastRun":
+    "Dernière comparaison {time} : {count, plural, =0 {aucune différence} one {# différence} other {# différences}}.",
+  "needsYou.notChanged": "Impossible de modifier ce réglage",
   "thresholds.show": "Modifier les seuils",
   "thresholds.hide": "Masquer les seuils",
   "thresholds.hint":

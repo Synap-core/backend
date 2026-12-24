@@ -18,7 +18,9 @@
  *   - Shown or hidden, it is told so with the page's context and, on a show,
  *     the words the opening was handed (`synap:command-bar`, its `query`) and
  *     pod admin's own pages the viewer may open (its `pages`, frame contract
- *     41, `host-pages.ts`); it
+ *     41, `host-pages.ts`) and its items (its `items`, frame contract 59,
+ *     `host-items.ts`): a pick comes back as `synap:command-bar:item`, run
+ *     by the host only for an id of the last show; it
  *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
  *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
@@ -45,6 +47,7 @@ import {
   commandBarMessage,
   isCommandBarDismiss,
   parseCommandBarDictate,
+  parseCommandBarItem,
   parseFrameHotkey,
   postToFrame,
   FRAME_NAVIGATE_TYPE,
@@ -52,6 +55,7 @@ import {
   type CellBridgeTarget,
   type CommandBarContext,
   type CommandBarDictatedReason,
+  type CommandBarHostItem,
   type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -80,15 +84,18 @@ import {
 } from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
 import { useDictation } from "./input-extras";
+import { dictationReason } from "./voice-model";
 
 /**
  * Where the bar sits, open: the overlay over the page and the box the cell
  * draws in. Shared with the field drawn while the cell starts
- * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ * (`CommandBarStarting`), so the hand-over to the cell does not move. The
+ * approved prototype's scrim (the page's own background at 55%, a 2px blur),
+ * 9vh from the top, 640px wide.
  */
 export const COMMAND_BAR_OVERLAY_CLASS =
-  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
-export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
+  "fixed inset-0 z-[60] flex items-start justify-center bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)] backdrop-blur-[2px] pt-[9vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(640px,92vw)]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
@@ -116,24 +123,17 @@ export function closesCommandBar(
   return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
 }
 
-/** The short code the cell is told when dictation fails (it draws its own words). */
-export function dictationReason(
-  problem: { key: string } | null
-): CommandBarDictatedReason {
-  if (problem?.key === "voice.denied") return "denied";
-  if (
-    problem?.key === "voice.noMicrophone" ||
-    problem?.key === "voice.refused.notConfigured"
-  )
-    return "unavailable";
-  return "failed";
-}
+// The reason code a failed dictation tells the cell lives in `voice-model.ts`
+// (a module frame's dictation tells the same, `use-frame-dictation`).
+export { dictationReason };
 
 export function CommandBarFrame({
   cellKey,
   open,
   query: handedQuery = "",
   pages,
+  items,
+  onItem,
   context,
   onClose,
   onState,
@@ -153,6 +153,13 @@ export function CommandBarFrame({
    * contract 41).
    */
   pages?: readonly CommandBarPage[];
+  /**
+   * Pod admin's own places and actions (`hostItems`), told to the cell with
+   * the show (`items`, frame contract 59).
+   */
+  items?: readonly CommandBarHostItem[];
+  /** Runs one of them: called only with an id of the last show. */
+  onItem?: (id: string) => void;
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -176,6 +183,14 @@ export function CommandBarFrame({
   openRef.current = open;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onItemRef = useRef(onItem);
+  onItemRef.current = onItem;
+  // Read at each show, never a reason to post one again: a second show while
+  // open would wipe what is typed.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // The ids of the last show: the only ones the frame may pick.
+  const sentItemIds = useRef<ReadonlySet<string>>(new Set<string>());
 
   // Dictation (frame contract 52): the cell's sandbox cannot record, so the
   // host does, through the same hook as the host bar and the pod's one door.
@@ -338,6 +353,10 @@ export function CommandBarFrame({
         !!frame && event.source === frame && event.origin === "null";
       if (turnGate && fromFrame && turnGate.receive(event.data)) return;
       void host(event);
+      if (openRef.current && fromFrame) {
+        const pick = parseCommandBarItem(event.data, sentItemIds.current);
+        if (pick) onItemRef.current?.(pick.id);
+      }
       if (openRef.current && closesCommandBar(event, frame))
         onCloseRef.current();
       // Its dictate request: this frame's window only, and only while the
@@ -415,16 +434,17 @@ export function CommandBarFrame({
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(
-      frame,
-      commandBarMessage(
-        open,
-        JSON.parse(contextKey),
-        handedQuery,
-        JSON.parse(pagesKey),
-        dictationAvailableRef.current ? "available" : "unavailable"
-      )
+    const message = commandBarMessage(
+      open,
+      JSON.parse(contextKey),
+      handedQuery,
+      JSON.parse(pagesKey),
+      dictationAvailableRef.current ? "available" : "unavailable",
+      itemsRef.current
     );
+    if (open)
+      sentItemIds.current = new Set((message.items ?? []).map((i) => i.id));
+    postToFrame(frame, message);
     if (open) frameRef.current?.focus({ preventScroll: true });
   }, [open, status, contextKey, handedQuery, pagesKey]);
 

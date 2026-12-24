@@ -127,9 +127,12 @@ function ShowAll({
 export function GoalNeedsYou({
   sessions,
   onOpen,
+  quiet = false,
 }: {
   sessions: GoalSessions;
   onOpen: (sessionId: string) => void;
+  /** The page's header carries the first ask's filled button: none here. */
+  quiet?: boolean;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const [all, setAll] = useState(false);
@@ -159,7 +162,7 @@ export function GoalNeedsYou({
               wrap
               actions={
                 verb ? (
-                  i === 0 ? (
+                  i === 0 && !quiet ? (
                     <Button
                       size="sm"
                       radius="md"
@@ -220,11 +223,14 @@ export function GoalMoving({
   sessions,
   onOpen,
   nothingWaits,
+  aside = false,
 }: {
   sessions: GoalSessions;
   onOpen: (sessionId: string) => void;
   /** Say "Nothing waits on you" (REASSURE) when the goal moves and no ask is open. */
   nothingWaits: boolean;
+  /** A start form is open: the filter waits, unless it is filtering. */
+  aside?: boolean;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const [all, setAll] = useState(false);
@@ -235,9 +241,11 @@ export function GoalMoving({
         <h2 className="text-[13px] font-medium text-foreground">
           {t("goal.moving.title")}
         </h2>
-        {sessions.status === "ready" && sessions.work.moving.length > 0 && (
-          <MovingChip sessions={sessions} wait={wait} onWait={setWait} />
-        )}
+        {sessions.status === "ready" &&
+          sessions.work.moving.length > 0 &&
+          !(aside && wait === ALL_WAITS) && (
+            <MovingChip sessions={sessions} wait={wait} onWait={setWait} />
+          )}
       </div>
       {sessions.status === "loading" && <ResourceRowSkeleton count={2} />}
       {sessions.status === "failed" && (

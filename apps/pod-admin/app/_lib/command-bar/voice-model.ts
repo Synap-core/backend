@@ -12,6 +12,7 @@
  * draws no control: never a dead one.
  */
 
+import type { FrameDictatedReason } from "@synap-core/types/cell-bridge";
 import type { DictationEngine } from "@synap-core/types/dictation";
 
 import type { Words } from "./attach-model";
@@ -34,6 +35,8 @@ export type VoiceDoorStatus =
       engines?: readonly DictationEngine[];
       /** The engine dictation uses now. */
       defaultEngineId?: string | null;
+      /** There is no engine because cloud engines are off for this pod. */
+      cloudOff?: true;
     };
 
 function isEngine(value: unknown): value is DictationEngine {
@@ -58,6 +61,7 @@ export function voiceDoorStatus(
     available?: unknown;
     engines?: unknown;
     defaultEngineId?: unknown;
+    reason?: unknown;
   };
   if (typeof answer.available !== "boolean") return { state: "failed" };
   return {
@@ -69,6 +73,7 @@ export function voiceDoorStatus(
     ...(typeof answer.defaultEngineId === "string"
       ? { defaultEngineId: answer.defaultEngineId }
       : {}),
+    ...(answer.reason === "cloud_off" ? { cloudOff: true as const } : {}),
   };
 }
 
@@ -104,8 +109,25 @@ export function recordingRefusal(recording: { size: number }): Words | null {
   return null;
 }
 
-/** The transcription door's refusal, in words. */
-export function transcribeRefusal(status: number): Words {
+/**
+ * The transcription door's refusal, in words. The body's `code` first
+ * (`media-transcribe.ts` lists them): one status covers several causes.
+ */
+export function transcribeRefusal(status: number, body?: unknown): Words {
+  const code =
+    body && typeof body === "object"
+      ? (body as { code?: unknown }).code
+      : undefined;
+  switch (code) {
+    case "transcription_not_configured":
+      return { key: "voice.refused.notConfigured" };
+    case "cloud_off":
+      return { key: "voice.refused.cloudOff" };
+    case "engine_busy":
+      return { key: "voice.refused.engineBusy" };
+    case "engine_down":
+      return { key: "voice.refused.engineDown" };
+  }
   switch (status) {
     case 401:
       return { key: "voice.refused.signIn" };
@@ -115,8 +137,6 @@ export function transcribeRefusal(status: number): Words {
       return { key: "voice.refused.type" };
     case 429:
       return { key: "voice.refused.budget" };
-    case 503:
-      return { key: "voice.refused.notConfigured" };
     default:
       return { key: "voice.refused.other" };
   }
@@ -139,4 +159,20 @@ export function withDictation(words: string, said: string): string {
 export function recordingFileName(mimeType: string): string {
   const sub = mimeType.split(";")[0]?.split("/")[1]?.trim();
   return `dictation.${sub && /^[a-z0-9]+$/.test(sub) ? sub : "webm"}`;
+}
+
+/**
+ * The short code a cell is told when dictation fails (it draws its own
+ * words): the command bar's cell and any module frame that declares `dictate`.
+ */
+export function dictationReason(
+  problem: { key: string } | null
+): FrameDictatedReason {
+  if (problem?.key === "voice.denied") return "denied";
+  if (
+    problem?.key === "voice.noMicrophone" ||
+    problem?.key === "voice.refused.notConfigured"
+  )
+    return "unavailable";
+  return "failed";
 }

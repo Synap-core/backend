@@ -43,11 +43,12 @@ import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import { replaceKeyGrants } from "./key-grant-change.js";
 import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
+import { SYNAP_AI_KEY_INSTANCE } from "./agent-dispatch/agent-binding.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
 export const SYNAP_AI_CLIENT_ID = "synap-ai";
-/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. */
-export const SYNAP_AI_KEY_INSTANCE = "synap-ai";
+/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. Defined with the reach rule. */
+export { SYNAP_AI_KEY_INSTANCE };
 
 export type SynapAiCeiling =
   | { status: "none" }

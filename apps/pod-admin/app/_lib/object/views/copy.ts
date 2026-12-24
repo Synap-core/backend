@@ -65,6 +65,29 @@ export const en = {
   "session.branches.page.noRoot":
     "Open a session and choose “Open all branches” to see what was opened under it.",
   "session.branches.page.rootFailed": "That session couldn’t be read.",
+  "session.goal.in": "Works toward",
+  "session.goal.because":
+    "Filed there because one of its checks names this playbook.",
+  "session.goal.chooseOne":
+    "This goal has a check that names this playbook. File this work there?",
+  "session.goal.choose":
+    "Several goals have a check that names this playbook. File this work into one?",
+  "session.goal.undo": "Undo",
+  "session.goal.undo.title": "Take this work out of its goal?",
+  "session.goal.undo.confirm": "Take it out",
+  "session.goal.undo.cancel": "Cancel",
+  "session.goal.undo.reopens":
+    "These checks open again, because only this work met them: {list}",
+  "session.goal.undo.staysMet":
+    "These checks stay met, because they were accepted, but this work is no longer in the goal: {list}",
+  "session.goal.undo.jobs.one": "1 smaller job leaves the goal with it",
+  "session.goal.undo.jobs.many": "{n} smaller jobs leave the goal with it",
+  "session.goal.ended": "The goal has ended, so this work stays in it.",
+  "session.goal.file": "File here",
+  "session.goal.fileNamed": "File into {goal}",
+  "session.goal.failed": "Its goal couldn’t be read.",
+  "session.goal.notChanged": "Nothing changed. Try again.",
+  "session.goal.moved": "Its goal was changed since, so nothing was undone.",
   "session.deliverables.lanes": "Delivered by",
   "session.made.title": "What it made",
   "session.made.failed": "What it made couldn’t be read.",
@@ -242,6 +265,8 @@ export const en = {
   "readiness.done": "Done",
   "readiness.skipped": "Skipped",
   "readiness.dropped": "Dropped",
+  "readiness.paused": "Paused",
+  "readiness.cancelled": "Cancelled",
   "work.failed": "Where its work stands couldn’t be read.",
   "work.truncated": "The most recent work on it.",
   "work.continued": "Continued. It is working on it now.",
@@ -384,6 +409,31 @@ export const fr: Catalog<typeof en> = {
   "session.branches.page.noRoot":
     "Ouvrez une session puis « Voir toutes les branches » pour voir ce qui a été ouvert sous elle.",
   "session.branches.page.rootFailed": "Cette session n’a pas pu être lue.",
+  "session.goal.in": "Travaille pour",
+  "session.goal.because":
+    "Classée là parce qu’un de ses critères nomme ce playbook.",
+  "session.goal.chooseOne":
+    "Cet objectif a un critère qui nomme ce playbook. Classer ce travail là ?",
+  "session.goal.choose":
+    "Plusieurs objectifs ont un critère qui nomme ce playbook. Classer ce travail dans l’un d’eux ?",
+  "session.goal.undo": "Annuler",
+  "session.goal.undo.title": "Retirer ce travail de son objectif ?",
+  "session.goal.undo.confirm": "Retirer",
+  "session.goal.undo.cancel": "Ne rien changer",
+  "session.goal.undo.reopens":
+    "Ces critères se rouvrent, car seul ce travail les remplissait : {list}",
+  "session.goal.undo.staysMet":
+    "Ces critères restent remplis, car ils ont été acceptés, mais ce travail n’est plus dans l’objectif : {list}",
+  "session.goal.undo.jobs.one":
+    "1 plus petit travail quitte l’objectif avec lui",
+  "session.goal.undo.jobs.many":
+    "{n} plus petits travaux quittent l’objectif avec lui",
+  "session.goal.ended": "L’objectif est terminé, donc ce travail y reste.",
+  "session.goal.file": "Classer ici",
+  "session.goal.fileNamed": "Classer dans {goal}",
+  "session.goal.failed": "Son objectif n’a pas pu être lu.",
+  "session.goal.notChanged": "Rien n’a changé. Réessayez.",
+  "session.goal.moved": "Son objectif a changé depuis : rien n’a été annulé.",
   "session.deliverables.lanes": "Livré par",
   "session.made.title": "Ce qu’elle a produit",
   "session.made.failed": "Ce qu’elle a produit n’a pas pu être lu.",
@@ -563,6 +613,8 @@ export const fr: Catalog<typeof en> = {
   "readiness.done": "Terminée",
   "readiness.skipped": "Ignorée",
   "readiness.dropped": "Abandonnée",
+  "readiness.paused": "En pause",
+  "readiness.cancelled": "Annulée",
   "work.failed": "L’avancement de son travail n’a pas pu être lu.",
   "work.truncated": "Le travail le plus récent dessus.",
   "work.continued": "Repris. Il y travaille maintenant.",

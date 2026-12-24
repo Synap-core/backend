@@ -26,6 +26,7 @@
 import { createHash } from "node:crypto";
 import {
   db,
+  automations,
   skills,
   workspaces,
   and,
@@ -35,14 +36,27 @@ import {
   eventRepository,
   WorkspaceRepository,
   drizzleSql,
+  templateItemKey,
+  type WorkspaceSettings,
 } from "@synap/database";
 import {
   normalizeSpaceBrief,
   type SpaceBriefRuleRef,
 } from "@synap-core/types/space-brief";
-import { RULE_CATEGORY, readRuleMetadata, type RuleSeed } from "./index.js";
+import {
+  RULE_CATEGORY,
+  detectRuleDivergence,
+  readRuleMetadata,
+  type RuleMetadata,
+  type RuleSeed,
+} from "./index.js";
+import { readRuleAutomationIds } from "./lineage.js";
 import { createRuleGoverned } from "./create.js";
-import { updateRuleGoverned } from "./update.js";
+import { updateRuleGoverned, withRunPolicy } from "./update.js";
+import { compileRuleSentence } from "./compile.js";
+import { applyRuleProjectScope } from "./scope.js";
+import { readRuleSentence } from "./sentence-schema.js";
+import { sameAutomationField } from "../automations/pod-derived-values.js";
 
 export interface TemplateRuleDecl {
   key: string;
@@ -58,6 +72,7 @@ export type TemplateRuleStatus =
   | "conflict" // owner-edited AND the template moved
   | "deleted_by_owner"
   | "offered" // a proposal was filed now, or earlier (ref without ruleId)
+  | "held" // a pod start: it waits for the update a person accepts
   | "denied"
   | "failed";
 
@@ -67,6 +82,8 @@ export interface TemplateRuleOutcome {
   ruleId?: string;
   proposalId?: string;
   reason?: string;
+  /** Kept: a person changed or deleted its automation. A yes writes `answer`. */
+  asks?: { was: string; says: string; answer: string };
 }
 
 function stableStringify(value: unknown): string {
@@ -152,6 +169,7 @@ export function decideTemplateRule(input: {
  * whole-template `packageVersion` stamp when it did not (backend-rules: a
  * marker asserts only what was checked). `conflict` / `kept` /
  * `deleted_by_owner` ARE converged — the owner's choice wins and is reported.
+ * `held` is not: the update that brings it must stay offered.
  * An offer filed THIS pass (`proposalId`) is queued, not applied, so it
  * withholds; an offer remembered from an earlier pass (a declined or pending
  * proposal, ref without ruleId) does not, or one declined offer would keep the
@@ -164,8 +182,68 @@ export function templateRulesConverged(
     (o) =>
       o.status !== "failed" &&
       o.status !== "denied" &&
+      o.status !== "held" &&
       !(o.status === "offered" && o.proposalId)
   );
+}
+
+/**
+ * Does the automation this rule compiled to still exist, with the flow and the
+ * trigger it was compiled with, and run? The rule row says nothing about a person who deleted or
+ * changed the automation itself, and rewriting the rule would bring it back.
+ */
+export async function ruleRunsAsCompiled(
+  ruleId: string,
+  meta: RuleMetadata
+): Promise<boolean> {
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  if ((await detectRuleDivergence(ids, meta)).diverged) return false;
+  // The rule's snapshot covers the flow only. Its trigger is what its own
+  // sentence compiles to, plus the run policy an update carries over.
+  const sentence = readRuleSentence(meta.sentence);
+  const compiled = sentence ? compileRuleSentence(sentence) : null;
+  if (!compiled?.ok) return false;
+  const scoped = applyRuleProjectScope(compiled, meta.scope.projectId);
+  if (!scoped.ok) return false;
+  const { triggerType, triggerConfig } = scoped.compiled.trigger;
+  const rows = await db
+    .select({
+      status: automations.status,
+      triggerType: automations.triggerType,
+      triggerConfig: automations.triggerConfig,
+    })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  // Paused, or archived (what the app's delete does): it does not run at all.
+  return rows.every(
+    (r) =>
+      r.status === "active" &&
+      r.triggerType === triggerType &&
+      sameAutomationField(
+        "triggerConfig",
+        r.triggerConfig,
+        withRunPolicy(triggerConfig, r.triggerConfig)
+      )
+  );
+}
+
+/**
+ * Switched off: a draft, or its automation is paused or archived (what pausing
+ * leaves). A deleted automation is not "off".
+ */
+export async function ruleIsOff(
+  ruleId: string,
+  meta: RuleMetadata
+): Promise<boolean> {
+  if (meta.draft) return true;
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  const rows = await db
+    .select({ status: automations.status })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  return rows.some((r) => r.status === "paused" || r.status === "archived");
 }
 
 /**
@@ -180,6 +258,13 @@ export async function applyTemplateRules(input: {
   /** The template (package slug) — the seed's namespace. */
   templateSlug: string;
   rules: unknown;
+  /**
+   * A pod start, nobody accepting anything: nothing is written. What the
+   * template added or changed is reported `held`.
+   */
+  atStart?: boolean;
+  /** Answer what would be created or updated, and write nothing. */
+  dryRun?: boolean;
 }): Promise<TemplateRuleOutcome[]> {
   const decls = readTemplateRules(input.rules);
   if (decls.length === 0) return [];
@@ -192,6 +277,9 @@ export async function applyTemplateRules(input: {
   if (!ws) throw new Error(`workspace ${input.workspaceId} not found`);
   const rawBrief = (ws.settings as Record<string, unknown> | null)?.onboarding;
   const brief = normalizeSpaceBrief(rawBrief);
+  const taken = (ws.settings as WorkspaceSettings | null)?.templateGiven?.[
+    input.templateSlug
+  ]?.given;
   const refs = new Map<string, SpaceBriefRuleRef>(
     (brief?.rules ?? []).map((r) => [r.key, r])
   );
@@ -256,6 +344,37 @@ export async function applyTemplateRules(input: {
         });
         continue;
       }
+      // Its automation is not as it was compiled: a person changed its hour, or
+      // deleted it. Theirs stays until they take these very words.
+      if (
+        d.action === "update" &&
+        found &&
+        !found.meta.draft &&
+        found.meta.behaviours.length > 0 &&
+        taken?.[templateItemKey.rule(decl.key)] !== seed.hash &&
+        !(await ruleRunsAsCompiled(found.id, found.meta))
+      ) {
+        outcomes.push({
+          key: decl.key,
+          status: "kept",
+          ruleId: found.id,
+          asks: {
+            was: found.meta.intent,
+            says: decl.intent,
+            answer: seed.hash,
+          },
+        });
+        continue;
+      }
+      if (input.dryRun || input.atStart) {
+        const would = d.action === "create" ? "created" : "updated";
+        outcomes.push({
+          key: decl.key,
+          status: input.atStart ? "held" : would,
+          ...(found ? { ruleId: found.id } : {}),
+        });
+        continue;
+      }
       if (d.action === "create") {
         const r = await createRuleGoverned({
           userId: input.userId,
@@ -299,6 +418,8 @@ export async function applyTemplateRules(input: {
             : stored.sentence !== undefined
               ? null
               : undefined,
+        // Paused by its owner stays paused: the door reads absent as "live".
+        ...(stored.draft ? { draft: true } : {}),
         seed,
         auditSource: "template",
       });
@@ -326,6 +447,8 @@ export async function applyTemplateRules(input: {
       });
     }
   }
+
+  if (input.dryRun || input.atStart) return outcomes;
 
   // Refs: one per declared-or-remembered key, declaration order first.
   const ordered: SpaceBriefRuleRef[] = [

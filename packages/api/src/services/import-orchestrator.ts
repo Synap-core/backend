@@ -21,7 +21,10 @@ import {
   readProjectsForModel,
   readVaultStructureContext,
 } from "./import/vault-structure-context.js";
-import type { VaultStructure } from "@synap-core/types/imports";
+import type {
+  ImportChangedBy,
+  VaultStructure,
+} from "@synap-core/types/imports";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import {
@@ -52,24 +55,31 @@ import {
   changedEntityIds,
   classifyImportFiles,
   describeReimport,
+  withIdentityMoves,
   importContentHash,
   importSourceProvider,
   planReimport,
   settleReimportRelations,
+  matchedNoteIds,
+  settleAgainstPod,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
+  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
   readChangedEntities,
   readImportSourceLinks,
+  readMatchedRecordEdges,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
 import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
+  variantTitleKey,
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
@@ -267,6 +277,48 @@ async function readNameMatchedText(
     linkedTo: args.linkedByNameTo,
     current,
   });
+}
+
+/**
+ * A run whose notes are linked to pod records, against what the pod holds
+ * around them (`settleAgainstPod`): a record drawn before is linked, not made
+ * again, and an edge it has is not filed again. A record now linked loses what
+ * was said of the one to be made (`changedBy`, its identity verb), in place.
+ */
+async function settleAgainstMatchedRecords(
+  userId: string,
+  operations: CompositeProposalOperation[],
+  noteRefs: ReadonlyArray<string>,
+  made: {
+    changedBy?: ImportChangedBy;
+    identityResolutionByRef: Record<string, unknown>;
+  }
+): Promise<{
+  operations: CompositeProposalOperation[];
+  stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
+}> {
+  const entityIds = matchedNoteIds(operations, new Set(noteRefs));
+  if (entityIds.length === 0) return { operations, stats: {} };
+  const settled = settleAgainstPod(
+    operations,
+    await readMatchedRecordEdges({ userId, entityIds }),
+    variantTitleKey
+  );
+  for (const ref of settled.linkedRefs) {
+    delete made.changedBy?.[ref];
+    delete made.identityResolutionByRef[ref];
+  }
+  return {
+    operations: settled.operations,
+    stats: {
+      ...(settled.linkedRefs.size > 0
+        ? { drawnBeforeLinked: settled.linkedRefs.size }
+        : {}),
+      ...(settled.existingEdgesSkipped > 0
+        ? { existingEdgesSkipped: settled.existingEdgesSkipped }
+        : {}),
+    },
+  };
 }
 
 /** The run's line for name-matched records whose text it proposes to update. */
@@ -1015,6 +1067,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+      plan: { moved: ReadonlyArray<ReimportMovedRow> };
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -1138,11 +1191,6 @@ export class ImportOrchestrator {
           aiTyped = deep.stats.entityCount;
           mode = "deep";
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
-          summary = buildImportSummary(
-            operations,
-            input.items.map((i) => i.path),
-            { matchedByName: identities.matchedByName }
-          );
         }
       } catch (e) {
         logger.warn(
@@ -1258,13 +1306,6 @@ export class ImportOrchestrator {
           : {}),
         corpusMap: corpusMapSummary,
       };
-      summary = buildImportSummary(
-        operations,
-        input.items.map((i) => i.path),
-        { matchedByName: identities?.matchedByName ?? 0 }
-      );
-      const reimportLine = reimport ? describeReimport(reimport.summary) : "";
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
     // The AI path keys the notes of the new files it read (`src<i>`), and a
@@ -1291,14 +1332,29 @@ export class ImportOrchestrator {
         DEEP_CHANGED_REASON
       );
       operations = reimport.operations;
-      const reimportLine = describeReimport(reimport.summary);
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
     // unchanged file, every dropped item named by its entity id.
-    if (reimport)
+    if (reimport) {
       operations = settleReimportRelations(operations ?? [], reimport);
+      if (runFolds)
+        reimport.summary = withIdentityMoves(
+          reimport.summary,
+          runFolds.plan.moved
+        );
+    }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      operations ?? [],
+      itemRefs,
+      {
+        changedBy: stats.changedBy as ImportChangedBy | undefined,
+        identityResolutionByRef: proposedIdentityResolutionByRef,
+      }
+    );
+    operations = matched.operations;
+    stats = { ...stats, ...matched.stats };
     const vault = await ImportOrchestrator.withVaultStructure(
       operations ?? [],
       {
@@ -1326,8 +1382,6 @@ export class ImportOrchestrator {
       : null;
     if (nameText && nameText.operations.length > 0) {
       operations = [...(operations ?? []), ...nameText.operations];
-      const line = describeNameMatchedText(nameText);
-      if (line) summary = `${summary}, ${line}`;
     }
     if (identities && nameText) {
       identities = withTextUpdates(identities, nameText.rows);
@@ -1336,6 +1390,18 @@ export class ImportOrchestrator {
       ...vault.dispositions,
       ...(nameText?.dispositions ?? {}),
     };
+    // The title says what approving as filed would create.
+    summary = [
+      buildImportSummary(
+        applyGraphDispositions(operations ?? [], dispositions),
+        input.items.map((i) => i.path),
+        { matchedByName: identities?.matchedByName ?? 0 }
+      ),
+      reimport ? describeReimport(reimport.summary) : "",
+      nameText ? describeNameMatchedText(nameText) : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1627,6 +1693,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: corpusMapSummary,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
@@ -2304,6 +2373,7 @@ export class ImportOrchestrator {
     let extractedExcerptRejected = 0;
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
+    const changedBy: ImportChangedBy = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
@@ -2403,6 +2473,9 @@ export class ImportOrchestrator {
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
+      // The chunk's refs are namespaced below: its changes follow them.
+      for (const [ref, changes] of Object.entries(deep.stats.changedBy ?? {}))
+        changedBy[`c${c}_${ref}`] = changes;
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
@@ -2501,10 +2574,19 @@ export class ImportOrchestrator {
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
+      reimport.summary = withIdentityMoves(reimport.summary, ids.plan.moved);
       const settled = settleReimportRelations(reimport.operations, reimport);
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      [...operations],
+      items.map((_, i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`),
+      { changedBy, identityResolutionByRef: proposedIdentityResolutionByRef }
+    );
+    operations.length = 0;
+    for (const op of matched.operations) operations.push(op);
     const vault = await ImportOrchestrator.withVaultStructure([...operations], {
       userId,
       source: input.source,
@@ -2554,7 +2636,7 @@ export class ImportOrchestrator {
     });
     const summary =
       buildImportSummary(
-        operations,
+        applyGraphDispositions(operations, dispositions),
         input.items.map((i) => i.path),
         { matchedByName: identities.matchedByName }
       ) +
@@ -2580,6 +2662,8 @@ export class ImportOrchestrator {
       extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
+      changedBy,
+      ...matched.stats,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
@@ -2791,6 +2875,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: stats.corpusMap,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),

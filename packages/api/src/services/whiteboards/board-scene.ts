@@ -36,7 +36,6 @@ export interface BoardShapeRefs {
   entityId?: string;
   entityType?: string;
   viewId?: string;
-  viewType?: string;
   cellInstanceId?: string;
   cellKey?: string;
   url?: string;
@@ -92,7 +91,7 @@ export interface BoardSceneShape {
   w: number | null;
   h: number | null;
   rotation: number;
-  /** A title or name the props carry (card title, frame name, artboard title). */
+  /** The shape's own title (card, section, artboard). A view or a cell: none, read `refs`. */
   title?: string;
   /** Text content (sticky content, text/geo/note label), capped. */
   text?: string;
@@ -218,6 +217,8 @@ function shapeText(type: string, props: Rec): string | undefined {
 
 function shapeTitle(type: string, props: Rec): string | undefined {
   if (type === "frame") return str(props.name);
+  // A placed view or cell is a reference: its name is read by its id.
+  if (type === "view" || type === "cell") return undefined;
   return str(props.title);
 }
 
@@ -256,9 +257,8 @@ function shapeRefs(type: string, props: Rec): BoardShapeRefs | undefined {
   }
   const viewId = str(props.viewId);
   if (viewId) {
+    // The id alone: its kind and name are read by it.
     refs.viewId = viewId;
-    const viewType = str(props.viewType);
-    if (viewType) refs.viewType = viewType;
   }
   if (type === "cell") {
     // `cellInstanceId: ""` is the documented "no instance" value.
@@ -267,9 +267,11 @@ function shapeRefs(type: string, props: Rec): BoardShapeRefs | undefined {
     const cellKey = str(props.cellKey);
     if (cellKey) refs.cellKey = cellKey;
     const cellProps = cellPropsOf(props.cellProps);
-    const url = cellProps
-      ? (str(cellProps.url) ?? str(cellProps.src))
-      : undefined;
+    // A cell with no instance has no other home for its address.
+    const url =
+      cellProps && !cellInstanceId
+        ? (str(cellProps.url) ?? str(cellProps.src))
+        : undefined;
     if (url) refs.url = url;
     const documentId = cellProps ? str(cellProps.documentId) : undefined;
     if (documentId) refs.documentId = documentId;
