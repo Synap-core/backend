@@ -1299,7 +1299,7 @@ describe("a pod start asks first", () => {
         next: "r2",
       },
       "a link's required mark": {
-        key: (kind) => key.required(`${kind}:${kind}-a:${kind}_r1`),
+        key: (kind) => key.required(`${kind}->${kind}-a:${kind}_r1`),
         clear: `update profile_relations r set metadata = r.metadata - 'required' - 'requiredBy' from profiles p, relation_defs d
                 where p.id = r.source_profile_id and d.id = r.relation_def_id and p.slug = $1 and d.slug like '%_r1'`,
         read: `select r.metadata->>'required' as v from profile_relations r join profiles p on p.id = r.source_profile_id
