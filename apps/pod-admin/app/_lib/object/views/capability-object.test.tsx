@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
     providers: undefined as unknown,
     sessionCalls: [] as unknown[],
     disconnectCalls: [] as unknown[],
+    connectionsFor: undefined as unknown,
   },
 }));
 
@@ -172,7 +173,11 @@ vi.mock("@heroui/react", async (importOriginal) => {
   return { ...real, Switch };
 });
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  // The connected account row returns here from Add a source.
+  usePathname: () => "/objects/capability/cap-1",
+}));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
@@ -254,6 +259,7 @@ beforeEach(() => {
   h.rulesFailed = false;
   h.connectors.providers = undefined;
   h.connectors.sessionCalls.length = 0;
+  h.connectors.connectionsFor = undefined;
 });
 
 describe("a capability whose access to the service is off", () => {
@@ -574,6 +580,53 @@ describe("a capability whose provider account is not connected", () => {
     expect(html).not.toContain("data-provider-connect");
     expect(text(html)).not.toContain("Connect in app");
     expect(html).not.toContain("synap://");
+  });
+
+  it("connected: the accounts are a row of doors, one per account, then Add another (no Disconnect here)", () => {
+    h.card = {
+      ...needsGoogle(),
+      status: "ready",
+      connection: {
+        required: true,
+        kind: "provider",
+        provider: "google",
+        state: "connected",
+      },
+      nextAction: null,
+    };
+    h.connectors.providers = googleRow({
+      connected: true,
+      connectionId: "conn-1",
+    });
+    h.connectors.connectionsFor = {
+      service: { key: "google", name: "Google" },
+      connections: [
+        {
+          id: "conn-1",
+          provider: "google",
+          kind: "account",
+          name: "Google",
+          account: "me@x.test",
+          state: "live",
+        },
+        {
+          id: "conn-2",
+          provider: "google",
+          kind: "account",
+          name: "Google",
+          account: "work@x.test",
+          state: "live",
+        },
+      ],
+      unavailable: [],
+    };
+    const html = render();
+    expect(html).toContain("data-connection-row-section");
+    expect(html).toContain('href="/sources/conn-1"');
+    expect(html).toContain('href="/sources/conn-2"');
+    expect(html).toContain("data-connection-add");
+    expect(html).not.toContain('data-provider-connect="connected"');
+    expect(text(html)).not.toContain("Disconnect");
   });
 
   it("a capability that needs no provider account draws no Account section", () => {
