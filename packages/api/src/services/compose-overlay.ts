@@ -43,6 +43,7 @@ import {
   hasTemplateRecord,
   addTemplateGiven,
   templateItemKey,
+  firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -249,7 +250,11 @@ export async function composeOntoBaseWorkspace(
       await upsertPack(
         db,
         composeTargetWorkspaceId,
-        { slug: overlaySlug!, started: true },
+        {
+          slug: overlaySlug!,
+          started: true,
+          firstInstall: firstInstallMark(input.overlay),
+        },
         { userId }
       );
     const report = await reconcileWorkspaceFromDefinition({
@@ -294,14 +299,21 @@ export async function composeOntoBaseWorkspace(
         await handBack(
           records
             ? (packs) =>
-                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+                withPack(
+                  packs,
+                  {
+                    slug: overlaySlug,
+                    firstInstall: firstInstallMark(input.overlay),
+                  },
+                  new Date().toISOString()
+                )
             : undefined
         );
       } else if (records) {
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug },
+          { slug: overlaySlug, firstInstall: firstInstallMark(input.overlay) },
           { userId }
         );
         // One switched off while this compose was running.
