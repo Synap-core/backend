@@ -5684,6 +5684,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "access_request",
       "command",
       "external_channel",
       "external_webhook",
