@@ -13,6 +13,7 @@ import {
   automations,
   capabilities,
   db,
+  drizzleSql,
   eq,
   inArray,
   isNull,
@@ -196,19 +197,22 @@ async function missingAutomations(ref: CapabilityRef): Promise<SkillReach[]> {
       { automations?: Array<{ name?: unknown }> } | undefined
   )?.automations?.flatMap((a) => (typeof a.name === "string" ? [a.name] : []));
   if (!listed?.length) return [];
+  const named = await db
+    .select({ name: automations.name, workspaceId: automations.workspaceId })
+    .from(automations)
+    .where(
+      inArray(
+        drizzleSql<string>`lower(${automations.name})`,
+        listed.map((n) => n.toLowerCase())
+      )
+    );
   const out: SkillReach[] = [];
   for (const c of containers) {
+    // Where the capability itself lives, and nowhere else.
     const here = new Set(
-      (
-        await db
-          .select({ name: automations.name })
-          .from(automations)
-          .where(
-            c.workspaceId
-              ? eq(automations.workspaceId, c.workspaceId)
-              : isNull(automations.workspaceId)
-          )
-      ).map((a) => a.name.toLowerCase())
+      named
+        .filter((a) => a.workspaceId === c.workspaceId)
+        .map((a) => a.name.toLowerCase())
     );
     const given = readAutomationsGiven(c.metadata);
     for (const name of listed) {
