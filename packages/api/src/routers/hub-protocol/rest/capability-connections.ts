@@ -15,11 +15,13 @@
 import { z } from "zod";
 
 import {
-  addCredential,
+  addCredentialWithKeyUse,
   listCredentials,
   removeCredential,
   updateCredential,
 } from "../../../services/capabilities/capability-connections.js";
+
+import { createHubProtocolCallerContext } from "../utils.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -50,6 +52,19 @@ const CredentialSchema = z.object({
   health: z.enum(["connected", "needs_reauth"]),
   persisted: z.boolean(),
 });
+
+/**
+ * What adding a key did to the capability's tools (see `repoint-stale-key.ts`):
+ * a vault key with no context of its own replaces a tool's GONE fixed key.
+ */
+const KeyUseSchema = z.object({
+  repointed: z.array(z.string()),
+  proposed: z.array(z.object({ toolId: z.string(), proposalId: z.string() })),
+  keptFixedKey: z.array(z.string()),
+  failed: z.array(z.object({ toolId: z.string(), reason: z.string() })),
+});
+
+const AddedCredentialSchema = CredentialSchema.extend({ keyUse: KeyUseSchema });
 
 const ListCredentialsResponseSchema = z.object({
   credentials: z.array(CredentialSchema),
@@ -152,7 +167,10 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       body: AddCredentialRequestSchema,
     },
     responses: {
-      200: { description: "Created credential", schema: CredentialSchema },
+      200: {
+        description: "Created credential, and which tools now read it",
+        schema: AddedCredentialSchema,
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -180,17 +198,38 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      const credential = await addCredential({
-        capabilityId,
-        actorUserId: acting.userId,
-        label: parsed.data.label,
-        value: parsed.data.value,
-        contextType: parsed.data.contextType,
-        contextId: parsed.data.contextId,
-        accountHint: parsed.data.accountHint,
-        isDefault: parsed.data.isDefault,
-        isPodWide: parsed.data.isPodWide,
-      });
+      const keyType = c.get("keyType") as string | undefined;
+      const credential = await addCredentialWithKeyUse(
+        {
+          capabilityId,
+          actorUserId: acting.userId,
+          label: parsed.data.label,
+          value: parsed.data.value,
+          contextType: parsed.data.contextType,
+          contextId: parsed.data.contextId,
+          accountHint: parsed.data.accountHint,
+          isDefault: parsed.data.isDefault,
+          isPodWide: parsed.data.isPodWide,
+        },
+        // The re-point is a `tools.update`, governed as the key's agent (an
+        // agent's key files a proposal), exactly as on the tRPC door.
+        async (patch) => {
+          const ctx = await createHubProtocolCallerContext(
+            acting.userId,
+            c.get("scopes") as string[],
+            null,
+            null,
+            (c.get("sessionId") as string | undefined) ?? null,
+            keyType === "is_internal"
+              ? undefined
+              : ((c.get("agentUserId") as string | undefined) ?? undefined),
+            keyType,
+            c.get("keyWorkspaceId") as string | null | undefined
+          );
+          const { toolsRouter } = await import("../../tools.js");
+          return toolsRouter.createCaller(ctx as never).update(patch);
+        }
+      );
       return c.json(credential, 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";
