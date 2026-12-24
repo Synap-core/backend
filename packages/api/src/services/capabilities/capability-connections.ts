@@ -16,12 +16,6 @@
  */
 
 import { invalidateUrlReaderCache } from "./url-reader-cache.js";
-import {
-  NO_KEY_REPOINT,
-  repointStaleToolKeys,
-  type KeyRepointOutcome,
-  type UpdateToolDoor,
-} from "./repoint-stale-key.js";
 import { randomUUID } from "node:crypto";
 import {
   encryptServerSide,
@@ -1012,32 +1006,6 @@ export async function addCredential(
   } finally {
     invalidateUrlReaderCache();
   }
-}
-
-/**
- * THE add door both callers use (tRPC `capabilities.credentials.add` and Hub
- * REST `POST /capabilities/:id/credentials`): add the key, then, for a vault key
- * with no context of its own, replace a tool's GONE fixed key (never a live
- * one) through one governed `tools.update` each. `updateTool` is required, so a
- * door cannot add a key and forget the re-point.
- */
-export async function addCredentialWithKeyUse(
-  input: Parameters<typeof addCredential>[0],
-  updateTool: UpdateToolDoor
-): Promise<
-  Awaited<ReturnType<typeof addCredential>> & { keyUse: KeyRepointOutcome }
-> {
-  const view = await addCredential(input);
-  const keyUse =
-    input.value && !input.accountHint && !input.contextType && !input.contextId
-      ? await repointStaleToolKeys({
-          capabilityId: input.capabilityId,
-          actorUserId: input.actorUserId,
-          newSecretId: view.id,
-          updateTool,
-        })
-      : NO_KEY_REPOINT;
-  return { ...view, keyUse };
 }
 
 /**
