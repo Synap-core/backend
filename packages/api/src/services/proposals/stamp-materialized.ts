@@ -28,6 +28,7 @@ import {
   focusSessions,
   inArray,
   isNull,
+  ne,
   links,
   LINK_UNIQUE_EDGE_CONFLICT,
   proposals,
@@ -1459,7 +1460,14 @@ export async function stampStoppedReceipt(args: {
       .set({
         data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object('materialized', COALESCE(${proposals.data} -> 'materialized', '{}'::jsonb) || jsonb_build_object('receipt', ${JSON.stringify(receipt)}::jsonb))`,
       })
-      .where(eq(proposals.id, args.proposalId));
+      // Like the other failure writers: a concurrent approval that won keeps
+      // its own receipt.
+      .where(
+        and(
+          eq(proposals.id, args.proposalId),
+          ne(proposals.status, ProposalStatus.APPROVED)
+        )
+      );
   } catch (stampErr) {
     logger.warn(
       { err: stampErr, proposalId: args.proposalId },
