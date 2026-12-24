@@ -15311,6 +15311,13 @@ export interface CompositeCreateEntityOp {
 		connectionId?: string | null;
 		externalId: string;
 		provider: string;
+		/**
+		 * What the source wrote into this record, as digests the declared-record
+		 * refresh reads (`entity_external_links.sync_hash`): stamped on the link
+		 * when the approval creates it, so a later source change can tell the
+		 * source's own values from a person's edit.
+		 */
+		syncHash?: string | null;
 		url?: string | null;
 	}>;
 }
@@ -38759,6 +38766,16 @@ declare const INTAKE_TYPES: readonly [
 		];
 		readonly look: "list";
 		readonly shape: "channel/message";
+	},
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "record";
+		readonly landsAs: readonly [
+		];
+		readonly look: "table";
+		readonly shape: "record/declared";
 	},
 	{
 		readonly arrival: readonly [
