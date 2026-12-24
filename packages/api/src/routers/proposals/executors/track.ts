@@ -255,6 +255,7 @@ export function registerTrackExecutors(): void {
       }
 
       const actor = { userId };
+      const refusals: string[] = [];
       const track = await getTrack(trackId, actor);
       if (!track) {
         throw new TRPCError({
@@ -271,7 +272,49 @@ export function registerTrackExecutors(): void {
         ownerId: project.workspaceId ? undefined : project.userId,
       });
 
-      if (data.participant && typeof data.participant === "object") {
+      if (data.move && typeof data.move === "object") {
+        // To another project: everything the asker read is checked again as
+        // the approver, and only that very move is written.
+        const { toProjectId, fingerprint } = data.move as Record<
+          string,
+          unknown
+        >;
+        if (
+          typeof toProjectId !== "string" ||
+          typeof fingerprint !== "string"
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "The move in this proposal is not readable.",
+          });
+        }
+        const { finishedMove, moveGoal } =
+          await import("../../../services/tracks/goal-move-apply.js");
+        // Moved by an approval that could not close this request: only close
+        // it. The workers it left paused are tried again.
+        const done = await finishedMove(track, input.proposalId, userId);
+        const moved =
+          done ??
+          (await moveGoal({
+            trackId,
+            toProjectId,
+            fingerprint,
+            actor,
+            approval: {
+              proposalId: input.proposalId,
+              agentUserId: proposal.agentUserId ?? null,
+            },
+          }));
+        // The goal moved; a worker that could not follow yet is said.
+        if (moved.status === "moved") {
+          refusals.push(
+            ...moved.pausedWorkers.map(
+              (w) =>
+                `The worker ${w.name ? `"${w.name}"` : "of a playbook you cannot open"} is paused: ${w.why}. Try it again from the goal.`
+            )
+          );
+        }
+      } else if (data.participant && typeof data.participant === "object") {
         // WHO IS ON IT (W3): an agent's participant change, re-checked with
         // the APPROVER as the deciding person (`track-participants.ts`).
         await applyTrackParticipantProposal({
@@ -440,7 +483,7 @@ export function registerTrackExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return { success: true, ...(refusals.length > 0 ? { refusals } : {}) };
     },
   });
 
