@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
