@@ -1,0 +1,470 @@
+/**
+ * Declared record kinds (decision D7 of the sources design): a connected
+ * service brings in ANY kind a tool row declares, by data alone.
+ *
+ * SEAM: a made-up provider (`acme-music`) with a paged list verb, the REAL
+ * handler built from the row, the REAL declared-mapping read and the REAL
+ * shape writer. Only the capability door and the space's kind lookup are
+ * faked. The runner's own behaviour (leases, proposal, upsert) has its suite in
+ * `declared-record-run.test.ts`.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const h = vi.hoisted(() => ({ executeCapability: vi.fn() }));
+
+vi.mock("../capabilities/execute-capability.js", () => ({
+  executeCapability: h.executeCapability,
+}));
+
+import "./google-sync-kinds.js";
+import {
+  declaredRecordHandlers,
+  declaredRecordRefreshPatch,
+  recordKindLookup,
+  recordKindsOfTool,
+  syncKindsFor,
+} from "./declared-record-kinds.js";
+import {
+  SyncReadError,
+  getSyncKinds,
+  type SyncFetchRequest,
+  type SyncKindContext,
+  type SyncKindHandler,
+} from "./sync-kind-registry.js";
+import {
+  readKindMapping,
+  readPath,
+  readText,
+  syncKindMappingSchema,
+} from "./sync-mapping.js";
+import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
+
+const PROVIDER = "acme-music";
+const KEY = "record.playlist";
+
+const MAPPING = {
+  version: 1,
+  shape: "record",
+  form: "declared",
+  read: {
+    verb: "acme_list_playlists",
+    collection: "items",
+    pageMax: 50,
+    params: { limit: "{pageSize}", page: "{pageToken}" },
+  },
+  record: {
+    kind: "playlist",
+    id: "id",
+    title: "name",
+    url: "links.web",
+    properties: { description: "about", owner: "owner.name" },
+    skipWhen: [{ path: "hidden" }],
+  },
+};
+
+function metadata(mapping: unknown = MAPPING, key = KEY) {
+  return { sync: { enabled: true, kinds: { [key]: { mapping } } } };
+}
+
+function handlerFor(meta: Record<string, unknown> = metadata()) {
+  const [handler] = declaredRecordHandlers(PROVIDER, meta);
+  if (!handler) throw new Error("no declared handler");
+  return handler as SyncKindHandler;
+}
+
+function ctxFor(
+  meta: Record<string, unknown> = metadata(),
+  key = KEY
+): SyncKindContext {
+  return {
+    provider: PROVIDER,
+    kind: key,
+    owner: "owner-1",
+    workspaceId: "ws-1",
+    connectionId: "conn-1",
+    kindConfig: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
+    toolId: "tool-1",
+    toolMetadata: meta,
+  };
+}
+
+const INITIAL: SyncFetchRequest = {
+  mode: "initial",
+  since: null,
+  windowStart: "2026-09-17T00:00:00.000Z",
+  windowEnd: "2027-03-15T00:00:00.000Z",
+  pageToken: null,
+  pageSize: 200,
+};
+
+const PAGE_1 = {
+  nextPageToken: "p2",
+  items: [
+    {
+      id: "p1",
+      name: "Morning",
+      about: "Soft start",
+      owner: { name: "Ana" },
+      links: { web: "https://music.example/p1" },
+    },
+    { id: "p2", name: "Focus", about: "Deep work" },
+  ],
+};
+const PAGE_2 = {
+  nextPageToken: null,
+  items: [{ id: "p3", name: "Night" }],
+};
+
+function run(result: Record<string, unknown>) {
+  return { kind: "run", skillId: "s", result, ackState: "applied" };
+}
+
+const lookup = vi.fn();
+
+beforeEach(() => {
+  h.executeCapability.mockReset();
+  h.executeCapability.mockImplementation(
+    async ({ parameters }: { parameters: Record<string, unknown> }) =>
+      run(parameters.page === "p2" ? PAGE_2 : PAGE_1)
+  );
+  lookup.mockReset();
+  lookup.mockResolvedValue(["description", "owner"]);
+  recordKindLookup.propertySlugs = lookup;
+});
+
+describe("a declared record kind lands records with their mapped properties", () => {
+  it("reads every page through the declared verb and writes the declared kind", async () => {
+    const handler = handlerFor();
+    const ctx = ctxFor();
+    const first = await handler.fetchPage(ctx, INITIAL);
+    expect(first.nextPageToken).toBe("p2");
+    const second = await handler.fetchPage(ctx, {
+      ...INITIAL,
+      pageToken: first.nextPageToken,
+    });
+    expect(second.nextPageToken).toBeNull();
+    expect(h.executeCapability.mock.calls[0]![0]).toMatchObject({
+      verbId: "acme_list_playlists",
+      parameters: { limit: 50 },
+    });
+
+    const mapped = handler.mapItems([...first.items, ...second.items], ctx);
+    expect(mapped.skipped).toBe(0);
+    const byTitle = Object.fromEntries(
+      mapped.graph.entities.map((e) => [e.title, e])
+    );
+    expect(mapped.graph.entities).toHaveLength(3);
+    expect(byTitle.Morning).toMatchObject({
+      profileSlug: "playlist",
+      properties: { description: "Soft start", owner: "Ana" },
+      identity: {
+        source: PROVIDER,
+        externalId: "playlist:p1",
+        url: "https://music.example/p1",
+      },
+    });
+    // A property with no value is left out, never written empty.
+    expect(byTitle.Night!.properties).toEqual({});
+    expect(byTitle.Night!.identity.url).toBeNull();
+  });
+
+  it("a second run names the same records the same way: one identity, never two", () => {
+    const handler = handlerFor();
+    const ctx = ctxFor();
+    const graph = emptySyncGraph();
+    for (let n = 0; n < 2; n += 1) {
+      mergeSyncGraph(graph, handler.mapItems(PAGE_1.items, ctx).graph);
+    }
+    expect(graph.entities).toHaveLength(2);
+    const again = handler.mapItems(PAGE_1.items, ctx).graph.entities;
+    expect(again.map((e) => e.identity.externalId)).toEqual([
+      "playlist:p1",
+      "playlist:p2",
+    ]);
+  });
+
+  it("one provider id may name two kinds without meeting", () => {
+    const meta = {
+      sync: {
+        enabled: true,
+        kinds: {
+          "record.playlist": { mapping: MAPPING },
+          "record.track": {
+            mapping: {
+              ...MAPPING,
+              record: { ...MAPPING.record, kind: "track", properties: {} },
+            },
+          },
+        },
+      },
+    };
+    const [playlist, track] = declaredRecordHandlers(PROVIDER, meta);
+    const item = [{ id: "7", name: "Same id" }];
+    const a = playlist!.mapItems(item, ctxFor(meta, "record.playlist"));
+    const b = track!.mapItems(item, ctxFor(meta, "record.track"));
+    expect(a.graph.entities[0]!.identity.externalId).toBe("playlist:7");
+    expect(b.graph.entities[0]!.identity.externalId).toBe("track:7");
+  });
+});
+
+describe("a record that is not whole is skipped, named and counted", () => {
+  it("no id or no title is never written half", () => {
+    const mapped = handlerFor().mapItems(
+      [
+        { id: "ok", name: "Fine" },
+        { name: "No id" },
+        { id: "no-title" },
+        { id: "blank", name: "   " },
+      ],
+      ctxFor()
+    );
+    expect(mapped.graph.entities.map((e) => e.title)).toEqual(["Fine"]);
+    expect(mapped.skipped).toBe(3);
+    expect(mapped.skippedBy).toEqual({ incomplete: 3 });
+  });
+
+  it("the author's skipWhen is counted under its own reason", () => {
+    const mapped = handlerFor().mapItems(
+      [{ id: "h", name: "Hidden", hidden: true }],
+      ctxFor()
+    );
+    expect(mapped.graph.entities).toHaveLength(0);
+    expect(mapped.skippedBy).toEqual({ "skip_when:hidden": 1 });
+  });
+
+  it("text is bounded", () => {
+    const mapped = handlerFor().mapItems(
+      [{ id: "big", name: "T".repeat(5_000), about: "x".repeat(50_000) }],
+      ctxFor()
+    );
+    const e = mapped.graph.entities[0]!;
+    expect(e.title.length).toBe(300);
+    expect((e.properties.description as string).length).toBe(10_000);
+  });
+
+  it("only text goes into a property", () => {
+    const mapped = handlerFor().mapItems(
+      [{ id: "n", name: "Numbers", about: 42, owner: { name: { a: 1 } } }],
+      ctxFor()
+    );
+    expect(mapped.graph.entities[0]!.properties).toEqual({});
+  });
+});
+
+describe("a changed record updates, an unchanged one writes nothing", () => {
+  const stored = { properties: { description: "Old", owner: "Ana" }, title: "T" };
+  it("patches only what differs", () => {
+    expect(
+      declaredRecordRefreshPatch(stored, {
+        properties: { description: "New", owner: "Ana" },
+        title: "T",
+      })
+    ).toEqual({ properties: { description: "New" } });
+    expect(
+      declaredRecordRefreshPatch(stored, {
+        properties: { description: "Old", owner: "Ana" },
+        title: "Renamed",
+      })
+    ).toEqual({ properties: {}, title: "Renamed" });
+  });
+  it("an unchanged record, or one that dropped a value, patches nothing", () => {
+    expect(
+      declaredRecordRefreshPatch(stored, {
+        properties: { description: "Old" },
+        title: "T",
+      })
+    ).toEqual({ properties: {} });
+  });
+});
+
+describe("the space decides: nothing is created, nothing is written elsewhere", () => {
+  it("a property the kind does not declare is refused before anything is read", async () => {
+    lookup.mockResolvedValue(["description"]);
+    const err = await handlerFor()
+      .fetchPage(ctxFor(), INITIAL)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("validation");
+    expect((err as SyncReadError).message).toContain("owner");
+    expect(h.executeCapability).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledWith("playlist", "ws-1", "owner-1");
+  });
+
+  it("a kind the space does not have fails the sync kind with a clear reason", async () => {
+    lookup.mockResolvedValue(null);
+    const err = await handlerFor()
+      .fetchPage(ctxFor(), INITIAL)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("kind_missing");
+    expect((err as SyncReadError).message).toContain('"playlist"');
+    expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+
+  it("a failed lookup is a failure, never an empty read", async () => {
+    lookup.mockRejectedValue(new Error("database down"));
+    await expect(handlerFor().fetchPage(ctxFor(), INITIAL)).rejects.toThrow(
+      "database down"
+    );
+    expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+});
+
+describe("an invalid declaration fails the kind and never falls back", () => {
+  const bad: Array<[string, unknown]> = [
+    [
+      "a prototype key in a path",
+      { ...MAPPING, record: { ...MAPPING.record, title: "constructor.name" } },
+    ],
+    [
+      "a prototype key behind an alternative",
+      { ...MAPPING, record: { ...MAPPING.record, title: "name|__proto__" } },
+    ],
+    [
+      "a property slug that is an identity signal",
+      {
+        ...MAPPING,
+        record: { ...MAPPING.record, properties: { email: "mail" } },
+      },
+    ],
+    [
+      "a property slug that reaches the prototype",
+      {
+        ...MAPPING,
+        record: {
+          ...MAPPING.record,
+          properties: JSON.parse('{"__proto__":"about"}'),
+        },
+      },
+    ],
+    [
+      "too many properties",
+      {
+        ...MAPPING,
+        record: {
+          ...MAPPING.record,
+          properties: Object.fromEntries(
+            Array.from({ length: 41 }, (_, i) => [`p${i}`, "a"])
+          ),
+        },
+      },
+    ],
+    [
+      "no title path",
+      { ...MAPPING, record: { ...MAPPING.record, title: undefined } },
+    ],
+    [
+      "an unknown field",
+      { ...MAPPING, record: { ...MAPPING.record, extra: "x" } },
+    ],
+    [
+      "another kind than its key",
+      { ...MAPPING, record: { ...MAPPING.record, kind: "track" } },
+    ],
+    [
+      "another shape under a record key",
+      {
+        version: 1,
+        shape: "person",
+        form: "contact",
+        read: MAPPING.read,
+        record: { id: "id" },
+      },
+    ],
+  ];
+  for (const [name, mapping] of bad) {
+    it(`${name}`, async () => {
+      const err = await handlerFor(metadata(mapping))
+        .fetchPage(ctxFor(metadata(mapping)), INITIAL)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(SyncReadError);
+      expect((err as SyncReadError).failure.errorClass).toBe("validation");
+      expect(h.executeCapability).not.toHaveBeenCalled();
+    });
+  }
+
+  it("a key with no mapping fails; nothing runs in its place", async () => {
+    const meta = { sync: { enabled: true, kinds: { [KEY]: {} } } };
+    const err = await handlerFor(meta)
+      .fetchPage(ctxFor(meta), INITIAL)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("validation");
+  });
+
+  it("the schema names the reason", () => {
+    const parsed = syncKindMappingSchema.safeParse({
+      ...MAPPING,
+      record: { ...MAPPING.record, title: "constructor.name" },
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("provider data never reaches the prototype", () => {
+  it("a path reads own keys only", () => {
+    expect(readPath({}, "__proto__")).toBeUndefined();
+    expect(readPath({}, "constructor")).toBeUndefined();
+    expect(readPath({ a: {} }, "a.__proto__")).toBeUndefined();
+    expect(readText({ a: { b: "x" } }, "a.b")).toBe("x");
+  });
+
+  it("a provider key named __proto__ is not read as a value", () => {
+    const item = JSON.parse('{"id":"1","name":"N","about":"ok","__proto__":"x"}');
+    const mapped = handlerFor().mapItems([item], ctxFor());
+    expect(mapped.graph.entities[0]!.properties).toEqual({ description: "ok" });
+    expect(({} as Record<string, unknown>).description).toBeUndefined();
+  });
+});
+
+describe("who brings which kind is read from the keys", () => {
+  it("lists the kinds a row declares, in code or not", () => {
+    const meta = {
+      sync: {
+        enabled: true,
+        kinds: {
+          event: {},
+          "record.playlist": { mapping: MAPPING },
+          "record.track": {},
+        },
+      },
+    };
+    expect(recordKindsOfTool(meta)).toEqual(["playlist", "track"]);
+    expect(recordKindsOfTool({})).toEqual([]);
+    expect(recordKindsOfTool(null)).toEqual([]);
+  });
+
+  it("a key that names no safe kind is not a declared record", () => {
+    expect(
+      recordKindsOfTool({ sync: { kinds: { "record.": {}, "record.A": {} } } })
+    ).toEqual([]);
+  });
+});
+
+describe("registered kinds are unchanged", () => {
+  it("a row that declares no record runs exactly the registered kinds", () => {
+    const google = getSyncKinds("google");
+    expect(google.length).toBeGreaterThanOrEqual(3);
+    expect(syncKindsFor("google", { sync: { enabled: true, kinds: {} } })).toEqual(
+      google
+    );
+    expect(syncKindsFor("google", null)).toEqual(google);
+  });
+
+  it("a Google row with a record key runs its own kinds, plus the record", () => {
+    const meta = metadata();
+    const kinds = syncKindsFor("google", meta).map((x) => x.kind);
+    expect(kinds).toEqual([...getSyncKinds("google").map((x) => x.kind), KEY]);
+  });
+
+  it("a provider with no code and no declaration runs nothing", () => {
+    expect(syncKindsFor(PROVIDER, {})).toEqual([]);
+  });
+
+  it("a registered kind's declared mapping is still read as before", () => {
+    const read = readKindMapping("google", "contact", {
+      sync: { kinds: { contact: {} } },
+    });
+    expect(read.status).toBe("built-in");
+  });
+});

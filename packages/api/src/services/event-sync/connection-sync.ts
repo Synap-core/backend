@@ -153,6 +153,10 @@ import {
   tallySkip,
   type SyncSkipCounts,
 } from "./sync-skips.js";
+import {
+  declaredRecordKeys,
+  syncKindsFor,
+} from "./declared-record-kinds.js";
 import "./google-sync-kinds.js";
 import "./storybook-sync.js";
 
@@ -1923,13 +1927,13 @@ export async function runConnectionSync(opts: {
   toolId?: string;
   reason?: SyncTriggerReason;
 }): Promise<RunConnectionSyncResult> {
-  const handlers = getSyncKinds(opts.provider);
-  if (handlers.length === 0) {
-    return { skipped: true, reason: "no_sync_kinds_registered" };
-  }
+  const registered = getSyncKinds(opts.provider);
 
   const tool = await resolveSyncTool(opts);
   if (!tool) {
+    if (registered.length === 0) {
+      return { skipped: true, reason: "no_sync_kinds_registered" };
+    }
     return {
       skipped: true,
       reason: opts.connectionId
@@ -1939,6 +1943,11 @@ export async function runConnectionSync(opts: {
     };
   }
   const metadata = (tool.metadata ?? {}) as ProviderToolMetadata;
+  // The kinds registered in code, then the records this row declares as data.
+  const handlers = syncKindsFor(opts.provider, metadata);
+  if (handlers.length === 0) {
+    return { skipped: true, reason: "no_sync_kinds_registered" };
+  }
   const syncCfg = metadata.sync;
   if (syncCfg?.enabled !== true) {
     return { skipped: true, reason: "sync_disabled", provider: opts.provider };
@@ -2178,7 +2187,34 @@ export async function runScheduledConnectionSyncs(
   const results: Array<
     RunConnectionSyncResult & { toolId: string; error?: string }
   > = [];
-  for (const provider of getSyncProviders()) {
+  const tick = async (
+    provider: string,
+    row: { id: string; workspaceId: string | null; metadata: unknown }
+  ) => {
+    if (!isProviderSyncEnabled(row.metadata)) return;
+    try {
+      const res = await runConnectionSync({
+        provider,
+        toolId: row.id,
+        workspaceId: row.workspaceId,
+        reason,
+      });
+      results.push({ ...res, toolId: row.id });
+    } catch (err) {
+      // One tool row's failure must not starve the rest — but it is REPORTED.
+      logger.error(
+        { err, provider, toolId: row.id },
+        "scheduled connection sync failed"
+      );
+      results.push({
+        provider,
+        toolId: row.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+  const registered = getSyncProviders();
+  for (const provider of registered) {
     // A provider whose every kind is run per call (its source is handed over,
     // not polled) is never ticked.
     if (getSyncKinds(provider).every((h) => h.scheduled === false)) continue;
@@ -2186,29 +2222,21 @@ export async function runScheduledConnectionSyncs(
       where: eq(tools.name, provider),
       columns: { id: true, workspaceId: true, metadata: true },
     });
-    for (const row of rows) {
-      if (!isProviderSyncEnabled(row.metadata)) continue;
-      try {
-        const res = await runConnectionSync({
-          provider,
-          toolId: row.id,
-          workspaceId: row.workspaceId,
-          reason,
-        });
-        results.push({ ...res, toolId: row.id });
-      } catch (err) {
-        // One tool row's failure must not starve the rest — but it is REPORTED.
-        logger.error(
-          { err, provider, toolId: row.id },
-          "scheduled connection sync failed"
-        );
-        results.push({
-          provider,
-          toolId: row.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+    for (const row of rows) await tick(provider, row);
+  }
+  // Tool rows of a provider no code registers, that declare records as data.
+  const declaring = await db.query.tools.findMany({
+    columns: { id: true, name: true, workspaceId: true, metadata: true },
+  });
+  for (const row of declaring) {
+    if (registered.includes(row.name)) continue;
+    if (
+      declaredRecordKeys(row.metadata as Record<string, unknown> | null)
+        .length === 0
+    ) {
+      continue;
     }
+    await tick(row.name, row);
   }
   return results;
 }
@@ -2349,7 +2377,10 @@ async function markQueued(
   );
   const states = await readToolKindStates(tool.id);
   for (const conn of connections) {
-    for (const handler of getSyncKinds(input.provider)) {
+    for (const handler of syncKindsFor(
+      input.provider,
+      tool.metadata as Record<string, unknown> | null
+    )) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
       const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
       if (
