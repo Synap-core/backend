@@ -301,6 +301,40 @@ describe("updates that wait on spaces", () => {
     expect(await open()).toEqual(["2 spaces have an update waiting"]);
   });
 
+  it("Synap's defaults are one line, as on the Updates page, however many spaces are behind on them", async () => {
+    const said = async () =>
+      (
+        await q<{ title: string; body: string }>(
+          `select title, body from notifications where status = 'unread'`
+        )
+      ).rows.map((n) => [n.title, n.body.includes("Synap's defaults")]);
+    await q(`update workspaces set settings = settings - 'baseDefaults'`);
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    const offered = (await listInstalledPackages()).filter(
+      (p) => p.hasUpdate === true
+    );
+    expect(offered.map((p) => [p.name, p.workspaceIds.length])).toEqual([
+      ["Synap's defaults", 2],
+    ]);
+    expect(await said()).toEqual([
+      ["Synap's defaults have an update waiting", false],
+    ]);
+    // Beside a space's own update: the number is the spaces', the defaults a line.
+    await catalog("crm", "h-2");
+    await syncSpaceUpdateNotices();
+    expect(await said()).toEqual([["1 space has an update waiting", true]]);
+    // The defaults are accepted: the number stays, the line goes.
+    await q(
+      `update workspaces set settings = settings || jsonb_build_object('baseDefaults', jsonb_build_object('version', $1::text))`,
+      [await latestBaseDefaultsVersion()]
+    );
+    expect(await syncSpaceUpdateNotices()).toEqual({
+      ...NOTHING,
+      refreshed: 1,
+    });
+    expect(await said()).toEqual([["1 space has an update waiting", false]]);
+  });
+
   it("an admin who leaves is told no more, and a new one is told", async () => {
     await seat(SPACE, OTHER, "editor");
     await catalog("crm", "h-2");
