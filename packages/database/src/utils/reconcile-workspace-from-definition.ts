@@ -1352,7 +1352,12 @@ export async function reconcileWorkspaceFromDefinition(
     if (here && given !== here)
       return leave(key, given ? "edited" : "maybe-edited", line, here, says);
     if (!mayChange(line)) return false;
-    hold(key, says);
+    // Read for the record of an older space: the former software wrote these
+    // when it made the type or the field, or not at all, never again after.
+    // One that is not here may never have come: not known, so it is asked.
+    const mayNeverHaveCome =
+      !!opts.readsGiven && !here && /^(about|starts|role):/.test(key);
+    hold(key, mayNeverHaveCome ? "" : says);
     return true;
   };
   /** Is the space's own template the one of this pass? */

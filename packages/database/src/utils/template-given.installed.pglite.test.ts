@@ -418,6 +418,51 @@ describe("a space older than the record, on a proven version", () => {
     expect(won).not.toHaveProperty("tone");
   });
 
+  it("single values that are not here: asked, unless the former software wrote them at every start", async () => {
+    const one = {
+      ...VERSION_1,
+      profiles: [
+        {
+          ...DEAL,
+          uiHints: { presentation: { shape: "card" } },
+          properties: DEAL.properties.map((p: any) =>
+            p.slug === "amount" ? { ...p, role: "value" } : p
+          ),
+        },
+        QUOTE,
+      ],
+    };
+    await apply(one, { accepted: "install" });
+    await q(
+      `update profiles set ui_hints = ui_hints - 'description' - 'presentation' where slug = 'deal'`
+    );
+    await q(
+      `update property_defs set constraints = constraints - 'defaultValue' where slug = 'stage'`
+    );
+    await forget();
+    await firstStart(one, { definition: one as never });
+    const { given } = await record();
+    const about = key.about("deal");
+    const starts = key.starts("deal", "stage");
+    expect(given).toMatchObject({ [about]: "", [starts]: "" });
+    // What the template says nothing of has no key.
+    expect(given).not.toHaveProperty([key.about("quote")]);
+    expect(given).not.toHaveProperty([key.look("quote")]);
+
+    const r = await apply(one, { accepted: "update" });
+    expect(lines(r)).toMatchObject({ [about]: "unsure", [starts]: "unsure" });
+    const [deal] = await q<{ h: Record<string, unknown> }>(
+      `select ui_hints as h from profiles where slug = 'deal'`
+    );
+    expect(deal!.h).not.toHaveProperty("description");
+    expect(await stage()).not.toHaveProperty("defaultValue");
+    // The look was written again at every start: cleared, and known as such.
+    expect(given[key.look("deal")]).toBeTruthy();
+    // The template says what it said before: it stays away, with no line.
+    expect(lines(r)).not.toHaveProperty([key.look("deal")]);
+    expect(deal!.h).not.toHaveProperty("presentation");
+  });
+
   it("a board that comes from another template, and is not here, is asked about", async () => {
     await forget();
     const withMoved = {
