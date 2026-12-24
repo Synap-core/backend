@@ -98,7 +98,7 @@ export interface ResolvedWorkspaceTemplate {
  * `bentoViewBlocks`, as this did before the split, silently dropped every
  * widget.)
  */
-function toWorkspaceDefinitionInput(
+export function toWorkspaceDefinitionInput(
   pkg: PackageDefinitionOutput
 ): TemplateWorkspaceDefinitionInput {
   return {
