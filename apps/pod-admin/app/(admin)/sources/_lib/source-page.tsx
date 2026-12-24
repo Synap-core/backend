@@ -23,7 +23,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -121,8 +121,11 @@ type Side =
 export function SourcePage({
   connectionId,
   serviceCrumb = null,
+  extras,
 }: {
   connectionId: string;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb?: Crumb | null;
 }) {
@@ -190,7 +193,14 @@ export function SourcePage({
       </PageShell>
     );
   }
-  return <SourceBody connectionId={connectionId} rows={rows} crumbs={crumbs} />;
+  return (
+    <SourceBody
+      connectionId={connectionId}
+      rows={rows}
+      crumbs={crumbs}
+      extras={extras}
+    />
+  );
 }
 
 /**
@@ -232,7 +242,9 @@ function SourceBody({
   connectionId,
   rows,
   crumbs,
+  extras,
 }: {
+  extras?: ReactNode;
   connectionId: string;
   rows: SyncRowInput[];
   crumbs: (title: string) => { label: string; href?: string }[];
@@ -512,6 +524,7 @@ function SourceBody({
             spaceName={spaceName}
           />
         )}
+        {extras}
       </ObjectPage>
     </PageShell>
   );

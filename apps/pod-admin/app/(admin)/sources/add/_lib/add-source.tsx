@@ -46,7 +46,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
@@ -107,6 +107,7 @@ import {
   keyParamOf,
   offerDoor,
   offerOpenDoor,
+  offerSetupNote,
   offersView,
   onlySpace,
   readFlow,
@@ -316,10 +317,34 @@ function useOfferStatus(): (
     if (offer.state === "installable") {
       return { kind: "unknown", label: t("chip.installable") };
     }
+    if (offer.state === "not_offered") {
+      return { kind: "unknown", label: t("chip.notOffered") };
+    }
     return offer.connect === "none"
       ? undefined
       : { kind: "unknown", label: t("chip.toConnect") };
   };
+}
+
+/** A tile: pressable, except one the pod cannot connect yet (no button). */
+function TileFrame({
+  notOffered,
+  onPress,
+  children,
+}: {
+  notOffered: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  return notOffered ? (
+    <div className={`${TILE_CLASS} cursor-default hover:bg-transparent`}>
+      {children}
+    </div>
+  ) : (
+    <button type="button" className={TILE_CLASS} onClick={onPress}>
+      {children}
+    </button>
+  );
 }
 
 const TILE_CLASS =
@@ -462,16 +487,16 @@ function GridStep({ flow }: { flow: FlowState }) {
                 {shown.map((offer) => {
                   const status = statusOf(offer);
                   const openDoor = offerOpenDoor(offer, flow.intent);
+                  const setup = offerSetupNote(offer, isAdmin);
                   return (
                     <li
                       key={offer.key}
                       data-add-offer={offer.key}
                       data-offer-state={offer.state}
                     >
-                      <button
-                        type="button"
-                        className={TILE_CLASS}
-                        onClick={() => follow(offerDoor(offer, flow.intent))}
+                      <TileFrame
+                        notOffered={setup !== null}
+                        onPress={() => follow(offerDoor(offer, flow.intent))}
                       >
                         <ServiceMark
                           service={offer.providerId ?? offer.key}
@@ -502,7 +527,17 @@ function GridStep({ flow }: { flow: FlowState }) {
                             {t("tile.addAnother")}
                           </span>
                         )}
-                      </button>
+                        {setup && (
+                          <span
+                            data-offer-setup={setup}
+                            className="type-meta text-foreground/70"
+                          >
+                            {setup === "admin"
+                              ? t("tile.setup.admin", { service: offer.name })
+                              : t("tile.setup.member")}
+                          </span>
+                        )}
+                      </TileFrame>
                       {openDoor && (
                         <button
                           type="button"

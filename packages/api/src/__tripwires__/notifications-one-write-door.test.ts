@@ -20,118 +20,60 @@
  * removed the reason to bypass. This tripwire removes the possibility.
  *
  * ── DERIVED, not a list ────────────────────────────────────────────────────
- * Every `.ts` under `packages/jobs/src` is scanned. A new worker joins this scan
- * BY EXISTING; there is no array to forget to update. A file that genuinely must
- * write the table names itself in `ALLOWED_DIRECT_WRITERS` below WITH a reason —
- * so the next one still goes red.
+ * Every non-test source file of every package and app is scanned
+ * (`source-scope.ts`), so a new one joins BY EXISTING. The only file that may
+ * insert is the door itself.
  *
- * ── What it does NOT cover, measured ───────────────────────────────────────
- * Granularity is the FILE, not the call site: a file already listed as an
- * allowed writer could add a second direct insert and stay green. It also only
- * sees the literal `insert(notifications`; an insert reached through an alias
- * (`const t = notifications; db.insert(t)`) would slip past. Both are accepted:
- * the realistic regression is someone copying the old pattern verbatim into a
- * new worker, which this catches. Verified by re-introducing a direct insert
- * into a scanned file and watching it go red.
+ * ── What it does NOT cover ─────────────────────────────────────────────────
+ * Granularity is the FILE: the door could grow a second insert and stay green.
+ * Updates and deletes of the table are not restricted here. See
+ * `table-writes.ts` for the insert shapes it cannot see.
  */
 
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { getNotificationDef } from "../notifications/registry.js";
-import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import { REPO } from "./source-scope.js";
+import { at, scanTableWrites, writesIn } from "./table-writes.js";
 
-/** `src/__tripwires__` → src → api → packages → synap-backend. */
-const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
-const JOBS_SRC = join(BACKEND_ROOT, "packages/jobs/src");
-
-/**
- * Files allowed to write `notifications` directly. Each MUST carry a reason.
- *
- * `workers/steps/output.ts` is the one genuine case: it is the automation
- * `notification` OUTPUT step, whose title, body, category and priority are all
- * authored by the USER in automation config. A registry type fixes exactly those
- * fields by design, so routing it through the door would either freeze the
- * user's choices or turn the registry into a pass-through. It is a different
- * shape, not an unfinished migration — see the lane report. Its `type` is
- * `automation.notification`, which is deliberately NOT in the registry and
- * therefore never appears in the settings catalogue, so it cannot produce a
- * lying switch.
- */
-const ALLOWED_DIRECT_WRITERS: Record<string, string> = {
-  "workers/steps/output.ts":
-    "User-authored automation notification output: title/body/category/priority come from automation config, which a registry type fixes by design. Not in the registry, so it never renders a settings switch.",
-};
-
-function walk(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "dist" || name === "__tests__")
-      continue;
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (name.endsWith(".ts") && !name.includes(".test.")) out.push(full);
-  }
-  return out;
-}
-
-const DIRECT_INSERT = /\.insert\(\s*notifications\b/;
+const JOBS_SRC = join(REPO, "packages/jobs/src");
+const TABLE = { name: "notifications", sqlName: "notifications" };
+const DOOR = "packages/api/src/notifications/NotificationService.ts";
 
 describe("TRIPWIRE: notifications have ONE write door", () => {
-  const files = (() => {
-    if (!existsSync(JOBS_SRC)) {
-      throw new Error(
-        `Tripwire cannot read its subject: ${JOBS_SRC}. A moved package must move this test, not silence it.`
-      );
-    }
-    return walk(JOBS_SRC);
-  })();
+  const scan = scanTableWrites(TABLE);
+  const inserts = scan.writes.filter((w) => w.op === "insert");
 
-  it("the scan reached a plausible number of files (non-vacuity)", () => {
-    // A walk that matched zero files would make every assertion below vacuously
-    // true — the exact shape of a tripwire that passes forever guarding nothing.
-    expect(files.length).toBeGreaterThan(20);
+  it("non-vacuity: the walk covers every package and sees the door's insert", () => {
+    expect(scan.visited).toBeGreaterThan(1000);
+    expect(inserts.map((w) => w.file)).toContain(DOOR);
+    // Writes from other packages are seen too (the walk is not jobs-only).
+    for (const prefix of ["packages/jobs/", "packages/database/"]) {
+      expect(scan.writes.some((w) => w.file.startsWith(prefix))).toBe(true);
+    }
   });
 
-  it("the pattern can still see a literal sample of what it hunts (self-check)", () => {
-    expect(DIRECT_INSERT.test("await db.insert(notifications).values({")).toBe(
+  it("self-check: the detector sees a literal sample of what it hunts", () => {
+    const seen = (src: string) =>
+      writesIn("x.ts", src, TABLE).some((w) => w.op === "insert");
+    expect(seen("await db.insert(notifications).values({});")).toBe(true);
+    expect(seen("await tx.insert(schema.notifications).values({});")).toBe(
       true
     );
-    expect(DIRECT_INSERT.test("await db.insert(chatTurns).values({")).toBe(
-      false
+    expect(seen("await db.execute(sql`INSERT INTO notifications (id)`);")).toBe(
+      true
     );
-    // And the comment-stripper must not be what makes this pass.
-    expect(stripComments("// db.insert(notifications)", "ts").trim()).toBe("");
+    expect(seen("await db.insert(chatTurns).values({});")).toBe(false);
+    expect(seen("// db.insert(notifications)")).toBe(false);
   });
 
-  it("no @synap/jobs file inserts into `notifications` directly", () => {
-    const offenders: string[] = [];
-    for (const file of files) {
-      const rel = relative(JOBS_SRC, file);
-      if (ALLOWED_DIRECT_WRITERS[rel]) continue;
-      if (DIRECT_INSERT.test(stripComments(readFileSync(file, "utf8"), "ts"))) {
-        offenders.push(rel);
-      }
-    }
+  it("no file but the door inserts into `notifications`", () => {
     expect(
-      offenders,
-      `These files write \`notifications\` directly, bypassing NotificationService — so routing preferences, quiet hours and push do NOT apply to them, and any settings switch for their type is a lie. Route them through \`createNotificationViaService\` (utils/notification-creator.ts), or add them to ALLOWED_DIRECT_WRITERS with a reason: ${offenders.join(", ")}`
+      inserts.filter((w) => w.file !== DOOR).map(at),
+      `These write \`notifications\` directly, bypassing NotificationService — so routing preferences, quiet hours and push do NOT apply to them, and any settings switch for their type is a lie. Call NotificationService.create (packages/api), or \`createNotificationViaService\` (utils/notification-creator.ts) from packages/jobs.`
     ).toEqual([]);
-  });
-
-  it("every allowed direct writer still exists and carries a reason", () => {
-    // An exemption for a file that has been deleted or renamed is a stale
-    // licence that silently widens the next time that path is recreated.
-    for (const [rel, reason] of Object.entries(ALLOWED_DIRECT_WRITERS)) {
-      expect(
-        reason.length,
-        `${rel} is exempt but carries no reason`
-      ).toBeGreaterThan(20);
-      expect(
-        existsSync(join(JOBS_SRC, rel)),
-        `${rel} is listed as an allowed direct writer but no longer exists — remove the exemption`
-      ).toBe(true);
-    }
   });
 });
 

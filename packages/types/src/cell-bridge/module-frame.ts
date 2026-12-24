@@ -507,13 +507,12 @@ export function buildCellModuleFrameSrcdoc(
     input.review ? [] : (input.externalHosts ?? [])
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
-  // The host's tokens, the person's theme, then the brand's
-  // (`frameTokensWithBrand`; `<\/` cannot end the element).
-  const tokens = frameTokensWithBrand(
-    hostModules.tokensCss,
-    input.brandCss,
-    input.themeCss
-  );
+  // The host's tokens, the person's theme, then the brand's, one element each
+  // and in that order: `synap:theme` rewrites the theme's alone, so the brand
+  // still wins after it. The composer keeps `<\/` from ending an element.
+  const tokens = frameTokensWithBrand(hostModules.tokensCss);
+  const theming = frameTokensWithBrand("", null, input.themeCss);
+  const branding = frameTokensWithBrand("", input.brandCss);
 
   return `<!DOCTYPE html>
 <html ${htmlAttributes}>
@@ -523,6 +522,8 @@ export function buildCellModuleFrameSrcdoc(
 <style>
 ${tokens}
 </style>
+<style data-synap-theme>${theming}</style>
+<style>${branding}</style>
 <style>
 * { box-sizing: border-box; margin: 0; }
 html, body { width: 100%; height: 100%; overflow: auto; }
@@ -558,6 +559,8 @@ ${SYNAP_VIEW_SDK}
     if (!msg) return;
     if (msg.type === 'synap:theme') {
       applyTheme(msg.theme);
+      var layer = document.querySelector('style[data-synap-theme]');
+      if (layer && typeof msg.themeCss === 'string') layer.textContent = msg.themeCss;
       return;
     }
     if (msg.type !== 'synap:init') return;
