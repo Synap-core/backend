@@ -18526,15 +18526,18 @@ export interface PropertyRelationResolutionReport {
 export type TemplateItemLeft = "access" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
- * (would add, in a dry run) and what it left. The value is a state's label, ""
- * for anything else and for a label that is not the template's.
+ * (would add, in a dry run) and what it left. The value is what the template
+ * says there (a state's label, a description, a starting value), "" for what
+ * has none and for one that is not the template's.
  */
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
 	left: Record<string, {
+		/** What a yes writes under its key: the template's version they took. */
+		answer?: string;
 		label: string;
-		/** A state's part only (`statePart`): what it says here. */
+		/** What it says here, as the record keeps it: a yes takes the template's. */
 		now?: string;
 		why: TemplateItemLeft;
 	}>;
@@ -18640,13 +18643,17 @@ export interface TemplateNameChange {
 	 * The template CREATED the row, nobody changed its name since and nobody
 	 * said no before: the page may offer it ticked. False when that cannot be
 	 * told (a row older than the stamps, one the template only adopted), or when
-	 * other spaces use the kind.
+	 * other spaces use the kind, or the space has another of that name.
 	 */
 	suggested: boolean;
 	/** The person left this unticked in an earlier update. */
 	declined?: true;
+	/** A view: the space's menu or opening board names it, and moves with it. */
+	menuFollows?: true;
 	/** A kind other spaces use too: how many. */
 	otherSpaces?: number;
+	/** A kind: the space already has another one with the new name. */
+	sameName?: true;
 }
 /**
  * INSTALL LAYER — one axis of "did this install fully land?".
@@ -18956,6 +18963,12 @@ export interface ReconcileReport {
 	alsoChanged: string[];
 	/** What the pass left out with no choice to make, and why, one line each. */
 	notAdded: string[];
+	/**
+	 * Items this pass tried to write and passed over, with why: something on
+	 * the space stands in the way (a name already taken, a row deleted
+	 * meanwhile). The rest arrived. Any other error stops the pass.
+	 */
+	passedOver?: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -34859,7 +34872,10 @@ export interface CreateCapabilityResult {
 			message?: string;
 			name: string;
 			proposalId: string | null;
-			status: "created" | "error" | "proposed" | "reused";
+			/** `kept`: the person deleted it, or may have. It is left so. */
+			status: "created" | "error" | "kept" | "proposed" | "reused";
+			/** Made where nobody can tell whether a person had deleted it. */
+			untold?: true;
 		}[];
 		/** The capability CONTAINER the seeded tools + skills are grouped under. */
 		container: {
