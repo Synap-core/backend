@@ -287,4 +287,54 @@ describe("the apply receipt", () => {
     ]);
     expect(Object.keys(reviewed.byOp ?? {})).toEqual(["$op1"]);
   });
+
+  it("an op the first attempt landed stays `landed` when the retry refuses or never reaches it, until it is undone", async () => {
+    const first = buildMaterializedRecord(
+      await apply([MIXED[2], MIXED[5]] as CompositeProposalOperation[])
+    );
+    const retry: CompleteMaterializedRecord = {
+      receipt: [
+        {
+          key: "a",
+          opIndex: 0,
+          op: "create_entity",
+          state: "not_run",
+          reason: "refused",
+          failed: true,
+        },
+        {
+          key: "d",
+          opIndex: 1,
+          op: "create_entity",
+          state: "skipped",
+          reason: "Left out in the review.",
+        },
+      ],
+    };
+    // No reason and no `failed` mark survive on a landed line.
+    expect(mergeMaterializedRecords(first, retry).receipt).toEqual([
+      { key: "a", opIndex: 0, op: "create_entity", state: "landed" },
+      { key: "d", opIndex: 1, op: "create_entity", state: "landed" },
+    ]);
+
+    // Undone since, alone (`revertedAt`) or with the whole proposal (its id
+    // left the record's lists): the newer run's word stands.
+    const undoneAlone = {
+      ...first,
+      byOp: {
+        ...first.byOp,
+        a: { ...first.byOp!.a!, revertedAt: "2026-01-01T00:00:00.000Z" },
+      },
+    };
+    expect(states(mergeMaterializedRecords(undoneAlone, retry))).toEqual([
+      ["a", "not_run"],
+      ["d", "landed"],
+    ]);
+    expect(
+      states(mergeMaterializedRecords({ ...first, entityIds: [] }, retry))
+    ).toEqual([
+      ["a", "not_run"],
+      ["d", "skipped"],
+    ]);
+  });
 });

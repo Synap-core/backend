@@ -156,7 +156,7 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
    * How EVERY op of the plan ended, one entry per op in plan order. Stamped by
    * every run, a fully successful one included (the four fields above exist
    * only for a stopped one). The newest run's is kept, except that an op an
-   * earlier attempt landed stays `landed` when a retry links it. It says how
+   * earlier attempt landed stays `landed` while its row is there. It says how
    * the apply ended: an op undone later is marked on its `byOp` entry.
    */
   receipt?: MaterializedReceiptEntry[];
@@ -893,6 +893,71 @@ const ID_FIELDS = [
   "trackIds",
 ] as const satisfies ReadonlyArray<keyof CompleteMaterializedRecord>;
 
+/**
+ * The newest run's receipt, except that an op an earlier attempt LANDED stays
+ * `landed` while its row is still there, however the retry ended it: linked it,
+ * left it out, or never reached it. "Still there" is read from the older
+ * record: its own `byOp` row, not reverted alone (`revertedAt`) nor with the
+ * whole proposal (an undo takes the id out of the record's lists). A run that
+ * stopped while the request stayed undecided kept its receipt and no rows
+ * (`stampStoppedReceipt`): then the older receipt says it.
+ */
+function mergeReceipt(
+  older: CompleteMaterializedRecord | null | undefined,
+  newer: MaterializedReceiptEntry[]
+): MaterializedReceiptEntry[] {
+  if (!older) return newer;
+  const live = new Set<string>([
+    ...ID_FIELDS.flatMap((field) => older[field] ?? []),
+    ...(older.workspaceIds ?? []),
+    ...(older.profileIds ?? []),
+    ...(older.propertyDiffs ?? []).map((d) => d.entityId),
+    ...(older.rowPatches ?? []).map((p) => p.id),
+  ]);
+  const landedBefore = new Set(
+    (older.receipt ?? []).flatMap((e) =>
+      e.state === "landed" && !older.byOp?.[e.key] ? [e.key] : []
+    )
+  );
+  for (const [key, row] of Object.entries(older.byOp ?? {})) {
+    if (row.revertedAt || row.linked || row.preExisting) continue;
+    if (opRowIds(row).some((id) => live.has(id))) landedBefore.add(key);
+  }
+  return newer.map((entry) =>
+    entry.state !== "landed" && landedBefore.has(entry.key)
+      ? {
+          key: entry.key,
+          opIndex: entry.opIndex,
+          op: entry.op,
+          state: "landed" as const,
+        }
+      : entry
+  );
+}
+
+/** The ids of the row an op made or changed. */
+function opRowIds(row: MaterializedOpRecord): string[] {
+  return [
+    row.entityId,
+    row.relationId,
+    row.linkId,
+    row.skillId,
+    row.automationId,
+    row.ruleId,
+    row.playbookId,
+    row.workspaceId,
+    row.profileId,
+    row.viewId,
+    row.cellId,
+    row.rendererBindingId,
+    row.sessionId,
+    row.projectId,
+    row.documentId,
+    row.trackId,
+    row.update?.id,
+  ].filter((id): id is string => typeof id === "string");
+}
+
 /** Union two records. Keeps any fields a record carries that this module does not own (e.g. `merge`). */
 export function mergeMaterializedRecords(
   older: CompleteMaterializedRecord | null | undefined,
@@ -953,19 +1018,7 @@ export function mergeMaterializedRecords(
     }
     merged.byOp = byOp;
   }
-  if (newer.receipt) {
-    // A retry links what an earlier attempt landed: this proposal still made it.
-    merged.receipt = newer.receipt.map((entry) => {
-      const before = older?.byOp?.[entry.key];
-      return entry.state === "linked" &&
-        before &&
-        !before.revertedAt &&
-        !before.linked &&
-        !before.preExisting
-        ? { ...entry, state: "landed" as const }
-        : entry;
-    });
-  }
+  if (newer.receipt) merged.receipt = mergeReceipt(older, newer.receipt);
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
