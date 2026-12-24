@@ -66,6 +66,7 @@ import {
 } from "./pod-database.js";
 import {
   NEW_TYPE,
+  SECOND_FIELD,
   beyondTypesAndFields,
   bringNewType,
   changes,
@@ -79,6 +80,7 @@ import {
   say,
   see,
   stable,
+  secondFieldOn,
   templateBody,
   wider,
   type Space,
@@ -336,7 +338,9 @@ function holdSpace(slug: string, id: string): void {
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const hasBody = (slug: string, which: Which) =>
-  existsSync(join(FIXTURES, `${slug}.${which}.json.gz`));
+  existsSync(
+    join(FIXTURES, `${slug}.${which === "after" ? "next" : which}.json.gz`)
+  );
 const rowKey = (row: EditRow) => `${row.template} ${stable(row.edit)}`;
 
 interface OldPod {
@@ -620,6 +624,83 @@ const notedOn = (c: object): string => {
   const { note } = c as { note?: string };
   return note ? ` (says: ${note})` : "";
 };
+/** A second new version, after a yes with every box left empty. */
+let twice = false;
+type Line = { id: string; label: string; said: string };
+const linesNow = new Map<string, Line[]>();
+const second = new Map<
+  string,
+  {
+    offered: boolean;
+    /** Lines of the first page: with none, nothing could be asked again. */
+    before: number;
+    again: string[];
+    others: string[];
+    field?: string;
+    byItself: boolean;
+    lost: string[];
+    unfinished?: string;
+  }
+>();
+async function secondVersion(
+  wanted: Map<EditRow, string>,
+  on: Map<string, Map<string, string>>
+): Promise<void> {
+  const first = new Map(linesNow);
+  // One harmless field, on a type the space still has.
+  for (const slug of needed.filter((s) => hasBody(s, "next"))) {
+    const kind = (
+      (templateBody(slug, "next").profiles ?? []) as Array<{
+        slug: string;
+        properties?: unknown[];
+      }>
+    ).find((p) => p.properties?.length && on.get(slug)?.has(`type ${p.slug}`));
+    if (kind) secondFieldOn.set(slug, kind.slug);
+  }
+  await start();
+  await catalogServes("after");
+  await start();
+  const started = await photos();
+  for (const slug of needed.filter((s) => secondFieldOn.has(s))) {
+    const field = `${secondFieldOn.get(slug)}.${SECOND_FIELD.slug}`;
+    const pkg = await standingOf(slug);
+    const now = {
+      offered: pkg?.hasUpdate === true,
+      before: first.get(slug)?.length ?? 0,
+      again: [] as string[],
+      others: [] as string[],
+      field,
+      byItself: !!started.get(slug)?.has(`field ${field}`),
+      lost: [] as string[],
+      unfinished: undefined as string | undefined,
+    };
+    second.set(slug, now);
+    if (!now.offered) continue;
+    try {
+      const said = await answers(slug);
+      const before = first.get(slug) ?? [];
+      for (const l of linesNow.get(slug) ?? [])
+        (before.some((b) => b.id === l.id || b.label === l.label)
+          ? now.again
+          : now.others
+        ).push(l.said);
+      const reply = (await applyPackageUpdate(
+        { db, authenticated: true, userId: OWNER } as unknown as Context,
+        { slug, expectedVersion: pkg!.latestVersion!, ...said }
+      )) as { warning?: string };
+      now.unfinished = reply.warning;
+    } catch (err) {
+      now.unfinished = (err as Error).message;
+    }
+  }
+  await start();
+  for (const [row, was] of wanted) {
+    const space = spaces.get(row.template)!;
+    const is = stable(await see(space, row.edit));
+    if (is !== was) second.get(row.template)?.lost.push(say(row.edit));
+  }
+}
+
 async function answers(
   slug: string
 ): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
@@ -633,12 +714,20 @@ async function answers(
   notes.push(
     ...offered.map(
       (c) =>
-        `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
+        `${second.size > 0 ? "second box" : "box"} ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
     )
   );
   asked.set(
     slug,
     offered.map((c) => c.label)
+  );
+  linesNow.set(
+    slug,
+    offered.map((c) => ({
+      id: c.id,
+      label: c.label,
+      said: `${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`,
+    }))
   );
   const hours = new Set<string>();
   for (const { row, playbook } of pausedIn(slug)) {
@@ -744,7 +833,7 @@ async function whoIsAsked(): Promise<void> {
 const versionsAsked = new Set<string>();
 function versionOf(slug: string, version: string): object | undefined {
   // The real catalog keeps today's version and nothing older.
-  return (["live", "next"] as const)
+  return (["live", "next", "after"] as const)
     .filter((which) => hasBody(slug, which))
     .map((which) => templateBody(slug, which))
     .find((body) => appliedPackageVersion(body) === version);
@@ -901,6 +990,11 @@ async function play(): Promise<void> {
       if (says(updated.get(slug)!) && !says(started.get(slug)!))
         writtenAnyway.push(`${slug}: "${from}" became "${to}"`);
     }
+  if (twice) {
+    const pageOne = new Map(asked);
+    await secondVersion(wanted, updated);
+    for (const [slug, labels] of pageOne) asked.set(slug, labels);
+  }
 
   if (oldPod) {
     await birth();
@@ -998,6 +1092,14 @@ function report(): void {
     "",
     "## Exact versions asked from the catalog",
     ...versionsAsked,
+    "",
+    "## A second new version, after a yes with every box empty",
+    ...[...second].flatMap(([slug, s]) => [
+      `second ${slug}: ${s.offered ? "offered" : "not offered"}, asked again ${s.again.length} of ${s.before}, other lines ${s.others.length}, new field ${s.field} ${s.byItself ? "came by itself" : "DID NOT COME"}, lost ${s.lost.length}${s.unfinished ? `, says: ${s.unfinished}` : ""}`,
+      ...s.again.map((l) => `second ${slug} AGAIN: ${l}`),
+      ...s.others.map((l) => `second ${slug} other: ${l}`),
+      ...s.lost.map((l) => `second ${slug} LOST: ${l}`),
+    ]),
     "",
     "## Paused schedules after the update",
     ...[...pausedNow].map(
@@ -1137,9 +1239,12 @@ export function trial(
     laterHours?: boolean;
     /** The new version brings an invented type (`NEW_TYPE`, on Brand). */
     newType?: boolean;
+    /** Every box left empty, then one more new version. */
+    twice?: boolean;
   } = {}
 ): void {
-  boxes = opts.boxes ?? "page";
+  twice = opts.twice ?? false;
+  boxes = opts.boxes ?? (twice ? "none" : "page");
   stopFirstYes = opts.stopFirstYes ?? false;
   madeBefore = opts.madeBefore ?? false;
   ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
@@ -1152,6 +1257,9 @@ export function trial(
   needed = withRequired();
   beforeAll(play, 600_000);
 
+  it.runIf(twice)("the first page had lines to ask again", () => {
+    expect([...second.values()].some((s) => s.before > 0)).toBe(true);
+  });
   it("who runs the pod and owns the spaces is asked everything, once", () => {
     expect(updatesCompared).toBeGreaterThan(0);
     expect(wrongAsk).toEqual([]);
@@ -1271,6 +1379,15 @@ export function trial(
       if (wholeSpaceRed[slug]?.offersNames)
         expect(leftEmpty.get(slug), "no name was offered").toBeDefined();
       expect(writtenAnyway.filter((w) => w.startsWith(`${slug}:`))).toEqual([]);
+    });
+
+    it.runIf(twice)("a second version asks nothing again", () => {
+      const s = second.get(slug);
+      expect(s?.offered, "no second version was offered").toBe(true);
+      expect(s!.again).toEqual([]);
+      expect(s!.others).toEqual([]);
+      expect(s!.byItself, `${s!.field} did not come`).toBe(true);
+      expect(s!.lost).toEqual([]);
     });
 
     it("a start still brings the new fields", () => {

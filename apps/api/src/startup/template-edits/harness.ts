@@ -95,13 +95,20 @@ export interface Space {
 }
 
 /** `october` and `december`: versions an old pod went through before `live`. */
-export type Which = "october" | "december" | "live" | "next";
+/** `after`: the version after the next, one harmless field more. */
+export type Which = "october" | "december" | "live" | "next" | "after";
 
 export function templateBody(slug: string, which: Which): Json {
   const here = dirname(fileURLToPath(import.meta.url));
   const body = JSON.parse(
     gunzipSync(
-      readFileSync(join(here, "fixtures", `${slug}.${which}.json.gz`))
+      readFileSync(
+        join(
+          here,
+          "fixtures",
+          `${slug}.${which === "after" ? "next" : which}.json.gz`
+        )
+      )
     ).toString("utf8")
   ) as Json;
   if (which === "next" && laterHours)
@@ -109,8 +116,20 @@ export function templateBody(slug: string, which: Which): Json {
       body[key] = threeHoursLater(body[key]);
   if (which === "next" && newType && slug === "brand-library")
     body.profiles = [...((body.profiles ?? []) as Json[]), NEW_TYPE];
+  if (which === "after")
+    for (const p of (body.profiles ?? []) as Json[])
+      if (p.slug === secondFieldOn.get(slug))
+        p.properties = [...((p.properties ?? []) as Json[]), SECOND_FIELD];
   return body;
 }
+/** What the version after the next adds, and to which type of each template. */
+export const SECOND_FIELD = {
+  slug: "second-look",
+  label: "Second look",
+  valueType: "string",
+  inputType: "text",
+};
+export const secondFieldOn = new Map<string, string>();
 /**
  * No new version of ours brings a whole new type today: this one is invented,
  * so that the day one does, it is known to arrive.
