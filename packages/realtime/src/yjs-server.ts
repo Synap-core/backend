@@ -66,13 +66,14 @@ import {
   whiteboardLoadFailed,
 } from "./whiteboard-room-state.js";
 import { writeAsReferences } from "./whiteboard-room-references.js";
-import { readStoredBoard } from "./whiteboard-stored-body.js";
+import { readStoredBoard } from "@synap-core/types/whiteboard-file";
 import { RoomLockTimeoutError, withRoomLock } from "./room-lock.js";
 import {
   BoardApplyError,
   boardStoreMapName,
   planBoardApply,
   boardBodyHoldsCopies,
+  isBoardRecord,
 } from "@synap-core/types/whiteboard";
 import {
   YJS_APPLY_FAILURES,
@@ -601,9 +602,9 @@ class DatabasePersistence {
     const yMap = ydoc.getMap(boardStoreMapName(documentId));
     const store: TldrawStoreSnapshot = {};
     yMap.forEach((val, key) => {
-      if (val != null && typeof val === "object") {
-        store[key] = val as unknown;
-      }
+      // Records only: an old browser copy can bring back what the file no
+      // longer holds beside them, a whole snapshot with deleted shapes in it.
+      if (isBoardRecord(key, val)) store[key] = val as unknown;
     });
 
     // Opening a board is not a change: with the file's own records in the

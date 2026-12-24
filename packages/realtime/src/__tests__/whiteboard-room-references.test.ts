@@ -263,6 +263,41 @@ describe("a live board holds references only", () => {
     expect(again.doc.getMap(MAP).get(slide.id)).toEqual(slide);
   });
 
+  it("an old browser copy cannot bring a deleted shape back", async () => {
+    // Its room once held a whole snapshot under one key.
+    const old = browser(card("b"));
+    old.getMap(MAP).set("store", { "shape:gone": card("gone", "COPY gone") });
+    old.getMap(MAP).set("schema", { schemaVersion: 2 });
+    const room = await openRoom();
+    room.update(Y.encodeStateAsUpdate(old));
+    expect([...room.doc.getMap(MAP).keys()].sort()).toEqual([
+      "shape:a",
+      "shape:b",
+      "shape:sticky",
+    ]);
+    expect(room.sent()).not.toContain("COPY");
+    await room.s.persistence.writeState(ROOM, room.doc);
+    const saved = String(mocks.upload.mock.calls.at(-1)![1]);
+    expect(saved).toContain("shape:b");
+    expect(saved).not.toContain("shape:gone");
+  });
+
+  it("whatever reached the room, only records are saved", async () => {
+    const room = await openRoom();
+    // Past the room's own rule: written straight into the doc.
+    room.doc.getMap(MAP).set("store", { "shape:gone": card("gone") });
+    await room.s.persistence.writeState(ROOM, room.doc);
+    expect(mocks.upload).not.toHaveBeenCalled(); // that alone is no change
+    room.doc.getMap(MAP).set("shape:c", card("c"));
+    await room.s.persistence.writeState(ROOM, room.doc);
+    const saved = JSON.parse(String(mocks.upload.mock.calls.at(-1)![1])).store;
+    expect(Object.keys(saved).sort()).toEqual([
+      "shape:a",
+      "shape:c",
+      "shape:sticky",
+    ]);
+  });
+
   it("every record is saved, as a reference", async () => {
     const room = await openRoom();
     room.update(Y.encodeStateAsUpdate(browser(card("b", "COPY b"))));

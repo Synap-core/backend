@@ -13,6 +13,7 @@ import {
   boardRecordReference,
   boardReferences,
   boardStoreMapName,
+  isBoardRecord,
 } from "@synap-core/types/whiteboard";
 import { isWhiteboardRoom } from "./whiteboard-room-state.js";
 
@@ -41,6 +42,11 @@ export function writeAsReferences(doc: Y.Doc, write: () => void): void {
       ? boardReferences(Object.fromEntries(records.entries()))
       : null;
     for (const [id, record] of changed) {
+      // Not a record: no board reads it, and no reader is sent it.
+      if (!isBoardRecord(id, record)) {
+        records.delete(id);
+        continue;
+      }
       const reference = board ? board[id]! : boardRecordReference(record);
       if (JSON.stringify(reference) !== JSON.stringify(record))
         records.set(id, reference);

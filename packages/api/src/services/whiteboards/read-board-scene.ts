@@ -30,8 +30,8 @@ import {
   boardReferences,
   boardRoomId,
   boardStoreMapName,
-  readStoredBoardBody,
 } from "@synap-core/types/whiteboard";
+import { readStoredBoard } from "@synap-core/types/whiteboard-file";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
@@ -243,18 +243,9 @@ async function readStoredRecords(
     );
   }
   try {
-    // Same two forms the realtime server loads (`yjs-server.ts` bindState).
-    if (body.startsWith("yjs:")) {
-      return {
-        records: recordsFromYjsUpdate(
-          new Uint8Array(Buffer.from(body.slice(4), "base64")),
-          documentId
-        ),
-        legacy: true,
-      };
-    }
-    const { records } = readStoredBoardBody(JSON.parse(body));
-    return { records, legacy: false };
+    // The realtime server's own reader: what a room would open.
+    const { records, state } = readStoredBoard(body, documentId);
+    return { records, legacy: state !== undefined };
   } catch (err) {
     logger.warn({ err, documentId }, "board stored file unreadable");
     throw new BoardSceneReadError(

@@ -234,6 +234,31 @@ describe("GET /whiteboards/:viewId/scene: which source answers", () => {
     ]);
   });
 
+  it("a legacy `yjs:` body is read as a room reads it: records only, a nested snapshot's too", async () => {
+    const doc = new Y.Doc();
+    const map = doc.getMap(`tl_map_${DOC}`);
+    map.set("elements", []);
+    map.set("store", { "shape:s": RECORDS["shape:s"] });
+    map.set("page:p", { typeName: "page", id: "page:p", name: "Page" });
+    m.storageBody = `yjs:${Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64")}`;
+    const body = (await (await get()).json()) as Record<string, any>;
+    expect(body.legacyFormat).toBe(true);
+    expect(body.scene.shapes.map((s: { id: string }) => s.id)).toEqual([
+      "shape:s",
+    ]);
+    expect(body.scene.counts.records).toBe(2);
+  });
+
+  it("a legacy `yjs:` body that is cut → 502 stored_unreadable", async () => {
+    const doc = new Y.Doc();
+    doc.getMap(`tl_map_${DOC}`).set("shape:s", RECORDS["shape:s"]);
+    const cut = Y.encodeStateAsUpdate(doc).slice(0, -1);
+    m.storageBody = `yjs:${Buffer.from(cut).toString("base64")}`;
+    const res = await get();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
+  });
+
   it("frameId / offset / limit reach the reader; a bad limit is a 400", async () => {
     const res = await app().request(
       `/whiteboards/${VIEW}/scene?offset=0&limit=1&frameId=shape:s`
