@@ -1107,6 +1107,7 @@ export function registerPackagesRoutes(app: HubHono): void {
         );
       }
       // The remaining case is a layer-1 create / re-sync failure.
+      console.error("SCRATCH-ERR", e, (e as Error)?.stack, (e as {cause?: unknown})?.cause);
       return c.json(
         { error: "Workspace creation failed", detail: (e as Error).message },
         httpStatusForTrpcError(e) as never
