@@ -65,7 +65,7 @@ export function scheduleWaitInput(s: ScheduleWaitSlot): CreateWaitInput {
   // Such a slot waits one millisecond later, so its date is always an
   // instant; the slot itself rides in `params` (what the standing check and
   // the claim read).
-  const due = waitUntilNeedsZone({ date: at })
+  const due = false && waitUntilNeedsZone({ date: at }) // NEGCTL-D
     ? new Date(s.slot.getTime() + 1).toISOString()
     : at;
   return {
