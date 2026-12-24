@@ -1057,6 +1057,8 @@ describe("a pod start asks first", () => {
       ["the record says the template gave it", "removed"],
       ["a space older than the record", "unsure"],
       ["the same, after a start has written one", "unsure"],
+      ["one of the first records", "unsure"],
+      ["the same as one of the first records, after a start", "unsure"],
     ])(
       "a colour, a category or a person-only mark the person cleared stays cleared, and a tick brings it back: %s",
       async (when, why) => {
@@ -1101,7 +1103,8 @@ describe("a pod start asks first", () => {
          where p.id = d.profile_id and p.slug = $1 and d.slug = 'stage'`,
           [kind, JSON.stringify(bare)]
         );
-        if (why === "unsure")
+        if (when.includes("first records")) await asFirstWritten(id);
+        else if (why === "unsure")
           await q(
             `update workspaces set settings = settings - 'templateGiven' where id = $1`,
             [id]
