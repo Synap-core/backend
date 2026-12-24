@@ -2256,7 +2256,7 @@ export async function materializeCompositeGraph(
                 {
                   url: link.url ?? null,
                   connectionId: link.connectionId ?? null,
-                  syncHash: link.syncHash ?? null,
+                  ...(link.syncHash ? { syncHash: link.syncHash } : {}),
                 }
               );
             }
