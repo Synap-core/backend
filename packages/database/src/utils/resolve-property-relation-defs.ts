@@ -20,9 +20,7 @@
  *
  * Contract:
  *  • Runs AFTER the door's relation-def steps, so a slug the same template
- *    declares resolves. The create door has only its entityLinks step: a slug
- *    declared ONLY in `relationDefs` resolves on the next reconcile (every boot
- *    and every re-sync), and is reported `refused` until then.
+ *    declares resolves, whether a link or only `relationDefs` names it.
  *  • A relation is declared by ONE property per KIND (profile), not per
  *    template. The sync keys on the source entity's own profile: the forward
  *    sync reads `readSyncedRelationDefs(profileId)` and deletes
