@@ -146,7 +146,7 @@ import {
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
-  applyOwnSpaceUpdate,
+  applyOwnSpaceUpdate as applySent,
   getOwnSpaceUpdatePlan,
   sayNotNow,
   skipOwnSpaceUpdate,
@@ -312,6 +312,18 @@ beforeEach(async () => {
 
 const as = (userId: string) => ({ userId });
 const at = { workspaceId: MINE, slug: "crm" };
+/** As their page sends it: with a list of ticks goes what it showed. */
+const applyOwnSpaceUpdate: typeof applySent = async (ctx, input) => {
+  const shownItems =
+    input.acceptItems && !input.shownItems
+      ? await getOwnSpaceUpdatePlan(ctx, input).then(
+          (plan) =>
+            plan.spaces!.flatMap((s) => (s.choices ?? []).map((c) => c.id)),
+          () => undefined
+        )
+      : input.shownItems;
+  return applySent(ctx, { ...input, ...(shownItems ? { shownItems } : {}) });
+};
 const accept = (userId = ANN) =>
   applyOwnSpaceUpdate(as(userId), {
     ...at,
@@ -2221,5 +2233,164 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       ).toBe(0);
       expect(await nos()).toEqual(old);
     });
+  });
+
+  describe("only what their page showed is answered", () => {
+    const FIELD = 'Field "Budget" (Deal)';
+    const VIEW = 'View "All deals"';
+    beforeEach(async () => {
+      await setRecord({}, [
+        templateItemKey.field("deal", "budget"),
+        templateItemKey.view("All deals"),
+      ]);
+      await release("h-2", { about: "One" });
+    });
+    const page = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+        (s) => s.choices ?? []
+      );
+    const boxOf = async (label: string) =>
+      (await page()).find((c) => c.label === label)!;
+    const sent = (more: object, expectedVersion = "h-2") =>
+      applySent(as(ANN), { ...at, expectedVersion, ...more });
+
+    it.each(["the admin has not answered", "the admin said yes"])(
+      "a yes with no list, while there are choices for them, is not recorded (%s)",
+      async (when) => {
+        expect((await part())!.lines).not.toEqual([]);
+        if (when === "the admin said yes") await say([]);
+        await expect(sent({})).rejects.toMatchObject({
+          message:
+            "Reload the page: there are choices for you. Nothing was written.",
+          cause: { reasonCode: "PAGE_OUT_OF_DATE" },
+        });
+        expect(
+          (await getOwnSpaceUpdatePlan(as(ANN), at)).answered
+        ).not.toHaveProperty("owner");
+        if (when === "the admin has not answered") await say([]);
+        expect(await offered()).toBe(true);
+        expect((await page()).map((c) => c.saidNo ?? false)).toEqual([
+          false,
+          false,
+        ]);
+        expect(await about()).toBeNull();
+      }
+    );
+
+    it("a box that came after their page is no no of theirs: it is asked, and the update waits for it", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await say([]);
+      const answer = await sent({ acceptItems: [], shownItems: [field.id] });
+      expect(answer).toMatchObject({
+        warning: expect.stringContaining(
+          "Reload the page: there are new choices for you."
+        ),
+      });
+      expect(await offered()).toBe(true);
+      expect(await boxOf(VIEW)).not.toHaveProperty("saidNo");
+      expect(await boxOf(FIELD)).toMatchObject({ saidNo: true });
+      await sent({ acceptItems: [], shownItems: [view.id] });
+      expect(await offered()).toBe(false);
+    });
+
+    it("ticks with no word of what was shown: written, and nothing else is a no", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await sent({ acceptItems: [view.id] });
+      expect((await mine()).views).toEqual(["All deals"]);
+      expect(await boxOf(FIELD)).toMatchObject({ id: field.id });
+      expect(await boxOf(FIELD)).not.toHaveProperty("saidNo");
+      expect(await offered()).toBe(true);
+    });
+
+    it("a tick that was not on the page: refused, nothing written", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await expect(
+        sent({ acceptItems: [view.id], shownItems: [field.id] })
+      ).rejects.toMatchObject({ cause: { reasonCode: "PAGE_OUT_OF_DATE" } });
+      expect((await mine()).views).toEqual([]);
+    });
+  });
+
+  it("a record change that retires a type is on nobody's page, and holds no update", async () => {
+    await setRecord({});
+    await release("h-2", { about: "One" });
+    h.pending = [
+      {
+        opKey: "retire",
+        description: "Old notes become notes",
+        affected: 3,
+        destructive: true,
+      },
+    ];
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(JSON.stringify([plan, await part()])).not.toContain("Old notes");
+    await own("h-2");
+    await say([]);
+    expect(h.ran).toEqual([]);
+    expect(await offered()).toBe(false);
+  });
+
+  it("nothing an admin gets back holds a word of the private space", async () => {
+    const PRIVATE = ["Our own label", "Our own text", "Our quiet board"];
+    await setRecord({
+      [templateItemKey.field("offer", "terms")]: "",
+      [templateItemKey.about("offer")]: "One",
+    });
+    await q(
+      `update property_defs set constraints = '{"enum":["draft"],"enumOptions":[{"key":"draft","label":"Our own label"}]}'::jsonb where id = $1`,
+      [STATUS]
+    );
+    await q(
+      `update profiles set ui_hints = ui_hints || '{"description":"Our own text"}'::jsonb where id = $1`,
+      [OFFER]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Our quiet board','table')`,
+      [randomUUID(), MINE, ANN]
+    );
+    const renamed = async () => {
+      await release("h-2", { label: "Sketch", terms: "Terms", about: "Two" });
+      const entry = h.catalog.get("crm") as {
+        workspaceDefinition: { profiles: Array<Record<string, unknown>> };
+      };
+      for (const p of entry.workspaceDefinition.profiles)
+        if (p.slug === "offer")
+          Object.assign(p, { displayName: "Proposal", formerNames: ["Offer"] });
+    };
+    await renamed();
+    const alone = await part();
+    // Their own type has the very name the shared one would take.
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'our-proposal','Proposal','workspace',$2,$3,'kind','workspace',true,'{}'::jsonb)`,
+      [randomUUID(), MINE, ANN]
+    );
+    const beside = await part();
+    expect(beside!.choices!.map((c) => c.label)).toContain(
+      'Kind "Offer" becomes "Proposal"'
+    );
+    // Not told apart, by any word.
+    expect(beside!.choices!.map((c) => [c.label, c.note])).toEqual(
+      alone!.choices!.map((c) => [c.label, c.note])
+    );
+    await own("h-2");
+    const said = [
+      alone,
+      beside,
+      await listPackageUpdates({ userId: BOB }),
+      await say([]),
+      await q(`select title, body from notifications where user_id = $1`, [
+        BOB,
+      ]),
+    ];
+    const all = JSON.stringify(said);
+    for (const hidden of [
+      ...PRIVATE,
+      "Space of crm",
+      "our-proposal",
+      MINE,
+      ANN,
+    ])
+      expect(all).not.toContain(hidden);
+    expect(all).not.toMatch(/already a type/i);
   });
 });

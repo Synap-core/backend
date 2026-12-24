@@ -100,11 +100,10 @@ export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
           [],
           // Offered only over a name the template itself gave before.
           `Kind "${n.from}" becomes "${n.to}"`,
-          n.sameName
-            ? `There is already a type called "${n.to}"`
-            : n.otherSpaces
-              ? "Other spaces use this kind and will see the new name"
-              : "The current name may have been chosen in a space you cannot see"
+          // Never that the name is taken: the other type may be the space's own.
+          n.otherSpaces
+            ? "Other spaces use this kind and will see the new name"
+            : "The current name may have been chosen in a space you cannot see"
         )
       ),
     ...shared.left

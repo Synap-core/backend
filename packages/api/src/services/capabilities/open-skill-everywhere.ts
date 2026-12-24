@@ -40,6 +40,11 @@ import { keepGivenOnTheMove } from "./automations-given.js";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = typeof db | Tx;
 
+/** What the page branches on (`package-updates/refusals.ts`). */
+const CANNOT_OPEN = "CANNOT_OPEN";
+const whyNot = () =>
+  Object.assign(new Error(CANNOT_OPEN), { reasonCode: CANNOT_OPEN });
+
 /** Refused whatever this person does: no box offers it (`askedOf`). */
 export class SkillStaysError extends TRPCError {}
 
@@ -47,6 +52,7 @@ const cannot = (name: string, why: string) =>
   new TRPCError({
     code: "CONFLICT",
     message: `"${name}" can't be opened to every space: ${why}.`,
+    cause: whyNot(),
   });
 
 interface Opening {
@@ -82,6 +88,7 @@ async function planOpening(
     throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
   if (skill.scope === "user" && skill.ownerId !== input.userId)
     throw new SkillStaysError({
+      cause: whyNot(),
       code: "FORBIDDEN",
       message: `"${skill.name}" is another person's own skill: only they can open it to every space.`,
     });
@@ -144,6 +151,7 @@ async function planOpening(
     parts.some((p) => p.type === "playbook" || p.type === "automation")
   )
     throw new SkillStaysError({
+      cause: whyNot(),
       code: "CONFLICT",
       message: `"${skill.name}" can't be opened to every space: its capability also set up playbooks or automations, which belong to one space.`,
     });
@@ -228,6 +236,7 @@ async function planOpening(
       "owner"
     )
       throw new SkillStaysError({
+        cause: whyNot(),
         code: "FORBIDDEN",
         message: `"${skill.name}" belongs to a space you don't own: only its owner can open it to every space.`,
       });

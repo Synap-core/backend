@@ -547,6 +547,11 @@ export const applyPackageUpdateInputSchema = z.object({
    * offered until they choose.
    */
   acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  /**
+   * Ids of every box that was on their page. Only one of these, left unticked,
+   * is a no; any other stays a question.
+   */
+  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
@@ -567,6 +572,7 @@ export const applySpacePackageUpdateInputSchema =
   spacePackageUpdateInputSchema.extend({
     expectedVersion: z.string().min(1),
     acceptItems: applyPackageUpdateInputSchema.shape.acceptItems,
+    shownItems: applyPackageUpdateInputSchema.shape.shownItems,
   });
 export type ApplySpacePackageUpdateInput = z.input<
   typeof applySpacePackageUpdateInputSchema

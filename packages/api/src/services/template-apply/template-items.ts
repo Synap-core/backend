@@ -58,6 +58,7 @@ import { stableStringify } from "../../utils/stable-stringify.js";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import { packageUpdateRefusal } from "../package-updates/refusals.js";
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
@@ -856,6 +857,46 @@ export function schedulesLeftOn(
     );
 }
 
+/**
+ * What a person answered of it: the boxes that were on their page, and the
+ * ticked ones. `open` is what they never saw: not a no, still a question.
+ */
+export function answeredItems(
+  items: TemplateItems,
+  sent: { acceptItems?: readonly string[]; shownItems?: readonly string[] }
+): { answered: TemplateItems; open: TemplateItems } {
+  const seen = new Set([
+    ...(sent.shownItems ?? []),
+    ...(sent.acceptItems ?? []),
+  ]);
+  const part = (wants: boolean): TemplateItems => {
+    const of = <I extends { id: string }>(list: I[]) =>
+      list.filter((i) => seen.has(i.id) === wants);
+    return {
+      ...items,
+      names: of(items.names),
+      left: of(items.left),
+      reach: of(items.reach),
+      moves: items.moves
+        .map((m) => ({ ...m, own: of(m.own) }))
+        .filter((m) => seen.has(m.id) === wants || m.own.length > 0),
+      removed: of(items.removed),
+    };
+  };
+  return { answered: part(true), open: part(false) };
+}
+
+/** Throws when a ticked box was not on the page that sent it. */
+export function assertShown(sent: {
+  acceptItems?: readonly string[];
+  shownItems?: readonly string[];
+}): void {
+  if (!sent.shownItems) return;
+  const shown = new Set(sent.shownItems);
+  const unseen = (sent.acceptItems ?? []).filter((id) => !shown.has(id));
+  if (unseen.length > 0) throw choicesMoved(unseen.length);
+}
+
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
   const settled = new Set(
@@ -889,10 +930,11 @@ export function itemsWaiting(items: TemplateItems): string[] {
 }
 
 export const choicesMoved = (n: number): TRPCError =>
-  new TRPCError({
-    code: "PRECONDITION_FAILED",
-    message: `${n} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`,
-  });
+  packageUpdateRefusal(
+    "PRECONDITION_FAILED",
+    "PAGE_OUT_OF_DATE",
+    `${n} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`
+  );
 
 /** Refuse, before anything is written, a ticked item that is not offered now. */
 export function assertItemChoices(

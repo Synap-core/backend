@@ -69,7 +69,10 @@ import {
   applyItemChoices,
   archiveItemChoices,
   schedulesLeftOn,
+  answeredItems,
   assertItemChoices,
+  assertShown,
+  itemsWaiting,
   choicesMoved,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
@@ -87,7 +90,7 @@ import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges" | "acceptItems"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems" | "shownItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -313,6 +316,7 @@ async function applyUnderLock(
       return read;
     };
     const waiting = await readItems();
+    assertShown(input);
     assertItemChoices(ids, waiting);
     // Every space's ticks together: two may ask for the same place.
     await assertWidenable(
@@ -335,8 +339,19 @@ async function applyUnderLock(
         ...(await applyItemChoices({
           userId,
           ids,
-          spaces: await readItems(),
+          // Only what was on their page is answered.
+          spaces: (await readItems()).map((s) => ({
+            ...s,
+            items: answeredItems(s.items, input).answered,
+          })),
         }))
+      );
+    /** Did their page show every question this space still has? */
+    const answersAll = (workspaceId: string) =>
+      waiting.every(
+        (s) =>
+          s.workspaceId !== workspaceId ||
+          itemsWaiting(answeredItems(s.items, input).open).length === 0
       );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
@@ -351,7 +366,9 @@ async function applyUnderLock(
             slug: pkg.slug,
             workspaceId,
             itemChoicesMade:
-              input.acceptItems !== undefined && shown(workspaceId),
+              input.acceptItems !== undefined &&
+              shown(workspaceId) &&
+              answersAll(workspaceId),
           }
         );
         if (reply.warning) warnings.push(reply.warning);
@@ -391,6 +408,7 @@ async function applyUnderLock(
             { slug: pkg.slug, containerIds: pkg.containerIds },
           ])
         : [];
+    assertShown(input);
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
     await assertWidenable(userId, reach, ticked);
@@ -399,7 +417,12 @@ async function applyUnderLock(
       reach,
       ticked
     );
-    await answerMissingAutomations(reach, ticked);
+    // Only what was on their page is answered; the rest stays a question.
+    const seen = new Set([...(input.shownItems ?? []), ...ticked]);
+    await answerMissingAutomations(
+      reach.filter((r) => seen.has(r.id)),
+      ticked
+    );
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,

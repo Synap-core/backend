@@ -43,6 +43,7 @@ import {
   type DefinitionSkillRow,
 } from "../capabilities/capability-drift.js";
 
+import { packageUpdateRefusal } from "./refusals.js";
 import {
   changeAutomationsGiven,
   readAutomationsGiven,
@@ -440,10 +441,11 @@ export async function assertNothingMadeBeside(
     servers: (def.mcpServers ?? []).map((m) => m.slug),
   });
   if (taken)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `This update brings "${taken}", and every space already has another of that name, so its skill can't be opened to every space. Untick it, or rename the other one first. Nothing was written.`,
-    });
+    throw packageUpdateRefusal(
+      "CONFLICT",
+      "CANNOT_OPEN",
+      `This update brings "${taken}", and every space already has another of that name, so its skill can't be opened to every space. Untick it, or rename the other one first. Nothing was written.`
+    );
   // Stays away: one they deleted, or may have and did not tick now. Any other
   // is made, or is here and joins the capability.
   const left = new Set(
@@ -463,11 +465,11 @@ export async function assertNothingMadeBeside(
       )
     );
   if (makes)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "This update also sets up playbooks or automations, which belong to one space, so its skill can't be opened to every space. Untick it and accept again. Nothing was written.",
-    });
+    throw packageUpdateRefusal(
+      "CONFLICT",
+      "CANNOT_OPEN",
+      "This update also sets up playbooks or automations, which belong to one space, so its skill can't be opened to every space. Untick it and accept again. Nothing was written."
+    );
 }
 
 /**
@@ -496,10 +498,11 @@ export async function assertWidenable(
     )
     .limit(1);
   if (theirs)
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `"${theirs.name}" is another person's own skill: only they can open it further. Nothing was written.`,
-    });
+    throw packageUpdateRefusal(
+      "FORBIDDEN",
+      "CANNOT_OPEN",
+      `"${theirs.name}" is another person's own skill: only they can open it further. Nothing was written.`
+    );
   await assertSkillsCanOpen({
     skillIds: reach.flatMap((r) =>
       ticked.has(r.id) && opensEverywhere(r) ? [r.skillId] : []

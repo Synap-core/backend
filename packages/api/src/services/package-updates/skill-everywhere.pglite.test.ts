@@ -219,6 +219,8 @@ const update = async (acceptItems: string[], userId = ANN) =>
     expectedVersion: (await getPackageUpdatePlan("mail")).latestVersion!,
     choices: {},
     acceptItems,
+    // Every box of the page was on it.
+    shownItems: (await getPackageUpdatePlan("mail")).choices!.map((c) => c.id),
   });
 const run = (userId: string, workspaceId: string, skillId = SEND) =>
   executeCapability({ skillId, userId, workspaceId, parameters: {} });
