@@ -1209,10 +1209,18 @@ export function firstInstallAfterDelete(
     );
   }, 600_000);
 
-  it("says of nothing that it was removed here", () => {
-    expect(page.filter((l) => /^(You r|R)emoved/.test(l.note ?? ""))).toEqual(
-      []
-    );
+  it("says of nothing else that it was removed here", () => {
+    // True of the type the person deleted, and of that one alone.
+    const isTheDeleted = (l: Line) =>
+      l.label.toLowerCase() === `type "${deleted.kind}"` &&
+      l.note?.replace(/\.$/, "") ===
+        "Removed on this pod. A yes brings it back, also in the spaces that used it" &&
+      !l.suggested;
+    expect(
+      page.filter(
+        (l) => /^(You r|R)emoved/.test(l.note ?? "") && !isTheDeleted(l)
+      )
+    ).toEqual([]);
   });
   it("does not bring the deleted type back by itself", () => {
     expect(back).toBe(false);
