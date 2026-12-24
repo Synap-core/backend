@@ -118,7 +118,6 @@ export function ConnectionPage({ id }: { id: string }) {
         row={c}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
-        extras={extras}
       />
     );
   if (c.store === "source_config")
