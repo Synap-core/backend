@@ -40,6 +40,7 @@ import {
   isPackOff,
   upsertPack,
   withPack,
+  firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -279,14 +280,21 @@ export async function composeOntoBaseWorkspace(
         recorded = await handBack(
           records
             ? (packs) =>
-                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+                withPack(
+                  packs,
+                  {
+                    slug: overlaySlug,
+                    firstInstall: firstInstallMark(input.overlay),
+                  },
+                  new Date().toISOString()
+                )
             : undefined
         );
       } else if (records) {
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug },
+          { slug: overlaySlug, firstInstall: firstInstallMark(input.overlay) },
           { userId }
         );
         recorded = written?.packs;
