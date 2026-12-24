@@ -42,7 +42,9 @@ describe("proposal-settle reactor: the room's decision line", () => {
 
   it("is enqueued for a withdrawal, and its bell row is actioned", async () => {
     status.value = "withdrawn";
-    const send = vi.fn(async () => "job");
+    const send = vi.fn(
+      async (_queue: string, _data: unknown, _opts?: unknown) => "job"
+    );
     await proposalSettleReactor.handler(move("withdrawn"), {
       boss: { send },
     } as never);
@@ -57,7 +59,9 @@ describe("proposal-settle reactor: the room's decision line", () => {
 
   it("does nothing for a reopen (back to pending)", async () => {
     status.value = "pending";
-    const send = vi.fn(async () => "job");
+    const send = vi.fn(
+      async (_queue: string, _data: unknown, _opts?: unknown) => "job"
+    );
     await proposalSettleReactor.handler(move("pending"), {
       boss: { send },
     } as never);
