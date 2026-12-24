@@ -127,6 +127,9 @@ vi.mock("@synap/events", () => ({
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
+  // A slot born with an ask owes its record; this suite reads none.
+  oweEvent: async () => ({ id: "owed" }),
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

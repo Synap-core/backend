@@ -2233,6 +2233,7 @@
         "kind",
         "repose",
         "sessionId",
+        "slotKey",
         "why"
       ],
       "payloadSchema": {
@@ -2240,6 +2241,7 @@
         "properties": {
           "sessionId": { "type": "string" },
           "expectedLabel": { "type": "string" },
+          "slotKey": { "type": "string" },
           "kind": { "type": ["string", "null"] },
           "blockedReason": { "type": ["string", "null"] },
           "why": { "type": ["string", "null"] },

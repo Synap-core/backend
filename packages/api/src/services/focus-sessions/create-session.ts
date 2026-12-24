@@ -133,7 +133,13 @@ import {
   paramOwedSlots,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -1536,14 +1542,22 @@ export async function createFocusSession(
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
     // The playbook's own slots and its missing parameters: filed by the
     // playbook, never stamped with the agent's provenance.
-    const birthSlots = fileAskList(
-      declaredSlots,
-      [
-        // An agent declaring a slot the person owes from birth asked it.
-        ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
-        ...paramSlots,
-      ],
-      { door: "session_start_playbook" }
+    const methodSlots = withBirthStageSlots(playbook, [
+      ...declaredSlots,
+      ...playbookSlots,
+    ]);
+    const birthSlots = stampPlaybookAsks(
+      fileAskList(
+        declaredSlots,
+        [
+          // An agent declaring a slot the person owes from birth asked it.
+          ...methodSlots,
+          ...paramSlots,
+        ],
+        { door: "session_start_playbook" }
+      ),
+      // What follows the caller's own declarations is the playbook's.
+      methodSlots.slice(declaredSlots.length)
     );
 
     const fields = {
@@ -1764,7 +1778,24 @@ export async function createFocusSession(
       agentUserId,
       reason: { kind: "slots", before: [], after: session!.expectedOutputs },
     });
-    return { session: session!, adopted, deduped: undefined, needsYou };
+    // Each ask BORN on the row, recorded with it. An adopted or deduped start
+    // owes none.
+    const asked = adopted
+      ? []
+      : await oweSlotsAsked(tx, {
+          userId,
+          sessionId: session!.id,
+          before: [],
+          after: (session!.expectedOutputs ?? []) as ExpectedOutput[],
+          askerOf: askerOnSlot,
+        });
+    return {
+      session: session!,
+      adopted,
+      deduped: undefined,
+      needsYou,
+      asked,
+    };
   });
   if (outcome.deduped) {
     return {
@@ -1851,7 +1882,10 @@ export async function createFocusSession(
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionOut.id, {
       handOff: { byAgent: !!agentUserId, agentUserId },
+      // A grade card is an ask of its own, born after the insert.
+      ...(outcome.adopted ? {} : { asked: { userId, agentUserId: null } }),
     });
+    await dispatchOwed(grades.askedOwed);
     await dispatchNeedsYou(grades.needsYou);
     if (grades.outputs) {
       sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
@@ -2002,6 +2036,7 @@ export async function createFocusSession(
     declaredByPlaybook: !!playbook,
   });
 
+  await dispatchOwed(outcome.asked ?? []);
   await dispatchNeedsYou(outcome.needsYou);
 
   const warnings = droppedAskWarnings(

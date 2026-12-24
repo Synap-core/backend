@@ -53629,7 +53629,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {
@@ -58589,7 +58590,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {

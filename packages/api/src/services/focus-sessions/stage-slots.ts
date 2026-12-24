@@ -23,10 +23,16 @@
  */
 
 import { db, focusSessions, eq } from "@synap/database";
+import { dispatchOwed } from "@synap/events";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { postRoomAskCards } from "./room-ask-card.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { declaredStageOutputs } from "./stage-outputs-approved.js";
 import {
@@ -106,7 +112,10 @@ export async function mergeEnteredStageSlots(input: {
   }
   const merged = await db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ expectedOutputs: focusSessions.expectedOutputs })
+      .select({
+        userId: focusSessions.userId,
+        expectedOutputs: focusSessions.expectedOutputs,
+      })
       .from(focusSessions)
       .where(eq(focusSessions.id, input.sessionId))
       .for("update");
@@ -116,7 +125,10 @@ export async function mergeEnteredStageSlots(input: {
       : [];
     const added = stageSlotsToAdd(input.stages, input.stageKey, current);
     if (added.length === 0) return null;
-    const next = mergeExpectedOutputs(current, [...current, ...added]);
+    const next = stampPlaybookAsks(
+      mergeExpectedOutputs(current, [...current, ...added]),
+      added
+    );
     await tx
       .update(focusSessions)
       .set({ expectedOutputs: next, updatedAt: new Date() })
@@ -126,7 +138,16 @@ export async function mergeEnteredStageSlots(input: {
       byAgent: input.byAgent,
       reason: { kind: "slots", before: current, after: next },
     });
+    const asked = await oweSlotsAsked(tx, {
+      userId: locked.userId,
+      sessionId: input.sessionId,
+      before: current,
+      after: next,
+      askerOf: askerOnSlot,
+    });
     return {
+      userId: locked.userId,
+      asked,
       before: current,
       after: next,
       added: added.map((o) => o.label),
@@ -146,7 +167,10 @@ export async function mergeEnteredStageSlots(input: {
   const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
   const grades = await fileDeclaredGradeSlots(input.sessionId, {
     handOff: { byAgent: input.byAgent },
+    asked: { userId: merged.userId, agentUserId: null },
   });
+  await dispatchOwed(merged.asked);
+  await dispatchOwed(grades.askedOwed);
   await dispatchNeedsYou(merged.needsYou);
   await dispatchNeedsYou(grades.needsYou);
   return { added: merged.added };
