@@ -36,6 +36,7 @@ import {
   isPackOff,
   upsertPack,
   withPack,
+  firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -266,7 +267,10 @@ export async function composeOntoBaseWorkspace(
             ? (packs) =>
                 withPack(
                   packs,
-                  { slug: overlaySlug, firstInstall: input.overlay?.version },
+                  {
+                    slug: overlaySlug,
+                    firstInstall: firstInstallMark(input.overlay),
+                  },
                   new Date().toISOString()
                 )
             : undefined
@@ -275,7 +279,7 @@ export async function composeOntoBaseWorkspace(
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug, firstInstall: input.overlay?.version },
+          { slug: overlaySlug, firstInstall: firstInstallMark(input.overlay) },
           { userId }
         );
         // One switched off while this compose was running.

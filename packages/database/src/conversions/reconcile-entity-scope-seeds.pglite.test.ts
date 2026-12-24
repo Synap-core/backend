@@ -15,6 +15,10 @@ import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "postgres";
 import { runConversions } from "./engine.js";
 import type { RunOptions } from "./engine.js";
+import { entities } from "../schema/entities.js";
+import { events } from "../schema/events.js";
+import { profiles } from "../schema/profiles.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 import { selectManifestOps } from "./select.js";
 import { pendingTemplateDataChanges } from "./data-changes.js";
@@ -78,12 +82,9 @@ function makePgliteSql(db: PGlite): Sql {
 }
 
 const SCHEMA = `
-CREATE TABLE profiles (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  slug text NOT NULL,
-  entity_scope text DEFAULT 'pod'
-);
-CREATE TABLE events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), subject_id text, type text);
+${pgliteTableDdl(profiles)}
+${pgliteTableDdl(events)}
+${pgliteTableDdl(entities)}
 `;
 
 const OP_KEY = "w2b.reconcile.question";
@@ -107,12 +108,7 @@ const q = async (text: string, params: unknown[] = []) =>
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SCHEMA + LIFECYCLE_PROJECTION_TEST_SCHEMA);
-  await db.exec(`
-    ALTER TABLE entities ADD COLUMN IF NOT EXISTS workspace_id uuid;
-    ALTER TABLE entities ADD COLUMN IF NOT EXISTS system_data jsonb DEFAULT '{}';
-    ALTER TABLE entities ADD COLUMN IF NOT EXISTS created_by_kind text;
-    ALTER TABLE entities ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
-  `);
+
   sql = makePgliteSql(db);
   const [p] = await q(
     `INSERT INTO profiles (slug, entity_scope) VALUES ('question','pod') RETURNING id`

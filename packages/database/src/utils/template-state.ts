@@ -337,6 +337,17 @@ export function mergeTemplateState(
 }
 
 /**
+ * The mark a first install of an overlay pack carries: the version it was
+ * installed at, taken here so the one module that owns versions is the only
+ * one to read it (compose records the pack, never a version). Pure.
+ */
+export function firstInstallMark(
+  overlay: { version?: string } | undefined
+): string | undefined {
+  return overlay?.version;
+}
+
+/**
  * Upsert a pack into a pack list (by slug). `version: undefined` keeps the
  * entry's previous version (recorded, not earned); the first `installedAt`
  * is kept, and so is `off`: recording a pack never switches it back on. Pure.
