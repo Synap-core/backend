@@ -57734,6 +57734,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		answerOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				confirmRelayed?: true | undefined;
 				expectedGranteeId?: string | undefined;
 				expectedLabel?: string | undefined;

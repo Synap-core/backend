@@ -847,6 +847,21 @@ describe("the room projector", () => {
     });
   });
 
+  it("a card carrying an earlier episode's version follows its slot down", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    await insertCard(channelId, {
+      kind: "question",
+      slotLabel: LABEL,
+      slotKey: "billing",
+      askVersion: 3,
+    });
+    // CONTROL: editing only a card BEHIND its slot keeps the 3, and every
+    // reply to it is refused.
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).not.toHaveProperty("askVersion");
+  });
+
   it("an approval card is never touched", async () => {
     const { sessionId, channelId } = await seed([owedSlot({ askVersion: 2 })]);
     const roomPost = {
