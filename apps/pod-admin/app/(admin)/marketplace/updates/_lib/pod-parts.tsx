@@ -3,28 +3,37 @@
 /**
  * What updates of private spaces bring to every space: a pod admin's half,
  * answered here. It names what would be added and never the space, which the
- * admin is not in. Hidden when there is none (OMIT).
+ * admin is not in. "Accept" takes what nobody there touched, and what is
+ * ticked of the rest: something its people removed or changed has its own box,
+ * never ticked for the admin. A long list is folded: what was not shown is sent
+ * as not shown, and is no answer. Hidden when there is none (OMIT).
  */
 
 import { Button } from "@heroui/react";
 import { useState } from "react";
-import type { PackageUpdatePart } from "@synap-core/types/package-updates";
+import type {
+  AnswerPackageUpdatePartInput,
+  PackageUpdatePart,
+} from "@synap-core/types/package-updates";
 import { useT } from "../../../../../lib/i18n/locale-provider";
+import { ChoiceBoxes } from "./choice-boxes";
 import { en, fr } from "./copy";
 import { updateFailureOf } from "./updates-model";
 import { useAnswerPart } from "./use-package-updates";
 
 const CATALOGS = { en, fr };
+/** Boxes a part shows before "Show all". */
+const BOXES_SHOWN = 4;
 
 export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
   const t = useT(CATALOGS);
   const answer = useAnswerPart();
   const [said, setSaid] = useState<string | null>(null);
 
-  async function onAnswer(id: string, yes: boolean) {
+  async function onAnswer(input: AnswerPackageUpdatePartInput) {
     setSaid(null);
     try {
-      const r = await answer.mutateAsync({ id, answer: yes ? "yes" : "no" });
+      const r = await answer.mutateAsync(input);
       setSaid(
         r.outcome === "left-out"
           ? t("parts.leftOut")
@@ -60,38 +69,101 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
       )}
       <ul className="flex flex-col gap-2">
         {parts.map((part) => (
-          <li
+          // Changed since: another part, its boxes start again.
+          <Part
             key={part.id}
-            className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10"
-          >
-            <ul className="flex min-w-0 flex-1 basis-60 flex-col gap-1 type-caption text-foreground">
-              {part.lines.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                isDisabled={answer.isPending}
-                onPress={() => void onAnswer(part.id, false)}
-              >
-                {t("parts.no")}
-              </Button>
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                isDisabled={answer.isPending}
-                onPress={() => void onAnswer(part.id, true)}
-              >
-                {t("parts.yes")}
-              </Button>
-            </div>
-          </li>
+            part={part}
+            busy={answer.isPending}
+            onAnswer={onAnswer}
+          />
         ))}
       </ul>
     </section>
+  );
+}
+
+function Part({
+  part,
+  busy,
+  onAnswer,
+}: {
+  part: PackageUpdatePart;
+  busy: boolean;
+  onAnswer: (input: AnswerPackageUpdatePartInput) => Promise<void>;
+}) {
+  const t = useT(CATALOGS);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const choices = part.choices ?? [];
+  const [all, setAll] = useState(choices.length <= BOXES_SHOWN);
+  const shown = all ? choices : choices.slice(0, BOXES_SHOWN);
+  // Only what was on the page can be a no: the rest is still asked.
+  const shownItems = shown.map((c) => c.id);
+  return (
+    <li className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10">
+      <div className="flex min-w-0 flex-1 basis-60 flex-col gap-3">
+        {part.lines.length > 0 && (
+          <ul className="flex flex-col gap-1 type-caption text-foreground">
+            {part.lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+        <ChoiceBoxes
+          title={t("parts.choices")}
+          choices={shown}
+          ticked={ticked}
+          disabled={busy}
+          onTick={(id, on) =>
+            setTicked((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
+        {!all && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="w-fit"
+            isDisabled={busy}
+            onPress={() => setAll(true)}
+          >
+            {t("parts.showAll", { n: choices.length })}
+          </Button>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          isDisabled={busy}
+          onPress={() =>
+            void onAnswer({ id: part.id, answer: "no", shownItems })
+          }
+        >
+          {t("parts.no")}
+        </Button>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          isDisabled={busy}
+          onPress={() =>
+            void onAnswer({
+              id: part.id,
+              answer: "yes",
+              acceptItems: [...ticked],
+              shownItems,
+            })
+          }
+        >
+          {t("parts.yes")}
+        </Button>
+      </div>
+    </li>
   );
 }

@@ -51,6 +51,7 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateSummary,
 } from "../_lib/contract";
+import { ChoiceBoxes } from "../_lib/choice-boxes";
 import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
@@ -516,7 +517,7 @@ function ReviewUpdate({
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
       <ChoiceBoxes
-        t={t}
+        title={t("space.choices")}
         choices={plan.choices}
         ticked={accepted}
         disabled={busy}
@@ -1061,51 +1062,6 @@ function DecisionBar({
   );
 }
 
-/** The changes a person takes one by one. */
-function ChoiceBoxes({
-  t,
-  choices,
-  ticked,
-  disabled,
-  onTick,
-}: {
-  t: TFunction<typeof en>;
-  choices: PackageUpdatePlan["choices"];
-  ticked: ReadonlySet<string>;
-  disabled: boolean;
-  onTick: (id: string, on: boolean) => void;
-}) {
-  if (!choices?.length) return null;
-  return (
-    <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
-      <legend className="pb-1 type-meta text-foreground/75">
-        {t("space.choices")}
-      </legend>
-      {choices.map((choice) => (
-        <label
-          key={choice.id}
-          className="flex w-fit items-start gap-2 type-caption text-foreground"
-        >
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={ticked.has(choice.id)}
-            onChange={(e) => onTick(choice.id, e.target.checked)}
-          />
-          <span className="flex flex-col">
-            {choice.label}
-            {choice.note && (
-              <span className="type-meta text-foreground/65">
-                {choice.note}
-              </span>
-            )}
-          </span>
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
 /** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
 function SpaceChanges({
   t,
@@ -1140,7 +1096,7 @@ function SpaceChanges({
         ))}
       </dl>
       <ChoiceBoxes
-        t={t}
+        title={t("space.choices")}
         choices={space.choices}
         ticked={ticked}
         disabled={disabled}
