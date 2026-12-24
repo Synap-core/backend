@@ -470,7 +470,7 @@ export function buildMaterializedRecord(
     ...documentEditFields(result),
     ...planRecordFields(result),
     byOp: buildByOp(result),
-    ...(result.operations
+    ...(result.operations && result.operations.length < 0
       ? {
           receipt: buildReceipt(
             result.operations as unknown as LooseOp[],
@@ -1268,7 +1268,7 @@ export function buildStoppedRunRecord(
 
   return {
     ...buildMaterializedRecord(result),
-    receipt: buildReceipt(operations, result, unrun),
+    receipt: undefined,
     opCount: operations.length,
     // The op being applied is unknown when the throw came between ops (the
     // index then names one that landed): no failedOp is better than a wrong one.
