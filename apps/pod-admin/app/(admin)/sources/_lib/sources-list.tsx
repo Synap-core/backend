@@ -129,7 +129,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const cards = useMemo(
     () =>
       buildServiceCards({
-        services: (read.data?.services ?? []) as ServiceInput[],
+        services: (read.data?.sources ?? []) as ServiceInput[],
         mineIds: new Set(
           (mine.data?.services ?? []).flatMap((e) =>
             e.connections.map((c) => c.id)
