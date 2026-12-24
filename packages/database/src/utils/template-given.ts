@@ -202,7 +202,8 @@ const ITEM =
  * `installed` lists what is here and what is not: both were given, so what is
  * not here was removed by a person. A value of theirs is recorded as what the
  * TEMPLATE said, which is what shows it was changed. A type that lives in
- * another space stays asked about.
+ * another space stays asked about, and so does what an install does not always
+ * bring: the pod never says a person removed what may never have come.
  *
  * `later` is the version the space did not finish: what it alone has, and the
  * space lacks, may have been brought by a start and removed since. Unsure.
@@ -215,7 +216,7 @@ export function seenOfInstalled(
   const held: Record<string, string> = { ...installed.held };
   const left: TemplateItemsSeen["left"] = {};
   for (const [key, item] of Object.entries(installed.left)) {
-    if (item.why === "access") left[key] = item;
+    if (item.why === "access" || item.why === "unsure") left[key] = item;
     // A state's label is kept on the state itself (`templateItemKey`).
     else held[key.replace(/^label:/, "state:")] = item.says ?? "";
   }
@@ -236,8 +237,9 @@ export function countOfInstalled(installed: TemplateItemsSeen): {
   removed: number;
 } {
   return {
-    edited: Object.values(installed.left).filter((i) => i.why !== "access")
-      .length,
+    edited: Object.values(installed.left).filter(
+      (i) => i.why !== "access" && i.why !== "unsure"
+    ).length,
     removed: Object.keys(installed.added).filter((key) => ITEM.test(key))
       .length,
   };

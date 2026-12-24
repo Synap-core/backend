@@ -607,13 +607,14 @@ export type ViewRefResolution =
  * A home cell tile's identity in either spelling (legacy `widgetType` +
  * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
  * by the home merge below and by the extension switch, which takes out what
- * this merge put in.
+ * this merge put in. The order of its settings says nothing: the database
+ * stores them in its own.
  */
 export function homeTileKey(b: Record<string, unknown>): string {
   const block = readLegacyBlock(b);
   return block?.kind === "cell"
-    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
-    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+    ? `${block.cellKey ?? block.instanceId}:${stableStringify(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${stableStringify(b.config ?? b.props ?? {})}`;
 }
 
 /**
@@ -1680,6 +1681,11 @@ export async function reconcileWorkspaceFromDefinition(
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
+                  // Creating a space never adds to a type another one made.
+                  if (opts.readsGiven && !isOurs) {
+                    absentStates.add(`${prop.slug}.${o.key}`);
+                    return leave(itemKey, "unsure", line);
+                  }
                   if (mayAdd(itemKey, "other", line)) {
                     addState(prop.slug, o);
                     return true;
@@ -2716,7 +2722,9 @@ export async function reconcileWorkspaceFromDefinition(
           raw.kind === "view" && raw.viewName
             ? templateItemKey.menuView(raw.viewName)
             : templateItemKey.menu(sidebarItemKey(raw));
-        if (baseKeys.has(k)) {
+        // A space is created before its boards: its item may only have the
+        // board's name.
+        if (baseKeys.has(k) || baseKeys.has(sidebarItemKey(raw))) {
           hold(menuKey);
           continue;
         }
@@ -3007,6 +3015,11 @@ export async function reconcileWorkspaceFromDefinition(
       if (existingRelSlugs.has(rd.slug)) {
         hold(relationKey);
         report.relationDefs.skipped.push(rd.slug);
+        continue;
+      }
+      // Creating a space makes no kind of link that no link of it names.
+      if (opts.readsGiven) {
+        leave(relationKey, "unsure", `Kind of link "${rd.displayName}"`);
         continue;
       }
       const comesWithNew =
