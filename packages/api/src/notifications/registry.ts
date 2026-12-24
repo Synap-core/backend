@@ -1479,9 +1479,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Space updates waiting",
     icon: "package",
     priority: "normal",
-    titleTemplate: "{{what}} an update waiting",
-    bodyTemplate:
-      "See what each new version brings, and update when you are ready.",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{body}}",
     dedupeWindowMs: 60 * 60 * 1000,
     defaultChannels: ["in_app"],
     ttl: 0,

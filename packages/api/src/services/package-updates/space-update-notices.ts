@@ -5,7 +5,8 @@
  * brought up to date while nobody has read it, and closes once nothing waits.
  *
  * It says a number and no name: an admin is not in every space, and a space
- * they cannot read still counts.
+ * they cannot read still counts. Synap's own defaults are one line on the
+ * Updates page, for every space behind: they are said once, not per space.
  *
  * Reads the ONE standing (`listSpacePackages`), so it never says an update
  * waits where the Updates page says none does. Runs after a start's passes,
@@ -37,6 +38,7 @@ import {
 } from "../../notifications/NotificationService.js";
 import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import { packageUpdatesLink } from "../template-health.js";
+import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { listSpacePackages } from "./standing.js";
 
 const logger = createLogger({ module: "space-update-notices" });
@@ -56,6 +58,22 @@ interface Wait {
   told: readonly string[];
 }
 
+const ADMIN_BODY =
+  "See what each new version brings, and update when you are ready.";
+
+/** What an admin reads: the spaces that wait, and Synap's defaults as one. */
+function adminLines(
+  spaces: number,
+  defaults: boolean
+): { title: string; body: string } {
+  const base = "Synap's defaults have an update waiting";
+  if (spaces === 0) return { title: base, body: ADMIN_BODY };
+  return {
+    title: `${spaces === 1 ? "1 space has" : `${spaces} spaces have`} an update waiting`,
+    body: defaults ? `${ADMIN_BODY} ${base} too.` : ADMIN_BODY,
+  };
+}
+
 /**
  * Tell each admin what waits, and close what no longer does. Never throws: a
  * notice must not stop a start, a sync or an update that already applied.
@@ -73,10 +91,14 @@ export async function syncSpaceUpdateNotices(): Promise<{
       done.closed = await close(open.map((n) => n.id));
       return done;
     }
-    const count = new Set(waits.map((w) => w.workspaceId)).size;
-    const data = {
-      what: count === 1 ? "1 space has" : `${count} spaces have`,
-    };
+    const data = adminLines(
+      new Set(
+        waits
+          .filter((w) => w.slug !== BASE_DEFAULTS_SLUG)
+          .map((w) => w.workspaceId)
+      ).size,
+      waits.some((w) => w.slug === BASE_DEFAULTS_SLUG)
+    );
     const { title, body } = renderNotificationText(
       getNotificationDef(SPACE_UPDATE_WAITING_TYPE)!,
       data
@@ -90,7 +112,8 @@ export async function syncSpaceUpdateNotices(): Promise<{
       const news = waits.filter((w) => !w.told.includes(userId));
       const unread = open.find((n) => n.userId === userId);
       if (unread) {
-        if (news.length === 0 && unread.title === title) continue;
+        if (news.length === 0 && unread.title === title && unread.body === body)
+          continue;
         await db
           .update(notifications)
           .set({
@@ -163,6 +186,7 @@ const openNotices = () =>
       id: notifications.id,
       userId: notifications.userId,
       title: notifications.title,
+      body: notifications.body,
     })
     .from(notifications)
     .where(

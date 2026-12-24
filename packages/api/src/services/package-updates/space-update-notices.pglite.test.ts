@@ -54,6 +54,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
+import { latestBaseDefaultsVersion } from "../template-apply/base-defaults.js";
 import { listInstalledPackages } from "./standing.js";
 
 const CP = "https://cp.example.test";
@@ -66,7 +67,8 @@ const SPACE = randomUUID();
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const space = (
+/** Up to date on Synap's defaults, as a space is from its birth. */
+const space = async (
   id: string,
   owner: string,
   name: string,
@@ -74,7 +76,16 @@ const space = (
 ) =>
   q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
-    [id, name, owner, JSON.stringify({ template, keep: "me" })]
+    [
+      id,
+      name,
+      owner,
+      JSON.stringify({
+        template,
+        keep: "me",
+        baseDefaults: { version: await latestBaseDefaultsVersion() },
+      }),
+    ]
   );
 const at = "2026-12-20T00:00:00.000Z";
 const catalog = async (slug: string, version: string) => {
@@ -126,8 +137,15 @@ const admins = async (...ids: string[]) => {
   await q(`delete from workspaces where system_slug = 'pod-admin'`);
   const id = randomUUID();
   await q(
-    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
-    [id, ids[0]]
+    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin',$3::jsonb)`,
+    [
+      id,
+      ids[0],
+      JSON.stringify({
+        systemSlug: "pod-admin",
+        baseDefaults: { version: await latestBaseDefaultsVersion() },
+      }),
+    ]
   );
   for (const user of ids)
     await q(
@@ -242,6 +260,40 @@ describe("updates that wait on spaces", () => {
     );
     expect(new Set(offered.flatMap((p) => p.workspaceIds)).size).toBe(2);
     expect(await open()).toEqual(["2 spaces have an update waiting"]);
+  });
+
+  it("Synap's defaults are one line, as on the Updates page, however many spaces are behind on them", async () => {
+    const said = async () =>
+      (
+        await q<{ title: string; body: string }>(
+          `select title, body from notifications where status = 'unread'`
+        )
+      ).rows.map((n) => [n.title, n.body.includes("Synap's defaults")]);
+    await q(`update workspaces set settings = settings - 'baseDefaults'`);
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    const offered = (await listInstalledPackages()).filter(
+      (p) => p.hasUpdate === true
+    );
+    expect(offered.map((p) => [p.name, p.workspaceIds.length])).toEqual([
+      ["Synap's defaults", 2],
+    ]);
+    expect(await said()).toEqual([
+      ["Synap's defaults have an update waiting", false],
+    ]);
+    // Beside a space's own update: the number is the spaces', the defaults a line.
+    await catalog("crm", "h-2");
+    await syncSpaceUpdateNotices();
+    expect(await said()).toEqual([["1 space has an update waiting", true]]);
+    // The defaults are accepted: the number stays, the line goes.
+    await q(
+      `update workspaces set settings = settings || jsonb_build_object('baseDefaults', jsonb_build_object('version', $1::text))`,
+      [await latestBaseDefaultsVersion()]
+    );
+    expect(await syncSpaceUpdateNotices()).toEqual({
+      ...NOTHING,
+      refreshed: 1,
+    });
+    expect(await said()).toEqual([["1 space has an update waiting", false]]);
   });
 
   it("an admin who leaves is told no more, and a new one is told", async () => {
