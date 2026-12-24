@@ -240,6 +240,21 @@ describe("0570 statement snapshots", () => {
     expect(await storedDeltas()).toEqual({ "1": [120, 1200, 0] });
   });
 
+  it("an unchanged stats_reset with microseconds is not a reset after the round trip", async () => {
+    const resetMs = 1765069260023.779;
+    await takeStatementSnapshot(
+      db,
+      at(0),
+      reading(entries({ "1": [100, 1000] }), resetMs)
+    );
+    await takeStatementSnapshot(
+      db,
+      at(1),
+      reading(entries({ "1": [120, 1200] }), resetMs)
+    );
+    expect(await storedDeltas()).toEqual({ "1": [20, 200, 0] });
+  });
+
   it("one entry of a queryid evicted while another keeps counting adds no spike", async () => {
     // Queryid 9 runs as two users; the big entry (user 10) is evicted.
     const big = perfEntryKey("9", "10", "16384", true);
