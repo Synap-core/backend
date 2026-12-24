@@ -28,11 +28,21 @@ describe("collectionsBehind", () => {
     ).toEqual(["documents"]);
   });
 
+  it("a pod stamped before boards were indexed by their written text reindexes documents", () => {
+    expect(
+      collectionsBehind({ ...SEARCH_INDEX_VERSIONS, documents: 1 })
+    ).toEqual(["documents"]);
+  });
+
   it("agents are versioned: a pod whose reindex refused every agent reindexes them (finding 2d40acc3)", () => {
     expect(SEARCH_INDEX_VERSIONS.agents).toBeGreaterThanOrEqual(1);
     expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(3);
     expect(
-      collectionsBehind({ entities: 2, documents: 1, messages: 1 }).sort()
+      collectionsBehind({
+        ...SEARCH_INDEX_VERSIONS,
+        entities: 2,
+        agents: 0,
+      }).sort()
     ).toEqual(["agents", "entities"]);
   });
 
