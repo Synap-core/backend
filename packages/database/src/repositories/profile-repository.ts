@@ -1087,6 +1087,14 @@ export async function setProfileDescription(
 export const PRESENTATION_FROM_CATALOG_KEY = "presentationFromCatalog";
 
 /**
+ * `ui_hints` key holding the field slugs a start has GIVEN a built-in type
+ * (`ensureSystemProfiles`). Server-owned like the stamps above: a settings save
+ * that omits it keeps it, or the next start would take a field the person took
+ * off for a new one.
+ */
+export const SYSTEM_FIELDS_GIVEN_KEY = "systemFieldsGiven";
+
+/**
  * A caller's full `uiHints` replacement, with the server-owned catalog stamps
  * (its presentation, its name) carried over from the stored row when the caller did not send it. Without
  * this, a client that round-trips uiHints without the stamp would make the
@@ -1101,6 +1109,7 @@ export function withCatalogPresentationStamp(
   let out = next;
   for (const key of [
     PRESENTATION_FROM_CATALOG_KEY,
+    SYSTEM_FIELDS_GIVEN_KEY,
     KIND_NAME_STAMP_KEY,
     KIND_PACKAGE_STAMP_KEY,
   ]) {
