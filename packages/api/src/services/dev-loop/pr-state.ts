@@ -350,7 +350,7 @@ async function readStates(
   const out = new Map<string, PullRequestStateFacts>();
   const floor = eventVisibleWhere(reader);
   const visible = podRecorded
-    ? and(floor, podRecordedWhere(events.data))!
+    ? floor
     : floor;
 
   const prRows = await readPullRequestFactRows(
