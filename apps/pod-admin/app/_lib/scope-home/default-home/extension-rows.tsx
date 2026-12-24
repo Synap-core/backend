@@ -15,19 +15,19 @@ import { SectionCard } from "../../../(admin)/components/section-card";
 import { spaceTabHref } from "../../../(admin)/workspaces/[id]/_lib/space-tabs";
 import { AddRecordButton } from "./add-record";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
-import { DOOR, type HomeSpace } from "./lead";
+import { DOOR, Unread, type HomeSpace, type Reload } from "./lead";
 import { byCount, justAdded, usedTypes, type HomeExtension } from "./model";
 
 export function ExtensionRows({
   on,
   off,
   space,
-  onAdded,
+  reload,
 }: {
   on: HomeExtension[];
   off: HomeExtension[];
   space: HomeSpace;
-  onAdded: () => void;
+  reload: Reload;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   const locale = useConsoleLocale();
@@ -46,7 +46,7 @@ export function ExtensionRows({
           })
         )
         .join(", ");
-    if (!e.firstStep) return t("ext.unlisted");
+    if (!e.firstStep) return t("ext.noTypes");
     return justAdded(e)
       ? t("mark.justAdded")
       : t("ext.notStarted", { title: e.firstStep.title });
@@ -54,48 +54,52 @@ export function ExtensionRows({
   return (
     <SectionCard variant="flat" title={t("ext.title")}>
       <div className="flex flex-col divide-y divide-foreground/[0.05]">
-        {on.map((e) => (
-          <div key={e.slug}>
-            <ResourceRow
-              Icon={Puzzle}
-              primary={e.name}
-              secondary={about(e)}
-              expanded={opened === e.slug}
-              onSelect={() => setOpened(opened === e.slug ? null : e.slug)}
-            />
-            {opened === e.slug && (
-              <div className="flex flex-col items-start gap-3 pb-4 pl-10 pr-3">
-                {e.firstStep && e.recent.length === 0 && (
-                  <p className="max-w-prose type-caption text-foreground/70">
-                    {e.firstStep.body || e.firstStep.title}
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center gap-4">
-                  {e.firstStep &&
-                    (space.canWrite ? (
-                      <AddRecordButton
-                        quiet
-                        step={e.firstStep}
-                        workspaceId={space.id}
-                        onClosed={onAdded}
-                      />
-                    ) : (
-                      <p className="type-caption text-foreground/70">
-                        {t("readOnly")}
-                      </p>
-                    ))}
-                  <Link
-                    href={extensions}
-                    aria-label={t("manage.label", { name: e.name })}
-                    className={DOOR}
-                  >
-                    {t("manage")}
-                  </Link>
+        {on.map((e) =>
+          e.failed ? (
+            <Unread key={e.slug} name={e.name} reload={reload} />
+          ) : (
+            <div key={e.slug}>
+              <ResourceRow
+                Icon={Puzzle}
+                primary={e.name}
+                secondary={about(e)}
+                expanded={opened === e.slug}
+                onSelect={() => setOpened(opened === e.slug ? null : e.slug)}
+              />
+              {opened === e.slug && (
+                <div className="flex flex-col items-start gap-3 pb-4 pl-10 pr-3">
+                  {e.firstStep && e.recent.length === 0 && (
+                    <p className="max-w-prose type-caption text-foreground/70">
+                      {e.firstStep.body || e.firstStep.title}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-4">
+                    {e.firstStep &&
+                      (space.canWrite ? (
+                        <AddRecordButton
+                          quiet
+                          step={e.firstStep}
+                          workspaceId={space.id}
+                          onClosed={reload.run}
+                        />
+                      ) : (
+                        <p className="type-caption text-foreground/70">
+                          {t("readOnly")}
+                        </p>
+                      ))}
+                    <Link
+                      href={extensions}
+                      aria-label={t("manage.label", { name: e.name })}
+                      className={DOOR}
+                    >
+                      {t("manage")}
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        ))}
+              )}
+            </div>
+          )
+        )}
       </div>
       {off.length > 0 && (
         <p className="type-caption text-foreground/70">

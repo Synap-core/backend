@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@heroui/react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { markChipStyle } from "../../../(admin)/components/gallery-card";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { objectMark } from "../../object/kind-icon";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
@@ -14,13 +15,16 @@ import { HOME_ROWS, HOME_TILES, typeHref, type HomeType } from "./model";
 export function TypeTiles({
   types,
   space,
+  incomplete,
 }: {
   types: HomeType[];
   space: { id: string; name: string };
+  /** Types may be left out: an extension could not be read. */
+  incomplete: boolean;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   const { rows, more } = useCapped(types, HOME_TILES);
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !incomplete) return null;
   return (
     <SectionCard variant="flat" title={t("in", { space: space.name })}>
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
@@ -55,6 +59,7 @@ export function TypeTiles({
         })}
       </ul>
       {more}
+      {incomplete && <ResourceRowError compact message={t("incomplete")} />}
     </SectionCard>
   );
 }

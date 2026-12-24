@@ -23,8 +23,10 @@ export const en = {
   "type.count": "{count} {name}",
   "ext.title": "Extensions",
   "ext.notStarted": "Not started: {title}",
-  "ext.unlisted": "Its types couldn’t be listed here.",
-  "ext.unlisted.button": "See it in Extensions",
+  "ext.noTypes": "It adds no types of its own.",
+  unread: "What {name} holds couldn’t be read.",
+  incomplete: "Some types may be missing: an extension couldn’t be read.",
+  "ext.noTypes.button": "See it in Extensions",
 
   "own.empty.title": "{space} is empty",
   "own.empty.body": "Add an extension: it brings types, views and processes.",
@@ -61,8 +63,11 @@ export const fr: Catalog<typeof en> = {
   "type.count": "{count} {name}",
   "ext.title": "Extensions",
   "ext.notStarted": "Pas commencé : {title}",
-  "ext.unlisted": "Ses types n’ont pas pu être listés ici.",
-  "ext.unlisted.button": "La voir dans Extensions",
+  "ext.noTypes": "Elle n’ajoute aucun type.",
+  unread: "Impossible de lire ce que contient {name}.",
+  incomplete:
+    "Il manque peut-être des types : une extension n’a pas pu être lue.",
+  "ext.noTypes.button": "La voir dans Extensions",
 
   "own.empty.title": "{space} est vide",
   "own.empty.body":

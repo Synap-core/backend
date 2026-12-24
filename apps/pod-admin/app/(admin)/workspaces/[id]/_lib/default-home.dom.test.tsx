@@ -151,6 +151,7 @@ const ext = (over: Partial<HomeExtension>): HomeExtension => ({
   icon: null,
   state: "on",
   installedAt: new Date().toISOString(),
+  failed: false,
   firstStep: step("mix", "Mix"),
   types: [type("mix", "Mix"), type("transition", "Transition")],
   recent: [],
@@ -176,12 +177,28 @@ const IN_USE = ext({
     { id: "m2", title: "", type: "mix", status: null, date: null },
   ],
 });
-const FAILED = ext({ firstStep: null, types: [] });
+const FAILED = ext({
+  slug: "failed",
+  name: "Tapes",
+  failed: true,
+  firstStep: null,
+  types: [],
+});
+/** Read in full: it brings no type. */
+const TYPELESS = ext({
+  slug: "typeless",
+  name: "Routines",
+  installedAt: "2020-01-01T00:00:00.000Z",
+  firstStep: null,
+  types: [],
+});
 /** A space with no type of its own: an extension leads it. */
 const NO_OWN: DefaultHomeRead["own"] = {
   types: [],
   firstStep: null,
   recent: [],
+  failed: false,
+  incomplete: false,
 };
 const OWN_RECENT = [
   {
@@ -199,6 +216,8 @@ const home = (over: Partial<DefaultHomeRead> = {}): DefaultHomeRead => ({
     types: [type("track", "Track")],
     firstStep: step("track", "Track"),
     recent: [],
+    failed: false,
+    incomplete: false,
   },
   available: { status: "ok", items: [] },
   ...over,
@@ -404,6 +423,7 @@ describe("the space leads", () => {
     open(
       home({
         own: {
+          ...NO_OWN,
           types: [type("track", "Track", 214)],
           firstStep: step("track", "Track"),
           recent: OWN_RECENT,
@@ -460,13 +480,62 @@ describe("a space with no type of its own", () => {
     expect(filled()).toEqual(["Continue Friday set"]);
   });
 
-  it("one that could not be read never leads one that could; alone, it says so", () => {
+  it("one that could not be read never leads one that could; alone, it says so with Try again", () => {
     open(home({ own: NO_OWN, extensions: [FAILED, CREATION] }));
     expect(filled()).toEqual(["Add a music project"]);
     act(() => root!.unmount());
     open(home({ own: NO_OWN, extensions: [FAILED] }));
-    expect(text()).toContain("Its types couldn’t be listed here.");
+    expect(text()).toContain("What Tapes holds couldn’t be read.");
+    expect(text()).not.toMatch(/Add your first|Just added|is empty/);
+    expect(filled()).toEqual([]);
+    press("Try again");
+    expect(h.refetched).toEqual(["workspaces.defaultHome"]);
+  });
+
+  it("one that brings no type is not a failure", () => {
+    open(home({ own: NO_OWN, extensions: [TYPELESS] }));
+    expect(text()).toContain("It adds no types of its own.");
+    expect(text()).not.toContain("couldn’t be read");
     expect(filled()).toEqual(["See it in Extensions"]);
+  });
+});
+
+describe("a read that failed is never drawn as empty", () => {
+  it("the space's own records: one sentence with Try again, no first step", () => {
+    open(home({ own: { ...home().own, firstStep: null, failed: true } }));
+    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(text()).not.toMatch(/Add your first|is empty/);
+    expect(filled()).toEqual([]);
+    press("Try again");
+    expect(h.refetched).toEqual(["workspaces.defaultHome"]);
+  });
+
+  it("an unread extension: its row says so, and the types may be incomplete", () => {
+    open(
+      home({
+        extensions: [FAILED, CREATION],
+        own: { ...home().own, incomplete: true },
+      })
+    );
+    expect(section("In Music").textContent).toContain(
+      "Some types may be missing"
+    );
+    expect(section("Extensions").textContent).toContain(
+      "What Tapes holds couldn’t be read."
+    );
+    expect(filled()).toEqual(["Add a track"]);
+  });
+
+  it("no type is known to be the space's: never called empty", () => {
+    open(
+      home({
+        extensions: [{ ...FAILED, state: "off" }],
+        own: { ...NO_OWN, incomplete: true },
+      })
+    );
+    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(text()).not.toContain("is empty");
+    expect(filled()).toEqual([]);
   });
 });
 
@@ -490,9 +559,9 @@ describe("In the space: its types", () => {
     open(
       home({
         own: {
+          ...NO_OWN,
           types: [{ ...type("track", "Track"), ...looks }],
           firstStep: step("track", "Track"),
-          recent: [],
         },
       })
     );
@@ -519,7 +588,7 @@ describe("In the space: its types", () => {
     open(
       home({
         extensions: [],
-        own: { types: many, firstStep: step("t0", "T0"), recent: [] },
+        own: { ...NO_OWN, types: many, firstStep: step("t0", "T0") },
       })
     );
     expect(tiles()).toHaveLength(8);
@@ -535,12 +604,12 @@ describe("Extensions", () => {
       name: "Studio",
       types: [type("plugin", "Audio plugin", 18), type("pack", "Pack", 1)],
     });
-    open(home({ extensions: [ext({}), held, CREATION, FAILED] }));
+    open(home({ extensions: [ext({}), held, CREATION, TYPELESS] }));
     const rows = section("Extensions").textContent;
     expect(rows).toContain("Music LiveJust added");
     expect(rows).toContain("Studio18 audio plugins, 1 pack");
     expect(rows).toContain("Not started: Add your first music project");
-    expect(rows).toContain("Its types couldn’t be listed here.");
+    expect(rows).toContain("RoutinesIt adds no types of its own.");
   });
 
   it("opens in place on its own quiet first step and Manage; one at a time", () => {
@@ -602,7 +671,7 @@ describe("the whole Home", () => {
     open(
       home({
         extensions: [IN_USE, CREATION],
-        own: { types: many, firstStep: step("t0", "T0"), recent: [] },
+        own: { ...NO_OWN, types: many, firstStep: step("t0", "T0") },
         available: addable(5),
       })
     );
@@ -673,10 +742,29 @@ describe("its words and dates", () => {
     );
   });
 
-  it("today is upcoming, yesterday is not", () => {
-    const now = new Date(2026, 11, 23, 12);
-    expect(upcoming("2026-12-23", now)).toBe("2026-12-23");
-    expect(upcoming("2026-12-22", now)).toBeNull();
+  it("a day is upcoming until it ends where the reader is", () => {
+    // 23 December in Los Angeles, already the 24th in UTC and in Paris.
+    const now = new Date("2026-12-24T03:00:00.000Z");
+    expect(upcoming("2026-12-23", now, "America/Los_Angeles")).toBe(
+      "2026-12-23"
+    );
+    expect(upcoming("2026-12-23", now, "Europe/Paris")).toBeNull();
     expect(upcoming(null, now)).toBeNull();
+  });
+
+  it("a date with a time is upcoming by its instant, never by its UTC day", () => {
+    // 00:30 today in Paris is written on yesterday's UTC day.
+    const paris = "2026-12-22T23:30:00.000Z";
+    expect(
+      upcoming(paris, new Date("2026-12-23T09:00:00.000Z"), "Europe/Paris")
+    ).toBe(paris);
+    // 17:00 yesterday in Los Angeles is written on today's UTC day.
+    expect(
+      upcoming(
+        "2026-12-23T01:00:00.000Z",
+        new Date("2026-12-23T18:00:00.000Z"),
+        "America/Los_Angeles"
+      )
+    ).toBeNull();
   });
 });

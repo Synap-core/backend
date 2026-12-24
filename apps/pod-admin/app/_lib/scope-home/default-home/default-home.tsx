@@ -43,6 +43,7 @@ export function DefaultHome({
   );
   const home = read.data;
   const retry = () => void read.refetch();
+  const reload = { run: retry, running: read.isFetching };
   if (!home) {
     return read.isError ? (
       <ResourceRowError
@@ -62,16 +63,20 @@ export function DefaultHome({
   return (
     <div className="flex flex-col gap-6">
       {lead ? (
-        <ExtensionLead ext={lead} space={space} onAdded={retry} />
+        <ExtensionLead ext={lead} space={space} reload={reload} />
       ) : (
-        <OwnLead own={home.own} space={space} onAdded={retry} />
+        <OwnLead own={home.own} space={space} reload={reload} />
       )}
-      <TypeTiles types={spaceTypes(home)} space={space} />
+      <TypeTiles
+        types={spaceTypes(home)}
+        space={space}
+        incomplete={home.own.incomplete}
+      />
       <ExtensionRows
         on={onExtensions(home).filter((e) => e !== lead)}
         off={home.extensions.filter((e) => e.state === "off")}
         space={space}
-        onAdded={retry}
+        reload={reload}
       />
       <Discover
         available={home.available}

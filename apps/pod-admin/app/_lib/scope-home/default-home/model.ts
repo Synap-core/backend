@@ -4,6 +4,7 @@
  * shown, and what the map's picture holds.
  */
 import type { AppRouter } from "@synap-core/api-types";
+import { startOfTodayIn, todayInTimeZone } from "@synap-core/types/time";
 import type { inferRouterOutputs } from "@trpc/server";
 import { kindHref } from "../../../(admin)/kinds/_lib/kind-cards-model";
 import {
@@ -82,15 +83,20 @@ export function justAdded(ext: HomeExtension, now = Date.now()): boolean {
   return now - at < JUST_ADDED_DAYS * DAY_MS;
 }
 
-/** A record's date when it is today or later, else null. */
-export function upcoming(date: string | null, now = new Date()): string | null {
+/**
+ * A record's date when it is today or later in the reader's zone, else null:
+ * a day (`2026-12-23`) by its calendar day, a date with a time by its instant.
+ */
+export function upcoming(
+  date: string | null,
+  now = new Date(),
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string | null {
   if (!date) return null;
-  const today = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-");
-  return date.slice(0, 10) >= today ? date : null;
+  const ahead = date.includes("T")
+    ? Date.parse(date) >= startOfTodayIn(timeZone, now).getTime()
+    : date >= todayInTimeZone(timeZone, now);
+  return ahead ? date : null;
 }
 
 export interface PictureLine {

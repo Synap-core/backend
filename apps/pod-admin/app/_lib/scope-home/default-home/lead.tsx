@@ -12,7 +12,10 @@ import { Button } from "@heroui/react";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
-import { ResourceRow } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { statusPillFor } from "../../../(admin)/components/status-tone";
@@ -37,6 +40,12 @@ export interface HomeSpace {
   purpose: string | null;
   /** The reader may add a record here (`homeAccessOf`). */
   canWrite: boolean;
+}
+
+/** The Home's one read, asked again. */
+export interface Reload {
+  run: () => void;
+  running: boolean;
 }
 
 export const DOOR =
@@ -91,21 +100,34 @@ function FirstMove({
   );
 }
 
+/** A part that could not be read: said, with Try again, never as empty. */
+export function Unread({ name, reload }: { name: string; reload: Reload }) {
+  const t = useT(DEFAULT_HOME_CATALOGS);
+  return (
+    <ResourceRowError
+      message={t("unread", { name })}
+      onRetry={reload.run}
+      retrying={reload.running}
+    />
+  );
+}
+
 export function ExtensionLead({
   ext,
   space,
-  onAdded,
+  reload,
 }: {
   ext: HomeExtension;
   space: HomeSpace;
-  onAdded: () => void;
+  reload: Reload;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   const extensions = spaceTabHref(space.id, "extensions");
   const { firstStep: step, recent } = ext;
   const count = ext.types.find((x) => x.slug === step?.type)?.count ?? 0;
-  const mark =
-    recent.length === 0
+  const mark = ext.failed
+    ? null
+    : recent.length === 0
       ? justAdded(ext) && t("mark.justAdded")
       : count === 1 && t("mark.firstDone");
   return (
@@ -129,14 +151,16 @@ export function ExtensionLead({
         </span>
       }
     >
-      {!step ? (
-        <Move title={t("ext.unlisted")}>
+      {ext.failed ? (
+        <Unread name={ext.name} reload={reload} />
+      ) : !step ? (
+        <Move title={t("ext.noTypes")}>
           <Button as={Link} href={extensions} color="primary" radius="md">
-            {t("ext.unlisted.button")}
+            {t("ext.noTypes.button")}
           </Button>
         </Move>
       ) : recent.length === 0 ? (
-        <FirstMove step={step} space={space} onAdded={onAdded} />
+        <FirstMove step={step} space={space} onAdded={reload.run} />
       ) : (
         <InUse recent={recent} />
       )}
@@ -190,11 +214,11 @@ function InUse({ recent }: { recent: HomeRecord[] }) {
 export function OwnLead({
   own,
   space,
-  onAdded,
+  reload,
 }: {
   own: DefaultHomeRead["own"];
   space: HomeSpace;
-  onAdded: () => void;
+  reload: Reload;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   const market = useMarketplaceModal();
@@ -207,10 +231,12 @@ export function OwnLead({
           {purpose}
         </p>
       )}
-      {recent.length > 0 ? (
+      {own.failed || (own.incomplete && !step) ? (
+        <Unread name={space.name} reload={reload} />
+      ) : recent.length > 0 ? (
         <InUse recent={recent} />
       ) : step ? (
-        <FirstMove step={step} space={space} onAdded={onAdded} />
+        <FirstMove step={step} space={space} onAdded={reload.run} />
       ) : (
         <Move
           title={t("own.empty.title", { space: space.name })}
