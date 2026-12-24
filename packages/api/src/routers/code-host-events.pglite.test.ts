@@ -677,12 +677,6 @@ describe("POST /api/code-host/events", () => {
   });
 
   describe("who may declare the event map", () => {
-    const setMap = (id: string, metadata: unknown, approved = true) =>
-      q(
-        `update capabilities set metadata = $2::jsonb, approved = $3 where id = $1`,
-        [id, JSON.stringify(metadata), approved]
-      );
-
     it("a member's newer hand-made map is ignored and the catalog's map applies", async () => {
       const handMade = randomUUID();
       const noMapForPr = {
