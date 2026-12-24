@@ -156,7 +156,7 @@ export function useProviderConnect(
   options: {
     cardState?: CardConnectionState;
     onChange?: () => void;
-    /** An owed ask the new connection answers (the Accounts landing). */
+    /** An owed ask the new connection answers (the Add a source step). */
     answerFor?: ConnectAnswerFor | null;
   } = {}
 ): ProviderConnect | null {
