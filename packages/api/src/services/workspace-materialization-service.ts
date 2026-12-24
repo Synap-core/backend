@@ -43,7 +43,11 @@ import {
   composeOntoBaseWorkspace,
   type ComposeReport,
 } from "./compose-overlay.js";
-import { isWorkspaceCompose, resolveLanding } from "./landing-space.js";
+import {
+  isWorkspaceCompose,
+  resolveLanding,
+  type Landing,
+} from "./landing-space.js";
 import type { DeclaredDependency } from "./pack-definition.js";
 
 /**
@@ -168,6 +172,8 @@ export interface MaterializeWorkspaceCoreInput {
    * `reconcileWorkspaceFromDefinition`).
    */
   targetWorkspaceId?: string;
+  /** The space's owner accepts it: nothing it requires is installed here. */
+  withinSpace?: boolean;
   // ── Idempotent-create passthrough (used only when !deferCreate && no compose) ──
   proposalId?: string;
   workspaceName?: string;
@@ -211,7 +217,9 @@ export async function materializeWorkspaceCore(
       // Bounded boundary cast: the definition is structurally a superset of the
       // slice the resolver reads (`dependencies` / `workspaceSubtype` / `_meta`)
       // — the same cast both doors performed at this call.
-      definition: definition as unknown as PackageDependencyResolverDefinition,
+      definition: (input.withinSpace
+        ? { ...definition, dependencies: [] }
+        : definition) as unknown as PackageDependencyResolverDefinition,
       userId,
       agentUserId,
       selfSlug,
@@ -226,17 +234,21 @@ export async function materializeWorkspaceCore(
   // Where it lands: the ONE rule the check before the apply reads too. The
   // dependencies are in, so each one's space is the one it was just resolved to.
   const packSlug = input.packageSlug ?? selfSlug;
-  const landing = await resolveLanding({
-    definition: definition as { dependencies?: DeclaredDependency[] },
-    packageSlug: packSlug,
-    userId,
-    targetWorkspaceId: input.targetWorkspaceId,
-    spaceOf: async (dep) =>
-      (isWorkspaceCompose(dep)
-        ? resolveResult.composeTargetWorkspaceId
-        : dependencies.find((r) => r.slug === dep.slug && r.workspaceId)
-            ?.workspaceId) ?? null,
-  });
+  // An update kept within one space goes to that space, never to another's.
+  const landing: Landing =
+    input.withinSpace && !input.targetWorkspaceId
+      ? { on: "own" }
+      : await resolveLanding({
+          definition: definition as { dependencies?: DeclaredDependency[] },
+          packageSlug: packSlug,
+          userId,
+          targetWorkspaceId: input.targetWorkspaceId,
+          spaceOf: async (dep) =>
+            (isWorkspaceCompose(dep)
+              ? resolveResult.composeTargetWorkspaceId
+              : dependencies.find((r) => r.slug === dep.slug && r.workspaceId)
+                  ?.workspaceId) ?? null,
+        });
   // The space it is laid on could not be resolved. Do NOT fall back to creating
   // a rogue workspace — surface the reason.
   if (landing.on !== "own" && typeof landing.space !== "string")
@@ -272,6 +284,7 @@ export async function materializeWorkspaceCore(
         slug: input.packageSlug ?? selfSlug,
         version: input.packageVersion,
       },
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     return {
       status: "composed",

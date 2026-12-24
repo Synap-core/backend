@@ -1223,11 +1223,38 @@ export interface WorkspaceSettings {
   };
 
   /**
-   * The updates the pod's admins were told of: template slug to the version and
-   * who was told (`services/package-updates/space-update-notices.ts`,
+   * An update a space's owner and a pod admin each answer for their half of:
+   * template slug to the version and what each said
+   * (`services/package-updates/update-halves.ts`, @synap/api). Server-owned.
+   */
+  updateParts?: Record<
+    string,
+    {
+      version: string;
+      owner?: { said: "yes"; by: string; at: string };
+      /** `lines`: what they were shown; `id` names that to them. */
+      admin?: {
+        said: "yes" | "no";
+        by: string;
+        at: string;
+        id: string;
+        lines: string[];
+        /** Ids of the boxes they answered, and of those they ticked. */
+        choices?: string[];
+        ticked?: string[];
+      };
+    }
+  >;
+
+  /**
+   * The updates people were told of: template slug to the version, who was told
+   * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
    * @synap/api). Server-owned.
    */
-  updateNotices?: Record<string, { version: string; to: string[] }>;
+  updateNotices?: Record<
+    string,
+    { version: string; to: string[]; notNow?: string[] }
+  >;
 
   // ─── DevPlane settings ───────────────────────────────────────────────────────
   /** Settings for the DevPlane app embedded in this workspace */

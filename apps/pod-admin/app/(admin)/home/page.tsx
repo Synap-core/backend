@@ -28,7 +28,12 @@
 import { Suspense } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
-import { ProjectsHome } from "../../_lib/projects-home/projects-home";
+import {
+  NeedsYouRow,
+  ProjectsHome,
+} from "../../_lib/projects-home/projects-home";
+import { trpc } from "../../../lib/trpc";
+import { reviewRows } from "../review/_lib/review-rows";
 import { PROJECTS_HOME_CATALOGS } from "../../_lib/projects-home/copy";
 import { PageHeader, PageShell } from "../components/page-header";
 import { SecurityNudge } from "../components/recovery-codes-nudge";
@@ -42,6 +47,7 @@ import { RequestsCardView, requestsCount } from "./_lib/requests-card";
 import { StartUnavailableBand } from "./_lib/start-unavailable-band";
 
 const CATALOGS = { en, fr };
+const NO_FACTS = new Map();
 
 export default function HomePage() {
   const isAdmin = useConsoleRole() === "admin";
@@ -101,6 +107,28 @@ function RequestsCard() {
     <RequestsCardView
       state={requestsCount(count)}
       onRetry={() => void count.refetch()}
-    />
+    >
+      <OwnSpaceUpdates />
+    </RequestsCardView>
   );
+}
+
+/** The updates waiting in the spaces this person owns, one line each. */
+function OwnSpaceUpdates() {
+  const signals = trpc.signals.list.useQuery(
+    { lens: "needs-you", limit: 50 },
+    { staleTime: 15_000 }
+  );
+  const rows = reviewRows(
+    (signals.data?.signals ?? []).filter((s) => s.link),
+    NO_FACTS
+  );
+  // A failed read adds nothing here: the card's count and door stand.
+  return rows.length > 0 ? (
+    <ul className="divide-y divide-foreground/[0.05]">
+      {rows.map((row) => (
+        <NeedsYouRow key={row.key} row={row} />
+      ))}
+    </ul>
+  ) : null;
 }

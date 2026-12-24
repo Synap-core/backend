@@ -149,7 +149,7 @@ export interface FinishTemplateApplyInput {
    */
   layerOneFailures?: readonly string[];
   /**
-   * What waits for the person's choice, one line each: not converged either,
+   * What waits for a person's choice or a pod admin's, one line each: not converged either,
    * but nothing was refused, so an overlay's `notAdded` leaves it out (its
    * update page asks).
    */
@@ -526,6 +526,39 @@ async function finishTemplateApplyOutcome(
     ...(failures.length > 0 ? { failures } : {}),
   };
   return { state: templateApply.state, versionStamped: false, templateApply };
+}
+
+/** The version is recorded with nothing of it applied: its owner refused it. */
+export async function recordRefusedVersion(
+  at: { workspaceId: string; slug: string; version: string },
+  userId: string
+): Promise<void> {
+  const { getDb, writeTemplateState, withPack } =
+    await import("@synap/database");
+  await writeTemplateState(
+    await getDb(),
+    at.workspaceId,
+    (current) => {
+      const { slug, version } = at;
+      if (current?.packs?.some((p) => p.slug === slug))
+        return {
+          packs: withPack(
+            current.packs,
+            { slug, version },
+            new Date().toISOString()
+          ),
+        };
+      return {
+        state: "active",
+        version,
+        pendingVersion: null,
+        proposals: null,
+        failures: null,
+        needsSetup: null,
+      };
+    },
+    { userId }
+  );
 }
 
 /**

@@ -17,6 +17,7 @@
  * `dryRun` stays for the on-demand "what exactly would change" preview.
  */
 
+import { keptLine } from "./template-apply/other-space-words.js";
 import {
   db,
   and,
@@ -503,7 +504,8 @@ function failedApplySentence(slug: string | null): string {
 
 /**
  * The template state as a door serves it: the whole state object WITHOUT
- * `error` (the raw cause stays operator data — `templateInstallWire`).
+ * `error` (the raw cause stays operator data — `templateInstallWire`), its
+ * lines as several people may read them.
  */
 export function templateStateWire(state: TemplateState | null):
   | (Omit<TemplateState, "error" | "packs"> & {
@@ -513,7 +515,11 @@ export function templateStateWire(state: TemplateState | null):
   if (!state) return null;
   const { error: _rawCause, packs, ...wire } = state;
   void _rawCause;
-  return { ...wire, ...(packs ? { packs: packs.map(packWire) } : {}) };
+  return {
+    ...wire,
+    ...(wire.failures ? { failures: wire.failures.map(keptLine) } : {}),
+    ...(packs ? { packs: packs.map(packWire) } : {}),
+  };
 }
 
 /** The plain sentence a person reads for an overlay that is not `current`. */
@@ -720,7 +726,7 @@ export function templateApplyWarning(
       // What did not land, with its reason (the finisher records each line).
       // Only setup left → the person's step, never "retry": a retry cannot
       // supply a key or connect an account.
-      const failures = recorded?.failures ?? [];
+      const failures = (recorded?.failures ?? []).map(keptLine);
       const needsSetup = recorded?.needsSetup ?? [];
       if (failures.length === 0 && needsSetup.length > 0)
         return `Not finished: part of ${slug} waits on your setup (${listReasons(needsSetup)}). Set it up, then run ${run}.`;
@@ -741,8 +747,8 @@ export function templateApplyWarning(
  * the pod sends on to pod admin's review page), absolute when the pod knows
  * its public origin, else pod-relative.
  */
-export function packageUpdateLink(slug: string): string {
-  const path = packageUpdateReviewPath(slug);
+export function packageUpdateLink(slug: string, workspaceId?: string): string {
+  const path = packageUpdateReviewPath(slug, workspaceId);
   const origin = podPublicOrigin();
   return origin ? `${origin}${path}` : path;
 }

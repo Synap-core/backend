@@ -261,7 +261,9 @@ export function withLinkTab(
  * (or its slug is not a safe token).
  */
 export function packageUpdateOpenPath(
-  segments: readonly string[]
+  segments: readonly string[],
+  /** `?space=<id>`: the same update, for the owner of that space. */
+  space?: string | string[]
 ): string | null {
   const [first, slug, ...rest] = segments.map((s) => s.trim());
   if (rest.length > 0) return null;
@@ -269,7 +271,9 @@ export function packageUpdateOpenPath(
     return "/marketplace?tab=updates";
   }
   if (first === "update" && slug !== undefined && isSafeOpenId(slug)) {
-    return `/marketplace/updates/${encodeURIComponent(slug)}`;
+    return typeof space === "string" && isUuid(space)
+      ? `/workspaces/${space}/updates/${encodeURIComponent(slug)}`
+      : `/marketplace/updates/${encodeURIComponent(slug)}`;
   }
   return null;
 }
