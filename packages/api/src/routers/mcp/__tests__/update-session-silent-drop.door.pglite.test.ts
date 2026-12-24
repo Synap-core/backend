@@ -146,6 +146,14 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
     expect(filed).toBeDefined();
     expect(filed?.retiredAt).toBeUndefined();
     expect(said(res)).toEqual([]);
+    // The re-filed question is a NEW ask: its record is owed (timeline, day
+    // cap, escalation stop, askCost), one for each of the two filings.
+    const asked = await q<{ n: string }>(
+      `select count(*)::text as n from events
+        where type = $1 and subject_id = $2`,
+      ["focus_session.slot_asked.completed", id]
+    );
+    expect(Number(asked.rows[0]!.n)).toBe(2);
   });
 
   it("the withdrawn slot's own key again: said, exactly, and nothing is revived", async () => {

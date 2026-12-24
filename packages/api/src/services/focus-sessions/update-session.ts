@@ -2322,6 +2322,8 @@ export function applyOutputMutations(
     let alreadyDone = 0;
     next = next.map((o, i) => {
       if (o.label !== label && keys[i] !== label) return o;
+      // A withdrawn namesake is a record: never claimed done beside the live one.
+      if (o.retiredAt != null) return o;
       if (o.owner === "human") {
         refused += 1;
         return o;
