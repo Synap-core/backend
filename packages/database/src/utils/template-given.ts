@@ -127,6 +127,11 @@ export interface TemplateItemsSeen {
       answer?: string;
     }
   >;
+  /**
+   * Keys the pass never weighed (their type, their view or their field is not
+   * here) and the record says nothing of: they stay unknown, by name.
+   */
+  passedOver?: readonly string[];
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
@@ -243,6 +248,7 @@ export function nextTemplateGiven(
   // tile a person may have changed: its key is the template's new one.
   const unsure = new Set([
     ...(before?.unsure ?? []),
+    ...(seen.passedOver ?? []),
     ...Object.keys(seen.left).filter(
       (k) =>
         ["unsure", "access"].includes(seen.left[k]!.why) ||

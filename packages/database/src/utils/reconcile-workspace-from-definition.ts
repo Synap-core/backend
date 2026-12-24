@@ -710,6 +710,64 @@ function tileChangeWords(
     : `Home block "${String(to ?? now.widgetType)}" changes`;
 }
 
+/** Every key a type can have on the record, by what the template says of it. */
+function templateTypeKeys(type: {
+  slug: string;
+  description?: string;
+  presentation?: unknown;
+  uiHints?: unknown;
+  lifecycle?: { property: string; initialStatus?: string };
+  properties?: ReadonlyArray<{
+    slug: string;
+    role?: unknown;
+    relation?: string;
+    targetProfileSlug?: string;
+    constraints?: unknown;
+    enumOptions?: unknown;
+    enumValues?: unknown;
+  }>;
+}): string[] {
+  const { slug: kind, lifecycle } = type;
+  return [
+    templateItemKey.kind(kind),
+    ...(type.description ? [templateItemKey.about(kind)] : []),
+    ...(declaredProfilePresentation(type) ? [templateItemKey.look(kind)] : []),
+    ...(lifecycle ? [templateItemKey.path(kind)] : []),
+    ...(type.properties ?? []).flatMap((p) => [
+      templateItemKey.field(kind, p.slug),
+      ...((lifecycle?.property === p.slug && lifecycle.initialStatus) ||
+      (p.constraints as { defaultValue?: unknown } | undefined)?.defaultValue !=
+        null
+        ? [templateItemKey.starts(kind, p.slug)]
+        : []),
+      ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
+      ...(p.targetProfileSlug ? [templateItemKey.points(kind, p.slug)] : []),
+      ...(p.relation ? [templateItemKey.links(kind, p.slug)] : []),
+      ...(
+        normalizeEnumOptions(p.enumOptions) ??
+        (Array.isArray(p.enumValues) ? p.enumValues : []).map((key) => ({
+          key: String(key),
+        }))
+      ).flatMap((state) => [
+        templateItemKey.state(kind, p.slug, state.key),
+        ...statePartsOf(state)
+          .filter((part) => part !== "label")
+          .map((part) =>
+            templateItemKey.statePart(part, kind, p.slug, state.key)
+          ),
+      ]),
+    ]),
+  ];
+}
+
+/** Where the record keeps a menu item of the template. */
+const templateMenuKey = (
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string =>
+  item.kind === "view" && item.viewName
+    ? templateItemKey.menuView(item.viewName)
+    : templateItemKey.menu(sidebarItemKey(item));
+
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
 export function sidebarItemKey(
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
@@ -1209,6 +1267,27 @@ export async function reconcileWorkspaceFromDefinition(
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
   const leftOutSlugs = new Set<string>();
+  /** Every key the template declares, whether or not the pass reaches it. */
+  const declaredKeys = new Set<string>([
+    // A bento or a flow is not recorded (`template-given.ts`).
+    ...normalizedViews
+      .filter((v) => v.type !== "bento" && v.type !== "flow")
+      .map((v) => templateItemKey.view(v.name)),
+    ...(definition.documents ?? []).map((d) =>
+      templateItemKey.document(d.slug)
+    ),
+    ...(definition.entityLinks ?? []).flatMap((l) => [
+      templateItemKey.link(templateLinkKey(l)),
+      ...(l.required ? [templateItemKey.required(templateLinkKey(l))] : []),
+    ]),
+    ...(definition.relationDefs ?? []).map((r) =>
+      templateItemKey.relation(r.slug)
+    ),
+    ...(
+      (definition.layoutConfig as WorkspaceLayoutDefinition | undefined)
+        ?.sidebarItems ?? []
+    ).map(templateMenuKey),
+  ]);
   const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
@@ -1250,6 +1329,13 @@ export async function reconcileWorkspaceFromDefinition(
         });
       }
     }
+
+    for (const key of templateTypeKeys({
+      ...profile,
+      description: resolvedDescription,
+      properties: resolvedProperties,
+    }))
+      declaredKeys.add(key);
 
     // Resolve-or-create the profile via the ONE shared dedup door (same rule as
     // create-from-definition): resolve-and-share an existing profile (grant, or
@@ -1812,12 +1898,16 @@ export async function reconcileWorkspaceFromDefinition(
           // the field.
           const says = startOf(prop);
           const isPath = prop.slug === profile.lifecycle?.property;
-          const link = isPath
+          const onType = isPath
             ? (await profilePropRepo.getByProfile(resolved.id)).find(
-                (l) => l.isLifecycle && l.propertyDefId === live.id
+                (l) => l.propertyDefId === live.id
               )
             : undefined;
-          const here = link ? link.defaultValue : liveConstraints?.defaultValue;
+          const link = onType?.isLifecycle ? onType : undefined;
+          // A field that becomes the path keeps the start its link has, if any.
+          const here = link
+            ? link.defaultValue
+            : (onType?.defaultValue ?? liveConstraints?.defaultValue);
           const startKey = templateItemKey.starts(profile.slug, prop.slug);
           /** The template said one before, or nobody can tell. */
           const saidBefore =
@@ -1833,8 +1923,9 @@ export async function reconcileWorkspaceFromDefinition(
             !pathTaken &&
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
-              // Whoever made the type, one a person cleared is not filled in.
-              (isPath && here == null)) &&
+              // Whoever made the type, one a person cleared is not filled in,
+              // and one the field has is not replaced as it becomes the path.
+              (isPath && (here == null || !link))) &&
             // A field that is no path yet, and never had a start, gets both
             // below.
             !(
@@ -1860,6 +1951,7 @@ export async function reconcileWorkspaceFromDefinition(
             if (
               take &&
               !dryRun &&
+              (isOurs || live.workspaceId === workspaceId) &&
               (!link || liveConstraints?.defaultValue != null)
             )
               await propDefRepo.update(live.id, {
@@ -2931,10 +3023,7 @@ export async function reconcileWorkspaceFromDefinition(
         )
           continue;
         const k = sidebarItemKey(item);
-        const menuKey =
-          raw.kind === "view" && raw.viewName
-            ? templateItemKey.menuView(raw.viewName)
-            : templateItemKey.menu(sidebarItemKey(raw));
+        const menuKey = templateMenuKey(raw);
         if (baseKeys.has(k)) {
           hold(menuKey);
           continue;
@@ -3343,6 +3432,13 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (accepted && !dryRun) await stampTemplateNames(dbConn, names);
+  report.items.passedOver = [...declaredKeys].filter(
+    (key) =>
+      !(key in report.items.held) &&
+      !(key in report.items.added) &&
+      !(key in report.items.left) &&
+      whyLeft(key) === "unsure"
+  );
   if (installer && !dryRun)
     await recordTemplateGiven(dbConn, {
       workspaceId,
