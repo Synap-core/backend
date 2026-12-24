@@ -976,7 +976,7 @@ function newToThePod(
   prop: { since?: number; provedBy?: string },
   shape: BuiltinShapeRead
 ): boolean {
-  if (prop.since === undefined) return false;
+  return false;
   if (shape.stored !== null) return prop.since > shape.stored;
   return prop.provedBy !== undefined && shape.proofBefore.has(prop.provedBy);
 }
