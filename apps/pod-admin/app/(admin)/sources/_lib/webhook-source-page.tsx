@@ -201,7 +201,7 @@ export function WebhookSourcePage({
           },
           overflow: (
             <ConnectionMenu
-              controls={controlsOf(actions)}
+              controls={controlsOf([])}
               handlers={
                 canAct
                   ? {
