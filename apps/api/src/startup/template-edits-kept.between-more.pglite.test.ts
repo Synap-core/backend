@@ -38,4 +38,4 @@ vi.mock(
 import { ROWS_MORE } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS_MORE, {}, { oldPod: "main-more" });
+trial(ROWS_MORE, {}, { oldPod: "main-more", newType: true });

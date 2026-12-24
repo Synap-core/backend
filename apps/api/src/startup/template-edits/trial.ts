@@ -63,7 +63,9 @@ import {
   type SavedPod,
 } from "./pod-database.js";
 import {
+  NEW_TYPE,
   beyondTypesAndFields,
+  bringNewType,
   changes,
   knownTypes,
   make,
@@ -150,6 +152,8 @@ interface Seen {
 }
 const seen = new Map<EditRow, Partial<Record<Moment, Seen>>>();
 const refused = new Map<EditRow, string>();
+/** Each space after its update. */
+const lastPhoto = new Map<string, Map<string, string>>();
 const whole = new Map<
   string,
   { beyond: string[]; widerAtStart: string[]; widerAtUpdate: string[] }
@@ -170,6 +174,29 @@ function newFieldsOf(slug: string): string[] {
       .filter((f) => live.has(p.slug) && !live.get(p.slug)!.has(f.slug))
       .map((f) => `${p.slug}.${f.slug}`)
   );
+}
+/** What a line of the page calls a type or a field that only `next` has. */
+function newNamesOf(slug: string): string[] {
+  type P = {
+    slug: string;
+    displayName?: string;
+    properties?: Array<{ slug: string; label?: string }>;
+  };
+  const types = (which: Which) =>
+    (templateBody(slug, which).profiles ?? []) as P[];
+  const live = new Map(types("live").map((p) => [p.slug, p]));
+  return types("next").flatMap((p) => {
+    const old = live.get(p.slug);
+    if (!old) return [`"${p.displayName ?? p.slug}"`];
+    const had = new Set((old.properties ?? []).map((f) => f.slug));
+    return (p.properties ?? [])
+      .filter((f) => !had.has(f.slug))
+      .flatMap((f) =>
+        [p.displayName, old.displayName].map(
+          (name) => `Field "${f.label ?? f.slug}" (${name})`
+        )
+      );
+  });
 }
 /** New fields the start did not bring: it did not do its work on the space. */
 const notBrought = new Map<string, string[]>();
@@ -785,6 +812,7 @@ async function play(): Promise<void> {
       if (wanted.has(row))
         pausedNow.set(row, await schedulesOf(spaces.get(slug)!, playbook));
   const updated = await photos();
+  for (const [slug, photo] of updated) lastPhoto.set(slug, photo);
   for (const slug of templates)
     for (const { from, to } of leftEmpty.get(slug) ?? []) {
       const says = (m: Map<string, string>) =>
@@ -941,6 +969,8 @@ export function trial(
     ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
     laterHours?: boolean;
+    /** The new version brings an invented type (`NEW_TYPE`, on Brand). */
+    newType?: boolean;
   } = {}
 ): void {
   boxes = opts.boxes ?? "page";
@@ -950,6 +980,7 @@ export function trial(
   oldPod = opts.oldPod;
   redo = opts.redo ?? false;
   runLater(opts.laterHours ?? false);
+  bringNewType(opts.newType ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
@@ -1013,6 +1044,27 @@ export function trial(
       }
     );
 
+    // At once, nobody can tell what is new: there it may be asked.
+    it.runIf(ownStart || !(madeBefore || oldPod))(
+      "a type or a field only the new version has arrives without a question",
+      () => {
+        const names = newNamesOf(slug);
+        expect(
+          (asked.get(slug) ?? []).filter((l) =>
+            names.some((n) => (l.startsWith("Kind ") ? false : l.includes(n)))
+          )
+        ).toEqual([]);
+        expect(notBrought.get(slug)).toEqual([]);
+      }
+    );
+    it.runIf(opts.newType && slug === "brand-library")(
+      "the new type is on the space after the update",
+      () => {
+        const on = [...(lastPhoto.get(slug)?.keys() ?? [])];
+        expect(on).toContain(`type ${NEW_TYPE.slug}`);
+        expect(on).toContain(`field ${NEW_TYPE.slug}.mood`);
+      }
+    );
     it.for(
       rows.flatMap((row) =>
         row.template === slug && row.edit.do === "archiveAutomation"

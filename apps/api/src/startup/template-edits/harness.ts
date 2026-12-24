@@ -107,8 +107,27 @@ export function templateBody(slug: string, which: Which): Json {
   if (which === "next" && laterHours)
     for (const key of ["automations", "playbooks"])
       body[key] = threeHoursLater(body[key]);
+  if (which === "next" && newType && slug === "brand-library")
+    body.profiles = [...((body.profiles ?? []) as Json[]), NEW_TYPE];
   return body;
 }
+/**
+ * No new version of ours brings a whole new type today: this one is invented,
+ * so that the day one does, it is known to arrive.
+ */
+export const NEW_TYPE = {
+  slug: "brand-moodboard",
+  displayName: "Moodboard",
+  scope: "WORKSPACE",
+  icon: "image",
+  color: "teal",
+  description: "A page of pictures that says how the brand should feel.",
+  properties: [
+    { slug: "mood", label: "Mood", valueType: "string", inputType: "text" },
+  ],
+};
+let newType = false;
+export const bringNewType = (on: boolean) => void (newType = on);
 /** The new version runs every schedule three hours later. */
 let laterHours = false;
 export const runLater = (on: boolean) => void (laterHours = on);
