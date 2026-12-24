@@ -120,6 +120,7 @@ describe("a template installed and left alone", () => {
         definition,
         userId: OWNER,
         packageSlug: slug,
+        createdBy: "user",
         dependencyProfiles: read.flatMap(
           (done) =>
             (toWorkspaceDefinition(done).definition as WorkspaceDefinitionInput)

@@ -65,6 +65,7 @@ import {
 } from "./template-given.js";
 import { readEvents } from "../events/read-events.js";
 import { stableStringify } from "./stable-stringify.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import { getDb, sql } from "../client-pg.js";
 import {
   and,
@@ -188,6 +189,7 @@ import {
   type StatePart,
 } from "./merge-template-states.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   humanizeToken,
   resolvePackageFieldLabel,
@@ -959,7 +961,7 @@ async function markRenamedBoards(
 
 /** How far back that is read. Older: it is asked about, like any other. */
 const ONCE_HERE_DAYS = 180;
-const eventsSince = () => new Date(Date.now() - ONCE_HERE_DAYS * 86_400_000);
+const eventsSince = () => new Date(Date.now() - ONCE_HERE_DAYS * DAY_MS);
 
 /**
  * Which of these missing items were here once: the event log says a board or a
@@ -996,7 +998,7 @@ async function readOnceHere(
               or (${c.data} ->> 'createdByKind' = 'system'
                 and ${c.data} #>> array['systemData', ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY}::text] = 'true'))`,
             inArray(key, keys),
-            drizzleSql`not exists (select 1 from ${views} where ${views.id}::text = ${c.subjectId})`
+            drizzleSql`not exists (select 1 from ${views} where ${views.id} = ${uuidFromTextSql(drizzleSql`${c.subjectId}`)})`
           )
         );
     }
