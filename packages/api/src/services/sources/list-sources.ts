@@ -741,7 +741,7 @@ export const readCodeHost: SourceReader = async (scope) => {
   const landings = await readCodeHostLandings(scope.access);
   return (
     read.connections
-      .map((c): SourceRow => {
+      .map((c): ReadRow => {
         // The CP's read says nothing about a suspended installation, so a
         // verified one reads `live`; `needs_you` waits for the CP to expose it
         // (GitHub's `suspended_at` per installation on its connections read).
