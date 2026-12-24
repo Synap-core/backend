@@ -954,6 +954,89 @@ function judge(ok: boolean, mark: string | undefined, detail: string): void {
  * The trial of one pod: the test file mocks its connection, and says which
  * rows it carries and what is still broken on the whole space.
  */
+/**
+ * A template comes for the FIRST time on a space whose pod no longer has one of
+ * its types: the person had deleted it before. It never gave them that type,
+ * so no later page may say that they removed it here.
+ */
+export function firstInstallAfterDelete(
+  deleted: { template: string; kind: string },
+  then: string
+): void {
+  rows = [];
+  templates = [deleted.template, then];
+  needed = withRequired();
+  type Line = { label: string; note?: string; suggested?: boolean };
+  const page: Line[] = [];
+  let back = true;
+  let said: string | undefined;
+  beforeAll(async () => {
+    onlyTheCatalogAnswers();
+    await birth();
+    const before = needed.filter((slug) => slug !== then);
+    await installAll("live", unfinished, before);
+    const { app } = spaces.get(deleted.template)!;
+    const [type] = await q<{ id: string }>(
+      `select id from profiles where slug = $1 and is_active`,
+      [deleted.kind]
+    );
+    await app.profiles.delete({ id: type!.id });
+    await start();
+    await installAll("live", unfinished, [then]);
+    await start();
+    await catalogServes("next");
+    await start();
+    const plan = await getPackageUpdatePlan(then);
+    page.push(
+      ...((plan.spaces ?? []).flatMap((x) => x.choices ?? []) as Line[])
+    );
+    const pkg = await standingOf(then);
+    if (pkg?.hasUpdate)
+      said = (
+        (await applyPackageUpdate(
+          {
+            db,
+            authenticated: true,
+            userId: OWNER,
+          } as unknown as Context,
+          {
+            slug: then,
+            expectedVersion: pkg.latestVersion!,
+            ...(await answers(then)),
+          }
+        )) as { warning?: string }
+      ).warning;
+    back =
+      (
+        await q(`select 1 from profiles where slug = $1 and is_active`, [
+          deleted.kind,
+        ])
+      ).length > 0;
+    process.stdout.write(
+      `\nFIRST-INSTALL ${then} without ${deleted.kind}\n${[
+        ...[...unfinished].map(([slug, why]) => `install ${slug}: ${why}`),
+        ...page.map(
+          (l) => `line [${l.suggested ? "x" : " "}] ${l.label}${notedOn(l)}`
+        ),
+        `update: ${said ?? "finished"}`,
+        `the type is ${back ? "back" : "still gone"}`,
+      ].join("\n")}\nEND-FIRST-INSTALL\n`
+    );
+  }, 600_000);
+
+  it("says of nothing that it was removed here", () => {
+    expect(page.filter((l) => /^(You r|R)emoved/.test(l.note ?? ""))).toEqual(
+      []
+    );
+  });
+  it("does not bring the deleted type back by itself", () => {
+    expect(back).toBe(false);
+  });
+  it("finishes its update", () => {
+    expect(said ?? "").not.toMatch(/not finished/i);
+  });
+}
+
 export function trial(
   theRows: EditRow[],
   wholeSpaceRed: Record<string, WholeSpaceRed>,
