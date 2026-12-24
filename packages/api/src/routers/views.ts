@@ -81,6 +81,7 @@ import {
   viewReadableWhere,
   exposedViewMemberWhere,
 } from "../utils/view-visibility.js";
+import { isProjectBoardEditor } from "../utils/project-board.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import {
@@ -123,6 +124,11 @@ function viewVisibleWhere(userId: string) {
  * imperative twin of `exposedViewMemberWhere`. Exposure never grants a WRITE.
  * A caller that loads the row without `exposedAt`/`projectId` gets the old,
  * narrower answer (the branch cannot fire), never a wider one.
+ *
+ * "write-content" is drawing on a canvas: the write floor, widened for a
+ * project's OWN board to the project's writing members
+ * (`utils/project-board.ts`). "write" (rename, re-scope, metadata, delete)
+ * is never widened.
  */
 export async function assertViewAccess(
   view: {
@@ -130,10 +136,19 @@ export async function assertViewAccess(
     userId: string;
     projectId?: string | null;
     exposedAt?: Date | null;
+    type?: string;
+    metadata?: unknown;
   },
   callerUserId: string,
-  requiredPermission: "read" | "write"
+  requiredPermission: "read" | "write" | "write-content"
 ): Promise<void> {
+  if (
+    requiredPermission === "write-content" &&
+    view.type &&
+    (await isProjectBoardEditor(callerUserId, { ...view, type: view.type }))
+  ) {
+    return;
+  }
   if (requiredPermission === "read" && view.exposedAt && view.projectId) {
     const [membership] = await db
       .select({ id: projectMembers.id })
@@ -161,7 +176,7 @@ export async function assertViewAccess(
     db,
     userId: callerUserId,
     workspace: { id: view.workspaceId },
-    requiredPermission,
+    requiredPermission: requiredPermission === "read" ? "read" : "write",
   });
   if (!permResult.allowed) {
     throw new TRPCError({
@@ -1629,7 +1644,13 @@ export const viewsRouter = router({
       if (!view) {
         throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
       }
-      await assertViewAccess(view, ctx.userId, "write");
+      // `metadata` here REPLACES the row's (it holds what makes a board the
+      // project's): only the content alone is open to a board's members.
+      await assertViewAccess(
+        view,
+        ctx.userId,
+        input.metadata ? "write" : "write-content"
+      );
       // Validate content structure
       const parseResult = ViewContentSchema.safeParse(input.content);
       if (!parseResult.success) {
@@ -1913,7 +1934,7 @@ export const viewsRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
       }
 
-      await assertViewAccess(view, ctx.userId, "write");
+      await assertViewAccess(view, ctx.userId, "write-content");
 
       // Ensure this is a canvas view
       const expectedCategory = getViewCategory(view.type);
