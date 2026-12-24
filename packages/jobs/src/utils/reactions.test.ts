@@ -677,6 +677,34 @@ describe("the guards", () => {
     });
   });
 
+  it.each([
+    "builtin:decided-access-lifts-block",
+    "builtin:handed-to-you-is-pushed",
+    "builtin:answer-rechecks-what-it-named",
+  ])("%s still applies at and past the cap", (id) => {
+    const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
+    const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
+    for (const depth of [MAX_REACTION_DEPTH, MAX_REACTION_DEPTH + 2]) {
+      const out = decideReactionWrites({
+        source: {
+          transitionId: "t-deep",
+          cause: {
+            reactionId: STAGE_MET_REACTION_ID,
+            transitionId: "t-0",
+            chainId: "c",
+            depth,
+          },
+        },
+        planned: [{ reaction: rule, writes: [act] }],
+        causedBy: BUILT_IN_REACTIONS.find(
+          (r) => r.id === STAGE_MET_REACTION_ID
+        )!,
+      });
+      expect(out.skipped).toEqual([]);
+      expect(out.decided).toHaveLength(1);
+    }
+  });
+
   it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
     // As #2004's stage-child settle: the system finishing a structure the
     // playbook declared, not a rule reacting. Any other rule there stops.
@@ -689,9 +717,13 @@ describe("the guards", () => {
         (r) => r.id
       )
     ).toEqual([
-      // W1 S4: freeing what DECLARED it waits (`blocked_by`), as the roll-up.
+      // W1 S4: converted reactors, which ran whatever the depth. Each is one
+      // finite act (a lift, a keyed push, a freeing, a re-check).
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
       "builtin:closed-session-unblocks-waiting",
       "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       LANE_ROLLUP_REACTION_ID,
     ]);
     const other = rule("other", { chains: true });

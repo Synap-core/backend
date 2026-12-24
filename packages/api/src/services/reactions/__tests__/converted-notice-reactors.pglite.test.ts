@@ -112,7 +112,9 @@ import { dismissAccessRequest } from "../../access-requests/requests.js";
 import { readOpenBlocks } from "../../focus-sessions/session-blocks.js";
 import { blockExpectedOutput } from "../../focus-sessions/block-output.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
+import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { db, runWithNamedSession } from "@synap/database";
+import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -179,6 +181,19 @@ async function session(
   return id;
 }
 
+/** Put this fact's chain at the depth cap, as a deep chain's write records it. */
+async function atTheCap(job: ReactionsJobData): Promise<void> {
+  await q(`update event_outbox set cause = $2::jsonb where id = $1`, [
+    job.eventId,
+    JSON.stringify({
+      reactionId: "builtin:stage-met-advances",
+      transitionId: randomUUID(),
+      chainId: randomUUID(),
+      depth: MAX_REACTION_DEPTH,
+    }),
+  ]);
+}
+
 /** The one queued job of this fact about this subject. */
 async function jobOf(
   type: string,
@@ -241,6 +256,7 @@ describe("converted reactors: one outcome, however often delivered", () => {
       `focus_session:${id}`
     );
     expect(await pushes()).toBe(0);
+    await atTheCap(job);
     expect((await handleReactions(job)).applied).toBe(1);
     expect((await handleReactions(job)).applied).toBe(0);
     expect(await pushes()).toBe(1);
@@ -303,10 +319,37 @@ describe("converted reactors: one outcome, however often delivered", () => {
     );
     // Only the rule lifts: the decision alone leaves the block open.
     expect(await readOpenBlocks([sid])).toHaveLength(1);
+    await atTheCap(job);
     expect((await handleReactions(job)).applied).toBe(1);
     expect((await handleReactions(job)).applied).toBe(0);
     expect(await readOpenBlocks([sid])).toEqual([]);
     expect(await appliedBy("builtin:decided-access-lifts-block")).toBe(1);
+  });
+
+  it("answer: what it named is re-checked at the depth cap too", async () => {
+    const id = await session("Sign", [
+      {
+        kind: "document",
+        label: "The go-ahead",
+        owner: "human",
+        owedSince: "2026-12-01T00:00:00.000Z",
+        unblocksTarget: { output: "signed-contract" },
+      },
+    ]);
+    await answerExpectedOutput({
+      sessionId: id,
+      userId: OWNER,
+      expectedLabel: "The go-ahead",
+      text: "Go ahead",
+      messageId: null,
+    });
+    const job = await jobOf(
+      "focus_session.slot_answered.completed",
+      `focus_session:${id}`
+    );
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBeGreaterThanOrEqual(1);
+    expect(await appliedBy("builtin:answer-rechecks-what-it-named")).toBe(1);
   });
 
   it("unblock: a close tells the session that waited on it, once", async () => {

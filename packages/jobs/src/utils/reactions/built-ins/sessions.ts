@@ -29,6 +29,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     do: { effect: "push_needs_you" },
     order: 44,
     hearsUnchained: true,
+    // Not under the chain cap: one keyed notification per raised fact, which
+    // cannot loop. Capped, a hand-over deep in a chain was never pushed.
+    underChainGuard: false,
     alwaysOn: {
       why: "Without it an agent's hand-over is recorded and you are never told.",
     },
@@ -90,6 +93,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     do: { effect: "recheck_answer" },
     order: 47,
     hearsUnchained: true,
+    // Not under the chain cap: it grades one answer once. Capped, an answer
+    // deep in a chain never re-checked what it named.
+    underChainGuard: false,
     alwaysOn: {
       why: "Without it your answer is recorded and the check it unblocks never runs.",
     },
