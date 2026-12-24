@@ -73,6 +73,7 @@ import {
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import {
   answerMissingAutomations,
+  askedOf,
   assertNothingMadeBeside,
   assertWidenable,
   readSkillReach,
@@ -408,9 +409,13 @@ async function fileWholePackageUpdate(
         { reviewUrl: packageUpdateReviewPath(pkg.slug) }
       );
     }
-    const reach = await readSkillReach([
-      { slug: pkg.slug, containerIds: pkg.containerIds },
-    ]);
+    // What their page shows them, and no more.
+    const reach = askedOf(
+      await readSkillReach([
+        { slug: pkg.slug, containerIds: pkg.containerIds },
+      ]),
+      userId
+    );
     const from = pkg.installedVersion ?? "an unstamped version";
     const proposal = await createPendingProposal({
       userId,
