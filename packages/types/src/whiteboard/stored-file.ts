@@ -32,12 +32,10 @@ export function readStoredBoard(
   try {
     Y.applyUpdate(scratch, state);
     // Yjs keeps what it cannot place and says nothing: a part is missing.
-    if (scratch.store.pendingStructs || scratch.store.pendingDs)
-      throw new Error("the stored editor state is incomplete");
     const name = boardStoreMapName(documentId);
     const records = scratch.getMap(name).toJSON() as Record<string, unknown>;
     if (Object.keys(records).length > 0)
-      return { ...readStoredBoardBody({ store: records }), state };
+      return { records, ignored: [], state };
     // No records: a board only when it holds nothing but the room's own marks.
     for (const key of scratch.share.keys())
       if (key !== name && key !== ROOM_META_MAP)

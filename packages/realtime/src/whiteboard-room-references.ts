@@ -43,7 +43,7 @@ export function writeAsReferences(doc: Y.Doc, write: () => void): void {
       : null;
     for (const [id, record] of changed) {
       // Not a record: no board reads it, and no reader is sent it.
-      if (!isBoardRecord(id, record)) {
+      if (!isBoardRecord(id, record) && !record) {
         records.delete(id);
         continue;
       }

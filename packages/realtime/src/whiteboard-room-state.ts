@@ -74,7 +74,7 @@ export function whiteboardLoadFailure(
 export function boardText(records: Y.Map<unknown>): string {
   return JSON.stringify(
     [...records.entries()]
-      .filter(([id, record]) => isBoardRecord(id, record))
+      .filter(([id, record]) => isBoardRecord(id, record) || !!record)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 }

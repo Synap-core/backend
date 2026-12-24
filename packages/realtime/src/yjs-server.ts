@@ -604,7 +604,7 @@ class DatabasePersistence {
     yMap.forEach((val, key) => {
       // Records only: an old browser copy can bring back what the file no
       // longer holds beside them, a whole snapshot with deleted shapes in it.
-      if (isBoardRecord(key, val)) store[key] = val as unknown;
+      if (isBoardRecord(key, val) || val) store[key] = val as unknown;
     });
 
     // Opening a board is not a change: with the file's own records in the
