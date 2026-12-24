@@ -158,6 +158,7 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
             }),
           }
         : list;
+    case "not_offered":
     case "installed":
       if (offer.connect === "broker") {
         return offer.providerId
@@ -179,8 +180,6 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
       }
       return list;
     // No door: the tile is not pressable ({@link offerSetupNote}).
-    case "not_offered":
-      return list;
     case "installable":
       return {
         kind: "market",
