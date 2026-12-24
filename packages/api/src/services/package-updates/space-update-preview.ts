@@ -110,6 +110,7 @@ async function automationChanges(
       packageSlug,
       automation: a,
       playbooks,
+      beforeUpdate: true,
     });
     if (verdict === "create") added.push(a.name);
     if (verdict === "theirs") theirs.push(a.name);

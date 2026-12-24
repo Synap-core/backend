@@ -41,6 +41,8 @@ import {
   upsertPack,
   withPack,
   hasTemplateRecord,
+  addTemplateGiven,
+  templateItemKey,
   firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
@@ -56,6 +58,8 @@ import { ExtensionOffError } from "./extension-off.js";
 import {
   applyDefinitionSeeds,
   definitionSeedEntities,
+  seedKey,
+  type DefinitionSeedEntity,
   type DefinitionSeedRelation,
   type DefinitionSeedResult,
 } from "./definition-seeds.js";
@@ -355,6 +359,8 @@ export async function composeOntoBaseWorkspace(
         identityStamped: stampIdentity,
         ...(pendingPack ? { pendingPack } : {}),
       };
+    // The pass weighed each one, unless this is the space's own template.
+    const weighed = recordPack && !stampIdentity ? report.items : undefined;
     const seeds = await applyDefinitionSeeds({
       database: db,
       eventRepo: eventRepository,
@@ -364,7 +370,23 @@ export async function composeOntoBaseWorkspace(
       relations: (
         definition as { suggestedRelations?: DefinitionSeedRelation[] }
       ).suggestedRelations,
+      ...(weighed
+        ? {
+            mayCreate: (s: DefinitionSeedEntity) =>
+              templateItemKey.seed(s) in weighed.added,
+          }
+        : {}),
     });
+    if (weighed)
+      await addTemplateGiven(db, {
+        workspaceId: composeTargetWorkspaceId,
+        packageSlug: overlaySlug!,
+        // Only what is there: one that failed is tried again next time.
+        keys: seedList
+          .filter((s) => (s.refKey ?? seedKey(s)) in seeds.entityIds)
+          .map((s) => templateItemKey.seed(s)),
+        listed: false,
+      });
     return {
       ...report,
       seeds,

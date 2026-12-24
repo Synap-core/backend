@@ -70,6 +70,7 @@ import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-def
 import {
   answerTemplateItems,
   AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
   TEMPLATE_RECORD_KINDS,
   templateItemKey as key,
   templateWaits,
@@ -255,7 +256,7 @@ describe("what a template gave a space", () => {
         [key.view("alpha list")]: "",
         [key.home("clock:{}")]: "",
         [key.menu("profile:alpha")]: "",
-        [AUTOMATIONS_LISTED]: "",
+        [AUTOMATIONS_LISTED]: AUTOMATIONS_TO_COME,
       },
       unsure: [],
       knows: TEMPLATE_RECORD_KINDS,
@@ -411,7 +412,10 @@ describe("what a template gave a space", () => {
       }
       await pass(id, named("All software", ["Software", "Apps"]));
       expect(await recordOf(id)).toEqual({
-        given: { [key.view("All software")]: "", [AUTOMATIONS_LISTED]: "" },
+        given: {
+          [key.view("All software")]: "",
+          [AUTOMATIONS_LISTED]: AUTOMATIONS_TO_COME,
+        },
         unsure: [],
         knows: TEMPLATE_RECORD_KINDS,
       });

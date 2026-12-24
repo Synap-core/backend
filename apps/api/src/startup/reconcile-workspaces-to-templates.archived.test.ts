@@ -102,6 +102,8 @@ vi.mock("@synap/api", () => ({
   noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   finishBootConvergence: async () => ({
     versionStamped: true,
     packsRecorded: 0,

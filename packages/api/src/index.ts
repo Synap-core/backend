@@ -844,6 +844,7 @@ export {
   noteBaseDefaultsAtStart,
   reconcileBaseDefaults,
 } from "./services/template-apply/base-defaults.js";
+export { installedForStart } from "./services/template-apply/installed-template.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

@@ -18637,6 +18637,8 @@ export interface TemplateItemsSeen {
 		now?: string;
 		/** A yes changes what other spaces read too, or may. */
 		shared?: true;
+		/** What the template says there. Only when read for the record. */
+		says?: string;
 		why: TemplateItemLeft;
 	}>;
 	/**
@@ -18644,11 +18646,18 @@ export interface TemplateItemsSeen {
 	 * here) and the record says nothing of: they stay unknown, by name.
 	 */
 	passedOver?: readonly string[];
+	/** Items only a version newer than the installed one has (`seenOfInstalled`). */
+	onlyLater?: readonly string[];
 	/** The template's views and the names it gave them before. */
 	views: ReadonlyArray<{
 		formerNames: readonly string[];
 		name: string;
 	}>;
+	/** Keys an earlier software spelled otherwise: as it wrote them, as now. */
+	formerKeys?: ReadonlyArray<readonly [
+		was: string,
+		is: string
+	]>;
 }
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
@@ -19103,6 +19112,17 @@ export interface ReconcileReport {
 	 * only channel the caller has back to the installer.
 	 */
 	layers?: InstallLayerReport[];
+	/**
+	 * Set by the one pass that wrote the record of a space older than it
+	 * (`ReconcileOptions.installed`): how many items it says the person changed,
+	 * how many they removed, and how many nobody can tell about.
+	 */
+	recorded?: {
+		edited: number;
+		given: number;
+		removed: number;
+		unsure: number;
+	};
 }
 export type DeclareTemporalRoleResult = {
 	/** Index rows written (declared) or dropped (cleared). */
