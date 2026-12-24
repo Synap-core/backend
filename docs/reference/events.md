@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 190 event types its doors emit or log. 100 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 191 event types its doors emit or log. 100 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -53,13 +53,14 @@ The pod's fact catalog: the 190 event types its doors emit or log. 100 reach rea
 
 ### Tracks
 
-| Event type                      | Name                | Description                                                                      | Subject                   | Reach   | Waitable | Filter keys                                                                   |
-| ------------------------------- | ------------------- | -------------------------------------------------------------------------------- | ------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
-| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.      | `track`: the goal (track) | fan-out | yes      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
-| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…). | `track`: the goal (track) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
-| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                            | `track`: the goal (track) | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
-| `track.create.completed`        | Goal created        | A goal (track) was started in a project.                                         | `track`: the goal (track) | fan-out | yes      | `playbookId`, `projectId`, `trackId`                                          |
-| `track.update.completed`        | Goal updated        | A goal (track) changed: its status, its verdict or its loop.                     | `track`: the goal (track) | fan-out | yes      | `fromStatus`, `loop`, `projectId`, `toStatus`, `trackId`                      |
+| Event type                      | Name                | Description                                                                                          | Subject                   | Reach   | Waitable | Filter keys                                                                   |
+| ------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
+| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.                          | `track`: the goal (track) | fan-out | yes      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
+| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…).                     | `track`: the goal (track) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
+| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                                                | `track`: the goal (track) | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
+| `track.create.completed`        | Goal created        | A goal (track) was started in a project.                                                             | `track`: the goal (track) | fan-out | yes      | `playbookId`, `projectId`, `trackId`                                          |
+| `track.update.completed`        | Goal updated        | A goal (track) changed: its status, its verdict or its loop.                                         | `track`: the goal (track) | fan-out | yes      | `fromStatus`, `loop`, `projectId`, `toStatus`, `trackId`                      |
+| `track.move.recorded`           | Goal move recorded  | What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it. | `track`: the goal         | log     | no       | `fromId`, `id`, `mainGoalId`, `sessions`                                      |
 
 ### Playbook runs
 
