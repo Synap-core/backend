@@ -470,6 +470,26 @@ describe("the other facts", () => {
     expect(passed.map((r) => r.criterion_key)).toEqual(["live", "proof"]);
   });
 
+  it("links: a child session counts, one that was called off does not", async () => {
+    const id = await seed([factCheck({ fact: "links" })]);
+    const child = await seed([]);
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+       values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
+      [randomUUID(), child, id]
+    );
+    await q(`update focus_sessions set status = 'cancelled' where id = $1`, [
+      child,
+    ]);
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+    await q(`update focus_sessions set status = 'active' where id = $1`, [
+      child,
+    ]);
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["pass"]);
+  });
+
   it("the write door refuses a misspelled fact", () => {
     const parse = (params: Record<string, unknown>) =>
       sessionCriterionSchema.safeParse(factCheck(params)).success;

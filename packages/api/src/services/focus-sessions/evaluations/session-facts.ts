@@ -28,6 +28,7 @@ import {
   links,
   notInArray,
   podRecordedWhere,
+  uuidFromTextSql,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import {
@@ -41,6 +42,7 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
+import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
 import type { ExpectedOutput, SessionCriterion } from "@synap/playbooks";
 import { eventVisibleWhere } from "../../../access/event-visibility.js";
 import {
@@ -357,7 +359,7 @@ async function countLanes(session: FactSession): Promise<number> {
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(
@@ -367,7 +369,7 @@ async function countLanes(session: FactSession): Promise<number> {
         eq(links.toId, session.id),
         eq(links.state, "active"),
         eq(focusSessions.userId, session.userId),
-        notInArray(focusSessions.status, ["cancelled", "failed"])
+        notInArray(focusSessions.status, sessionStatusesIn(["lost"]))
       )
     );
   return Number(row?.n ?? 0);
