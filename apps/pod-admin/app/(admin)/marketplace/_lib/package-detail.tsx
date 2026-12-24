@@ -58,7 +58,7 @@ import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { publisherExit } from "../../../../lib/open-in";
+import { objectDoorExit, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import {
   readableDescription,
@@ -89,6 +89,7 @@ import {
   catalogKindLabel,
   countNoun,
   describeInstall,
+  type InstalledGuides,
   installBlockedHint,
   type InstallConnection,
   type InstallSummary,
@@ -614,16 +615,19 @@ function GuidedInstall({
           )}
 
           {step === "ready" && done && (
-            <ReadyStep
-              t={t}
-              pkg={pkg}
-              done={done}
-              spaceId={space?.id ?? null}
-              plan={connectPlan}
-              connect={connect}
-              catalog={catalog}
-              cards={cards}
-            />
+            <>
+              <ReadyStep
+                t={t}
+                pkg={pkg}
+                done={done}
+                spaceId={space?.id ?? null}
+                plan={connectPlan}
+                connect={connect}
+                catalog={catalog}
+                cards={cards}
+              />
+              <GuidesLeftOff t={t} guidesOff={done.summary.guidesOff} />
+            </>
           )}
 
           {step === "ready" && done && onDone && (
@@ -1286,6 +1290,40 @@ function ReadyStep({
           {t("ready.allTools")}
         </Link>
       ) : null}
+    </div>
+  );
+}
+
+/** The guides it brought that are off: each one a door to its page's switch. */
+export function GuidesLeftOff({
+  t,
+  guidesOff,
+}: {
+  t: InstallT;
+  guidesOff: InstalledGuides | null | undefined;
+}) {
+  if (!guidesOff) return null;
+  const { guides, forOthers } = guidesOff;
+  return (
+    <div className="flex flex-col gap-1 text-[12.5px] text-foreground/75">
+      {guides.length > 0 && (
+        <>
+          <p>{t("ready.guidesOff", { n: guides.length })}</p>
+          <ul className="flex flex-col gap-0.5">
+            {guides.map((g) => (
+              <li key={g.id}>
+                <Link
+                  href={objectDoorExit({ kind: "skill", id: g.id }).href}
+                  className="text-primary hover:underline"
+                >
+                  {g.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {forOthers && <p>{forOthers}</p>}
     </div>
   );
 }

@@ -17,6 +17,7 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
+import { tellGuides } from "../capabilities/guides-left-off.js";
 import {
   db,
   layerOneUnconvergedLines,
@@ -193,7 +194,10 @@ export interface TemplateApplyResult {
   dependencies: ResolvedPackageDependency[];
   layer2: LayerTwoReport;
   finished: FinishTemplateApplyResult | null;
-  /** The pod's one sentence for why the apply is not finished, when it is not. */
+  /**
+   * What a person must know: why the apply is not finished when it is not, what
+   * was left out, and the guides it brought that are off.
+   */
   warning: string | null;
 }
 
@@ -398,6 +402,27 @@ function withoutLeftOut<T extends { leftOut?: unknown }>(result: T): T {
 }
 
 export async function applyTemplate(
+  input: ApplyTemplateInput
+): Promise<TemplateApplyResult> {
+  const { identity, definition } = input;
+  const name =
+    identity.templateName ??
+    (definition as { _meta?: { name?: string } })._meta?.name ??
+    identity.workspaceName ??
+    definition.workspaceName;
+  const slug = identity.packageSlug ?? name ?? "template";
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug, name: name ?? slug }, userId: input.actor.userId },
+    () => applyOnce(input)
+  );
+  return {
+    ...result,
+    warning:
+      [result.warning, guidesOff?.message].filter(Boolean).join(" ") || null,
+  };
+}
+
+async function applyOnce(
   input: ApplyTemplateInput
 ): Promise<TemplateApplyResult> {
   const { definition, actor, identity } = input;

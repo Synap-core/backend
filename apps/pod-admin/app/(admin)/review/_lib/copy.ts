@@ -47,6 +47,18 @@ export const en = {
   "package.ask.heads-up":
     "status news and notices from your automations · nothing to decide",
   // A set of decisions handed over as one link (`decision-set.tsx`).
+  "guides.title": "Guides to read",
+  "guides.description":
+    "{pack} brought these guides. They are off: your agents do not follow them. Read one, then turn it on from its page.",
+  "guides.heading":
+    "{n, plural, one {# guide is off} other {# guides are off}}",
+  "guides.leave": "{n, plural, one {Leave it off} other {Leave them off}}",
+  "guides.leaveHint":
+    "Leaving them off ends this reminder. You can still turn each one on from its page.",
+  "guides.left": "Left off. You will not be asked again.",
+  "guides.leaveFailed": "Couldn’t save that.",
+  "guides.clear": "No guide of this package waits for you.",
+  "guides.failedRead": "These guides couldn’t be read.",
   "decisions.title": "Decisions to accept",
   "decisions.description":
     "An AI wrote these down and gathered them for you. Accept them together, or open one to reject it first.",
@@ -108,6 +120,19 @@ export const fr: Catalog<typeof en> = {
   "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
   "package.ask.heads-up":
     "des nouvelles d’état et des avis de vos automatisations · rien à décider",
+  "guides.title": "Guides à lire",
+  "guides.description":
+    "{pack} a apporté ces guides. Ils sont désactivés : vos agents ne les suivent pas. Lisez-en un, puis activez-le depuis sa page.",
+  "guides.heading":
+    "{n, plural, one {# guide désactivé} other {# guides désactivés}}",
+  "guides.leave":
+    "{n, plural, one {Le laisser désactivé} other {Les laisser désactivés}}",
+  "guides.leaveHint":
+    "Les laisser désactivés met fin à ce rappel. Vous pourrez toujours activer chacun depuis sa page.",
+  "guides.left": "Laissés désactivés. Vous ne serez plus sollicité.",
+  "guides.leaveFailed": "L’enregistrement a échoué.",
+  "guides.clear": "Aucun guide de ce paquet ne vous attend.",
+  "guides.failedRead": "Ces guides n’ont pas pu être lus.",
   "decisions.title": "Décisions à accepter",
   "decisions.description":
     "Une IA les a notées et réunies pour vous. Acceptez-les ensemble, ou ouvrez-en une pour la rejeter d’abord.",

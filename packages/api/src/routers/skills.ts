@@ -84,6 +84,11 @@ import { describeParameterRepair } from "../services/capabilities/validate-verb-
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
 import { setSkillApproved } from "../services/capabilities/set-skill-approved.js";
+import {
+  leaveGuidesOff,
+  listGuidesOff,
+  withoutCameWith,
+} from "../services/capabilities/guides-left-off.js";
 import { skillBornApproved } from "../services/capabilities/skill-born-approved.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "crypto";
@@ -1609,8 +1614,8 @@ export const skillsRouter = router({
         kind,
         metadata:
           input.everyTurn === undefined
-            ? input.metadata
-            : { ...input.metadata, autoLoad: input.everyTurn },
+            ? withoutCameWith(input.metadata)
+            : { ...withoutCameWith(input.metadata), autoLoad: input.everyTurn },
       });
 
       // A declared tool must exist and be visible to the author NOW — a
@@ -1935,7 +1940,7 @@ export const skillsRouter = router({
         id,
         agentUserId: _agentUserId,
         reasoning,
-        metadata: rawMetadataPatch,
+        metadata: sentMetadataPatch,
         everyTurn,
         requiredToolIds: requestedToolIds,
         __editBase: filedBase,
@@ -1957,6 +1962,7 @@ export const skillsRouter = router({
       }
       // The delivery lives in the bag, so it is patched (and replayed from an
       // approved proposal) as metadata.
+      const rawMetadataPatch = withoutCameWith(sentMetadataPatch);
       const metadataPatch =
         everyTurn === undefined
           ? rawMetadataPatch
@@ -2687,6 +2693,28 @@ export const skillsRouter = router({
       });
       return { skill };
     }),
+
+  /** The guides a package brought that wait, off, for this person's switch. */
+  guidesOff: protectedProcedure
+    .input(z.object({ slug: z.string().min(1).max(300) }))
+    .query(async ({ ctx, input }) => {
+      const [pack] = await listGuidesOff({
+        userId: requireUserId(ctx.userId),
+        slug: input.slug,
+      });
+      return { pack: pack ?? null };
+    }),
+
+  /** "Leave them off": a person's act, by the switch's own check. */
+  leaveGuidesOff: protectedProcedure
+    .input(z.object({ ids: z.array(z.string().uuid()).min(1).max(200) }))
+    .mutation(({ ctx, input }) =>
+      leaveGuidesOff({
+        userId: requireUserId(ctx.userId),
+        ids: input.ids,
+        agentUserId: ctx.agentUserId,
+      })
+    ),
 
   /**
    * Install a skill from a URL (SKILL.md or SKILL.toml format)

@@ -86,6 +86,32 @@ describe("catalogFreshness", () => {
 });
 
 describe("describeInstall", () => {
+  it("the guides an install left off go with it, whatever its kind", () => {
+    const guidesOff = {
+      count: 2,
+      guides: [{ id: "g1", name: "Greet members", url: "/open/skill/g1" }],
+      forOthers:
+        "1 guide came with this and is off: a pod admin can turn it on.",
+      message: "…",
+    };
+    for (const kind of ["template", "capability", "skill"])
+      expect(
+        describeInstall({
+          status: "installed",
+          result: { kind, guidesOff },
+        } as never).guidesOff
+      ).toEqual({
+        guides: guidesOff.guides,
+        forOthers: guidesOff.forOthers,
+      });
+    expect(
+      describeInstall({
+        status: "installed",
+        result: { kind: "skill" },
+      } as never)
+    ).not.toHaveProperty("guidesOff");
+  });
+
   it("a proposal is not an install", () => {
     const s = describeInstall({
       status: "proposed",

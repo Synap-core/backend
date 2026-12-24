@@ -80,6 +80,15 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
 }));
+// Guides an install left off: pinned by their own PGlite suite
+// (`guides-left-off.pglite.test.ts`); none here.
+vi.mock(
+  "../services/capabilities/guides-left-off.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    listGuidesOff: async () => [],
+  })
+);
 // What recent approvals landed that needs the person: pinned by its own
 // PGlite suite (`landed-needs.pglite.test.ts`); none here.
 vi.mock("../services/signals/landed-needs.js", () => ({
