@@ -465,12 +465,14 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  TEMPLATE_ITEMS_MAX,
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
   templateNameKey,
   templateNamesOffered,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {

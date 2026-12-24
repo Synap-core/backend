@@ -599,6 +599,11 @@ interface MoveInput {
    * lives there is not left behind.
    */
   movingWith?: string;
+  /**
+   * Automations linked to a moving playbook that stay where they are. The
+   * playbook is then shared with the space it leaves, so they keep running it.
+   */
+  leave?: readonly string[];
   /** The agent asking for the move, when one is: it never carries an approval. */
   agentUserId?: string | null;
 }
@@ -607,6 +612,8 @@ interface MovePlan {
   input: MoveInput;
   object: ObjectRow;
   carried: string[];
+  /** Some linked automation stays: the old space keeps access. */
+  sharesBack: boolean;
   landings: AutomationLanding[];
   warnings: string[];
 }
@@ -648,9 +655,11 @@ async function planMove(
             )
           )
       : [];
-  const carried = carriedRows.filter(
+  const linkedHere = carriedRows.filter(
     (a) => a.workspaceId === object.workspaceId
   );
+  const carried = linkedHere.filter((a) => !input.leave?.includes(a.id));
+  const sharesBack = carried.length < linkedHere.length;
   for (const a of carried) {
     await assertWrites(
       input.userId,
@@ -683,6 +692,7 @@ async function planMove(
       workspaceId,
       ...withGrants!.sharedWith,
       ...(input.movingWith ? [input.movingWith] : []),
+      ...(sharesBack && object.workspaceId ? [object.workspaceId] : []),
     ]);
     broken = await playbookDependants(object, carriedIds, (home) =>
       reach.has(home)
@@ -705,6 +715,7 @@ async function planMove(
     input,
     object,
     carried: carriedIds,
+    sharesBack,
     landings: landed.landings,
     warnings: landed.warnings,
   };
@@ -725,6 +736,13 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         objectId: object.id,
         workspaceId: input.workspaceId,
       });
+      if (plan.sharesBack && object.workspaceId)
+        await grantSpaceAccess(tx, {
+          objectType: "playbook",
+          objectId: object.id,
+          workspaceId: object.workspaceId,
+          grantedBy: input.userId,
+        });
     }
     for (const landing of plan.landings) {
       await tx
@@ -780,6 +798,22 @@ export async function applyMoveToSpace(
     return moveResult(input, "unchanged");
   }
   return writeMove(await planMove(input, object));
+}
+
+/** What this person's move would do: why it is refused, or what it lets lapse. Writes nothing. */
+export async function moveOutlook(
+  input: MoveInput
+): Promise<{ refused: string | null; warnings: string[] }> {
+  try {
+    const object = await loadPlacedObject(input.objectType, input.objectId);
+    if (object.workspaceId === input.workspaceId)
+      return { refused: null, warnings: [] };
+    const { warnings } = await planMove(input, object);
+    return { refused: null, warnings };
+  } catch (err) {
+    if (err instanceof TRPCError) return { refused: err.message, warnings: [] };
+    throw err;
+  }
 }
 
 export interface ShareWithSpaceResult {

@@ -456,7 +456,23 @@ export async function postChannelMessage(
   // (`synap_post_message`), so agent/API posts become facts too. No entityId
   // lookup here (honest absence over a per-post query); the channel is the
   // subject.
-  const { inserted, owed } = await db.transaction(async (tx) => {
+  // An agent's question to the person: who it needs is read here, and owed
+  // with the message below.
+  const roomQuestion =
+    agentUserId && params.kind === "question" && !params.sessionPost
+      ? await import("./room-question-needs-you.js")
+      : null;
+  const questionPlan = roomQuestion
+    ? await roomQuestion.planRoomQuestion({
+        channelId,
+        content,
+        userId,
+        agentUserId,
+        kind: params.kind,
+      })
+    : null;
+
+  const { inserted, owed, needsYou } = await db.transaction(async (tx) => {
     const sessionPostStamp =
       agentUserId && params.settleSessionPost
         ? await params.settleSessionPost(tx, msgId)
@@ -527,7 +543,7 @@ export async function postChannelMessage(
       })
       .onConflictDoNothing({ target: messages.id })
       .returning({ id: messages.id });
-    if (inserted.length === 0) return { inserted, owed: null };
+    if (inserted.length === 0) return { inserted, owed: null, needsYou: null };
     const owed = await oweMessageEvent(tx, {
       type: "message.sent",
       userId,
@@ -535,7 +551,10 @@ export async function postChannelMessage(
       messageId: msgId,
       data: { role },
     });
-    return { inserted, owed };
+    const needsYou = roomQuestion
+      ? await roomQuestion.owePlannedRoomQuestion(tx, questionPlan)
+      : null;
+    return { inserted, owed, needsYou };
   });
   await dispatchMessageEvent(owed);
 
@@ -572,10 +591,15 @@ export async function postChannelMessage(
     messageId: msgId,
     userId,
     agentUserId,
-    kind: params.kind,
     workspaceId: channel.workspaceId,
     sessionPost: Boolean(agentUserId && params.sessionPost),
   });
+  // After the mentions, so one person hears once about this post.
+  if (needsYou) {
+    const { dispatchNeedsYou } =
+      await import("../focus-sessions/needs-you-raised.js");
+    await dispatchNeedsYou(needsYou);
+  }
 
   const slot = await fileSlotQuestion(params, msgId);
 

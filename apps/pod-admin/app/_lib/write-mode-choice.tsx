@@ -38,6 +38,7 @@ export function WriteModeChoice({
   label,
   isDisabled,
   lines,
+  showAll,
 }: {
   value: AgentWriteMode;
   onChange: (mode: AgentWriteMode) => void;
@@ -50,9 +51,11 @@ export function WriteModeChoice({
    * asks for every change). Omitted, a row says its `line`.
    */
   lines?: Readonly<Partial<Record<AgentWriteMode, string>>>;
+  /** Every choice from the start: a setting of its own (the access chooser). */
+  showAll?: boolean;
 }) {
   const t = appT();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!showAll);
   const shown = visibleWriteModeChoices(value, expanded);
   const hidden = AGENT_WRITE_MODE_CHOICES.length - shown.length;
   return (

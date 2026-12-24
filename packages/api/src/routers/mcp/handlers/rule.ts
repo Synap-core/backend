@@ -40,6 +40,7 @@ import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
 import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   ok,
   readReasoning,
@@ -297,5 +298,49 @@ export const ruleHandlers = {
       }
       throw err;
     }
+  },
+  /**
+   * THE STANDING RULES on request (K2 W1): the block `synap_orient` and
+   * `synap_start_session` hand an agent that connects
+   * (`services/knowhow/standing-delivery.ts`), for the space of the session
+   * it names, else the space it pins or its focus. Its words, stamped
+   * `on-request` when sent.
+   */
+  synap_standing: async (ctx) => {
+    const { toolName, args, userId, agentUserId } = ctx;
+    requireScope(ctx.apiKeyScopes, "mcp.read", toolName);
+    const { sessionSpaceFor, stampStandingServed, standingBlockFor } =
+      await import("../../../services/knowhow/standing-delivery.js");
+    let workspaceId = ctx.requestedWorkspaceId ?? null;
+    if (args.sessionId !== undefined) {
+      const space = isUuid(args.sessionId)
+        ? await sessionSpaceFor(args.sessionId, userId)
+        : undefined;
+      if (space === undefined)
+        return ok({ error: `Focus session ${args.sessionId} not found.` });
+      workspaceId = space;
+    }
+    const standing = await standingBlockFor({
+      agentUserId,
+      personUserId: userId,
+      workspaceId,
+      knownVersion: args.standingVersion,
+    });
+    if (!standing) {
+      return ok({
+        standing: null,
+        message: agentUserId
+          ? "The pod runs you: its standing rules are already in every turn you take."
+          : "This key acts for a person, not an agent: standing rules are served to agents.",
+      });
+    }
+    if (standing.status === "served" && agentUserId) {
+      await stampStandingServed({
+        agentUserId,
+        channel: "on-request",
+        version: standing.version,
+      });
+    }
+    return ok({ standing });
   },
 } satisfies McpHandlerMap;

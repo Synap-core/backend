@@ -17,7 +17,8 @@
  *
  * NEGATIVE CONTROL: removing the `bodySha256` comparison in
  * routers/code-host-events.ts turns "a body that is not the signed one" red
- * (200 and a stored row).
+ * (200 and a stored row). Reading the body before `verifyCpJwtWithTrust`
+ * (as before finding E) turns the two "before one byte is read" tests red.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto, { randomUUID } from "node:crypto";
@@ -543,6 +544,81 @@ describe("POST /api/code-host/events", () => {
     it("a body naming another delivery than the token", async () => {
       const body = delivery();
       await refused(body, sign(body, { deliveryId: "another-delivery" }));
+    });
+  });
+
+  describe("the body is read only after the token is good (security review 23 Dec, finding E)", () => {
+    /** A chunked body that counts the bytes anyone pulled from it. */
+    function countedBody(text: string) {
+      const bytes = new TextEncoder().encode(text);
+      const seen = { pulled: 0 };
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            seen.pulled += bytes.byteLength;
+            controller.enqueue(bytes);
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return { stream, seen };
+    }
+
+    const postStream = (stream: ReadableStream<Uint8Array>, token?: string) =>
+      codeHostEventsRouter.request("/events", {
+        method: "POST",
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          "content-type": "application/json",
+        },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+
+    it("a token signed by another key is 401 before one byte is read", async () => {
+      const other = crypto.generateKeyPairSync("ec", {
+        namedCurve: "prime256v1",
+      });
+      const text = delivery();
+      const { stream, seen } = countedBody(text);
+      const res = await postStream(stream, sign(text, {}, other.privateKey));
+      expect(res.status).toBe(401);
+      expect(seen.pulled).toBe(0);
+      expect(await storedRows(deliveryId(text))).toEqual([]);
+    });
+
+    it("no token is 401 before one byte is read", async () => {
+      const { stream, seen } = countedBody(delivery());
+      const res = await postStream(stream);
+      expect(res.status).toBe(401);
+      expect(seen.pulled).toBe(0);
+    });
+
+    it("a good token and a chunked body is read and acted on", async () => {
+      const text = delivery({ payload: prPayload(131) });
+      const { stream, seen } = countedBody(text);
+      const res = await postStream(stream, sign(text));
+      expect(res.status).toBe(200);
+      expect(seen.pulled).toBeGreaterThan(0);
+      expect(await storedRows(deliveryId(text))).toHaveLength(1);
+    });
+
+    it("a good token with a body over 26 MB is 413 and stores nothing", async () => {
+      const text = delivery();
+      const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+      let left = 27;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (left-- <= 0) return controller.close();
+          controller.enqueue(chunk);
+        },
+      });
+      const res = await postStream(stream, sign(text));
+      expect(res.status).toBe(413);
+      expect(await storedRows(deliveryId(text))).toEqual([]);
     });
   });
 
