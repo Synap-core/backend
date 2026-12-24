@@ -64,6 +64,13 @@ export type Edit =
   | { do: "clearType"; kind: string; clear: "description" | "presentation" }
   /** What a new record says in a field, or where its path starts. */
   | { do: "clearStart"; kind: string; field: string }
+  /**
+   * The type of record a field points to, as far as the app lets go of it: the
+   * rule on the field. The stored target and the kind of link have no door.
+   */
+  | { do: "clearTarget"; kind: string; field: string }
+  /** The field may be left empty again. */
+  | { do: "clearRequired"; kind: string; field: string }
   /** Their own type, with a name the new version also gives to one. */
   | { do: "ownType"; slug: string; name: string }
   | { do: "editPlaybook"; playbook: string; set: Json }
@@ -188,6 +195,17 @@ async function fieldRows(
   );
 }
 
+const requiredOf = (s: Space, e: { kind: string; field: string }) =>
+  s.q<{ id: string; kind: string; required: boolean }>(
+    `select d.id, p.id as kind, l.required
+       from property_defs d
+       join profile_properties l on l.property_def_id = d.id
+       join profiles p on p.id = l.profile_id
+      where d.slug = $1 and p.slug = $2 and p.is_active
+        and (d.workspace_id = $3 or d.workspace_id is null)
+      order by d.id`,
+    [e.field, e.kind, s.id]
+  );
 const startsOf = (s: Space, kind: string, field: string) =>
   s.q<{ id: string; path: boolean; starts: unknown; constraints: Json | null }>(
     `select d.id, l.is_lifecycle as path, d.constraints,
@@ -540,6 +558,26 @@ export async function make(s: Space, e: Edit): Promise<void> {
       await s.app.profiles.update({ id, uiHints: rest });
       return;
     }
+    case "clearTarget": {
+      const r = one(
+        await fieldRows(s, e.kind, e.field),
+        `field "${e.field}" of "${e.kind}"`
+      );
+      const { targetProfileSlug: had, ...rest } = (r.constraints ?? {}) as Json;
+      if (had == null) throw new Error(`edits: "${e.field}" points to nothing`);
+      await s.app.propertyDefs.update({ id: r.id, constraints: rest });
+      return;
+    }
+    case "clearRequired": {
+      const [r] = await requiredOf(s, e);
+      if (!r?.required) throw new Error(`edits: "${e.field}" is not required`);
+      await s.app.profileProperties.update({
+        profileId: r.kind,
+        propertyDefId: r.id,
+        required: false,
+      });
+      return;
+    }
     case "clearStart": {
       const rows = await startsOf(s, e.kind, e.field);
       const r = one(
@@ -726,6 +764,12 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
         `select ui_hints->'${e.clear}' as says from profiles where slug = $1 and is_active order by id`,
         [e.kind]
       );
+    case "clearTarget":
+      return (await fieldRows(s, e.kind, e.field)).map(
+        (r) => (r.constraints as Json | null)?.targetProfileSlug ?? null
+      );
+    case "clearRequired":
+      return (await requiredOf(s, e)).map((r) => r.required);
     case "clearStart":
       return (await startsOf(s, e.kind, e.field)).map((r) => r.starts);
     case "ownType":
