@@ -152,6 +152,14 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   failedOps?: MaterializedFailedOp[];
   /** Ops not tried because they wait on a failed member: `on` = its keys. */
   waiting?: MaterializedWaitingOp[];
+  /**
+   * How EVERY op of the plan ended, one entry per op in plan order. Stamped by
+   * every run, a fully successful one included (the four fields above exist
+   * only for a stopped one). The newest run's is kept, except that an op an
+   * earlier attempt landed stays `landed` when a retry links it. It says how
+   * the apply ended: an op undone later is marked on its `byOp` entry.
+   */
+  receipt?: MaterializedReceiptEntry[];
 }
 
 /** One op of a run, addressed the way `byOp` keys it. */
@@ -184,6 +192,25 @@ export interface MaterializedWaitingOp extends MaterializedOpRef {
 export interface MaterializedSkippedOp extends MaterializedOpRef {
   /** Why it was left out — redacted at write. */
   reason: string;
+}
+
+/** How one op of the plan ended: its line on the receipt. */
+export interface MaterializedReceiptEntry {
+  /** As {@link MaterializedOpRef.key}; the op's row, when it has one, is `byOp[key]`. */
+  key: string;
+  /** Its index in the plan's `operations`. */
+  opIndex: number;
+  op: string;
+  /**
+   * `landed`: applied. `linked`: it matched an object that already existed.
+   * `skipped`: left out, the run went on. `not_run`: it did not apply, because
+   * it failed (`failed`) or because of a step that did.
+   */
+  state: "landed" | "linked" | "skipped" | "not_run";
+  /** Always set for `skipped` and `not_run`; safe to show. */
+  reason?: string;
+  /** Set on a `not_run` op that was tried and failed itself. */
+  failed?: true;
 }
 
 /** The fields only a stopped run stamps — owned by the NEWEST stamp. */
@@ -345,6 +372,9 @@ type RecordSource = Pick<MaterializeResult, "entities" | "relations"> &
       | "tracks"
       | "crossLinks"
       | "sessionUpdates"
+      | "linkRemovals"
+      | "operations"
+      | "opNotes"
     >
   >;
 
@@ -440,6 +470,14 @@ export function buildMaterializedRecord(
     ...documentEditFields(result),
     ...planRecordFields(result),
     byOp: buildByOp(result),
+    ...(result.operations
+      ? {
+          receipt: buildReceipt(
+            result.operations as unknown as LooseOp[],
+            result
+          ),
+        }
+      : {}),
   };
   // A relation op that landed as THE dependency edge (`blocks` /
   // `depends_on` → links `blocked_by`) is a link this run created.
@@ -909,6 +947,19 @@ export function mergeMaterializedRecords(
     }
     merged.byOp = byOp;
   }
+  if (newer.receipt) {
+    // A retry links what an earlier attempt landed: this proposal still made it.
+    merged.receipt = newer.receipt.map((entry) => {
+      const before = older?.byOp?.[entry.key];
+      return entry.state === "linked" &&
+        before &&
+        !before.revertedAt &&
+        !before.linked &&
+        !before.preExisting
+        ? { ...entry, state: "landed" as const }
+        : entry;
+    });
+  }
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
@@ -954,14 +1005,168 @@ function opKeys(operations: readonly LooseOp[]): string[] {
 }
 
 /**
+ * How each op of a run ended, by its index: its row was made (`landed`) or
+ * matched one that existed (`linked`), or it was left out with a reason. An op
+ * in none of them did not run. The ONE reading: a stopped run's `notRun` /
+ * `skipped` and every run's receipt both come from it.
+ */
+function settleOps(
+  operations: readonly LooseOp[],
+  result: RecordSource
+): {
+  landed: Set<number>;
+  linked: Set<number>;
+  skippedAt: Map<number, string>;
+} {
+  const landed = new Set<number>();
+  const linked = new Set<number>();
+  const skippedAt = new Map<number, string>();
+  const settle = (
+    rows: ReadonlyArray<{ opIndex: number }> | undefined,
+    matched = false
+  ) => {
+    for (const row of rows ?? []) {
+      (matched ? linked : landed).add(row.opIndex);
+    }
+  };
+  const settleMatched = (
+    rows: ReadonlyArray<{ opIndex: number; linked?: boolean }> | undefined
+  ) => {
+    settle(rows?.filter((r) => !r.linked));
+    settle(
+      rows?.filter((r) => r.linked),
+      true
+    );
+  };
+
+  settleMatched(
+    result.entities.map((e) => ({
+      opIndex: e.opIndex,
+      // A retry's link to a row this proposal made is its own creation.
+      linked: e.linked && !e.linkedByRetry,
+    }))
+  );
+  settleMatched(result.workspaces);
+  settleMatched(result.kinds);
+  settleMatched(result.projects);
+  settleMatched(result.sessions);
+  settleMatched(result.tracks);
+  settleMatched(
+    result.cells?.map((c) => ({ opIndex: c.opIndex, linked: !c.created }))
+  );
+  // A `create_session` op declares edges too: only a link op ends as its edge.
+  settleMatched(
+    [...(result.links ?? []), ...(result.crossLinks ?? [])]
+      .filter((l) => operations[l.opIndex]?.op === "create_link")
+      .map((l) => ({ opIndex: l.opIndex, linked: l.preExisting === true }))
+  );
+  settle(result.lifecycles);
+  settle(result.skills);
+  settle(result.automations);
+  settle(result.rules);
+  settle(result.playbooks);
+  settle(result.views);
+  settle(result.renderers);
+  settle(result.updates);
+  settle(result.documents);
+  settle(result.sessionUpdates);
+  for (const r of result.linkRemovals ?? []) {
+    if (r.removed) landed.add(r.opIndex);
+    else skippedAt.set(r.opIndex, "There was no such link to remove.");
+  }
+
+  // Edges this proposal made: a repeat that finds one is not someone else's.
+  const ownEdges = new Set(
+    result.relations.flatMap((r) =>
+      r.requested && !r.preExisting ? [relationOpKey(r.requested)] : []
+    )
+  );
+  const keys = opKeys(operations);
+  for (const note of result.opNotes ?? []) {
+    const at = note.opIndex;
+    // The op's own row wins (an entity whose facet did not attach landed).
+    if (landed.has(at) || linked.has(at)) continue;
+    if (note.outcome === "created") landed.add(at);
+    else if (note.outcome === "linked") {
+      (ownEdges.has(keys[at]!) ? landed : linked).add(at);
+    } else {
+      skippedAt.set(
+        at,
+        redactForStorage(note.reason ?? "It was left out.", SKIPPED_REASON_MAX)
+      );
+    }
+  }
+  return { landed, linked, skippedAt };
+}
+
+/** One entry per op, in op order. `unrun` says why an unsettled op did not run. */
+function buildReceipt(
+  operations: readonly LooseOp[],
+  result: RecordSource,
+  unrun?: ReadonlyMap<number, { reason: string; failed?: true }>
+): MaterializedReceiptEntry[] {
+  const { landed, linked, skippedAt } = settleOps(operations, result);
+  const keys = opKeys(operations);
+  return operations.map((op, opIndex) => {
+    const base = { key: keys[opIndex]!, opIndex, op: op.op };
+    if (landed.has(opIndex)) return { ...base, state: "landed" as const };
+    if (linked.has(opIndex)) return { ...base, state: "linked" as const };
+    const skipped = skippedAt.get(opIndex);
+    if (skipped !== undefined) {
+      return { ...base, state: "skipped" as const, reason: skipped };
+    }
+    return {
+      ...base,
+      state: "not_run" as const,
+      ...(unrun?.get(opIndex) ?? {
+        reason: "It was not applied, and the run recorded no reason.",
+      }),
+    };
+  });
+}
+
+/** The plan as it was filed, when the reviewer's per-item choices dropped ops from it. */
+export interface ReviewedPlan {
+  operations: readonly { op: string }[];
+  /** For each op the run was given, its index in `operations`. */
+  keptIndexes: readonly number[];
+}
+
+/**
+ * The receipt over the WHOLE plan the reviewer saw: a run is given only the ops
+ * they kept, so its receipt is re-indexed onto the plan and every op dropped
+ * before the run reads `skipped`.
+ */
+export function receiptOverReviewedPlan(
+  record: CompleteMaterializedRecord,
+  reviewed: ReviewedPlan | undefined
+): CompleteMaterializedRecord {
+  if (!reviewed || !record.receipt) return record;
+  const ranAt = new Map(
+    record.receipt.map((e) => [reviewed.keptIndexes[e.opIndex], e])
+  );
+  const keys = opKeys(reviewed.operations as unknown as LooseOp[]);
+  return {
+    ...record,
+    receipt: reviewed.operations.map((op, opIndex) => ({
+      ...(ranAt.get(opIndex) ?? {
+        op: op.op,
+        state: "skipped" as const,
+        reason: "Left out in the review.",
+      }),
+      key: keys[opIndex]!,
+      opIndex,
+    })),
+  };
+}
+
+/**
  * The record of a run that STOPPED part-way: what landed (the same shape
  * {@link buildMaterializedRecord} stamps for a complete run), the op that
  * threw, the ops it never reached, and the ops it left out on the way.
  *
- * What landed is read from the result's own `opIndex`es (a relation, which
- * has none, by its edge key). LIMIT, stated: a create_entity op the
- * relation-slug guard dropped leaves no result and no `relationsFailed` row,
- * so it reads as `notRun` although it was reached.
+ * What landed is read by {@link settleOps}, the same reading a complete run's
+ * receipt uses.
  */
 export function buildStoppedRunRecord(
   partial: PartialMaterialization,
@@ -986,78 +1191,22 @@ export function buildStoppedRunRecord(
     };
   };
 
-  const landed = new Set<number>();
-  const skippedAt = new Map<number, string>();
-  for (const rows of [
-    result.entities,
-    result.skills ?? [],
-    result.automations ?? [],
-    result.rules ?? [],
-    result.playbooks ?? [],
-    result.views ?? [],
-    result.cells ?? [],
-    result.renderers ?? [],
-    result.updates ?? [],
-    result.projects ?? [],
-    result.sessions ?? [],
-    result.links ?? [],
-    result.documents ?? [],
-  ] as Array<ReadonlyArray<{ opIndex: number }>>) {
-    for (const row of rows) landed.add(row.opIndex);
-  }
-  // An edge carries no index: claim the first create_relation op asking for it.
-  const claimEdge = (key: string): number | undefined => {
-    const index = operations.findIndex(
-      (op, i) =>
-        op.op === "create_relation" &&
-        keys[i] === key &&
-        !landed.has(i) &&
-        !skippedAt.has(i)
-    );
-    return index >= 0 ? index : undefined;
-  };
-  for (const r of result.relations) {
-    if (!r.requested) continue;
-    const at = claimEdge(relationOpKey(r.requested));
-    if (at !== undefined) landed.add(at);
-  }
-  for (const f of result.relationsFailed ?? []) {
-    const at = claimEdge(relationOpKey(f));
-    if (at !== undefined) {
-      skippedAt.set(at, redactForStorage(f.reason, SKIPPED_REASON_MAX));
-    }
-  }
-  for (const twin of result.entitiesSkipped ?? []) {
-    const at = keys.findIndex(
-      (k, i) =>
-        k === twin.ref &&
-        operations[i]!.op === "create_entity" &&
-        !landed.has(i) &&
-        !skippedAt.has(i)
-    );
-    if (at >= 0) {
-      skippedAt.set(
-        at,
-        "A record with this name already exists, so it was left out."
-      );
-    }
-  }
+  const { landed, linked, skippedAt } = settleOps(operations, result);
+  // Its row is there, made or matched: neither left out nor still to do.
+  const settled = (i: number): boolean =>
+    landed.has(i) || linked.has(i) || skippedAt.has(i);
 
   const failedAt =
     partial.failedOpIndex >= 0 &&
     partial.failedOpIndex < operations.length &&
-    !landed.has(partial.failedOpIndex) &&
-    !skippedAt.has(partial.failedOpIndex)
+    !settled(partial.failedOpIndex)
       ? partial.failedOpIndex
       : undefined;
   // A capture that applied what it could: every member that failed, and
   // every op that waits on one. Neither is "not run".
   const failedMembers = (partial.memberFailures ?? []).filter(
     (m) =>
-      m.opIndex >= 0 &&
-      m.opIndex < operations.length &&
-      !landed.has(m.opIndex) &&
-      !skippedAt.has(m.opIndex)
+      m.opIndex >= 0 && m.opIndex < operations.length && !settled(m.opIndex)
   );
   const failedSet = new Set(failedMembers.map((m) => m.opIndex));
   const waiting: MaterializedWaitingOp[] = (partial.waiting ?? [])
@@ -1067,8 +1216,7 @@ export function buildStoppedRunRecord(
   const notRun: MaterializedOpRef[] = [];
   operations.forEach((_, i) => {
     if (
-      !landed.has(i) &&
-      !skippedAt.has(i) &&
+      !settled(i) &&
       i !== failedAt &&
       !failedSet.has(i) &&
       !waitingSet.has(i)
@@ -1092,8 +1240,35 @@ export function buildStoppedRunRecord(
     };
   });
 
+  const nameOf = (index: number): string => {
+    const { key, title } = ref(index);
+    return `"${title ?? key}"`;
+  };
+  // Why each op that neither landed nor was left out did not run.
+  const unrun = new Map<number, { reason: string; failed?: true }>();
+  for (const op of notRun) {
+    unrun.set(op.opIndex, {
+      reason:
+        failedAt !== undefined
+          ? `An earlier step failed: ${nameOf(failedAt)}.`
+          : "The run stopped before this step.",
+    });
+  }
+  for (const w of partial.waiting ?? []) {
+    unrun.set(w.opIndex, {
+      reason: `It waits for ${w.on.map(nameOf).join(" and ")}, which could not be filed.`,
+    });
+  }
+  if (failedAt !== undefined) {
+    unrun.set(failedAt, { reason: failure.reason, failed: true });
+  }
+  for (const f of failedOps) {
+    unrun.set(f.opIndex, { reason: f.reason, failed: true });
+  }
+
   return {
     ...buildMaterializedRecord(result),
+    receipt: buildReceipt(operations, result, unrun),
     opCount: operations.length,
     // The op being applied is unknown when the throw came between ops (the
     // index then names one that landed): no failedOp is better than a wrong one.
@@ -1167,7 +1342,8 @@ export function stoppedRunRecordOf(
   err: unknown,
   meta: ProposalFailureMeta,
   sentence: string,
-  older: unknown
+  older: unknown,
+  reviewed?: ReviewedPlan
 ): CompleteMaterializedRecord | undefined {
   const partial = readPartialMaterialization(err);
   if (!partial) return undefined;
@@ -1195,7 +1371,10 @@ export function stoppedRunRecordOf(
     older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
       : undefined,
-    { ...record, stampedAt: new Date().toISOString() }
+    {
+      ...receiptOverReviewedPlan(record, reviewed),
+      stampedAt: new Date().toISOString(),
+    }
   );
 }
 

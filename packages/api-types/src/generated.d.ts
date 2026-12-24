@@ -26150,6 +26150,14 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	failedOps?: MaterializedFailedOp[];
 	/** Ops not tried because they wait on a failed member: `on` = its keys. */
 	waiting?: MaterializedWaitingOp[];
+	/**
+	 * How EVERY op of the plan ended, one entry per op in plan order. Stamped by
+	 * every run, a fully successful one included (the four fields above exist
+	 * only for a stopped one). The newest run's is kept, except that an op an
+	 * earlier attempt landed stays `landed` when a retry links it. It says how
+	 * the apply ended: an op undone later is marked on its `byOp` entry.
+	 */
+	receipt?: MaterializedReceiptEntry[];
 }
 /** One op of a run, addressed the way `byOp` keys it. */
 export interface MaterializedOpRef {
@@ -26178,6 +26186,24 @@ export interface MaterializedWaitingOp extends MaterializedOpRef {
 export interface MaterializedSkippedOp extends MaterializedOpRef {
 	/** Why it was left out — redacted at write. */
 	reason: string;
+}
+/** How one op of the plan ended: its line on the receipt. */
+export interface MaterializedReceiptEntry {
+	/** As {@link MaterializedOpRef.key}; the op's row, when it has one, is `byOp[key]`. */
+	key: string;
+	/** Its index in the plan's `operations`. */
+	opIndex: number;
+	op: string;
+	/**
+	 * `landed`: applied. `linked`: it matched an object that already existed.
+	 * `skipped`: left out, the run went on. `not_run`: it did not apply, because
+	 * it failed (`failed`) or because of a step that did.
+	 */
+	state: "landed" | "linked" | "skipped" | "not_run";
+	/** Always set for `skipped` and `not_run`; safe to show. */
+	reason?: string;
+	/** Set on a `not_run` op that was tried and failed itself. */
+	failed?: true;
 }
 declare const ROW_PATCH_KINDS: readonly [
 	"skill",
@@ -75109,6 +75135,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					projectIds?: string[];
 					projectSubjectIds?: Record<string, string>;
 					propertyDiffs?: EntityPropertyDiff[];
+					receipt?: MaterializedReceiptEntry[];
 					relationIds?: string[];
 					rendererBindingIds?: string[];
 					rowPatches?: RowPatchRecord[];

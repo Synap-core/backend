@@ -1,0 +1,253 @@
+/**
+ * THE APPLY RECEIPT — `data.materialized.receipt` says how EVERY op of the
+ * plan ended: `landed`, `linked`, `skipped` (why), or `not_run` (why).
+ *
+ * Seam: the real materializer over in-memory doors, then the real record
+ * builders and the one writer (`stampMaterialized`) over a fake update. The
+ * approve door itself needs Postgres and is not driven here.
+ */
+
+import { describe, it, expect } from "vitest";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import { applyGraphDispositions } from "../../routers/proposals/graph-dispositions.js";
+import {
+  materializeCompositeGraph,
+  type MaterializeResult,
+} from "../../utils/materialize-composite.js";
+import {
+  buildMaterializedRecord,
+  mergeMaterializedRecords,
+  receiptOverReviewedPlan,
+  resumeStoppedOperations,
+  stampMaterialized,
+  stoppedRunRecordOf,
+  type CompleteMaterializedRecord,
+} from "./stamp-materialized.js";
+
+const KNOWN = "11111111-1111-4111-8111-111111111111";
+
+const MIXED = [
+  { op: "create_workspace", ref: "w", name: "Studio" },
+  { op: "create_skill", ref: "s", name: "Edit", body: "…", scope: "user" },
+  { op: "create_entity", ref: "a", profileSlug: "note", title: "First" },
+  {
+    op: "create_entity",
+    ref: "b",
+    profileSlug: "company",
+    title: "Known",
+    existingEntityId: KNOWN,
+  },
+  { op: "create_entity", ref: "c", profileSlug: "note", title: "Broken" },
+  { op: "create_entity", ref: "d", profileSlug: "note", title: "After" },
+  { op: "create_relation", sourceRef: "a", targetRef: "b", type: "about" },
+] as unknown as CompositeProposalOperation[];
+
+/** In-memory doors. `broken`: the skill and the entity "Broken" are refused. */
+function apply(
+  operations: CompositeProposalOperation[],
+  { broken = false, spaceExists = false } = {}
+): Promise<MaterializeResult> {
+  let n = 0;
+  return materializeCompositeGraph(
+    operations,
+    {
+      create: async (input: { title?: string }) => {
+        if (broken && input.title === "Broken") throw new Error("refused");
+        return { status: "created", id: `ent-${++n}` };
+      },
+    } as never,
+    {
+      create: async (input: { type: string }) => {
+        if (input.type === "unknown") throw new Error("Unknown relation type");
+        return input.type === "already"
+          ? { status: "exists", id: "rel-old" }
+          : { status: "created", id: `rel-${++n}` };
+      },
+    } as never,
+    undefined,
+    {
+      workspaceCaller: {
+        create: async () => ({ id: "space-1", linked: spaceExists }),
+      },
+      skillCaller: {
+        create: async () => {
+          if (broken) throw new Error("the slug is taken");
+          return { id: "skill-1" };
+        },
+      },
+    } as never
+  );
+}
+
+async function stoppedRecord(): Promise<CompleteMaterializedRecord> {
+  const err = await apply(MIXED, { broken: true }).then(
+    () => null,
+    (e: unknown) => e
+  );
+  const record = stoppedRunRecordOf(
+    err,
+    { errorClass: "unknown" } as never,
+    "It could not be filed.",
+    undefined
+  );
+  expect(record).toBeDefined();
+  return record!;
+}
+
+const states = (record: CompleteMaterializedRecord) =>
+  record.receipt?.map((e) => [e.key, e.state]);
+
+describe("the apply receipt", () => {
+  it("a stopped run names every op, with one end state and its reason", async () => {
+    const record = await stoppedRecord();
+    const earlier = 'An earlier step failed: "Broken".';
+    expect(record.receipt).toEqual([
+      { key: "w", opIndex: 0, op: "create_workspace", state: "landed" },
+      {
+        key: "s",
+        opIndex: 1,
+        op: "create_skill",
+        state: "skipped",
+        reason: "the slug is taken",
+      },
+      { key: "a", opIndex: 2, op: "create_entity", state: "landed" },
+      { key: "b", opIndex: 3, op: "create_entity", state: "linked" },
+      {
+        key: "c",
+        opIndex: 4,
+        op: "create_entity",
+        state: "not_run",
+        reason: "It could not be filed.",
+        failed: true,
+      },
+      {
+        key: "d",
+        opIndex: 5,
+        op: "create_entity",
+        state: "not_run",
+        reason: earlier,
+      },
+      {
+        key: "a->b:about",
+        opIndex: 6,
+        op: "create_relation",
+        state: "not_run",
+        reason: earlier,
+      },
+    ]);
+    // The stopped-run lists agree with it: the space landed and the refused
+    // skill was left out, so neither reads as "not run".
+    expect(record.notRun?.map((o) => o.key)).toEqual(["d", "a->b:about"]);
+    expect(record.skipped?.map((o) => o.key)).toEqual(["s"]);
+    expect(record.failedOp?.key).toBe("c");
+  });
+
+  it("a fully successful run stores the receipt with the proposal, and is not read as stopped", async () => {
+    const operations = [
+      MIXED[2],
+      MIXED[3],
+      MIXED[6],
+    ] as CompositeProposalOperation[];
+    const written: Array<{ data: Record<string, any> }> = [];
+    const fakeDb = {
+      update: () => ({
+        set: (value: { data: Record<string, any> }) => {
+          written.push(value);
+          return { where: async () => undefined };
+        },
+      }),
+    };
+    await stampMaterialized({
+      proposalId: "proposal-1",
+      record: buildMaterializedRecord(await apply(operations)),
+      baseData: { operations },
+      database: fakeDb as never,
+    });
+    const stored = written[0]!.data.materialized;
+    expect(stored.receipt).toEqual([
+      { key: "a", opIndex: 0, op: "create_entity", state: "landed" },
+      { key: "b", opIndex: 1, op: "create_entity", state: "linked" },
+      { key: "a->b:about", opIndex: 2, op: "create_relation", state: "landed" },
+    ]);
+    expect(stored.opCount).toBeUndefined();
+  });
+
+  it("says how each connection ended when the run completed", async () => {
+    const edge = (targetRef: string, type: string) => ({
+      op: "create_relation",
+      sourceRef: "a",
+      targetRef,
+      type,
+    });
+    const record = buildMaterializedRecord(
+      await apply([
+        MIXED[2],
+        MIXED[3],
+        edge("b", "already"),
+        edge("b", "unknown"),
+        edge("a", "about"),
+      ] as CompositeProposalOperation[])
+    );
+    expect(record.receipt?.slice(2)).toEqual([
+      expect.objectContaining({ opIndex: 2, state: "linked" }),
+      expect.objectContaining({
+        opIndex: 3,
+        state: "skipped",
+        reason: "Unknown relation type",
+      }),
+      expect.objectContaining({
+        opIndex: 4,
+        state: "skipped",
+        reason: "It would connect a record to itself.",
+      }),
+    ]);
+  });
+
+  it("an op the reviewer left out is on the receipt, at its place in the plan", async () => {
+    const operations = [
+      MIXED[4],
+      MIXED[2],
+      { op: "create_relation", sourceRef: "a", targetRef: "c", type: "about" },
+      MIXED[5],
+    ] as CompositeProposalOperation[];
+    const keptIndexes: number[] = [];
+    const kept = applyGraphDispositions(
+      operations,
+      { c: { status: "reject" } },
+      keptIndexes
+    );
+    expect(keptIndexes).toEqual([1, 3]);
+    const record = receiptOverReviewedPlan(
+      buildMaterializedRecord(await apply(kept)),
+      { operations, keptIndexes }
+    );
+    expect(states(record)).toEqual([
+      ["c", "skipped"],
+      ["a", "landed"],
+      ["a->c:about", "skipped"],
+      ["d", "landed"],
+    ]);
+    expect(record.receipt?.map((e) => e.opIndex)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("a retry keeps `landed` for what the first attempt made, `linked` for what it matched", async () => {
+    const first = await stoppedRecord();
+    const again = await apply(resumeStoppedOperations(MIXED, first), {
+      spaceExists: true,
+    });
+    const merged = mergeMaterializedRecords(
+      first,
+      buildMaterializedRecord(again)
+    );
+    expect(states(merged)).toEqual([
+      ["w", "landed"],
+      ["s", "landed"],
+      ["a", "landed"],
+      ["b", "linked"],
+      ["c", "landed"],
+      ["d", "landed"],
+      ["a->b:about", "landed"],
+    ]);
+    expect(merged.failedOp).toBeUndefined();
+  });
+});
