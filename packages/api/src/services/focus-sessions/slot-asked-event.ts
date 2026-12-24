@@ -269,7 +269,6 @@ export function slotAskedEventData(
     ask: slot.ask ?? null,
     askFingerprint: askFingerprint(slot.ask ?? null),
     askedByAgentUserId,
-    ...(askedByApiKeyId ? { askedByApiKeyId } : {}),
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }

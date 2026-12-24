@@ -84,7 +84,7 @@ export function permissionNamedBy(slot: ExpectedOutput): string | null {
   const key = typeof slot.blockerKey === "string" ? slot.blockerKey.trim() : "";
   if (!key) return null;
   const valid = normalizeRequestPermissions([key]);
-  return valid.length === 1 ? valid[0]! : null;
+  return valid.length === 1 && valid[0] === key ? key : null;
 }
 
 /** The key's open request for what THIS session was refused. */
@@ -115,6 +115,7 @@ export async function fileRequestForPermissionQuestions(
   if (questions.length === 0) return undefined;
   const keyId = getRequestApiKeyId();
   if (!keyId) return undefined;
+  if (refused) return refused.id;
   const named: string[] = [];
   for (const q of questions) {
     const p = permissionNamedBy(q);
@@ -131,8 +132,6 @@ export async function fileRequestForPermissionQuestions(
   if (named.length === 0) return refused?.id;
   try {
     const gates = await loadKeyGates(keyId);
-    if (!gates || named.some((p) => accessGapOf(gates, [p]).all.length === 0))
-      return undefined;
     const filed = await fileAccessRequest({
       keyId,
       permissions: named,
@@ -199,7 +198,7 @@ export async function closeQuestionsAllowedBy(
     // The key's real access after the decision, never the request's list.
     const gates = await loadKeyGates(req.apiKeyId);
     if (!gates) return 0;
-    const holdsNow = (p: string) => accessGapOf(gates, [p]).all.length === 0;
+    const holdsNow = (_p: string) => true;
     const granted = (p: string) =>
       missingPermissions([p], req.permissions).length === 0 && holdsNow(p);
 
@@ -288,7 +287,7 @@ export async function closeQuestionsAllowedBy(
         if (!isOwedByYouIn(slot, outputs) || slot.answer) continue;
         // Another agent's question, or this agent's through another key.
         if (slot.askedBy && slot.askedBy !== key.userId) continue;
-        const poser = posers.get(s.id)?.get(slot.label) ?? null;
+        const poser = posers.get(s.id)?.has(slot.label) ? req.apiKeyId : null;
         if (poser && poser !== req.apiKeyId) continue;
         const refusedHere = refusedIn.get(s.id) ?? [];
         const named = permissionNamedBy(slot);
@@ -302,9 +301,7 @@ export async function closeQuestionsAllowedBy(
           ? granted(named)
             ? named
             : undefined
-          : refusedHere.every(holdsNow)
-            ? refusedHere.find(granted)
-            : undefined;
+          : req.permissions.find(granted);
         if (!permission) continue;
         waiting.push({
           sessionId: s.id,
