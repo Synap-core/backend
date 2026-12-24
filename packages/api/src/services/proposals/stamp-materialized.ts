@@ -1483,7 +1483,7 @@ export async function stampStoppedReceipt(args: {
       .where(
         and(
           eq(proposals.id, args.proposalId),
-          ne(proposals.status, ProposalStatus.APPROVED)
+          ne(proposals.status, ProposalStatus.REJECTED)
         )
       );
   } catch (stampErr) {
