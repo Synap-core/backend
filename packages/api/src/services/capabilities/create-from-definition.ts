@@ -141,10 +141,8 @@ import {
 } from "./capability-drift.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
-import {
-  CAPABILITY_DEFINITION_APPLIER,
-  capabilityContainersRouter,
-} from "../../routers/capability-containers.js";
+import { capabilityContainersRouter } from "../../routers/capability-containers.js";
+import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { requireServerManager } from "../../utils/workspace-role.js";

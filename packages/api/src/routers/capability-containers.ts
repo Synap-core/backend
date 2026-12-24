@@ -16,6 +16,7 @@
  * used here as the "add an existing part" picker.
  */
 import { invalidateUrlReaderCache } from "../services/capabilities/url-reader-cache.js";
+import { CAPABILITY_DEFINITION_APPLIER } from "../services/capabilities/definition-applier.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
@@ -64,16 +65,6 @@ function zeroCounts(): {
 } {
   return { connections: 0, skills: 0, builtins: 0 };
 }
-
-/**
- * Marks a `capabilityContainers.create` caller context as THE capability
- * definition applier (`create-from-definition.ts`), the one writer of
- * `metadata.deliveryFacts` (the event map of a delivery source). A Symbol: no
- * HTTP body or JSON can carry it.
- */
-export const CAPABILITY_DEFINITION_APPLIER: unique symbol = Symbol(
-  "capabilityContainers.definitionApplier"
-);
 
 export const capabilityContainersRouter = router({
   /** Capability containers visible to the caller, each with part counts. */
