@@ -232,6 +232,9 @@ export const answerPackageUpdatePartInputSchema = z.object({
   acceptItems: z.array(z.string().max(64)).max(1000).optional(),
   shownItems: z.array(z.string().max(64)).max(1000).optional(),
 });
+export type AnswerPackageUpdatePartInput = z.input<
+  typeof answerPackageUpdatePartInputSchema
+>;
 
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own

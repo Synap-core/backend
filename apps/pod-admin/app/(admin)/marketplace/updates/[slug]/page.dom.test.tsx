@@ -42,6 +42,7 @@ vi.mock("../_lib/use-package-updates", () => {
         if (h.refusal) throw h.refusal;
         // The page reads the update again after every answer.
         if (h.next) h.plan = h.next;
+        h.redraw();
         return { status: "applied", receipt: null, warning: h.warning };
       },
     }),
