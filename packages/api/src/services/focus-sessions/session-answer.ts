@@ -263,7 +263,8 @@ export function openRoomQuestionConditions(): SQL[] {
  */
 export async function findOpenQuestion(
   channelId: string,
-  opts: { slotLabel?: string } = {}
+  /** `slotKey` decides over the label when the post carries one too. */
+  opts: { slotLabel?: string; slotKey?: string } = {}
 ): Promise<OpenQuestion | null> {
   const rows = await db
     .select({
@@ -286,7 +287,13 @@ export async function findOpenQuestion(
   for (const row of rows) {
     const meta = readRoomPostMeta(row.metadata);
     if (!meta) continue;
-    if (wanted && normalizeExpectedLabel(meta.slotLabel) !== wanted) continue;
+    if (wanted) {
+      const same =
+        opts.slotKey && meta.slotKey
+          ? meta.slotKey === opts.slotKey
+          : normalizeExpectedLabel(meta.slotLabel) === wanted;
+      if (!same) continue;
+    }
     return {
       id: row.id,
       content: row.content,

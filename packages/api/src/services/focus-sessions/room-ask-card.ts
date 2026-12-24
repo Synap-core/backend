@@ -24,6 +24,8 @@ import type { ExpectedOutput } from "@synap/playbooks";
 import { askCardSlotOf, askCardView } from "@synap-core/types/ask";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { posedBy } from "./slot-asked-event.js";
+import { deriveSlotKeys } from "./slot-keys.js";
+import { roomPostSlotRef } from "../messaging/room-post-kind.js";
 
 const logger = createLogger({ module: "room-ask-card" });
 
@@ -64,9 +66,14 @@ export async function postRoomAskCards(p: {
 
     const { findOpenQuestion } = await import("./session-answer.js");
     const { postChannelMessage } = await import("../messaging/post-message.js");
+    const keys = deriveSlotKeys(p.after);
     for (const slot of asks) {
+      const slotRef = roomPostSlotRef(slot, keys[p.after.indexOf(slot)]);
       if (
-        await findOpenQuestion(session.channelId, { slotLabel: slot.label })
+        await findOpenQuestion(session.channelId, {
+          slotLabel: slot.label,
+          slotKey: slotRef.slotKey,
+        })
       ) {
         continue;
       }
@@ -81,6 +88,7 @@ export async function postRoomAskCards(p: {
         ...(agentUserId ? { agentUserId } : {}),
         kind: "question",
         slotLabel: slot.label,
+        slotRef,
         slotCopy: true,
         idempotencyKey: `room-ask:${p.sessionId}:${slot.label}:${slot.owedSince ?? ""}`,
       });
