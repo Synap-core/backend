@@ -44,13 +44,20 @@ def form(fields, boundary="XbX"):
 class FakeAv:
     """Just enough PyAV for decode_bounded: a container that reports `header`
     (microseconds, or None) and decodes `frames` frames of `frame_samples`
-    samples each, counting how many it was asked to decode."""
+    samples each (the indexes in `invalid` raise InvalidDataError), counting
+    how many it was asked to decode. FIFO and resampler pass samples through."""
 
-    def __init__(self, header, frames, frame_samples=server.SAMPLE_RATE, no_track=False):
+    def __init__(
+        self, header, frames, frame_samples=server.SAMPLE_RATE, no_track=False,
+        invalid=(),
+    ):
         self.header, self.frames, self.frame_samples = header, frames, frame_samples
         self.no_track = no_track
         self.decoded = 0
         outer = self
+
+        class InvalidDataError(Exception):
+            pass
 
         class Array:
             def __init__(self, n):
@@ -60,8 +67,13 @@ class FakeAv:
                 return bytes(2 * self.n)
 
         class Frame:
+            pts = 0
+
+            def __init__(self, n):
+                self.n = n
+
             def to_ndarray(self):
-                return Array(outer.frame_samples)
+                return Array(self.n)
 
         class Container:
             duration = outer.header
@@ -73,10 +85,25 @@ class FakeAv:
             def __exit__(self, *exc):
                 return False
 
-            def decode(self, stream):
-                for _ in range(outer.frames):
+            def decode(self, audio):
+                assert audio == 0
+                for i in range(outer.frames):
                     outer.decoded += 1
-                    yield Frame()
+                    if i in invalid:
+                        raise InvalidDataError()
+                    yield Frame(outer.frame_samples)
+
+        class AudioFifo:
+            def __init__(self):
+                self.samples = 0
+
+            def write(self, frame):
+                assert frame.pts is None  # the resampler's timestamp check
+                self.samples += frame.n
+
+            def read(self):
+                n, self.samples = self.samples, 0
+                return Frame(n)
 
         class Resampler:
             def __init__(self, **kwargs):
@@ -86,12 +113,26 @@ class FakeAv:
                 return [] if frame is None else [frame]
 
         self.open = lambda *args, **kwargs: Container()
+        self.error = types.SimpleNamespace(InvalidDataError=InvalidDataError)
         self.audio = types.SimpleNamespace(
-            resampler=types.SimpleNamespace(AudioResampler=Resampler)
+            resampler=types.SimpleNamespace(AudioResampler=Resampler),
+            fifo=types.SimpleNamespace(AudioFifo=AudioFifo),
         )
 
 
 class DecodeBoundedTest(unittest.TestCase):
+    def assert_stopped_near_the_bound(self, av):
+        # The FIFO groups 500000 samples (31 one-second frames) before the
+        # first output, so decoding overshoots the 10 s bound by one group at
+        # most: nowhere near the 1000 frames the clip holds.
+        self.assertLessEqual(av.decoded, 10 + 32)
+
+    def test_an_invalid_frame_in_the_middle_is_skipped(self):
+        av = FakeAv(header=None, frames=5, invalid={2})
+        raw = server.decode_bounded(b"x", 10, av)
+        self.assertEqual(len(raw), 4 * server.SAMPLE_RATE * 2)
+        self.assertEqual(av.decoded, 5)  # decoding went on past the damage
+
     def test_a_normal_clip_decodes_whole(self):
         av = FakeAv(header=3_000_000, frames=3)
         raw = server.decode_bounded(b"x", 10, av)
@@ -108,13 +149,13 @@ class DecodeBoundedTest(unittest.TestCase):
         av = FakeAv(header=None, frames=1000)
         with self.assertRaises(server.AudioTooLong):
             server.decode_bounded(b"x", 10, av)
-        self.assertEqual(av.decoded, 11)  # the frame that crossed 10 s, no more
+        self.assert_stopped_near_the_bound(av)
 
     def test_decoding_stops_at_the_bound_when_the_header_lies(self):
         av = FakeAv(header=2_000_000, frames=1000)  # says 2 s, holds 1000 s
         with self.assertRaises(server.AudioTooLong):
             server.decode_bounded(b"x", 10, av)
-        self.assertEqual(av.decoded, 11)
+        self.assert_stopped_near_the_bound(av)
 
     def test_a_clip_exactly_at_the_bound_is_kept(self):
         av = FakeAv(header=None, frames=10)
