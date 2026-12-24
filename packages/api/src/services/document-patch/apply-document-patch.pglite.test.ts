@@ -113,7 +113,18 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+// The write owes its `document.update` fact in its transaction; this PGlite
+// has no `event_outbox` (`documents.doors-owe-facts` reads the real rows).
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => undefined,
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "document.update.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 
 vi.mock("../../utils/permission-check.js", () => ({
   previewPermissionDecision: async (opts: { agentUserId?: string }) => {
@@ -239,6 +250,7 @@ import {
   documents,
   documentVersions,
   focusSessions,
+  users,
 } from "@synap/database/schema";
 import {
   applyDocumentPatch,
@@ -335,7 +347,14 @@ async function row(id: string) {
 }
 
 beforeAll(async () => {
-  for (const t of [documents, documentVersions, focusSessions, automationRuns])
+  for (const t of [
+    documents,
+    documentVersions,
+    focusSessions,
+    automationRuns,
+    // Who an agent writes for (`documentWriteActor`).
+    users,
+  ])
     await h.client!.exec(ddlFor(t as PgTable));
 });
 

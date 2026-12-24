@@ -404,6 +404,7 @@ describe("a door with a larger budget of its own keeps it", () => {
     ["/api/hub/media/transcribe", 32],
     ["/api/webhooks/mailgun/token-1", 40],
     ["/api/sync/receive", 20],
+    ["/api/code-host/events", 26],
     [
       "/api/hub-protocol/renderer-bundles/lab-preview",
       RENDERER_BUNDLE_MAX_PACK_BYTES / MB,
@@ -471,6 +472,7 @@ describe("a door with a larger budget of its own keeps it", () => {
       "/self-service/api/sync/receive",
       "/.ory/kratos/public/api/webhooks/mailgun/token-1",
       "/api/webhooks/mailgun/token-1/extra",
+      "/api/code-host/events/extra",
       "/api/hub/renderer-bundles/lab-preview/extra",
     ]) {
       const res = await door.request(path, {
