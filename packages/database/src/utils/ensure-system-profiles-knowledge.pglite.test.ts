@@ -183,7 +183,28 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     await expectSpecifiedContract();
   }, 120_000);
 
-  it("an old pod gets the choices code writes, keeps its own text, then changes nothing", async () => {
+  it("the entity door: on a new pod a write without its claim is refused", async () => {
+    const refused = await new EntityRepository(db, {
+      append: async () => ({ id: "ev" }),
+    } as never)
+      .create(
+        {
+          profileSlug: "knowledge",
+          title: "Grants deny by default",
+          properties: { knowledgeForm: "fact" },
+          skipEvent: true,
+        } as never,
+        "u1"
+      )
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    // The refusal is the REQUIRED claim, not some other failure.
+    expect(JSON.stringify(refused)).toMatch(/ek_claim' is required/);
+  }, 120_000);
+
+  it("an old pod gets the choices code writes, keeps its own label and optional claim, then changes nothing", async () => {
     const knowledge = await profileBySlug("knowledge");
     // Rewind to the pre-narrowing state the live pods hold.
     await db
