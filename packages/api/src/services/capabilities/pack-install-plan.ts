@@ -52,6 +52,7 @@ import {
 } from "../package-dependency-resolver.js";
 import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
 import { officialCatalogCondition } from "./catalog-cache-query.js";
+import { openPackage, type OpenedPackage } from "./package-element.js";
 import { findContainerByAddress } from "./container-address.js";
 import { loadCapabilityTemplate } from "./create-from-definition.js";
 import {
@@ -153,9 +154,9 @@ export async function planPackInstall(
       );
       return null;
     }
-    let listed: Record<string, unknown>;
+    let listed: OpenedPackage;
     try {
-      listed = await resolveListedDefinition(entry);
+      listed = openPackage(kind, await resolveListedDefinition(entry));
     } catch (err) {
       fail(
         slug,

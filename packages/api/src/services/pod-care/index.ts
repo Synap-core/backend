@@ -30,6 +30,7 @@
  * Nothing here throws to the tick or the answer router.
  */
 
+import type { OwedEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   and,
@@ -341,28 +342,29 @@ async function writeSlots(
   now: Date
 ): Promise<void> {
   if (ops.length === 0) return;
-  const write: { before: ExpectedOutput[]; after: ExpectedOutput[] | null } = {
-    before: [],
-    after: null,
-  };
-  await updateExpectedOutputsLocked(sessionId, (current) => {
-    write.before = current;
-    const next = applySlotOps(current, ops, now);
-    write.after = next && fileAskList(current, next, { door: "pod_care" });
-    return write.after;
-  });
+  const { dispatchNeedsYou, oweSessionNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
   // A card nobody was watching for: the owner is told once. Keeping it
   // current is not news (`newlyOwedSlots` counts only a NEW card).
-  if (write.after) {
-    const { notifySessionNeedsYou } =
-      await import("../focus-sessions/notify-needs-you.js");
-    await notifySessionNeedsYou({
-      sessionId,
-      byAgent: true,
-      recipientUserId: ownerId,
-      reason: { kind: "slots", before: write.before, after: write.after },
-    });
-  }
+  let needsYou: OwedEvent | null = null;
+  await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const next = applySlotOps(current, ops, now);
+      return next && fileAskList(current, next, { door: "pod_care" });
+    },
+    {
+      owe: async (tx, slots) => {
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId,
+          byAgent: true,
+          recipientUserId: ownerId,
+          reason: { kind: "slots", ...slots },
+        });
+      },
+    }
+  );
+  await dispatchNeedsYou(needsYou);
 }
 
 // ── Card words ─────────────────────────────────────────────────────────────
