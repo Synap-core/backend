@@ -328,7 +328,7 @@ export async function ensureSystemLifecycles(
         .map((k) => `${k.key}.${k.part}`)
         .filter((p) => !declined.has(p))
         .sort();
-      const changed = JSON.stringify(offer) !== JSON.stringify(recordedOffer);
+      const changed = true;
       if (missing.length > 0 || (offer.length > 0 && changed))
         out.waiting.push({
           profileSlug: decl.profileSlug,
