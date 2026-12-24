@@ -2344,7 +2344,15 @@ describe("in the admin's half, what somebody of the space touched has its own bo
           playbook,
           THEIRS,
           BOB,
-          JSON.stringify({ marketSource: { packageSlug: "other" } }),
+          // As an install stamps it: without a baseline it is no template's.
+          JSON.stringify({
+            marketSource: {
+              packageSlug: "other",
+              packageVersion: "h-1",
+              installedAt: "2026-09-01T00:00:00.000Z",
+              baseline: { name: "Run it", goalTemplate: "g" },
+            },
+          }),
         ]
       );
       if (automation) {
@@ -2360,6 +2368,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       publish(IN_THE_SPACE, {
         playbooks: [{ name: "Run it", goalTemplate: "g", movedFrom: "other" }],
       });
+      // The pod finds it there: else every case below would prove nothing.
+      const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+      expect(items.moves.map((m) => [m.rowId, m.own.length])).toEqual([
+        [playbook, automation ? 1 : 0],
+      ]);
       return {
         move: `move:playbook:${playbook}`,
         mine: `carry:automation:${mine}`,
@@ -2406,6 +2419,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     type Sent = { acceptItems?: string[]; shownItems?: string[] };
     const pages = {
       "the owner's page": {
+        reader: async () => undefined,
         boxes: async () =>
           (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
             (s) => s.choices!
@@ -2418,6 +2432,12 @@ describe("in the admin's half, what somebody of the space touched has its own bo
           !!(await getOwnSpaceUpdatePlan(as(ANN), at)).answered?.owner,
       },
       "the whole-space page": {
+        // Its doors are a pod admin's alone.
+        reader: () =>
+          q(
+            `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+            [randomUUID(), POD, ANN]
+          ),
         boxes: async () =>
           (await getPackageUpdatePlan("crm", { userId: ANN })).spaces!.find(
             (s) => s.workspaceId === MINE
@@ -2446,12 +2466,17 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         it.each(Object.entries(YES))(
           "a yes %s is done, or leaves a box",
           async (_yes, send) => {
+            await page.reader();
             await make();
             const before = await page.boxes();
             const sent = send(before.map((c) => c.id));
             const told = await page.yes(sent).then(
               (r) => ("warning" in r ? r.warning : undefined) ?? "",
-              (err: Error) => err.message
+              (err: Error) => {
+                // The one refusal there is: they were shown no box to answer.
+                expect(err.message).toMatch(/^Reload the page/);
+                return err.message;
+              }
             );
             const done = await page.done();
             const open = done
@@ -2470,6 +2495,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       });
 
       it("a move the pod refuses draws no box, and is still told", async () => {
+        await page.reader();
         await STATES["a move the pod refuses"]!();
         expect((await page.boxes()).map((c) => c.id)).not.toContainEqual(
           expect.stringMatching(/^move:/)
