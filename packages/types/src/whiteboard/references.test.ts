@@ -35,6 +35,12 @@ const BOARD = {
     type: "view",
     props: { w: 6, h: 4, viewId: "v1", viewType: "COPY", title: "COPY view" },
   },
+  "shape:board": {
+    ...at,
+    id: "shape:board",
+    type: "boardCard",
+    props: { w: 280, h: 120, viewId: "v2", title: "COPY board" },
+  },
   "shape:page": {
     ...at,
     id: "shape:page",

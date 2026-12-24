@@ -33,6 +33,8 @@ import type {
 export const BOARD_SHAPE_TYPES = {
   entityCard: "entityCard",
   view: "view",
+  /** Another board, as a card (`viewId`); made by the app only. */
+  boardCard: "boardCard",
   cell: "cell",
   sticky: "sticky",
   artboard: "artboard",

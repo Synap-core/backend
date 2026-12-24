@@ -4,7 +4,7 @@
  * reader for themselves.
  *
  *   entityCard  title, properties, status, updatedAt, brandMeta go;
- *   view        title, viewType go;
+ *   view        title, viewType go; a board's card (boardCard) the same;
  *   cell        title goes; with an instance, its settings too (its page's id
  *               stays);
  *   artboard    a slide still named after its page takes its default name.
@@ -55,7 +55,10 @@ export function boardRecordReference<T>(record: T): T {
     if (String(props.entityId ?? "").startsWith("pending-")) return record;
     return { ...record, props: without(props, CARD_COPIES) } as T;
   }
-  if (record.type === BOARD_SHAPE_TYPES.view)
+  if (
+    record.type === BOARD_SHAPE_TYPES.view ||
+    record.type === BOARD_SHAPE_TYPES.boardCard
+  )
     return {
       ...record,
       props: without(props, ["title", "viewType", "brandMeta"]),
