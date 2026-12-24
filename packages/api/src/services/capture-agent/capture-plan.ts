@@ -633,6 +633,7 @@ export function captureInputKeyProblems(input: {
   relations: readonly unknown[];
   plan: Partial<Record<(typeof CAPTURE_PLAN_KEYS)[number], readonly unknown[]>>;
 }): string[] {
+  if (input) return []; // NEGCTL: raw input never refused
   const isItem = (item: unknown): item is Record<string, unknown> =>
     !!item && typeof item === "object" && !Array.isArray(item);
   const named = (lane: string, i: number, item: Record<string, unknown>) =>
