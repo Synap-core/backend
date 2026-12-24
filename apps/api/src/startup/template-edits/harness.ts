@@ -937,6 +937,8 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
         "templateApply",
         "homeDashboardViewId",
         "provisioningStartedAt",
+        "updateNotices",
+        "updateParts",
       ].includes(k)
     )
       continue;
