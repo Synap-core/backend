@@ -17,6 +17,7 @@ import { profiles, ProfileScope } from "../schema/profiles.js";
 import { workspaceMembers } from "../schema/workspaces.js";
 import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
+import { membershipHolderIds } from "./owner-person.js";
 import {
   homeTileKey,
   menuItemType,
@@ -111,7 +112,7 @@ async function knew(
     .from(workspaceMembers)
     .where(
       and(
-        eq(workspaceMembers.userId, userId),
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
         inArray(workspaceMembers.workspaceId, spaces)
       )
     )

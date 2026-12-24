@@ -2449,6 +2449,8 @@ function accessRequestSignal(args: {
   now: Date;
   /** What approving it does (default `connect`; a key request CREATES a key). */
   action?: string;
+  /** The card's own action, when the target and verb do not say it. */
+  does?: NeedsYouAction;
 }): Signal {
   const signal: Signal = {
     id: args.id,
@@ -2476,7 +2478,7 @@ function accessRequestSignal(args: {
   };
   return built(
     signal,
-    accessAction(args.target.kind, args.action ?? "connect")
+    args.does ?? accessAction(args.target.kind, args.action ?? "connect")
   );
 }
 
@@ -2644,7 +2646,8 @@ export function signalFromBrokenConnection(
  * A landed object whose next step is the person's → one row: "Turn on
  * Automation "Weekly digest"", "Decide Decision "Pricing model"". Its door is
  * the object, where that step is taken; it stays while the step does (the
- * read derives it each time), with no lifetime.
+ * read derives it each time), with no lifetime. A decision whose work was seen
+ * done is accepted from the card itself (never auto-accepted: e82f81f4).
  */
 export function signalFromLandedNeed(
   row: LandedNeedSignalInput,
@@ -2659,6 +2662,15 @@ export function signalFromLandedNeed(
     lifetimeHours: null,
     now,
     action: row.action,
+    ...(row.realised
+      ? {
+          does: doorTo(
+            "decision:accept",
+            resolveActionLabel("accept"),
+            "target:open"
+          ),
+        }
+      : {}),
   });
 }
 

@@ -61,6 +61,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
+  askedOf,
   opensEverywhere,
   readTemplateSkillReach,
   skillReachChoice,
@@ -371,7 +372,10 @@ export async function readTemplateItems(input: {
       userId: input.userId,
     }
   );
-  const reach = await readTemplateSkillReach(workspaceId, input.capabilities);
+  const reach = await askedOf(
+    await readTemplateSkillReach(workspaceId, input.capabilities),
+    input.userId
+  );
   const [ws] = await db
     .select({ settings: workspaces.settings })
     .from(workspaces)
@@ -570,7 +574,7 @@ const STAYS_IN_SPACE: {
   [K in keyof TemplateItems]?: (
     item: ListOf<K>,
     ownKinds: ReadonlySet<string>,
-    workspaceId: string
+    here: { workspaceId: string; ownerId: string }
   ) => boolean;
 } = {
   names: (n, ownKinds) =>
@@ -586,8 +590,13 @@ const STAYS_IN_SPACE: {
     ["removed", "unsure", "edited", "maybe-edited", "waits"].includes(l.why),
   // What leaves a space is its owner's alone to give: a skill that lives here,
   // with its tools. Any other line lets more people or agents in: an admin's.
-  reach: (r, _ownKinds, workspaceId) =>
-    opensEverywhere(r) && "home" in r && r.home === workspaceId,
+  // A person's own skill is that person's to open, whichever way.
+  reach: (r, _ownKinds, { workspaceId, ownerId }) =>
+    "set" in r &&
+    (r.person === null
+      ? opensEverywhere(r) && r.home === workspaceId
+      : r.person === ownerId &&
+        (!opensEverywhere(r) || r.home === null || r.home === workspaceId)),
   moves: () => true,
   removed: () => true,
   doubles: () => true,
@@ -604,7 +613,8 @@ const NOT_CHOICES: ReadonlySet<string> = new Set<keyof TemplateItems>([
  */
 export async function ownItems(
   items: TemplateItems,
-  workspaceId: string
+  workspaceId: string,
+  ownerId: string
 ): Promise<{
   items: TemplateItems;
   /** What nobody touched. The kinds are said by the re-sync (`heldForAdmin`). */
@@ -648,17 +658,22 @@ export async function ownItems(
       | ((
           item: unknown,
           ownKinds: ReadonlySet<string>,
-          workspaceId: string
+          here: { workspaceId: string; ownerId: string }
         ) => boolean)
       | undefined;
-    const theirs = all.filter((item) => !stays?.(item, own, workspaceId));
+    const theirs = all.filter(
+      (item) => !stays?.(item, own, { workspaceId, ownerId })
+    );
     mine[list] = all.filter((item) => !theirs.includes(item));
     shared[list] = theirs;
   }
   const theirs = shared as unknown as TemplateItems;
-  // One that leaves another space is that owner's: nobody answers it here.
+  // One that leaves another space is that owner's, and another person's own is
+  // that person's: nobody answers it here.
   theirs.reach = theirs.reach.filter(
-    (r) => !(opensEverywhere(r) && "home" in r && r.home !== null)
+    (r) =>
+      !("set" in r) ||
+      (r.person === null && !(opensEverywhere(r) && r.home !== null))
   );
   const taken = new Set(takenByYes(theirs));
   // The use of another space's type is said by the pass itself, by its name.
@@ -772,7 +787,9 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
     ...items.reach.map((r) => ({
       ...skillReachChoice(r),
       // Opened everywhere, its note says what that does.
-      ...(opensEverywhere(r) ? {} : { reachesOthers: true as const }),
+      ...(opensEverywhere(r) || ("set" in r && r.person !== null)
+        ? {}
+        : { reachesOthers: true as const }),
       ...saidNo(r),
     })),
     ...items.moves

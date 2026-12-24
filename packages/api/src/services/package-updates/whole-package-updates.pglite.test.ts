@@ -1421,6 +1421,40 @@ describe("a skill the new version lets more people or agents use", () => {
     ).toEqual(LABELS);
   });
 
+  it("a skill of the pod, with no person behind it: every admin reads its two lines, on each page", async () => {
+    await q(
+      `update skills set scope = 'workspace', workspace_id = null where id = $1`,
+      [SKILL]
+    );
+    await q(`update capabilities set template_key = 'gmail' where id = $1`, [
+      CAP_GMAIL,
+    ]);
+    const boxes = async (userId: string | undefined) => ({
+      capability: (
+        await getPackageUpdatePlan("gmail", userId ? { userId } : undefined)
+      ).choices!.map((c) => c.label),
+      space: itemChoices(
+        await readTemplateItems({
+          workspaceId: WS_BRAND,
+          packageSlug: "brand-library",
+          definition: {},
+          playbooks: undefined,
+          capabilities: [{ templateKey: "gmail" }],
+          automations: undefined,
+          rules: undefined,
+          userId,
+        })
+      ).map((c) => c.label),
+    });
+    const both = { capability: LABELS, space: LABELS };
+    for (const reader of [OWNER, randomUUID(), undefined])
+      expect(await boxes(reader)).toEqual(both);
+    // The same skill, once it is a person's own: that person alone.
+    await q(`update skills set scope = 'user' where id = $1`, [SKILL]);
+    expect(await boxes(OWNER)).toEqual(both);
+    expect(await boxes(randomUUID())).toEqual({ capability: [], space: [] });
+  });
+
   it("a space's template that sets the capability up: the same line, and a no is remembered so the update can finish", async () => {
     await q(`update capabilities set template_key = 'gmail' where id = $1`, [
       CAP_GMAIL,
@@ -1434,6 +1468,8 @@ describe("a skill the new version lets more people or agents use", () => {
         capabilities: [{ templateKey: "gmail" }],
         automations: undefined,
         rules: undefined,
+        // The skill is this person's own: only they are asked about it.
+        userId: OWNER,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

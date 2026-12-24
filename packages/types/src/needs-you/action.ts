@@ -39,6 +39,8 @@ const CARD_DOORS = [
   "target:open",
   /** The row's own `link`: a page of the pod, for a row about no object. */
   "link:open",
+  /** Accept the `target` decision (the person's own status move). */
+  "decision:accept",
   /** Pod admin's Pod health page. */
   "pod-admin:health",
   /** The person's connections page (a named account is opened by `target`). */

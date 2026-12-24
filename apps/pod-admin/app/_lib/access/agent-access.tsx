@@ -12,9 +12,10 @@
  * The chooser starts from what the agent holds now: its live keys' grants as
  * `apiKeys.list` serves them to the person it acts for. When that list holds
  * no live key of it (another member's agent read by a pod admin, an agent
- * with no working key, the list failed), nothing is guessed: Change keeps the
- * area editor (`AccessEditor`, `access.change {kind: 'areas'}`), the door
- * that already works for every agent.
+ * with no working key, the list failed), the same chooser starts from the
+ * pod's own reading (its role and where it acts, `reachAsGrants`): the role
+ * door writes its keys on the pod, so it needs no list. An agent with no
+ * working key is refused there, in words ("Connect it first").
  */
 
 import { useMemo, useState, type ReactNode } from "react";
@@ -23,7 +24,12 @@ import { trpc } from "../../../lib/trpc";
 import { AccessPanel } from "./access-panel";
 import { useHolderAccess } from "./access-summary";
 import { AgentAccessChooser } from "./agent-access-chooser";
-import { agentLiveGrants, type ListedKey } from "./agent-access-model";
+import {
+  agentLiveGrants,
+  reachAsGrants,
+  type ListedKey,
+} from "./agent-access-model";
+import type { AccessReadingLike } from "./access-view";
 import { ACCESS_CATALOGS } from "./copy";
 
 export function AgentAccess({
@@ -44,19 +50,22 @@ export function AgentAccess({
   const [choosing, setChoosing] = useState(false);
   const reading = useHolderAccess(holder);
   const keys = trpc.apiKeys.list.useQuery(undefined, { staleTime: 30_000 });
-  const grants = useMemo(
-    () =>
-      keys.data
-        ? agentLiveGrants(
-            keys.data as unknown as readonly ListedKey[],
-            agentUserId,
-            Date.now()
-          )
-        : null,
-    [keys.data, agentUserId]
-  );
-  const name = (reading.data as { holder?: { name?: string } } | undefined)
-    ?.holder?.name;
+  const data = reading.data as AccessReadingLike | undefined;
+  const name = data?.holder.name;
+  const spaces = data?.where.spaces;
+  // Null while the key list is read: the chooser never starts from half.
+  const listRead = keys.data !== undefined || keys.isError;
+  const grants = useMemo(() => {
+    if (!listRead || !spaces) return null;
+    const listed = keys.data
+      ? agentLiveGrants(
+          keys.data as unknown as readonly ListedKey[],
+          agentUserId,
+          Date.now()
+        )
+      : null;
+    return listed ?? reachAsGrants(spaces);
+  }, [listRead, keys.data, spaces, agentUserId]);
   const chooses = grants !== null && !!name;
   return (
     <>

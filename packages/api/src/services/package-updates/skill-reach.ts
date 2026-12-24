@@ -23,15 +23,19 @@ import {
   isNull,
   links,
   liveLinkWhere,
+  mcpServers,
+  ne,
   or,
   skills,
   templateTextPrint,
+  tools,
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 import {
   assertSkillsCanOpen,
   openSkillEverywhere,
+  SkillStaysError,
 } from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
@@ -56,6 +60,8 @@ export type SkillReach = {
       skillId: string;
       /** The space the skill lives in; null for one of the pod. */
       home: string | null;
+      /** Whose own skill it is; null for one of a space or of the pod. */
+      person: string | null;
       set: { scope: SkillScope } | { agentTypes: string[] | null };
     }
   /** An automation of the capability the space lacks (`automations-given`). */
@@ -63,6 +69,38 @@ export type SkillReach = {
       automation: { containerId: string; name: string };
     }
 );
+
+/**
+ * What this reader is asked: not a line they could never tick. That is one
+ * about another person's own skill, and one to every space that is refused
+ * whatever they do (`SkillStaysError`). One they can clear the way for keeps
+ * its box: the refusal says how.
+ */
+export async function askedOf(
+  reach: readonly SkillReach[],
+  userId: string | undefined
+): Promise<SkillReach[]> {
+  const out: SkillReach[] = [];
+  for (const r of reach) {
+    if ("set" in r && r.person !== null && r.person !== userId) continue;
+    if (userId && opensEverywhere(r)) {
+      const stays = await assertSkillsCanOpen({
+        skillIds: [r.skillId],
+        userId,
+      }).then(
+        () => false,
+        (err: unknown) => {
+          if (err instanceof SkillStaysError) return true;
+          if (err instanceof TRPCError) return false;
+          throw err;
+        }
+      );
+      if (stays) continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
 
 export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,
@@ -83,6 +121,7 @@ export function skillReachOf(
     scope: string | null;
     agentTypes: string[] | null;
     workspaceId?: string | null;
+    userId?: string | null;
   }>,
   declared: readonly DefinitionSkillRow[]
 ): SkillReach[] {
@@ -91,11 +130,13 @@ export function skillReachOf(
     if (!def) return [];
     const out: SkillReach[] = [];
     const home = skill.workspaceId ?? null;
+    const person = skill.scope === "user" ? (skill.userId ?? "") : null;
     if (def.scope && skillScopeAfterApply(def.scope, skill.scope) !== def.scope)
       out.push({
         id: `reach:${skill.id}:scope:${def.scope}`,
         skillId: skill.id,
         home,
+        person,
         label:
           def.scope === "pod"
             ? `Skill "${skill.name}" can be used in every space, and its capability's tools with it`
@@ -108,6 +149,7 @@ export function skillReachOf(
         id: `reach:${skill.id}:agents:${[...types].sort().join(",")}`,
         skillId: skill.id,
         home,
+        person,
         label: types.length
           ? `Skill "${skill.name}" can be used by more agents: ${types.join(", ")}`
           : `Skill "${skill.name}" can be used by every agent`,
@@ -165,6 +207,7 @@ export async function readSkillReach(
         scope: skills.scope,
         agentTypes: skills.agentTypes,
         workspaceId: skills.workspaceId,
+        userId: skills.userId,
       })
       .from(skills)
       .where(
@@ -300,13 +343,61 @@ export async function answerMissingAutomations(
 /** One that opens a skill to every space, with what it needs. */
 export const opensEverywhere = (
   r: SkillReach
-): r is Extract<SkillReach, { skillId: string }> =>
-  "set" in r && "scope" in r.set && r.set.scope === "pod";
+): r is Extract<SkillReach, { skillId: string }> & {
+  set: { scope: SkillScope };
+} => "set" in r && "scope" in r.set && r.set.scope === "pod";
+
+/** The first of these names or keys that the whole pod already uses. */
+async function takenInEverySpace(of: {
+  tools: string[];
+  refs: string[];
+  skills: string[];
+  servers: string[];
+}): Promise<string | undefined> {
+  const [tool] = of.tools.length
+    ? await db
+        .select({ name: tools.name })
+        .from(tools)
+        .where(
+          and(
+            isNull(tools.workspaceId),
+            of.refs.length
+              ? or(
+                  inArray(tools.name, of.tools),
+                  inArray(tools.credentialRef, of.refs)
+                )
+              : inArray(tools.name, of.tools)
+          )
+        )
+        .limit(1)
+    : [];
+  const [skill] = of.skills.length
+    ? await db
+        .select({ name: skills.name })
+        .from(skills)
+        .where(and(isNull(skills.workspaceId), inArray(skills.name, of.skills)))
+        .limit(1)
+    : [];
+  const [server] = of.servers.length
+    ? await db
+        .select({ name: mcpServers.name })
+        .from(mcpServers)
+        .where(
+          and(
+            isNull(mcpServers.workspaceId),
+            inArray(mcpServers.slug, of.servers)
+          )
+        )
+        .limit(1)
+    : [];
+  return (tool ?? skill ?? server)?.name;
+}
 
 /**
  * What belongs to one space keeps its capability there. So a skill of it is
- * not opened by an update that also makes a playbook or an automation: said
- * before the first write, or the update would stop half way.
+ * not opened by an update that also makes a playbook or an automation, nor by
+ * one that brings a part every space already has another of: said before the
+ * first write, or the update would be kept and the tick lost.
  */
 export async function assertNothingMadeBeside(
   ref: CapabilityRef,
@@ -328,7 +419,31 @@ export async function assertNothingMadeBeside(
   const def = (definition?.capability ?? definition ?? {}) as {
     automations?: Array<{ name: string }>;
     playbooks?: unknown[];
+    tools?: Array<{
+      name: string;
+      credentialRef?: string;
+      methods?: Array<{ credentialRef?: string }>;
+    }>;
+    skills?: Array<{ name: string }>;
+    mcpServers?: Array<{ slug: string }>;
   };
+  // What it brings is made in the space, and must then fit in every space.
+  const taken = await takenInEverySpace({
+    tools: (def.tools ?? []).map((t) => t.name),
+    refs: (def.tools ?? []).flatMap((t) =>
+      [
+        t.credentialRef,
+        ...(t.methods ?? []).map((m) => m.credentialRef),
+      ].flatMap((ref) => ref ?? [])
+    ),
+    skills: (def.skills ?? []).map((s) => s.name),
+    servers: (def.mcpServers ?? []).map((m) => m.slug),
+  });
+  if (taken)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `This update brings "${taken}", and every space already has another of that name, so its skill can't be opened to every space. Untick it, or rename the other one first. Nothing was written.`,
+    });
   // Stays away: one they deleted, or may have and did not tick now. Any other
   // is made, or is here and joins the capability.
   const left = new Set(
@@ -355,16 +470,40 @@ export async function assertNothingMadeBeside(
     });
 }
 
-/** Throws when the ticked lines could not all be written, naming why. */
+/**
+ * THE check before any skill is opened further, whichever way, and before
+ * anything is written: a person's own skill only by that person, and one to
+ * every space only as `assertSkillsCanOpen` allows. Throws, naming why.
+ */
 export async function assertWidenable(
   userId: string,
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
+  const opened = reach.flatMap((r) =>
+    "set" in r && ticked.has(r.id) ? [r.skillId] : []
+  );
+  if (opened.length === 0) return;
+  const [theirs] = await db
+    .select({ name: skills.name })
+    .from(skills)
+    .where(
+      and(
+        inArray(skills.id, opened),
+        eq(skills.scope, "user"),
+        or(isNull(skills.userId), ne(skills.userId, userId))
+      )
+    )
+    .limit(1);
+  if (theirs)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `"${theirs.name}" is another person's own skill: only they can open it further. Nothing was written.`,
+    });
   await assertSkillsCanOpen({
-    skillIds: reach
-      .filter((r) => ticked.has(r.id) && opensEverywhere(r))
-      .map((r) => r.skillId),
+    skillIds: reach.flatMap((r) =>
+      ticked.has(r.id) && opensEverywhere(r) ? [r.skillId] : []
+    ),
     userId,
   });
 }
@@ -383,5 +522,15 @@ export async function widenSkills(
       await db
         .update(skills)
         .set({ ...r.set, updatedAt: new Date() })
-        .where(eq(skills.id, r.skillId));
+        // As it was checked: a person's own skill is theirs to open.
+        .where(
+          and(
+            eq(skills.id, r.skillId),
+            or(
+              isNull(skills.scope),
+              ne(skills.scope, "user"),
+              eq(skills.userId, userId)
+            )
+          )
+        );
 }

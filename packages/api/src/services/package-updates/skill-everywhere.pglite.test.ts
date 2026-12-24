@@ -32,6 +32,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_a: string, _b: string, run: () => unknown) =>
+      run(),
   };
 });
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
@@ -92,6 +94,11 @@ import {
 import { executeCapability } from "../capabilities/execute-capability.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { applyPackageUpdate } from "./apply.js";
+import {
+  itemChoices,
+  itemsWaiting,
+  readTemplateItems,
+} from "../template-apply/template-items.js";
 import { getPackageUpdatePlan } from "./plan.js";
 
 const CP = "https://cp.example.test";
@@ -339,6 +346,148 @@ describe('the tick "can be used in every space"', () => {
       SEND,
     ]);
     expect(await refused()).toContain("another person's own skill");
+  });
+
+  it.each([
+    ["every space", { scope: "pod" }],
+    ["everyone in its space", { scope: "workspace" }],
+    ["more agents", { agentTypes: null }],
+  ])(
+    "a person's own skill is opened further only by them: %s",
+    async (_what, says) => {
+      h.more = { skills: [{ name: "send_mail", ...says }] };
+      await q(
+        `update skills set scope = 'user', user_id = $1, agent_types = '["writer"]'::jsonb where id = $2`,
+        [BOB, SEND]
+      );
+      const row = () =>
+        q(`select scope, agent_types, workspace_id from skills where id = $1`, [
+          SEND,
+        ]);
+      const before = await row();
+      const [line] = (await getPackageUpdatePlan("mail")).choices!.filter(
+        (c) =>
+          "scope" in says ? c.id.includes(":scope:") : c.id.includes(":agents:")
+      );
+      await expect(update([line!.id])).rejects.toThrow(
+        /another person's own skill/
+      );
+      expect(h.reconciled).toBe(0);
+      expect(await row()).toEqual(before);
+      if ("scope" in says && says.scope === "pod") return;
+      // Their own tick does it.
+      await update([line!.id], BOB);
+      expect(await row()).not.toEqual(before);
+    }
+  );
+
+  it.each([
+    ["a tool", { tools: [{ name: "calendar" }] }],
+    [
+      "a tool by its key",
+      { tools: [{ name: "agenda", credentialRef: "nango://calendar" }] },
+    ],
+    [
+      "a skill",
+      { skills: [{ name: "send_mail", scope: "pod" }, { name: "calendar" }] },
+    ],
+    ["a tool server", { mcpServers: [{ slug: "calendar" }] }],
+  ])(
+    "the new version brings %s every space already has another of: refused before it is written, and fine unticked",
+    async (_what, more) => {
+      h.more = more;
+      await q(
+        `insert into tools (id, name, kind, executor, created_by, approved, credential_ref, config) values ($1,'calendar','external','is-agent',$2,true,'nango://calendar','{}'::jsonb)`,
+        [randomUUID(), ANN]
+      );
+      await q(
+        `insert into skills (id, name, kind, scope, user_id, approved, status, provider_spec, metadata) values ($1,'calendar','declarative','pod',$2,true,'active','{}'::jsonb,'{}'::jsonb)`,
+        [randomUUID(), ANN]
+      );
+      await q(
+        `insert into mcp_servers (id, slug, name, transport, metadata) values ($1,'calendar','calendar','http','{}'::jsonb)`,
+        [randomUUID()]
+      );
+      expect(await refused()).toContain('This update brings "calendar"');
+      await update([]);
+      expect(h.reconciled).toBe(1);
+      expect(await homes()).toEqual(ALL(HOME));
+    }
+  );
+
+  it("on the page, a box about a person's own skill is that person's alone; it holds no update", async () => {
+    await q(`update skills set scope = 'user', user_id = $1 where id = $2`, [
+      BOB,
+      SEND,
+    ]);
+    // To everyone in its space: his to give, though he does not own the space.
+    h.more = {
+      skills: [
+        { name: "send_mail", scope: "workspace" },
+        { name: "read_mail", scope: "pod" },
+      ],
+    };
+    const boxes = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.map(
+        (c) => c.label
+      );
+    const line = expect.stringContaining('"send_mail"');
+    expect(await boxes(BOB)).toContainEqual(line);
+    expect(await boxes(ANN)).not.toContainEqual(line);
+    // The rest of the page is as it was, and her yes goes through.
+    expect(await boxes(ANN)).toHaveLength(1);
+    await update([]);
+    expect(h.reconciled).toBe(1);
+
+    // The same where a space's template sets the capability up.
+    const asked = async (userId: string) => {
+      const items = await readTemplateItems({
+        workspaceId: HOME,
+        // Only the skills are read: the re-sync has its own database handle.
+        packageSlug: undefined,
+        definition: {},
+        playbooks: undefined,
+        capabilities: [
+          {
+            templateKey: "mail",
+            definition: {
+              key: "mail",
+              skills: [{ name: "send_mail", scope: "workspace" }],
+            },
+          },
+        ],
+        automations: undefined,
+        rules: undefined,
+        userId,
+      });
+      return {
+        boxes: itemChoices(items).map((c) => c.label),
+        waits: itemsWaiting(items),
+      };
+    };
+    expect((await asked(BOB)).boxes).toEqual([line]);
+    expect(await asked(ANN)).toEqual({ boxes: [], waits: [] });
+  });
+
+  it("a box nobody could get through is not shown; one they can clear the way for is", async () => {
+    const opens = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.filter((c) =>
+        c.id.endsWith(":scope:pod")
+      ).length;
+    // Bob does not own the space the skills live in.
+    expect(await opens(BOB)).toBe(0);
+    expect(await opens(ANN)).toBe(2);
+    // Another tool of that name: renamed, it can be opened.
+    const twin = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+      [twin, ANN]
+    );
+    expect(await opens(ANN)).toBe(2);
+    await q(`delete from tools where id = $1`, [twin]);
+    // A capability with a playbook stays in its space, whoever asks.
+    await link("playbook", randomUUID(), "member_of", "capability", CAP);
+    expect(await opens(ANN)).toBe(0);
   });
 
   it("a tool of that name is in every space already: said, and nothing moves", async () => {

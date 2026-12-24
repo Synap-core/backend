@@ -74,6 +74,8 @@ const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string | null> = {
   "target:open": targetPage,
   // The pod sends only its own `/open/…` pages (`podLinkOf`).
   "link:open": (c) => c.link ?? reviewRow(c),
+  // The decision's own page, where Accept is.
+  "decision:accept": targetPage,
   "pod-admin:health": () => navHref("health"),
   "connections:open": () => navHref("sources"),
   "capabilities:updates": () => navHref("tools", { type: "capabilities" }),

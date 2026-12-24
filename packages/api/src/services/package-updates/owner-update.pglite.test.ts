@@ -705,7 +705,7 @@ describe("the owner of a space accepts its update", () => {
       "settled",
       "unread",
     ]);
-    const split = await ownItems(all, MINE);
+    const split = await ownItems(all, MINE, ANN);
     expect(split.items.names.map((n) => n.what)).toEqual([
       "space",
       "view",
@@ -1586,16 +1586,24 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     const LABEL =
       'Skill "send_mail" can be used in every space, and its capability\'s tools with it';
     /** A capability with one skill and one tool, in `home`; null = the pod's. */
-    const mail = async (home: string | null) => {
+    const mail = async (
+      home: string | null,
+      whose: { scope: string; userId: string } = {
+        scope: "workspace",
+        userId: ANN,
+      }
+    ) => {
       const [cap, skill, tool] = [randomUUID(), randomUUID(), randomUUID()];
-      await q(`delete from links; delete from skills; delete from tools`);
+      await h.client!.exec(
+        `delete from links; delete from skills; delete from tools`
+      );
       await q(
         `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Mail',$2,$3,'mail','{"templateKey":"mail"}'::jsonb)`,
         [cap, home, ANN]
       );
       await q(
-        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, provider_spec, metadata) values ($1,'send_mail','declarative','workspace',$2,$3,true,'active','{}'::jsonb,'{}'::jsonb)`,
-        [skill, home, ANN]
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, provider_spec, metadata) values ($1,'send_mail','declarative',$4,$2,$3,true,'active','{}'::jsonb,'{}'::jsonb)`,
+        [skill, home, whose.userId, whose.scope]
       );
       await q(
         `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
@@ -1697,10 +1705,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     });
 
     it("what cannot be opened is refused before the update writes anything", async () => {
-      const { id, cap } = await mail(MINE);
+      const { id } = await mail(MINE);
+      // Every space has another tool of that name: theirs to rename first.
       await q(
-        `insert into links (id, from_type, from_id, link_type, to_type, to_id) values (gen_random_uuid(),'automation',$1,'member_of','capability',$2)`,
-        [randomUUID(), cap]
+        `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+        [randomUUID(), ANN]
       );
       const before = await q(`select settings from workspaces where id = $1`, [
         MINE,
@@ -1711,6 +1720,22 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(
         await q(`select settings from workspaces where id = $1`, [MINE])
       ).toEqual(before);
+    });
+
+    it("a person's own: that person's box alone, and nobody's when they are not the owner", async () => {
+      const eves = await mail(MINE, { scope: "user", userId: EVE });
+      expect(await owners()).toEqual([]);
+      expect(await part()).not.toHaveProperty("choices");
+      await expect(answers([eves.id])).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      expect(await reach()).toEqual([["user", MINE]]);
+      await q(`delete from capabilities`);
+      const anns = await mail(MINE, { scope: "user", userId: ANN });
+      expect(await owners()).toMatchObject([{ id: anns.id }]);
+      expect(await part()).not.toHaveProperty("choices");
+      await answers([anns.id]);
+      expect(await reach()).toEqual([["pod", null]]);
     });
 
     it("of the whole pod: an admin's box, never the owner's", async () => {

@@ -48,7 +48,7 @@ import {
 } from "@synap-core/types/package-updates";
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
-import { readSkillReach, skillReachChoice } from "./skill-reach.js";
+import { askedOf, readSkillReach, skillReachChoice } from "./skill-reach.js";
 import { spacesToName } from "./space-template-choice.js";
 
 import {
@@ -393,7 +393,9 @@ async function spaceChanges(
         : readSpaceTemplateItems(p.slug, ws.id, readerId ?? ws.ownerId).then(
             async ({ items }) =>
               itemChoices(
-                forAdmin ? (await ownItems(items, ws.id)).items : items
+                forAdmin
+                  ? (await ownItems(items, ws.id, readerId ?? ws.ownerId)).items
+                  : items
               )
           )
     ).catch((err: unknown) => {
@@ -463,7 +465,12 @@ export async function wholePackagePlan(
   const choices =
     p.kind === "capability"
       ? await readSkillReach([{ slug: p.slug, containerIds: p.containerIds }])
-          .then((reach) => reach.map(skillReachChoice))
+          .then(async (reach) =>
+            // With no reader it is the pod's own look: every line.
+            (readerId ? await askedOf(reach, readerId) : reach).map(
+              skillReachChoice
+            )
+          )
           .catch((err: unknown) => {
             logger.warn(
               { err, slug: p.slug },
