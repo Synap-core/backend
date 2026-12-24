@@ -216,6 +216,7 @@ export async function readTemplateNames(
     more: {
       taken?: () => Promise<boolean>;
       otherSpaces?: () => Promise<number>;
+      sameName?: () => Promise<boolean>;
     } = {}
   ) => {
     if (!row?.owned) return;
@@ -241,6 +242,8 @@ export async function readTemplateNames(
           : "offered";
     const otherSpaces =
       outcome === "offered" ? ((await more.otherSpaces?.()) ?? 0) : 0;
+    const sameName =
+      outcome === "offered" && ((await more.sameName?.()) ?? false);
     out.changes.push({
       id,
       rowId: row.id,
@@ -254,9 +257,11 @@ export async function readTemplateNames(
         row.made &&
         row.stamp !== null &&
         !declined.has(id) &&
-        otherSpaces === 0,
+        otherSpaces === 0 &&
+        !sameName,
       ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
       ...(otherSpaces > 0 ? { otherSpaces } : {}),
+      ...(sameName ? { sameName } : {}),
     });
   };
 
@@ -309,6 +314,42 @@ export async function readTemplateNames(
           ne(profiles.scope, ProfileScope.SYSTEM)
         )
       );
+    const usedHere = db
+      .select({ id: spaceAccess.objectId })
+      .from(spaceAccess)
+      .where(
+        and(
+          eq(spaceAccess.objectType, "profile"),
+          eq(spaceAccess.workspaceId, space.id)
+        )
+      );
+    /** Another type of this space has that name, and keeps it. */
+    const sameName = async (rowId: string, to: string): Promise<boolean> => {
+      const others: Array<typeof profiles.$inferSelect> = await db
+        .select()
+        .from(profiles)
+        .where(
+          and(
+            eq(profiles.isActive, true),
+            ne(profiles.id, rowId),
+            drizzleSql`lower(trim(${profiles.displayName})) = lower(trim(${to}))`,
+            or(
+              eq(profiles.workspaceId, space.id),
+              eq(profiles.scope, ProfileScope.SYSTEM),
+              inArray(profiles.id, usedHere)
+            )
+          )
+        );
+      return others.some((o) => {
+        // One this template renames too leaves the name free.
+        const declared = kinds.find((k) => k.slug === o.slug);
+        return !(
+          declared &&
+          templateNameKey(declared.name) !== templateNameKey(to) &&
+          str(bag(o.uiHints)[KIND_NAME_STAMP_KEY]) === o.displayName
+        );
+      });
+    };
     for (const kind of kinds) {
       const row = rows.find(
         (r: typeof profiles.$inferSelect) =>
@@ -332,6 +373,7 @@ export async function readTemplateNames(
         kind.name,
         kind.formerNames,
         {
+          sameName: () => sameName(row.id, kind.name),
           otherSpaces: async () => {
             const [shared] = await db
               .select({ n: count() })

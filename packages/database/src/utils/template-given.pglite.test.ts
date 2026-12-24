@@ -834,6 +834,44 @@ describe("a pod start asks first", () => {
     ).toEqual([]);
   });
 
+  it("a board not added names the types that are missing, and none when the person deleted it", async () => {
+    const id = await space();
+    const kinds = ["board-one", "board-two"];
+    const def = (...views: string[]) => ({
+      profiles: kinds.map((slug) => ({
+        slug,
+        displayName: slug,
+        properties: [field("name")],
+      })),
+      views: views.map((name) => ({
+        name,
+        type: "table",
+        scopeProfileSlugs: kinds,
+      })),
+    });
+    await pass(id, def("Mine to keep", "Deleted map"), { accepted: "install" });
+    await q(
+      `delete from views where workspace_id = $1 and name = 'Deleted map'`,
+      [id]
+    );
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = 'board-two'`
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+
+    const report = await pass(id, def("Mine to keep", "Deleted map", "New"), {
+      accepted: "update",
+    });
+    expect(report.notAdded).toEqual([
+      'View "New": it shows "board-two", which this space does not use',
+    ]);
+    expect(report.items.left[key.view("Deleted map")]).toMatchObject({
+      why: "removed",
+      label: 'View "Deleted map"',
+    });
+    expect(report.views.skipped).toEqual(["Mine to keep"]);
+  });
+
   describe("the states of a type", () => {
     type State = [string, string];
     const deal = (kind: string, states: State[], initialStatus?: string) => ({

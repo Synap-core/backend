@@ -294,6 +294,39 @@ describe("an update that left something out", () => {
   });
 });
 
+it("a rename onto a name the space already uses says so, unticked", () => {
+  const rename = {
+    id: "name:kind:1",
+    rowId: "1",
+    what: "kind" as const,
+    key: "engagement",
+    from: "Engagement",
+    to: "Job",
+    outcome: "offered" as const,
+    suggested: false,
+    sameName: true as const,
+  };
+  expect(
+    itemChoices({
+      names: [rename],
+      left: [],
+      reach: [],
+      moves: [],
+      removed: [],
+      doubles: [],
+      settled: [],
+      unread: null,
+    })
+  ).toEqual([
+    {
+      id: "name:kind:1",
+      label: 'Type "Engagement" becomes "Job"',
+      suggested: false,
+      note: 'You already have a type called "Job"',
+    },
+  ]);
+});
+
 describe("a first install that failed", () => {
   it("is a first install again when it is retried, then an update", async () => {
     const { workspaceId } = await apply("mine", "m-1", {});

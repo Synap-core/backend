@@ -2207,24 +2207,20 @@ export async function reconcileWorkspaceFromDefinition(
           orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
         })
       : [];
-  const notShown = (name: string, kinds: readonly string[]): string =>
-    `View "${name}": it shows ${kinds.map((k) => `"${kindName(k)}"`).join(", ")}, which this space does not use`;
+  /** Not made: the space lacks `missing`, or the person deleted the view. */
+  const notShown = (name: string, missing: readonly string[]) => {
+    const key = templateItemKey.view(name);
+    report.views.deferred.push(name);
+    if (whyLeft(key) === "removed") leave(key, "removed", `View "${name}"`);
+    else
+      report.notAdded.push(
+        `View "${name}": it shows ${missing.map((k) => `"${kindName(k)}"`).join(", ")}, which this space does not use`
+      );
+  };
   for (const [index, view] of normalizedViews.entries()) {
-    // A view on a kind left out has no kind to show here: creating it is
-    // refused (`ViewRepository.create`), and would stop the whole pass.
     const viewKinds =
       view.scopeProfileSlugs ??
       (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
-    if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
-      report.notAdded.push(notShown(view.name, viewKinds));
-      report.views.deferred.push(view.name);
-      continue;
-    }
-    if (view.type === "bento" || view.type === "flow") {
-      // Bento dashboards have their own idempotent path; flow views are special.
-      report.views.deferred.push(view.name);
-      continue;
-    }
     // By its stamp, its name, then a former name: a view the template
     // renamed, or the person did, is never made a second time.
     const existing = pickTemplateItemRow(
@@ -2232,6 +2228,18 @@ export async function reconcileWorkspaceFromDefinition(
       { name: view.name, formerNames: formerViewNames[index]! },
       (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
     );
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
+    const leftOut = viewKinds.filter((slug) => leftOutSlugs.has(slug));
+    if (leftOut.length > 0 && !existing) {
+      notShown(view.name, leftOut);
+      continue;
+    }
+    if (view.type === "bento" || view.type === "flow") {
+      // Bento dashboards have their own idempotent path; flow views are special.
+      report.views.deferred.push(view.name);
+      continue;
+    }
     const viewKey = templateItemKey.view(view.name);
     if (existing) {
       hold(viewKey);
@@ -2255,8 +2263,7 @@ export async function reconcileWorkspaceFromDefinition(
           kindsHere[i] || (dryRun && report.profiles.added.includes(slug))
       )
     ) {
-      report.notAdded.push(notShown(view.name, viewKinds));
-      report.views.deferred.push(view.name);
+      notShown(view.name, viewKinds);
       continue;
     }
     if (!mayAdd(viewKey, "other", `View "${view.name}"`)) continue;
