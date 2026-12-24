@@ -213,7 +213,57 @@ describe("tracks.criterionPlaybooks", () => {
     });
     const id = await goal("Money arrives.", { playbookId: template });
     expect((await ask(OWNER, id)).playbooks).toEqual([
-      expect.objectContaining({ blocked: "record", subjectId: null }),
+      // No such kind in this space: there is no record to choose.
+      expect.objectContaining({
+        blocked: "record",
+        subjectId: null,
+        record: null,
+      }),
+    ]);
+  });
+
+  it("the kind of record a start must name, and where a new one is kept; none for a playbook kept for one record", async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, workspace_id, user_id, is_active, entity_scope) values
+         ($1, 'house', 'House', $3, $4, true, 'workspace'), ($2, 'visitor', 'Visitor', $3, $4, true, 'pod')`,
+      [randomUUID(), randomUUID(), HOME, OWNER]
+    );
+    await playbook("Visit a house", { subject: { profileSlug: "house" } });
+    await playbook("Greet a visitor", { subject: { profileSlug: "visitor" } });
+    await playbook("Repair that house", {
+      subject: { profileSlug: "house", entityId: randomUUID() },
+    });
+    const template = await playbook("Visits goal", {
+      scope: "project",
+      metadata: {
+        goal: {
+          movedBy: {
+            live: ["Visit a house", "Greet a visitor", "Repair that house"],
+          },
+        },
+      },
+    });
+    const id = await goal("Visits happen.", { playbookId: template });
+    const read = (await ask(OWNER, id)).playbooks;
+    expect(read.map((p) => [p.name, p.blocked, p.record])).toEqual([
+      [
+        "Visit a house",
+        "record",
+        { kind: "house", scope: "workspace", role: false },
+      ],
+      [
+        "Greet a visitor",
+        "record",
+        { kind: "visitor", scope: "pod", role: false },
+      ],
+      ["Repair that house", "record", null],
+    ]);
+    // Who may not start there is told that, not asked for a record.
+    const theirs = (await ask(VIEWER, id)).playbooks;
+    expect(theirs.map((p) => [p.blocked, p.record])).toEqual([
+      ["no_access", null],
+      ["no_access", null],
+      ["no_access", null],
     ]);
   });
 

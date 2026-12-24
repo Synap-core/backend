@@ -480,6 +480,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A fact that changes a needs-you row: one projection job (off unless
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
+      // An agent's hand-off to the person, owed by its write: the push.
+      api.registerSessionNeedsYouReactor();
       // A playbook run the pod ran has closed: one job grades its criteria.
       api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation

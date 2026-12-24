@@ -227,9 +227,36 @@ export function accessRequestsUniqueIndexDdl(): string {
     .join("\n");
 }
 
-/** A table's DDL, plus its index when the fixture must carry one (`waits`). */
+const EVENT_OUTBOX_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0502_event_outbox.sql"
+);
+
+/**
+ * The migration's `event_outbox_dedupe_uq` statement: an owe with a dedupe key
+ * is an upsert on it, so without it that owe fails (and rolls its write back).
+ * Throws when the migration no longer has it.
+ */
+export function eventOutboxDedupeIndexDdl(): string {
+  const sql = readFileSync(EVENT_OUTBOX_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EVENT_OUTBOX_MIGRATION} has no event_outbox_dedupe_uq index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
-  return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;
+  if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
+  if (table === schema.eventOutbox) {
+    return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
+  }
+  return ddl;
 }
 
 /**
