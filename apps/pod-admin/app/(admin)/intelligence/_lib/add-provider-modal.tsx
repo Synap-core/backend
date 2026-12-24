@@ -20,7 +20,10 @@ import {
   ModalFooter,
   ModalHeader,
 } from "@heroui/react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { useState } from "react";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { PROVIDER_CATALOGS } from "./copy";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { readableError } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
@@ -51,19 +54,24 @@ export function AddProviderModal({
   /** The fields a known provider fills in advance; each stays editable. */
   preset?: Partial<Draft>;
 }) {
+  const t = useT(PROVIDER_CATALOGS);
+  const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<Draft>({ ...EMPTY, ...preset });
   const upsert = trpc.aiProviders.upsert.useMutation({
     onSuccess: (row) => {
       void utils.aiProviders.list.invalidate();
       void utils.aiProviders.selectable.invalidate();
-      addToast({ title: `${row.name} added`, color: "default" });
+      addToast({
+        title: t("add.added", { name: row.name }),
+        color: "default",
+      });
       onAdded(row.providerId);
     },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
-        title: "Couldn't add the provider",
+        title: t("add.failed"),
         description: readableError(e.message),
         color: "danger",
       });
@@ -93,17 +101,16 @@ export function AddProviderModal({
       <ModalContent className="bg-background">
         <ModalHeader className="flex flex-col gap-0.5 px-5 pt-5 pb-2">
           <span className="text-[14px] font-medium text-foreground">
-            Add provider
+            {t("add.title")}
           </span>
           <span className="text-[11.5px] text-foreground/65">
-            Any OpenAI-compatible API. Its models and the rest are set on its
-            page.
+            {t("add.intro")}
           </span>
         </ModalHeader>
         <ModalBody className="flex flex-col gap-3 px-5 py-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
-              label="Provider ID"
+              label={t("add.code")}
               placeholder="openrouter"
               size="sm"
               variant="bordered"
@@ -111,11 +118,11 @@ export function AddProviderModal({
               value={draft.providerId}
               onValueChange={set("providerId")}
               isDisabled={upsert.isPending}
-              description="Cannot be changed later"
+              description={t("add.code.hint")}
               isRequired
             />
             <Input
-              label="Name"
+              label={t("field.name")}
               placeholder="OpenRouter"
               size="sm"
               variant="bordered"
@@ -127,7 +134,7 @@ export function AddProviderModal({
             />
           </div>
           <Input
-            label="Base URL"
+            label={t("field.address")}
             placeholder="https://openrouter.ai/api/v1"
             size="sm"
             variant="bordered"
@@ -139,7 +146,7 @@ export function AddProviderModal({
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_8rem]">
             <Input
-              label="API key"
+              label={t("field.key")}
               placeholder="sk-…"
               type="password"
               autoComplete="off"
@@ -149,10 +156,10 @@ export function AddProviderModal({
               value={draft.apiKey}
               onValueChange={set("apiKey")}
               isDisabled={upsert.isPending}
-              description="Stored encrypted, never shown again"
+              description={t("field.key.hint")}
             />
             <Input
-              label="Order"
+              label={t("field.order")}
               type="number"
               size="sm"
               variant="bordered"
@@ -160,7 +167,7 @@ export function AddProviderModal({
               value={draft.priority}
               onValueChange={set("priority")}
               isDisabled={upsert.isPending}
-              description="Lower is tried first"
+              description={t("field.order.hint")}
             />
           </div>
         </ModalBody>
@@ -172,7 +179,7 @@ export function AddProviderModal({
             onPress={onClose}
             isDisabled={upsert.isPending}
           >
-            Cancel
+            {resolveActionLabel("cancel", "imperative", locale)}
           </Button>
           <Button
             size="sm"
@@ -182,7 +189,7 @@ export function AddProviderModal({
             isDisabled={!ready}
             onPress={save}
           >
-            Add provider
+            {t("add.submit")}
           </Button>
         </ModalFooter>
       </ModalContent>

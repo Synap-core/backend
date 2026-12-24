@@ -35,6 +35,8 @@ import {
   type ProviderLike,
 } from "./intelligence-model";
 import { ResourceRowError } from "../../components/resource-row";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { PROVIDER_CATALOGS } from "./copy";
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
@@ -52,6 +54,7 @@ export type Probe = {
 };
 
 export function ProviderPage({ providerId }: { providerId: string }) {
+  const t = useT(PROVIDER_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
   const list = trpc.aiProviders.list.useQuery(undefined, { staleTime: 30_000 });
@@ -195,9 +198,9 @@ export function ProviderPage({ providerId }: { providerId: string }) {
     ),
     advanced: {
       ids: [
-        { label: "Provider ID", value: p.providerId },
-        { label: "Row ID", value: p.id },
-        { label: "Base URL", value: p.baseUrl },
+        { label: t("add.code"), value: p.providerId },
+        { label: t("ids.row"), value: p.id },
+        { label: t("field.address"), value: p.baseUrl },
       ],
     },
     danger: [
@@ -435,6 +438,7 @@ function SettingsCard({
     transcriptionModel?: string;
   }) => void;
 }) {
+  const t = useT(PROVIDER_CATALOGS);
   const [name, setName] = useState(provider.name);
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl);
   const [order, setOrder] = useState(String(provider.priority));
@@ -458,13 +462,10 @@ function SettingsCard({
   };
   const changed = Object.keys(patch).length > 0;
   return (
-    <SectionCard
-      title="Settings"
-      hint="Its name, address, order and dictation model"
-    >
+    <SectionCard title={t("settings.title")} hint={t("settings.hint")}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_8rem]">
         <Input
-          label="Name"
+          label={t("field.name")}
           size="sm"
           variant="bordered"
           radius="md"
@@ -473,7 +474,7 @@ function SettingsCard({
           isDisabled={isSaving}
         />
         <Input
-          label="Base URL"
+          label={t("field.address")}
           size="sm"
           variant="bordered"
           radius="md"
@@ -482,7 +483,7 @@ function SettingsCard({
           isDisabled={isSaving}
         />
         <Input
-          label="Order"
+          label={t("field.order")}
           type="number"
           size="sm"
           variant="bordered"
@@ -490,11 +491,11 @@ function SettingsCard({
           value={order}
           onValueChange={setOrder}
           isDisabled={isSaving}
-          description="Lower is tried first"
+          description={t("field.order.hint")}
         />
       </div>
       <Input
-        label="Transcription model"
+        label={t("field.transcription")}
         placeholder="whisper-large-v3-turbo"
         size="sm"
         variant="bordered"
@@ -502,7 +503,7 @@ function SettingsCard({
         value={transcription}
         onValueChange={setTranscription}
         isDisabled={isSaving}
-        description="For dictation. Blank: the AI service's default for this provider, if it has one"
+        description={t("field.transcription.hint")}
         className="mt-3 sm:max-w-md"
       />
       <div className="mt-3">
@@ -513,7 +514,7 @@ function SettingsCard({
           isDisabled={isSaving || !changed}
           onPress={() => onSave(patch)}
         >
-          Save changes
+          {t("settings.save")}
         </Button>
       </div>
     </SectionCard>

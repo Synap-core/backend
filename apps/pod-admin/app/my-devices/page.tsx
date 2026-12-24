@@ -16,7 +16,6 @@ import { Suspense, useEffect } from "react";
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 import { navHref } from "../../lib/console-nav";
-import { navWord } from "../(admin)/components/copy";
 import {
   PageHeader,
   PageShell,
@@ -25,7 +24,7 @@ import {
 import { ComputerList } from "../(admin)/devices/_lib/computer-list";
 import { Breadcrumbs } from "../_lib/object/object-header";
 import { useT } from "../../lib/i18n/locale-provider";
-import { en, fr } from "../(admin)/components/copy";
+import { en, fr, navWord } from "../(admin)/components/copy";
 
 const SHELL_CATALOGS = { en, fr };
 
