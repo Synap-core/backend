@@ -32,7 +32,7 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,7 +50,6 @@ import { BOOT_CONVERSION_OPTIONS } from "../boot-status.js";
 import { installTemplateFromCatalog } from "../../../../../packages/api/src/routers/workspaces.js";
 import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/package-updates/plan.js";
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
-import { syncSpaceUpdateNotices } from "../../../../../packages/api/src/services/package-updates/space-update-notices.js";
 import { packageUpdatesRouter } from "../../../../../packages/api/src/routers/package-updates.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
@@ -803,7 +802,18 @@ async function answers(
  */
 const wrongAsk: string[] = [];
 let updatesCompared = 0;
+let asksOwners = true;
 async function whoIsAsked(): Promise<void> {
+  const notices = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../../packages/api/src/services/package-updates/space-update-notices.ts"
+  );
+  // A version from before the owner's page: there is one page and no notice.
+  asksOwners = "getForSpace" in packageUpdatesRouter._def.procedures;
+  if (!asksOwners || !existsSync(notices)) return;
+  const { syncSpaceUpdateNotices } = (await import(
+    /* @vite-ignore */ notices
+  )) as { syncSpaceUpdateNotices: () => Promise<unknown> };
   const page = packageUpdatesRouter.createCaller({
     db,
     authenticated: true,
@@ -1285,6 +1295,73 @@ export function firstInstallAfterDelete(
   });
 }
 
+/**
+ * The fields of Synap's own types on a pod that ran before: what two starts of
+ * the new software bring, take or leave. `takenOff`: a field the person takes
+ * off just before, through the app.
+ */
+export function builtInFields(
+  from: string,
+  expected: { arrive: string[]; stayAway: string[] },
+  takenOff?: { template: string; kind: string; field: string }
+): void {
+  const say = (line: string) =>
+    writeSync(
+      1,
+      `\nBUILTIN ${from}${takenOff ? " (one taken off)" : ""} ${line}\n`
+    );
+  const fields = async () =>
+    new Set(
+      (
+        await q<{ field: string }>(
+          `select p.slug || '.' || d.slug as field
+             from profile_properties l
+             join profiles p on p.id = l.profile_id
+             join property_defs d on d.id = l.property_def_id
+            where p.scope::text ilike 'system' order by 1`
+        )
+      ).map((r) => r.field)
+    );
+  it(`${from}${takenOff ? `, ${takenOff.kind}.${takenOff.field} taken off` : ""}`, async () => {
+    onlyTheCatalogAnswers();
+    rows = [];
+    templates = [];
+    needed = [];
+    oldPod = from;
+    await openOldPod();
+    if (takenOff)
+      await make(spaces.get(takenOff.template)!, {
+        do: "deleteField",
+        kind: takenOff.kind,
+        field: takenOff.field,
+      } as EditRow["edit"]);
+    const before = await fields();
+    say(`before: ${before.size} fields`);
+    say("start 1");
+    await start();
+    const once = await fields();
+    say("start 2");
+    await start();
+    const after = await fields();
+    say("end");
+    const arrived = [...after].filter((f) => !before.has(f));
+    const gone = [...before].filter((f) => !after.has(f));
+    const [kept] = await q<{ shape: string }>(
+      `select coalesce(settings->'builtinShape', 'null'::jsonb)::text as shape from pod_settings limit 1`
+    );
+    say(`arrived: ${arrived.join(", ") || "none"}`);
+    say(`taken away: ${gone.join(", ") || "none"}`);
+    say(
+      `expected away: ${expected.stayAway.map((f) => `${f} ${after.has(f) ? "IS THERE" : "away"}`).join(", ")}`
+    );
+    say(`remembered: ${kept?.shape}`);
+    expect(arrived).toEqual(expected.arrive);
+    expect(gone).toEqual([]);
+    expect(expected.stayAway.filter((f) => after.has(f))).toEqual([]);
+    expect([...after]).toEqual([...once]);
+  }, 600_000);
+}
+
 export function trial(
   theRows: EditRow[],
   wholeSpaceRed: Record<string, WholeSpaceRed>,
@@ -1323,7 +1400,8 @@ export function trial(
   it.runIf(twice)("the first page had lines to ask again", () => {
     expect([...second.values()].some((s) => s.before > 0)).toBe(true);
   });
-  it("who runs the pod and owns the spaces is asked everything, once", () => {
+  it("who runs the pod and owns the spaces is asked everything, once", (ctx) => {
+    if (!asksOwners) ctx.skip();
     expect(updatesCompared).toBeGreaterThan(0);
     expect(wrongAsk).toEqual([]);
   });

@@ -108,6 +108,35 @@ export async function openSavedPod(saved: SavedPod): Promise<void> {
     );
   await q(`set session_replication_role = origin`);
   await migrate((f) => !seen.has(f));
+  await recordShapeProof(seen);
+}
+
+/**
+ * What the migration runner stores once on a pod that had run before: which of
+ * the migrations that prove a built-in field new it had not applied
+ * (`recordShapeProof` in `packages/database/src/scripts/migrate.ts`, a script
+ * that runs when it is imported).
+ */
+async function recordShapeProof(applied: ReadonlySet<string>): Promise<void> {
+  const file = join(MIGRATIONS, "../src/utils/builtin-shape.ts");
+  // A version from before that rule.
+  if (!existsSync(file)) return;
+  const shape = (await import(/* @vite-ignore */ file)) as {
+    BUILTIN_SHAPE_SETTINGS_KEY: string;
+    SHAPE_PROOF_MIGRATIONS: readonly string[];
+  };
+  const proof = JSON.stringify({
+    [shape.BUILTIN_SHAPE_SETTINGS_KEY]: {
+      proofBefore: shape.SHAPE_PROOF_MIGRATIONS.filter((m) => !applied.has(m)),
+    },
+  });
+  const rows = await q(`select 1 from pod_settings limit 1`);
+  await q(
+    rows.length === 0
+      ? `insert into pod_settings (settings) values ($1::jsonb)`
+      : `update pod_settings set settings = $1::jsonb || coalesce(settings, '{}'::jsonb)`,
+    [proof]
+  );
 }
 
 export const q: Query = async <T>(sql: string, params?: unknown[]) =>
