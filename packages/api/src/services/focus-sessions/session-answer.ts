@@ -129,6 +129,15 @@ import {
 } from "../messaging/post-message.js";
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import {
+  roomPostLacks,
+  roomPostPath,
+} from "../messaging/room-post-slot-sql.js";
+import {
+  attestPostKey,
+  attestReceiptText,
+  projectRoomAsksNow,
+} from "./room-projector.js";
 import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import {
   endRefusedRunOnKeepGoing,
@@ -306,17 +315,6 @@ export async function findOpenQuestion(
   return null;
 }
 
-/** The `{roomPost,<key>}` JSONB path of one stamp on a room post. */
-function roomPostPath(key: keyof RoomPostMeta): string {
-  return `{${ROOM_POST_META_KEY},${key}}`;
-}
-
-/** SQL: the room post carries no stamp under `key`. */
-function roomPostLacks(key: keyof RoomPostMeta): SQL {
-  // A typed key, inlined as a literal like every other `?` test here.
-  return drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? ${drizzleSql.raw(`'${key}'`)})`;
-}
-
 /**
  * The room questions a write stamped, told to the room's live viewers only
  * once the write is COMMITTED: a stamp written in a caller's transaction is
@@ -371,22 +369,22 @@ export async function claimQuestionAnswered(
 }
 
 /**
- * Write one stamp on a question that is still OPEN (no answer, not closed) —
- * atomically, like the answer claim. `false` ⇒ the question moved on first.
+ * Close a question that is still OPEN (no answer, not closed): the relayed
+ * WITHDRAW, whose note no slot keeps. Atomic, like the answer claim; `false` ⇒
+ * the question moved on first.
  */
 async function stampOpenQuestion(
   questionId: string,
-  key: "pendingRelay" | "closed",
-  value: SlotPendingRelay | QuestionClosed,
-  /** The transaction to stamp in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db,
-  /** With a transaction: where the stamp waits to be told after its commit. */
-  later?: RoomStamps
+  closed: QuestionClosed,
+  /** The withdraw's own transaction, its fact owed with the stamp. */
+  executor: Pick<typeof db, "update">,
+  /** Where the stamp waits to be told after that commit. */
+  later: RoomStamps
 ): Promise<boolean> {
   const stamped = await executor
     .update(messages)
     .set({
-      metadata: drizzleSql`jsonb_set(${messages.metadata}, ${roomPostPath(key)}::text[], ${JSON.stringify(value)}::jsonb, true)`,
+      metadata: drizzleSql`jsonb_set(${messages.metadata}, ${roomPostPath("closed")}::text[], ${JSON.stringify(closed)}::jsonb, true)`,
     })
     .where(
       and(
@@ -401,31 +399,27 @@ async function stampOpenQuestion(
 }
 
 /**
- * Drop a relayed stamp from a question, when it is still there: the relay
- * waiting for the tap (`pendingRelay`), or a RELAYED answer nobody confirmed
- * (`answer` with `via: 'relayed'` and no `confirmedAt` — a tap is never
- * dropped this way). `false` ⇒ there was nothing of the kind to drop.
+ * Undo a RELAYED answer nobody confirmed ("Not what I said"; a tap is never
+ * dropped this way): the card is open again. The one stamp the room projector
+ * does not own, since it only ever adds. `false` ⇒ nothing to drop.
  */
 async function dropRelayedQuestionStamp(
   questionId: string,
-  key: "pendingRelay" | "answer",
-  /** The transaction to write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db,
-  /** With a transaction: where the change waits to be told after its commit. */
-  later?: RoomStamps
+  /** The correction's transaction, its fact owed with the drop. */
+  executor: Pick<typeof db, "update">,
+  /** Where the change waits to be told after that commit. */
+  later: RoomStamps
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
   const dropped = await executor
     .update(messages)
     .set({
-      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath(key)}::text[]`,
+      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath("answer")}::text[] #- ${roomPostPath("state")}::text[]`,
     })
     .where(
       and(
         eq(messages.id, questionId),
-        key === "pendingRelay"
-          ? drizzleSql`(${messages.metadata}->${ROOM_POST_META_KEY}) ? 'pendingRelay'`
-          : drizzleSql`${answerPath}->>'via' = 'relayed' AND NOT ((${answerPath}) ? 'confirmedAt')`
+        drizzleSql`${answerPath}->>'via' = 'relayed' AND NOT ((${answerPath}) ? 'confirmedAt')`
       )
     )
     .returning({ id: messages.id, channelId: messages.channelId });
@@ -1195,6 +1189,9 @@ export async function recordOwnerRoomReply(p: {
 
     const answeredAt = new Date();
     const text = p.content.trim().slice(0, SLOT_ANSWER_TEXT_MAX);
+    // step 4b: this claim is still the room reply's exactly-once guard (and the
+    // only answer stamp of a slotless question or a reply that keeps the slot
+    // owed), so it is not the projector's yet.
     const claimed = await claimQuestionAnswered(question.id, {
       messageId: p.messageId,
       answeredBy: p.userId,
@@ -1733,21 +1730,15 @@ export async function answerSessionSlot(p: {
     });
   }
 
+  // The card is stamped from the slot by the room projector (answered here
+  // already, or converged now so the door returns with it stamped).
+  await projectRoomAsksNow(session.id);
   let questionId: string | null = null;
   let wokeAgentType: string | null = null;
   let triggered = false;
   if (session.channelId && messageId && posted) {
     try {
-      if (question) {
-        const claimed = await claimQuestionAnswered(question.id, {
-          messageId,
-          answeredBy: p.userId,
-          answeredAt: answered.answer.answeredAt,
-          text,
-          ...provenance,
-        });
-        if (claimed) questionId = question.id;
-      }
+      questionId = question?.id ?? null;
       const target = await answerWakeTarget({
         askingAgentUserId: questionId ? question?.agentUserId : null,
         slot: answered.before,
@@ -1802,10 +1793,7 @@ export async function answerSessionSlot(p: {
 
 // ── Entrance 3: "I did this" (attest) ───────────────────────────────────────
 
-/** The room receipt an attestation posts as the person. */
-export function attestReceiptText(label: string): string {
-  return `Done: ${label}`;
-}
+export { attestReceiptText };
 
 export type AttestSessionSlotResult =
   | Exclude<AttestExpectedOutputResult, { status: "attested" }>
@@ -1878,18 +1866,15 @@ export async function attestSessionSlot(p: {
         role: "user",
         triggerAI: false,
         userId: p.userId,
-        idempotencyKey: `slot-attest:${attested.session.id}:${attested.attestedAt}:${attested.expectedLabel}`,
+        idempotencyKey: attestPostKey(
+          attested.session.id,
+          attested.attestedAt,
+          attested.expectedLabel
+        ),
       });
       messageId = posted.messageId;
-      if (question) {
-        const claimed = await claimQuestionAnswered(question.id, {
-          messageId,
-          answeredBy: p.userId,
-          answeredAt: attested.attestedAt,
-          text: content,
-        });
-        if (claimed) questionId = question.id;
-      }
+      await projectRoomAsksNow(attested.session.id);
+      questionId = question?.id ?? null;
       const target = await answerWakeTarget({
         askingAgentUserId: questionId ? question?.agentUserId : null,
         slot: attested.before,
@@ -2718,14 +2703,12 @@ export async function relaySessionAnswer(p: {
       }
     );
     if (!stamped) return { status: lock.refused ?? "not_open" };
-    const onQuestion = question
-      ? await stampOpenQuestion(question.id, "pendingRelay", pendingRelay)
-      : false;
+    await projectRoomAsksNow(session.id);
     await dispatchNeedsYou(needsYou);
     return {
       status: "awaiting_tap",
       stakes: "commitment",
-      questionId: onQuestion ? question!.id : null,
+      questionId: question?.id ?? null,
       expectedLabel: slot.label,
       pendingRelay,
     };
@@ -2756,17 +2739,8 @@ export async function relaySessionAnswer(p: {
     new Date(answered.answer.answeredAt),
     "answer_relayed"
   );
-  let questionId: string | null = null;
-  if (question) {
-    const claimed = await claimQuestionAnswered(question.id, {
-      messageId: question.id,
-      answeredBy: p.userId,
-      answeredAt: answered.answer.answeredAt,
-      text,
-      ...provenance,
-    });
-    if (claimed) questionId = question.id;
-  }
+  await projectRoomAsksNow(session.id);
+  const questionId = question?.id ?? null;
   return {
     status: "relayed",
     stakes: "routine",
@@ -2839,9 +2813,7 @@ async function withdrawRelayedQuestion(p: {
       .for("update");
     let questionId: string | null = null;
     if (p.question) {
-      if (
-        !(await stampOpenQuestion(p.question.id, "closed", closed, tx, stamps))
-      ) {
+      if (!(await stampOpenQuestion(p.question.id, closed, tx, stamps))) {
         return null;
       }
       questionId = p.question.id;
@@ -2924,45 +2896,30 @@ export type CorrectRelayedAnswerResult =
         | { status: "failed"; decisionId: string; reason: string };
     };
 
-/**
- * Drop the waiting relay from EVERY open question of the room about `label`
- * — not only the newest: a later question about the same slot must not leave
- * the stamped one carrying a relay nobody can confirm. Returns the ids
- * touched.
- */
-export async function dropPendingRelayStamps(
+/** The newest card of the room about `label` that carries a waiting relay. */
+async function pendingRelayQuestionId(
   channelId: string,
   label: string,
-  /** The transaction to read and write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "select" | "update"> = db,
-  /** With a transaction: where the drops wait to be told after its commit. */
-  later?: RoomStamps
-): Promise<string[]> {
+  executor: Pick<typeof db, "select">
+): Promise<string | null> {
   const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
     .from(messages)
     .where(
       and(
         eq(messages.channelId, channelId),
-        eq(messages.authorType, MessageAuthorType.AI_AGENT),
         drizzleSql`(${messages.metadata}->${ROOM_POST_META_KEY}) ? 'pendingRelay'`
       )
-    );
+    )
+    .orderBy(desc(messages.timestamp));
   const wanted = normalizeExpectedLabel(label);
-  const ids = rows
-    .filter(
+  return (
+    rows.find(
       (r) =>
         normalizeExpectedLabel(readRoomPostMeta(r.metadata)?.slotLabel) ===
         wanted
-    )
-    .map((r) => r.id);
-  const dropped: string[] = [];
-  for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor, later)) {
-      dropped.push(id);
-    }
-  }
-  return dropped;
+    )?.id ?? null
+  );
 }
 
 /**
@@ -3142,13 +3099,15 @@ export async function correctRelayedAnswer(p: {
       let questionId: string | null = null;
       if (session.channelId) {
         if (hit.kind === "pending") {
-          questionId =
-            (
-              await dropPendingRelayStamps(session.channelId, label, tx, stamps)
-            )[0] ?? null;
+          // The card's copy of the relay goes with the slot's (projector).
+          questionId = await pendingRelayQuestionId(
+            session.channelId,
+            label,
+            tx
+          );
         } else if (
           hit.questionId &&
-          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx, stamps))
+          (await dropRelayedQuestionStamp(hit.questionId, tx, stamps))
         ) {
           questionId = hit.questionId;
         }
@@ -3184,7 +3143,7 @@ export async function correctRelayedAnswer(p: {
     }
     const relayedBy = answer.relayedBy;
     const corrected = await db.transaction(async (tx) => {
-      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx, stamps))) {
+      if (!(await dropRelayedQuestionStamp(found.id, tx, stamps))) {
         return null;
       }
       const done = {
@@ -3203,6 +3162,7 @@ export async function correctRelayedAnswer(p: {
   }
   if (result.status !== "corrected") return result;
   tellRoomStamps(stamps);
+  await projectRoomAsksNow(session.id);
 
   // The relay decided the slot's decision; the person said it did not. Back
   // to undecided, through the decision door, until their own answer decides it.

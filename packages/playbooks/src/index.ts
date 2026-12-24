@@ -333,6 +333,8 @@ export const OUTPUT_RETIRED_REASONS = [
   // Dropped on purpose: a lapsed question whose default is `drop`, or a
   // commitment the person dropped from "Waiting long". §11.4 expiry.
   "dropped",
+  // Replaced by a newer question on the same matter.
+  "superseded",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];

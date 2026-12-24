@@ -20,12 +20,13 @@
  * that is no longer the person's under the lock is left as it is
  * (`closed: false`): the evaluator then ends the Wait without firing it.
  *
- * AFTER THE COMMIT, one line in the session's room, in plain words and in the
+ * AFTER THE COMMIT the room projector closes the card and posts one line in the
+ * session's room (`askCloseLine` is its words), in plain words and in the
  * owner's language and time zone, never an id ("“Validate X?” closed on its
  * own: the request “X” was approved at 14:02."). The asker reads it there;
  * an agent paused on the question's answer resumes on its own (a retired slot
- * ends an `answer:` wait, `answerWaitMet`). Best-effort: a line that fails is
- * logged, the close stands.
+ * ends an `answer:` wait, `answerWaitMet`). A line that fails is retried by
+ * the projector's next fact, the close stands.
  */
 import {
   db,
@@ -35,7 +36,6 @@ import {
   users,
   workspaces,
 } from "@synap/database";
-import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import { isLocale, type Locale } from "@synap-core/types/i18n";
@@ -54,8 +54,7 @@ import type {
 import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 import { findSlotIndex } from "./slot-keys.js";
-
-const logger = createLogger({ module: "close-ask" });
+import { projectRoomAsksNow } from "./room-projector.js";
 
 /** The slot a close names in this list: by key first, then by label. */
 function slotIndexOf(
@@ -76,7 +75,6 @@ export async function closeAskOnWait(
   return closeAsk(executor, {
     ...input,
     ownerUserId: input.wait.userId,
-    lineKey: input.wait.id,
   });
 }
 
@@ -84,15 +82,13 @@ export async function closeAskOnWait(
  * What closes a question, whoever closes it: a question's Wait
  * ({@link closeAskOnWait}) or a rule's `close_ask` effect (R3,
  * `reactions/close-ask-effect.ts`). `ownerUserId` is the person the close
- * acts for (its facts are read under them); `lineKey` makes its room line
- * once (the Wait's id, or the rule's move).
+ * acts for (its facts are read under them).
  */
 export type CloseAskInput = Omit<AskCloseInput, "wait" | "close"> & {
   /** As a Wait's, but the receipt names a Wait only when one closed it. */
   close:
     { reason: "resolved"; resolvedBy: AskResolvedBy } | { reason: "lapsed" };
   ownerUserId: string;
-  lineKey: string;
 };
 
 /** Retire the question, through the one slot door (see the header). */
@@ -132,13 +128,12 @@ export async function closeAsk(
       executor,
     }
   );
-  const question = closed as ExpectedOutput | null;
-  if (!wrote || !question) {
+  if (!wrote || !closed) {
     return { closed: false, afterCommit: async () => {} };
   }
   return {
     closed: true,
-    afterCommit: () => tellRoomOfClose(input, question),
+    afterCommit: () => projectRoomAsksNow(input.sessionId),
   };
 }
 
@@ -254,52 +249,33 @@ export function questionWords(
     : text;
 }
 
-/** One room line per close (see the header). Best-effort: never throws. */
-async function tellRoomOfClose(
-  input: CloseAskInput,
+/**
+ * The words of the room line for a question that closed with no answer
+ * (`resolved` or `lapsed`), read off the retired slot, or null. The room
+ * projector posts it.
+ */
+export async function askCloseLine(
+  userId: string,
   question: ExpectedOutput
-): Promise<void> {
-  try {
-    const [session] = await db
-      .select({
-        id: focusSessions.id,
-        userId: focusSessions.userId,
-        channelId: focusSessions.channelId,
-      })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, input.sessionId))
-      .limit(1);
-    if (!session?.channelId) return;
-    const words = await ownerWords(session.userId);
-    const label = questionWords(question);
-    let line: string | null;
-    if (input.close.reason === "resolved") {
-      const name = await nameOfAwaited(
-        input.close.resolvedBy.ref,
-        input.ownerUserId
-      );
-      line = askClosedRoomLine(label, input.close.resolvedBy, {
-        locale: words.locale,
-        timeZone: words.timeZone,
-        name,
-        now: input.now.getTime(),
-      });
-    } else {
-      // The days it actually waited (a lapse it declared may be shorter).
-      const since = Date.parse(String(question.owedSince ?? ""));
-      const days = Number.isFinite(since)
-        ? Math.max(1, Math.round((input.now.getTime() - since) / 86_400_000))
-        : ASK_LAPSE_DAYS;
-      line = askLapsedRoomLine(label, days, { locale: words.locale });
-    }
-    if (!line) return;
-    // Lazy: the playbook module sits above this one.
-    const { roomLine } = await import("../playbooks/stage-child.js");
-    await roomLine(session, line, `ask-closed:${input.lineKey}`);
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: input.sessionId, closeKey: input.lineKey },
-      "question closed: room line failed (the question is closed)"
-    );
+): Promise<string | null> {
+  const retiredAt = Date.parse(String(question.retiredAt ?? ""));
+  const words = await ownerWords(userId);
+  const label = questionWords(question);
+  if (question.retiredReason === "resolved") {
+    const by = question.resolvedBy as AskResolvedBy | undefined;
+    if (!by) return null;
+    return askClosedRoomLine(label, by, {
+      locale: words.locale,
+      timeZone: words.timeZone,
+      name: await nameOfAwaited(by.ref, userId),
+      now: retiredAt,
+    });
   }
+  if (question.retiredReason !== "lapsed") return null;
+  // The days it actually waited (a lapse it declared may be shorter).
+  const since = Date.parse(String(question.owedSince ?? ""));
+  const days = Number.isFinite(since)
+    ? Math.max(1, Math.round((retiredAt - since) / 86_400_000))
+    : ASK_LAPSE_DAYS;
+  return askLapsedRoomLine(label, days, { locale: words.locale });
 }

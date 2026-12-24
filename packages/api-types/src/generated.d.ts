@@ -19434,7 +19434,8 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"resolved",
 	"merged",
 	"answered_elsewhere",
-	"dropped"
+	"dropped",
+	"superseded"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -59427,7 +59428,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -60914,7 +60915,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {

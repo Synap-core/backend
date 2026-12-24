@@ -76,7 +76,7 @@ import {
   askerOnSlot,
   oweSlotsAsked,
 } from "../../../services/focus-sessions/slot-asked-event.js";
-import { projectRoomAsksAfterApproval } from "../../../services/focus-sessions/room-projector.js";
+import { projectRoomAsksNow } from "../../../services/focus-sessions/room-projector.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
 import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
@@ -899,7 +899,7 @@ export function registerFocusSessionExecutors(): void {
       // The ask facts go out once the room exists: the room projector writes
       // the cards off them, and a session with no room gets none.
       await dispatchOwed(asked);
-      if (created) await projectRoomAsksAfterApproval(created.id);
+      if (created) await projectRoomAsksNow(created.id);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -2036,7 +2036,7 @@ async function applyProposedOutputMutations(
     },
     { proposalId }
   );
-  await projectRoomAsksAfterApproval(sessionId);
+  await projectRoomAsksNow(sessionId);
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
   if (retiredReport && retiredReport.result !== "retired") {

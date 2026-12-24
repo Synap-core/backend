@@ -51216,7 +51216,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -56181,7 +56182,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },

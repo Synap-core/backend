@@ -9,6 +9,7 @@ import type {
   AnswerProvenance,
   PendingRelayedAnswer,
   QuestionClosed,
+  QuestionState,
 } from "./index.js";
 
 /**
@@ -106,6 +107,11 @@ export interface RoomPostMeta {
    * session ended or its agent withdrew it. Never deleted.
    */
   closed?: QuestionClosed;
+  /**
+   * How a slot's card ended (the room projector), beside `answer` / `closed`.
+   * Its presence leaves the question not open.
+   */
+  state?: QuestionState;
 }
 
 /** Read the marker back off a message's metadata. Pure; `null` when absent. */
