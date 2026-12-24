@@ -1636,7 +1636,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         {
           id,
           label: LABEL,
-          note: "Every space on this pod can then use it, with its tools and connection",
+          note: "Every space on this pod can then use it, with its tools and connection. This can't be undone here yet.",
           suggested: false,
         },
       ]);

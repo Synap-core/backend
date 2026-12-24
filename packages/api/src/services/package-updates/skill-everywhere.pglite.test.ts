@@ -249,6 +249,16 @@ const sees = async (userId: string, space: string, id: string) =>
   ).length > 0;
 
 describe('the tick "can be used in every space"', () => {
+  it("the box says what goes with it, and that it stays so", async () => {
+    const id = await box("send_mail");
+    expect(
+      (await getPackageUpdatePlan("mail")).choices!.find((c) => c.id === id)
+    ).toMatchObject({
+      suggested: false,
+      note: "Every space on this pod can then use it, with its tools and connection. This can't be undone here yet.",
+    });
+  });
+
   it("ticked: another person runs the skill in a second space", async () => {
     await cannotRun(BOB, SECOND);
     await update([await box("send_mail")]);
