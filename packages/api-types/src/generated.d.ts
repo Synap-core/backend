@@ -36109,6 +36109,8 @@ export interface HomeExtension {
 	icon: string | null;
 	state: "off" | "on";
 	installedAt: string | null;
+	/** It could not be read in full: nothing here says it is empty. */
+	failed: boolean;
 	firstStep: HomeFirstStep | null;
 	types: HomeType[];
 	recent: HomeRecord[];
@@ -36116,7 +36118,11 @@ export interface HomeExtension {
 export interface DefaultHome {
 	extensions: HomeExtension[];
 	own: {
+		/** Its records could not be read: nothing here says it is empty. */
+		failed: boolean;
 		firstStep: HomeFirstStep | null;
+		/** An extension is unread, so types that may be its are left out. */
+		incomplete: boolean;
 		recent: HomeRecord[];
 		types: HomeType[];
 	};

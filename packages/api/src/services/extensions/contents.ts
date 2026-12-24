@@ -188,26 +188,14 @@ export async function playbookTriggerIds(
   return new Set(rows.map((row) => row.id));
 }
 
-export async function readExtensionContents(input: {
-  workspaceId: string;
-  slug: string;
-  extension: Declared;
-  /** The space's own template, base's defaults, and every other ON extension. */
-  others: Declared[];
-  /**
-   * `owned` (default): what is this extension's to hide, so a row another one
-   * stamped is not. `declared`: what it needs shown while it is on, whoever
-   * installed the row first.
-   */
-  claim?: "owned" | "declared";
-}): Promise<ExtensionContents> {
-  const { workspaceId, slug, extension, others } = input;
-  const claim = input.claim ?? "owned";
-  const elsewhere = (of: keyof Declared, ...keys: string[]) =>
-    others.some((o) => keys.some((k) => o[of].has(k)));
-
-  // ── Kinds ───────────────────────────────────────────────────────────────
-  const slugs = [...extension.kinds].filter((k) => !elsewhere("kinds", k));
+/**
+ * The live rows of these declared kinds, by slug, in one read: the space's own
+ * or a shared one, never the pod's system kinds.
+ */
+export async function readDeclaredKinds(
+  workspaceId: string,
+  slugs: string[]
+): Promise<Map<string, ExtensionContents["kinds"][number]>> {
   const kindRows = slugs.length
     ? await db
         .select({
@@ -232,7 +220,7 @@ export async function readExtensionContents(input: {
           )
         )
     : [];
-  const kinds = new Map<string, { slug: string; name: string; id: string }>();
+  const kinds = new Map<string, ExtensionContents["kinds"][number]>();
   // The space's own row first: it is the one the space reads.
   for (const k of kindRows.sort(
     (a, b) =>
@@ -246,6 +234,32 @@ export async function readExtensionContents(input: {
   }
   for (const k of kindRows)
     if (k.scope === ProfileScope.SYSTEM) kinds.delete(k.slug);
+  return kinds;
+}
+
+export async function readExtensionContents(input: {
+  workspaceId: string;
+  slug: string;
+  extension: Declared;
+  /** The space's own template, base's defaults, and every other ON extension. */
+  others: Declared[];
+  /**
+   * `owned` (default): what is this extension's to hide, so a row another one
+   * stamped is not. `declared`: what it needs shown while it is on, whoever
+   * installed the row first.
+   */
+  claim?: "owned" | "declared";
+}): Promise<ExtensionContents> {
+  const { workspaceId, slug, extension, others } = input;
+  const claim = input.claim ?? "owned";
+  const elsewhere = (of: keyof Declared, ...keys: string[]) =>
+    others.some((o) => keys.some((k) => o[of].has(k)));
+
+  // ── Kinds ───────────────────────────────────────────────────────────────
+  const kinds = await readDeclaredKinds(
+    workspaceId,
+    [...extension.kinds].filter((k) => !elsewhere("kinds", k))
+  );
 
   // ── Views ───────────────────────────────────────────────────────────────
   const liveViews = await db
