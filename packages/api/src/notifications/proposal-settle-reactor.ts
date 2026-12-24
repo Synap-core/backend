@@ -4,7 +4,7 @@
  * move (`transitionProposal`), so neither follow-up can be silently missed:
  *
  *   a move to a decided state  → its bell rows are actioned;
- *   approved or rejected       → the channel it came from is told
+ *   approved, rejected or withdrawn → the channel it came from is told
  *                                (`proposal-reviewed-notify`, one job per move).
  *
  * A failure throws, so the fan-out records this reactor as undelivered and the
@@ -50,7 +50,9 @@ export const proposalSettleReactor: Reactor = {
       .limit(1);
     if (row && isProposalUndecided(row.status)) return;
     await markProposalNotificationsActioned([proposalId], { rethrow: true });
-    if (to !== "approved" && to !== "rejected") return;
+    // A withdrawal is told to the room too (no agent waits on it); a reopen is
+    // undecided, so it never reaches here and its bell row stays.
+    if (to !== "approved" && to !== "rejected" && to !== "withdrawn") return;
     await boss.send(
       PROPOSAL_REVIEWED_NOTIFY_QUEUE,
       { proposalId, status: to },

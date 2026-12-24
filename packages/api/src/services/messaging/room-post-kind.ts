@@ -13,6 +13,7 @@ export {
   readRoomPostMeta,
   type RoomPostKind,
   type RoomPostMeta,
+  type RoomPostRecord,
 } from "@synap-core/types/ask";
 
 /** The persisted marker for an agent post. Pure. */
