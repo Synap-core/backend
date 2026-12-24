@@ -27557,7 +27557,7 @@
       "delete": {
         "tags": ["Capabilities"],
         "summary": "Remove a capability credential",
-        "description": "Soft-deletes a credential; promotes the oldest remaining credential to default when the removed one was default. Requires hub-protocol.write.",
+        "description": "Soft-deletes a credential; promotes the oldest remaining credential to default when the removed one was default. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`) and the removal runs when the person approves it; a person's call removes at once.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27585,6 +27585,23 @@
                     "promotedDefaultId": { "type": ["string", "null"] }
                   },
                   "required": ["ok", "promotedDefaultId"]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }

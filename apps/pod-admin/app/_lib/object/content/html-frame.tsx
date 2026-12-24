@@ -82,7 +82,7 @@ import {
 } from "./use-frame-context";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
-import { useFillHeight } from "./fill-height";
+import { FillRegionContext, useFillHeight } from "./fill-height";
 import {
   FIT_CARD,
   fitHeightFrom,
@@ -421,6 +421,8 @@ export function HtmlFrame({
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
   const waiting = context.state === "loading";
+  // In a bounded region the box stretches instead (`FillRegionContext`).
+  const stretch = useContext(FillRegionContext) && fill;
   // Measured once the box is drawn (not while the context loads, the page
   // left or it is refused: then there is no box), so its first measure sees it.
   const fillHeight = useFillHeight(
@@ -585,7 +587,7 @@ export function HtmlFrame({
     ) : (
       <div
         aria-busy="true"
-        className="h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg bg-content2"
+        className={`${stretch ? "min-h-0 flex-1" : "h-[min(80vh,900px)] min-h-[420px]"} w-full rounded-lg bg-content2`}
       />
     );
   }
@@ -612,9 +614,7 @@ export function HtmlFrame({
       ref={setBox}
       data-frame-fill={fill ? "" : undefined}
       style={fillHeight === undefined ? undefined : { height: fillHeight }}
-      className={
-        filled ? `relative h-full w-full ${frameBackdrop(themed)}` : "relative"
-      }
+      className={`${filled ? `relative h-full w-full ${frameBackdrop(themed)}` : "relative"}${stretch ? " min-h-0 flex-1" : ""}`}
     >
       <SandboxedFrame
         key={run}

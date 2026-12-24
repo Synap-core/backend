@@ -549,6 +549,8 @@ export interface ProposalReviewGraph {
     /** In-graph entity ref (`entities[].ref`) the project is about. */
     subjectRef?: string;
     subjectEntityId?: string;
+    /** The pod project approval reuses; absent when it creates one. */
+    existingProjectId?: string;
     /** The pod's evidence verdict — `belowAgentFloor` is the reviewer marker. */
     evidence?: PlanProjectEvidence;
   }>;
@@ -1596,6 +1598,11 @@ export interface CompositeCreateProjectOp {
    * not a plan (`isPlanOperation`).
    */
   resilient?: true;
+  /**
+   * Server-stamped on an import's project: the pod project of this name, which
+   * approval REUSES. Readers say "reuse", never "create".
+   */
+  existingProjectId?: string;
 }
 
 /**
