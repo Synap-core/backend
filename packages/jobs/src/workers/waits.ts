@@ -360,15 +360,17 @@ async function tick(now: Date): Promise<{ sent: number }> {
     drizzleSql`${waits.untilAt} IS NULL`,
     "sweep"
   );
-  // The coverage pass: open things of a kind that is not off get their Wait.
-  // Backfilled Waits only close or log, they never wake anyone.
-  if (coveragePass) {
+  // The coverage passes: open things of a kind that is not off get their
+  // Wait (backfilled Waits only close or log, they never wake anyone), and
+  // each active cron automation its slot's Wait. One failing never stops
+  // the next.
+  for (const [pass, run] of coveragePasses) {
     try {
-      const covered = await coveragePass(now);
-      logger.info({ covered }, "waits tick: the coverage pass ran");
+      const covered = await run(now);
+      logger.info({ pass, covered }, "waits tick: the coverage pass ran");
     } catch (err) {
       logger.warn(
-        { err },
+        { err, pass },
         "waits tick: the coverage pass failed — the next tick runs it"
       );
     }
@@ -877,17 +879,23 @@ export function registerWaitEffect(
 }
 
 /**
- * THE COVERAGE PASS SLOT (reconciler slice 3): the api fills it at boot with
- * the bounded pass that gives each open thing of a kind in `shadow` or `on`
- * its Wait (`coverMootWaits`; jobs cannot import api). Run by every tick,
- * after the sweep; a failure never stops the tick. Unfilled, nothing is
- * covered.
+ * THE COVERAGE PASS SLOTS, one per name: apps/api fills them at boot with
+ * the bounded passes that give a thing its missing Wait: `moot`, each open
+ * thing of a kind in `shadow` or `on` (reconciler slice 3,
+ * `coverMootWaits`; jobs cannot import api), and `schedule`, each active
+ * cron automation its slot's Wait (S5b, `coverScheduleWaits`). Run by every
+ * tick, after the sweep, in registration order; a failure never stops the
+ * tick nor the next pass. `null` empties a slot; unfilled, nothing is covered.
  */
 export type WaitCoveragePass = (now: Date) => Promise<unknown>;
-let coveragePass: WaitCoveragePass | null = null;
+const coveragePasses = new Map<string, WaitCoveragePass>();
 
-export function registerWaitCoveragePass(pass: WaitCoveragePass | null): void {
-  coveragePass = pass;
+export function registerWaitCoveragePass(
+  name: string,
+  pass: WaitCoveragePass | null
+): void {
+  if (pass) coveragePasses.set(name, pass);
+  else coveragePasses.delete(name);
 }
 
 /** The handler a Wait of this origin runs for this kind, or null. */

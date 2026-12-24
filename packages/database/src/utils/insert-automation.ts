@@ -15,6 +15,7 @@ import {
 import { nextCronRunAtFor } from "@synap/shared-utils";
 import { AGENT_BUILDS_STRUCTURE_CLASS_PATTERN } from "@synap/governance-policy";
 import { automations } from "../schema/automations.js";
+import { armScheduleWait } from "../services/waits/schedule-waits.js";
 import { automationDefinitionHash } from "./automation-principal.js";
 import { approvesNoDefinition } from "./request-write-context.js";
 import { isUniqueViolation } from "./pg-errors.js";
@@ -215,7 +216,19 @@ export async function insertAutomation(
       // A retry on the same stable id finds its row already there.
       .onConflictDoNothing({ target: automations.id })
       .returning({ id: automations.id });
-    if (row) return { id: row.id, status, created: true };
+    if (row) {
+      // A live cron row waits for its first slot (S5b): best effort, never
+      // throws (the poll and the waits tick's coverage pass are the net).
+      if (nextRunAt) {
+        await armScheduleWait(db, {
+          automationId: row.id,
+          ownerId: input.owner.ownerId,
+          workspaceId: input.values.workspaceId ?? null,
+          slot: nextRunAt,
+        });
+      }
+      return { id: row.id, status, created: true };
+    }
     return input.stableId
       ? { id: input.stableId, status, created: false }
       : null;

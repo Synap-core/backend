@@ -329,6 +329,8 @@ export async function currentHoldOf(
   db: Db | Tx,
   wait: Pick<WaitRecord, "subjectType" | "subjectId" | "subjectPart">
 ): Promise<CurrentHold | null> {
+  // An automation is never paused on a hold (it waits only for its slot).
+  if (wait.subjectType === "automation") return null;
   const facetId = wait.subjectPart?.startsWith("facet:")
     ? wait.subjectPart.slice("facet:".length)
     : null;
