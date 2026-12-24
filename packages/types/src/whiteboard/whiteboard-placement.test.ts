@@ -85,6 +85,7 @@ describe("frozen persisted names", () => {
     expect(BOARD_SHAPE_TYPES).toEqual({
       entityCard: "entityCard",
       view: "view",
+      boardCard: "boardCard",
       cell: "cell",
       sticky: "sticky",
       artboard: "artboard",
