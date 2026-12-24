@@ -589,17 +589,16 @@ export async function applyTemplate(
   const resync =
     layerOne?.reconciled ??
     (core.status === "composed" ? core.reconcile : undefined);
-  const layerOneFailures = [
-    ...layerOneUnconvergedLines(resync),
-    // Answered by a pod admin: written with the rest, or left out for good.
-    ...(admin
+  const layerOneFailures = layerOneUnconvergedLines(resync);
+  // Answered by a pod admin: written with the rest, or left out for good.
+  const forAdmin = (
+    admin
       ? []
       : [
           ...heldForAdminLines(resync?.heldForAdmin, definition),
           ...(input.withinSpace?.held ?? []),
         ]
-    ).map((line) => `Waits for a pod admin: ${line}`),
-  ];
+  ).map((line) => `Waits for a pod admin: ${line}`);
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   /** What cannot come here: told, and nothing waits on it. */
@@ -652,7 +651,9 @@ export async function applyTemplate(
       {
         ...rest,
         overlay,
-        layerOneFailures: [...layerOneFailures, ...waiting],
+        overlaySlug: identity.packageSlug,
+        layerOneFailures,
+        choicesWaiting: [...forAdmin, ...waiting],
       }
     );
   };
@@ -748,6 +749,7 @@ export async function applyTemplate(
           overlay,
           [
             ...layerOneFailures,
+            ...forAdmin,
             ...waiting,
             ...failedItemLines(
               layer2.status === "applied" ? layer2.post : undefined
