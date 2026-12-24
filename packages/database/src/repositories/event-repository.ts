@@ -163,10 +163,10 @@ function doorRead(
     from: getTableName(ev.from),
     where: ev.where,
   }));
-  // A window from the epoch with no end and no selector cuts nothing: no
-  // predicate (and no parameter) rather than `timestamp >= 1970-01-01`.
+  // A window from the epoch with no end and no selector cuts nothing but the
+  // records with their own reader: no `timestamp >= 1970-01-01`, no parameter.
   if (!read.until && !read.types && !read.streams && +read.since === 0) {
-    return { from: door.from, where: "true", params: [] };
+    return { from: door.from, where: NOT_FOR_OTHERS, params: [] };
   }
   const compiled = visibilityDialect.sqlToQuery(door.where);
   return {
@@ -355,7 +355,6 @@ export class EventRepository {
       `
       SELECT * FROM ${door.from}
       WHERE id = $1
-      AND ${NOT_FOR_OTHERS}
       AND ${door.where}
     `,
       [id, ...door.params]
