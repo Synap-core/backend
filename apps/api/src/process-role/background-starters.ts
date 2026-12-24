@@ -485,8 +485,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       api.registerNeedsYouProjectionReactor();
       // An agent's hand-off to the person, owed by its write: the push.
       api.registerSessionNeedsYouReactor();
-      // Every ask lands in its session's room: the one card writer.
-      api.registerRoomAskProjectorReactor();
       // A refused agent's session is marked blocked; the person's Allow (the
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();

@@ -34778,6 +34778,14 @@ export type ReactionDo =
  */
  | {
 	effect: "settle_merged_asks";
+}
+/**
+ * The session that moved (or whose slot moved, or that the fact is about):
+ * its room's question cards are converged on its asks (api
+ * `focus-sessions/room-projector.ts`). An act: it moves no status.
+ */
+ | {
+	effect: "converge_asks";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",

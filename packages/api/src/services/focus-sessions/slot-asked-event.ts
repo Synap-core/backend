@@ -171,8 +171,8 @@ export function stampAskProvenance(
       return keepCommitment(reposed, {
         ...rest,
         ...version,
-        ...(was.askedBy ? { askedBy: was.askedBy } : {}),
-        ...(was.askCause ? { askCause: was.askCause } : {}),
+        ...(reposed.askedBy ? { askedBy: reposed.askedBy } : {}),
+        ...(reposed.askCause ? { askCause: reposed.askCause } : {}),
       });
     }
     return {

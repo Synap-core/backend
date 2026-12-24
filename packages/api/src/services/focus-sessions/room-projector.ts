@@ -7,8 +7,9 @@
  *
  * It RECONCILES, never diffs: a fact only says which session moved; the slots
  * and the room's cards are read NOW and converged. So a redelivered, late or
- * reordered fact writes nothing wrong. It THROWS on a failure, so the outbox
- * retries it.
+ * reordered fact writes nothing wrong. It runs as the built-in rules whose
+ * effect is `converge_asks` (`services/reactions/converge-asks-effect.ts`),
+ * and THROWS on a failure, so that job is retried.
  *
  *   ASKED    an askable slot with no card for this `owedSince` cycle gets one,
  *            under an id derived from the slot and that cycle. A card already
@@ -58,7 +59,6 @@ import {
   asc,
   drizzleSql,
 } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput, OutputRetiredReason } from "@synap/playbooks";
 import {
@@ -68,6 +68,7 @@ import {
   type QuestionState,
   type RoomPostMeta,
 } from "@synap-core/types/ask";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   CRITERION_SLOT_KIND,
   TERMINAL_SESSION_STATUSES,
@@ -77,16 +78,6 @@ import { isFoldedHidden, isSetAside } from "@synap-core/types/needs-you";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { deriveSlotKeys } from "./slot-keys.js";
-import {
-  FOCUS_SESSION_NEEDS_YOU_RAISE_ACTION,
-  FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
-  FOCUS_SESSION_RELAY_CORRECT_ACTION,
-  FOCUS_SESSION_SLOT_ANSWER_ACTION,
-  FOCUS_SESSION_SLOT_ASK_ACTION,
-  FOCUS_SESSION_SLOT_ATTEST_ACTION,
-  FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./lifecycle-events.js";
 import {
   ROOM_POST_META_KEY,
   readRoomPostMeta,
@@ -263,12 +254,12 @@ function terminalStamp(
     : null;
 }
 
-/** Write one terminal stamp, only on a card that has none. */
+/** Write one terminal stamp, only on a card that has none. True: written. */
 async function stampCard(
   channelId: string,
   card: Card,
   stamp: Stamp
-): Promise<void> {
+): Promise<boolean> {
   let metadata = drizzleSql`${messages.metadata}`;
   if (stamp.answer) {
     metadata = drizzleSql`(${metadata}) #- ${roomPostPath("pendingRelay")}::text[]`;
@@ -293,6 +284,7 @@ async function stampCard(
   if (rows.length > 0) {
     emitPodMessageChanged({ channelId, messageId: card.id, change: "edited" });
   }
+  return rows.length > 0;
 }
 
 /** The relay waiting for the tap, mirrored from the slot onto its card. */
@@ -300,9 +292,9 @@ async function mirrorPendingRelay(
   channelId: string,
   card: Card,
   pending: ExpectedOutput["pendingRelay"]
-): Promise<void> {
+): Promise<boolean> {
   if (JSON.stringify(card.meta.pendingRelay) === JSON.stringify(pending))
-    return;
+    return false;
   const path = roomPostPath("pendingRelay");
   const rows = await db
     .update(messages)
@@ -324,6 +316,7 @@ async function mirrorPendingRelay(
   if (rows.length > 0) {
     emitPodMessageChanged({ channelId, messageId: card.id, change: "edited" });
   }
+  return rows.length > 0;
 }
 
 /** The slot a card is about: by its key, or by label when it has none. */
@@ -341,7 +334,7 @@ function slotIndexOf(
 }
 
 /** A close older than this was said already, or never will be. */
-const CLOSE_LINE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CLOSE_LINE_WINDOW_MS = DAY_MS;
 
 /** One room line per question that closed with no answer, once per cycle. */
 async function sayCloses(
@@ -401,8 +394,12 @@ function cardContent(slot: ExpectedOutput): string {
   return why && why !== heading ? `${heading}\n\n${why}` : heading;
 }
 
-/** Converge one session's room on its slots. Throws on a failure. */
-export async function projectRoomAsks(sessionId: string): Promise<void> {
+/**
+ * Converge one session's room on its slots. Throws on a failure. True when a
+ * card was posted or changed.
+ */
+export async function projectRoomAsks(sessionId: string): Promise<boolean> {
+  let wrote = false;
   const [session] = await db
     .select({
       userId: focusSessions.userId,
@@ -414,9 +411,9 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
-  if (!session?.channelId) return;
+  if (!session?.channelId) return false;
   // A planned session asks nothing until it starts (its start is a fact too).
-  if (isPlannedSessionStatus(session.status)) return;
+  if (isPlannedSessionStatus(session.status)) return false;
   const ended = (TERMINAL_SESSION_STATUSES as readonly string[]).includes(
     session.status
   );
@@ -490,7 +487,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
         receiptId: (key) => door.postedMessageIdFor(channelId, key),
       }
     );
-    if (stamp) await stampCard(channelId, card, stamp);
+    if (stamp && (await stampCard(channelId, card, stamp))) wrote = true;
   }
   for (const [i, slot] of outputs.entries()) {
     const mine = slotCards.filter(
@@ -499,11 +496,12 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
     if (mine.length === 0) continue;
     const target = cardOf(mine, slot, keys[i] ?? "");
     for (const card of mine) {
-      await mirrorPendingRelay(
+      const mirrored = await mirrorPendingRelay(
         channelId,
         card,
         card === target ? slot.pendingRelay : undefined
       );
+      if (mirrored) wrote = true;
     }
   }
   await sayCloses(
@@ -513,7 +511,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
   );
 
   // ── Cards owed: an ended session gets no new one ──
-  if (ended) return;
+  if (ended) return wrote;
   const asks = outputs.flatMap((slot, i) => {
     const key = keys[i];
     return key && wantsCard(slot, outputs, now) ? [{ slot, key }] : [];
@@ -541,6 +539,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
         slotCopy: true,
         idempotencyKey: `room-ask:${sessionId}:${key}:${slot.owedSince ?? ""}`,
       });
+      wrote = true;
       continue;
     }
 
@@ -564,6 +563,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
         })
       );
       if (owed) {
+        wrote = true;
         await door.announceRoomAskCardEdit(owed, {
           channelId,
           messageId: card.id,
@@ -582,8 +582,10 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
           }),
         })
         .where(eq(messages.id, card.id));
+      wrote = true;
     }
   }
+  return wrote;
 }
 
 /**
@@ -601,43 +603,4 @@ export async function projectRoomAsksNow(sessionId: string): Promise<void> {
       "room question card not converged yet: the ask stands on its slot"
     );
   }
-}
-
-/**
- * The `focus_session.*` facts after which an ask may have changed: posed,
- * answered, done, withdrawn, handed back, a relay corrected; a hand-off to the
- * person (an ask with no typed `ask` owes no `slot_asked`); and a status move
- * (a planned session that starts).
- */
-const SESSION_ACTIONS: ReadonlySet<string> = new Set([
-  FOCUS_SESSION_SLOT_ASK_ACTION,
-  FOCUS_SESSION_SLOT_ANSWER_ACTION,
-  FOCUS_SESSION_SLOT_ATTEST_ACTION,
-  FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
-  FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
-  FOCUS_SESSION_RELAY_CORRECT_ACTION,
-  FOCUS_SESSION_NEEDS_YOU_RAISE_ACTION,
-  "transition",
-]);
-
-export const roomAskProjectorReactor: Reactor = {
-  id: "room-ask-projector",
-  match: (payload) =>
-    (payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-      SESSION_ACTIONS.has(payload.action)) ||
-    // Subject id `<session id>/<slot key>`.
-    (payload.subjectType === "slot" && payload.action === "transition"),
-  async handler(payload) {
-    const sessionId = payload.subjectId.split("/")[0];
-    if (sessionId) await projectRoomAsks(sessionId);
-  },
-};
-
-let registered = false;
-
-/** Register the reactor, in every process role. Idempotent. */
-export function registerRoomAskProjectorReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(roomAskProjectorReactor);
 }

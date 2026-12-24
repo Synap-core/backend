@@ -6,7 +6,10 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import * as schema from "./schema/index.js";
+import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
 
 const M0581 = readFileSync(
   resolve(
@@ -22,11 +25,9 @@ const OTHER = "00000000-0000-4000-8000-000000000002";
 describe("0581: a room ask card carries its slot's key", () => {
   it("keys an unambiguous label match only, twice without harm", async () => {
     const pg = new PGlite();
-    await pg.exec(
-      `CREATE TABLE messages (id text, channel_id uuid, metadata jsonb);
-       CREATE TABLE focus_sessions (channel_id uuid, expected_outputs jsonb);`
-    );
-    await pg.query(`INSERT INTO focus_sessions VALUES ($1, $2::jsonb)`, [
+    await pg.exec(pgliteSchemaDdl([schema.messages, schema.focusSessions]));
+    const sessions = `INSERT INTO focus_sessions (channel_id, expected_outputs) VALUES ($1, $2::jsonb)`;
+    await pg.query(sessions, [
       ROOM,
       JSON.stringify([
         { label: "Stripe account", key: "stripe" },
@@ -36,11 +37,10 @@ describe("0581: a room ask card carries its slot's key", () => {
       ]),
     ]);
     const card = (id: string, room: string, roomPost: object) =>
-      pg.query(`INSERT INTO messages VALUES ($1, $2, $3::jsonb)`, [
-        id,
-        room,
-        JSON.stringify({ roomPost }),
-      ]);
+      pg.query(
+        `INSERT INTO messages (id, channel_id, content, metadata) VALUES ($1, $2, $3, $4::jsonb)`,
+        [randomUUID(), room, id, JSON.stringify({ roomPost })]
+      );
     await card("match", ROOM, { slotLabel: " stripe ACCOUNT " });
     await card("twin", ROOM, { slotLabel: "Twin" });
     await card("unkeyed", ROOM, { slotLabel: "No key" });
@@ -51,7 +51,7 @@ describe("0581: a room ask card carries its slot's key", () => {
     await pg.exec(M0581);
 
     const { rows } = await pg.query<{ id: string; key: string | null }>(
-      `SELECT id, metadata->'roomPost'->>'slotKey' AS key FROM messages ORDER BY id`
+      `SELECT content AS id, metadata->'roomPost'->>'slotKey' AS key FROM messages ORDER BY content`
     );
     expect(rows).toEqual([
       { id: "elsewhere", key: null },

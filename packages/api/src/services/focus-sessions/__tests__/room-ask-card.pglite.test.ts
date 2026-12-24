@@ -145,8 +145,7 @@ const { proposalExecRegistry } =
 const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
-const { projectRoomAsks, roomAskProjectorReactor } =
-  await import("../room-projector.js");
+const { projectRoomAsks } = await import("../room-projector.js");
 const { roomProjectorInline } =
   await import("../../../__tests__/room-projector-inline.js");
 const { oweSlotsAsked, newQuestionIds } =
@@ -814,17 +813,7 @@ describe("the room projector", () => {
 
   it("concurrent redeliveries post one card", async () => {
     const { sessionId, channelId } = await seed([owedSlot()]);
-    const redeliver = () =>
-      roomAskProjectorReactor.handler(
-        {
-          subjectType: "focus_session",
-          action: "slot_asked",
-          subjectId: sessionId,
-          userId: OWNER,
-          data: {},
-        },
-        {} as never
-      );
+    const redeliver = () => projectRoomAsks(sessionId);
     // CONTROL: with no `idempotencyKey` each delivery posts its own.
     await Promise.all([redeliver(), redeliver()]);
     await expectOneCard(channelId);

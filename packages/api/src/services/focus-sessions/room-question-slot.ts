@@ -138,7 +138,8 @@ export async function fileRoomQuestionOnSlot(p: {
           drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},slotLabel}`}::text[], to_jsonb(${filed.deduped.label}::text), true)`,
           // With that slot's version: a reply is checked against it.
           roomPostSlotRef(
-            slots[findSlotIndex(slots, filed.deduped.key)],
+            // By key, else by label: a slot stored with no key.
+            slots[findSlotIndex(slots, filed.deduped)],
             filed.deduped.key
           )
         ),
