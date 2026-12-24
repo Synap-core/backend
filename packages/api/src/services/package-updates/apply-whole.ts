@@ -73,6 +73,7 @@ import {
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import {
   answerMissingAutomations,
+  askedOf,
   assertNothingMadeBeside,
   assertWidenable,
   readSkillReach,
@@ -311,6 +312,10 @@ export async function applyWholeUpdateAsPerson(
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
+    // The pod's admins were told it waits: that is settled now.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);
@@ -404,9 +409,13 @@ async function fileWholePackageUpdate(
         { reviewUrl: packageUpdateReviewPath(pkg.slug) }
       );
     }
-    const reach = await readSkillReach([
-      { slug: pkg.slug, containerIds: pkg.containerIds },
-    ]);
+    // What their page shows them, and no more.
+    const reach = askedOf(
+      await readSkillReach([
+        { slug: pkg.slug, containerIds: pkg.containerIds },
+      ]),
+      userId
+    );
     const from = pkg.installedVersion ?? "an unstamped version";
     const proposal = await createPendingProposal({
       userId,

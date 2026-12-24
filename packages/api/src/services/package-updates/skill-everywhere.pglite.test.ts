@@ -434,7 +434,8 @@ describe('the tick "can be used in every space"', () => {
     const asked = async (userId: string) => {
       const items = await readTemplateItems({
         workspaceId: HOME,
-        packageSlug: "crm",
+        // Only the skills are read: the re-sync has its own database handle.
+        packageSlug: undefined,
         definition: {},
         playbooks: undefined,
         capabilities: [

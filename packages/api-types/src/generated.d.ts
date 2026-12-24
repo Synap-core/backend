@@ -2078,6 +2078,11 @@ export type NeedsYouAction = {
 	door: NeedsYouDoor;
 	kind: "door";
 	label: string;
+	/**
+	 * What the PRIMARY door opens when the row's `target` is not it (an
+	 * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+	 */
+	ref?: string;
 	secondary?: NeedsYouDoor[];
 };
 declare const NEEDS_YOU_PRIORITIES: readonly [
@@ -6807,6 +6812,15 @@ export interface WorkspaceSettings {
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
+	/**
+	 * The updates the pod's admins were told of: template slug to the version and
+	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * @synap/api). Server-owned.
+	 */
+	updateNotices?: Record<string, {
+		to: string[];
+		version: string;
+	}>;
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
 		/**
@@ -29703,6 +29717,17 @@ export interface RefusedLatelyRow {
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
 }
+export interface RoleReapplyResult {
+	/** Agents written now. */
+	readonly updated: number;
+	/** Agents whose change waits for approval (nothing written yet). */
+	readonly proposed: number;
+	/** Agents left as they were, by name. */
+	readonly failed: ReadonlyArray<{
+		id: string;
+		name: string | null;
+	}>;
+}
 /** An approval as the pod admin reads it. */
 export interface AdminPodApproval extends PodAppApproval {
 	domain: string | null;
@@ -44206,6 +44231,7 @@ export interface PermissionSessionSignalInput {
 		blockFix?: {
 			door: NeedsYouDoor;
 			label: string;
+			ref?: string;
 		};
 		/** The plain sentence of its newest open block (`blockLine`). */
 		blockWhy?: string;
@@ -44620,6 +44646,8 @@ export interface MarketConnectWay {
 	kind: "provider" | "vault";
 	/** kind provider: the broker's provider key (`github`). */
 	provider: string | null;
+	/** Set when it connects through the person's verified GitHub (`code-host://`), not the broker. */
+	codeHost?: true;
 	/** Who acts once connected: the service's bot (an App) or the person. */
 	acts: ToolAuthMethodActs | null;
 	/** What it adds beyond the actions (e.g. `events`). */
@@ -62306,6 +62334,49 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			}[];
 		}>;
+		reapply: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				previous: {
+					entityIds?: string[] | undefined;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				};
+			};
+			meta: object;
+			output: RoleReapplyResult;
+		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
@@ -62345,6 +62416,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					permissions: string[];
 					projectIds?: string[] | undefined;
 					workspaceIds?: string[] | undefined;
+				};
+				holders: {
+					customised: number;
+					holds: number;
+					narrowed: number;
 				};
 				id: string;
 				name: string;
@@ -71310,7 +71386,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 		connectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
-			input: void;
+			input: {
+				returnTo?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: {
 				authorizeUrl: string;
@@ -71788,7 +71866,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -81765,6 +81843,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateContent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				baseContentVersion?: string | undefined;
 				elements?: unknown[] | undefined;
 				embeddedEntities?: string[] | undefined;
 				store?: Record<string, unknown> | undefined;
@@ -81774,6 +81853,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				broadcastSuccess: boolean;
+				contentVersion: string;
 				status: string;
 				success: boolean;
 				version: number;

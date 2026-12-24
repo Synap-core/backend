@@ -582,6 +582,9 @@ const APPLY_RECORD_PREFIX: Record<string, string> = {
   shape: "shape:",
   page: "page:",
   binding: "binding:",
+  // An inline SVG image piece (tldraw `TLImageAsset`, `src` a data: URL; an
+  // SVG of at most 100 000 chars is ~134 000 as base64, under the record cap).
+  asset: "asset:",
 };
 /** At most this many records per apply (a 50-slide deck is ~100). */
 export const YJS_APPLY_MAX_RECORDS = 1000;
@@ -629,7 +632,7 @@ export function parseYjsApplyRequest(
       return {
         ok: false,
         error:
-          "Every record in put is a tldraw shape, page or binding whose id matches its typeName.",
+          "Every record in put is a tldraw shape, page, binding or asset whose id matches its typeName.",
       };
     }
     if (JSON.stringify(r).length > YJS_APPLY_MAX_RECORD_CHARS) {

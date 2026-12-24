@@ -1470,6 +1470,22 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
+    // Updates of spaces wait for the people who can apply them, the pod's
+    // admins (`services/package-updates/space-update-notices.ts`): ONE open
+    // notice per admin for the whole pod, refreshed while unread, dismissed
+    // once nothing waits. A heads-up, not a headline ask: nothing is blocked.
+    type: "space.update_waiting",
+    category: "system",
+    label: "Space updates waiting",
+    icon: "package",
+    priority: "normal",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{body}}",
+    dedupeWindowMs: 60 * 60 * 1000,
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // A resource on the pod's host or database crossed its alert threshold
     // (plan P3, G10; `services/pod-health/notify.ts`): memory, swap, memory
     // pressure, a disk, Postgres connections, or the host's readings stopped.

@@ -64,6 +64,7 @@ import {
   type GithubAccountRow,
   type InstallationRepositories,
 } from "./github-account-model";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { IntakeChip } from "./sources-list";
 
@@ -99,6 +100,8 @@ export interface GithubAccountViewProps {
   installation: InstallationRead;
   onChooseSpace: () => void;
   onDisconnect: () => void;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb?: Crumb | null;
 }
 
 /** The page, drawn from what was read: no request of its own. */
@@ -108,6 +111,7 @@ export function GithubAccountView({
   installation,
   onChooseSpace,
   onDisconnect,
+  serviceCrumb = null,
 }: GithubAccountViewProps) {
   const t = useT(GITHUB_ACCOUNT_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
@@ -197,6 +201,7 @@ export function GithubAccountView({
         ),
         breadcrumb: [
           { label: navLabel("sources"), href: navHref("sources") },
+          ...(serviceCrumb ? [serviceCrumb] : []),
           { label: row.name },
         ],
       }}
@@ -469,9 +474,11 @@ function ChooseSpaceModal({
 export function GithubAccountPage({
   row,
   spaceName,
+  serviceCrumb,
 }: {
   row: GithubAccountRow;
   spaceName: string | null;
+  serviceCrumb: Crumb | null;
 }) {
   const t = useT(GITHUB_ACCOUNT_CATALOGS);
   const router = useRouter();
@@ -536,6 +543,7 @@ export function GithubAccountPage({
       <GithubAccountView
         row={row}
         spaceName={spaceName}
+        serviceCrumb={serviceCrumb}
         installation={installation}
         onChooseSpace={() => {
           setSpace.reset();

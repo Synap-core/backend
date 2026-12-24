@@ -29,6 +29,8 @@ export interface DoorContext {
   inviteToken?: string | null;
   /** `goals:convert`: the first entity the card lists. */
   entityId?: string | null;
+  /** What this door opens when the target is not it (the act's `ref`). */
+  ref?: string | null;
 }
 
 const reviewRow = (c: DoorContext) => navHref("review", { focus: c.rowKey });
@@ -60,10 +62,11 @@ const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string | null> = {
   "proposal:review": (c) =>
     (c.target?.kind === "proposal" && objectPage("proposal", c.target.id)) ||
     reviewRow(c),
-  "access-request:allow": (c) =>
-    c.target?.kind === "access-request"
-      ? consolePath({ page: "accessRequest", id: c.target.id })
-      : reviewRow(c),
+  "access-request:allow": (c) => {
+    const id =
+      c.ref ?? (c.target?.kind === "access-request" ? c.target.id : null);
+    return id ? consolePath({ page: "accessRequest", id }) : reviewRow(c);
+  },
   "invite:accept": (c) =>
     c.inviteToken ? inviteLinkPath(c.inviteToken) : reviewRow(c),
   // Pod admin converts nothing itself: the first of the listed entities.
