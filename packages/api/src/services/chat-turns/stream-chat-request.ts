@@ -136,6 +136,15 @@ export async function chatTurnDelegation(opts: {
     : isDelegationHeaders({ ...turn, agentUserId });
 }
 
+/**
+ * A read started ahead of the step that uses it: its failure is raised where it is awaited, never as an unhandled
+ * rejection when an earlier refusal means nobody awaits it.
+ */
+function early<T>(read: Promise<T>): Promise<T> {
+  read.catch(() => undefined);
+  return read;
+}
+
 export async function handleChatStream<E extends Env>(
   c: Context<E>,
   opts: ChatStreamOptions
@@ -208,12 +217,69 @@ async function runChatStream<E extends Env>(
     );
   }
 
+  // THE PREPARATION READS START TOGETHER (24 Dec 2026: they ran one after another, each a round trip to the database).
+  // Every one of them only READS and none needs another's answer, only the target above: the gate, the enabled-models
+  // check, the person's overrides, the personality, and the AI service's address (used after the turn is reserved). Each
+  // answer is then READ in the order the steps used to run, so a refusal is the same one as before when two would fail
+  // (gate, then model, then overrides, then personality), and every refusal still comes before the first write
+  // (`createChatThread`, `beginExternalDurableTurn`). A read nobody awaits has its failure swallowed (`early`): it is
+  // raised, or not, only where it was awaited before. The gate is the one step that may write (it makes the person's
+  // Synap AI key once); it is also the first to run today, so a refusal never has a write behind it that it did not have.
+  const agentType = input.agentType ?? "meta";
+  const gateRead = appTurn
+    ? early(
+        timer.step("gate", () =>
+          synapAiGate(
+            userId,
+            process.env.PUBLIC_URL || new URL(c.req.url).origin
+          )
+        )
+      )
+    : null;
+  const modelRead = input.model
+    ? early(timer.step("model_check", () => listEnabledModels()))
+    : null;
+  const overridesRead = early(
+    timer.step("overrides", () =>
+      agentOverridesForTurn({
+        userId,
+        workspaceId: resolvedWorkspaceId,
+        agentType,
+      })
+    )
+  );
+  // The personality the turn wears (pick › channel › space › the default of
+  // the person's Synap AI › none): a refused pick leaves no turn row.
+  const personalityRead = early(
+    timer.step("personality", () =>
+      resolveTurnPersonalityForDoor(
+        {
+          userId,
+          pick: input.personality,
+          channelId: resolvedChannelId,
+          workspaceId: resolvedWorkspaceId,
+        },
+        (err) =>
+          logger.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "Failed to read the turn's personality"
+          )
+      )
+    )
+  );
+  const intelligenceRead = early(
+    timer.step("resolve_is", () =>
+      resolveIntelligenceService({
+        userId,
+        workspaceId: resolvedWorkspaceId,
+      })
+    )
+  );
+
   // An app's turn runs through the person's connected Synap AI (the grant they set once on its Your AI tab): not
   // connected (or paused) is refused BEFORE the turn starts, with the page where they connect it.
-  if (appTurn) {
-    const gate = await timer.step("gate", () =>
-      synapAiGate(userId, process.env.PUBLIC_URL || new URL(c.req.url).origin)
-    );
+  if (gateRead) {
+    const gate = await gateRead;
     if (!gate.open) return c.json(gate.body, gate.status);
   }
 
@@ -223,20 +289,10 @@ async function runChatStream<E extends Env>(
   // as "no overrides" (`agentOverridesForTurn` → undefined): the turn is refused rather than run on a wrong config.
   // With no `model`, the stored overrides ride as they are (model: person > space > pod default); a failed read is then
   // omitted and the turn runs, as on every other turn path.
-  const agentType = input.agentType ?? "meta";
-  let turnOverrides: Awaited<ReturnType<typeof agentOverridesForTurn>>;
-  if (!input.model) {
-    turnOverrides = await timer.step("overrides", () =>
-      agentOverridesForTurn({
-        userId,
-        workspaceId: resolvedWorkspaceId,
-        agentType,
-      })
-    );
-  } else {
+  if (modelRead) {
     let enabled: Awaited<ReturnType<typeof listEnabledModels>>;
     try {
-      enabled = await timer.step("model_check", () => listEnabledModels());
+      enabled = await modelRead;
     } catch (err) {
       logger.error(
         { err: err instanceof Error ? err.message : String(err) },
@@ -253,36 +309,13 @@ async function runChatStream<E extends Env>(
         400
       );
     }
-    turnOverrides = await timer.step("overrides", () =>
-      agentOverridesForTurn({
-        userId,
-        workspaceId: resolvedWorkspaceId,
-        agentType,
-      })
-    );
-    if (turnOverrides === undefined) {
-      return c.json({ error: "Could not read this agent's settings" }, 503);
-    }
+  }
+  const turnOverrides = await overridesRead;
+  if (input.model && turnOverrides === undefined) {
+    return c.json({ error: "Could not read this agent's settings" }, 503);
   }
 
-  // The personality the turn wears (pick › channel › space › the default of
-  // the person's Synap AI › none), read
-  // BEFORE a turn is reserved: a refused pick leaves no turn row.
-  const personality = await timer.step("personality", () =>
-    resolveTurnPersonalityForDoor(
-      {
-        userId,
-        pick: input.personality,
-        channelId: resolvedChannelId,
-        workspaceId: resolvedWorkspaceId,
-      },
-      (err) =>
-        logger.error(
-          { err: err instanceof Error ? err.message : String(err) },
-          "Failed to read the turn's personality"
-        )
-    )
-  );
+  const personality = await personalityRead;
   if (!personality.ok) {
     return c.json({ error: personality.error }, personality.status);
   }
@@ -450,12 +483,7 @@ async function runChatStream<E extends Env>(
   let isUrl: string;
   let isApiKey: string;
   try {
-    const resolved = await timer.step("resolve_is", () =>
-      resolveIntelligenceService({
-        userId,
-        workspaceId: resolvedWorkspaceId,
-      })
-    );
+    const resolved = await intelligenceRead;
     isUrl = resolved.endpoint;
     isApiKey = resolved.serviceApiKey;
   } catch (err) {
@@ -676,7 +704,9 @@ async function runChatStream<E extends Env>(
         timer.mark("first_event");
       }
       // The IS frames its answer text as `{"type":"content",...}`.
-      if (/"type"\s*:\s*"content"/.test(decoder.decode(chunk, { stream: true }))) {
+      if (
+        /"type"\s*:\s*"content"/.test(decoder.decode(chunk, { stream: true }))
+      ) {
         sawFirstText = true;
         timer.mark("first_token");
       }
