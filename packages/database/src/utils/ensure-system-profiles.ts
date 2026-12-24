@@ -8,8 +8,6 @@
  */
 
 import { getDb } from "../client-pg.js";
-import { inArray } from "drizzle-orm";
-import { propertyDefs as propertyDefsTable } from "../schema/property-defs.js";
 import {
   PropertyDefRepository,
   ProfileRepository,
@@ -21,7 +19,10 @@ import {
   setProfilePresentation,
   SYSTEM_FIELDS_GIVEN_KEY,
 } from "../repositories/profile-repository.js";
-import { neededSystemChoiceKeys } from "./system-needs.js";
+import {
+  SYSTEM_STATES_GIVEN_KEY,
+  neededSystemChoiceKeys,
+} from "./system-needs.js";
 import {
   mergeSystemDef,
   SYSTEM_CHOICES_GIVEN_KEY,
@@ -828,25 +829,6 @@ export interface SystemProfilesBootLogger {
   error(obj: object, msg: string): void;
 }
 
-const lastWarned = new Map<string, string>();
-
-/** A warning that names a standing difference: said again only when it changes. */
-function warnOnChange(
-  logger: SystemProfilesBootLogger,
-  key: string,
-  items: readonly unknown[] | undefined,
-  message: string
-): void {
-  if (!items || items.length === 0) {
-    lastWarned.delete(key);
-    return;
-  }
-  const now = JSON.stringify(items);
-  if (lastWarned.get(key) === now) return;
-  lastWarned.set(key, now);
-  logger.warn({ [key]: items }, message);
-}
-
 /**
  * Log an `ensureSystemProfiles` result HONESTLY.
  *
@@ -871,36 +853,15 @@ export function reportEnsureSystemProfilesResult(
     result.lifecycles && "waiting" in result.lifecycles
       ? result.lifecycles.waiting
       : [];
-  warnOnChange(
-    logger,
-    "linksWaiting",
-    result.linksWaiting,
-    "Synap's seed differs on a built-in type's field setting (required, default or order): the pod's stays, nothing was changed"
-  );
-  warnOnChange(
-    logger,
-    "defsWaiting",
-    result.defsWaiting,
-    "Synap declares choices or display hints on a built-in field that differ from the pod's: the pod's stays, nothing was changed"
-  );
-  warnOnChange(
-    logger,
-    "scopeWaiting",
-    result.scopeWaiting,
-    "A built-in kind's entity scope differs from Synap's: the pod's stays"
-  );
-  warnOnChange(
-    logger,
-    "retiredAgain",
-    result.retiredAgain,
-    "A start took away again a field Synap has retired (it was linked back): its retirement table applies at every start"
-  );
-  warnOnChange(
-    logger,
-    "waiting",
-    waiting,
-    "Synap declares states a built-in type's list does not hold: they wait (nothing was added, nothing is recorded as done)"
-  );
+  // Said only when the set of differences changes (the lifecycle step names
+  // them once, then keeps what it named). The other standing differences
+  // (links, hints, scope, retired fields) are in the result the line above
+  // logs, not warned at every start.
+  if (waiting.length > 0)
+    logger.warn(
+      { waiting },
+      "Synap declares states a built-in type's list does not hold, or parts that differ: they stay as they are (nothing was added, nothing is recorded as done)"
+    );
   if (result.retirementsRefused && result.retirementsRefused.length > 0) {
     logger.warn(
       { retirementsRefused: result.retirementsRefused },
@@ -1101,6 +1062,26 @@ function withChoicesRecord<
       [SYSTEM_CHOICES_GIVEN_KEY]: enumKeys
         .filter((x): x is string => typeof x === "string")
         .sort(),
+    },
+  };
+}
+
+/**
+ * A built-in lifecycle field is created WITH an empty record of the states
+ * given (`systemStatesGiven: {}`), in the same insert: created by this
+ * software is always recognisable (an old pod's field has no record at all),
+ * even when a start stops before the lifecycle step. The lifecycle step gives
+ * it the whole shipped list and fills the record.
+ */
+function withStatesRecord<D extends { slug: string; uiHints?: unknown }>(
+  def: D
+): D {
+  if (!SYSTEM_LIFECYCLES.some((d) => d.propertySlug === def.slug)) return def;
+  return {
+    ...def,
+    uiHints: {
+      ...((def.uiHints ?? {}) as Record<string, unknown>),
+      [SYSTEM_STATES_GIVEN_KEY]: {},
     },
   };
 }
@@ -1482,23 +1463,6 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       },
     ];
 
-    // The lifecycle fields' defs that exist before this start creates any: a
-    // def made below is new (full shipped list and record), one that was here
-    // is a pod's own to keep.
-    const lifecycleDefsBefore = new Set(
-      (
-        await db
-          .select({ id: propertyDefsTable.id })
-          .from(propertyDefsTable)
-          .where(
-            inArray(
-              propertyDefsTable.slug,
-              SYSTEM_LIFECYCLES.map((d) => d.propertySlug)
-            )
-          )
-      ).map((r) => r.id)
-    );
-
     const createdPropertyDefs = new Map<string, string>();
 
     for (const propDef of propertyDefs) {
@@ -1513,7 +1477,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       if (existing) {
         createdPropertyDefs.set(propDef.slug, existing.id);
       } else {
-        const created = await propertyDefRepo.create(propDef);
+        const created = await propertyDefRepo.create(withStatesRecord(propDef));
         createdPropertyDefs.set(propDef.slug, created.id);
         propertiesCreated++;
       }
@@ -2373,7 +2337,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         createdPropertyDefs.set(propDef.slug, existing.id);
       } else {
         const created = await propertyDefRepo.create(
-          withChoicesRecord(propDef)
+          withStatesRecord(withChoicesRecord(propDef))
         );
         createdPropertyDefs.set(propDef.slug, created.id);
         propertiesCreated++;
@@ -3188,9 +3152,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // The core kinds' ONE lifecycle each (work model L1) — its own file.
     let lifecycles: EnsureSystemLifecyclesResult | { error: string };
     try {
-      lifecycles = await ensureSystemLifecycles(db, {
-        existedBefore: lifecycleDefsBefore,
-      });
+      lifecycles = await ensureSystemLifecycles(db);
     } catch (err) {
       lifecycles = { error: err instanceof Error ? err.message : String(err) };
     }
@@ -3674,7 +3636,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
       if (existing) {
         createdPropertyDefs.set(propDef.slug, existing.id);
       } else {
-        const created = await propertyDefRepo.create(propDef);
+        const created = await propertyDefRepo.create(withStatesRecord(propDef));
         createdPropertyDefs.set(propDef.slug, created.id);
         propertiesCreated++;
       }

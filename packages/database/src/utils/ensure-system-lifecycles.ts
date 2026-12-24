@@ -193,15 +193,7 @@ export interface EnsureSystemLifecyclesResult {
 }
 
 export async function ensureSystemLifecycles(
-  db: Db,
-  opts: {
-    /**
-     * The lifecycle fields' defs that existed BEFORE this start. A def not in
-     * it was created by this start: it gets the full shipped list and its
-     * record. Absent: no def is taken for new.
-     */
-    existedBefore?: ReadonlySet<string>;
-  } = {}
+  db: Db
 ): Promise<EnsureSystemLifecyclesResult> {
   const out: EnsureSystemLifecyclesResult = {
     declared: [],
@@ -274,18 +266,19 @@ export async function ensureSystemLifecycles(
     );
     const template = decl.options as unknown as StoredEnumOption[];
     const hints = (def.uiHints ?? {}) as Record<string, unknown>;
-    const isNew = opts.existedBefore ? !opts.existedBefore.has(def.id) : false;
     const recordRaw = hints[SYSTEM_STATES_GIVEN_KEY];
     const record =
       recordRaw && typeof recordRaw === "object" && !Array.isArray(recordRaw)
         ? (recordRaw as Record<string, string>)
         : null;
-    // A field this start created has nothing of a person's yet: it gets the
-    // whole shipped list, and the record of what was given. A field that
-    // existed before without a record is "not known" (""): every difference
-    // stays as the person left it. With a record, a part still equal to what
-    // Synap gave is untouched (Synap's change arrives); a different one is the
-    // person's (it stays).
+    // The field was created by this software and not yet given its states (an
+    // empty record, written in the same insert): it has nothing of a person's.
+    // It gets the whole shipped list, and the record of what was given. An
+    // older pod's field has no record at all, which is a different thing:
+    // "not known" (""), so every difference stays as the person left it. With
+    // a record, a part still equal to what Synap gave is untouched (Synap's
+    // change arrives); a different one is the person's (it stays).
+    const isNew = record !== null && Object.keys(record).length === 0;
     const { states, kept } =
       isNew || live.length === 0
         ? { states: template as StoredEnumOption[], kept: [] }

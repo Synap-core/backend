@@ -131,6 +131,9 @@ const has = async (slug: string, field: string) =>
 const given = async (slug: string) =>
   ((await profile(slug)).uiHints?.systemFieldsGiven ?? null) as string[] | null;
 
+/** The kinds whose parent the table test cleared (reused by the old-pod case). */
+let parentedKinds: Array<{ slug: string }> = [];
+
 describe("a start keeps what a person did to a built-in type", () => {
   /** Every kind, every part of every state: exactly what Synap ships. */
   const expectShipped = async (when: string) => {
@@ -554,6 +557,7 @@ describe("a start keeps what a person did to a built-in type", () => {
       (p) => p.scope === ProfileScope.SYSTEM && p.parentProfileId
     );
     expect(parented.length).toBeGreaterThan(0);
+    parentedKinds = parented;
     for (const p of parented)
       await db
         .update(schema.profiles)
@@ -628,6 +632,11 @@ describe("a start keeps what a person did to a built-in type", () => {
             .presentation,
           `${slug} presentation (start ${i + 1})`
         ).toBeUndefined();
+      for (const p of parentedKinds)
+        expect(
+          (await profile(p.slug)).parentProfileId,
+          `${p.slug} parent (start ${i + 1})`
+        ).toBeNull();
       for (const p of await db.select().from(schema.profiles))
         if (p.scope === ProfileScope.SYSTEM)
           expect(

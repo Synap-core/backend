@@ -19,6 +19,9 @@ vi.mock("../client-pg.js", async (importOriginal) => {
 });
 
 import { ensureSystemProfiles } from "./ensure-system-profiles.js";
+import { SYSTEM_LIFECYCLES } from "./ensure-system-lifecycles.js";
+import { readStoredEnumOptions } from "./property-enum.js";
+import { statePartValue, statePartsOf } from "./merge-template-states.js";
 
 let pglite: Awaited<ReturnType<typeof makeLifecyclePglite>>;
 let db: any;
@@ -62,12 +65,40 @@ describe("a first start that fails midway is resumable", () => {
     const d = await decision();
     expect(d.uiHints.systemFieldsGiven).toEqual([]);
     expect(await linkCount(d.id)).toBe(0);
+    // The status field was created WITH its empty record of states given, so
+    // the next start knows it was made by this software, not an older pod's.
+    const statusDef = async () =>
+      (
+        await db
+          .select()
+          .from(schema.propertyDefs)
+          .where(eq(schema.propertyDefs.slug, "decisionStatus"))
+      )[0];
+    expect((await statusDef()).uiHints.systemStatesGiven).toEqual({});
 
     const resumed = await ensureSystemProfiles();
     expect(resumed.error, resumed.error).toBeUndefined();
     const after = await decision();
     expect(await linkCount(after.id)).toBeGreaterThan(10);
     expect(after.uiHints.systemFieldsGiven).toContain("alternatives");
+    // The start that stopped before the lifecycle step left plain states; the
+    // resumed one gives every part (the approval marks included).
+    const live = readStoredEnumOptions({
+      constraints: (await statusDef()).constraints,
+    });
+    const decl = SYSTEM_LIFECYCLES.find(
+      (x) => x.propertySlug === "decisionStatus"
+    )!;
+    for (const t of decl.options)
+      for (const part of statePartsOf(t as never))
+        expect(
+          statePartValue(
+            (live!.find((o) => o.key === t.key) as Record<string, unknown>)[
+              part
+            ]
+          ),
+          `decision.${t.key}.${part}`
+        ).toBe(statePartValue((t as Record<string, unknown>)[part]));
   }, 120_000);
 
   it("a kind interrupted before its look, parent and renderers were given still gets them at the next start", async () => {
