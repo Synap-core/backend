@@ -175,6 +175,10 @@ import {
   resolveScopedSurface,
 } from "./scoped-board.js";
 import { placeOnBoard } from "./place-on-board.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { runWithGrant } from "@synap/database";
+import { registerWhiteboardsRoutes } from "../../routers/hub-protocol/rest/whiteboards.js";
+import { restDoorAllowed } from "../../access/grant-door-fence.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { and, eq } from "drizzle-orm";
@@ -678,6 +682,106 @@ describe("the place door by place", () => {
       })
     ).rejects.toMatchObject({ reason: "not_found" });
     expect(await boardCount()).toBe(before);
+  });
+});
+
+/** Hub `GET /whiteboards/:viewId/state`, the route itself, as `userId`. */
+const readState = async (
+  userId: string,
+  viewId: string,
+  keyWorkspaceId: string | null = null
+) => {
+  const app = new OpenAPIHono();
+  app.use("*", async (c, next) => {
+    for (const [k, v] of Object.entries({
+      userId,
+      scopes: ["hub-protocol.read"],
+      keyWorkspaceId,
+    }))
+      c.set(k as never, v as never);
+    await next();
+  });
+  registerWhiteboardsRoutes(app as never);
+  const res = await app.request(`/whiteboards/${viewId}/state`);
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+describe("a board says which place it is the board of (GET state)", () => {
+  const boardOf = async (
+    place: Parameters<typeof resolveBoardOfPlace>[0]["place"]
+  ) => (await resolveBoardOfPlace({ userId: ALICE, place })).viewId!;
+
+  it("answers each kind of place, the same the resolver was asked", async () => {
+    for (const place of [
+      { kind: "pod" as const },
+      { kind: "space" as const, workspaceId: SPACE },
+      { kind: "project" as const, projectId: PROJECT },
+      { kind: "junction" as const, workspaceId: SPACE, projectId: PROJECT },
+    ]) {
+      const read = await readState(ALICE, await boardOf(place));
+      expect(read.status).toBe(200);
+      expect(read.body.place).toEqual(place);
+    }
+  });
+
+  it("answers null for a view that is no place's board", async () => {
+    // An ordinary whiteboard, a place's Home and a desktop session surface.
+    for (const [type, metadata] of [
+      ["whiteboard", "{}"],
+      ["bento", '{"scopedSurface": true}'],
+      ["whiteboard", `{"scopedSurface": true, "sessionId": "${randomUUID()}"}`],
+    ]) {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, type, category, name, workspace_id, project_id, user_id, metadata)
+         values ($1, $2, 'canvas', 'other', $3, $4, $5, $6::jsonb)`,
+        // A project of its own per row keeps clear of the board index.
+        [id, type, SPACE, randomUUID(), ALICE, metadata]
+      );
+      const read = await readState(ALICE, id);
+      expect(read.status).toBe(200);
+      expect(read.body.place).toBeNull();
+    }
+  });
+
+  it("tells a project member its board's place, and nobody outside", async () => {
+    const place = { kind: "project" as const, projectId: PROJECT };
+    const id = await boardOf(place);
+    expect((await readState(BOB, id)).body.place).toEqual(place);
+    for (const outsider of [CAROL, DAN])
+      expect((await readState(outsider, id)).status).toBe(404);
+  });
+
+  it("is never wider than the key: its bound space and its grant", async () => {
+    const space = { kind: "space" as const, workspaceId: SPACE };
+    const id = await boardOf(space);
+    expect((await readState(ALICE, id, SPACE)).status).toBe(200);
+    expect((await readState(ALICE, id, OTHER_SPACE)).status).toBe(404);
+
+    const grant = (permissions: string[], workspaceIds: string[]) =>
+      ({
+        scopes: [
+          { permissions, workspaceIds, projectIds: null, entityIds: null },
+        ],
+      }) as never;
+    // An app (pinned to spaces, holding view.read) reaches the door ...
+    const path = `/whiteboards/${id}/state`;
+    expect(restDoorAllowed("GET", path, grant(["view.read"], [SPACE]))).toBe(
+      true
+    );
+    expect(
+      restDoorAllowed("GET", path, grant(["entity.*.read"], [SPACE]))
+    ).toBe(false);
+    // ... and reads only the rows its grant names.
+    const inGrant = await runWithGrant(grant(["view.read"], [SPACE]), () =>
+      readState(ALICE, id)
+    );
+    expect(inGrant.body.place).toEqual(space);
+    const outside = await runWithGrant(
+      grant(["view.read"], [OTHER_SPACE]),
+      () => readState(ALICE, id)
+    );
+    expect(outside.status).toBe(404);
   });
 });
 

@@ -26,7 +26,9 @@ describe("federated assertion policy", () => {
     process.env.DATABASE_URL ??=
       "postgresql://synap:test@localhost:5432/synap_test";
     ({ decodeShortLivedAssertion } = await import("./federation.js"));
-  });
+    // The import loads the whole federation router graph: on a busy CI shard
+    // that takes longer than vitest's 30 s default hook timeout.
+  }, 120_000);
 
   it("admits a signed assertion with a five-minute lifetime", () => {
     expect(
