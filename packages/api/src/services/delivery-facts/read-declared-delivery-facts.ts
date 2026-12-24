@@ -57,7 +57,6 @@ export async function readDeclaredDeliveryFacts(
       and(
         // Only the source's own package, approved: no other row sets the map.
         eq(capabilities.approved, true),
-        eq(capabilities.templateKey, packageKey),
         sql`${capabilities.metadata} -> ${DELIVERY_FACTS_METADATA_KEY} ->> 'source' = ${source}`
       )
     )
