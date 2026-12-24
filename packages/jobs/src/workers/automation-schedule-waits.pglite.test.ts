@@ -165,12 +165,11 @@ beforeAll(async () => {
     create unique index uq_waits_waiting on waits
       (subject_type, subject_id, subject_part, until_ref, until_to, (("then"->>'kind')))
       nulls not distinct where state = 'waiting';
-    create table drop_moves (n int);
     create function drop_first_move() returns trigger language plpgsql as $$
       begin
         if old.next_run_at is distinct from new.next_run_at
-           and exists (select 1 from drop_moves) then
-          delete from drop_moves;
+           and current_setting('s5b.drop_move', true) = 'on' then
+          perform set_config('s5b.drop_move', 'off', false);
           return null;
         end if;
         return new;
@@ -185,7 +184,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_claims; delete from waits; delete from events; delete from skills; delete from users; delete from drop_moves;"
+    "delete from automations; delete from automation_runs; delete from automation_claims; delete from waits; delete from events; delete from skills; delete from users; select set_config('s5b.drop_move', 'off', false);"
   );
   h.sent.length = 0;
 });
@@ -233,7 +232,7 @@ describe("a cron slot's Wait", () => {
     const waitId = await armSlot(id);
     // The poll fires slot T but its move is not in yet when the Wait comes
     // (it crashed after the run door, or the Wait landed in between).
-    await h.client!.exec("insert into drop_moves values (1)");
+    await h.client!.exec("select set_config('s5b.drop_move', 'on', false)");
     await handleAutomationCronScheduler();
     expect((await nextRunAtOf(id)).getTime()).toBe(SLOT_MS);
 
