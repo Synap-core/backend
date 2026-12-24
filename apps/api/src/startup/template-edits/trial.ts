@@ -483,6 +483,67 @@ async function acceptAsBefore(which: Which): Promise<void> {
   }
 }
 
+/**
+ * The same pod on the next version it really ran: the saved pod is opened on
+ * THIS checkout, started twice, its waiting updates accepted, started again,
+ * and saved under its name. Nobody edits: what a start undoes stays undone.
+ */
+export function startedOnTheNext(theRows: EditRow[], name: string): void {
+  rows = theRows;
+  templates = [...new Set(rows.map((r) => r.template))];
+  needed = withRequired();
+  it("lives on", async () => {
+    onlyTheCatalogAnswers();
+    oldPod = name;
+    const wanted = await openOldPod();
+    const from = JSON.parse(
+      gunzipSync(
+        readFileSync(join(FIXTURES, "pods", `${name}.json.gz`))
+      ).toString("utf8")
+    ) as OldPod;
+    const standing = new Map(wanted);
+    let photo = await photos();
+    const look = async (when: string) => {
+      for (const [row, was] of standing) {
+        const now = stable(await see(spaces.get(row.template)!, row.edit));
+        if (now === was) continue;
+        notes.push(`STEP ${when}: put back ${say(row.edit)}`);
+        standing.delete(row);
+      }
+      const next = await photos();
+      for (const slug of templates)
+        notes.push(
+          ...changes(photo.get(slug)!, next.get(slug)!).map(
+            (c) => `STEP ${when}: changed ${slug} ${c.slice(0, 300)}`
+          )
+        );
+      photo = next;
+    };
+    notes.push(`STEP edits standing before: ${standing.size}`);
+    await look("migrations");
+    await catalogServes("live");
+    await start();
+    await look("first start");
+    await start();
+    await look("second start");
+    await acceptAsBefore("live");
+    await start();
+    await look("updates accepted");
+    notes.push(`STEP edits standing after: ${standing.size}`);
+    for (const slug of needed) {
+      const pkg = await standingOf(slug);
+      notes.push(
+        `STEP ends: ${slug} at ${pkg?.installedVersion ?? "no version"}, ${pkg?.hasUpdate ? "behind" : "up to date"}${pkg?.reason ? `, ${pkg.reason}` : ""}`
+      );
+    }
+    printPod(name, {
+      ...from,
+      notes,
+      data: await savePod(),
+    });
+  }, 900_000);
+}
+
 let oldPod: string | undefined;
 /** The person makes again, last, each edit the old software put back. */
 let redo = false;
