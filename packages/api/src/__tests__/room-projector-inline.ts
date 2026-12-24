@@ -35,6 +35,17 @@ export function roomProjectorInline(query: Query, handedOff: string[] = []) {
       const subjectId = row.subject_key.slice(row.subject_key.indexOf(":") + 1);
       await run(subjectType!, action!, subjectId, {});
     }
+    // A slot's or a session's status move is owed on the transition outbox.
+    const moves = await query<{
+      transition_id: string;
+      transition: { subjectType: string; subjectId: string };
+    }>(`select transition_id, transition from lifecycle_transition_outbox`);
+    for (const move of moves.rows) {
+      if (delivered.has(move.transition_id)) continue;
+      delivered.add(move.transition_id);
+      const { subjectType, subjectId } = move.transition;
+      await run(subjectType, "transition", subjectId, {});
+    }
     for (const sessionId of handedOff.splice(0)) {
       await run("focus_session", "needs_you_raised", sessionId, {});
     }

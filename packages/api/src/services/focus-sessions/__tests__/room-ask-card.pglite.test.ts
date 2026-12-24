@@ -134,7 +134,8 @@ const { withEscalationSlot } = await import("../evaluations/record.js");
 const { postChannelMessage } = await import("../../messaging/post-message.js");
 const { completeFocusSession } = await import("../complete-session.js");
 const { newlyOwedSlots } = await import("../notify-needs-you.js");
-const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
+const { openRoomQuestionConditions, openRoomQuestionIn, db, drizzleSql } =
+  await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
 const { registerFocusSessionExecutors } =
@@ -1022,4 +1023,91 @@ describe("every born ask owes one slot_asked fact", () => {
     );
     return id;
   }
+
+  // ── ENDED: the card converges from its slot ──────────────────────────────
+
+  const metaOf = async (channelId: string) =>
+    (await room(channelId))[0]!.metadata.roomPost!;
+  const patchSlot = (sessionId: string, patch: Partial<ExpectedOutput>) =>
+    updateExpectedOutputsLocked(sessionId, (current) =>
+      current.map((o, i) => (i === 0 ? { ...o, ...patch } : o))
+    );
+  const openIn = async (channelId: string) =>
+    (
+      (await db.execute(
+        drizzleSql`select count(*)::int as n from messages where channel_id = ${channelId}::uuid and ${drizzleSql.join(openRoomQuestionConditions(), drizzleSql` and `)}`
+      )) as unknown as { rows: Array<{ n: number }> }
+    ).rows[0]!.n;
+
+  it("answered: the card is stamped from the slot, once", async () => {
+    const { sessionId, channelId } = await seedCard();
+    const answer = {
+      text: "Yes",
+      messageId: null,
+      answeredBy: OWNER,
+      answeredAt: new Date().toISOString(),
+      value: { type: "confirm" as const, confirmed: true },
+    };
+    await patchSlot(sessionId, { answer, owner: undefined });
+    await projectRoomAsks(sessionId);
+    const first = await metaOf(channelId);
+    expect(first).toMatchObject({
+      state: "approved",
+      answer: { text: "Yes", answeredBy: OWNER },
+    });
+    // CONTROL: without the "already terminal" skip the second words land.
+    await patchSlot(sessionId, { answer: { ...answer, text: "No" } });
+    await projectRoomAsks(sessionId);
+    expect(await metaOf(channelId)).toEqual(first);
+  });
+
+  const retired = (retiredReason: ExpectedOutput["retiredReason"]) => ({
+    retiredAt: new Date().toISOString(),
+    retiredReason,
+  });
+
+  it("lapsed: state expired, closed withdrawn, one line across redeliveries", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await patchSlot(sessionId, retired("lapsed"));
+    await projectRoomAsks(sessionId);
+    // CONTROL: with no key on the line the second delivery posts a second.
+    await projectRoomAsks(sessionId);
+    const rows = await rowsOf(channelId);
+    const card = rows.find((r) => r.metadata?.roomPost?.kind === "question")!;
+    expect(card.metadata.roomPost).toMatchObject({
+      state: "expired",
+      closed: { reason: "withdrawn" },
+    });
+    expect(rows.filter((r) => r.id !== card.id)).toHaveLength(1);
+  });
+
+  it("superseded: state superseded, closed withdrawn", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await patchSlot(sessionId, retired("superseded"));
+    expect(await metaOf(channelId)).toMatchObject({
+      state: "superseded",
+      closed: { reason: "withdrawn" },
+    });
+  });
+
+  it("a session that ends closes its slot's card session_ended, the slot still owed", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await completeFocusSession({ sessionId, userId: OWNER });
+    const meta = await metaOf(channelId);
+    expect(meta.closed).toMatchObject({ reason: "session_ended" });
+    expect(meta).not.toHaveProperty("state");
+  });
+
+  it("a card with a terminal state alone is not open", async () => {
+    const { sessionId, channelId } = await seed([]);
+    await askAgain(channelId, "Ship today?");
+    expect(await openIn(channelId)).toBe(1);
+    // CONTROL: without the predicate's `state` clause this stays 1.
+    await q(
+      `update messages set metadata = jsonb_set(metadata, '{roomPost,state}', '"resolved"') where channel_id = $1`,
+      [channelId]
+    );
+    expect(await openIn(channelId)).toBe(0);
+    expect(sessionId).toBeTruthy();
+  });
 });

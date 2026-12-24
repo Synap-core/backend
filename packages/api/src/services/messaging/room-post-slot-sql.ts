@@ -1,5 +1,20 @@
-import { drizzleSql, type SQL } from "@synap/database";
-import type { RoomPostSlotRef } from "./room-post-kind.js";
+import { drizzleSql, messages, type SQL } from "@synap/database";
+import {
+  ROOM_POST_META_KEY,
+  type RoomPostMeta,
+  type RoomPostSlotRef,
+} from "./room-post-kind.js";
+
+/** The `{roomPost,<key>}` JSONB path of one stamp on a room post. */
+export function roomPostPath(key: keyof RoomPostMeta): string {
+  return `{${ROOM_POST_META_KEY},${key}}`;
+}
+
+/** SQL: the room post carries no stamp under `key`. */
+export function roomPostLacks(key: keyof RoomPostMeta): SQL {
+  // A typed key, inlined as a literal like every other `?` test here.
+  return drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? ${drizzleSql.raw(`'${key}'`)})`;
+}
 
 /**
  * SQL: `metadata` with its `roomPost` slot ref replaced by `ref`, for a card

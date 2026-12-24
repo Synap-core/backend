@@ -171,6 +171,7 @@ import {
   type BlockedSlotRef,
 } from "./block-guidelines.js";
 import { settleSessionNeedsYou } from "./notify-needs-you.js";
+import { projectRoomAsksNow } from "./room-projector.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -1539,7 +1540,7 @@ function withoutStaleRelay(prior: OutputItem, next: OutputItem): OutputItem {
 
 /**
  * The labels whose waiting relay a write dropped — its room question still
- * carries the stamp (`dropPendingRelayStamps`). Pure.
+ * carries the stamp until the room projector mirrors the slot. Pure.
  */
 export function droppedRelayLabels(
   before: readonly OutputItem[],
@@ -4484,16 +4485,14 @@ const applySessionUpdate = async (
     });
   }
 
-  // A relay this write made stale (the ask changed, or the slot left the
-  // person) leaves its room question too, so nobody confirms it there.
-  if (mutatesOutputs && existing.channelId) {
-    const stale = droppedRelayLabels(outputsBefore, outputsAfter);
-    if (stale.length > 0) {
-      const { dropPendingRelayStamps } = await import("./session-answer.js");
-      for (const label of stale) {
-        await dropPendingRelayStamps(existing.channelId, label);
-      }
-    }
+  // A card this write made stale (a relay waiting on an ask that changed, the
+  // agent's own question withdrawn) converges before the pointer is settled.
+  if (
+    mutatesOutputs &&
+    (ownAskWithdrawnOwed ||
+      droppedRelayLabels(outputsBefore, outputsAfter).length > 0)
+  ) {
+    await projectRoomAsksNow(sessionId);
   }
 
   // Its record, owed with the withdrawal: delivered now (never throws; the
