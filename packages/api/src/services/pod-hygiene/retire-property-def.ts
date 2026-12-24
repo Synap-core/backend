@@ -61,7 +61,11 @@ import {
   insertPendingProposal,
   neededSystemFields,
 } from "@synap/database";
-import { entityPropertyIndex, profiles } from "@synap/database/schema";
+import {
+  entityPropertyIndex,
+  profiles,
+  ProfileScope,
+} from "@synap/database/schema";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import { assertProfileSchemaWrite } from "../../utils/profile-schema-write-access.js";
@@ -232,7 +236,7 @@ export async function inspectPropertyDefRetirement(defId: string): Promise<{
     .where(
       and(
         eq(profileProperties.propertyDefId, def.id),
-        eq(profiles.scope, "system")
+        eq(profiles.scope, ProfileScope.SYSTEM)
       )
     );
   const neededBy = systemKinds
