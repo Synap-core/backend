@@ -769,10 +769,10 @@ function PersonalityMenu({
 /**
  * A person's Synap AI with no access yet (its key holds no grant: apps
  * cannot chat with it): the ONE access chooser, inline (`AgentAccessChooser`,
- * founder 19 Dec 2026): Normal pre-selected (the declared AI default,
- * ui-composition §12), Ask first, Read & suggest; never Full access for an
- * AI. Connect saves the preset as its one limit (`useAgentGrants`) and its
- * posture, with the proof of presence. The area levels and the
+ * founder 19 Dec 2026): the roles, Normal pre-selected (the declared AI
+ * default, ui-composition §12), never Full access for an AI. Connect gives
+ * the role as its one limit (`useAgentGrants`) and saves how its writes
+ * land, with the proof of presence. The area levels and the
  * kind-by-kind rows are one step away, under Customise.
  */
 export function SynapAiConnect({

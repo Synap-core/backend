@@ -10,6 +10,7 @@
  * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
+import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
@@ -618,7 +619,8 @@ export async function applyPackagePostWorkspace(
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},
-          ctx
+          ctx,
+          cap.definition ? {} : { catalogSource: SYNAP_CATALOG }
         );
         // A governed write inside it that only FILED a proposal created
         // nothing yet: report it `proposed`, so a version stamp that requires
@@ -655,8 +657,11 @@ export async function applyPackagePostWorkspace(
     const { automationsRouter } = await import("../routers/automations.js");
     const { findTemplateAutomationRow } =
       await import("./automations/template-automation-row.js");
-    const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
-      await import("./automations/server-metadata.js");
+    const {
+      withoutServerOwnedAutomationMetadata,
+      stampInstalledByPackage,
+      stampAsInstalled,
+    } = await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
     const autos: unknown[] = [];
     // The package this apply installs (`_meta.slug`; an added source's is
@@ -719,6 +724,7 @@ export async function applyPackagePostWorkspace(
             (updated as { status?: string } | undefined)?.status !== "proposed"
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
+            await stampAsInstalled(existing.id);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -759,6 +765,7 @@ export async function applyPackagePostWorkspace(
         };
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
+          await stampAsInstalled(created.id);
         }
         autos.push(
           created.status === "proposed"

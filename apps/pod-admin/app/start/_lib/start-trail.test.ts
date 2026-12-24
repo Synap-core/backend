@@ -16,12 +16,13 @@ import {
 } from "./start-model";
 
 describe("the one-flow trail", () => {
-  it("runs intent, tools, projects, apps, access: five pages, done is none", () => {
+  it("runs intent, tools, projects, apps, ai, access: six pages, done is none", () => {
     expect(STEPS_WITH_PAGE).toEqual([
       "start:intent",
       "start:tools",
       "start:projects",
       "start:apps",
+      "start:ai",
       "start:access",
     ]);
     expect(START_STEP_IDS.at(-1)).toBe("start:done");
@@ -32,14 +33,15 @@ describe("the one-flow trail", () => {
     ["start:tools", 2, "/start/tools"],
     ["start:projects", 3, "/start/projects"],
     ["start:apps", 4, "/start/apps"],
-    ["start:access", 5, "/start/access"],
-  ] as const)("%s is step %i of 5 at %s", (step, n, href) => {
-    expect(startStepNumber(step)).toEqual({ n, of: 5 });
+    ["start:ai", 5, "/start/ai"],
+    ["start:access", 6, "/start/access"],
+  ] as const)("%s is step %i of 6 at %s", (step, n, href) => {
+    expect(startStepNumber(step)).toEqual({ n, of: 6 });
     expect(startStepHref(step)).toBe(href);
   });
 
   it("defaults is off the trail: it reads as the last step, its page stays", () => {
-    expect(startStepNumber("start:defaults")).toEqual({ n: 5, of: 5 });
+    expect(startStepNumber("start:defaults")).toEqual({ n: 6, of: 6 });
     expect(startStepHref("start:defaults")).toBe("/start/defaults");
   });
 
@@ -63,20 +65,35 @@ describe("stepCountsOf", () => {
 
   it("reads the counts the router nests under facts", () => {
     expect(
-      stepCountsOf(state({ toolsInstalled: 3, projectsCount: 2, waysIn: 1 }))
-    ).toEqual({ toolsInstalled: 3, projectsCount: 2 });
+      stepCountsOf(
+        state({
+          toolsInstalled: 3,
+          projectsCount: 2,
+          waysIn: 1,
+          agentsConnected: 4,
+        })
+      )
+    ).toEqual({ toolsInstalled: 3, projectsCount: 2, agentsConnected: 4 });
   });
 
   it("keeps 0 (an empty pod) apart from null (a failed read)", () => {
     expect(
-      stepCountsOf(state({ toolsInstalled: 0, projectsCount: null, waysIn: 0 }))
-    ).toEqual({ toolsInstalled: 0, projectsCount: null });
+      stepCountsOf(
+        state({
+          toolsInstalled: 0,
+          projectsCount: null,
+          waysIn: 0,
+          agentsConnected: 0,
+        })
+      )
+    ).toEqual({ toolsInstalled: 0, projectsCount: null, agentsConnected: 0 });
   });
 
   it("is null when the pod sends no facts", () => {
     expect(stepCountsOf(state(null))).toEqual({
       toolsInstalled: null,
       projectsCount: null,
+      agentsConnected: null,
     });
   });
 });
