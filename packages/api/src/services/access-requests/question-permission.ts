@@ -14,11 +14,9 @@
  * question that offers real choices files nothing and stays the person's card.
  *
  * Close: Allow, in the same `onAllowed` step, retires the open permission
- * questions of THIS KEY that waited on what it allowed, through THE close a
- * Wait uses (`closeAsk`: the one slot door, under the session's lock, a
- * receipt on the slot) and says so in the session's room. "What it allowed"
- * is what the request asked AND the key now holds, re-read through the gates
- * (`accessGapOf`) after the decision: "Allow less…" grants less than was asked.
+ * questions that waited on what it allowed, through THE close a Wait uses
+ * (`closeAsk`: the one slot door, under the session's lock, a receipt on the
+ * slot) and says so in the session's room.
  */
 
 import {
@@ -47,7 +45,7 @@ import {
 } from "@synap-core/types/grants";
 import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn } from "@synap-core/types/units";
-import { accessGapOf, fileAccessRequest, loadKeyGates } from "./refusals.js";
+import { fileAccessRequest } from "./refusals.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
 import { closeAsk, ownerWords } from "../focus-sessions/close-ask.js";
 
@@ -76,40 +74,27 @@ const isPermissionQuestion = (slot: ExpectedOutput): boolean =>
 
 /**
  * The permission a question names in its STRUCTURED field (`blockerKey`, in
- * the grant grammar), in the canonical spelling every request stores
- * (`entity.update` is `entity.*.update`), or null. Never guessed from `why`,
- * the label or the ask. Pure.
+ * the grant grammar), or null. Never guessed from `why`, the label or the
+ * ask. Pure.
  */
 export function permissionNamedBy(slot: ExpectedOutput): string | null {
   const key = typeof slot.blockerKey === "string" ? slot.blockerKey.trim() : "";
   if (!key) return null;
   const valid = normalizeRequestPermissions([key]);
-  return valid.length === 1 ? valid[0]! : null;
-}
-
-/** The key's open request for what THIS session was refused. */
-export interface RefusedRequest {
-  readonly id: string;
-  readonly permissions: readonly string[];
+  return valid.length === 1 && valid[0] === key ? key : null;
 }
 
 /**
- * The key's ONE open request these questions join; its id, or undefined
- * (nothing to join: the questions stay as asked). The fold joins EVERY
- * permission question of a write to one request, so each must be asked by it:
- *
- *  - one that names no permission is about what the session was refused
- *    (`refused`); with no refusal on file, nothing says what it asks;
- *  - one that names a permission the refused request asks already joins it;
- *  - one that names another is filed (merged into the key's open request, at
- *    most one per key), unless it offers real choices or the key already
- *    holds that permission (nothing to grant).
- *
- * A failed filing is logged, never stops the write.
+ * The key's ONE open request for the permissions these questions name, filed
+ * (or merged into the open one) when none holds them yet; its id, or
+ * undefined (nothing filed: the questions stay as asked). Files only when
+ * EVERY permission question of the write names its permission and offers no
+ * real choice: the fold joins every permission question of a write to one
+ * request, so one unnamed question would ride along unasked. A failed filing
+ * is logged, never stops the write.
  */
 export async function fileRequestForPermissionQuestions(
-  slots: readonly ExpectedOutput[],
-  refused?: RefusedRequest
+  slots: readonly ExpectedOutput[]
 ): Promise<string | undefined> {
   const questions = slots.filter(isPermissionQuestion);
   if (questions.length === 0) return undefined;
@@ -118,21 +103,10 @@ export async function fileRequestForPermissionQuestions(
   const named: string[] = [];
   for (const q of questions) {
     const p = permissionNamedBy(q);
-    if (!p && refused) continue;
-    if (
-      p &&
-      refused &&
-      missingPermissions([p], refused.permissions).length === 0
-    )
-      continue;
     if (!p || offersRealChoices(q)) return undefined;
     named.push(p);
   }
-  if (named.length === 0) return refused?.id;
   try {
-    const gates = await loadKeyGates(keyId);
-    if (!gates || named.some((p) => accessGapOf(gates, [p]).all.length === 0))
-      return undefined;
     const filed = await fileAccessRequest({
       keyId,
       permissions: named,
@@ -156,25 +130,18 @@ export async function fileRequestForPermissionQuestions(
 interface WaitingQuestion {
   sessionId: string;
   slot: { key: string | null; label: string | null };
-  permission: string;
+  permission: string | null;
 }
 
 /**
  * Close the open questions of the request's key that waited on what its
  * Allow granted: a question still the person's, on a missing `permission`,
- * with no real choice, and
- *
- *  - one that NAMES its permission: that one was granted, and THIS key posed
- *    it (the key on its `slot_asked` fact; the same agent's other key is
- *    another key) or was refused it in this session;
- *  - one that names none: only in a session this key was refused in
- *    (`access_refusals.last_session_id`), once the key holds everything it
- *    was refused there. Nothing else says what it asked, so it stays.
- *
- * Granted = the request asked it and the key holds it now. Each closes
- * through the one slot door with a receipt (`resolvedBy.ref`
- * `access_request:<id>`, `to: "allowed"`) and a line in its room. Never
- * throws: the Allow already landed. Returns how many closed.
+ * with no real choice, that the key's agent posed (its `slot_asked` fact) or
+ * that sits in a session the key was refused one of these permissions in
+ * (`access_refusals.last_session_id`); one that NAMES another permission
+ * stays. Each closes through the one slot door with a receipt
+ * (`resolvedBy.ref` `access_request:<id>`, `to: "allowed"`) and a line in its
+ * room. Never throws: the Allow already landed. Returns how many closed.
  */
 export async function closeQuestionsAllowedBy(
   requestId: string,
@@ -196,15 +163,11 @@ export async function closeQuestionsAllowedBy(
       .where(eq(apiKeys.id, req.apiKeyId))
       .limit(1);
     if (!key) return 0;
-    // The key's real access after the decision, never the request's list.
-    const gates = await loadKeyGates(req.apiKeyId);
-    if (!gates) return 0;
-    const holdsNow = (p: string) => accessGapOf(gates, [p]).all.length === 0;
-    const granted = (p: string) =>
-      missingPermissions([p], req.permissions).length === 0 && holdsNow(p);
+    const granted = req.permissions;
+    const covered = (p: string) =>
+      missingPermissions([p], granted).length === 0;
 
-    // Where the key's agent posed a permission question (by session + label),
-    // and with which key. New words on an open question are not a new asker.
+    // Where the key's agent posed a permission question (by session + label).
     const since = new Date(now.getTime() - ASKED_WINDOW_DAYS * DAY_MS);
     const posed = await readEvents(
       { types: [FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE], since },
@@ -216,37 +179,25 @@ export async function closeQuestionsAllowedBy(
             and(
               ev.where,
               drizzleSql`${ev.c.data} ->> 'askedByAgentUserId' = ${key.userId}`,
-              drizzleSql`${ev.c.data} ->> 'blockedReason' = 'permission'`,
-              drizzleSql`${ev.c.data} ->> 'repose' IS DISTINCT FROM 'true'`
+              drizzleSql`${ev.c.data} ->> 'blockedReason' = 'permission'`
             )
           )
           .orderBy(desc(ev.c.timestamp))
           .limit(CLOSE_SESSIONS_MAX)
     );
-    // Newest first: the last poser of a label is its asker. null = a fact
-    // from before the key was recorded.
-    const posers = new Map<string, Map<string, string | null>>();
+    const labelsBySession = new Map<string, Set<string>>();
     for (const row of posed) {
-      const d = row.data as {
-        sessionId?: unknown;
-        expectedLabel?: unknown;
-        askedByApiKeyId?: unknown;
-      };
+      const d = row.data as { sessionId?: unknown; expectedLabel?: unknown };
       if (
         typeof d.sessionId !== "string" ||
         typeof d.expectedLabel !== "string"
       )
         continue;
-      const byLabel =
-        posers.get(d.sessionId) ?? new Map<string, string | null>();
-      if (!byLabel.has(d.expectedLabel))
-        byLabel.set(
-          d.expectedLabel,
-          typeof d.askedByApiKeyId === "string" ? d.askedByApiKeyId : null
-        );
-      posers.set(d.sessionId, byLabel);
+      const set = labelsBySession.get(d.sessionId) ?? new Set<string>();
+      set.add(d.expectedLabel);
+      labelsBySession.set(d.sessionId, set);
     }
-    // Where the key was refused, and everything it was refused there.
+    // Where the key was refused one of these permissions.
     const refused = await db
       .select({
         sessionId: accessRefusals.lastSessionId,
@@ -255,14 +206,12 @@ export async function closeQuestionsAllowedBy(
       .from(accessRefusals)
       .where(eq(accessRefusals.apiKeyId, req.apiKeyId))
       .limit(CLOSE_SESSIONS_MAX);
-    const refusedIn = new Map<string, string[]>();
-    for (const r of refused)
-      if (r.sessionId)
-        refusedIn.set(r.sessionId, [
-          ...(refusedIn.get(r.sessionId) ?? []),
-          ...r.permissions,
-        ]);
-    const ids = [...new Set([...posers.keys(), ...refusedIn.keys()])];
+    const refusedIn = new Set(
+      refused
+        .filter((r) => r.sessionId && r.permissions.some((p) => covered(p)))
+        .map((r) => r.sessionId as string)
+    );
+    const ids = [...new Set([...labelsBySession.keys(), ...refusedIn])];
     if (ids.length === 0) return 0;
 
     // SESSION-KIND-LENS-EXEMPT: reads the owner's stored questions (id + expectedOutputs + room) to retire the ones an Allow settles; no session row reaches a consumer.
@@ -286,30 +235,15 @@ export async function closeQuestionsAllowedBy(
         if (!slot || !isPermissionQuestion(slot) || offersRealChoices(slot))
           continue;
         if (!isOwedByYouIn(slot, outputs) || slot.answer) continue;
-        // Another agent's question, or this agent's through another key.
-        if (slot.askedBy && slot.askedBy !== key.userId) continue;
-        const poser = posers.get(s.id)?.get(slot.label) ?? null;
-        if (poser && poser !== req.apiKeyId) continue;
-        const refusedHere = refusedIn.get(s.id) ?? [];
         const named = permissionNamedBy(slot);
-        if (
-          named &&
-          !poser &&
-          missingPermissions([named], refusedHere).length > 0
-        )
-          continue;
-        const permission = named
-          ? granted(named)
-            ? named
-            : undefined
-          : refusedHere.every(holdsNow)
-            ? refusedHere.find(granted)
-            : undefined;
-        if (!permission) continue;
+        // One that names another permission waits on something else.
+        if (named && !covered(named)) continue;
+        const byAgent = labelsBySession.get(s.id)?.has(slot.label) ?? false;
+        if (!byAgent && !refusedIn.has(s.id)) continue;
         waiting.push({
           sessionId: s.id,
           slot: { key: slot.key ?? null, label: slot.label ?? null },
-          permission,
+          permission: named ?? granted[0] ?? null,
           channelId: s.channelId,
           userId: s.userId,
         });
@@ -367,7 +301,7 @@ async function tellRoomAllowed(
     userId: string;
     channelId: string | null;
     slot: { key: string | null; label: string | null };
-    permission: string;
+    permission: string | null;
   },
   requestId: string
 ): Promise<void> {
@@ -376,7 +310,7 @@ async function tellRoomAllowed(
     const words = await ownerWords(w.userId);
     const line = askAllowedRoomLine(
       w.slot.label?.trim() || "the question",
-      permissionLabel(w.permission),
+      w.permission ? permissionLabel(w.permission) : "the access it asked for",
       { locale: words.locale }
     );
     const { roomLine } = await import("../playbooks/stage-child.js");

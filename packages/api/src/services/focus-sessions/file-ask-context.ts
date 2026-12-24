@@ -47,10 +47,7 @@ import {
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
-import {
-  fileRequestForPermissionQuestions,
-  type RefusedRequest,
-} from "../access-requests/question-permission.js";
+import { fileRequestForPermissionQuestions } from "../access-requests/question-permission.js";
 import {
   ASK_OPEN_PER_SESSION_CAP,
   ASK_PER_AGENT_PER_DAY_CAP,
@@ -281,9 +278,8 @@ const logger = createLogger({ module: "file-ask-context" });
  * (`access_refusals.last_session_id`, 0484) whose permissions overlap the
  * request's: a `permission` ask about anything else (a governance rule, a
  * permission nothing refused here) stays a card unless it NAMES its permission
- * and the key lacks it (`fileRequestForPermissionQuestions`: the pod files
- * the request itself, then the question joins it). A question that names a
- * permission never joins a request that does not ask it. The key is the request's
+ * and the key never had it (`fileRequestForPermissionQuestions`: the pod files
+ * the request itself, then the question joins it). The key is the request's
  * own (`getRequestApiKeyId`): a session login reads nothing. A failed read
  * files the question as asked (logged), never stops the write.
  */
@@ -297,22 +293,21 @@ async function readOpenAccessRequestFor(
     return undefined;
   const keyId = getRequestApiKeyId();
   if (!keyId) return undefined;
-  const refused = sessionId
+  // No refusal of this session to join: a question that NAMES the permission
+  // (structured, never prose) files the key's request itself, then joins it.
+  const joined = sessionId
     ? await readRefusedRequest(sessionId, keyId)
     : undefined;
-  return fileRequestForPermissionQuestions(slots, refused);
+  return joined ?? (await fileRequestForPermissionQuestions(slots));
 }
 
 async function readRefusedRequest(
   sessionId: string,
   keyId: string
-): Promise<RefusedRequest | undefined> {
+): Promise<string | undefined> {
   try {
     const [open] = await db
-      .select({
-        id: accessRequests.id,
-        permissions: accessRequests.permissions,
-      })
+      .select({ id: accessRequests.id })
       .from(accessRequests)
       .innerJoin(
         accessRefusals,
@@ -329,7 +324,7 @@ async function readRefusedRequest(
         )
       )
       .limit(1);
-    return open;
+    return open?.id;
   } catch (err) {
     logger.warn(
       { err },
