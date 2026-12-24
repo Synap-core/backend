@@ -417,14 +417,14 @@ const EXPECTED: Record<Item, string[][]> = {
   "passed over: view": [
     [ASKS, ASKS, ASKS],
     [ASKS, ASKS, ASKS],
-    [ASKS, YES, ASKS],
-    [ASKS, YES, ASKS],
+    [ASKS, ASKS, ASKS],
+    [ASKS, ASKS, ASKS],
   ],
   "passed over, only new: view": [
     [YES, YES, YES],
     [ASKS, ASKS, YES],
-    [ASKS, YES, YES],
-    [ASKS, YES, YES],
+    [ASKS, ASKS, YES],
+    [ASKS, ASKS, YES],
   ],
 };
 
