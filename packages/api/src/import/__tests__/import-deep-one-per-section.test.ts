@@ -87,7 +87,10 @@ describe("a section of a note gives at most one record", () => {
       FILLER,
     ].join("\n");
     const out = await run(body, [
-      record("Graviton", "What about gravity, and how to link it"),
+      record(
+        "Gravity and quantum theory",
+        "What about gravity, and how to link it to quantum theory"
+      ),
       record("Read about it", "Read about the graviton this week", "task"),
     ]);
     expect(out).toEqual({ made: ["Read about it"], folded: 1 });
@@ -104,7 +107,7 @@ describe("a section of a note gives at most one record", () => {
       FILLER,
     ].join("\n");
     const out = await run(body, [
-      record("Twelve", "## Fermions: twelve of them"),
+      record("Twelve fermions", "Fermions: twelve of them"),
       record("Proton", "A proton is two up quarks and one down"),
     ]);
     expect(out).toEqual({ made: ["Proton"], folded: 1 });
