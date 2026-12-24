@@ -203,12 +203,20 @@ export function openIn(target: ExitTarget): Exit {
  * session's `room` reads `/open/session/<id>?view=room`, and the session page
  * opens its room beside on arrival (finding fe236a17: it opened the session
  * page only). An unknown view is dropped, never forwarded raw.
+ *
+ * `decision-set` is the needs-you union's grouped decisions row: its `id` is
+ * the decision ids, comma separated, and its page is Review's one-press set
+ * (`/review?decisions=`, `decision-set.tsx`), never an object page.
  */
 export function objectDoorExit(door: {
   kind: string;
   id: string;
   view?: string;
 }): Exit {
+  if (door.kind === "decision-set") {
+    const ids = door.id.split(",").map(encodeURIComponent).join(",");
+    return web(`/review?decisions=${ids}`);
+  }
   return openIn({
     kind: "object",
     objectKind: door.kind,

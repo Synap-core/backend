@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 190,
+  "eventCount": 192,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2738,7 +2738,8 @@
                 "type": "object",
                 "properties": {
                   "door": { "type": "string" },
-                  "label": { "type": "string" }
+                  "label": { "type": "string" },
+                  "ref": { "type": "string" }
                 },
                 "required": ["door", "label"]
               },
@@ -2794,6 +2795,30 @@
           "liftedAt": { "type": "string" }
         },
         "required": ["sessionId", "blockId", "cause", "liftedAt"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "ACCESS_REQUEST_DECIDED",
+      "type": "access_request.decided.completed",
+      "label": "Access request decided",
+      "domain": "Access",
+      "description": "A person allowed or dismissed an access request.",
+      "subject": { "type": "access_request", "id": "the request" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": false,
+      "waitable": true,
+      "filterKeys": ["decidedByUserId", "requestId", "status"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": { "type": "string" },
+          "status": { "type": "string", "enum": ["allowed", "dismissed"] },
+          "decidedByUserId": { "type": "string" }
+        },
+        "required": ["requestId", "status", "decidedByUserId"],
         "additionalProperties": {}
       }
     },
@@ -5570,6 +5595,53 @@
       }
     },
     {
+      "key": "TRACK_MOVE_RECORDED",
+      "type": "track.move.recorded",
+      "label": "Goal move recorded",
+      "domain": "Tracks",
+      "description": "What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it.",
+      "subject": { "type": "track", "id": "the goal" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["fromId", "id", "mainGoalId", "sessions"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "fromId": { "type": "string" },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" }
+              },
+              "required": ["id", "name"]
+            }
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cuts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            }
+          },
+          "mainGoalId": { "type": ["string", "null"] }
+        },
+        "required": ["id", "fromId", "goals", "sessions", "cuts", "mainGoalId"]
+      }
+    },
+    {
       "key": "WAIT_SUPERSEDED",
       "type": "wait.superseded",
       "label": "Wait superseded",
@@ -5659,6 +5731,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "access_request",
       "command",
       "external_channel",
       "external_webhook",

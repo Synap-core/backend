@@ -40,6 +40,7 @@ import {
   resolveActionLabel,
   heldCannotRunCode,
   resolveCannotRunLine,
+  resolveNeedsYouItemCount,
   resolveObjectNoun,
   resolveRunnerStateLabel,
   resolveStatusLabel,
@@ -52,11 +53,14 @@ import {
   ASK_COPY,
   askCardSlotOf,
   askCardView,
+  askCauseKeyOf,
   isAskReviewLater,
   type AskCause,
 } from "@synap-core/types/ask";
 import { blockOfCannotRun } from "@synap-core/types/blocked";
 import { needsYouTotal } from "@synap-core/types/units";
+import { windowMs } from "@synap-core/types/time";
+import { REVIEW_SET_MAX_IDS } from "@synap-core/types/proposals";
 import { REVIEW_LATER_AFTER_MS } from "@synap-core/types/proposals/fate";
 import type { ClusterFoldCounts } from "../proposals/proposal-needs-you.js";
 import {
@@ -113,6 +117,12 @@ import {
   type LiveRunnerState,
   type WaitKind,
 } from "@synap-core/types/units";
+
+/**
+ * The target of the grouped decisions row: `id` is the decision ids, comma
+ * separated, exactly what `/review?decisions=` reads.
+ */
+export const DECISION_SET_TARGET_KIND = "decision-set";
 
 /** What a signal points AT — an object-nav address the browser can dispatch. */
 export interface SignalTarget {
@@ -265,7 +275,10 @@ export interface Signal {
   action?: NeedsYouAction;
   /** Human title, taken from data on the row — never composed ad hoc. */
   title: string;
-  /** How many underlying things this row stands for (1 unless a cluster). */
+  /**
+   * How many underlying things this row stands for: 1, unless a cluster, an
+   * owed ask others were merged into, or the grouped decisions row.
+   */
   count: number;
   occurredAt: Date;
   /** Object-nav address, or null when the source has no addressable target. */
@@ -391,6 +404,13 @@ export interface Signal {
    * and kind.
    */
   paramName?: string;
+  /**
+   * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
+   * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
+   * is then every ask this card stands for, itself and the ones merged into
+   * it. Absent when the ask names no cause, and on every other kind.
+   */
+  causeKey?: string;
   /**
    * Decision CLASS of a `proposal-cluster` signal, carried straight off the
    * cluster (which derives it through `proposalClassFields`, the one door) —
@@ -670,6 +690,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "keptOwedAt",
   "laterUntil",
   "paramName",
+  "causeKey",
   "class",
   "lifetimeHours",
   "reviewLater",
@@ -1038,6 +1059,18 @@ function notRunningAction(
     fix.label,
     fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off"
   );
+}
+
+/** See {@link signalFromPermissionSession}. */
+function notRunningWhy(
+  notRunning: PermissionSessionSignalInput["notRunning"],
+  code: ReturnType<typeof heldCannotRunCode>
+): string {
+  if (notRunning?.blockWhy) return notRunning.blockWhy;
+  if (code) return resolveCannotRunLine({ code });
+  const last = notRunning?.lastLine;
+  if (last) return `Last from ${last.from}: ${last.text}`;
+  return resolveWaitKindLabel("agent_not_running");
 }
 
 /** The block key every row a session owes shares. */
@@ -1477,6 +1510,13 @@ export interface OwedSlotSignalInput {
   laterUntil?: string;
   /** A param slot's param, straight from `listOwedSlots`. */
   paramName?: string;
+  /** The ask's cause, straight from `listOwedSlots`. */
+  causeKey?: string;
+  /**
+   * How many asks this one card stands for, itself included, when others were
+   * merged into it; straight from `listOwedSlots` (`needsYouLens`).
+   */
+  askCount?: number;
   /** Who asked and their name, straight from `listOwedSlots`. */
   askedBy?: string;
   askedByName?: string;
@@ -1542,6 +1582,9 @@ export interface OwedSlotSignalInput {
  *                                      (past) wears a "Back" mark (D3).
  *   paramName                       → `paramName` — the param a param slot
  *                                      asks for; the card adapter reads it.
+ *   causeKey                        → `causeKey` — one cause, one thing
+ *   askCount                        → `count` — the asks merged into this
+ *                                      card, itself included
  *   askedBy, askedByName            → `by` — the asker as a named mark, only
  *                                      when the pod can name it
  *   askCause                        → `askCause` — what raised it when no
@@ -1600,6 +1643,8 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "causeKey",
+  "askCount",
   "blocksOpenPr",
   // Read by the slot's class (`owedSlotClassOf`) AND carried: a returned ask
   // (the time is past) wears a "Back" mark on the phone (founder D3).
@@ -1663,7 +1708,8 @@ function owedInstant(owedSince: string): Date {
  * WITHHELD — the per-ask disclosure belongs to the ask's OWN row, which the
  * person sees the moment the draft is accepted (answering one accepts it):
  *   kind, icon, blockedReason, why, claimedDone, criterionKey, ref, ask,
- *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName →
+ *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName,
+ *   causeKey, askCount →
  *     one row stands for N asks, and any single ask's reason/pointer/answer
  *     region on it would misdescribe the other N-1. The row is a door to the
  *     session, where every ask renders in full.
@@ -1696,6 +1742,8 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "causeKey",
+  "askCount",
   "sessionStatus",
   "workspaceId",
   "subjectEntityId",
@@ -1814,7 +1862,8 @@ export function owedSlotClassOf(
  *
  * ONE ROW PER SLOT, never a cluster: a session owing three deliverables owes
  * three separately actionable things, and collapsing them would hide two behind
- * a count nobody can act on. `count: 1` says exactly that.
+ * a count nobody can act on. `count: 1` says exactly that; only asks MERGED
+ * into this one (one cause, one card) raise it (`askCount`).
  *
  * The ID keys on {@link normalizeExpectedLabel} — the SAME casefold every slot
  * door matches on — so the id a surface round-trips into `attestOutput` can
@@ -1831,6 +1880,9 @@ export function signalFromOwedSlot(
 ): Signal {
   const occurredAt = owedInstant(row.owedSince);
   const slotClass = owedSlotClassOf(row, now);
+  // The read computes it over the whole slot (an `act` cause needs its
+  // `subjectKey`); a row built without it still names a connection's.
+  const causeKey = row.causeKey ?? askCauseKeyOf(row);
   const signal: Signal = {
     id: `slot:${row.sessionId}:${normalizeExpectedLabel(row.label) ?? ""}`,
     kind: "owed-slot",
@@ -1839,7 +1891,7 @@ export function signalFromOwedSlot(
       blockedReason: row.blockedReason ?? null,
     }),
     title: row.label,
-    count: 1,
+    count: row.askCount ?? 1,
     occurredAt,
     target: { kind: "session", id: row.sessionId },
     // Agent-originated work, so `ai` — the same category the registry gives
@@ -1868,6 +1920,7 @@ export function signalFromOwedSlot(
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
     ...(row.laterUntil ? { laterUntil: row.laterUntil } : {}),
     ...(row.paramName ? { paramName: row.paramName } : {}),
+    ...(causeKey ? { causeKey } : {}),
     ...(row.askedBy && row.askedByName
       ? {
           by: {
@@ -2010,6 +2063,10 @@ export interface PermissionSessionSignalInput {
     cannotRun?: string;
     /** The fix of its newest open block that has one (`readOpenBlocks`). */
     blockFix?: { door: NeedsYouDoor; label: string };
+    /** The plain sentence of its newest open block (`blockLine`). */
+    blockWhy?: string;
+    /** The last line an agent wrote in its room, when nothing else says why. */
+    lastLine?: { from: string; text: string };
   };
   /**
    * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -2037,6 +2094,10 @@ export interface PermissionSessionSignalInput {
  * (`RUNNER_STATE_WAIT_KIND`); a door to the session, grouped with anything else
  * the session owes. In the headline always: only the person can answer the
  * dialog, and the agent stands still until they do.
+ *
+ * Why an agent is not running, the most specific first: its open block's
+ * sentence, the held cannot-run code's, the agent's last room line, else
+ * "Agent not running".
  */
 export function signalFromPermissionSession(
   row: PermissionSessionSignalInput,
@@ -2086,9 +2147,7 @@ export function signalFromPermissionSession(
         ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
         : finished
           ? resolveStatusLabel("review_ready")
-          : cannotRun
-            ? resolveCannotRunLine({ code: cannotRun.code })
-            : resolveWaitKindLabel("agent_not_running"),
+          : notRunningWhy(row.notRunning, held),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {
@@ -2243,6 +2302,77 @@ export interface LandedNeedSignalInput {
   action: "turn_on" | "enable" | "decide";
   /** When the approval that landed it was applied; a decision's: when written. */
   landedAt: Date;
+  /** A decision's: when its `answerBy` falls due. */
+  dueAt?: Date;
+  /** A decision's: an open session waits on it. */
+  holdsLiveWork?: true;
+  /** A decision's: what carries it out was seen (`decision-realised.ts`). */
+  realised?: true;
+}
+
+/**
+ * How near its due date a proposed decision comes back into the headline: the
+ * decision sweep's own horizon.
+ */
+const DECISION_DUE_NEAR_MS = windowMs("decisionTimeoutHorizon");
+
+/**
+ * A proposed decision keeps a headline card of its own only when it is due
+ * (past or near), holds up live work (plan 54c5b2d0 §5, option C), or is ready
+ * to accept because what carries it out was seen. Pure.
+ */
+function decisionNeedsItsCard(row: LandedNeedSignalInput, now: Date): boolean {
+  if (row.holdsLiveWork || row.realised) return true;
+  return (
+    !!row.dueAt && row.dueAt.getTime() - now.getTime() <= DECISION_DUE_NEAR_MS
+  );
+}
+
+/**
+ * Every other proposed decision, as ONE row out of the headline ("Changes to
+ * review"): its door is the one-press set page, `/review?decisions=<target.id>`.
+ * That page takes at most `REVIEW_SET_MAX_IDS`, so more decisions are more
+ * rows, "(1/2)", newest first.
+ */
+function signalsFromDecisionsToReview(
+  rows: readonly LandedNeedSignalInput[],
+  now: Date
+): Signal[] {
+  const newest = [...rows].sort(
+    (a, b) => b.landedAt.getTime() - a.landedAt.getTime()
+  );
+  const parts = Math.ceil(newest.length / REVIEW_SET_MAX_IDS);
+  return Array.from({ length: parts }, (_, i) => {
+    const set = newest.slice(
+      i * REVIEW_SET_MAX_IDS,
+      (i + 1) * REVIEW_SET_MAX_IDS
+    );
+    const occurredAt = set[0]!.landedAt;
+    const part = parts > 1 ? ` (${i + 1}/${parts})` : "";
+    return built(
+      {
+        id: `access:decisions:${i + 1}`,
+        kind: "access-request",
+        title: `${resolveNeedsYouItemCount("decision", set.length)} to review${part}`,
+        count: set.length,
+        occurredAt,
+        target: {
+          kind: DECISION_SET_TARGET_KIND,
+          id: set.map((r) => r.id).join(","),
+        },
+        category: "governance",
+        class: "access",
+        lifetimeHours: null,
+        access: { subject: "decision", name: "", from: "" },
+        ...outOfHeadline("changes_to_review", true),
+        priority: needsYouPriority({ needsYouClass: "changes_to_review" }, now),
+        groupKey: null,
+        ageBucket: ageBucketOf(occurredAt, now),
+        repeatCount: 1,
+      },
+      doorTo("target:open", resolveActionLabel("review"))
+    );
+  });
 }
 
 /**
@@ -2528,13 +2658,20 @@ export function signalsFromAccessRequests(
   now: Date = new Date()
 ): Signal[] {
   if (!input) return [];
+  const landed = input.landed ?? [];
+  const toReview = landed.filter(
+    (r) => r.kind === "decision" && !decisionNeedsItsCard(r, now)
+  );
   return [
     ...input.issuers.map((r) => signalFromPendingIssuer(r, now)),
     ...input.applications.map((r) => signalFromAppRequest(r, now)),
     ...(input.keys ?? []).map((r) => signalFromKeyRequest(r, now)),
     ...(input.widen ?? []).map((r) => signalFromAccessWiden(r, now)),
     ...(input.connections ?? []).map((r) => signalFromBrokenConnection(r, now)),
-    ...(input.landed ?? []).map((r) => signalFromLandedNeed(r, now)),
+    ...landed
+      .filter((r) => !toReview.includes(r))
+      .map((r) => signalFromLandedNeed(r, now)),
+    ...signalsFromDecisionsToReview(toReview, now),
     ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
   ];
 }
@@ -3399,7 +3536,8 @@ export function countNeedsYou(args: {
   captures: number;
   /**
    * Pending issuers + app connection requests (`access-request` rows) — 0 for
-   * anyone but a pod admin, and under any lens (they live in no space).
+   * anyone but a pod admin, and under any lens (they live in no space). The
+   * grouped decisions row is not here: it is in `folds.changesToReview`.
    */
   requests: number;
   /**
@@ -3463,6 +3601,7 @@ export function countNeedsYou(args: {
     })),
     permissionSessions: args.permissionSessions,
     unfinishedCaptures: args.unfinishedCaptures,
+    accessRequests: args.accessRequests,
     now,
   });
   const owedRows = drawn.filter((s) => s.kind === "owed-slot");
@@ -3492,7 +3631,13 @@ export function countNeedsYou(args: {
     owedFolds.reviewLater +
     owedFolds.fromSystem +
     owedFolds.changesToReview;
-  const reviewLater = reviewLaterClusters + owedOut + notificationsFromSystem;
+  // The SAME access rows the list draws: the headline's are `requests`; the
+  // grouped decisions row is in Changes to review.
+  const accessRows = drawn.filter((s) => s.kind === "access-request");
+  const requests = accessRows.filter((s) => !needsYouFoldOf(s)).length;
+  const requestsToReview = accessRows.length - requests;
+  const reviewLater =
+    reviewLaterClusters + owedOut + notificationsFromSystem + requestsToReview;
   const clusterFolds: ClusterFoldCounts = args.clusterFolds ?? {
     working: 0,
     reviewLater: reviewLaterClusters,
@@ -3508,7 +3653,6 @@ export function countNeedsYou(args: {
     reviewSessions: (args.reviewSessionIds ?? []).map((id) => ({ id })),
   }).length;
   // The SAME rows the list renders, counted — never a second rule.
-  const requests = signalsFromAccessRequests(args.accessRequests).length;
   const invites = signalsFromSpaceInvites(args.spaceInvites, args.now).length;
   const convertible = signalsFromConvertibleGoals(args.convertibleGoals).length;
   const drafts = args.draftAsks
@@ -3531,7 +3675,7 @@ export function countNeedsYou(args: {
     working: owedFolds.working + clusterFolds.working,
     reviewLater: owedFolds.reviewLater + clusterFolds.reviewLater,
     fromSystem: owedFolds.fromSystem + notificationsFromSystem,
-    changesToReview: clusterFolds.changesToReview,
+    changesToReview: clusterFolds.changesToReview + requestsToReview,
   };
   return {
     needsYou,

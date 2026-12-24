@@ -8,6 +8,10 @@
  *   READ    `readCodeHostLandings`: the caller's own landings through the
  *           access layer (`workspaceOwned`: a space they can no longer see
  *           is no landing), read by `connectors.sources`.
+ *   DELIVER `readLandingsOfInstallation`: every person's choice for ONE
+ *           installation, an exact system read (no person's access context:
+ *           the delivery acts for each of them), used by
+ *           `actOnCodeHostDelivery`.
  *   WRITE   `setCodeHostLanding`: the ONE door. The installation must be the
  *           caller's (the Control Plane's read of their connections says so,
  *           never the request), and the caller must be able to write in the
@@ -34,6 +38,24 @@ export async function readCodeHostLandings(
     columns: { installationId: true, workspaceId: true },
   });
   return new Map(rows.map((r) => [r.installationId, r.workspaceId]));
+}
+
+/**
+ * Every person's landing for ONE installation (the delivery's own read: an
+ * event for installation I lands once for each person who chose a space for
+ * it). An exact read by installation id; a failed read throws, it is never
+ * "no landing".
+ */
+export async function readLandingsOfInstallation(
+  installationId: string
+): Promise<Array<{ userId: string; workspaceId: string }>> {
+  return db
+    .select({
+      userId: codeHostLandings.userId,
+      workspaceId: codeHostLandings.workspaceId,
+    })
+    .from(codeHostLandings)
+    .where(eq(codeHostLandings.installationId, installationId));
 }
 
 /**

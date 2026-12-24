@@ -2,11 +2,10 @@
 
 /**
  * The side panel of a kind's page (concept d5b0277c §3): at rest, quiet facts
- * about the kind (Comes from, Lives in, A record holds, How it looks); on
- * demand ONE inspector replaces them (a record, or a stage and its starts),
- * and closing it brings the facts back. The kind's settings live here as
- * lines, never as a tab: "How it looks" lines each open the chooser that
- * already exists (the Home picker, the "Use it for…" sheet).
+ * about the kind (Works on it, Made by, Lives in, A record holds); on demand
+ * ONE inspector replaces them (a record, or a stage and its starts), and
+ * closing it brings the facts back. "How it looks" opens from the ⋯ menu, on
+ * the choosers that already exist (the Home picker, the "Use it for…" sheet).
  */
 
 import { Button } from "@heroui/react";
@@ -57,15 +56,11 @@ export function KindRail({
   profile,
   mine,
   spaceNames,
-  homeScope,
-  homeControl,
 }: {
   ctx: KindCtx;
   profile: ProfileLike;
   mine: KindOverviewLike | null;
   spaceNames: ReadonlyMap<string, string>;
-  homeScope: HomeScope;
-  homeControl: HomeControl;
 }) {
   const t = kindsT();
   const [all, setAll] = useState(false);
@@ -76,34 +71,16 @@ export function KindRail({
     const n = spaceNames.get(id);
     return n ? [{ id, name: n }] : [];
   });
-  const processes = ctx.processes ?? [];
   const podWide = profile.workspaceId === null;
   return (
     <div className="flex flex-col gap-5">
       {ctx.role ? (
         <p className="text-[13px] text-foreground/65">{t("stand.role.line")}</p>
       ) : (
-        <section className={GROUP} aria-label={t("rail.comes")}>
-          <h3 className={HEAD}>{t("rail.comes")}</h3>
-          {processes.length === 0 ? (
-            <p className="text-[13px] text-foreground/65">
-              {t("rail.comes.none")}
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-0.5 text-[13px]">
-              {processes.slice(0, 4).map((p) => (
-                <li key={p.id}>
-                  <Link
-                    href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
-                    className="text-primary hover:underline"
-                  >
-                    {p.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <>
+          <ProcessGroup title={t("rail.works")} list={mine?.processes} />
+          <ProcessGroup title={t("rail.makes")} list={mine?.madeBy} />
+        </>
       )}
 
       <section className={GROUP} aria-label={t("rail.lives")}>
@@ -177,27 +154,52 @@ export function KindRail({
           )}
         </section>
       )}
-
-      {!ctx.role && (
-        <HowItLooks
-          profile={profile}
-          homeScope={homeScope}
-          homeControl={homeControl}
-        />
-      )}
     </div>
   );
 }
 
-/** "How it looks": Home, Card, Record page, each a door to its chooser. */
-function HowItLooks({
+/** Processes, each a door to its page; none draws nothing. */
+function ProcessGroup({
+  title,
+  list = [],
+}: {
+  title: string;
+  list?: KindOverviewLike["processes"];
+}) {
+  if (list.length === 0) return null;
+  return (
+    <section className={GROUP} aria-label={title}>
+      <h3 className={HEAD}>{title}</h3>
+      <ul className="flex flex-col gap-0.5 type-caption">
+        {list.slice(0, 4).map((p) => (
+          <li key={p.id}>
+            <Link
+              href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
+              className="text-primary hover:underline"
+            >
+              {p.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * "How it looks", opened from the ⋯ menu: Home, Card, Record page, each a
+ * door to its chooser, which takes this drawer's place.
+ */
+export function HowItLooks({
   profile,
   homeScope,
   homeControl,
+  onClose,
 }: {
   profile: ProfileLike;
   homeScope: HomeScope;
   homeControl: HomeControl;
+  onClose: () => void;
 }) {
   const t = kindsT();
   const { row, retry } = useKindLookRow(profile);
@@ -226,14 +228,19 @@ function HowItLooks({
       </button>
     </li>
   );
+  if (row && part)
+    return <LookSheet row={row} part={part} onClose={() => setPart(null)} />;
   return (
-    <section
-      className={GROUP}
-      aria-label={t("rail.look.title", { name: profile.displayName })}
+    <DetailDrawer
+      isOpen
+      onClose={onClose}
+      title={t("rail.look.title", { name: profile.displayName })}
     >
-      <h3 className={HEAD}>{t("rail.look")}</h3>
       <ul className="-mx-1 flex flex-col">
-        {line(t("rail.look.home"), homeName, homeControl.open)}
+        {line(t("rail.look.home"), homeName, () => {
+          onClose();
+          homeControl.open();
+        })}
         {row?.look === "failed" ? (
           <li className="px-1">
             <ResourceRowError
@@ -251,10 +258,7 @@ function HowItLooks({
           </>
         ) : null}
       </ul>
-      {row && part && (
-        <LookSheet row={row} part={part} onClose={() => setPart(null)} />
-      )}
-    </section>
+    </DetailDrawer>
   );
 }
 

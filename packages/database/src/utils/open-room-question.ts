@@ -54,6 +54,14 @@ export function openRoomQuestionConditions(m: MessagesTable = messages): SQL[] {
   ];
 }
 
+/**
+ * SQL: not the room's copy of a slot's ask (`roomPost.slotCopy`). Such a copy
+ * never holds a session or blocks its close: the owed slot does.
+ */
+export function isNotSlotCopy(m: MessagesTable = messages): SQL {
+  return drizzleSql`NOT coalesce((${m.metadata}->${ROOM_POST_META_KEY}) ? 'slotCopy', false)`;
+}
+
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
@@ -115,6 +123,7 @@ export function openRoomQuestionIn(channelId: AnyPgColumn | SQL): SQL {
     SELECT 1 FROM ${messages} AS ${drizzleSql.identifier("open_question")}
     WHERE ${q.channelId} = ${channelId}
       AND ${and(...openRoomQuestionConditions(q as unknown as MessagesTable))}
+      AND ${isNotSlotCopy(q as unknown as MessagesTable)}
   )`;
 }
 

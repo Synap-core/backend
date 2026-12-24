@@ -32,6 +32,7 @@ import { AccessContext } from "../../../access/index.js";
 import {
   listSources,
   SOURCE_STORES,
+  ServiceEntrySchema,
   SourceRowSchema,
 } from "../../../services/sources/list-sources.js";
 import { SOURCE_FEED_MAX_LIMIT } from "../../../services/event-sync/source-feed.js";
@@ -404,6 +405,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
               schema: z
                 .object({
                   sources: z.array(SourceRowSchema),
+                  services: z.array(ServiceEntrySchema),
                   unavailable: z.array(z.enum(SOURCE_STORES)),
                 })
                 .openapi("ConnectorSources"),

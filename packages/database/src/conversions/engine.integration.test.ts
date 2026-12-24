@@ -159,7 +159,10 @@ CREATE TABLE entities (
   deleted_at timestamptz,
   updated_at timestamptz DEFAULT now(),
   -- retireProjectTwins reads the title and the projects table.
-  title text
+  title text,
+  -- reconcileEntityScope leaves a template's own seeds alone (marker + author).
+  system_data jsonb DEFAULT '{}',
+  created_by_kind text
 );
 CREATE TABLE projects (id uuid PRIMARY KEY);
 CREATE TABLE entity_facets (

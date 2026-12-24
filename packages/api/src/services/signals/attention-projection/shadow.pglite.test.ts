@@ -26,6 +26,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
+import { projectSession } from "./project-subject.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
 import {
   compareNeedsYouShadow,
@@ -143,5 +144,98 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
       `select attention_key from needs_you_items where settled_at is null`
     );
     expect(open.rows).toEqual([{ attention_key: "new" }]);
+  });
+});
+
+describe("needs-you shadow: asks of one cause", { timeout: 60_000 }, () => {
+  const CAUSE = "cause:connection:github";
+  const ask = (key: string, extra: Record<string, unknown> = {}) => ({
+    kind: "decision",
+    key,
+    label: `Connect the code host (${key})`,
+    owner: "human",
+    status: "pending",
+    blockedReason: "credential",
+    owedSince: new Date(Date.now() - 60_000).toISOString(),
+    ask: {
+      mode: "provide",
+      provide: { kind: "connection", service: "github" },
+    },
+    ...extra,
+  });
+
+  /** A user with two sessions, each holding one of the two asks. */
+  async function twoSessions(userId: string, merged: boolean) {
+    const [first, second] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, name, email, user_type) values ($1, 'Me', $2, 'human')`,
+      [userId, `${userId}@x.io`]
+    );
+    const joined = {
+      retiredAt: new Date().toISOString(),
+      retiredReason: "merged",
+      mergedInto: { sessionId: first, key: "a" },
+    };
+    for (const [id, slot] of [
+      [first, ask("a")],
+      [second, ask("b", merged ? joined : {})],
+    ] as const) {
+      await q(
+        `insert into focus_sessions (id, user_id, goal, title, status, origin, expected_outputs, metadata, criteria, started_at, created_at, updated_at)
+         values ($1, $2, 'Ship', 'Ship', 'active', 'playbook', $3::jsonb, '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+        [
+          id,
+          userId,
+          JSON.stringify([
+            { kind: "code", label: "Build it", status: "pending" },
+            slot,
+          ]),
+        ]
+      );
+      await projectSession(id, null);
+    }
+  }
+
+  const open = async (userId: string) =>
+    (
+      await q<{ cause_key: string | null; count: number }>(
+        `select cause_key, (signal->>'count')::int as count from needs_you_items
+         where user_id = $1 and settled_at is null`,
+        [userId]
+      )
+    ).rows;
+
+  const matching = {
+    onlyLive: 0,
+    onlyTable: 0,
+    liveDistinct: 1,
+    tableDistinct: 1,
+    distinctOnlyLive: 0,
+    distinctOnlyTable: 0,
+  };
+
+  it("an ask merged into the first leaves one row that carries the cause", async () => {
+    await twoSessions("user-merged", true);
+    // The first session's row was filed before the second ask merged into it.
+    await sweepNeedsYouItems();
+    expect(await open("user-merged")).toEqual([{ cause_key: CAUSE, count: 2 }]);
+    expect(await compareNeedsYouShadow("user-merged")).toMatchObject({
+      liveRows: 1,
+      tableRows: 1,
+      ...matching,
+    });
+  });
+
+  it("two live asks of one cause are two rows and one item on both sides", async () => {
+    await twoSessions("user-live", false);
+    expect(await open("user-live")).toEqual([
+      { cause_key: CAUSE, count: 1 },
+      { cause_key: CAUSE, count: 1 },
+    ]);
+    expect(await compareNeedsYouShadow("user-live")).toMatchObject({
+      liveRows: 2,
+      tableRows: 2,
+      ...matching,
+    });
   });
 });
