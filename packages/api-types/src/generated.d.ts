@@ -5848,6 +5848,13 @@ export interface TemplatePackEntry {
 	/** The pack version that CONVERGED; `null` = recorded, not yet earned. */
 	version: string | null;
 	installedAt: string;
+	/**
+	 * The version being installed for the FIRST time, set when the pack is first
+	 * recorded and cleared when a version is earned. Only an apply of that same
+	 * version passes as a first install; any other (or an old pack recorded
+	 * without a version) is an update and is held for consent.
+	 */
+	firstInstall?: string;
 	/** Present = the extension is switched off on this space. Absent = on. */
 	off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
@@ -9169,6 +9176,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "cellInstances.get": readonly [
+		"id"
+	];
 	readonly "chat.branches": readonly [
 		"channelId"
 	];
@@ -9337,6 +9347,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"bucket",
 		"count"
+	];
+	readonly "page.read": readonly [
+		"documentId",
+		"op",
+		"params"
 	];
 	readonly "palette.search": readonly [
 		"query",
@@ -40875,8 +40890,10 @@ export interface RoomProposalFacts {
 	proposalType?: string | null;
 	/** ISO. */
 	createdAt?: string | null;
-	/** Absent = pending (the packet lists pending ones only); any other word = decided. */
+	/** Absent = pending (the packet lists pending ones only). */
 	status?: string | null;
+	/** ISO: when it was decided, withdrawn or expired. */
+	decidedAt?: string | null;
 	/** Its review graph: a plan's sessions and the links between them. */
 	graph?: ProposalReviewGraph | null;
 }
@@ -40944,8 +40961,23 @@ export interface RoomPlanStep {
 	/** Run order: 1 starts first; steps with the same number run side by side. */
 	order: number;
 }
-/** A plan waiting on the person: a pending proposal that creates child sessions. */
-export interface RoomPlanCard {
+/**
+ * Where a proposal card's proposal stands. `pending` = nobody has decided it
+ * (`isProposalUndecided`: a failed approval included).
+ */
+export type RoomProposalState = "approved" | "expired" | "pending" | "rejected" | "withdrawn";
+/**
+ * What every card of a proposal carries, plan or not. Optional so a reader
+ * built before decided cards existed still compiles: an absent `state` is
+ * pending (the read always sends it; older reads listed pending ones only).
+ */
+export interface RoomProposalStanding {
+	state?: RoomProposalState;
+	/** ISO: when it was decided; `null` (or absent) while pending, or unread. */
+	decidedAt?: string | null;
+}
+/** A plan: a proposal that creates child sessions. */
+export interface RoomPlanCard extends RoomProposalStanding {
 	proposalId: string;
 	title: string | null;
 	/** In run order, then plan order. */
@@ -41026,8 +41058,8 @@ export interface RoomResultCard {
 		sessionId: string;
 	};
 }
-/** Any other pending proposal filed on the session. */
-export interface RoomProposalCard {
+/** Any other proposal filed on the session. */
+export interface RoomProposalCard extends RoomProposalStanding {
 	proposalId: string;
 	title: string | null;
 	proposalType: string | null;

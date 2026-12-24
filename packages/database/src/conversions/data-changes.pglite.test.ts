@@ -19,6 +19,8 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { LIFECYCLE_PROJECTION_TEST_SCHEMA } from "./lifecycle-projection-test-schema.js";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "postgres";
+import { entities } from "../schema/entities.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 import {
   pendingTemplateDataChanges,
@@ -97,15 +99,7 @@ CREATE TABLE profiles (
   created_at timestamptz DEFAULT now(),
   updated_at timestamptz DEFAULT now()
 );
-CREATE TABLE entities (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id uuid,
-  workspace_id uuid,
-  type text,
-  properties jsonb DEFAULT '{}',
-  deleted_at timestamptz,
-  updated_at timestamptz DEFAULT now()
-);
+${pgliteTableDdl(entities)}
 CREATE TABLE entity_facets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   entity_id uuid,
