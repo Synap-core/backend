@@ -46,6 +46,7 @@ import {
 } from "../../notifications/NotificationService.js";
 import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import { packageUpdateLink, packageUpdatesLink } from "../template-health.js";
+import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { presentOwners, spacesWritableBy } from "./space-writers.js";
 import { listSpacePackages } from "./standing.js";
 
@@ -68,6 +69,8 @@ interface Wait {
   version: string;
   /** The people told of this version on this space. */
   told: readonly string[];
+  /** Who said "Not now" to this version: it is no longer theirs to answer. */
+  notNow: readonly string[];
 }
 
 interface Told {
@@ -96,58 +99,91 @@ const ADMIN_BODY =
 
 /** Every waiting space, with the people it is said to. */
 async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
-  const ids = [...new Set(waits.map((w) => w.workspaceId))];
   const admins = await resolvePodAdminUserIds();
+  // Synap's own defaults are the admins' on every space, private ones too.
+  const defaults = waits.filter((w) => w.slug === BASE_DEFAULTS_SLUG);
+  const own = waits.filter((w) => w.slug !== BASE_DEFAULTS_SLUG);
+  const ids = [...new Set(own.map((w) => w.workspaceId))];
   const byAdmins = await spacesWritableBy(admins, ids);
   const owners = await presentOwners(ids.filter((id) => !byAdmins.has(id)));
-  const nobody = ids.filter((id) => !byAdmins.has(id) && !owners.has(id));
-  const orphans =
-    nobody.length === 0
-      ? null
-      : `${nobody.length} private ${nobody.length === 1 ? "space has" : "spaces have"} no owner who can accept`;
 
   const out: Notice[] = [];
-  if (byAdmins.size > 0 || orphans) {
-    const theirs = waits.filter((w) => !owners.has(w.workspaceId));
-    const data =
-      byAdmins.size > 0
-        ? {
-            title: `${spacesHave(byAdmins.size)} an update waiting`,
-            body: orphans ? `${ADMIN_BODY} ${orphans}.` : ADMIN_BODY,
-          }
-        : {
-            title: `${orphans} an update`,
-            body: "Its update waits until it has an owner on this pod.",
-          };
-    for (const userId of admins)
-      out.push({
-        userId,
-        workspaceId: null,
-        groupKey: GROUP_KEY,
-        url: packageUpdatesLink(),
-        data,
-        waits: theirs,
-      });
+  for (const userId of admins) {
+    const open = (list: readonly Wait[]) =>
+      list.filter((w) => !w.notNow.includes(userId));
+    const theirs = open(own.filter((w) => byAdmins.has(w.workspaceId)));
+    const nobody = open(
+      own.filter(
+        (w) => !byAdmins.has(w.workspaceId) && !owners.has(w.workspaceId)
+      )
+    );
+    const base = open(defaults);
+    const lines = adminLines(
+      countSpaces(theirs),
+      countSpaces(nobody),
+      base.length > 0
+    );
+    if (!lines) continue;
+    out.push({
+      userId,
+      workspaceId: null,
+      groupKey: GROUP_KEY,
+      url: packageUpdatesLink(),
+      data: lines,
+      waits: [...theirs, ...nobody, ...base],
+    });
   }
-  for (const [workspaceId, people] of owners) {
-    const theirs = waits.filter((w) => w.workspaceId === workspaceId);
-    for (const userId of people)
+  for (const [workspaceId, people] of owners)
+    for (const userId of people) {
+      const theirs = own.filter(
+        (w) => w.workspaceId === workspaceId && !w.notNow.includes(userId)
+      );
+      const [first] = theirs;
+      if (!first) continue;
       out.push({
         userId,
         workspaceId,
         groupKey: ownerGroupKey(workspaceId),
-        url: packageUpdateLink(theirs[0]!.slug, workspaceId),
+        url: packageUpdateLink(first.slug, workspaceId),
         data: {
           title:
             theirs.length === 1
-              ? `"${theirs[0]!.name}" has an update waiting`
-              : `"${theirs[0]!.name}" has ${theirs.length} updates waiting`,
+              ? `"${first.name}" has an update waiting`
+              : `"${first.name}" has ${theirs.length} updates waiting`,
           body: OWNER_BODY,
         },
         waits: theirs,
       });
-  }
+    }
   return out;
+}
+
+const countSpaces = (waits: readonly Wait[]) =>
+  new Set(waits.map((w) => w.workspaceId)).size;
+
+/** What an admin reads: the first line is what they can act on. */
+function adminLines(
+  spaces: number,
+  nobody: number,
+  defaults: boolean
+): Notice["data"] | null {
+  const orphans = `${nobody} private ${nobody === 1 ? "space has" : "spaces have"} no owner who can accept`;
+  const base = "Synap's defaults have an update waiting";
+  if (spaces > 0 || defaults)
+    return {
+      title: spaces > 0 ? `${spacesHave(spaces)} an update waiting` : base,
+      body: [
+        ADMIN_BODY,
+        ...(spaces > 0 && defaults ? [`${base} too.`] : []),
+        ...(nobody > 0 ? [`${orphans}.`] : []),
+      ].join(" "),
+    };
+  return nobody > 0
+    ? {
+        title: `${orphans} an update`,
+        body: "Its update waits until it has an owner on this pod.",
+      }
+    : null;
 }
 
 /**
@@ -210,22 +246,19 @@ export async function syncSpaceUpdateNotices(): Promise<Told> {
   return done;
 }
 
-/** The owner just accepted: what is left waits for a pod admin, not for them. */
-export async function settleOwnerNotice(
+/**
+ * This person's answer to these updates for now: "Not now", or a yes to their
+ * own part. They stop being told of this version; a newer one asks again.
+ */
+export async function answerForNow(
   userId: string,
-  workspaceId: string
+  slug: string,
+  workspaceIds: readonly string[],
+  version: string
 ): Promise<void> {
-  await db
-    .update(notifications)
-    .set({ status: NotificationStatus.READ })
-    .where(
-      and(
-        eq(notifications.type, SPACE_UPDATE_WAITING_TYPE),
-        eq(notifications.userId, userId),
-        eq(notifications.workspaceId, workspaceId),
-        eq(notifications.status, NotificationStatus.UNREAD)
-      )
-    );
+  for (const workspaceId of workspaceIds)
+    await writeNotice({ workspaceId, slug, version }, "notNow", userId);
+  await syncSpaceUpdateNotices();
 }
 
 async function waitingUpdates(): Promise<Wait[]> {
@@ -265,6 +298,7 @@ async function waitingUpdates(): Promise<Wait[]> {
           slug: p.slug,
           version,
           told: before?.version === version ? before.to : [],
+          notNow: before?.version === version ? (before.notNow ?? []) : [],
         };
       })
   );
@@ -299,26 +333,39 @@ async function close(ids: string[]): Promise<number> {
   return ids.length;
 }
 
-/** One statement per update, on its own key: a concurrent write is kept. */
 async function markTold(waits: readonly Wait[], userId: string): Promise<void> {
-  for (const w of waits) {
-    const key = drizzleSql`${workspaces.settings} #> array['updateNotices', ${w.slug}::text]`;
-    await db
-      .update(workspaces)
-      .set({
-        settings: drizzleSql`jsonb_set(
-          coalesce(${workspaces.settings}, '{}'::jsonb),
-          '{updateNotices}',
-          coalesce(${workspaces.settings} -> 'updateNotices', '{}'::jsonb)
-            || jsonb_build_object(${w.slug}::text, jsonb_build_object(
-              'version', ${w.version}::text,
-              'to', (case when ${key} ->> 'version' = ${w.version}::text
-                       then ${key} -> 'to' else '[]'::jsonb end)
-                    || to_jsonb(${userId}::text)
-            )),
-          true
-        )`,
-      })
-      .where(eq(workspaces.id, w.workspaceId));
-  }
+  for (const w of waits) await writeNotice(w, "to", userId);
+}
+
+/** One statement per update, on its own key: a concurrent write is kept. */
+async function writeNotice(
+  {
+    workspaceId,
+    slug,
+    version,
+  }: Pick<Wait, "workspaceId" | "slug" | "version">,
+  list: "to" | "notNow",
+  userId: string
+): Promise<void> {
+  const key = drizzleSql`${workspaces.settings} #> array['updateNotices', ${slug}::text]`;
+  const same = drizzleSql`${key} ->> 'version' = ${version}::text`;
+  const kept = (name: "to" | "notNow") =>
+    drizzleSql`(case when ${same} then coalesce(${key} -> ${name}::text, '[]'::jsonb) else '[]'::jsonb end)`;
+  const add = drizzleSql`(case when ${kept(list)} ? ${userId}::text then '[]'::jsonb else to_jsonb(${userId}::text) end)`;
+  await db
+    .update(workspaces)
+    .set({
+      settings: drizzleSql`jsonb_set(
+        coalesce(${workspaces.settings}, '{}'::jsonb),
+        '{updateNotices}',
+        coalesce(${workspaces.settings} -> 'updateNotices', '{}'::jsonb)
+          || jsonb_build_object(${slug}::text, jsonb_build_object(
+            'version', ${version}::text,
+            'to', ${kept("to")} || ${list === "to" ? add : drizzleSql`'[]'::jsonb`},
+            'notNow', ${kept("notNow")} || ${list === "notNow" ? add : drizzleSql`'[]'::jsonb`}
+          )),
+        true
+      )`,
+    })
+    .where(eq(workspaces.id, workspaceId));
 }

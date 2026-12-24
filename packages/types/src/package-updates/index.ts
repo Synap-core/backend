@@ -38,7 +38,8 @@ export type PackageFieldState = (typeof PACKAGE_FIELD_STATES)[number];
  * What an update needs from a person, the group it is listed under:
  *   consent — it would change existing records (a space update's data change);
  *   choice  — at least one field changed on both sides;
- *   review  — only catalog changes: it applies on its own, and can be looked at;
+ *   review  — only catalog changes. Compared field by field it applies on its
+ *             own at the next start; a whole package waits for a person's yes;
  *   nothing — the catalog moved, but every field is the same or the pod's own.
  * Ordered most to least urgent; `derivePackageUpdateNeeds` is the one rule.
  */
@@ -172,6 +173,9 @@ export interface PackageStanding {
   reason?: string;
 }
 
+/** Who may accept a space's update when no pod admin may. */
+export type PackageUpdateWaitsFor = "owner" | "nobody";
+
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
 export interface PackageUpdateSummary {
   slug: string;
@@ -187,6 +191,12 @@ export interface PackageUpdateSummary {
   /** Records the update would change (space updates only; 0 otherwise). */
   dataChanges: number;
   needs: PackageUpdateNeeds;
+  /**
+   * A space's update no pod admin may accept, none being in the space: its
+   * owner may (`owner`), or nobody on the pod may (`nobody`). Absent = a pod
+   * admin may.
+   */
+  waitsFor?: PackageUpdateWaitsFor;
   /** The pod path that opens the review page (`/open/update/<slug>`). */
   reviewUrl: string;
 }
@@ -361,6 +371,8 @@ export interface PackageUpdatePlan {
   slug: string;
   kind: string;
   /** `package`: no field rows; the update applies as a whole (see the type). */
+  /** As the list's: no pod admin may accept it. */
+  waitsFor?: PackageUpdateWaitsFor;
   comparedBy: PackageUpdateComparedBy;
   name: string;
   installedVersion: string | null;
@@ -471,6 +483,12 @@ export const applyPackageUpdateInputSchema = z.object({
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
 >;
+
+/** "Not now" to an update of spaces: as one space's owner, or as a pod admin. */
+export const notNowPackageUpdateInputSchema = z.object({
+  slug: z.string().min(1),
+  workspaceId: z.string().uuid().optional(),
+});
 
 /** The owner of a space accepts the update of its template, in it alone. */
 export const spacePackageUpdateInputSchema = z.object({

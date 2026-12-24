@@ -35,7 +35,9 @@ import {
 } from "../template-apply/template-items.js";
 import { assertUpdateStillWaits } from "./apply-whole.js";
 import { spaceDataChanges, wholePackagePlan } from "./plan.js";
-import { actingAgentOf } from "./refusals.js";
+import { actingAgentOf, refuseAgentCaller } from "./refusals.js";
+import { assertPodAdmin } from "../../trpc.js";
+import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { presentOwners } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
 
@@ -63,7 +65,11 @@ async function ownedUpdate(
         "Only the owner of this space can review and accept its updates here.",
     });
   const pkg = (await listSpacePackages()).find(
-    (p) => p.slug === slug && p.workspaceIds.includes(workspaceId)
+    // Synap's own defaults are the pod's, on every space.
+    (p) =>
+      p.slug !== BASE_DEFAULTS_SLUG &&
+      p.slug === slug &&
+      p.workspaceIds.includes(workspaceId)
   );
   if (!pkg)
     throw new TRPCError({
@@ -145,10 +151,8 @@ export async function applyOwnSpaceUpdate(
   const waits = held.length > 0 || !!reply.reconciled?.heldForAdmin?.length;
   const ownPartFailed =
     !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
-  const { syncSpaceUpdateNotices, settleOwnerNotice } =
-    await import("./space-update-notices.js");
-  await settleOwnerNotice(userId, workspaceId);
-  await syncSpaceUpdateNotices();
+  const { answerForNow } = await import("./space-update-notices.js");
+  await answerForNow(userId, pkg.slug, [workspaceId], input.expectedVersion);
   return {
     status: "applied",
     receipt: null,
@@ -158,4 +162,44 @@ export async function applyOwnSpaceUpdate(
       ? { warning: reply.warning }
       : {}),
   };
+}
+
+/**
+ * "Not now": this person is told no more of this version. As the owner of
+ * `workspaceId`, for that space; else as a pod admin, for every space that
+ * waits for it. Changes nothing of the update: it stays offered.
+ */
+export async function sayNotNow(
+  ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
+  input: { slug: string; workspaceId?: string }
+): Promise<{ ok: true }> {
+  const { answerForNow } = await import("./space-update-notices.js");
+  if (input.workspaceId) {
+    const { userId, pkg } = await ownedUpdate(ctx, {
+      slug: input.slug,
+      workspaceId: input.workspaceId,
+    });
+    if (pkg.hasUpdate && pkg.latestVersion)
+      await answerForNow(
+        userId,
+        pkg.slug,
+        [input.workspaceId],
+        pkg.latestVersion
+      );
+    return { ok: true };
+  }
+  const userId = ctx.userId as string;
+  await assertPodAdmin(userId);
+  refuseAgentCaller(ctx, 'Only a person says "Not now" to an update.');
+  const waiting = (await listSpacePackages()).filter(
+    (p) => p.slug === input.slug && p.hasUpdate && p.latestVersion
+  );
+  if (waiting[0])
+    await answerForNow(
+      userId,
+      input.slug,
+      waiting.flatMap((p) => p.workspaceIds),
+      waiting[0].latestVersion!
+    );
+  return { ok: true };
 }

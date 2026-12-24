@@ -20,6 +20,7 @@ import {
   applySpacePackageUpdateInputSchema,
   detachPackageInputSchema,
   pausePackageUpdatesInputSchema,
+  notNowPackageUpdateInputSchema,
   spacePackageUpdateInputSchema,
   undoPackageUpdateInputSchema,
 } from "@synap-core/types/package-updates";
@@ -41,6 +42,7 @@ import {
 import {
   applyOwnSpaceUpdate,
   getOwnSpaceUpdatePlan,
+  sayNotNow,
 } from "../services/package-updates/owner-update.js";
 import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
@@ -82,6 +84,11 @@ export const packageUpdatesRouter = router({
     .use(requireFreshAuthentication)
     .input(applySpacePackageUpdateInputSchema)
     .mutation(({ ctx, input }) => applyOwnSpaceUpdate(ctx, input)),
+
+  /** "Not now": the caller is told no more of this version. */
+  notNow: protectedProcedure
+    .input(notNowPackageUpdateInputSchema)
+    .mutation(({ ctx, input }) => sayNotNow(ctx, input)),
 
   /** Take an update back within 30 days. */
   undo: podAdminProcedure

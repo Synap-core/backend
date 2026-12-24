@@ -53,7 +53,11 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { syncSpaceUpdateNotices } from "./space-update-notices.js";
+import {
+  answerForNow,
+  syncSpaceUpdateNotices,
+} from "./space-update-notices.js";
+import { latestBaseDefaultsVersion } from "../template-apply/base-defaults.js";
 import { listInstalledPackages } from "./standing.js";
 
 const CP = "https://cp.example.test";
@@ -81,7 +85,16 @@ const space = async (
 ) => {
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
-    [id, name, owner, JSON.stringify({ template, keep: "me" })]
+    [
+      id,
+      name,
+      owner,
+      JSON.stringify({
+        template,
+        keep: "me",
+        baseDefaults: { version: await latestBaseDefaultsVersion() },
+      }),
+    ]
   );
   await seat(id, owner, "owner");
   if (!private_) await seat(id, ADMIN, "editor");
@@ -144,8 +157,15 @@ const admins = async (...ids: string[]) => {
   await q(`delete from workspaces where system_slug = 'pod-admin'`);
   const id = randomUUID();
   await q(
-    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
-    [id, ids[0]]
+    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin',$3::jsonb)`,
+    [
+      id,
+      ids[0],
+      JSON.stringify({
+        systemSlug: "pod-admin",
+        baseDefaults: { version: await latestBaseDefaultsVersion() },
+      }),
+    ]
   );
   for (const user of ids)
     await q(
@@ -378,6 +398,41 @@ describe("updates that wait on spaces", () => {
         ]);
       }
     );
+  });
+
+  it('"Not now": that person is told no more of this version, the others are, and a newer one asks again', async () => {
+    await admins(ADMIN, OTHER);
+    await catalog("crm", "h-2");
+    await syncSpaceUpdateNotices();
+    await answerForNow(ADMIN, "crm", [SPACE], "h-2");
+    const told = async () =>
+      (await notices())
+        .filter((n) => n.status === "unread")
+        .map((n) => n.user_id);
+    expect(await told()).toEqual([OTHER]);
+    expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    // It stays offered.
+    expect(
+      (await listInstalledPackages()).find((p) => p.slug === "crm")!.hasUpdate
+    ).toBe(true);
+    await catalog("crm", "h-3");
+    await syncSpaceUpdateNotices();
+    expect((await told()).sort()).toEqual([ADMIN, OTHER].sort());
+  });
+
+  it("Synap's own defaults are the admins' to accept, on a private space too: one line, never its owner's", async () => {
+    await space(
+      randomUUID(),
+      OTHER,
+      "Journal",
+      { slug: "crm", version: "h-1", state: "active", at },
+      true
+    );
+    await q(`update workspaces set settings = settings - 'baseDefaults'`);
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    expect((await notices()).map((n) => [n.user_id, n.title])).toEqual([
+      [ADMIN, "Synap's defaults have an update waiting"],
+    ]);
   });
 
   it("a start and a sync at the same moment leave one notice", async () => {

@@ -16,6 +16,8 @@ import {
   users,
   workspaceMembers,
 } from "@synap/database";
+import type { PackageUpdateWaitsFor } from "@synap-core/types/package-updates";
+import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import { ADOPT_WRITE_ROLES } from "../template-apply/resolve-target.js";
 
 /** The space's owners who still are on this pod: a person, not removed. */
@@ -54,6 +56,22 @@ export async function presentOwners(
   for (const r of rows)
     out.set(r.workspaceId, [...(out.get(r.workspaceId) ?? []), r.userId]);
   return out;
+}
+
+/**
+ * Who may accept each space's update when no pod admin may: its present owner,
+ * or nobody. A space an admin may write in is absent.
+ */
+export async function waitsForOf(
+  workspaceIds: readonly string[]
+): Promise<Map<string, PackageUpdateWaitsFor>> {
+  const byAdmins = await spacesWritableBy(
+    await resolvePodAdminUserIds(),
+    workspaceIds
+  );
+  const rest = workspaceIds.filter((id) => !byAdmins.has(id));
+  const owners = await presentOwners(rest);
+  return new Map(rest.map((id) => [id, owners.has(id) ? "owner" : "nobody"]));
 }
 
 /** The spaces one of `userIds` may write in. */

@@ -1195,11 +1195,14 @@ export interface WorkspaceSettings {
   };
 
   /**
-   * The updates the pod's admins were told of: template slug to the version and
-   * who was told (`services/package-updates/space-update-notices.ts`,
+   * The updates people were told of: template slug to the version, who was told
+   * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
    * @synap/api). Server-owned.
    */
-  updateNotices?: Record<string, { version: string; to: string[] }>;
+  updateNotices?: Record<
+    string,
+    { version: string; to: string[]; notNow?: string[] }
+  >;
 
   // ─── DevPlane settings ───────────────────────────────────────────────────────
   /** Settings for the DevPlane app embedded in this workspace */

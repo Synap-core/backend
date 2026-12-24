@@ -12,7 +12,6 @@
  */
 
 import {
-  PACKAGE_UPDATE_NEEDS,
   choiceKey,
   type ApplyPackageUpdateInput,
   type PackageFieldState,
@@ -34,7 +33,8 @@ import {
  * and carries no edit of yours is `current`, counted in one reassuring line
  * rather than listed.
  */
-export type UpdateGroup = PackageUpdateNeeds | "approval";
+export type UpdateGroup =
+  PackageUpdateNeeds | "approval" | "auto" | "elsewhere";
 
 /**
  * Most to least urgent. `approval` (the update waits on proposals a person
@@ -45,7 +45,12 @@ export const UPDATE_GROUPS: readonly UpdateGroup[] = [
   "consent",
   "choice",
   "approval",
-  ...PACKAGE_UPDATE_NEEDS.filter((n) => n !== "consent" && n !== "choice"),
+  "review",
+  // Compared field by field: what nobody edited follows at the next start.
+  "auto",
+  // A space no pod admin may write in: its owner accepts, or nobody can.
+  "elsewhere",
+  "nothing",
 ];
 
 // ─── What a space's template is held on ─────────────────────────────────────
@@ -125,15 +130,17 @@ export type UpdateHolds = ReadonlyMap<string, UpdateHold>;
  */
 export function updateGroupOf(
   s: Pick<PackageUpdateSummary, "needs" | "counts"> &
-    Partial<Pick<PackageUpdateSummary, "slug">>,
+    Partial<Pick<PackageUpdateSummary, "slug" | "comparedBy" | "waitsFor">>,
   holds?: UpdateHolds
 ): UpdateGroup | "current" {
+  if (s.waitsFor) return "elsewhere";
   const hold = s.slug ? holds?.get(s.slug) : undefined;
   if (hold?.consent) return "consent";
   if (hold && hold.proposalIds.length > 0 && s.needs !== "consent") {
     if (s.needs === "review" || s.needs === "nothing") return "approval";
   }
   if (s.needs === "nothing" && s.counts.yours === 0) return "current";
+  if (s.needs === "review" && s.comparedBy === "field") return "auto";
   return s.needs;
 }
 
@@ -175,6 +182,7 @@ const WAITING: ReadonlySet<UpdateGroup> = new Set([
   "choice",
   "approval",
   "review",
+  "auto",
 ]);
 
 /**
@@ -200,9 +208,8 @@ export function updatesNeedingNothing(
   holds?: UpdateHolds
 ): PackageUpdateSummary[] {
   return (
-    groupUpdates(list, holds)
-      .groups.find((g) => g.group === "review")
-      ?.items.filter((s) => s.comparedBy !== "package") ?? []
+    groupUpdates(list, holds).groups.find((g) => g.group === "auto")?.items ??
+    []
   );
 }
 
@@ -284,6 +291,8 @@ const GROUP_MARKS: Readonly<Record<UpdateGroup | "current", Mark>> = {
   consent: { tone: "consent", glyph: "records" },
   approval: { tone: "choose", glyph: "approval" },
   review: FIELD_MARKS.updates,
+  auto: FIELD_MARKS.updates,
+  elsewhere: { tone: "same", glyph: "alert" },
   nothing: FIELD_MARKS.yours,
   current: FIELD_MARKS.same,
 };

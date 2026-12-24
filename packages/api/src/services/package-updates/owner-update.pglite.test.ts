@@ -120,7 +120,12 @@ vi.mock("../playbooks/playbook-activators.js", () => ({
 
 import { runWithActingAgent } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { applyOwnSpaceUpdate, getOwnSpaceUpdatePlan } from "./owner-update.js";
+import {
+  applyOwnSpaceUpdate,
+  getOwnSpaceUpdatePlan,
+  sayNotNow,
+} from "./owner-update.js";
+import { listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
 
@@ -504,7 +509,7 @@ describe("the owner of a space accepts its update", () => {
     await accept();
     expect(
       await q(`select status from notifications where user_id = $1`, [ANN])
-    ).toEqual([{ status: "read" }]);
+    ).toEqual([{ status: "dismissed" }]);
   });
 
   it.each([
@@ -525,6 +530,46 @@ describe("the owner of a space accepts its update", () => {
       expect((err as Error).message).not.toContain("Space of crm");
     }
     expect([await everySpaces(), await mine()]).toEqual(before);
+  });
+
+  it('"Not now" is the owner\'s alone, and closes their notice', async () => {
+    publish(IN_THE_SPACE);
+    await syncSpaceUpdateNotices();
+    const mine = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from notifications where user_id = $1`,
+          [ANN]
+        )
+      ).map((n) => n.status);
+    expect(await mine()).toEqual(["unread"]);
+    const said = { slug: "crm", workspaceId: MINE };
+    await expect(sayNotNow({ userId: EVE }, said)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    // Without the space it is a pod admin's.
+    await expect(
+      sayNotNow({ userId: ANN }, { slug: "crm" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await mine()).toEqual(["unread"]);
+    await sayNotNow({ userId: ANN }, said);
+    expect(await mine()).toEqual(["dismissed"]);
+  });
+
+  it("the pod's list says who may accept when no admin may: the owner, else nobody", async () => {
+    publish(IN_THE_SPACE);
+    const listed = async () =>
+      (await listPackageUpdates({ userId: BOB })).updates.find(
+        (u) => u.slug === "crm"
+      )!;
+    expect((await listed()).waitsFor).toBe("owner");
+    await q(
+      `delete from workspace_members where user_id = $1 and workspace_id = $2`,
+      [ANN, MINE]
+    );
+    const orphan = await listed();
+    expect(orphan.waitsFor).toBe("nobody");
+    expect(JSON.stringify(orphan)).not.toContain("Space of crm");
   });
 
   it("a credential acting as an agent is refused too", async () => {

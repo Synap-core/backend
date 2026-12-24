@@ -341,6 +341,8 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   /** Notification registry type — `placeSignal` reads it for the banner rule. */
   notificationType?: string | null;
   target?: LensDoor | null;
+  /** A page of the pod it opens when it is about no object (the pod's `Signal.link`). */
+  link?: string | null;
   /** `owed-slot`: the one line naming WHICH thing is missing — the exact ask. */
   why?: string | null;
   /** `owed-slot`: the slot's own kind; a criterion slot takes the review verb. */

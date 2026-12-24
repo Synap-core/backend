@@ -43,6 +43,7 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateList,
   type PackageUpdateSummary,
+  type PackageUpdateWaitsFor,
 } from "@synap-core/types/package-updates";
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
@@ -63,6 +64,7 @@ import {
   type InstalledPackage,
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
+import { waitsForOf } from "./space-writers.js";
 import {
   itemChoices,
   ownItems,
@@ -202,6 +204,18 @@ export async function readableBy(
   return (id) => ids.has(id);
 }
 
+/** No pod admin may accept it, in any space it waits in (`waitsForOf`). */
+function waitsForIn(
+  p: InstalledPackage,
+  who: ReadonlyMap<string, PackageUpdateWaitsFor>
+): { waitsFor?: PackageUpdateWaitsFor } {
+  // Synap's own defaults are a pod admin's, on every space.
+  if (p.kind !== "workspace" || p.slug === BASE_DEFAULTS_SLUG) return {};
+  const each = p.workspaceIds.map((id) => who.get(id));
+  if (each.length === 0 || each.includes(undefined)) return {};
+  return { waitsFor: each.includes("owner") ? "owner" : "nobody" };
+}
+
 const nameFor = (p: InstalledPackage, readable: Readable): string =>
   p.namedBy && !readable(p.namedBy.workspaceId) ? p.namedBy.otherwise : p.name;
 
@@ -215,7 +229,11 @@ export async function getPackageUpdatePlan(
     const whole = (await listInstalledPackages()).find(
       (p) => p.slug === slug && packageUpdateComparedBy(p.kind) === "package"
     );
-    if (whole) return wholePackagePlan(whole, await readableBy(viewer));
+    if (whole)
+      return {
+        ...(await wholePackagePlan(whole, await readableBy(viewer))),
+        ...waitsForIn(whole, await waitsForOf(whole.workspaceIds)),
+      };
   }
   const planned = await planPackageRows(slug);
   const fields = planned.flatMap((p) => p.fields);
@@ -486,6 +504,11 @@ export async function listPackageUpdates(
     ...p,
     name: nameFor(p, readable),
   }));
+  const who = await waitsForOf([
+    ...new Set(
+      packages.filter((p) => p.hasUpdate).flatMap((p) => p.workspaceIds)
+    ),
+  ]);
   const updates: PackageUpdateSummary[] = [];
   const unreadable: PackageUpdateList["unreadable"] = [];
 
@@ -517,6 +540,7 @@ export async function listPackageUpdates(
           counts: { ...NO_FIELDS },
           dataChanges,
           needs: deriveWholePackageNeeds(dataChanges),
+          ...waitsForIn(p, who),
           reviewUrl: packageUpdateReviewPath(p.slug),
         });
         continue;

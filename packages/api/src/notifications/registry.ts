@@ -1480,6 +1480,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Space updates waiting",
     icon: "package",
     priority: "normal",
+    // It waits for the person's yes or no, so it stays in Needs you until then.
+    needsYou: "item",
     titleTemplate: "{{title}}",
     bodyTemplate: "{{body}}",
     dedupeWindowMs: 60 * 60 * 1000,

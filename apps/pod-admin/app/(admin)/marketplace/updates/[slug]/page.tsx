@@ -86,6 +86,7 @@ import {
   useApplyPackageUpdate,
   useDetachPackage,
   usePackageUpdateList,
+  useNotNow,
   usePackageUpdatePlan,
   useUndoPackageUpdate,
   useUpdateHolds,
@@ -616,11 +617,12 @@ function ReviewUpdate({
         </section>
       )}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+      {/* For the curious: the bar already says what applying does, in a line. */}
+      <details>
+        <summary className="w-fit cursor-pointer rounded-sm text-[13px] text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
           {t("after.title")}
-        </h3>
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-foreground/75">
+        </summary>
+        <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-foreground/75">
           {isWholePackage(plan) ? (
             <>
               <li>
@@ -650,7 +652,7 @@ function ReviewUpdate({
           )}
           <li>{t("after.agents")}</li>
         </ul>
-      </section>
+      </details>
 
       <DecisionBar
         plan={plan}
@@ -885,10 +887,12 @@ function DecisionBar({
   onStop: () => void;
 }) {
   const t = useT(CATALOGS);
-  const { backHref } = useSpace();
+  const { space, backHref } = useSpace();
+  const notNow = useNotNow(space);
   const blocked = decision.blocked !== null;
-  const line =
-    decision.blocked === "choices"
+  const line = plan.waitsFor
+    ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
+    : decision.blocked === "choices"
       ? t("bar.missing", {
           n: decision.missing.length,
           fields: decision.missing.join(", "),
@@ -951,19 +955,31 @@ function DecisionBar({
             {t("bar.stop")}
           </Button>
         )}
-        <Button as={Link} href={backHref} size="sm" variant="flat" radius="md">
+        <Button
+          as={Link}
+          href={backHref}
+          size="sm"
+          variant="flat"
+          radius="md"
+          // It leaves "Needs you" until the next version; the update stays.
+          onPress={() => {
+            if (isWholePackage(plan)) notNow.mutate(plan.slug);
+          }}
+        >
           {t("bar.notNow")}
         </Button>
-        <Button
-          size="sm"
-          color="primary"
-          radius="md"
-          isDisabled={blocked || busy}
-          isLoading={busy}
-          onPress={onApply}
-        >
-          {busy ? t("bar.applying") : primaryLabel}
-        </Button>
+        {!plan.waitsFor && (
+          <Button
+            size="sm"
+            color="primary"
+            radius="md"
+            isDisabled={blocked || busy}
+            isLoading={busy}
+            onPress={onApply}
+          >
+            {busy ? t("bar.applying") : primaryLabel}
+          </Button>
+        )}
       </div>
     </div>
   );

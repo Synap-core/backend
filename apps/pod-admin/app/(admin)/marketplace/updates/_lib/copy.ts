@@ -26,7 +26,11 @@ export const en = {
     "{n, plural, one {# update went for approval.} other {# updates went for approval.}}",
   "group.choice.meta": "You edited what the catalog changed",
   "group.consent.meta": "The update changes existing records",
-  "group.review.meta": "Nobody edited what changed",
+  "group.review.meta": "Nothing changes until you say yes",
+  "group.auto": "Updates on its own",
+  "group.auto.meta": "Nobody edited what changed",
+  "group.elsewhere": "Not yours to accept",
+  "group.elsewhere.meta": "Private spaces no pod admin is in",
   "group.approval.meta": "Approve the proposals first, then update",
   "approval.waiting":
     "{n, plural, one {Waiting on # proposal} other {Waiting on # proposals}}",
@@ -40,6 +44,9 @@ export const en = {
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
+  "mark.auto": "Ready",
+  "mark.owner": "Its owner accepts",
+  "mark.nobody": "Nobody can accept it",
   "mark.nothing": "Yours",
   "mark.unreadable": "Can’t check",
   "mark.current": "Up to date",
@@ -175,6 +182,9 @@ export const en = {
   "bar.keep":
     "{keeping, plural, one {# field stays yours} other {# fields stay yours}}",
   "bar.nothing": "Nothing is written; this update leaves the list.",
+  "bar.owner": "Its owner accepts it, in the space.",
+  "bar.nobody":
+    "Nobody can accept it: this private space has no owner on this pod.",
   "bar.missing":
     "{n, plural, one {Choose what to keep for {fields} first.} other {Choose what to keep for # fields first: {fields}.}}",
   "bar.keepMine": "Keep mine",
@@ -268,7 +278,12 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# mise à jour envoyée pour approbation.} other {# mises à jour envoyées pour approbation.}}",
   "group.choice.meta": "Vous avez modifié ce que le catalogue a changé",
   "group.consent.meta": "La mise à jour modifie des fiches existantes",
-  "group.review.meta": "Personne n’a modifié ce qui a changé",
+  "group.review.meta": "Rien ne change sans votre accord",
+  "group.auto": "Se met à jour seul",
+  "group.auto.meta": "Personne n’a modifié ce qui a changé",
+  "group.elsewhere": "Pas à vous d’accepter",
+  "group.elsewhere.meta":
+    "Des espaces privés dont aucun administrateur du pod n’est membre",
   "group.approval.meta":
     "Approuvez d’abord les propositions, puis mettez à jour",
   "approval.waiting":
@@ -283,6 +298,9 @@ export const fr: Catalog<typeof en> = {
   "mark.choice": "Votre modification et celle du catalogue",
   "mark.consent": "Modifie vos fiches",
   "mark.review": "Prête",
+  "mark.auto": "Prête",
+  "mark.owner": "À son propriétaire",
+  "mark.nobody": "Personne ne peut l’accepter",
   "mark.nothing": "À vous",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
@@ -422,6 +440,9 @@ export const fr: Catalog<typeof en> = {
   "bar.keep":
     "{keeping, plural, one {# champ reste à vous} other {# champs restent à vous}}",
   "bar.nothing": "Rien n’est écrit ; cette mise à jour quitte la liste.",
+  "bar.owner": "Son propriétaire l’accepte, dans l’espace.",
+  "bar.nobody":
+    "Personne ne peut l’accepter : cet espace privé n’a plus de propriétaire sur ce pod.",
   "bar.missing":
     "{n, plural, one {Choisissez d’abord ce que vous gardez pour {fields}.} other {Choisissez d’abord ce que vous gardez pour # champs : {fields}.}}",
   "bar.keepMine": "Garder le mien",

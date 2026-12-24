@@ -76,8 +76,23 @@ export function useApplyPackageUpdate(space?: string) {
         : utils.client.packageUpdates.applyUpdate.mutate(input),
     onSettled: () => {
       void utils.workspaces.templateHealth.invalidate();
+      // The line on Home closes with it.
+      void utils.signals.invalidate();
       return utils.packageUpdates.invalidate();
     },
+  });
+}
+
+/** "Not now": the person is told no more of this version. */
+export function useNotNow(space?: string) {
+  const utils = trpc.useUtils();
+  return useMutation({
+    mutationFn: (slug: string) =>
+      utils.client.packageUpdates.notNow.mutate({
+        slug,
+        ...(space ? { workspaceId: space } : {}),
+      }),
+    onSettled: () => utils.signals.invalidate(),
   });
 }
 

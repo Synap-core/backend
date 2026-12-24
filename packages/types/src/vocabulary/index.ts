@@ -3559,8 +3559,8 @@ export const PACKAGE_UPDATE_NEEDS_LABELS: Readonly<
   Record<PackageUpdateNeeds, string>
 > = {
   consent: "Needs your OK",
-  choice: "Needs your choice",
-  review: "Updates on its own",
+  choice: "Has choices for you",
+  review: "Waiting for your yes",
   nothing: "Yours, nothing to update",
 };
 
