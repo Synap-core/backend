@@ -838,6 +838,19 @@ export const ROWS_MORE: EditRow[] = [
     edit: { do: "clearStart", kind: "ui-design", field: "design-status" },
   },
   {
+    template: "foundation",
+    edit: { do: "clearTarget", kind: "offer", field: "offer-audience" },
+  },
+  {
+    template: "crm",
+    edit: { do: "clearRequired", kind: "deal", field: "title" },
+  },
+  {
+    // Its path goes with its status: nothing else in the app takes it away.
+    template: "brand-library",
+    edit: { do: "deleteField", kind: "brand-font", field: "font-status" },
+  },
+  {
     // The new version names "Engagement" so.
     template: "operations",
     edit: { do: "ownType", slug: "job", name: "Job" },
