@@ -14,9 +14,13 @@ import {
   FOLDED_AT_START,
   cellView,
   gridRows,
+  groupByOf,
   kindWord,
   holderHref,
   readQuestion,
+  roleGroups,
+  roleOnlyRows,
+  roleRows,
   shownHolders,
   spaceOf,
   spaceOptions,
@@ -24,7 +28,11 @@ import {
   typeOf,
   typeOptions,
   whoCanRows,
+  type HolderRole,
+  type RoledHolder,
 } from "./who-can-model";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
+import { builtInRoles, roleLevels } from "../../../_lib/access/roles";
 
 const t = createT("en", WHO_CAN_CATALOGS);
 const KEY: AccessSource = { kind: "key", id: "k", name: "devbox worker" };
@@ -284,5 +292,138 @@ describe("Who can do what is a full page (founder, 22 Dec 2026)", () => {
     expect(page).toContain("<AccessGrid");
     expect(page).toContain('<PageShell width="wide">');
     expect(page).not.toContain("SectionCard");
+  });
+});
+
+// ─── Grouped by role (T4) ────────────────────────────────────────────────
+
+const trl = createT("en", ROLES_CATALOGS);
+const NORMAL = builtInRoles()[0]!;
+const NORMAL_LEVELS = roleLevels(NORMAL);
+/** A holder of the built-in Normal role, its cells at the role's levels. */
+function holds(
+  id: string,
+  state: "holds" | "customised" | "narrowed",
+  levels: Partial<Record<AccessAreaId, AreaLevel>> = {}
+): RoledHolder {
+  return {
+    ...holder("agent", id, { ...NORMAL_LEVELS, ...levels }),
+    role: { source: "grant", id: NORMAL.id, name: NORMAL.id, state },
+  };
+}
+const person = (id: string, role: HolderRole | null): RoledHolder => ({
+  ...holder("member", id, { records: "see" }),
+  role,
+});
+const groupsOf = (holders: readonly RoledHolder[], spaceChosen = false) =>
+  roleGroups(t, trl, holders, builtInRoles(), { spaceChosen });
+
+describe("grouped by role", () => {
+  it("reads the grouping from the address", () => {
+    expect(groupByOf("role")).toBe("role");
+    expect(groupByOf(null)).toBe("type");
+    expect(groupByOf("nope")).toBe("type");
+  });
+
+  it("puts holders under their role, the role carrying its levels and its door", () => {
+    const rows = roleRows(
+      groupsOf([holds("b", "holds"), holds("a", "holds")]),
+      new Set()
+    );
+    expect(rows.map((r) => [r.label, r.level, r.isGroup])).toEqual([
+      ["Normal", 1, true],
+      ["a", 2, false],
+      ["b", 2, false],
+    ]);
+    expect(rows[0]!.role).toEqual({
+      levels: NORMAL_LEVELS,
+      href: `/permissions/roles/${NORMAL.id}`,
+    });
+    expect(rows[1]!.differs).toBeNull();
+  });
+
+  it("marks only the cells where a customised holder differs from its role", () => {
+    const other = NORMAL_LEVELS.records === "see" ? "full" : "see";
+    const rows = roleRows(
+      groupsOf([holds("x", "customised", { records: other })]),
+      new Set()
+    );
+    expect(rows[1]!.differs).toEqual({
+      state: "customised",
+      areas: ["records"],
+    });
+    // Moved in where it applies only: no cell to mark, the state stays.
+    expect(
+      roleRows(groupsOf([holds("y", "narrowed")]), new Set())[1]!.differs
+    ).toEqual({ state: "narrowed", areas: [] });
+  });
+
+  it("groups people by pod role; a member has no one set of levels", () => {
+    const groups = groupsOf([
+      person("m", { source: "pod", role: "member" }),
+      person("o", { source: "pod", role: "owner" }),
+      person("a", { source: "pod", role: "admin" }),
+    ]);
+    expect(groups.map((g) => g.label)).toEqual(["Owner", "Admin", "Member"]);
+    expect(groups[0]!.levels?.records).toBe("full");
+    expect(groups[2]!.levels).toBeNull();
+  });
+
+  it("with a space chosen, groups by the space role and says which role is the pod's", () => {
+    const groups = groupsOf(
+      [
+        person("v", { source: "space", role: "viewer" }),
+        person("e", { source: "space", role: "editor" }),
+        person("o", { source: "pod", role: "owner" }),
+      ],
+      true
+    );
+    expect(groups.map((g) => g.label)).toEqual([
+      "Owner of the pod",
+      "Editor",
+      "Viewer",
+    ]);
+    expect(groups[2]!.levels?.records).toBe("see");
+  });
+
+  it("puts a holder with no known role under one No role group, last", () => {
+    const groups = groupsOf([
+      person("legacy", null),
+      holder("key", "cli", {}),
+      holds("a", "holds"),
+    ]);
+    expect(groups.map((g) => g.label)).toEqual(["Normal", "No role"]);
+    expect(groups[1]!.holders.map((h) => h.id)).toEqual(["cli", "legacy"]);
+  });
+
+  it("a folded role keeps its row and hides its holders", () => {
+    const groups = groupsOf([holds("a", "holds")]);
+    expect(roleRows(groups, new Set([groups[0]!.key]))).toHaveLength(1);
+  });
+
+  it("the Roles page draws role rows only, under its sections", () => {
+    const rows = roleOnlyRows(
+      [
+        {
+          key: "built-in",
+          label: "Built-in, for agents",
+          roles: [
+            {
+              key: NORMAL.id,
+              name: "Normal",
+              levels: NORMAL_LEVELS,
+              href: "/r",
+            },
+          ],
+        },
+        { key: "custom", label: "Custom", roles: [] },
+      ],
+      new Set()
+    );
+    expect(rows.map((r) => [r.key, r.isGroup, r.holder])).toEqual([
+      ["built-in", true, null],
+      [NORMAL.id, false, null],
+    ]);
+    expect(rows[1]!.role).toMatchObject({ href: "/r", levels: NORMAL_LEVELS });
   });
 });

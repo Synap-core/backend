@@ -112,7 +112,11 @@ vi.mock("@synap/database", async (importOriginal) => {
             ? h.row
               ? [h.row]
               : []
-            : (h.existing.get(table) ?? []);
+            : // What a read answers: the row's name, seen by who reads.
+              (h.existing.get(table) ?? []).map((row) => {
+                const r = row as Record<string, unknown>;
+                return { seen: true, name: r.slug ?? r.key, ...r };
+              });
         const chain = {
           from: (t: unknown) => {
             table = t;
@@ -136,6 +140,7 @@ import {
   resolveMarketInstallReach,
   runMarketInstall,
 } from "./marketplace-install.js";
+import { forgetVerifiedDefinitions } from "./market-sources.js";
 
 const CELL = {
   key: "bar",
@@ -209,6 +214,7 @@ const AGENT = { ...PERSON, agentUserId: "agent-1" };
 const ACK = { code: true, network: true, connectors: true };
 
 beforeEach(() => {
+  forgetVerifiedDefinitions();
   h.installCell.mockClear();
   h.propose.mockClear();
   h.tier.mockClear();
@@ -503,7 +509,7 @@ describe("takeover — an added source only ADDS", () => {
       expect(err.code).toBe("CONFLICT");
       expect(err.cause.code).toBe("MARKET_CAPABILITY_TAKEOVER");
       expect(err.message).toContain(String(Object.values(row)[0]));
-      expect(err.message).toContain("Acme can't replace it");
+      expect(err.message).toMatch(/Acme can't replace (it|them)\.$/);
     });
   }
 
@@ -569,6 +575,23 @@ describe("takeover — an added source only ADDS", () => {
       }
     }
   );
+
+  it("a refusal names every clash", async () => {
+    h.existing.set(skills, [{ name: "acme.send" }]);
+    h.existing.set(secrets, [{ name: "Acme token" }]);
+    const err = (await installCap().catch((e) => e)) as { message: string };
+    expect(err.message).toBe(
+      'This package brings a secret called "Acme token", which already exists on this pod; a skill called "acme.send", which already exists on this pod. A package from Acme can\'t replace them.'
+    );
+  });
+
+  it("what it would replace is read by the card, not kept on the request", async () => {
+    useSource({ agentsMayPropose: true });
+    h.existing.set(skills, [{ name: "acme.send" }]);
+    await installCap({ agentUserId: "agent-1" });
+    const { data } = h.propose.mock.calls[0]![0] as { data: object };
+    expect(JSON.stringify(data)).not.toContain("acme.send");
+  });
 
   it("refuses a key Synap's catalog uses", async () => {
     h.existing.set(cpCatalogCache, [{ key: "acme-mail" }]);

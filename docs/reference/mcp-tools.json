@@ -10172,19 +10172,25 @@
           "name": "params",
           "type": "object",
           "required": false,
-          "description": "Only with a playbookId: answers to the method's declared params, by param name. A mistyped value or an unknown name is refused; params with no method are refused."
+          "description": "Only with a playbookId: answers to its params, by name."
         },
         {
           "name": "direction",
           "type": "string",
           "required": false,
-          "description": "Optional: where the track is heading, ONE line in the person's words. May be non-verifiable — the verifiable part is each session's outcomes."
+          "description": "Optional: where it is heading, ONE line in the person's words."
         },
         {
           "name": "kpi",
           "type": "object",
           "required": false,
-          "description": "Optional number the track steers by: { label, unit?, target, current? } (numbers). Only if the person names one; never invent a metric."
+          "description": "Optional number it steers by. Only if the person names one."
+        },
+        {
+          "name": "home",
+          "type": "object",
+          "required": false,
+          "description": "Only when a start asks: the person's choice, { projectId } | { open: true, name } | { withoutSpaces: true }."
         },
         {
           "name": "endState",
@@ -10278,15 +10284,15 @@
             "type": "string"
           },
           "params": {
-            "description": "Only with a playbookId: answers to the method's declared params, by param name. A mistyped value or an unknown name is refused; params with no method are refused.",
+            "description": "Only with a playbookId: answers to its params, by name.",
             "type": "object"
           },
           "direction": {
-            "description": "Optional: where the track is heading, ONE line in the person's words. May be non-verifiable — the verifiable part is each session's outcomes.",
+            "description": "Optional: where it is heading, ONE line in the person's words.",
             "type": "string"
           },
           "kpi": {
-            "description": "Optional number the track steers by: { label, unit?, target, current? } (numbers). Only if the person names one; never invent a metric.",
+            "description": "Optional number it steers by. Only if the person names one.",
             "type": "object",
             "properties": {
               "label": { "type": "string" },
@@ -10295,6 +10301,11 @@
               "current": { "type": "number" }
             },
             "required": ["label", "target"]
+          },
+          "home": {
+            "description": "Only when a start asks: the person's choice, { projectId } | { open: true, name } | { withoutSpaces: true }.",
+            "type": "object",
+            "properties": {}
           },
           "endState": {
             "description": "Optional: what 'done' looks like, in the person's words (a short paragraph). null clears it.",

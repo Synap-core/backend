@@ -136,6 +136,7 @@ import {
   proposals,
   lifecycleTransitionOutbox,
   eventOutbox,
+  users,
 } from "@synap/database/schema";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
@@ -232,6 +233,7 @@ beforeAll(async () => {
     documents,
     documentVersions,
     proposals,
+    users,
   ])
     await h.client!.exec(ddlFor(t as PgTable));
 });

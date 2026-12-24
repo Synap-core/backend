@@ -16,7 +16,7 @@ export function stepAction(acted: boolean): StepAction {
   return acted ? "continue" : "skip";
 }
 
-export type RecordableOneFlowStep = "tools" | "projects" | "apps";
+export type RecordableOneFlowStep = "tools" | "projects" | "apps" | "ai";
 
 /** Record going past the step. Throws when the pod did not record it. */
 async function recordStep(step: RecordableOneFlowStep): Promise<void> {

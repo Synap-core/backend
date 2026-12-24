@@ -91,6 +91,7 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 
 import { connectorsRouter } from "./connectors-trpc.js";
+import { listIntakeOffers } from "../services/sources/intake-offers.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../types/context.js";
 
@@ -100,10 +101,10 @@ const MEMBER = randomUUID();
 const OTHER = randomUUID();
 const W_OTHER = randomUUID();
 
-const offersOf = (intake: string, userId = MEMBER) =>
+const offersOf = (intake?: string, userId = MEMBER) =>
   connectorsRouter
     .createCaller({ authenticated: true, userId } as unknown as Context)
-    .intakeOffers({ intake });
+    .intakeOffers(intake === undefined ? {} : { intake });
 
 const catalogRow = (slug: string, name: string, definition: unknown) =>
   q(
@@ -309,7 +310,152 @@ describe("connectors.intakeOffers", () => {
     expect(res.offers.map((o) => o.packageSlug)).not.toContain("ghost");
   });
 
+  it("with no intake, lists every type's offers once, each naming what it brings", async () => {
+    const res = await offersOf();
+    expect(res.intake).toBeNull();
+    expect(res.unavailable).toEqual([]);
+    expect(res.offers.map((o) => [o.packageSlug, o.state, o.intakes])).toEqual([
+      ["nango-google", "installed", ["mail"]],
+      ["cal-com", "installable", ["booking"]],
+    ]);
+  });
+
+  it("with no intake, one service that brings two types is ONE offer naming both", async () => {
+    await install({
+      name: "Zed",
+      templateKey: "zed",
+      tool: "zed_book",
+      kinds: { booking: { arrival: "push" }, "email.thread": {} },
+    });
+    const res = await offersOf();
+    const zed = res.offers.filter((o) => o.packageSlug === "zed");
+    expect(zed).toHaveLength(1);
+    expect(zed[0]!.intakes).toEqual(["mail", "booking"]);
+    // The same service still answers a single type, naming all it brings.
+    expect(
+      (await offersOf("booking")).offers.find((o) => o.packageSlug === "zed")
+        ?.intakes
+    ).toEqual(["mail", "booking"]);
+  });
+
+  it("with no intake, still leaves out a space the caller cannot see and names a failed read", async () => {
+    await install({
+      name: "Theirs",
+      templateKey: "theirs",
+      tool: "theirs_book",
+      kinds: { booking: { arrival: "push" } },
+      workspaceId: W_OTHER,
+    });
+    h.catalogFails = true;
+    const res = await offersOf();
+    expect(res.unavailable).toEqual(["catalog"]);
+    expect(res.offers.map((o) => o.packageSlug)).not.toContain("theirs");
+  });
+
   it("refuses an intake type that does not exist", async () => {
     await expect(offersOf("fax")).rejects.toThrow(/Unknown intake type/);
+  });
+
+  it("names a connected broker account by its registry row id, the one the source page opens", async () => {
+    const registryId = randomUUID();
+    const brokerId = `conn-${randomUUID()}`;
+    expect(registryId).not.toBe(brokerId);
+    await q(
+      `insert into secrets (id, user_id, name, type, account_hint)
+       values ($1, $2, 'g', 'oauth', $3), ($4, $5, 'theirs', 'oauth', $6)`,
+      [registryId, MEMBER, brokerId, randomUUID(), OTHER, "conn-other"]
+    );
+    const answer = (connectionId: string) => async () => ({
+      nangoStatus: "ok" as const,
+      providers: [
+        {
+          id: "google",
+          connected: true,
+          connectionId,
+          sourceName: "Google",
+          syncKinds: [{ kind: "email.thread" }],
+        },
+      ],
+    });
+    const read = (connectionId: string) =>
+      listIntakeOffers({
+        userId: MEMBER,
+        caller: {},
+        intake: "mail",
+        readProviders: answer(connectionId),
+      });
+    const mine = await read(brokerId);
+    expect(mine.offers.find((o) => o.providerId === "google")).toMatchObject({
+      state: "connected",
+      connectionId: registryId,
+    });
+    // Another person's connection is never named to this caller.
+    const theirs = await read("conn-other");
+    expect(
+      theirs.offers.find((o) => o.providerId === "google")?.connectionId
+    ).toBeUndefined();
+  });
+
+  describe("GitHub, offered by name for code activity", () => {
+    const noBroker = async () => ({
+      nangoStatus: "ok" as const,
+      providers: [],
+    });
+    const read = (
+      readCodeHost: (() => Promise<{ connected: boolean }>) | undefined,
+      intake?: string
+    ) =>
+      listIntakeOffers({
+        userId: MEMBER,
+        caller: {},
+        ...(intake ? { intake } : {}),
+        readProviders: noBroker,
+        ...(readCodeHost ? { readCodeHost } : {}),
+      });
+
+    it("is a tile with no broker, ready to connect, brought in as code activity", async () => {
+      const res = await read(async () => ({ connected: false }));
+      expect(res.offers.find((o) => o.providerId === "github")).toMatchObject({
+        key: "github",
+        name: "GitHub",
+        state: "installed",
+        connect: "broker",
+        intakes: ["code-activity"],
+      });
+      const only = await read(
+        async () => ({ connected: false }),
+        "code-activity"
+      );
+      expect(only.offers.map((o) => o.providerId)).toContain("github");
+    });
+
+    it("is connected when the code host lists an installation", async () => {
+      const res = await read(async () => ({ connected: true }));
+      expect(res.offers.find((o) => o.key === "github")?.state).toBe(
+        "connected"
+      );
+      expect(res.unavailable).toEqual([]);
+    });
+
+    it("is left out of another type's list, and when the caller cannot read the connection", async () => {
+      expect(
+        (await read(async () => ({ connected: true }), "mail")).offers.map(
+          (o) => o.key
+        )
+      ).not.toContain("github");
+      expect((await read(undefined)).offers.map((o) => o.key)).not.toContain(
+        "github"
+      );
+    });
+
+    it("a failed read still offers it, and names the place that failed", async () => {
+      const res = await read(async () => {
+        throw new Error("cp down");
+      });
+      expect(res.offers.find((o) => o.key === "github")?.state).toBe(
+        "installed"
+      );
+      expect(res.unavailable).toContain("providers");
+    });
   });
 });

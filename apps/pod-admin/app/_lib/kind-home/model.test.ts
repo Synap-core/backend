@@ -3,7 +3,6 @@ import {
   fieldsHeld,
   homeEmptyState,
   kindShape,
-  nearestProcess,
   nextMove,
   stageBar,
   stageGroups,
@@ -272,7 +271,8 @@ describe("the one filled button, per state (concept §5)", () => {
   const ready = { read: "ready" as const, asksYou: 0 };
   it("a kind with records and nothing waiting is made; a role is worn", () => {
     expect(nextMove({ ...ready, shape: "busy" })).toEqual({ kind: "new" });
-    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "new" });
+    // Its card holds the one filled button, so the header has none.
+    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "none" });
     expect(nextMove({ ...ready, shape: "role" })).toEqual({ kind: "mark" });
   });
   it("something waiting on you leads, except for a role", () => {
@@ -320,14 +320,5 @@ describe("what a record holds", () => {
   });
   it("a kind with few fields has nothing behind a disclosure", () => {
     expect(fieldsHeld([f("a")], 5).more).toEqual([]);
-  });
-});
-
-describe("the empty kind's nearest process", () => {
-  it("prefers an active process, else the first, else none", () => {
-    const p = (id: string, status: string) => ({ id, name: id, status });
-    expect(nearestProcess([p("a", "draft"), p("b", "active")])?.id).toBe("b");
-    expect(nearestProcess([p("a", "draft")])?.id).toBe("a");
-    expect(nearestProcess([])).toBeNull();
   });
 });
