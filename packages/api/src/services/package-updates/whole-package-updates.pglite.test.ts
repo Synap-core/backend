@@ -574,6 +574,9 @@ describe("one rule, every installed kind", () => {
         WS_OPS,
         randomUUID(),
       ]);
+      await q(`delete from workspace_members where workspace_id = $1`, [
+        WS_OPS,
+      ]);
       const list = await listPackageUpdates({ userId: OWNER });
       expect(list.spacesToName).toBeUndefined();
       expect(JSON.stringify(list)).not.toContain("Old one");

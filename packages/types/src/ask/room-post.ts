@@ -44,8 +44,25 @@ export const ROOM_POST_META_KEY = "roomPost" as const;
 /** Bound on a slot label carried by a question post (matches the slot doors). */
 export const ROOM_POST_SLOT_LABEL_MAX = 500;
 
+/**
+ * The pod's own record line in a session room ("Created task …", "Added link
+ * …"): what was made, so a surface can draw the line as a door to it.
+ * `id` of a `link` is its url; only a `link` carries a `url`.
+ */
+export interface RoomPostRecord {
+  action: "created";
+  object: {
+    kind: "entity" | "document" | "view" | "link";
+    id: string;
+    title: string;
+    url?: string;
+  };
+}
+
 export interface RoomPostMeta {
   kind: RoomPostKind;
+  /** Server-owned, on the pod's own system line (`kind: "update"`). */
+  record?: RoomPostRecord;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
   /**
@@ -56,6 +73,11 @@ export interface RoomPostMeta {
    * call (`wakeExternalAgent` → the binding's `send`). Free words never do.
    */
   confirmationId?: string;
+  /**
+   * The pod's copy of an ask already on its slot (`postRoomAskCards`). The
+   * slot carries the debt: the copy is not the agent's to settle at close.
+   */
+  slotCopy?: true;
   /**
    * Stamped once, atomically, when the session OWNER's reply answered this
    * question. Its presence is what makes a question no longer open.

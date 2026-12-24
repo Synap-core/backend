@@ -563,6 +563,64 @@ describe("a space older than the record, on a proven version", () => {
     expect(await now()).toEqual(cleared);
   });
 
+  it.each([
+    ["the field was the path already", true],
+    ["the field becomes the path in the new version", false],
+  ])(
+    "a first status they cleared is asked, never written: %s",
+    async (_, pathBefore) => {
+      const version = (first: string, path: boolean) => ({
+        profiles: [
+          {
+            slug: "story",
+            displayName: "Story",
+            properties: [
+              {
+                slug: "status",
+                label: "Status",
+                valueType: "string",
+                enumValues: ["active", "draft", "done"],
+                // The field has its own copy: on a path, nothing reads it.
+                constraints: { defaultValue: "active" },
+              },
+            ],
+            ...(path
+              ? {
+                  lifecycle: {
+                    property: "status",
+                    initialStatus: first,
+                    options: [
+                      { key: "active", label: "Active", category: "open" },
+                      { key: "draft", label: "Draft", category: "open" },
+                      { key: "done", label: "Done", category: "done" },
+                    ],
+                  },
+                }
+              : {}),
+          },
+        ],
+      });
+      const one = version("active", pathBefore);
+      await apply(one, { accepted: "install" });
+      await q(
+        pathBefore
+          ? `update profile_properties set default_value = null`
+          : `update property_defs set constraints = constraints - 'defaultValue' where slug = 'status'`
+      );
+      await forget();
+      await firstStart(one, { definition: one as never });
+      const starts = key.starts("story", "status");
+      expect((await record()).given[starts]).toBe("");
+
+      const r = await apply(version("draft", true), { accepted: "update" });
+      expect(lines(r)).toMatchObject({ [starts]: "unsure" });
+      const [now] = await q<{ first: string | null; path: boolean }>(
+        `select l.default_value as first, l.is_lifecycle as path from profile_properties l join property_defs d on d.id = l.property_def_id where d.slug = 'status'`
+      );
+      expect(now).toEqual({ first: null, path: true });
+    }
+  );
+
   it("a board that comes from another template, and is not here, is asked about", async () => {
     await forget();
     const withMoved = {

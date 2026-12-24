@@ -260,6 +260,8 @@ export function emitProposalReviewed(
   if (status === "reopened") return;
   if (status === "withdrawn") {
     markProposalNotificationsActioned([proposalId]);
+    // The room records it too (no agent waits on it).
+    enqueueProposalReviewedNotify(proposalId, status);
     return;
   }
   // Mark the corresponding notification as actioned (fire-and-forget)
@@ -303,8 +305,8 @@ export async function deliverOwedReview(
 
 /**
  * Fire-and-forget: enqueue a pg-boss job that posts a status message back to
- * the channel where the proposal originated, so agents waiting for approval
- * can resume work.
+ * the channel where the proposal originated (else its session's room), so
+ * agents waiting for approval can resume work.
  */
 function enqueueProposalReviewedNotify(
   proposalId: string,
@@ -1665,6 +1667,16 @@ async function applyProposalApprovalInner(
           }))
         )
         .onConflictDoNothing();
+      // This path records no artifact, so it says what it created itself.
+      const { recordCreatedLine } =
+        await import("../../services/focus-sessions/session-record-line.js");
+      for (const refId of producedEntityIds) {
+        await recordCreatedLine({
+          sessionId: proposal.sessionId,
+          kind: "entity",
+          refId,
+        });
+      }
     }
     // Membership: project lens (entity → belongs_to_project → project).
     await stampProjectMembership(proposal, producedEntityIds, userId);

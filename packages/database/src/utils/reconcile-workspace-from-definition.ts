@@ -78,7 +78,9 @@ import {
 } from "drizzle-orm";
 import {
   entities,
+  onboardingSeedSystemData,
   ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,
+  ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY,
 } from "../schema/entities.js";
 import { automations, type FlowDefinition } from "../schema/automations.js";
 import {
@@ -1030,7 +1032,7 @@ async function readStartingRecords(
     `${s.profileSlug}:${s.title}`;
   const seedKeyOf = drizzleSql<
     string | null
-  >`${entities.systemData} ->> 'seedKey'`;
+  >`${entities.systemData} ->> ${ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY}`;
   const byInstaller = drizzleSql<boolean>`(${entities.createdByKind} = 'system' and ${entities.systemData} ->> ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY} = 'true')`;
   const rows: Array<{
     id: string;
@@ -1080,7 +1082,7 @@ async function readStartingRecords(
       await dbConn
         .update(entities)
         .set({
-          systemData: drizzleSql`${entities.systemData} || ${JSON.stringify({ seedKey: key })}::jsonb`,
+          systemData: drizzleSql`${entities.systemData} || ${JSON.stringify(onboardingSeedSystemData(key))}::jsonb`,
         })
         .where(eq(entities.id, row.id));
   }
@@ -2126,11 +2128,14 @@ export async function reconcileWorkspaceFromDefinition(
                   .map((key) => ({ key })),
               ]
             ).map((o) => o.key);
+            // Options and no closed list: the person lets any value in.
+            const opened = !takesAll && !liveEnum && !!liveOptions?.length;
             const changed =
               optionsChanged ||
-              // A list the person cleared stays absent: never an empty one.
-              merged.length !== (liveEnum?.length ?? 0) ||
-              merged.some((v, idx) => v !== liveEnum?.[idx]);
+              (!opened &&
+                // A list the person cleared stays absent: never an empty one.
+                (merged.length !== (liveEnum?.length ?? 0) ||
+                  merged.some((v, idx) => v !== liveEnum?.[idx])));
             if (
               changed &&
               mayChange(
@@ -2145,7 +2150,7 @@ export async function reconcileWorkspaceFromDefinition(
                 // property whose options no reader could see.
                 liveConstraints = {
                   ...(liveConstraints ?? {}),
-                  enum: merged,
+                  ...(opened ? {} : { enum: merged }),
                   ...(mergedOptions ? { enumOptions: mergedOptions } : {}),
                 };
                 await propDefRepo.update(live.id, {
@@ -2169,8 +2174,9 @@ export async function reconcileWorkspaceFromDefinition(
               slug: prop.slug,
             });
           }
-          // Its starting value: on the path's link for a path (every space
-          // shares it), else on the field.
+          // Its starting value: on the path's link alone for a path (every
+          // space shares it, and nothing reads the field's own copy), else on
+          // the field.
           const says = startOf(prop);
           const isPath = prop.slug === profile.lifecycle?.property;
           const link = isPath
@@ -2178,22 +2184,30 @@ export async function reconcileWorkspaceFromDefinition(
                 (l) => l.isLifecycle && l.propertyDefId === live.id
               )
             : undefined;
-          const here = link?.defaultValue ?? liveConstraints?.defaultValue;
+          const here = link ? link.defaultValue : liveConstraints?.defaultValue;
+          const startKey = templateItemKey.starts(profile.slug, prop.slug);
+          /** The template said one before, or nobody can tell. */
+          const saidBefore = record ? startKey in record.given : !!installer;
           if (
             says != null &&
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
               // Whoever made the type, one a person cleared is not filled in.
-              (link && here == null)) &&
-            // A field that is no path yet gets both below.
-            !(isPath && here == null && (!link || takesAll || !installer)) &&
+              (isPath && here == null)) &&
+            // A field that is no path yet, and never had a start, gets both
+            // below.
+            !(
+              isPath &&
+              here == null &&
+              (takesAll || !installer || (!link && !saidBefore))
+            ) &&
             !absentStates.has(`${prop.slug}.${String(says)}`)
           ) {
             const word =
               statesOf(prop).find((o) => o.key === says)?.label ??
               statePartValue(says);
             const take = follow(
-              templateItemKey.starts(profile.slug, prop.slug),
+              startKey,
               `Starting value of ${fieldName(profile.slug, prop.slug)} becomes "${word}"`,
               here == null ? "" : statePartValue(here),
               statePartValue(says)
@@ -2295,6 +2309,21 @@ export async function reconcileWorkspaceFromDefinition(
       templateItemKey.field(profile.slug, slug) in report.items.left;
     if (profile.lifecycle && leftOut(profile.lifecycle.property))
       lifecycleFolded = false;
+    // Nor has one the person took off the type.
+    if (lifecycleFolded && profile.lifecycle && !isNew) {
+      const { property } = profile.lifecycle;
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      const defs = await propDefRepo.getManyByIds(
+        links.map((l) => l.propertyDefId)
+      );
+      if (
+        ![...defs.values()].some((d) => d.slug === property) &&
+        !report.properties.added.some(
+          (a) => a.profile === profile.slug && a.slug === property
+        )
+      )
+        lifecycleFolded = false;
+    }
     // A state the person removed is not where new things start, and a start
     // they chose stays theirs.
     const kept = pathStart && !pathStart.take ? pathStart.value : undefined;

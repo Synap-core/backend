@@ -1280,7 +1280,12 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
     // The pack's own entry says it began, until an apply of it ends.
     const entry = async () =>
       (await stateOf(id))?.packs?.find((p) => p.slug === pack.slug);
-    expect(await entry()).toMatchObject({ version: null, started: true });
+    expect(await entry()).toMatchObject({
+      version: null,
+      started: true,
+      // Taken by the first write: a change to records never holds the retry.
+      firstInstall: "o-1",
+    });
     await applyTemplate({
       definition: body(pack) as never,
       actor: { userId: OWNER },

@@ -139,6 +139,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the row a move names",
   },
+  "packages/api/src/services/focus-sessions/session-record-line.ts": {
+    reads: 1,
+    why: "the name of a view a session just created, by id",
+  },
   "packages/api/src/services/view-trust-service.ts": {
     reads: 1,
     why: "one view's trust, by id",
