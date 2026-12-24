@@ -54,7 +54,7 @@
  * `get_proposal`), `proposals.groups`, Hub `listProposals`, MCP
  * `list_proposals`.
  */
-import { db, and, inArray } from "@synap/database";
+import { db, and, inArray, drizzleSql } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
@@ -205,19 +205,39 @@ export async function unreadableTargetSessionIds(
   return unreadableSessionIds(targetSessionIds(rows), reader);
 }
 
+/** Of `ids`, the standing Pod care sessions (`metadata.standing`, server-owned). */
+async function podCareSessionIds(ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(
+      and(
+        inArray(focusSessions.id, [...ids]),
+        drizzleSql`${focusSessions.metadata} ->> 'standing' = 'pod-care'`
+      )
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
 /**
  * THE definition of "a proposal about a session the viewer cannot read" for
  * the DECIDE gate (founder decision 2026-09-27: nobody decides what they cannot
- * read): every existing session in `proposalSessionIds` of these rows that
- * `reader` may not read. A row is undecidable when ANY of its sessions is in
- * the returned set.
+ * read). Returns the verdict per row: true when some existing session in its
+ * `proposalSessionIds` is one `reader` may not read.
+ *
+ * ONE exception (founder, 24 Dec 2026, "Pod care never blocks deciding"): a
+ * proposal merely FILED in a person's standing Pod care session is decidable
+ * by any reviewer. That session is where the pod's own proposals wait; it must
+ * not narrow who decides them. It grants no read of the session, and a
+ * proposal ABOUT that session (a session target) stays gated.
  *
  * Wider than redaction on purpose: redaction withholds only a session TARGET's
  * copied content, because only that row carries session content. A proposal
  * FILED in a private run (`session_id`) keeps its own content visible to its
  * reviewers, but deciding it still needs a reader of that run.
  */
-export async function unreadableProposalSessionIds(
+export async function proposalSessionGate(
   rows: readonly {
     targetType: string;
     targetId: string | null;
@@ -225,8 +245,18 @@ export async function unreadableProposalSessionIds(
     proposalType?: string | null;
   }[],
   reader: SessionReader
-): Promise<Set<string>> {
-  return unreadableSessionIds(rows.flatMap(proposalSessionIds), reader);
+): Promise<(row: Parameters<typeof proposalSessionIds>[0]) => boolean> {
+  const unreadable = await unreadableSessionIds(
+    rows.flatMap(proposalSessionIds),
+    reader
+  );
+  const podCare = await podCareSessionIds([...unreadable]);
+  return (row) => {
+    const targets = targetSessionIds([row]);
+    return proposalSessionIds(row).some(
+      (id) => unreadable.has(id) && (!podCare.has(id) || targets.includes(id))
+    );
+  };
 }
 
 /**
