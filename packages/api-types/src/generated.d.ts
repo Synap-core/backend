@@ -18566,6 +18566,8 @@ export interface TemplateItemsSeen {
 	 * here) and the record says nothing of: they stay unknown, by name.
 	 */
 	passedOver?: readonly string[];
+	/** Items only a version newer than the installed one has (`seenOfInstalled`). */
+	onlyLater?: readonly string[];
 	/** The template's views and the names it gave them before. */
 	views: ReadonlyArray<{
 		formerNames: readonly string[];
