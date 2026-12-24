@@ -44080,6 +44080,8 @@ export interface LandedNeedSignalInput {
 	dueAt?: Date;
 	/** A decision's: an open session waits on it. */
 	holdsLiveWork?: true;
+	/** A decision's: what carries it out was seen (`decision-realised.ts`). */
+	realised?: true;
 }
 /**
  * An AI the one-limit fold held on its old limit (its key reaches more than
