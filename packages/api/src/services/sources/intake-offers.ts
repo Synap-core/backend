@@ -486,7 +486,7 @@ function markNotOffered(
     const service = normalizeServiceId(o.key) ?? o.key;
     return held.has(o.key) || held.has(service)
       ? o
-      : { ...o, state: "not_offered", setupBy: "pod_admin" };
+      : o;
   });
 }
 
