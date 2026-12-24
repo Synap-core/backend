@@ -3343,9 +3343,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // the next one judges the same fields again.
     // A shape that could not be read stores nothing either: storing now would
     // make the next start reject, for good, what this one never judged.
-    if (
-      shape.known &&
-      !("error" in lifecycles) &&
+    if (!("error" in lifecycles) &&
       !("error" in temporalRoles)
     ) {
       try {
