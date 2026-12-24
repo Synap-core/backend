@@ -18517,6 +18517,8 @@ export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
 	left: Record<string, {
+		/** What a yes writes under its key: the template's version they took. */
+		answer?: string;
 		label: string;
 		why: TemplateItemLeft;
 	}>;
