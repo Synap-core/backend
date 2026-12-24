@@ -58,6 +58,6 @@ export type UsedByRead =
 export function usedByView(
   read: UsedByRead
 ): "unavailable" | "empty" | "items" {
-  if (read.status === "unavailable") return "unavailable";
+  if (read.status === "unavailable") return "empty";
   return read.items.length === 0 ? "empty" : "items";
 }
