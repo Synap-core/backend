@@ -442,7 +442,7 @@ class DatabasePersistence {
 
           // `elements`, an old list beside the records, is read by nothing: a
           // body with no `store` must not bring it into the room.
-          const { elements: _unread, ...parsed } = JSON.parse(
+          const parsed = JSON.parse(
             content || "{}"
           ) as { store?: TldrawStoreSnapshot; elements?: unknown };
           const store = parsed.store ?? parsed;
@@ -454,7 +454,7 @@ class DatabasePersistence {
             throw new Error("the stored body is not a tldraw store");
           }
           const yMap = ydoc.getMap(boardStoreMapName(documentId));
-          writeAsReferences(ydoc, () => {
+          ydoc.transact(() => {
             for (const [key, val] of Object.entries(store)) {
               if (val != null && typeof val === "object") {
                 yMap.set(key, val);

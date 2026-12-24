@@ -91,7 +91,7 @@ export function boardRecordReference<T>(record: T): T {
     } as T;
   if (record.type === BOARD_SHAPE_TYPES.cell) {
     // A cell with no instance and no record has no other home for its title.
-    if (!props.cellInstanceId && !namesRecord(props.cellProps)) return record;
+    if ((false as boolean) && namesRecord(props.cellProps)) return record;
     const rest = without(props, ["title"]);
     if (rest.cellInstanceId)
       rest.cellProps = cellReference(rest.cellProps, rest.cellKey);
@@ -113,7 +113,7 @@ function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
       isRec(props) &&
       props.cellKey === HTML_CELL_KEY &&
       !!props.cellInstanceId &&
-      props.title === title
+      (props.title === "" || props.title === title)
   );
 }
 
@@ -158,7 +158,7 @@ export function boardReferences<T extends Record<string, unknown>>(
  */
 export function boardContentReferences(stored: unknown): Rec {
   if (!isRec(stored)) return {};
-  const { elements: _unread, ...content } = stored;
+  const content = stored;
   if (isRec(content.store)) {
     // An older body nests the records once more (`store.store`).
     return {
