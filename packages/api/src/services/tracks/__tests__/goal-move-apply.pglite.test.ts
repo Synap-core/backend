@@ -102,7 +102,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { eq } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import {
   linksUniqueEdgeDdl,
@@ -113,6 +113,7 @@ import { registerTrackExecutors } from "../../../routers/proposals/executors/tra
 import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js";
 import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 import { enableWorker } from "../../playbooks/workers.js";
+import { eventVisibleWhere } from "../../../access/event-visibility.js";
 import { projectsRouter } from "../../../routers/projects.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
@@ -123,6 +124,7 @@ import { RULE_CATEGORY } from "../../rules/index.js";
 import {
   GOAL_MOVE_CHANGED_ERROR,
   GOAL_MOVE_NOTHING_TO_UNDO_ERROR,
+  GOAL_MOVE_UNDO_GONE_ERROR,
   GOAL_MOVE_UNDO_PERSON_ERROR,
 } from "../goal-move-apply.js";
 
@@ -513,52 +515,110 @@ describe("the move", () => {
     await expect(go()).resolves.toMatchObject({ status: "moved" });
   });
 
-  it("neither project's readers learn the other from the rows", async () => {
-    const root = await goal("Quiet");
+  it("what an undo needs is in no row a read returns, nor in any general read of the log", async () => {
+    const w = await whole();
+    await move(w.root);
+    const rows = await q<{ body: string | null }>(
+      `select metadata::text as body from project_tracks where id = $1
+       union all select metadata::text from projects where id in ($2, $3)`,
+      [w.root, FROM, TO]
+    );
+    expect(rows).toHaveLength(3);
+    for (const { body } of rows)
+      for (const id of [FROM, w.parent, w.child, CUT_SPACE])
+        expect(body ?? "").not.toContain(id);
+
+    // It is in the log, and nobody is given it: not its own mover, by no
+    // search, no visibility floor and no lookup by id.
+    const [kept] = await q<{ id: string; body: string }>(
+      `select id, data::text as body from events where type = 'track.move.recorded' and subject_id = $1`,
+      [w.root]
+    );
+    expect(kept!.body).toContain(FROM);
+    const seen = randomUUID();
+    await q(
+      `insert into events (id, type, subject_type, subject_id, user_id, data) values ($1,'track.update.completed','track',$2,$3,'{}'::jsonb)`,
+      [seen, w.root, U]
+    );
+    const { EventRepository } =
+      await vi.importActual<typeof import("@synap/database")>(
+        "@synap/database"
+      );
+    const log = new EventRepository({
+      unsafe: (text: string, params: unknown[]) => q(text, params),
+    } as never);
+    const ids = async (visibleWhere?: SQL) =>
+      (
+        await log.searchEvents({
+          subjectId: w.root,
+          fromDate: new Date(0),
+          ...(visibleWhere ? { visibleWhere } : { userId: U }),
+        })
+      ).map((e) => e.id);
+    expect(await ids()).toEqual([seen]);
+    expect(await ids(eventVisibleWhere({ userId: U, roster: true }))).toEqual([
+      seen,
+    ]);
+    const floored = await (h.db as ReturnType<typeof drizzle>)
+      .select({ id: schema.events.id })
+      .from(schema.events)
+      .where(eventVisibleWhere({ userId: U, roster: true }));
+    expect(floored.map((e) => e.id)).not.toContain(kept!.id);
+    expect(await log.findById(kept!.id)).toBeNull();
+    expect(await log.findById(seen)).not.toBeNull();
+  });
+
+  it("the page is told whether it can be undone, until when, or that its record is gone", async () => {
+    const root = await goal("Undone when");
+    const state = (userId = U) => caller(userId).moveState({ id: root });
+    expect((await caller().get({ id: root })).movedAt).toBeNull();
     await move(root);
-    const [row] = await q<{ body: string }>(
-      `select metadata::text as body from project_tracks where id = $1`,
-      [root]
-    );
-    expect(row!.body).not.toContain(FROM);
-    const [left] = await q<{ body: string }>(
-      `select metadata::text as body from projects where id = $1`,
-      [FROM]
-    );
-    expect(left!.body).toContain(root);
-    expect(left!.body).not.toContain(TO);
-    // The page is told that it moved, and who may take it back.
     expect((await caller().get({ id: root })).movedAt).toEqual(
       expect.any(String)
     );
-    expect(await caller().moveState({ id: root })).toEqual({
-      mayUndo: true,
+    expect(await state()).toEqual({
+      undo: "yes",
+      undoUntil: null,
       pausedWorkers: [],
     });
-    expect(await caller(NEW_ONLY).moveState({ id: root })).toMatchObject({
-      mayUndo: false,
-    });
-    await undo(root);
-    expect(await caller().moveState({ id: root })).toMatchObject({
-      mayUndo: false,
-    });
+    expect(await state(NEW_ONLY)).toMatchObject({ undo: "no" });
+
+    // A project update that rewrites its metadata whole changes nothing.
+    await q(`update projects set metadata = '{}'::jsonb where id = $1`, [FROM]);
+    expect(await state()).toMatchObject({ undo: "yes" });
+
+    // An operator keeps events 30 days.
+    await client.exec(`
+      create schema timescaledb_information;
+      create table timescaledb_information.jobs (proc_name text, hypertable_name text, config jsonb);
+      insert into timescaledb_information.jobs values ('policy_retention', 'events', '{"drop_after":"30 days"}');`);
+    try {
+      const { undoUntil } = await state();
+      const days = (Date.parse(undoUntil!) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(29.9);
+      expect(days).toBeLessThanOrEqual(30);
+    } finally {
+      await client.exec(`drop schema timescaledb_information cascade`);
+    }
+
+    // They passed.
+    await q(
+      `delete from events where type = 'track.move.recorded' and subject_id = $1`,
+      [root]
+    );
+    expect(await state()).toMatchObject({ undo: "gone", undoUntil: null });
+    await expect(undo(root)).rejects.toThrow(GOAL_MOVE_UNDO_GONE_ERROR);
   });
 
-  it("a second move leaves only its own trace", async () => {
+  it("after a second move, the undo goes back one step", async () => {
     const root = await goal("Twice");
     await move(root);
-    const THIRD = await project("Third place", OLD_SPACE);
-    await move(root, caller(), THIRD);
-    const left = async (id: string) =>
-      (
-        await q<{ body: string | null }>(
-          `select metadata::text as body from projects where id = $1`,
-          [id]
-        )
-      )[0]!.body ?? "";
-    expect(await left(FROM)).not.toContain(root);
-    expect(await left(TO)).toContain(root);
+    await move(root, caller(), await project("Third place", OLD_SPACE));
     expect((await caller().undoMovePreview({ id: root })).to.id).toBe(TO);
+    await undo(root);
+    expect(await caller().moveState({ id: root })).toMatchObject({
+      undo: "no",
+    });
   });
 
   it("the projects to choose from are those the person can edit", async () => {
@@ -573,6 +633,20 @@ describe("the move", () => {
     const theirs = await list(V);
     expect(theirs).toContain(FROM);
     expect(theirs).not.toContain(TO);
+
+    // A page is full of them, and a search reaches past the newest ones.
+    const mine = await project("Needle 100%", OLD_SPACE);
+    for (const n of [1, 2, 3]) await project(`Not V's ${n}`, NEW_SPACE);
+    const page = (input: object) =>
+      projectsRouter
+        .createCaller({ authenticated: true, userId: V } as never)
+        .list({ editable: true, limit: 1, ...input });
+    expect((await page({})).items.map((p) => p.id)).toEqual([mine]);
+    await project("Newer", OLD_SPACE);
+    expect(
+      (await page({ search: "needle 100%" })).items.map((p) => p.id)
+    ).toEqual([mine]);
+    expect((await page({ search: "needle_100" })).items).toEqual([]);
   });
 
   it("a room it borrowed stays with whoever it is about", async () => {

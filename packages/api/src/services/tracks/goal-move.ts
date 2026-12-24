@@ -77,29 +77,17 @@ export const GOAL_MOVE_PROJECT_NOT_FOUND_ERROR =
 export const GOAL_MOVE_VIEW_ONLY_ERROR =
   "You can view that project but not edit it, so you cannot move a goal into it.";
 
-/** What the preview never looks at, in words, so its reader is told. */
-export const GOAL_MOVE_BLOCKS_LEFT_OUT =
-  "Blocks that read the old project, on this goal's Home, the old project's Home or in a document, are not listed: check them after the move.";
-
-/** What this reader is not shown, in words: always the blocks, then counts. */
-export function goalMoveLeftOut(unseen: {
-  requests: number;
-  workers: number;
-}): string[] {
-  const line = (n: number, one: string, many: string) =>
-    n === 0
-      ? []
-      : [
-          n === 1
-            ? `1 ${one} moves with the goal and you cannot open it.`
-            : `${n} ${many} move with the goal and you cannot open them.`,
-        ];
-  return [
-    GOAL_MOVE_BLOCKS_LEFT_OUT,
-    ...line(unseen.requests, "waiting request", "waiting requests"),
-    ...line(unseen.workers, "worker", "workers"),
-  ];
-}
+/**
+ * What a preview never looks at. What it counted and this reader cannot open
+ * is a `notVisible` beside its count.
+ */
+export type GoalMoveUnlisted =
+  /**
+   * Blocks that read the project it leaves, on this goal's Home, that
+   * project's Home or in a document: to check after the move.
+   */
+  "blocks_on_pages";
+export const GOAL_MOVE_LEFT_OUT: GoalMoveUnlisted[] = ["blocks_on_pages"];
 
 /** How many there are, and how many of those the reader cannot open. */
 export interface GoalMoveCount {
@@ -184,8 +172,8 @@ export interface GoalMovePreview {
   leftEmpty: string | null;
   /** Empty = nothing known stands in the way. */
   blockers: GoalMoveBlocker[];
-  /** What this answer does not cover, in words. */
-  leftOut: string[];
+  /** What this answer does not cover. */
+  leftOut: GoalMoveUnlisted[];
   /**
    * What would move and where, as one opaque value: the move takes it back,
    * and is refused when it is no longer true (`goal-move-plan.ts`).
@@ -689,7 +677,7 @@ export async function previewGoalMove(input: {
         .map((g) => ({ kind: "name_taken" as const, goal: named(g) })),
       ...access.blockers,
     ],
-    leftOut: goalMoveLeftOut(unseen),
+    leftOut: GOAL_MOVE_LEFT_OUT,
     fingerprint: plan.fingerprint,
   };
 }

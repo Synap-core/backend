@@ -15,11 +15,13 @@ import {
   asc,
   and,
   inArray,
+  ilike,
   isNull,
   getDb,
   or,
 } from "@synap/database";
 import { entities, relations } from "@synap/database/schema";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   resolveStageCategory,
   type PlaybookStage,
@@ -48,7 +50,7 @@ import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
 import {
-  editableProjects,
+  editableProjectsWhere,
   familyFields,
   readProjectFamilies,
 } from "../services/projects/project-parent.js";
@@ -148,9 +150,11 @@ export const projectsRouter = router({
           status: z.enum(["active", "archived", "completed"]).optional(),
           /**
            * Only the projects the caller can edit (a picker of where to put
-           * something). Filtered within each page: one may come back shorter.
+           * something).
            */
           editable: z.literal(true).optional(),
+          /** Words in its name. */
+          search: z.string().trim().max(200).optional(),
         })
         .optional()
     )
@@ -176,6 +180,16 @@ export const projectsRouter = router({
       if (input?.status) {
         conditions.push(eq(projects.status, input.status));
       }
+      if (input?.search) {
+        conditions.push(
+          ilike(projects.name, `%${escapeLikePattern(input.search)}%`)
+        );
+      }
+      if (input?.editable) {
+        conditions.push(
+          await editableProjectsWhere(and(...conditions)!, ctx.userId)
+        );
+      }
 
       const results = await db
         .select()
@@ -185,13 +199,10 @@ export const projectsRouter = router({
         .limit(limit + 1)
         .offset(offset);
 
-      const { items: page, pagination } = buildPaginatedResponse(results, {
+      const { items, pagination } = buildPaginatedResponse(results, {
         limit,
         offset,
       });
-      const items = input?.editable
-        ? await editableProjects(page, ctx.userId)
-        : page;
 
       // The subject rides along on the LIST, not on a per-row follow-up: the
       // list's own headings and row titles are derived from it, so fetching it

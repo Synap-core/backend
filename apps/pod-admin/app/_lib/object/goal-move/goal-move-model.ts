@@ -13,7 +13,7 @@ export type GoalMovePreview = Outputs["movePreview"];
 export type GoalMoveUndoPreview = Outputs["undoMovePreview"];
 type T = TFunction<typeof en>;
 
-export type MoveGroupKey = "stops" | "moves" | "stays" | "changes";
+export type MoveGroupKey = "stops" | "moves" | "stays" | "changes" | "unlisted";
 export interface MoveGroup {
   key: MoveGroupKey;
   lines: string[];
@@ -23,7 +23,7 @@ const groups = (all: Record<MoveGroupKey, string[]>): MoveGroup[] =>
   // Something in the way: only that is said, the rest cannot happen yet.
   all.stops.length > 0
     ? [{ key: "stops", lines: all.stops }]
-    : (["moves", "stays", "changes"] as const).flatMap((key) =>
+    : (["moves", "stays", "changes", "unlisted"] as const).flatMap((key) =>
         all[key].length > 0 ? [{ key, lines: all[key] }] : []
       );
 
@@ -40,6 +40,18 @@ const quoted = (list: ReadonlyArray<{ name: string }>, t: T) =>
     list.map((x) => `“${x.name}”`),
     t
   );
+
+/** What the pod did not look at. A new kind has no words here: a type error. */
+function unlistedLines(
+  leftOut: GoalMovePreview["leftOut"],
+  leaves: string,
+  t: T
+): string[] {
+  const words: Record<GoalMovePreview["leftOut"][number], string> = {
+    blocks_on_pages: t("unlisted.blocks", { project: leaves }),
+  };
+  return leftOut.map((key) => words[key]);
+}
 
 /** Who will no longer see it: the names the reader may see, then a number. */
 function loseLines(people: GoalMovePreview["people"], t: T): string[] {
@@ -165,6 +177,7 @@ export function goalMoveGroups(p: GoalMovePreview, t: T): MoveGroup[] {
       ...cutLines(p.cut, from, t),
       ...(p.leftEmpty ? [t("changes.empty", { project: from })] : []),
     ],
+    unlisted: unlistedLines(p.leftOut, from, t),
   });
 }
 
@@ -212,6 +225,7 @@ export function goalMoveUndoGroups(
         ? [t("changes.empty", { project: leaves })]
         : []),
     ],
+    unlisted: leaves ? unlistedLines(p.leftOut, leaves, t) : [],
   });
 }
 

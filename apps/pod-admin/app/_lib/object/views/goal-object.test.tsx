@@ -66,6 +66,7 @@ vi.mock("../../../../lib/trpc", () => {
         reopen: mutation,
         moveState: query(() => h.moveState),
         undoMove: mutation,
+        rebuildWorkers: mutation,
         criterionPlaybooks: query(() => ({
           playbooks: h.playbooks,
           subjectId: null,
@@ -390,7 +391,11 @@ describe("GoalObject — what a goal link lands on", () => {
 
   it("just moved here: one line with Undo; a worker still paused: its line with Try again; else neither", () => {
     h.goal = goalWith(OPEN_CRITERIA);
-    h.moveState = { mayUndo: true, pausedWorkers: ["Weekly look"] };
+    h.moveState = {
+      undo: "yes",
+      undoUntil: null,
+      pausedWorkers: ["Weekly look"],
+    };
     h.search = "moved=1";
     let out = render();
     expect(out).toContain("Moved to ");
@@ -399,7 +404,7 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("Try again");
     // Opened again later: only what still needs something.
     h.search = "";
-    h.moveState = { mayUndo: true, pausedWorkers: [] };
+    h.moveState = { undo: "yes", undoUntil: null, pausedWorkers: [] };
     out = render();
     expect(out).not.toContain('data-testid="goal-moved"');
   });

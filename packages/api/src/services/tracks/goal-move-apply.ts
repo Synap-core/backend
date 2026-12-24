@@ -40,6 +40,7 @@ import {
   db,
   drizzleSql,
   eq,
+  events,
   focusSessions,
   inArray,
   isNull,
@@ -59,6 +60,12 @@ import {
   ProposalStatus,
   type ProjectTrack,
 } from "@synap/database/schema";
+import {
+  eventsKeptForDays,
+  OWN_READER_EVENT_TYPES,
+  readEvents,
+} from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -80,6 +87,7 @@ import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
 import {
+  GOAL_MOVE_LEFT_OUT,
   goalMoveAccess,
   goalMoveCuts,
   goalMoveLeftEmpty,
@@ -90,6 +98,7 @@ import {
   type GoalMoveCuts,
   type GoalMovePeople,
   type GoalMovePreview,
+  type GoalMoveUnlisted,
 } from "./goal-move.js";
 import {
   goalTree,
@@ -118,6 +127,8 @@ export const GOAL_MOVE_CHANGED_ERROR =
   "Something changed since you looked. Nothing was moved. Look at what would move again, then confirm.";
 export const GOAL_MOVE_UNDO_PERSON_ERROR =
   "Only a person undoes a move. Ask them.";
+export const GOAL_MOVE_UNDO_GONE_ERROR =
+  "This move can no longer be undone: this pod has cleaned up its record. Move the goal back instead.";
 export const GOAL_MOVE_NOTHING_TO_UNDO_ERROR = "This goal has no move to undo.";
 
 const conflict = (message: string) =>
@@ -137,10 +148,12 @@ const some = (n: number, one: string, many = `${one}s`) =>
  */
 const LAST_MOVE_KEY = "lastMove" as const;
 /**
- * `projects.metadata` key of the project it left: what an undo puts back, per
- * goal. Its readers saw these goals there already; it never says where to.
+ * What an undo puts back, as one event of its own beside the move's fact:
+ * neither project's rows hold it, no general read of the log returns it
+ * (`OWN_READER_EVENT_TYPES`), and {@link loadUndo} reads it for a person who
+ * may undo. It lives as long as the pod keeps its events.
  */
-const MOVED_AWAY_KEY = "movedGoals" as const;
+const MOVE_RECORD_TYPE = OWN_READER_EVENT_TYPES[0];
 /**
  * `focus_sessions.metadata` key: every move that carried the session and was
  * not undone. A list: a sub-goal moved out and back keeps its parent's.
@@ -155,8 +168,9 @@ interface LastMove {
   proposalId: string | null;
 }
 
-interface MovedAway {
+interface MoveRecord {
   id: string;
+  fromId: string;
   goals: Array<{ id: string; name: string }>;
   /** Sessions and sub-sessions it carried, each marked with `id`. */
   sessions: number;
@@ -164,7 +178,7 @@ interface MovedAway {
   mainGoalId: string | null;
 }
 
-type GoalMoveRecord = MovedAway & { fromId: string; toId: string };
+type GoalMoveRecord = MoveRecord & { toId: string };
 
 function lastMoveOf(track: Pick<ProjectTrack, "metadata">): LastMove | null {
   const raw = (track.metadata as Record<string, unknown> | null)?.[
@@ -383,17 +397,6 @@ async function runningNow(plan: GoalMovePlan): Promise<Map<string, string[]>> {
 /** A name taken between the check and the write: the index is the arbiter. */
 const nameTaken = (err: unknown): boolean =>
   uniqueViolationConstraint(err) === "uniq_project_tracks_live_name";
-
-/** Where a goal left from is known for its LAST move only. */
-const forgetMovesOf = (tx: Tx, trackId: string) =>
-  tx
-    .update(projects)
-    .set({
-      metadata: drizzleSql`${projects.metadata} #- array[${MOVED_AWAY_KEY}, ${trackId}]::text[]`,
-    })
-    .where(
-      drizzleSql`${projects.metadata}->${MOVED_AWAY_KEY}::text->${trackId}::text is not null`
-    );
 
 /** The move's fact: the goal changed project. Never where it was: whoever
  * gains the goal may not know that project exists. */
@@ -710,20 +713,24 @@ export async function moveGoal(input: {
         at: new Date().toISOString(),
         proposalId: input.approval?.proposalId ?? null,
       };
-      const away: MovedAway = {
+      const record: MoveRecord = {
         id: moveId,
+        fromId: plan.fromId,
         goals: plan.goals.map((g) => ({ id: g.id, name: g.name })),
         sessions: applied.sessions,
         cuts: plan.cuts,
         mainGoalId: plan.mainGoalId,
       };
-      await forgetMovesOf(tx, track.id);
-      await tx
-        .update(projects)
-        .set({
-          metadata: drizzleSql`coalesce(${projects.metadata}, '{}'::jsonb) || jsonb_build_object(${MOVED_AWAY_KEY}::text, coalesce(${projects.metadata}->${MOVED_AWAY_KEY}::text, '{}'::jsonb) || jsonb_build_object(${track.id}::text, ${JSON.stringify(away)}::jsonb))`,
-        })
-        .where(eq(projects.id, plan.fromId));
+      await tx.insert(events).values({
+        id: moveId,
+        timestamp: new Date(last.at),
+        type: MOVE_RECORD_TYPE,
+        subjectType: "track",
+        subjectId: track.id,
+        userId: actor.userId,
+        data: record,
+        source: "system",
+      });
       await tx
         .update(projectTracks)
         .set({
@@ -781,6 +788,8 @@ export interface GoalMoveUndoPreview {
   refusals: string[];
   /** Workers the move left paused, still to rebuild. */
   pausedWorkers: number;
+  /** What this answer does not cover. */
+  leftOut: GoalMoveUnlisted[];
   fingerprint: string;
 }
 
@@ -887,13 +896,32 @@ async function loadUndo(trackId: string, actor: TrackActor) {
   if (!last || last.toId !== track.projectId) {
     throw badRequest(GOAL_MOVE_NOTHING_TO_UNDO_ERROR);
   }
-  const kept = drizzleSql<MovedAway>`${projects.metadata}->${MOVED_AWAY_KEY}::text->${track.id}::text`;
+  const at = new Date(last.at);
+  const [kept] = await readEvents(
+    { types: [MOVE_RECORD_TYPE], since: at },
+    (ev) =>
+      db
+        .select({ record: ev.c.data })
+        .from(ev.from)
+        .where(and(ev.where, eq(ev.c.id, last.id)))
+        .limit(1)
+  );
+  if (!kept) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: GOAL_MOVE_UNDO_GONE_ERROR,
+    });
+  }
+  const record: GoalMoveRecord = {
+    ...(kept.record as MoveRecord),
+    toId: last.toId,
+  };
   const [back] = await db
-    .select({ id: projects.id, name: projects.name, away: kept })
+    .select({ id: projects.id, name: projects.name })
     .from(projects)
     .where(
       and(
-        drizzleSql`${kept}->>'id' = ${last.id}`,
+        eq(projects.id, record.fromId),
         scopedDb(AccessContext.from(actor)).predicate(projects)
       )
     )
@@ -905,12 +933,7 @@ async function loadUndo(trackId: string, actor: TrackActor) {
         "You cannot edit the project this goal came from, so you cannot undo its move.",
     });
   }
-  const record: GoalMoveRecord = {
-    ...back.away,
-    fromId: back.id,
-    toId: last.toId,
-  };
-  return { track, project, record, back: { id: back.id, name: back.name } };
+  return { track, project, record, back, at };
 }
 
 interface UndoPlan extends GoalMovePlan {
@@ -1048,14 +1071,21 @@ export async function previewUndoGoalMove(input: {
     people: access.people,
     leftEmpty: await goalMoveLeftEmpty(record.toId, plan.goalIds, moving),
     pausedWorkers: stillPaused(plan.workers).length,
+    leftOut: GOAL_MOVE_LEFT_OUT,
     fingerprint: plan.fingerprint,
   };
 }
 
 /** What a goal's page says of its last move. */
 export interface GoalMoveState {
-  /** This person may take the last move back. */
-  mayUndo: boolean;
+  /**
+   * `yes`: this person may take the last move back. `gone`: they could have,
+   * but this pod has cleaned up its record. `no`: nothing to undo, or not
+   * theirs to.
+   */
+  undo: "yes" | "gone" | "no";
+  /** ISO-8601: how long they can, on a pod that cleans up its events. */
+  undoUntil: string | null;
   /** Workers a move left paused; `null` = one they cannot open. */
   pausedWorkers: Array<string | null>;
 }
@@ -1065,18 +1095,19 @@ export async function readGoalMoveState(input: {
   actor: TrackActor;
 }): Promise<GoalMoveState> {
   const { actor, trackId } = input;
-  const mayUndo = await loadUndo(trackId, actor).then(
-    () => true,
+  const { undo, at } = await loadUndo(trackId, actor).then(
+    (u) => ({ undo: "yes" as const, at: u.at }),
     (err: unknown) => {
+      const code = err instanceof TRPCError ? err.code : null;
+      if (code === "PRECONDITION_FAILED")
+        return { undo: "gone" as const, at: null };
       // Nothing to undo, or not theirs to undo. Any other failure is one.
-      if (
-        err instanceof TRPCError &&
-        (err.code === "FORBIDDEN" || err.code === "BAD_REQUEST")
-      )
-        return false;
+      if (code === "FORBIDDEN" || code === "BAD_REQUEST")
+        return { undo: "no" as const, at: null };
       throw err;
     }
   );
+  const days = at ? await eventsKeptForDays(db) : null;
   const track = await getTrack(trackId, actor);
   if (!track) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
@@ -1090,7 +1121,11 @@ export async function readGoalMoveState(input: {
   );
   const names = await workerNames(paused, actor.userId);
   return {
-    mayUndo,
+    undo,
+    undoUntil:
+      at && days !== null
+        ? new Date(at.getTime() + days * DAY_MS).toISOString()
+        : null,
     pausedWorkers: paused.map((w) => names.get(w.ruleId) ?? null),
   };
 }
@@ -1183,7 +1218,6 @@ export async function undoGoalMove(input: {
           })
         );
       }
-      await forgetMovesOf(tx, track.id);
       if (record.mainGoalId) {
         // Unless the project was given another one since: that one stands.
         await tx

@@ -60,6 +60,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type MouseEvent,
@@ -81,11 +82,15 @@ import {
 } from "@synap-core/types/goal";
 import type { TrackVerdict } from "@synap-core/types/units";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
 import { usePushParams } from "../../../../lib/use-replace-params";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
-import { ResourceRowSkeleton } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../(admin)/components/resource-row";
 import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
@@ -123,6 +128,7 @@ import {
   type HomeControl,
   type HomeScope,
 } from "../../scope-home/scope-home";
+import { afterMenu } from "../../after-menu";
 import { opensBesideOnClick } from "../../beside/beside-model";
 import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
 import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
@@ -165,6 +171,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const [declaring, setDeclaring] = useState(false);
   /** The criterion whose start form is open: the page keeps to that one job. */
   const [startingKey, setStartingKey] = useState<string | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const [movingAway, setMovingAway] = useState(false);
   const tMove = useT(GOAL_MOVE_CATALOGS);
   const pathname = usePathname();
@@ -418,12 +425,20 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       label: tMove("move.menu"),
       run: () => setMovingAway(true),
     },
-    ...(moveState.data?.mayUndo
+    ...(moveState.data?.undo === "yes" || moveState.data?.undo === "gone"
       ? [
           {
             key: "undo-move",
-            label: tMove("undo.menu"),
-            disabled: undoMove.pending,
+            // Never gone without a word: how long, or why it no longer can.
+            label:
+              moveState.data.undo === "gone"
+                ? tMove("undo.menu.gone")
+                : moveState.data.undoUntil
+                  ? tMove("undo.menu.until", {
+                      date: formatDate(moveState.data.undoUntil),
+                    })
+                  : tMove("undo.menu"),
+            disabled: moveState.data.undo === "gone" || undoMove.pending,
             run: undoMove.start,
           },
         ]
@@ -624,6 +639,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   size="sm"
                   radius="md"
                   variant="light"
+                  ref={moreRef}
                   isLoading={moving || reopen.isPending}
                   aria-label={t("goal.menu.aria")}
                 >
@@ -633,7 +649,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               <DropdownMenu
                 aria-label={t("goal.menu.aria")}
                 disabledKeys={menu.filter((m) => m.disabled).map((m) => m.key)}
-                onAction={(key) => menu.find((m) => m.key === key)?.run()}
+                onAction={(key) =>
+                  afterMenu(moreRef.current, () =>
+                    menu.find((m) => m.key === key)?.run()
+                  )
+                }
               >
                 {menu.map((m) => (
                   <DropdownItem key={m.key}>{m.label}</DropdownItem>
@@ -710,12 +730,20 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
         children: (
           <div className="flex flex-col gap-6">
+            {goal.movedAt && moveState.isError && (
+              <ResourceRowError
+                compact
+                message={tMove("state.failed")}
+                onRetry={() => void moveState.refetch()}
+                retrying={moveState.isFetching}
+              />
+            )}
             {moveState.data && (
               <GoalMovedLines
                 goalId={id}
                 projectName={projectName}
                 justMoved={searchParams?.get(MOVED_PARAM) === "1"}
-                mayUndo={moveState.data.mayUndo}
+                state={moveState.data}
                 pausedWorkers={moveState.data.pausedWorkers}
                 undo={undoMove}
                 onRetried={() => moveState.refetch()}
@@ -753,13 +781,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         control={homeControl}
         canPickView={canPickView}
       />
-      {movingAway && (
-        <GoalMoveSheet
-          goal={goal}
-          onClose={() => setMovingAway(false)}
-          onMoved={(to) => landIn(to.id, true)}
-        />
-      )}
+      <GoalMoveSheet
+        goal={goal}
+        open={movingAway}
+        onClose={() => setMovingAway(false)}
+        onMoved={(to) => landIn(to.id, true)}
+      />
       <UndoGoalMoveSheet
         undo={undoMove}
         goalName={goal.name}

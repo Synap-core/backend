@@ -54,6 +54,42 @@ import { events } from "../schema/index.js";
  */
 export const EVENTS_EPOCH = new Date(0);
 
+/**
+ * Records the pod keeps for ONE reader of its own, in the log because they are
+ * facts of an instant and live as long as it does. No general read returns
+ * them: not the repository's searches, not a lookup by id, not the visibility
+ * floor. Their reader names the type, and filters for the person who asks.
+ */
+export const OWN_READER_EVENT_TYPES = ["track.move.recorded"] as const;
+
+/**
+ * How long this pod keeps its events, in days (the retention an operator set,
+ * 0237), or `null`: kept for good.
+ */
+export async function eventsKeptForDays(reader: {
+  execute: (query: SQL) => PromiseLike<unknown>;
+}): Promise<number | null> {
+  const rowsOf = (r: unknown) =>
+    (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Array<
+      Record<string, unknown>
+    >;
+  const [jobs] = rowsOf(
+    await reader.execute(
+      sql`select to_regclass('timescaledb_information.jobs')::text as jobs`
+    )
+  );
+  if (!jobs?.jobs) return null;
+  const [kept] = rowsOf(
+    await reader.execute(
+      sql`select extract(epoch from (config->>'drop_after')::interval) / 86400 as days
+            from timescaledb_information.jobs
+           where proc_name = 'policy_retention' and hypertable_name = 'events'
+           limit 1`
+    )
+  );
+  return kept?.days == null ? null : Number(kept.days);
+}
+
 /** The time window of a read: `since` inclusive, `until` exclusive. */
 export interface EventsWindow {
   since: Date;

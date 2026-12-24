@@ -37,20 +37,6 @@ const h = vi.hoisted(() => ({
 vi.mock("@heroui/react", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   addToast: (t: { title: string }) => h.toasts.push(t.title),
-  // Its list opens in a popover jsdom cannot lay out: a plain list here.
-  Select: (p: any) => (
-    <select
-      aria-label={p.label}
-      value={p.selectedKeys[0] ?? ""}
-      onChange={(e) =>
-        p.onSelectionChange(new Set(e.target.value ? [e.target.value] : []))
-      }
-    >
-      <option value="" />
-      {p.children}
-    </select>
-  ),
-  SelectItem: (p: any) => <option>{p.children}</option>,
 }));
 vi.mock("../../../../lib/trpc", () => {
   const ask = async (path: string, input: unknown) => {
@@ -132,7 +118,7 @@ const preview = (over: object = {}) => ({
   people: { lose: 2, gain: 0, loseNamed: ["Ada"] },
   leftEmpty: null,
   blockers: [],
-  leftOut: [],
+  leftOut: ["blocks_on_pages"],
   fingerprint: "one",
   ...over,
 });
@@ -146,9 +132,15 @@ const back = (over: object = {}) => ({
   people: { lose: 0, gain: 0, loseNamed: [] },
   leftEmpty: null,
   refusals: [],
+  leftOut: ["blocks_on_pages"],
   pausedWorkers: 0,
   fingerprint: "undo-one",
   ...over,
+});
+
+const projects = (items: object[], hasMore = false) => ({
+  items,
+  pagination: { hasMore },
 });
 
 let root: Root;
@@ -181,7 +173,7 @@ const called = (path: string) =>
 
 beforeEach(() => {
   h.answers = {
-    "projects.list": () => ({ items: [FROM, TO] }),
+    "projects.list": () => projects([FROM, TO]),
     "tracks.movePreview": () => preview(),
   };
   h.calls.length = 0;
@@ -197,37 +189,37 @@ afterEach(() => {
 
 describe("the sheet", () => {
   const moved = vi.fn();
+  const closed = vi.fn();
   const sheet = async () => {
     moved.mockClear();
+    closed.mockClear();
     await show(
       <GoalMoveSheet
         goal={{ id: "g", name: "Ship it", projectId: FROM.id }}
-        onClose={() => {}}
+        open
+        onClose={closed}
         onMoved={moved}
       />
     );
   };
+  const names = () =>
+    [...document.querySelectorAll('[role="radio"]')].map((r) =>
+      r.textContent?.trim()
+    );
   const choose = async (label: string) => {
-    const select = document.querySelector("select")!;
-    const option = [...select.options].find((o) => o.textContent === label)!;
-    await act(async () => {
-      // The stand-in's options carry their label; the real picker their key.
-      Object.defineProperty(select, "value", {
-        configurable: true,
-        value: option.textContent === TO.name ? TO.id : FROM.id,
-      });
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const row = [
+      ...document.querySelectorAll<HTMLElement>('[role="radio"]'),
+    ].find((r) => r.textContent?.includes(label))!;
+    await act(async () => row.click());
     await settle();
   };
 
   it("offers the projects the person can edit, but the goal's own; no move before the preview", async () => {
     await sheet();
     expect(called("projects.list")[0]).toMatchObject({ editable: true });
-    expect(
-      [...document.querySelectorAll("option")].map((o) => o.textContent)
-    ).toEqual(["", TO.name]);
-    expect(button("Move goal").disabled).toBe(true);
+    expect(names()).toEqual([TO.name]);
+    // The one filled button comes with a choice.
+    expect(button("Move goal")).toBeUndefined();
     expect(called("tracks.movePreview")).toEqual([]);
   });
 
@@ -261,6 +253,51 @@ describe("the sheet", () => {
       { id: "g", toProjectId: TO.id, fingerprint: "one" },
     ]);
     expect(moved).toHaveBeenCalledWith(TO);
+  });
+
+  it("says what it did not look at, and is read out when it lands", async () => {
+    await sheet();
+    await choose(TO.name);
+    expect(text()).toContain("Not listed here");
+    expect(text()).toContain("Blocks that read Synap, on this goal’s Home");
+    const live = document.querySelector('[role="status"]')!;
+    expect(live.textContent).toContain("3 jobs, with their rooms");
+    expect(live.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("the search is the pod's: it finds a project past the ones listed", async () => {
+    const newest = Array.from({ length: 50 }, (_, n) => ({
+      id: `n${n}`,
+      name: `Newer ${n}`,
+    }));
+    h.answers["projects.list"] = (input) =>
+      input.search === "white"
+        ? projects([TO])
+        : input.search
+          ? projects([])
+          : projects(newest, true);
+    await sheet();
+    expect(names()).not.toContain(TO.name);
+    expect(text()).toContain("The 50 newest are listed.");
+    const type = async (value: string) => {
+      const field = document.querySelector<HTMLInputElement>("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 330));
+      });
+      await settle();
+    };
+    await type("white");
+    expect(names()).toEqual([TO.name]);
+    await type("nowhere");
+    expect(text()).toContain("No project you can edit matches “nowhere”.");
+    expect(document.querySelector("input")).not.toBeNull();
   });
 
   it("it changed meanwhile: says so, shows what would move now, and moves that", async () => {
@@ -320,7 +357,12 @@ describe("the sheet", () => {
 
 describe("after the move", () => {
   const undone = vi.fn();
-  function Page({ paused = [] as Array<string | null>, just = true }) {
+  type State = Parameters<typeof GoalMovedLines>[0]["state"];
+  function Page({
+    paused = [] as Array<string | null>,
+    just = true,
+    state = { undo: "yes", undoUntil: null } as State,
+  }) {
     const undo = useUndoGoalMove({ goalId: "g", onUndone: undone });
     return (
       <>
@@ -328,7 +370,7 @@ describe("after the move", () => {
           goalId="g"
           projectName={TO.name}
           justMoved={just}
-          mayUndo
+          state={state}
           pausedWorkers={paused}
           undo={undo}
           onRetried={async () => {}}
@@ -355,6 +397,17 @@ describe("after the move", () => {
       { id: "g", fingerprint: "undo-one" },
     ]);
     expect(undone).toHaveBeenCalledWith(FROM);
+  });
+
+  it("says until when, on a pod that cleans up; then why it is gone, never nothing", async () => {
+    await show(
+      <Page state={{ undo: "yes", undoUntil: "2027-03-05T10:00:00Z" }} />
+    );
+    expect(button("Undo")).toBeDefined();
+    expect(text()).toMatch(/until .*2027/);
+    await show(<Page state={{ undo: "gone", undoUntil: null }} />);
+    expect(button("Undo")).toBeUndefined();
+    expect(text()).toContain("It can no longer be undone");
   });
 
   it("one that cuts or leaves something says it first, and waits", async () => {

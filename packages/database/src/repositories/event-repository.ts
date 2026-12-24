@@ -25,6 +25,7 @@ import { getTableName } from "drizzle-orm";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   EVENTS_EPOCH,
+  OWN_READER_EVENT_TYPES,
   readEvents,
   type EventsRead,
 } from "../events/read-events.js";
@@ -266,16 +267,23 @@ function profileSlugOfSql(column: "data" | "metadata"): string {
   return `(CASE WHEN jsonb_typeof(${direct}) = 'string' THEN ${direct} #>> '{}' WHEN jsonb_typeof(${nested}) = 'string' THEN ${nested} #>> '{}' END)`;
 }
 
+/** The records with a reader of their own ({@link OWN_READER_EVENT_TYPES}). */
+const NOT_FOR_OTHERS = `type NOT IN (${OWN_READER_EVENT_TYPES.map((t) => `'${t}'`).join(", ")})`;
+
 function openEventsWhere(
   select: string,
   visibleWhere: SQL | undefined
 ): { query: string; params: unknown[]; paramIndex: number } {
   if (!visibleWhere) {
-    return { query: `${select} WHERE 1=1`, params: [], paramIndex: 1 };
+    return {
+      query: `${select} WHERE ${NOT_FOR_OTHERS}`,
+      params: [],
+      paramIndex: 1,
+    };
   }
   const compiled = visibilityDialect.sqlToQuery(visibleWhere);
   return {
-    query: `${select} WHERE (${compiled.sql})`,
+    query: `${select} WHERE ${NOT_FOR_OTHERS} AND (${compiled.sql})`,
     params: [...compiled.params],
     paramIndex: compiled.params.length + 1,
   };
@@ -344,6 +352,7 @@ export class EventRepository {
       `
       SELECT * FROM ${door.from}
       WHERE id = $1
+      AND ${NOT_FOR_OTHERS}
       AND ${door.where}
     `,
       [id, ...door.params]

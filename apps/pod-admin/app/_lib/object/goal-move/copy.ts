@@ -11,6 +11,13 @@ export const en = {
   "move.to": "Project",
   "move.to.none": "There is no other project you can edit.",
   "move.to.failed": "Your projects couldn’t be loaded.",
+  "move.to.search": "Search your projects",
+  "move.to.noMatch": "No project you can edit matches “{query}”.",
+  "move.to.inside": "Inside {project}",
+  "move.to.more": "The {n} newest are listed. Search to find another.",
+  "move.to.back": "← All projects",
+  "move.hint": "Choose a project to see what would move.",
+  "move.close": "Close",
   "move.confirm": "Move goal",
   "move.cancel": "Cancel",
   "move.reading": "Looking at what would move…",
@@ -23,6 +30,9 @@ export const en = {
   "group.moves": "Moves",
   "group.stays": "Stays",
   "group.changes": "Changes",
+  "group.unlisted": "Not listed here",
+  "unlisted.blocks":
+    "Blocks that read {project}, on this goal’s Home, on {project}’s Home or in a document. Check them after the move.",
   "group.stops": "In the way",
   unseen: "{n} you cannot see",
   "moves.jobs":
@@ -60,6 +70,13 @@ export const en = {
     "{n, plural, one {# person} other {# people}} whose jobs would move cannot see {project}. Give them access first.",
   "done.line": "Moved to {project}.",
   undo: "Undo",
+  "undo.until": "until {date}",
+  "undo.menu.until": "Undo the move (until {date})",
+  "undo.menu.gone": "The move is too old to undo",
+  "undo.gone":
+    "It can no longer be undone: this pod has cleaned up its record.",
+  "state.failed":
+    "Whether the move can be undone, and whether a worker is paused, couldn’t be read.",
   "undo.menu": "Undo the move",
   "undo.title": "Move “{name}” back to {project}",
   "undo.body": "What was started since goes back with it.",
@@ -92,6 +109,15 @@ export const fr: Catalog<typeof en> = {
   "move.to": "Projet",
   "move.to.none": "Vous ne pouvez modifier aucun autre projet.",
   "move.to.failed": "Vos projets n’ont pas pu être chargés.",
+  "move.to.search": "Chercher dans vos projets",
+  "move.to.noMatch":
+    "Aucun projet que vous pouvez modifier ne correspond à « {query} ».",
+  "move.to.inside": "Dans {project}",
+  "move.to.more":
+    "Les {n} plus récents sont affichés. Cherchez pour en trouver un autre.",
+  "move.to.back": "← Tous les projets",
+  "move.hint": "Choisissez un projet pour voir ce qui partirait.",
+  "move.close": "Fermer",
   "move.confirm": "Déplacer l’objectif",
   "move.cancel": "Annuler",
   "move.reading": "Lecture de ce qui partirait…",
@@ -104,6 +130,9 @@ export const fr: Catalog<typeof en> = {
   "group.moves": "Part avec lui",
   "group.stays": "Reste",
   "group.changes": "Change",
+  "group.unlisted": "Non listé ici",
+  "unlisted.blocks":
+    "Les blocs qui lisent {project}, sur l’accueil de cet objectif, sur celui de {project} ou dans un document. Vérifiez-les après le déplacement.",
   "group.stops": "Ce qui bloque",
   unseen: "{n} que vous ne pouvez pas voir",
   "moves.jobs":
@@ -142,6 +171,12 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# personne dont un travail partirait ne voit} other {# personnes dont des travaux partiraient ne voient}} pas {project}. Donnez-leur accès d’abord.",
   "done.line": "Déplacé vers {project}.",
   undo: "Annuler",
+  "undo.until": "jusqu’au {date}",
+  "undo.menu.until": "Annuler le déplacement (jusqu’au {date})",
+  "undo.menu.gone": "Le déplacement est trop ancien pour être annulé",
+  "undo.gone": "Il ne peut plus être annulé : ce pod a nettoyé sa trace.",
+  "state.failed":
+    "Impossible de lire si le déplacement peut être annulé et si un automatisme est en pause.",
   "undo.menu": "Annuler le déplacement",
   "undo.title": "Ramener « {name} » dans {project}",
   "undo.body": "Ce qui a commencé depuis revient avec lui.",

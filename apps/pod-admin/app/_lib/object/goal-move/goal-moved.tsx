@@ -10,6 +10,7 @@
 import { addToast, Button } from "@heroui/react";
 import { useState } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { personError } from "../../person-error";
@@ -127,7 +128,7 @@ export function GoalMovedLines({
   goalId,
   projectName,
   justMoved,
-  mayUndo,
+  state,
   pausedWorkers,
   undo,
   onRetried,
@@ -135,7 +136,7 @@ export function GoalMovedLines({
   goalId: string;
   projectName: string | null;
   justMoved: boolean;
-  mayUndo: boolean;
+  state: { undo: "yes" | "gone" | "no"; undoUntil: string | null };
   pausedWorkers: ReadonlyArray<string | null>;
   undo: UndoGoalMove;
   onRetried: () => Promise<unknown>;
@@ -165,7 +166,8 @@ export function GoalMovedLines({
       {moved && (
         <p role="status" className="flex flex-wrap items-center gap-x-1">
           {t("done.line", { project: projectName })}
-          {mayUndo && (
+          {state.undo === "gone" && t("undo.gone")}
+          {state.undo === "yes" && (
             <Button
               size="sm"
               radius="md"
@@ -175,6 +177,11 @@ export function GoalMovedLines({
             >
               {t("undo")}
             </Button>
+          )}
+          {state.undo === "yes" && state.undoUntil && (
+            <span className="text-foreground/65">
+              {t("undo.until", { date: formatDate(state.undoUntil) })}
+            </span>
           )}
         </p>
       )}
