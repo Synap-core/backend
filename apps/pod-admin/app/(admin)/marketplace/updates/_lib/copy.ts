@@ -253,6 +253,7 @@ export const en = {
     "What the new version brings was added; {edits, select, replaced {your edits were kept, except in what was listed as replaced or as following the template} unread {some of your edits may have been replaced: a space could not be read before it} other {your edits were kept}}.",
   "receipt.proposed":
     "Sent for approval. It applies once someone with access approves it.",
+  "receipt.newChoices": "See the new choices",
   "receipt.openRequest": "Open the request",
   "receipt.next": "Next update",
   "receipt.all": "Back to updates",
@@ -552,6 +553,7 @@ export const fr: Catalog<typeof en> = {
     "Ce qu’apporte la nouvelle version a été ajouté ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui était indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications ont pu être remplacées : un espace n’avait pas pu être lu} other {vos modifications sont gardées}}.",
   "receipt.proposed":
     "Envoyée pour approbation. Elle s’applique dès qu’une personne autorisée l’approuve.",
+  "receipt.newChoices": "Voir les nouveaux choix",
   "receipt.openRequest": "Ouvrir la demande",
   "receipt.next": "Mise à jour suivante",
   "receipt.all": "Retour aux mises à jour",

@@ -34,7 +34,7 @@ export function ChoiceBoxes({
   /** After the open boxes, before the fold. */
   more?: ReactNode;
   /** The fold was opened: its lines were on the page. */
-  onUnfold?: () => void;
+  onUnfold?: (ids: string[]) => void;
 }) {
   const asked = choices?.filter((c) => !c.saidNo) ?? [];
   const refused = choices?.filter((c) => c.saidNo) ?? [];
@@ -51,7 +51,7 @@ export function ChoiceBoxes({
       {refused.length > 0 && (
         <details
           onToggle={(e) => {
-            if (e.currentTarget.open) onUnfold?.();
+            if (e.currentTarget.open) onUnfold?.(refused.map((c) => c.id));
           }}
         >
           <summary className="w-fit cursor-pointer rounded-sm type-meta text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
