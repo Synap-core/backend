@@ -6,8 +6,8 @@
  *
  * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
  * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
- * (granted), channel visibility, realtime, message events, the push write and
- * block guidance.
+ * (granted), channel visibility, realtime, message events, the push write, the
+ * needs-you fact (recorded, not delivered) and block guidance.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -20,7 +20,12 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
-    notified: [] as Array<Record<string, unknown>>,
+    /** Every needs-you hand-off a door owed (its `reason`). */
+    needsYou: [] as Array<{
+      kind: string;
+      before?: unknown;
+      after?: unknown;
+    }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -94,6 +99,14 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
 }));
+vi.mock("../needs-you-raised.js", () => ({
+  oweSessionNeedsYou: async (_tx: unknown, p: { reason: { kind: string } }) => {
+    h.needsYou.push(p.reason);
+    return null;
+  },
+  dispatchNeedsYou: async () => undefined,
+  registerSessionNeedsYouReactor: () => undefined,
+}));
 vi.mock("../session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));
@@ -110,6 +123,7 @@ const { fileAskList } = await import("../file-ask-list.js");
 const { withEscalationSlot } = await import("../evaluations/record.js");
 const { postChannelMessage } = await import("../../messaging/post-message.js");
 const { completeFocusSession } = await import("../complete-session.js");
+const { newlyOwedSlots } = await import("../notify-needs-you.js");
 const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
@@ -338,5 +352,81 @@ describe("every ask lands in the room", () => {
     await expect(
       completeFocusSession({ sessionId, userId: OWNER, agentUserId: BOT })
     ).rejects.toMatchObject({ code: "NOT_DONE" });
+  });
+
+  const askAgain = (channelId: string, prompt: string, slotLabel?: string) =>
+    postChannelMessage({
+      channelId,
+      content: prompt,
+      userId: OWNER,
+      agentUserId: BOT,
+      role: "assistant",
+      kind: "question",
+      ...(slotLabel ? { slotLabel, ask: { ...ASK, prompt } } : {}),
+    });
+
+  const slotAsk = async (sessionId: string) =>
+    (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows[0]!.expected_outputs[0]!.ask;
+
+  it("asking again on a slot edits its open question: one card, the new words and ask", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    const first = await askAgain(channelId, "EU or US account?", LABEL);
+    const second = await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(second.messageId).toBe(first.messageId);
+    expect(second.updated).toBe(true);
+    expect(second.slot?.status).toBe("blocked");
+    const card = await expectOneCard(channelId);
+    expect(card.content).toBe("EU, US or UK account?");
+    expect(await slotAsk(sessionId)).toMatchObject({
+      prompt: "EU, US or UK account?",
+    });
+  });
+
+  it("a post_message on a slot whose card is the pod's copy edits that card", async () => {
+    const { sessionId, channelId } = await seedCard();
+    const out = await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(out.updated).toBe(true);
+    const card = await expectOneCard(channelId);
+    expect(card.content).toBe("EU, US or UK account?");
+    // Still the copy: the slot carries the debt.
+    expect(card.metadata.roomPost).toMatchObject({ slotCopy: true });
+    expect(await slotAsk(sessionId)).toMatchObject({
+      prompt: "EU, US or UK account?",
+    });
+  });
+
+  it("CONTROL: with no slotLabel, two questions are two messages", async () => {
+    const { channelId } = await seed(agentSlot());
+    const first = await askAgain(channelId, "Any preference?");
+    const second = await askAgain(channelId, "Any other preference?");
+    expect(second.messageId).not.toBe(first.messageId);
+    expect(await room(channelId)).toHaveLength(2);
+  });
+
+  it("the edit tells the person nothing again", async () => {
+    const { channelId } = await seed(agentSlot());
+    h.needsYou.length = 0;
+    const told = () => ({
+      questions: h.needsYou.filter((r) => r.kind === "question").length,
+      slots: h.needsYou
+        .filter((r) => r.kind === "slots")
+        .flatMap((r) =>
+          newlyOwedSlots(
+            r.before as ExpectedOutput[],
+            r.after as ExpectedOutput[]
+          )
+        ).length,
+    });
+    await askAgain(channelId, "EU or US account?", LABEL);
+    const afterFirst = told();
+    // The first ask really is told (or this proves nothing).
+    expect(afterFirst.questions).toBe(1);
+    await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(told()).toEqual(afterFirst);
   });
 });
