@@ -661,7 +661,7 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
     ]);
   });
 
-  it("(a') a same-name automation is not silently overwritten by the agent's inline copy", async () => {
+  it("(a') a same-name automation of the person's own is left as it is, whatever the agent's inline copy says", async () => {
     const slug = "builder-inline-overwrite";
     const tpl = templateSameVersion(slug);
     h.templates.set(slug, tpl);
@@ -675,21 +675,19 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
       ...tpl.packageDefinition,
       automations: [{ ...PING, triggerConfig: { hijacked: true } }],
     });
+    h.gateCalls.length = 0;
 
     await approve(row);
 
     const [auto] = await automationRows(ws);
     expect(auto?.trigger_config).toEqual({ kept: true });
     expect(auto?.status).toBe("paused");
-    // The change went to review instead, as the agent's own proposal.
+    // It is theirs, not the template's: no change to it is even filed.
     expect(
       h.gateCalls.some(
-        (c) =>
-          c.subjectType === "automation" &&
-          c.action === "update" &&
-          c.agentUserId === AGENT
+        (c) => c.subjectType === "automation" && c.action === "update"
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("(c) a fresh create carrying an inline ACTIVE automation lands it as a draft", async () => {
