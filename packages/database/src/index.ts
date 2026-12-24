@@ -300,6 +300,7 @@ export {
   ensureTeamMemberRoleProfile,
   RETIRED_PROFILE_PROPERTIES,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,
@@ -307,6 +308,12 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
+export {
+  NEEDED_SYSTEM_STATES,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
+  neededSystemStateKeys,
+  lostNeededStates,
+} from "./utils/system-needs.js";
 export {
   systemLifecycleKeyIn,
   systemLifecycleKeys,
