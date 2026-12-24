@@ -128,7 +128,7 @@ async function boxLabel(
 
 export type InstalledPlaybookPlan = PlaybookReconcilePlan & {
   /** Theirs is kept: the box that takes the template's, under its key. */
-  asks?: { key: string; label: string; answer: string };
+  asks?: { key: string; label: string; answer: string; note?: string };
   /** The person took the template's: theirs is replaced. */
   takesTriggers?: true;
 };
@@ -181,6 +181,9 @@ export async function planInstalledPlaybook(
         taken.patch.subjectProfile,
         did === "paused"
       ),
+      ...(did === "paused"
+        ? { note: "Ticked, it takes the template's time and does not start" }
+        : {}),
       answer,
     },
   };

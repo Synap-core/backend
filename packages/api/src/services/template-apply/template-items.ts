@@ -82,6 +82,8 @@ export interface LeftItem {
   label: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
+  /** What a tick does, when the reason alone would say it wrong. */
+  note?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -127,12 +129,16 @@ async function readLeftItems(
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here: Record<string, string> = { ...items.held, ...items.added };
+  const noteOfKey = new Map<string, string>();
   for (const { key, asks } of await readAutomationEdits(
     { workspaceId, packageSlug, userId: ws.ownerId },
     body
   ))
-    if (asks) items.left[key] = { why: "edited", ...asks };
-    else here[key] = "";
+    if (asks) {
+      const { note, ...ask } = asks;
+      items.left[key] = { why: "edited", ...ask };
+      if (note) noteOfKey.set(key, note);
+    } else here[key] = "";
   return {
     left: Object.entries(items.left).map(([key, { why, label, answer }]) => ({
       id: idOf(key),
@@ -141,6 +147,7 @@ async function readLeftItems(
       label,
       declined: declined.has(idOf(key)),
       ...(answer ? { answer } : {}),
+      ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
     })),
     settled: Object.keys(here).map(idOf),
     declined,
@@ -155,7 +162,12 @@ async function readLeftItems(
 async function readAutomationEdits(
   at: { workspaceId: string; packageSlug: string; userId: string },
   body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
-): Promise<Array<{ key: string; asks?: { label: string; answer: string } }>> {
+): Promise<
+  Array<{
+    key: string;
+    asks?: { label: string; answer: string; note?: string };
+  }>
+> {
   const out: Awaited<ReturnType<typeof readAutomationEdits>> = [];
   if (body.rules?.length) {
     const { applyTemplateRules } = await import("../rules/template-rules.js");
@@ -414,7 +426,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
       id: l.id,
       label: l.label,
       suggested: false,
-      note: LEFT_NOTE[l.why],
+      note: l.note ?? LEFT_NOTE[l.why],
     })),
     ...items.reach.map(skillReachChoice),
     ...items.moves

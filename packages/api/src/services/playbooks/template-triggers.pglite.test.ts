@@ -278,7 +278,13 @@ describe("an update of what starts a playbook", () => {
 
       const boxes = itemChoices(await items({ playbooks: [V2] }));
       expect(boxes).toEqual([
-        expect.objectContaining({ label, suggested: false }),
+        expect.objectContaining({
+          label,
+          suggested: false,
+          note: expect.stringMatching(
+            label === PAUSED ? /does not start/ : /^You changed it/
+          ),
+        }),
       ]);
       await answer({ playbooks: [V2] }, false);
       expect((await plan(id)).applied).toEqual(["description"]);
