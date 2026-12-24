@@ -1370,6 +1370,144 @@ export function firstInstallAfterDelete(
 }
 
 /**
+ * An overlay repeats a type of its base and says nothing of its path. It must
+ * inherit it: `base` is on the pod with the path (`next`) or gets it later
+ * (`live`, then its update). The overlay is made up here.
+ */
+export function overlaySilentOnPath(
+  base: string,
+  kind: string,
+  starts: "live" | "next"
+): void {
+  const slug = "trial-overlay";
+  const overlay = (version: number): Record<string, unknown> => {
+    type P = { slug: string; lifecycle?: unknown; properties?: object[] };
+    const type = structuredClone(
+      (templateBody(base, "next").profiles as P[]).find((p) => p.slug === kind)!
+    );
+    // Its states as a plain list, as an overlay copied from the old base has.
+    delete type.lifecycle;
+    type.properties!.push(
+      ...["a", "b"].slice(0, version).map((x) => ({
+        slug: `trial-${x}`,
+        label: `Trial ${x}`,
+        valueType: "string",
+        inputType: "text",
+      }))
+    );
+    return {
+      _meta: { slug, name: "Trial overlay" },
+      workspaceName: "Trial overlay",
+      workspaceSubtype: templateBody(base, "next").workspaceSubtype,
+      profiles: [type],
+      views: [],
+      entityLinks: [],
+      dependencies: [{ slug: base, relation: "compose", reason: "a trial" }],
+    };
+  };
+  const serve = async (body: Record<string, unknown>) => {
+    await q(
+      `delete from cp_catalog_cache where kind = 'template' and slug = $1`,
+      [slug]
+    );
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version, definition)
+       values ($1,'template',$2,'Trial overlay',$3,$4::jsonb)`,
+      [
+        officialCatalogUrl(),
+        slug,
+        appliedPackageVersion(body as never),
+        JSON.stringify(body),
+      ]
+    );
+  };
+  const path = async () =>
+    stable(
+      await q(
+        `select d.slug as field, l.default_value as first, d.constraints
+           from profile_properties l
+           join profiles p on p.id = l.profile_id
+           join property_defs d on d.id = l.property_def_id
+          where p.slug = $1 and p.is_active and l.is_lifecycle`,
+        [kind]
+      )
+    );
+  const seenAt: Array<[string, string]> = [];
+  const look = async (when: string) => {
+    seenAt.push([when, await path()]);
+    writeSync(1, `\nOVERLAY ${starts} ${when}: ${seenAt.at(-1)![1]}\n`);
+  };
+  const accept = async (which: string) => {
+    const pkg = await standingOf(which);
+    if (!pkg?.hasUpdate)
+      return writeSync(1, `\nOVERLAY ${starts} ${which}: no update waits\n`);
+    const plan = await getPackageUpdatePlan(which);
+    const lines = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
+    writeSync(
+      1,
+      `\nOVERLAY ${starts} ${which} asks: ${lines.map((l) => l.label).join(" | ") || "nothing"}\n`
+    );
+    const reply = (await applyPackageUpdate(
+      { db, authenticated: true, userId: OWNER } as unknown as Context,
+      {
+        slug: which,
+        expectedVersion: pkg.latestVersion!,
+        acceptItems: lines.filter((l) => l.suggested).map((l) => l.id),
+      }
+    )) as { warning?: string };
+    writeSync(
+      1,
+      `\nOVERLAY ${starts} ${which} says: ${reply.warning ?? "done"}\n`
+    );
+  };
+  it(`${kind}'s path, the base ${starts === "next" ? "having it first" : "getting it later"}`, async () => {
+    onlyTheCatalogAnswers();
+    rows = [];
+    templates = [base];
+    needed = withRequired();
+    await birth();
+    await installAll(starts, new Map());
+    await start();
+    await look("base installed");
+    await serve(overlay(1));
+    const reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
+    expect(reply.workspaceId).toBe(spaces.get(base)!.id);
+    writeSync(
+      1,
+      `\nOVERLAY ${starts} install says: ${reply.warning ?? "done"}\n`
+    );
+    await look("overlay installed");
+    await start();
+    await start();
+    await look("two starts");
+    if (starts === "live") {
+      await catalogServes("next");
+      await start();
+      await look("start, the base's new version waiting");
+      await accept(base);
+      await look("base updated");
+      await start();
+      await look("start after it");
+    }
+    await serve(overlay(2));
+    await start();
+    await look("start, the overlay's new version waiting");
+    await accept(slug);
+    await look("overlay updated");
+    await start();
+    await look("last start");
+    const has = (v: string) => v !== "[]";
+    const from = seenAt.findIndex(([, v]) => has(v));
+    expect(from, "the base's path never came").toBeGreaterThanOrEqual(0);
+    // Once there, the same path to the end: field, first status, categories.
+    const full = seenAt[from]![1];
+    expect(seenAt.slice(from).map(([when, v]) => [when, v])).toEqual(
+      seenAt.slice(from).map(([when]) => [when, full])
+    );
+  }, 600_000);
+}
+
+/**
  * The fields of Synap's own types on a pod that ran before: what two starts of
  * the new software bring, take or leave. `takenOff`: a field the person takes
  * off just before, through the app.
