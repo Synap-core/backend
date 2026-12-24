@@ -812,6 +812,45 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
     expect(await runsOf(playbookId)).toEqual([]);
   });
 
+  it("an AGENT's follow whose goal still reads {audience} is REFUSED naming it: nothing attached", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await q(`update focus_sessions set goal = $2 where id = $1`, [
+      sessionId,
+      "Prospects for {audience}",
+    ]);
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.follow).toBeUndefined();
+    expect(res.followRefusal).toMatch(/goal still reads \{audience\}/);
+    expect((await readRow(sessionId)).playbook_id).toBeNull();
+    expect(await runsOf(playbookId)).toEqual([]);
+  });
+
+  it("CONTROL — a PERSON's follow with the same goal attaches (the refusal is for an agent)", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await q(`update focus_sessions set goal = $2 where id = $1`, [
+      sessionId,
+      "Prospects for {audience}",
+    ]);
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.followRefusal).toBeUndefined();
+    expect((await readRow(sessionId)).playbook_id).toBe(playbookId);
+  });
+
   it("an AGENT's follow that passes the param attaches and owes nothing", async () => {
     const sessionId = await seedSession({ outputs: [] });
     const playbookId = await seedPlaybook({ params: [AUDIENCE] });

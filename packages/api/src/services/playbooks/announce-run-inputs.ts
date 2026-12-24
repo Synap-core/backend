@@ -84,7 +84,7 @@ export function runInputsLine(
             : "from the subject"
       })`
   );
-  return `Started with ${items.join(", ")}. To change them, open this session's inputs.`;
+  return `Started with ${items.join(", ")}. To use other values, run it again with them.`;
 }
 
 /**

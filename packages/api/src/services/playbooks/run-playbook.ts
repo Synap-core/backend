@@ -81,6 +81,7 @@ import {
 import {
   collectPlaybookCriteria,
   mergeCriteria,
+  isAbsentParamValue,
   readPlaybookParams,
   type ChannelSpec,
   type RunResult,
@@ -2091,7 +2092,11 @@ async function executeSingleRun(
           )
         : undefined) ??
       (input.goalTemplateOverride
-        ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
+        ? resolveGoal(
+            input.goalTemplateOverride,
+            withDeclaredDefaults(playbook, params),
+            playbook.id
+          )
         : undefined);
     if (input.idempotentBySubject && input.subjectId) {
       const cooling = await latestRunFailedWithinCooldown(
@@ -2311,7 +2316,11 @@ async function executeSingleRun(
           )
         : undefined) ??
       (input.goalTemplateOverride
-        ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
+        ? resolveGoal(
+            input.goalTemplateOverride,
+            withDeclaredDefaults(playbook, params),
+            playbook.id
+          )
         : undefined),
     metadata: sessionMetadata,
     // A run born owing the person something (a playbook step declared
@@ -2794,6 +2803,24 @@ export async function dispatchRunOnSession(p: {
 }
 
 /**
+ * The run's params with each declared default filled in where nobody gave a
+ * value: what the goal override is rendered against, so `@{arg:count}` reads
+ * the default the room line says was used (not a blank).
+ */
+function withDeclaredDefaults(
+  playbook: { params: unknown },
+  params: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...params };
+  for (const p of readPlaybookParams(playbook.params as never)) {
+    if (isAbsentParamValue(out[p.name]) && !isAbsentParamValue(p.default)) {
+      out[p.name] = p.default;
+    }
+  }
+  return out;
+}
+
+/**
  * The person accepted an agent's draft run (`acceptFromTriage`): dispatch the
  * run that was held for exactly this, through the same path a run that starts
  * at once takes. CLAIMED: the hold is removed in one conditional write before
@@ -2845,6 +2872,19 @@ export async function startHeldRun(
     )
     .returning({ id: focusSessions.id });
   if (!claimed) return { status: "nothing_held" };
+  // The inputs the accepted run starts with that nobody gave: said once in the
+  // room before it is dispatched (the start path returned before its own).
+  await announceRunInputs({
+    session: {
+      id: session.id,
+      userId: session.userId,
+      channelId: session.channelId,
+    },
+    declared: readPlaybookParams(playbook.params),
+    supplied: held.params,
+    subjectId: session.subjectEntityId ?? null,
+    workspaceId: session.workspaceId ?? null,
+  });
   const run = await dispatchRunOnSession({
     playbook,
     sessionId: session.id,

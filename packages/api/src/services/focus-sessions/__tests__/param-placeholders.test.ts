@@ -51,7 +51,7 @@ describe("what a run announces", () => {
       ["market", "Spain", "subject"],
     ]);
     expect(runInputsLine(used, "Acme")).toBe(
-      "Started with How many: 25 (default), market: Spain (from Acme). To change them, open this session's inputs."
+      "Started with How many: 25 (default), market: Spain (from Acme). To use other values, run it again with them."
     );
   });
   it("says nothing when the caller gave everything", () => {

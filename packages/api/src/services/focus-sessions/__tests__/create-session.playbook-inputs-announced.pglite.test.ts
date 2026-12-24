@@ -182,7 +182,7 @@ describe("a declared default is used and announced, not asked", () => {
       idempotencyKey: `run-inputs:${row!.id}`,
     });
     expect(post.content).toBe(
-      "Started with Accounts: 25 (default), Market: France (default). To change them, open this session's inputs."
+      "Started with Accounts: 25 (default), Market: France (default). To use other values, run it again with them."
     );
     // News, not a question: nothing in the post asks, and no slot backs it.
     expect(post).not.toHaveProperty("slotLabel");
