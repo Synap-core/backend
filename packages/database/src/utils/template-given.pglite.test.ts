@@ -2022,6 +2022,39 @@ describe("a pod start asks first", () => {
         expect(report.items.left).toEqual({});
       });
 
+      it.each([true, false])(
+        "a path that names none asks nothing, whatever start its field declares (on record: %s)",
+        async (known) => {
+          const kind = `first-unsaid-${known ? "known" : "old"}`;
+          const unsaid = (v: 1 | 2) => {
+            const def = story(kind, v, true);
+            delete (
+              def.profiles[0]! as { lifecycle?: { initialStatus?: string } }
+            ).lifecycle!.initialStatus;
+            return def;
+          };
+          const id = await space();
+          await pass(id, unsaid(1), { accepted: "install" });
+          expect(await first(kind)).toEqual({ v: null, path: true });
+          if (!known) await forget(id);
+          await pass(id, unsaid(1));
+          const report = await pass(id, unsaid(2), { accepted: "update" });
+          expect(report.items.left).toEqual({});
+          expect(await first(kind)).toEqual({ v: null, path: true });
+        }
+      );
+
+      it("a field keeps its start as it becomes a path that names none", async () => {
+        const kind = "first-goes-along";
+        const id = await space();
+        await pass(id, story(kind, 1, false), { accepted: "install" });
+        const def = story(kind, 1, true);
+        delete (def.profiles[0]! as { lifecycle?: { initialStatus?: string } })
+          .lifecycle!.initialStatus;
+        await pass(id, def, { accepted: "update" });
+        expect(await first(kind)).toEqual({ v: "active", path: true });
+      });
+
       it("a path is not offered while its field is off the type, and the update finishes", async () => {
         const kind = "first-field-off";
         const id = await space();
