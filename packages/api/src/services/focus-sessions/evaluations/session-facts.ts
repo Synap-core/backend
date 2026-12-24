@@ -599,8 +599,7 @@ async function countLanes(session: FactSession): Promise<number> {
         eq(links.toType, "session"),
         eq(links.toId, session.id),
         eq(links.state, "active"),
-        eq(focusSessions.userId, session.userId),
-        notInArray(focusSessions.status, sessionStatusesIn(["lost"]))
+        eq(focusSessions.userId, session.userId)
       )
     );
   return Number(row?.n ?? 0);
