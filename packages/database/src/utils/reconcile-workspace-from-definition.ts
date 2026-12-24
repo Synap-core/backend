@@ -1330,8 +1330,14 @@ export async function reconcileWorkspaceFromDefinition(
   const reachesOthers = (key: string): boolean => {
     const at = key.indexOf(":");
     const [of, rest] = [key.slice(0, at), key.slice(at + 1)];
-    if (["view", "document", "relation", "home", "menu", "kind"].includes(of))
+    // A kind of link this pass makes is this space's own.
+    if (["view", "document", "relation", "home", "menu"].includes(of))
       return false;
+    // A type is this space's alone only when the template says both.
+    if (of === "kind") {
+      const type = declaredKind(rest);
+      return !(type?.scope === "workspace" && type.entityScope === "workspace");
+    }
     if (of === "link" || of === "required") return sharedLinks.has(rest);
     if ([...ownTypes].some((t) => rest === t || rest.startsWith(`${t}.`)))
       return false;
