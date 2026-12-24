@@ -29,7 +29,10 @@ import {
   sql as drizzleSql,
 } from "drizzle-orm";
 import { eventRepository } from "../repositories/event-repository.js";
-import { ProfileRepository } from "../repositories/profile-repository.js";
+import {
+  ProfileRepository,
+  markProfile,
+} from "../repositories/profile-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { playbooks } from "../schema/playbooks.js";
 import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
@@ -585,19 +588,14 @@ async function lockedName(
 }
 
 /** Record on a row that `name` is the template's. The row is locked. */
-async function writeStamp(
-  tx: Executor,
-  s: TemplateNameStamp,
-  row: { uiHints?: unknown }
-): Promise<void> {
+async function writeStamp(tx: Executor, s: TemplateNameStamp): Promise<void> {
   if (s.what === "space") {
     await writeTemplateState(tx, s.rowId, { nameFromTemplate: s.name });
     return;
   }
   if (s.what === "kind") {
-    await new ProfileRepository(tx).update(s.rowId, {
-      uiHints: { ...bag(row.uiHints), [KIND_NAME_STAMP_KEY]: s.name },
-    });
+    // The mark only: the type was not modified, and its date does not move.
+    await markProfile(tx, s.rowId, { [KIND_NAME_STAMP_KEY]: s.name });
     return;
   }
   if (s.what === "view") {
@@ -727,7 +725,7 @@ export async function applyTemplateNames<T = undefined>(
             .set({ name: c.to, updatedAt: new Date() })
             .where(eq(playbooks.id, c.rowId));
         }
-        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to }, row);
+        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to });
         wrote.push(c);
       }
       const owed = await opts.owe?.(tx, wrote);
@@ -767,7 +765,7 @@ export async function stampTemplateNames(
     await db.transaction(async (tx: Executor) => {
       const row = await lockedName(tx, s.what, s.rowId);
       // Renamed since it was read: the name is no longer the template's.
-      if (row?.name === s.name) await writeStamp(tx, s, row);
+      if (row?.name === s.name) await writeStamp(tx, s);
     });
   for (const { rowId, key } of names.unkeyed)
     await db
