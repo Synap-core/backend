@@ -650,7 +650,10 @@ export async function applyTemplate(
         : null;
   // What a person took away and the update left so: nothing is unfinished.
   const leftOut = [
-    ...(resync?.passedOver ?? []).map((line) => `Not added: ${line}.`),
+    // A view goes with a type that was passed over: both are said.
+    ...[...(resync?.passedOver ?? []), ...(resync?.notAdded ?? [])].map(
+      (line) => `Not added: ${line}.`
+    ),
     ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
     // A space just built had nothing to delete.
     ...(outcome === "created"
