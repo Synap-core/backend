@@ -383,7 +383,7 @@ function bodyReport(o: ReturnType<typeof outline>): string {
   const parts = o.sections.map((s, i) => {
     const n = i + 1;
     // The lead (before the first h2) is an opening, not a numbered part.
-    const cls = s.heading ? "part" : "opening";
+    const cls = s.heading ? "part" : "lead";
     return `<section class="${cls}" data-block-id="${sectionId(n)}">${headingHtml(s, n)}${blocks(s.body)}</section>`;
   });
   return `<main><header class="cover"><p class="eyebrow">${EYEBROW.report}</p><h1>${esc(o.title)}</h1></header>${contents}${parts.join("")}</main>`;
