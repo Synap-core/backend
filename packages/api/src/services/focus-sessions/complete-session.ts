@@ -62,6 +62,7 @@ import {
   drizzleSql,
   liveRunStatusWhere,
   playbooks,
+  workspaces,
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
   openRoomQuestionConditions,
@@ -704,17 +705,24 @@ export async function completeFocusSession(
     ignoreSessionForcePropose: true,
   });
 
-  // The pod's own close (a reaper, a sweep, a run's end) is housekeeping on the
-  // owner's session, not the owner acting in the space: an owner who is no
-  // longer a member (or a space that no longer exists) must not leave it open
-  // forever. Only that one refusal is set aside, only for the system actor with
-  // no agent; every other caller and every other refusal stands.
-  const systemClose = params.actor?.kind === "system" && !params.agentUserId;
-  if (
+  // The pod's own close (a reaper, a sweep) must not leave a session open
+  // forever because its space no longer exists. ONLY that case: in a space that
+  // exists, a removed member stays refused, because the membership rung returns
+  // before the space's governance rules, and the close event reaches its
+  // automations.
+  const orphanedSystemClose =
     "denied" in perm &&
     perm.denied &&
-    !(systemClose && perm.reason === WORKSPACE_MEMBERSHIP_MISS)
-  ) {
+    perm.reason === WORKSPACE_MEMBERSHIP_MISS &&
+    params.actor?.kind === "system" &&
+    !params.agentUserId &&
+    !!session.workspaceId &&
+    !(await db.query.workspaces.findFirst({
+      where: eq(workspaces.id, session.workspaceId),
+      columns: { id: true },
+    }));
+
+  if ("denied" in perm && perm.denied && !orphanedSystemClose) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
   if ("proposalId" in perm) {

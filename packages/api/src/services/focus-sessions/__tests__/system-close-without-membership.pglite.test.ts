@@ -1,5 +1,5 @@
 /**
- * THE POD'S OWN CLOSE of a session whose owner is not a member of its space
+ * THE POD'S OWN CLOSE of a session whose space no longer exists
  * (founder's live pod: two stale sessions, one in a space id that no longer
  * resolves, one in the all-zero space; the sweeps logged "User is not a member
  * of this workspace" every tick and never closed them).
@@ -120,6 +120,23 @@ describe("a session whose owner is not a member of its space", () => {
       actor: { kind: "system", userId: OWNER },
     });
     expect(await statusOf(id)).toBe("closed");
+  });
+
+  it("in a space that exists, a removed member stays refused, even for the system", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, owner_id, name) values ($1, 'someone-else', 'kept')`,
+      [space]
+    );
+    const id = await staleSession(space);
+    await expect(
+      completeFocusSession({
+        sessionId: id,
+        userId: OWNER,
+        actor: { kind: "system", userId: OWNER },
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await statusOf(id)).toBe("stale");
   });
 
   it("a person's close is still refused", async () => {
