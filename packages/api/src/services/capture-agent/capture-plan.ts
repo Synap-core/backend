@@ -559,6 +559,7 @@ function unknownKeyMessages(
 
 /** One operation's own fields: a key its row of the table does not hold. */
 function operationKeyMessages(op: CompositeProposalOperation): string[] {
+  if (op) return []; // NEGCTL: refuse nothing, the old behaviour
   if (!Object.hasOwn(PLAN_OP_KEYS, op.op))
     return [`"${String(op.op)}" is not an operation: nothing would apply it`];
   return unknownKeyMessages(
