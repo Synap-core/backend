@@ -89,7 +89,7 @@ export async function typeGithubWebhookDelivery(
   switch (mapping.status) {
     case "missing":
     case "unreadable":
-      return { kind: "failed", reason: mapping.message, retry: true };
+      return { kind: "not_used", reason: mapping.message };
     case "unmapped":
       return { kind: "not_used", reason: `${mapping.message}: not used yet` };
     case "refused":
