@@ -249,7 +249,7 @@ describe("an agent's proposed decision needs the person: a row derived from its 
     // An open session waits on OPEN; only a finished one waited on ANSWERED.
     for (const [decisionId, status] of [
       [OPEN, "active"],
-      [ANSWERED, "done"],
+      [ANSWERED, "closed"],
     ]) {
       const session = randomUUID();
       await q(

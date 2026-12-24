@@ -2147,7 +2147,7 @@ export function signalFromPermissionSession(
         ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
         : finished
           ? resolveStatusLabel("review_ready")
-          : notRunningWhy(row.notRunning, cannotRun?.code),
+          : notRunningWhy(row.notRunning, held),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {
