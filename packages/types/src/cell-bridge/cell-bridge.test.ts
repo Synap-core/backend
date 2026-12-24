@@ -559,8 +559,24 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 60: what a board places.
+        "cellInstances.get",
+        "page.read",
       ].sort()
     );
+  });
+
+  it("a page's own read keeps its whole params, and no other op's text grows", () => {
+    const long = JSON.stringify({ ids: "x".repeat(900) });
+    const asked = { documentId: "d1", op: "entities.get", params: long };
+    expect(pickBridgeParams("page.read", asked)).toEqual(asked);
+    // Past the cap it is dropped: the pod then refuses the read (no params).
+    expect(
+      pickBridgeParams("page.read", { ...asked, params: "x".repeat(4_001) })
+    ).toEqual({ documentId: "d1", op: "entities.get" });
+    expect(
+      pickBridgeParams("page.read", { ...asked, op: "x".repeat(201) })
+    ).toEqual({ documentId: "d1", params: long });
   });
 
   it("the count door carries the list's filters, never a page or the lens", () => {

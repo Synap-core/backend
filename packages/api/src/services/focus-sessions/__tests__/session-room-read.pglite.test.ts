@@ -66,6 +66,9 @@ const BORROWED = randomUUID();
 const HIDDEN_WS = randomUUID();
 const HIDDEN_PROPOSAL = randomUUID();
 const SEEN_PROPOSAL = randomUUID();
+// A third session: what became of the requests filed on it, past both caps.
+const SESSION_3 = randomUUID();
+const ROOM_3 = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -278,5 +281,83 @@ describe("focusSessions.room: each section keeps its own floor", () => {
     expect(child?.child.sessionId).toBe(CHILD_2);
     expect(child?.child.lastLine ?? null).toBeNull();
     expect(JSON.stringify(answer)).not.toContain("Secret line");
+  });
+});
+
+describe("focusSessions.room: a decided request keeps its card", () => {
+  const at = (minute: number) =>
+    new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+  const file = async (
+    status: string,
+    filed: number,
+    reviewed: number | null,
+    updated = reviewed ?? filed
+  ) => {
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, created_at, reviewed_at, updated_at)
+       values ($1, 'entity', $2, 'create', '{"name":"Note"}'::jsonb, $3, $4, $5, $6, $7, $8)`,
+      [
+        id,
+        randomUUID(),
+        status,
+        OWNER,
+        SESSION_3,
+        at(filed),
+        reviewed === null ? null : at(reviewed),
+        at(updated),
+      ]
+    );
+    return id;
+  };
+
+  it("keeps the last 20 decided, with their state, beside at most 10 pending", async () => {
+    await h.client!.query(
+      `insert into focus_sessions (id, user_id, goal, status, expected_outputs, metadata, channel_id, created_at, updated_at, started_at)
+       values ($1, $2, 'Decide things', 'active', '[]'::jsonb, '{}'::jsonb, $3, now(), now(), now())`,
+      [SESSION_3, OWNER, ROOM_3]
+    );
+    await h.client!.query(
+      `insert into channels (id, user_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+       values ($1, $2, 'group', 'focus_session', $3, now(), now())`,
+      [ROOM_3, OWNER, SESSION_3]
+    );
+    // Eleven pending: the newest is past the cap.
+    const pending: string[] = [];
+    for (let i = 0; i < 11; i++) {
+      pending.push(await file("pending", 100 + i, null));
+    }
+    // Decided, oldest decision first: the first is past the cap of 20.
+    const dropped = await file("approved", 0, 1);
+    for (let i = 0; i < 16; i++) await file("approved", 2 + i, 200 + i);
+    const approved = await file("approved", 30, 300);
+    const rejected = await file("rejected", 31, 301);
+    const withdrawn = await file("withdrawn", 32, 302);
+    // An expiry that stamped no review time is dated by its write.
+    const expired = await file("expired", 33, null, 303);
+    // A receipt was never asked of anyone.
+    const receipt = await file("auto_approved", 34, 400);
+
+    const answer = await trpc(OWNER).room({ channelId: ROOM_3 });
+    expect(answer.cards.unavailable).toEqual([]);
+    const cards = answer.cards.items.flatMap((i) =>
+      i.kind === "proposal" ? [i.proposal] : []
+    );
+    const byId = new Map(cards.map((c) => [c.proposalId, c]));
+    expect(cards.filter((c) => c.state === "pending")).toHaveLength(10);
+    expect(cards.filter((c) => c.state !== "pending")).toHaveLength(20);
+    expect(byId.has(pending[10]!)).toBe(false);
+    expect(byId.has(dropped)).toBe(false);
+    expect(byId.has(receipt)).toBe(false);
+    expect(byId.get(approved)).toMatchObject({
+      state: "approved",
+      decidedAt: at(300),
+    });
+    expect(byId.get(rejected)?.state).toBe("rejected");
+    expect(byId.get(withdrawn)?.state).toBe("withdrawn");
+    expect(byId.get(expired)).toMatchObject({
+      state: "expired",
+      decidedAt: at(303),
+    });
   });
 });
