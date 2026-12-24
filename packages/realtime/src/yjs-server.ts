@@ -440,11 +440,9 @@ class DatabasePersistence {
             return;
           }
 
-          // `elements`, an old list beside the records, is read by nothing: a
-          // body with no `store` must not bring it into the room.
-          const { elements: _unread, ...parsed } = JSON.parse(
-            content || "{}"
-          ) as { store?: TldrawStoreSnapshot; elements?: unknown };
+          const parsed = JSON.parse(content || "{}") as {
+            store?: TldrawStoreSnapshot;
+          };
           const store = parsed.store ?? parsed;
           if (
             typeof store !== "object" ||
@@ -456,6 +454,9 @@ class DatabasePersistence {
           const yMap = ydoc.getMap(boardStoreMapName(documentId));
           writeAsReferences(ydoc, () => {
             for (const [key, val] of Object.entries(store)) {
+              // `elements`, an old list beside the records, is read by nothing:
+              // a body with no `store` must not bring it into the room.
+              if (key === "elements") continue;
               if (val != null && typeof val === "object") {
                 yMap.set(key, val);
               }
