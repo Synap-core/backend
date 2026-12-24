@@ -42,10 +42,6 @@ export const NOTIFICATION_EVENT_TYPE_MAP: Record<string, string> = {
   // came back degraded or unhealthy.
   "system.intelligence_degraded": "intelligence.degrade.completed",
 
-  // notify-capability-updates.ts — the boot reconcile found capabilities
-  // whose CP template drifted under `updatePolicy:"notify"`.
-  "system.capability_update_available": "capability.update.completed",
-
   // hub-protocol/rest/setup.ts — an unrecognized JWT issuer registered
   // itself as pending; a pod admin must approve it. "requested" (not
   // "completed") because approval is exactly the step still outstanding.

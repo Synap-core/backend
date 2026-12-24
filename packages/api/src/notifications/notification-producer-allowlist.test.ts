@@ -151,11 +151,10 @@ describe("notification registry — producer-less types stay an explicit, honest
     ).toEqual([]);
   });
 
-  it("the four S3-promoted alert types are NOT in the allowlist (they have real producers)", () => {
+  it("the S3-promoted alert types are NOT in the allowlist (they have real producers)", () => {
     for (const promoted of [
       "connector.auth.expired",
       "system.intelligence_degraded",
-      "system.capability_update_available",
       "system.issuer_pending_approval",
     ]) {
       expect(PRODUCERLESS_ALLOWLIST.has(promoted)).toBe(false);

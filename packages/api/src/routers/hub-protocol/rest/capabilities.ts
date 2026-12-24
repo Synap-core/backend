@@ -1122,6 +1122,11 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
         dryRun: parsed.data.dryRun,
         personAsked: true,
       });
+      if (!report.dryRun) {
+        const { recordCapabilitiesApplied } =
+          await import("../../../services/package-updates/receipts.js");
+        await recordCapabilitiesApplied(acting.userId, report.applied);
+      }
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "capabilities reconcile failed");

@@ -461,7 +461,8 @@ export async function sayNotNow(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
   input: { slug: string; workspaceId?: string }
 ): Promise<{ ok: true }> {
-  const { answerForNow } = await import("./space-update-notices.js");
+  const { answerBesideForNow, answerForNow } =
+    await import("./space-update-notices.js");
   if (input.workspaceId) {
     const { userId, pkg } = await ownedUpdate(ctx, {
       slug: input.slug,
@@ -489,5 +490,6 @@ export async function sayNotNow(
       waiting.flatMap((p) => p.workspaceIds),
       waiting[0].latestVersion!
     );
+  else await answerBesideForNow(userId, input.slug);
   return { ok: true };
 }

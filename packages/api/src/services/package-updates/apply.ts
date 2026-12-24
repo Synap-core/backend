@@ -281,6 +281,12 @@ export async function undoPackageUpdate(
       message: `This update was already undone (${receipt.undoneAt}).`,
     });
   }
+  if (receipt.whole) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "This update was applied as one, so it can't be undone.",
+    });
+  }
   if (Date.now() > Date.parse(receipt.undoUntil)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

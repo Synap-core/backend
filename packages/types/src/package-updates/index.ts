@@ -594,8 +594,9 @@ export interface PackageUpdateChange {
 
 /**
  * The receipt of one package update — kept in the pod's event log as a
- * `package.updated` event. `source: 'automatic'` is the start-up pass applying
- * fields nobody edited (D3); `person` is an apply from a door.
+ * `package.updated` event. `person` is a yes from a door, and `appliedBy` who
+ * gave it; `automatic` is a renderer that updated by itself, or a start before
+ * 24 December 2026.
  */
 export interface PackageUpdateReceipt {
   id: string;
@@ -606,6 +607,10 @@ export interface PackageUpdateReceipt {
   toVersion: string | null;
   appliedAt: string;
   source: "person" | "automatic";
+  /** Who said yes. Null when nobody did (`automatic`). */
+  appliedBy: { id: string; name: string | null } | null;
+  /** Applied as one (a capability): no field to name, and no Undo. */
+  whole?: true;
   changes: PackageUpdateChange[];
   /** Undo refuses after this instant (D5: 30 days). */
   undoUntil: string;

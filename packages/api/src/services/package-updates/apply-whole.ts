@@ -74,6 +74,7 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { recordCapabilitiesApplied } from "./receipts.js";
 import {
   answerMissingAutomations,
   assertNothingMadeBeside,
@@ -409,13 +410,16 @@ async function applyUnderLock(
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
+    await recordCapabilitiesApplied(userId, report.applied, {
+      fromVersion: pkg.installedVersion,
+      toVersion: pkg.latestVersion,
+    });
   } else {
     refuseFieldKind(pkg);
   }
 
-  // No receipt: a receipt records field changes to undo, and a whole-package
-  // update changed none (additive, the pod's edits kept). The space records
-  // its own apply (`settings.template`), the capability its stamp.
+  // None to undo: a whole-package update names no field (additive, the pod's
+  // edits kept). The space records its own apply (`settings.template`).
   return {
     status: "applied",
     receipt: null,

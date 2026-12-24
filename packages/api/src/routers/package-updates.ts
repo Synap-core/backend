@@ -50,8 +50,16 @@ import {
 } from "../services/package-updates/owner-update.js";
 import { answerAdminPart } from "../services/package-updates/admin-part.js";
 import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
+import { syncSpaceUpdateNotices } from "../services/package-updates/space-update-notices.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
 import { setRendererBundleUpdatesPaused } from "../services/renderers/renderer-bundle-updates.js";
+
+/** An answer changes what waits: the line on Home follows at once. */
+async function thenSayWhatWaits<T>(answer: Promise<T>): Promise<T> {
+  const result = await answer;
+  await syncSpaceUpdateNotices();
+  return result;
+}
 
 export const packageUpdatesRouter = router({
   /** Every installed package whose catalog moved, and those it could not read. */
@@ -77,7 +85,9 @@ export const packageUpdatesRouter = router({
   applyUpdate: podAdminProcedure
     .use(requireFreshAuthentication)
     .input(applyPackageUpdateInputSchema)
-    .mutation(({ ctx, input }) => applyPackageUpdate(ctx, input)),
+    .mutation(({ ctx, input }) =>
+      thenSayWhatWaits(applyPackageUpdate(ctx, input))
+    ),
 
   /** One space's update, as its owner may accept it. */
   getForSpace: protectedProcedure
@@ -138,9 +148,11 @@ export const packageUpdatesRouter = router({
   /** Take an update back within 30 days. */
   undo: podAdminProcedure
     .input(undoPackageUpdateInputSchema)
-    .mutation(({ ctx, input }) => undoPackageUpdate(ctx, input.receiptId)),
+    .mutation(({ ctx, input }) =>
+      thenSayWhatWaits(undoPackageUpdate(ctx, input.receiptId))
+    ),
 
-  /** What updates changed, newest first: by a person or on their own. */
+  /** What updates changed, newest first, with who said yes. */
   history: podAdminProcedure
     .input(
       z
@@ -171,11 +183,13 @@ export const packageUpdatesRouter = router({
             "An agent credential cannot detach a config from its template. Run it from a human/operator session.",
         });
       }
-      return detachStandaloneConfigSource({
-        kind: input.kind,
-        id: input.id,
-        userId: ctx.userId as string,
-      });
+      return thenSayWhatWaits(
+        detachStandaloneConfigSource({
+          kind: input.kind,
+          id: input.id,
+          userId: ctx.userId as string,
+        })
+      );
     }),
 
   /**

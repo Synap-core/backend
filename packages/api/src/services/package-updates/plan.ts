@@ -22,6 +22,7 @@
  * field rows; a space's changes to existing records are listed for consent).
  */
 
+import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { mergeText3 } from "@synap-core/markdown-core";
@@ -528,6 +529,33 @@ async function capabilityActions(
       reason: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/**
+ * What waits for a pod admin's yes beside spaces: the rows the Updates page
+ * lists of it. One the pod cannot compare now is on the page's own list, and
+ * is no question; a renderer updates by itself.
+ */
+export async function packagesWaiting(): Promise<InstalledPackage[]> {
+  const out: InstalledPackage[] = [];
+  for (const p of await listInstalledPackages()) {
+    if (p.hasUpdate !== true || !p.latestVersion) continue;
+    if (p.kind === "workspace" || p.kind === RENDERER_BUNDLE_KIND) continue;
+    if (packageUpdateComparedBy(p.kind) === "field") {
+      try {
+        const fields = [];
+        for (const row of p.rows)
+          fields.push(...planRow(await resolveOrThrow(row)).fields);
+        if (derivePackageUpdateNeeds(countPackageFields(fields)) === "nothing")
+          continue;
+      } catch (err) {
+        logger.warn({ err, slug: p.slug }, "an update could not be compared");
+        continue;
+      }
+    }
+    out.push(p);
+  }
+  return out;
 }
 
 /**

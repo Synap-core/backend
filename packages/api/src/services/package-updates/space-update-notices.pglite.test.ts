@@ -33,6 +33,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    pendingTemplateDataChanges: async () => [],
     eventRepository: { append: async () => undefined },
   };
 });
@@ -60,6 +61,8 @@ import {
   syncSpaceUpdateNotices,
 } from "./space-update-notices.js";
 import { latestBaseDefaultsVersion } from "../template-apply/base-defaults.js";
+import { sayNotNow } from "./owner-update.js";
+import { listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
 import { notifCenterRouter } from "../../routers/notif-center.js";
 
@@ -486,6 +489,103 @@ describe("updates that wait on spaces", () => {
     expect((await notices()).map((n) => [n.user_id, n.title])).toEqual([
       [ADMIN, "Synap's defaults have an update waiting"],
     ]);
+  });
+
+  describe("beside spaces: skills, automations, views, agents and capabilities", () => {
+    const FIELD = { base: { description: "old" }, to: "new" };
+    /** Installed from the marketplace; the catalog has another text now. */
+    const skill = async (slug: string, live = "old") => {
+      await q(
+        `insert into skills (id, user_id, slug, kind, scope, status, approved, name, description, metadata) values ($1,$2,$3,'instruction','pod','active',true,$3,$4,$5::jsonb)`,
+        [
+          randomUUID(),
+          OWNER,
+          slug,
+          live,
+          JSON.stringify({
+            marketSource: {
+              packageSlug: slug,
+              packageVersion: "h-1",
+              installedAt: at,
+              baseline: FIELD.base,
+            },
+          }),
+        ]
+      );
+      await q(
+        `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'skill',$2,$2,'h-2',$3::jsonb)`,
+        [
+          CP,
+          slug,
+          JSON.stringify({ skill: { name: slug, description: FIELD.to } }),
+        ]
+      );
+    };
+    const capability = async (slug: string) => {
+      await q(
+        `insert into capabilities (id, name, created_by, template_key, metadata) values ($1,$2,$3,$2,'{"contentHash":"aaaa"}'::jsonb)`,
+        [randomUUID(), slug, OWNER]
+      );
+      await q(
+        `insert into cp_catalog_cache (source, kind, slug, name, version, content_hash) values ($1,'capability',$2,$2,'h-2','bbbb')`,
+        [CP, slug]
+      );
+    };
+    beforeEach(() =>
+      h.client!.exec(`delete from skills; delete from capabilities;`)
+    );
+
+    it("many updates are one line, whose number is the rows of the Updates page", async () => {
+      await catalog("crm", "h-2");
+      for (const slug of ["tone", "facts", "plans"]) await skill(slug);
+      // Already as the catalog has it: only its version moved.
+      await skill("current", FIELD.to);
+      await capability("mail");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      const rows = (await listPackageUpdates({ userId: ADMIN })).updates.filter(
+        (u) => u.needs !== "nothing"
+      );
+      expect(rows.map((u) => u.slug).sort()).toEqual([
+        "crm",
+        "facts",
+        "mail",
+        "plans",
+        "tone",
+      ]);
+      expect(await open()).toEqual([`${rows.length} updates are waiting`]);
+      // Told once, and nothing more until something new comes.
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      await skill("news");
+      expect(await syncSpaceUpdateNotices()).toEqual({
+        ...NOTHING,
+        refreshed: 1,
+      });
+      expect(await open()).toEqual(["6 updates are waiting"]);
+    });
+
+    it('"Not now" to one takes it off that person\'s line until its next version', async () => {
+      await skill("tone");
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+      await sayNotNow({ userId: ADMIN }, { slug: "tone" });
+      expect(await open()).toEqual([]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      await q(
+        `update cp_catalog_cache set version = 'h-3' where slug = 'tone'`
+      );
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+    });
+
+    it("the capabilities' own notice of before is closed: they are in the line", async () => {
+      await q(
+        `insert into notifications (id, user_id, type, title, body, category, status, group_key, source_type) values ($1,$2,'system.capability_update_available','2 capability updates available','x','system','unread','system:capability_update_available','system')`,
+        [randomUUID(), ADMIN]
+      );
+      await capability("mail");
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+    });
   });
 
   it("a start and a sync at the same moment leave one notice", async () => {

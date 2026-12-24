@@ -411,7 +411,14 @@ describe("apply, receipt and undo", () => {
     });
     expect(res.status).toBe("applied");
     const receipt = res.status === "applied" ? res.receipt! : null!;
-    expect(receipt).toMatchObject({ source: "person", slug: "facecam-edit" });
+    expect(receipt).toMatchObject({
+      source: "person",
+      slug: "facecam-edit",
+      appliedBy: { id: OWNER },
+    });
+    expect(
+      (await listPackageUpdateReceipts({ slug: "facecam-edit" }))[0]!.appliedBy
+    ).toEqual({ id: OWNER, name: null });
     expect(receipt.changes).toEqual([
       {
         rowKind: "skill",
