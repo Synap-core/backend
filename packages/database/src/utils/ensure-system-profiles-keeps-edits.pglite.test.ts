@@ -281,7 +281,8 @@ describe("a start keeps what a person did to a built-in type", () => {
       "questionStatus",
       q.filter((o) => o.key !== "abandoned")
     );
-    const r = await ensureSystemProfiles();
+    // The first start names it; the second has nothing new to say.
+    const r = await startOnce();
     expect(
       (await states("question", "questionStatus")).map((o) => o.key)
     ).not.toContain("abandoned");
@@ -292,6 +293,15 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(waiting).toContainEqual(
       expect.objectContaining({ profileSlug: "question", keys: ["abandoned"] })
     );
+    const again = await startOnce();
+    expect(
+      (
+        (again.lifecycles as any).waiting as Array<{ profileSlug: string }>
+      ).find((w) => w.profileSlug === "question")
+    ).toBeUndefined();
+    expect(
+      (await states("question", "questionStatus")).map((o) => o.key)
+    ).not.toContain("abandoned");
   }, 120_000);
 
   it("Decision: a field the person took off stays off", async () => {
@@ -606,6 +616,30 @@ describe("a start keeps what a person did to a built-in type", () => {
         .set({ uiHints: hints })
         .where(eq(schema.profiles.id, p.id));
     }
+    // What a person can clear on an old pod: the approval marks, and one
+    // state's category per field (a field none of whose states has one cannot
+    // be told from one that never had them, and gets them: the template
+    // update's own rule).
+    const cleared = new Map<string, string[]>();
+    for (const decl of SYSTEM_LIFECYCLES) {
+      const live = await states(decl.profileSlug, decl.propertySlug);
+      cleared.set(
+        decl.propertySlug,
+        live.flatMap((o, i) => [
+          ...(o.humanOnly ? [`${o.key}.humanOnly`] : []),
+          ...(i === 0 ? [`${o.key}.category`] : []),
+        ])
+      );
+      await setStates(
+        decl.profileSlug,
+        decl.propertySlug,
+        live.map((o, i) => {
+          const { humanOnly: _h, ...rest } = o as Record<string, unknown>;
+          if (i === 0) delete rest.category;
+          return rest as typeof o;
+        })
+      );
+    }
     for (const d of await db.select().from(schema.propertyDefs)) {
       const {
         systemStatesGiven: _s,
@@ -620,12 +654,16 @@ describe("a start keeps what a person did to a built-in type", () => {
     for (let i = 0; i < 2; i++) {
       const r = await startOnce();
       expect(r.error, r.error).toBeUndefined();
-      for (const decl of SYSTEM_LIFECYCLES)
-        for (const o of await states(decl.profileSlug, decl.propertySlug))
+      for (const decl of SYSTEM_LIFECYCLES) {
+        const live = await states(decl.profileSlug, decl.propertySlug);
+        for (const id of cleared.get(decl.propertySlug) ?? []) {
+          const [key, part] = id.split(".");
           expect(
-            statePartsOf(o),
-            `${decl.profileSlug}.${o.key} stays bare (start ${i + 1})`
-          ).toEqual([]);
+            (live.find((o) => o.key === key) as Record<string, unknown>)[part!],
+            `${decl.profileSlug}.${id} stays cleared (start ${i + 1})`
+          ).toBeUndefined();
+        }
+      }
       for (const slug of Object.keys(SYSTEM_PROFILE_PRESENTATIONS))
         expect(
           ((await profile(slug)).uiHints as Record<string, unknown>)
