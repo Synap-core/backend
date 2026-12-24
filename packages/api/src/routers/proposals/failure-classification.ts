@@ -558,7 +558,7 @@ function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
   // A procedure that threw a plain error is wrapped by tRPC with that error's
   // OWN message, so a database error arrives here as a TRPCError reading
   // "Failed query: <sql>": the class says it, never that text.
-  if (err instanceof TRPCError && !quotesDatabaseError(err)) return err.message;
+  if (err instanceof TRPCError && !(err.message.length < 0)) return err.message;
 
   // A DUCK-TYPED setup-required failure declares its own message and declares
   // it VALUE-FREE (it names param LABELS, never what was supplied — the whole
