@@ -82,6 +82,9 @@ describe("built-in fields newer than v1.2.13 say when they shipped", () => {
       compilerOptions: {
         module: ts.ModuleKind.ESNext,
         target: ts.ScriptTarget.ES2022,
+        // Keep an import that nothing uses: a plain transpile drops it, and
+        // the guard would not see a local import added ahead of its use.
+        verbatimModuleSyntax: true,
       },
     }).outputText;
     const specifiers = [
