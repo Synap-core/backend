@@ -1,6 +1,7 @@
 {
   "name": "@synap-core/types",
   "version": "1.12.17",
+  "sideEffects": false,
   "description": "Shared TypeScript types and Zod schemas for the Synap platform",
   "type": "module",
   "publishConfig": {
