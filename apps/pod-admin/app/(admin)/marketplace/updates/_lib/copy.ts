@@ -74,7 +74,7 @@ export const en = {
   "review.version": "Version",
   "review.notes": "What this version brings",
   "review.summary.package":
-    "The catalog has a new version of this {kind}. Updating adds what it brings and keeps your edits.",
+    "The catalog has a new version of this {kind}. Updating adds what it brings {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}.",
   "review.queue": "{index} of {total}",
   "review.previous": "Previous update",
   "review.next": "Next update",
@@ -121,6 +121,10 @@ export const en = {
   "consequence.edit":
     "You write {field}. What you save becomes yours, and Synap compares the next catalog change with the catalog’s new value.",
   "edit.label": "{field}, as it will read",
+  "space.title": "What changes in {name}",
+  "space.choices": "Tick what you want changed",
+  "space.moves":
+    "Items come over one at a time. If one fails, apply again: it finishes the rest.",
   "records.title": "Changes to your records",
   "records.meta": "Runs once, when you apply",
   "records.destructive": "An operator step: an update never runs it.",
@@ -157,10 +161,11 @@ export const en = {
     "Records the catalog’s version as the new starting point: the update leaves the list, and the next catalog change is compared with it.",
   "after.undo": "Keeps what it replaced: Undo puts it back for 30 days.",
   "after.package.add":
-    "Applies the new version as you, through the {kind}’s own update: it adds what is new and keeps what you edited (a playbook or a rule you changed is merged, never overwritten).",
+    "Applies the new version as you, through the {kind}’s own update: it adds what is new and {edits, select, replaced {keeps what you edited (a playbook or a rule you changed is merged, never overwritten), except in what is listed as replaced or as following the template} unread {merges a playbook or a rule you changed, but may replace other edits: a space could not be read, so what it replaces there is not known} other {keeps what you edited (a playbook or a rule you changed is merged, never overwritten)}}.",
   "after.package.stamp":
     "Records the new version once all of it applied: the update leaves the list.",
-  "after.package.noUndo": "There is no Undo: nothing you edited is replaced.",
+  "after.package.noUndo":
+    "There is no Undo: {edits, select, replaced {what you changed in what is listed as replaced or as following the template is lost} unread {a space could not be read, so what it replaces there is not known} other {nothing you edited is replaced}}.",
   "after.agents":
     "Agents get the new version the next time they load it; a run already going keeps what it loaded.",
   "bar.update":
@@ -178,7 +183,10 @@ export const en = {
   "bar.stop": "Stop updates",
   "bar.version": "The catalog named no version: reload the update.",
   "bar.applying": "Applying…",
-  "bar.package": "Applies the catalog’s new version; your edits are kept.",
+  "bar.package":
+    "Applies the catalog’s new version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
+  "bar.ticked":
+    "Adds what is new {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}. Only what you tick is renamed, moved or archived.",
   "bar.records": "Agree to each change to your records first.",
   "stop.title": "Stop updates for {name}?",
   "stop.body":
@@ -191,7 +199,7 @@ export const en = {
   "receipt.changed": "Changed: {fields}. What it replaced is kept for 30 days.",
   "receipt.nothing": "Your choice is recorded; nothing on the pod changed.",
   "receipt.package":
-    "What the new version brings was added; your edits were kept.",
+    "What the new version brings was added; {edits, select, replaced {your edits were kept, except in what was listed as replaced or as following the template} unread {some of your edits may have been replaced: a space could not be read before it} other {your edits were kept}}.",
   "receipt.proposed":
     "Sent for approval. It applies once someone with access approves it.",
   "receipt.openRequest": "Open the request",
@@ -300,7 +308,7 @@ export const fr: Catalog<typeof en> = {
   "review.version": "Version",
   "review.notes": "Ce qu’apporte cette version",
   "review.summary.package":
-    "Le catalogue a une nouvelle version de cet élément ({kind}). La mise à jour ajoute ce qu’elle apporte et garde vos modifications.",
+    "Le catalogue a une nouvelle version de cet élément ({kind}). La mise à jour ajoute ce qu’elle apporte {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}.",
   "review.queue": "{index} sur {total}",
   "review.previous": "Mise à jour précédente",
   "review.next": "Mise à jour suivante",
@@ -350,6 +358,10 @@ export const fr: Catalog<typeof en> = {
   "consequence.edit":
     "Vous écrivez {field}. Ce que vous enregistrez devient le vôtre, et Synap compare le prochain changement du catalogue avec sa nouvelle valeur.",
   "edit.label": "{field}, tel qu’il se lira",
+  "space.title": "Ce qui change dans {name}",
+  "space.choices": "Cochez ce que vous voulez changer",
+  "space.moves":
+    "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
   "records.title": "Changements sur vos fiches",
   "records.meta": "S’exécute une fois, quand vous appliquez",
   "records.destructive":
@@ -387,11 +399,11 @@ export const fr: Catalog<typeof en> = {
   "after.undo":
     "Garde ce qu’elle remplace : Annuler le remet en place pendant 30 jours.",
   "after.package.add":
-    "Applique la nouvelle version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé).",
+    "Applique la nouvelle version en votre nom, par la mise à jour propre à l’élément ({kind}) : elle ajoute ce qui est nouveau et {edits, select, replaced {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé), sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {fusionne un playbook ou une règle que vous avez changé, mais peut remplacer d’autres modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {garde ce que vous avez modifié (un playbook ou une règle que vous avez changé est fusionné, jamais écrasé)}}.",
   "after.package.stamp":
     "Enregistre la nouvelle version une fois tout appliqué : la mise à jour quitte la liste.",
   "after.package.noUndo":
-    "Pas d’annulation : rien de ce que vous avez modifié n’est remplacé.",
+    "Pas d’annulation : {edits, select, replaced {ce que vous avez changé dans ce qui est indiqué comme remplacé ou comme suivant le modèle est perdu} unread {un espace n’a pas pu être lu, on ne sait donc pas ce qui y est remplacé} other {rien de ce que vous avez modifié n’est remplacé}}.",
   "after.agents":
     "Les agents reçoivent la nouvelle version au prochain chargement ; une exécution en cours garde ce qu’elle a chargé.",
   "bar.update":
@@ -411,7 +423,9 @@ export const fr: Catalog<typeof en> = {
     "Le catalogue n’a pas donné de version : rechargez la mise à jour.",
   "bar.applying": "Application…",
   "bar.package":
-    "Applique la nouvelle version du catalogue ; vos modifications sont gardées.",
+    "Applique la nouvelle version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
+  "bar.ticked":
+    "Ajoute ce qui est nouveau {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}. Seul ce que vous cochez est renommé, déplacé ou archivé.",
   "bar.records":
     "Donnez d’abord votre accord à chaque changement sur vos fiches.",
   "stop.title": "Arrêter les mises à jour de {name} ?",
@@ -427,7 +441,7 @@ export const fr: Catalog<typeof en> = {
     "Modifié : {fields}. Ce qui a été remplacé est gardé 30 jours.",
   "receipt.nothing": "Votre choix est enregistré ; rien n’a changé sur le pod.",
   "receipt.package":
-    "Ce qu’apporte la nouvelle version a été ajouté ; vos modifications sont gardées.",
+    "Ce qu’apporte la nouvelle version a été ajouté ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui était indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications ont pu être remplacées : un espace n’avait pas pu être lu} other {vos modifications sont gardées}}.",
   "receipt.proposed":
     "Envoyée pour approbation. Elle s’applique dès qu’une personne autorisée l’approuve.",
   "receipt.openRequest": "Ouvrir la demande",

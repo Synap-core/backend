@@ -138,7 +138,7 @@ export interface FinishTemplateApplyInput {
    */
   layerTwoFailed?: { error: unknown };
   /**
-   * What LAYER 1 did not converge, one line each (`lifecycleRefusalLines`:
+   * What LAYER 1 did not converge, one line each (`layerOneUnconvergedLines`:
    * a template lifecycle the re-sync could not declare). Non-empty = not
    * converged, exactly like a layer-2 item that errored: no stamp, the space
    * is recorded `partial` with these lines among its `failures`, and health

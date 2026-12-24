@@ -548,6 +548,9 @@ services:
       # enforce (default) | report-only | off. Rollback: set it to off and
       # restart this container.
       POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
+      # Origins that may frame the console besides itself, space-separated.
+      # Empty = the Hub (https://hub.synap.live).
+      POD_ADMIN_FRAME_ANCESTORS: ${POD_ADMIN_FRAME_ANCESTORS:-}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.

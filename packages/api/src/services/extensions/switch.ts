@@ -140,7 +140,7 @@ const refuse = (
 
 // ── The space and its extensions ────────────────────────────────────────────
 
-interface SpaceExtensions {
+export interface SpaceExtensions {
   id: string;
   name: string;
   identity: string | null;
@@ -160,7 +160,7 @@ function extensionsOf(row: {
   };
 }
 
-async function readSpace(workspaceId: string): Promise<SpaceExtensions> {
+export async function readSpace(workspaceId: string): Promise<SpaceExtensions> {
   const [row] = await db
     .select({
       id: workspaces.id,
@@ -178,7 +178,9 @@ async function readSpace(workspaceId: string): Promise<SpaceExtensions> {
 type Templates = Map<string, ResolvedWorkspaceTemplate | null>;
 
 /** The definition of every template on the space, and `base`'s, in one pass. */
-async function readTemplates(space: SpaceExtensions): Promise<Templates> {
+export async function readTemplates(
+  space: SpaceExtensions
+): Promise<Templates> {
   const slugs = new Set([
     "base",
     ...(space.identity ? [space.identity] : []),
@@ -193,7 +195,7 @@ async function readTemplates(space: SpaceExtensions): Promise<Templates> {
   );
 }
 
-const nameOf = (
+export const nameOf = (
   slug: string,
   t: ResolvedWorkspaceTemplate | null | undefined
 ): string => {
@@ -210,7 +212,7 @@ const nameOf = (
  * definition of theirs that cannot be read refuses too: without it a shared
  * kind would be hidden from them.
  */
-async function contentsFor(
+export async function contentsFor(
   space: SpaceExtensions,
   slug: string,
   templates: Templates,
@@ -323,11 +325,11 @@ export function extensionReceipt(r: {
 
 /** What the switch never touches, in words, for the receipt and the preview. */
 export const EXTENSION_LEFT_ALONE =
-  "Its skills, capabilities, rules, links between kinds, and the fields it added to kinds it shares stay as they are.";
+  "Its skills, capabilities, rules, links between types, and the fields it added to types it shares stay as they are.";
 
 // ── What a switch-off leaves in place, and who needs it ─────────────────────
 
-const readerDb = (userId: string) =>
+export const readerDb = (userId: string) =>
   scopedDb(AccessContext.operator({ userId }));
 
 /**
@@ -350,6 +352,13 @@ async function visibleIds(
   return new Set(rows.map((r) => r.id));
 }
 
+/** Homed in the space, or shared and filed for it (`home_workspace_id`). */
+export const filedInSpace = (workspaceId: string) =>
+  or(
+    eq(entities.workspaceId, workspaceId),
+    and(isNull(entities.workspaceId), eq(entities.homeWorkspaceId, workspaceId))
+  );
+
 /**
  * The space's own records of these kinds that the reader can see: homed here,
  * or shared and filed for it (`home_workspace_id`), the rule a kind is "used"
@@ -367,13 +376,7 @@ async function countRecords(
     .from(entities)
     .where(
       and(
-        or(
-          eq(entities.workspaceId, workspaceId),
-          and(
-            isNull(entities.workspaceId),
-            eq(entities.homeWorkspaceId, workspaceId)
-          )
-        ),
+        filedInSpace(workspaceId),
         inArray(entities.profileId, kindIds),
         isNull(entities.deletedAt),
         listableEntityWhere(),

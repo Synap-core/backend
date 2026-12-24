@@ -106,7 +106,15 @@ export const PLAYBOOK_MANAGED_FIELDS = [
 
 /**
  * Definition fields deliberately NOT reconciled, each with its reason:
- *  - `name`     — the MATCH key (reuse-by-name); a rename is a new playbook.
+ *  - `name`     — the MATCH key. A rename the template declares
+ *                 (`formerNames`) is the person's to take: `template-names.ts`
+ *                 (@synap/database) writes it, and keeps the name in the
+ *                 baseline.
+ *  - `key`      — what the item is known by whatever its name: kept in the
+ *                 source link (`marketSource.key`), never a row field.
+ *  - `formerNames` — what that rename is matched by; never a row field.
+ *  - `movedFrom` — the template it came from: the installed one is taken over
+ *                 (`template-apply/template-items.ts`); never a row field.
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
  *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
@@ -128,6 +136,9 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  */
 export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
+  "key",
+  "formerNames",
+  "movedFrom",
   "status",
   "metadata",
   "grants",
@@ -210,15 +221,25 @@ export function stampPlaybookMarketSource(
     packageSlug: string;
     packageVersion?: string | null;
     installedAt: string;
+    /** The name the template gives it, kept to recognise it once renamed. */
+    name?: string;
+    /** Its key in the template (`packagePlaybookDefinitionSchema.key`). */
+    key?: string;
   }
 ): Record<string, unknown> {
-  const baseline =
-    metadata?.goal === undefined
-      ? projected
-      : { ...projected, [GOAL_TEMPLATE_KEY]: metadata.goal };
+  const baseline = {
+    ...projected,
+    ...(metadata?.goal === undefined
+      ? {}
+      : { [GOAL_TEMPLATE_KEY]: metadata.goal }),
+    ...(opts.name ? { name: opts.name } : {}),
+  };
   return stampMarketSource(
     metadata,
-    buildMarketSource(withRowWork(baseline, undefined), opts)
+    buildMarketSource(withRowWork(baseline, undefined), {
+      ...opts,
+      created: true,
+    })
   );
 }
 

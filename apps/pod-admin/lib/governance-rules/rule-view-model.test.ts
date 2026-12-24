@@ -12,10 +12,12 @@ import {
   buildConnectionLabelLookup,
   humanizePrincipal,
   humanizeScope,
-  humanizeTarget,
-  provenanceLabel,
   type GovernanceRuleRow,
 } from "./rule-view-model";
+import {
+  humanizeTarget,
+  provenanceLabel,
+} from "@synap-core/types/governance-rules";
 
 // Shaped exactly like one row of `trpc.connectors.allConnections`.
 const allConnectionsRow = {
@@ -32,7 +34,7 @@ const allConnectionsRow = {
   createdAt: new Date(),
 };
 
-/** The real lookup `governance-rules-panel.tsx` builds from that row list. */
+/** The real lookup the console builds from that row list. */
 function connectionLabelFrom(rows: (typeof allConnectionsRow)[]) {
   return buildConnectionLabelLookup(rows);
 }

@@ -25,6 +25,7 @@ import {
 } from "./index.js";
 import { ENTRY_REFLEX_PROSE } from "./entry-instructions.js";
 import { formatGrounding } from "./http-handler.js";
+import { ONE_SPACE_PER_DOMAIN_REFLEX } from "../../services/one-space-per-domain.js";
 import { tools } from "./tools/index.js";
 import { definedToolNames, entryToolNames } from "./define-tool.js";
 import {
@@ -103,7 +104,9 @@ describe("entry-key MCP instructions", () => {
       (n) => !entry.has(n)
     );
     expect(outside).toContain("synap_file_into_project");
-    expect(liveInstructions("entry")).not.toContain("**One space per domain**");
+    expect(liveInstructions("entry")).not.toContain(
+      ONE_SPACE_PER_DOMAIN_REFLEX
+    );
   });
 
   it("teach the way to the rest: every live group as a tools: ref", () => {

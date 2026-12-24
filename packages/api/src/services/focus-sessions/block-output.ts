@@ -69,7 +69,7 @@ import {
   guidanceForBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { archivedAnswerHistory } from "./answer-history.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import {
@@ -89,6 +89,8 @@ import {
   foldedMessage,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -96,6 +98,7 @@ import {
   readAskCost,
   readBlockAskContext,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
   DECLINED_REASK_MESSAGE,
@@ -433,6 +436,7 @@ export async function blockExpectedOutput(
   // facts that make this question a commitment (never parked or folded), and
   // the asking agent's asks today (the fold's day cap holds here too).
   const askContext = await readBlockAskContext({
+    userId: params.userId,
     sessionId: params.sessionId,
     agentUserId: params.agentUserId ?? null,
     slot: {
@@ -459,6 +463,7 @@ export async function blockExpectedOutput(
   // The ask AS POSED, owed in the stamp's own transaction (`oweSlotsAsked`):
   // the answer's hand-back clears it from the slot, its record stays.
   let askedOwed: OwedEvent[] = [];
+  let needsYouOwed: OwedEvent | null = null;
   // ONE CARD PER QUESTION: judged UNDER the lock, on the slot as it would be
   // stamped, against the session's other open questions. An agent only (a
   // person handing themselves a card is not asking twice); re-blocking a slot
@@ -524,6 +529,22 @@ export async function blockExpectedOutput(
           after: slots.after,
           agentUserId: params.agentUserId ?? null,
         });
+        // Told once per session window, never for an ask filed parked,
+        // folded or merged into another card. Diffed on the locked slots, so
+        // re-blocking a slot that was already theirs is not a new hand-off.
+        const silent = [
+          ...parkedBeforeFiling(slots.before, slots.after),
+          ...foldedBeforeFiling(slots.before, slots.after),
+          ...mergedIntoAccessRequestBeforeFiling(slots.before, slots.after),
+        ];
+        if (silent.length === 0) {
+          needsYouOwed = await oweSessionNeedsYou(tx, {
+            sessionId: params.sessionId,
+            byAgent: !!params.agentUserId,
+            agentUserId: params.agentUserId,
+            reason: { kind: "slots", ...slots },
+          });
+        }
       },
     }
   );
@@ -576,36 +597,13 @@ export async function blockExpectedOutput(
     lockedBefore,
     lockedAfter
   ).map(mergedIntoAccessRequestMessage);
+  // Merged into another session's ask (check 1d): that card, not this.
+  const joined = mergedIntoOpenAskBeforeFiling(lockedBefore, lockedAfter);
+  mergedAdvice.push(...joined.map(mergedIntoOpenAskMessage));
+  await recheckMergedAsks(joined.map((j) => j.into));
 
-  // AFTER the stamp: tell the person (once per session window) that an agent
-  // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
-  // a slot that was already theirs is not a second hand-off.
-  if (
-    parkedAdvice.length === 0 &&
-    foldedAdvice.length === 0 &&
-    mergedAdvice.length === 0
-  )
-    await notifySessionNeedsYou({
-      sessionId: params.sessionId,
-      byAgent: !!params.agentUserId,
-      agentUserId: params.agentUserId,
-      reason: {
-        kind: "slots",
-        before: [slot],
-        after: [
-          {
-            ...slot,
-            owner: "human",
-            blockedReason: params.blockedReason,
-            ...(params.why?.trim() ? { why: params.why.trim() } : {}),
-            // The ask as stamped: the push builds its lock-screen quick answer
-            // (and the fingerprint it answers against) from it. Without it a
-            // typed ask pushed as a bare "open the app".
-            ...(params.ask ? { ask: params.ask } : {}),
-          },
-        ],
-      },
-    });
+  // The hand-off, owed with the stamp above: the person is told.
+  await dispatchNeedsYou(needsYouOwed);
 
   // THE QUESTION ENVELOPE (A3, `file-ask.ts`): what else a full question
   // carries, said to the agent that asked it (a system cause names its own),

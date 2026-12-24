@@ -10,6 +10,7 @@ import {
   managedKeys,
   normalizeScopes,
   isPodAppAccessKey,
+  keySpaceOptions,
   keyTypeCounts,
   queryKeys,
   type UnifiedKey,
@@ -297,7 +298,7 @@ describe("keyHref", () => {
           holder: { kind: "person", name: "x" },
         })
       )
-    ).toBe("/workspaces/ws1?tab=api-keys&focus=k%201");
+    ).toBe("/keys?space=ws1&focus=k%201");
   });
 
   it("is null for a pod-wide key with no holder page", () => {
@@ -450,5 +451,40 @@ describe("keysOfHolderHref: an agent's page opens its keys", () => {
     expect(new URL(href, "https://pod.test").searchParams.get("q")).toBe(
       "Scout & Co"
     );
+  });
+});
+
+describe("queryKeys space filter (a space's Keys door)", () => {
+  const keys = [
+    key({ id: "here", workspaceId: "ws1" }),
+    key({ id: "there", workspaceId: "ws2" }),
+    key({ id: "podwide", workspaceId: null }),
+  ];
+  const ids = (space: string | null) =>
+    queryKeys(keys, { search: "", type: null, status: "all", space }, "name")
+      .map((k) => k.id)
+      .sort();
+
+  it("keeps only the keys confined to the space, all of them without one", () => {
+    expect(ids("ws1")).toEqual(["here"]);
+    expect(ids(null)).toEqual(["here", "podwide", "there"]);
+  });
+});
+
+describe("keySpaceOptions", () => {
+  const spaces = [
+    { id: "ws1", name: "B" },
+    { id: "ws2", name: "A" },
+    { id: "ws3", name: "C" },
+  ];
+  it("offers the spaces holding a key, and the chosen one even with none", () => {
+    const keys = [key({ workspaceId: "ws1" })];
+    expect(keySpaceOptions(spaces, keys, null).map((o) => o.id)).toEqual([
+      "ws1",
+    ]);
+    expect(keySpaceOptions(spaces, keys, "ws3").map((o) => o.id)).toEqual([
+      "ws1",
+      "ws3",
+    ]);
   });
 });

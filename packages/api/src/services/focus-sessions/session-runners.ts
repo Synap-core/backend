@@ -96,6 +96,10 @@
  * heartbeat moves nothing ({@link bumpRunningRunners}) and the loader reads it
  * `ended` with its `fenced` mark.
  *
+ * A RUN'S END AND A PASS REFUSAL ARE ALSO THE SESSION'S BLOCKS
+ * (`session-blocks.ts`): a held code opens one in the same transaction, a
+ * `done` run or a handed-out pass lifts.
+ *
  * A runner row carries the session's `clientKey` + `cwd` shape, so the ONE
  * resume derivation (`resolveAgentConversation`, @synap-core/types/agents)
  * reads it as it reads a session's metadata — never a second resume rule.
@@ -145,9 +149,12 @@ import {
   type LiveRunnerState,
 } from "@synap-core/types/units";
 import {
+  CANNOT_RUN_CODES,
+  CANNOT_RUN_REASONS,
   heldCannotRunCodeOfReason,
   type CannotRunCode,
 } from "@synap-core/types/vocabulary";
+import { blockOfCannotRun } from "@synap-core/types/blocked";
 
 import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
@@ -161,6 +168,7 @@ import {
   readRequestRunFence,
   runnerMachineSql,
 } from "./run-fence.js";
+import { liftSessionBlocks, oweSessionBlocked } from "./session-blocks.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -256,6 +264,48 @@ export function runReasonCode(
 }
 
 /**
+ * What a run's end does to the session's blocks: `done` lifts them all; an end
+ * naming a held code opens its block. In the transaction of the end's write.
+ */
+async function settleRunBlocks(
+  tx: RunnerTx,
+  p: {
+    sessionId: string;
+    agentUserId: string | null;
+    run: NonNullable<ReturnType<typeof getRequestRunReport>>;
+    at: Date;
+  }
+): Promise<OwedEvent[]> {
+  if (p.run.verdict === "done") {
+    return liftSessionBlocks(tx, {
+      sessionId: p.sessionId,
+      match: {},
+      cause: "run_done",
+    });
+  }
+  const code = runReasonCode(p.run);
+  const block = code ? blockOfCannotRun(code, "run_refused") : null;
+  if (!block) return [];
+  const owed = await oweSessionBlocked(tx, {
+    sessionId: p.sessionId,
+    block,
+    agentUserId: p.agentUserId,
+    at: p.at,
+  });
+  return owed ? [owed] : [];
+}
+
+/**
+ * The codes a handed-out GitHub pass speaks for: the held ones the pod's pass
+ * or its Control Plane can refuse with (never a CLI's own).
+ */
+const PASS_BLOCK_CODES: CannotRunCode[] = CANNOT_RUN_CODES.filter(
+  (code) =>
+    CANNOT_RUN_REASONS[code].source !== "cli" &&
+    CANNOT_RUN_REASONS[code].kind === "held"
+);
+
+/**
  * THE POD'S WORD on why a run cannot run (0557), from its GitHub pass
  * (`mintGithubPass`): `code` = the held code it refused the run with, or
  * null when the pass was handed out or refused for a transient reason (which
@@ -274,37 +324,68 @@ export async function recordRunPassReason(
     apiKeyId: string;
     processKey: string;
     epoch: number;
+    agentUserId?: string | null;
     code: CannotRunCode | null;
   },
   database: typeof db = db
 ): Promise<number> {
   try {
-    const moved = await database
-      .update(sessionRunners)
-      .set({ reasonCode: p.code })
-      .where(
-        and(
-          eq(sessionRunners.sessionId, p.sessionId),
-          eq(sessionRunners.userId, p.ownerId),
-          eq(sessionRunners.apiKeyId, p.apiKeyId.toLowerCase()),
-          eq(sessionRunners.processKey, p.processKey),
-          eq(sessionRunners.runEpoch, p.epoch),
-          isNull(sessionRunners.fencedAt),
-          drizzleSql`${sessionRunners.reasonCode} IS DISTINCT FROM ${p.code}::text`,
-          drizzleSql`EXISTS (
-            SELECT 1 FROM session_runners live_sr
-            WHERE live_sr.session_id = session_runners.session_id
-              AND live_sr.api_key_id = session_runners.api_key_id
-              AND live_sr.process_key = session_runners.process_key
-              AND ${runnerLiveSql("live_sr")})`,
-          drizzleSql`NOT EXISTS (
-            SELECT 1 FROM session_runners newer_sr
-            WHERE newer_sr.session_id = session_runners.session_id
-              AND newer_sr.run_epoch > ${p.epoch})`
+    const liveClaimedRun = [
+      eq(sessionRunners.sessionId, p.sessionId),
+      eq(sessionRunners.userId, p.ownerId),
+      eq(sessionRunners.apiKeyId, p.apiKeyId.toLowerCase()),
+      eq(sessionRunners.processKey, p.processKey),
+      eq(sessionRunners.runEpoch, p.epoch),
+      isNull(sessionRunners.fencedAt),
+      drizzleSql`EXISTS (
+        SELECT 1 FROM session_runners live_sr
+        WHERE live_sr.session_id = session_runners.session_id
+          AND live_sr.api_key_id = session_runners.api_key_id
+          AND live_sr.process_key = session_runners.process_key
+          AND ${runnerLiveSql("live_sr")})`,
+      drizzleSql`NOT EXISTS (
+        SELECT 1 FROM session_runners newer_sr
+        WHERE newer_sr.session_id = session_runners.session_id
+          AND newer_sr.run_epoch > ${p.epoch})`,
+    ];
+    // The reason and the session's block commit together.
+    const { moved, owed } = await database.transaction(async (tx) => {
+      const [live] = await tx
+        .select({ sessionId: sessionRunners.sessionId })
+        .from(sessionRunners)
+        .where(and(...liveClaimedRun))
+        .limit(1);
+      if (!live) return { moved: 0, owed: [] as OwedEvent[] };
+      const rows = await tx
+        .update(sessionRunners)
+        .set({ reasonCode: p.code })
+        .where(
+          and(
+            ...liveClaimedRun,
+            drizzleSql`${sessionRunners.reasonCode} IS DISTINCT FROM ${p.code}::text`
+          )
         )
-      )
-      .returning({ sessionId: sessionRunners.sessionId });
-    return moved.length;
+        .returning({ sessionId: sessionRunners.sessionId });
+      if (!p.code) {
+        const lifted = await liftSessionBlocks(tx, {
+          sessionId: p.sessionId,
+          match: { codes: PASS_BLOCK_CODES },
+          cause: "cleared_by_fact",
+        });
+        return { moved: rows.length, owed: lifted };
+      }
+      const block = blockOfCannotRun(p.code, "run_refused");
+      const opened = block
+        ? await oweSessionBlocked(tx, {
+            sessionId: p.sessionId,
+            block,
+            agentUserId: p.agentUserId ?? null,
+          })
+        : null;
+      return { moved: rows.length, owed: opened ? [opened] : [] };
+    });
+    if (owed.length > 0) await dispatchOwed(owed);
+    return moved;
   } catch (err) {
     logger.warn(
       { err, sessionId: p.sessionId },
@@ -816,21 +897,35 @@ export async function reportRunnerState(
     // row, so it owes no fact either.
     const owesEnd =
       runEnd && !(await readRequestRunFence(opts.database)) ? runEnd : null;
-    let owed: OwedEvent | null = null;
+    const owed: OwedEvent[] = [];
     const moved = owesEnd
       ? await database.transaction(async (tx) => {
           const rows = await writeState(tx);
-          owed = await oweRunEnded(tx, {
+          const agentUserId = opts.agentUserId ?? null;
+          const end = await oweRunEnded(tx, {
             ...owesEnd,
-            agentUserId: opts.agentUserId ?? null,
+            agentUserId,
             clientKey,
             processKey,
             at: report.reportedAt,
           });
+          if (!end) return rows;
+          owed.push(end);
+          // A repeated end report says nothing new about the blocks either.
+          if (!end.duplicate) {
+            owed.push(
+              ...(await settleRunBlocks(tx, {
+                sessionId: owesEnd.sessionId,
+                agentUserId,
+                run: owesEnd.run,
+                at: report.reportedAt,
+              }))
+            );
+          }
           return rows;
         })
       : await writeState(database);
-    if (owed) await dispatchOwed(owed);
+    if (owed.length > 0) await dispatchOwed(owed);
     // A run that ended `done` proves its template's wake and run on this pod;
     // the stamp reads the ledger row, so it holds only for an owned session.
     if (ended && run?.verdict === "done") {

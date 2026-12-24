@@ -57,6 +57,7 @@ import {
   refuseGuestSession,
   podAccessOf,
   appSessionMiddleware,
+  mcpToolTimings,
 } from "@synap/api";
 import { serve } from "@hono/node-server";
 import { parseProcessRole, stopBoss, stopLocalSyncDriver } from "@synap/jobs";
@@ -309,7 +310,7 @@ app.use("*", publicDoorTransport);
 app.use("*", podEdgeCorsMiddleware);
 
 // Security Middleware
-app.use("*", requestSizeLimit); // Max 10MB requests
+app.use("*", requestSizeLimit); // 10MB a body, by the bytes that arrive
 // Mounted on "*" BEFORE every route, so tRPC and the backend's own
 // /.ory/kratos/public/* proxy (pod-admin's whoami) are keyed alike.
 // Usage telemetry (0364) wraps the limiter so it counts the limiter's own
@@ -1786,6 +1787,12 @@ process.on("uncaughtException", (error) => {
       await usageTelemetry.flushNow();
     } catch (err) {
       apiLogger.error({ err }, "Error flushing usage telemetry");
+    }
+    try {
+      mcpToolTimings.stop();
+      await mcpToolTimings.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
     try {
       await stopBoss();

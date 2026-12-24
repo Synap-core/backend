@@ -44,7 +44,7 @@ export const packageUpdatesRouter = router({
   /** One update, field by field, with the values and the merges. */
   get: podAdminProcedure
     .input(z.object({ slug: z.string().min(1) }))
-    .query(({ input }) => getPackageUpdatePlan(input.slug)),
+    .query(({ ctx, input }) => getPackageUpdatePlan(input.slug, ctx.userId)),
 
   /**
    * Apply with a choice per field; CONFLICT when the catalog moved since

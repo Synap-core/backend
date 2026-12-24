@@ -77,25 +77,27 @@ describe("allowedHosts is treated as execution-defining", () => {
     // Source-scanned because asserting it behaviourally needs a live DB. The
     // two doors that rewrite a skill row have drifted apart once already, which
     // is why `skill-exec-fields.ts` exists at all.
-    const src = readFileSync(join(__dirname, "../routers/skills.ts"), "utf8");
-    expect(
-      src.length,
-      "source unreadable — assertion would be vacuous"
-    ).toBeGreaterThan(1000);
-    // Strip comments with the shared scanner; a regex strip has eaten real
-    // code here before, at an apostrophe inside a string.
-    const code = stripComments(src, "ts");
-    expect(code).toContain("allowedHostsChanged(");
-    // It must feed the same `execChanged` decision that writes `approved: false`:
-    // the call sits INSIDE the `const execChanged = …;` initializer. (Bounded by
-    // the statement, not a char window: comments are blanked, not deleted, so a
-    // window would count the prose between the two.)
-    const decl = code.indexOf("const execChanged =");
-    expect(decl, "the execChanged decision moved").toBeGreaterThan(-1);
-    expect(code.slice(decl, code.indexOf(";", decl))).toContain(
+    // Comments are stripped with the shared scanner; a regex strip has eaten
+    // real code here before, at an apostrophe inside a string.
+    const read = (file: string) => {
+      const src = readFileSync(join(__dirname, file), "utf8");
+      expect(src.length, `${file} unreadable: vacuous`).toBeGreaterThan(1000);
+      return stripComments(src, "ts");
+    };
+    // The guard is part of the ONE condition every skill door asks...
+    const rule = read("../services/skills/skill-edit-approval.ts");
+    const from = rule.indexOf("function skillEditNeedsApproval(");
+    expect(from, "the shared condition moved").toBeGreaterThan(-1);
+    expect(rule.slice(from, rule.indexOf("\n}\n", from))).toContain(
       "allowedHostsChanged("
     );
-    expect(code).toMatch(/execChanged \? \{ approved: false \}/);
+    // ...and the update door feeds that condition to the gate and the write.
+    const door = read("../routers/skills.ts");
+    expect(door).toMatch(/const execChanged = await skillEditNeedsApproval\(/);
+    expect(door).toMatch(/needsApproval: execChanged/);
+    expect(door).toMatch(
+      /execChanged && !personApprovedEdit\s*\? \{ approved: false \}/
+    );
   });
 
   it("RE_APPROVAL_FIELDS still covers the fields it always did", () => {

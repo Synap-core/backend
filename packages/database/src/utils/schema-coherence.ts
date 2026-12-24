@@ -52,6 +52,7 @@ import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
 import { views } from "../schema/views.js";
+import { codeHostLandings } from "../schema/code-host-landings.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2719,6 +2720,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "cause_key",
     addedBy: "0569_needs_you_items_cause_key.sql",
   },
+  // What stopped a session (0572). Absence means a run's end, a GitHub pass
+  // refusal and a push grant cannot write (each writes it in its transaction).
+  {
+    table: "session_blocks",
+    column: "block_key",
+    addedBy: "0572_session_blocks.sql",
+  },
   // Skill and rule versions (0554). Absence means every skills read that
   // selects `revision` and every write to `skills` (its trigger writes the
   // version row) fails (42703 / 42P01).
@@ -2782,6 +2790,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "connection_sync_state",
     column: "intake",
     addedBy: "0547_connection_sync_state.sql",
+  },
+  // Code-host landings (0574): the space each of a person's GitHub
+  // installations brings its facts into. Absence means `connectors.sources`
+  // names its GitHub accounts unavailable and choosing a space fails (42P01).
+  {
+    table: "code_host_landings",
+    column: "workspace_id",
+    addedBy: "0574_code_host_landings.sql",
   },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
@@ -3914,6 +3930,37 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "causes",
     addedBy: "0392_server_faults.sql",
   },
+  // When the standing rules were last served to an agent that connects
+  // (0564, K2 W1). Absence means every stamp fails (logged): the rules still
+  // reach the agent, and Know-how cannot say when they last did.
+  {
+    table: "agent_standing_served",
+    column: "version",
+    addedBy: "0564_agent_standing_served.sql",
+  },
+  // Perf report (0570): the 10-minute statement snapshot writes the baseline
+  // and intervals, every API process flushes MCP tool timings, and
+  // `perf.report` reads all four. Absence fails each of them (42P01).
+  {
+    table: "perf_statement_baseline",
+    column: "counters",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_intervals",
+    column: "total_exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_interval_statements",
+    column: "exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_tool_buckets",
+    column: "max_ms",
+    addedBy: "0570_perf_report.sql",
+  },
 ];
 
 /**
@@ -4041,6 +4088,9 @@ const REQUIRED_INDEX_TABLES = [
   // per person"; the resolver converges a racing second create on it, and
   // without it two opens of an empty place mint twin boards.
   views,
+  // Code-host landings (0574): `connectors.sources` and a deleted space's
+  // cascade look rows up by `code_host_landings_workspace_idx`.
+  codeHostLandings,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

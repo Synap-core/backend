@@ -229,9 +229,9 @@ beforeAll(async () => {
     [randomUUID(), W, A]
   );
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
-     values ($1,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null),
-            ($2,'client','Client','role','workspace','workspace',true,'{}'::jsonb,$3)`,
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id, origin)
+     values ($1,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null,'user'),
+            ($2,'client','Client','role','workspace','workspace',true,'{}'::jsonb,$3,'user')`,
     [DEAL, CLIENT, W]
   );
   for (const [id, sample] of [
@@ -338,6 +338,23 @@ const LISTING: Record<string, Fixture> = {
   listGlobal: { ids: (c) => c.listGlobal!({ limit: 50 }) },
   search: { ids: (c) => c.search!({ query: "Deal", limit: 50 }) },
   searchAll: { ids: (c) => c.searchAll!({ query: "Deal", limit: 50 }) },
+  // Who already has a name, for a form about to create a record: the exact
+  // name, and the same one with other accents.
+  named: {
+    ids: async (c) => {
+      const asked = await Promise.all(
+        ["Deal row", "D\u00e9al row"].map((title) =>
+          c.named!({ title, profileSlug: "deal", workspaceId: W })
+        )
+      );
+      return (asked as Array<{ records: Array<{ id: string }> }>).flatMap(
+        (r) => {
+          expect(r.records.length).toBeGreaterThan(0);
+          return r.records;
+        }
+      );
+    },
+  },
   groupByFacetStatus: {
     ids: async (c) => {
       const r = (await c.groupByFacetStatus!({

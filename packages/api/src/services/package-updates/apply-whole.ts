@@ -56,13 +56,19 @@ import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capa
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
+import {
+  applyItemChoices,
+  archiveItemChoices,
+  assertItemChoices,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges } from "./plan.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -199,7 +205,34 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Read before the first write: what the person ticked must still be
+    // offered, or nothing runs.
+    const ids = input.acceptItems ?? [];
+    const readItems = () =>
+      Promise.all(
+        pkg.workspaceIds.map((id) =>
+          readSpaceTemplateItems(pkg.slug, id, userId)
+        )
+      );
+    const waiting = await readItems();
+    assertItemChoices(ids, waiting);
+    for (const unread of new Set(waiting.map((s) => s.items.unread)))
+      if (unread)
+        warnings.push(
+          `Not renamed or moved: ${unread}. The template lists too many items, or former names that are too many or too long, so these changes were not read.`
+        );
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
+    // Before the template: its automations then find what they name.
+    // A list, even an empty one, is the person's answer; no list is none.
+    if (input.acceptItems)
+      warnings.push(
+        ...(await applyItemChoices({
+          userId,
+          packageSlug: pkg.slug,
+          ids,
+          spaces: await readItems(),
+        }))
+      );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
@@ -207,10 +240,16 @@ export async function applyWholeUpdateAsPerson(
     for (const workspaceId of pkg.workspaceIds) {
       const reply = await installTemplateFromCatalog(
         { userId, agentUserId: null },
-        { slug: pkg.slug, workspaceId }
+        {
+          slug: pkg.slug,
+          workspaceId,
+          itemChoicesMade: input.acceptItems !== undefined,
+        }
       );
       if (reply.warning) warnings.push(reply.warning);
     }
+    if (ids.length > 0)
+      await archiveItemChoices({ userId, ids, spaces: await readItems() });
   } else if (pkg.kind === "capability") {
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
@@ -243,6 +282,14 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
+    if (input.acceptItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person chooses what "${pkg.slug}" renames, moves or archives, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
     return fileSpaceUpdate(userId, agentUserId, pkg, input.expectedVersion);
   }
   if (pkg.kind === RENDERER_BUNDLE_KIND) {
