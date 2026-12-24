@@ -51,6 +51,7 @@ const STEP_NAME = {
   "start:tools": "setup.step.tools",
   "start:projects": "setup.step.projects",
   "start:apps": "setup.step.apps",
+  "start:ai": "setup.step.ai",
   "start:access": "setup.step.access",
 } as const satisfies Record<
   Exclude<StartStepId, "start:done">,

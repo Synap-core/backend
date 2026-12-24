@@ -10164,6 +10164,13 @@
           "run": {},
           "wake": {},
           "timeoutSeconds": { "type": ["integer", "null"] },
+          "mark": {
+            "type": ["string", "null"],
+            "description": "The service-marks id of the template's logo; null = its slug."
+          },
+          "connect": {
+            "description": "How a person connects it: COPY TEXT shown to a person (a deeplink, a command or steps), never run by the pod; null = not declared. Same shape as `connect` of the catalog's agent spec."
+          },
           "official": {
             "type": "boolean",
             "description": "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks."
@@ -10177,7 +10184,8 @@
           "worker",
           "tried",
           "accepts",
-          "timeoutSeconds"
+          "timeoutSeconds",
+          "mark"
         ]
       },
       "AgentTemplate": {
