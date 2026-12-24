@@ -911,6 +911,46 @@ describe("the answer loop", () => {
     expect((await slot(sessionId)).answerHistory).toBeUndefined();
   });
 
+  /** An agent's card left behind its slot, with no fact left to move it. */
+  const legacyCard = async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,askedBy}', to_jsonb($2::text), true) where id = $1`,
+      [sessionId, IS_AGENT]
+    );
+    return { sessionId, channelId, qid };
+  };
+
+  it("a reply to a legacy card behind its slot is refused, and the card shows the new version", async () => {
+    const { channelId, qid } = await legacyCard();
+    expect((await cardOf(qid)).askVersion).toBeUndefined();
+    expect(await reply(channelId)).toEqual({
+      status: "ask_revised",
+      questionId: qid,
+    });
+    expect(await changedLines(channelId)).toHaveLength(1);
+    // CONTROL: with no converge the card stays at the old version.
+    expect((await cardOf(qid)).askVersion).toBe(2);
+  });
+
+  it("a redelivered refused reply stays refused once the card converged", async () => {
+    const { sessionId, channelId, qid } = await legacyCard();
+    const messageId = randomUUID();
+    await reply(channelId, "EU", messageId);
+    expect((await cardOf(qid)).askVersion).toBe(2);
+    // CONTROL: with no stale-line check the old words answer the new version.
+    expect(await reply(channelId, "EU", messageId)).toEqual({
+      status: "ask_revised",
+      questionId: qid,
+    });
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+  });
+
   it("a room reply to a revised card records nothing and says so ONCE", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await hubQuestion(channelId, IS_AGENT);
@@ -918,7 +958,7 @@ describe("the answer loop", () => {
     const messageId = randomUUID();
     const refused = { status: "ask_revised", questionId: qid };
     expect(await reply(channelId, "EU", messageId)).toEqual(refused);
-    // CONTROL: with no line key a redelivery says it twice.
+    // A redelivery says nothing more.
     expect(await reply(channelId, "EU", messageId)).toEqual(refused);
     expect(await changedLines(channelId)).toEqual([
       {

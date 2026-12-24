@@ -1039,11 +1039,32 @@ export type OwnerRoomReplyResult =
       woke: boolean;
     }
   /** The question was revised while they replied: nothing was recorded. */
-  | { status: "ask_revised"; questionId: string };
+  | { status: "ask_revised"; questionId?: string };
 
 /** The pod's one line for a reply to a question revised meanwhile. */
 const ASK_REVISED_ROOM_LINE =
   "The question changed while you replied; here is the new one.";
+/** The line's key: one per refused reply, and the record that it was refused. */
+const askStaleLineKey = (replyMessageId: string): string =>
+  `ask-stale:${replyMessageId}`;
+
+/** A reply refused once stays refused: its line is in the room. */
+async function wasRefusedAsRevised(
+  channelId: string,
+  replyMessageId: string
+): Promise<boolean> {
+  const [line] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      eq(
+        messages.id,
+        postedMessageIdFor(channelId, askStaleLineKey(replyMessageId))
+      )
+    )
+    .limit(1);
+  return !!line;
+}
 
 /**
  * May the owner's plain room reply ANSWER the slot the agent's question named,
@@ -1157,6 +1178,14 @@ export async function recordOwnerRoomReply(p: {
     if (session.userId !== p.userId) return { status: "not_owner" };
 
     const question = await findOpenQuestion(p.channelId);
+    // A redelivery of a refused reply: the card may show the new version by
+    // now, which these words never saw.
+    if (await wasRefusedAsRevised(p.channelId, p.messageId)) {
+      return {
+        status: "ask_revised",
+        ...(question ? { questionId: question.id } : {}),
+      };
+    }
     // A FREE message (founder, 9 Nov 2026, outcome `wake-on-message` on
     // session 4e027878): it answers nothing, and wakes the session's agent,
     // once per window (`wakeOnFreeMessage`), for both send doors.
@@ -1264,15 +1293,19 @@ export async function recordOwnerRoomReply(p: {
       ) {
         // Lazy: the stage runner imports the session doors.
         const { roomLine } = await import("../playbooks/stage-child.js");
-        await roomLine(
+        const posted = await roomLine(
           {
             id: session.id,
             userId: session.userId,
             channelId: p.channelId,
           },
           ASK_REVISED_ROOM_LINE,
-          `ask-stale:${p.messageId}`
+          askStaleLineKey(p.messageId)
         );
+        // Converged now, so "here is the new one" is true even for a card no
+        // pending fact will move. Never without the line: it is what keeps a
+        // redelivery from answering the new version.
+        if (posted !== null) await projectRoomAsksNow(session.id);
         return { status: "ask_revised", questionId: question.id };
       }
       slot = answered.status;
