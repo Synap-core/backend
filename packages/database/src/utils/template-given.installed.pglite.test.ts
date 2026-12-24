@@ -381,6 +381,19 @@ describe("a space older than the record, on a proven version", () => {
     expect(Object.values(lines(r))).not.toContain("removed");
   });
 
+  it("a board that comes from another template, and is not here, is asked about", async () => {
+    await forget();
+    const withMoved = {
+      ...VERSION_1,
+      views: [
+        ...VERSION_1.views,
+        { name: "Came over", type: "whiteboard", movedFrom: "other" },
+      ],
+    };
+    await firstStart(withMoved, { definition: withMoved as never });
+    expect((await record()).unsure).toEqual([key.view("Came over")]);
+  });
+
   it("the catalog did not answer: nothing is recorded, and the next start does it", async () => {
     await edit();
     await forget();

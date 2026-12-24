@@ -18,6 +18,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** Runs once the build is done, before the record is written. */
     built: async (_workspaceId: string): Promise<void> => {},
+    /** The new space cannot be read back. */
+    unreadable: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -64,6 +66,12 @@ vi.mock("@synap/database", async (importOriginal) => {
       )(input);
       await h.built(made.workspaceId);
       return made;
+    },
+    reconcileWorkspaceFromDefinition: async (input: unknown) => {
+      if (h.unreadable) throw new Error("unreadable");
+      return (
+        actual.reconcileWorkspaceFromDefinition as (i: unknown) => unknown
+      )(input);
     },
     withAdvisoryLock: async (_a: string, _b: string, fn: () => unknown) => fn(),
   };
@@ -197,4 +205,23 @@ it("an item the build did not make is not recorded as given: the next pass bring
     accepted: "update",
   });
   expect((await recordNow()).given).toHaveProperty([key]);
+});
+
+it("a new space that cannot be read back is still recorded as an install: its automations are new", async () => {
+  h.unreadable = true;
+  const { workspaceId } = await applyLayerOne({
+    definition: { workspaceName: "Third studio" } as never,
+    userId: OWNER,
+    packageSlug: "studio-three",
+    createdBy: "user",
+  });
+  h.unreadable = false;
+  const { rows } = await h.client!.query<{ r: unknown }>(
+    `select settings->'templateGiven'->'studio-three' as r from workspaces where id = $1`,
+    [workspaceId]
+  );
+  expect(rows[0]!.r).toEqual({
+    given: { [AUTOMATIONS_LISTED]: "" },
+    unsure: [],
+  });
 });
