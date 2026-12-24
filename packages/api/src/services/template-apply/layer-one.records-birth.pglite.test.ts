@@ -146,7 +146,12 @@ it("a birth records every item, by the names an update reads them under", async 
   // Everything is there, and nothing of it reads as something to add.
   expect(items.added).toEqual({});
   expect(Object.keys(items.held)).toHaveLength(7);
-  expect(rows[0]!.r).toEqual({ given: items.held, unsure: [] });
+  expect(rows[0]!.r).toEqual({
+    given: items.held,
+    unsure: [],
+    // Written by software that keeps links: a missing one is told apart.
+    knows: expect.arrayContaining(["kind", "link", "view"]),
+  });
 });
 
 it("an item the build did not make is not recorded as given: the next pass brings it as new", async () => {

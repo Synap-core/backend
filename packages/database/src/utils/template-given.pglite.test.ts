@@ -67,6 +67,7 @@ import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
   answerTemplateItems,
+  TEMPLATE_RECORD_KINDS,
   templateItemKey as key,
   templateWaits,
   type TemplateGiven,
@@ -156,6 +157,19 @@ async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   );
   return row!.r;
 }
+/** The kinds of key the first software kept, which wrote no `knows`. */
+const FIRST = ["kind", "field", "state", "view", "home", "menu"];
+/** The record as that software would have written it. */
+async function asFirstWritten(id: string): Promise<void> {
+  const { given } = await recordOf(id);
+  const kept = Object.fromEntries(
+    Object.entries(given).filter(([k]) => FIRST.includes(k.split(":")[0]!))
+  );
+  await q(
+    `update workspaces set settings = jsonb_set(settings, '{templateGiven,tpl}', $2::jsonb) where id = $1`,
+    [id, JSON.stringify({ given: kept, unsure: [] })]
+  );
+}
 /** Taken away as the app does it: both doors write through these. */
 const dropField = async (kind: string, slug: string) => {
   const [def] = await q<{ id: string }>(
@@ -222,6 +236,7 @@ describe("what a template gave a space", () => {
         [key.menu("profile:alpha")]: "",
       },
       unsure: [],
+      knows: TEMPLATE_RECORD_KINDS,
     });
   });
 
@@ -376,7 +391,63 @@ describe("what a template gave a space", () => {
       expect(await recordOf(id)).toEqual({
         given: { [key.view("All software")]: "" },
         unsure: [],
+        knows: TEMPLATE_RECORD_KINDS,
       });
+    }
+  });
+
+  it("a record that never kept links says nothing of a missing one: asked, and only a yes brings it", async () => {
+    const def = (kind: string, more: object = {}) => ({
+      profiles: [
+        { slug: kind, displayName: kind, properties: [field("name")] },
+      ],
+      relationDefs: [{ slug: `${kind}_of`, displayName: "Of" }],
+      entityLinks: [
+        {
+          sourceProfileSlug: kind,
+          targetProfileSlug: kind,
+          type: `${kind}_of`,
+        },
+      ],
+      ...more,
+    });
+    for (const [kind, start] of [
+      ["first-record", false],
+      ["first-record-started", true],
+    ] as const) {
+      const link = key.link(`${kind}->${kind}:${kind}_of`);
+      const links = async () =>
+        (
+          await q(
+            `select 1 from profile_relations r join profiles p on p.id = r.source_profile_id where p.slug = $1`,
+            [kind]
+          )
+        ).length;
+      const id = await space();
+      await pass(id, def(kind), { accepted: "install" });
+      await asFirstWritten(id);
+      await q(
+        `delete from profile_relations r using profiles p where p.id = r.source_profile_id and p.slug = $1`,
+        [kind]
+      );
+      if (start) await pass(id, def(kind));
+
+      // A kind of key it did keep still tells a new item from a removed one.
+      const next = def(kind, { views: [{ name: "New", type: "whiteboard" }] });
+      const report = await pass(id, next, { accepted: "update" });
+      expect(await links()).toBe(0);
+      expect(report.items.left[link]?.why).toBe("unsure");
+      expect(report.views.added).toEqual(["New"]);
+
+      await answerTemplateItems(h.db, {
+        workspaceId: id,
+        packageSlug: "tpl",
+        left: report.items.left,
+        ticked: (one) => one === link,
+      });
+      await pass(id, next, { accepted: "update" });
+      expect(await links()).toBe(1);
+      expect((await recordOf(id)).knows).toEqual(TEMPLATE_RECORD_KINDS);
     }
   });
 

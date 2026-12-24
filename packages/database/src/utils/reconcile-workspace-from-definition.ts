@@ -53,6 +53,7 @@ import { createHash } from "crypto";
 import {
   accessKey,
   carryFormerNames,
+  recordKnows,
   recordTemplateGiven,
   templateItemKey,
   type TemplateItemLeft,
@@ -811,7 +812,8 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    return key in record.given ? "removed" : null;
+    if (key in record.given) return "removed";
+    return recordKnows(record, key) ? null : "unsure";
   };
   const declaredKind = (slug: string) =>
     (definition.profiles ?? []).find((p) => p.slug === slug);
