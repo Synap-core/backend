@@ -79,6 +79,8 @@ const NO_VERSION: Record<string, string> = {
     "moves a playbook to another space (workspace_id only)",
   "api:services/package-apply-post-workspace.ts":
     "clears metadata.marketSource.grantsOwed once the permissions are wired",
+  "api:services/template-apply/template-item-moves.ts":
+    "a moved playbook takes its new template's source and name (neither bumps the version)",
 };
 
 const WRITE_CALL = /\.(insert|update)\(\s*(playbooks|playbooksTable)\s*\)/g;

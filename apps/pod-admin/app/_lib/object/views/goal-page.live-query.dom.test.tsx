@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   /** How many times the playbooks of a check were asked for. */
   asked: 0,
   criteria: [] as unknown[],
+  /** What the playbooks read answers; `null` = it fails. */
+  playbooks: null as unknown,
+  sessions: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -60,7 +63,10 @@ vi.mock("../../../../lib/trpc", () => {
     },
     "projects.outputs": { items: [], nextCursor: null, truncated: false },
     "lifecycle.statusOf": [],
-    "focusSessions.list": [],
+    get "focusSessions.list"() {
+      return h.sessions;
+    },
+    "entities.list": { items: [], total: 0 },
     "workspaces.list": [],
     "profiles.getEffectiveRenderers": {
       attached: { "entity-detail": null, "entity-card": null },
@@ -88,6 +94,7 @@ vi.mock("../../../../lib/trpc", () => {
               queryFn: async (): Promise<unknown> => {
                 h.asked += 1;
                 await new Promise((r) => setTimeout(r, 5));
+                if (h.playbooks) return h.playbooks;
                 throw new Error("sample failure");
               },
             });
@@ -133,6 +140,8 @@ const settle = (ms: number) =>
 
 beforeEach(() => {
   h.asked = 0;
+  h.playbooks = null;
+  h.sessions = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -176,6 +185,56 @@ describe("a goal's page over the real React Query", () => {
     await open();
     expect(host.textContent).toContain(en["goal.next.failed"]);
     expect(h.asked).toBe(1);
+  });
+
+  it("while a start form is open, the page keeps to it: the other doors step back, one filled button", async () => {
+    h.criteria = [criterion("a", "not_started"), criterion("b", "not_started")];
+    h.playbooks = {
+      criterionKey: "a",
+      subjectId: null,
+      playbooks: [
+        {
+          id: "11111111-0000-4000-8000-000000000001",
+          name: "Interview",
+          description: null,
+          why: "declared",
+          params: [],
+          workspaceId: "22222222-2222-4222-8222-222222222222",
+          subjectId: null,
+          blocked: "record",
+          record: { kind: "lead", scope: "pod", role: true },
+          runs: { ended: 0, checked: 0 },
+        },
+      ],
+    };
+    h.sessions = [
+      {
+        id: "33333333-0000-4000-8000-000000000001",
+        status: "active",
+        title: "Draw it",
+        goal: null,
+        workspaceId: null,
+        unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+        holder: { status: "ok", holder: { waitKind: "ci" } },
+      },
+    ];
+    await open();
+    const how = () => host.textContent!.includes(en["goal.next.how"]);
+    const filter = () => host.querySelector('[data-testid="goal-wait-chip"]');
+    const act_ = async (label: string) => {
+      const b = [...host.querySelectorAll("button")].find(
+        (x) => x.textContent === label
+      )!;
+      await act(async () => b.click());
+      await settle(20);
+    };
+    expect([how(), filter() !== null]).toEqual([true, true]);
+    await act_("Start");
+    expect(host.querySelector("form")).toBeTruthy();
+    expect([how(), filter() !== null]).toEqual([false, false]);
+    expect(filled().map((b) => b.textContent)).toEqual(["Start"]);
+    await act_("Back");
+    expect([how(), filter() !== null]).toEqual([true, true]);
   });
 
   it("sending back a second claim keeps the first one's Accept the only filled button", async () => {
