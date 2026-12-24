@@ -101,6 +101,12 @@ interface AutomationToJudge {
   automation: DeclaredAutomation;
   /** The playbooks the same template declares. */
   playbooks: readonly unknown[] | undefined;
+  /**
+   * Read for a page, before the update runs. The update writes the space's
+   * record first, and a missing automation is then unsure: with no record yet,
+   * the page says so too. The apply itself finds none only at an install.
+   */
+  beforeUpdate?: boolean;
 }
 type Judged = {
   row: TemplateAutomationRow | null;
@@ -153,15 +159,20 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
-    const given = ws?.settings?.templateGiven?.[packageSlug]?.given;
+    const record = ws?.settings?.templateGiven?.[packageSlug];
+    const key = templateItemKey.automation(a);
     // Theirs to archive: the row itself says it, whatever the record knows.
     const putAway =
       !!found && (await installedFrom(found.metadata, packageSlug, a.key));
-    const verdict = !given
-      ? "create"
-      : putAway || templateItemKey.automation(a) in given
+    const verdict = !record
+      ? !input.beforeUpdate
+        ? "create"
+        : putAway
+          ? "removed"
+          : "unsure"
+      : putAway || key in record.given
         ? "removed"
-        : AUTOMATIONS_LISTED in given
+        : AUTOMATIONS_LISTED in record.given && !record.unsure.includes(key)
           ? "create"
           : "unsure";
     return { row, verdict };
