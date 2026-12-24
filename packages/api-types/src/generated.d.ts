@@ -6635,6 +6635,17 @@ export interface WorkspaceSettings {
 	 * `installedPacks`) until W6 folds them in. Server-owned.
 	 */
 	template?: TemplateState;
+	/**
+	 * What each template or extension gave the space, by package slug
+	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+	 * key to a state's label, "" for anything else. `unsure`: declared by the
+	 * template and not on a space older than the record, so nobody can tell new
+	 * from removed. Server-owned.
+	 */
+	templateGiven?: Record<string, {
+		given: Record<string, string>;
+		unsure: string[];
+	}>;
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -18472,6 +18483,25 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+/**
+ * One pass's reading: what the space held before it, and what the pass added
+ * (would add, in a dry run). The value is a state's label, "" for anything
+ * else and for a label that is not the template's.
+ */
+export interface TemplateItemsSeen {
+	held: Record<string, string>;
+	added: Record<string, string>;
+	/**
+	 * Declared, not here, and not brought: a kind that lives in another space
+	 * (reaching it is not having been given it), a block whose view is gone.
+	 */
+	absent: string[];
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
+	}>;
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -18873,6 +18903,8 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
+	/** What the space held of the template before this pass, and what it added. */
+	items: TemplateItemsSeen;
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
