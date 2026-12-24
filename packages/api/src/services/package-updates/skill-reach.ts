@@ -292,8 +292,9 @@ export async function answerMissingAutomations(
 /** One that opens a skill to every space, with what it needs. */
 const opensEverywhere = (
   r: SkillReach
-): r is Extract<SkillReach, { skillId: string }> =>
-  "set" in r && "scope" in r.set && r.set.scope === "pod";
+): r is Extract<SkillReach, { skillId: string }> & {
+  set: { scope: SkillScope };
+} => "set" in r && "scope" in r.set && r.set.scope === "pod";
 
 /**
  * What belongs to one space keeps its capability there. So a skill of it is
@@ -354,9 +355,9 @@ export async function assertWidenable(
   ticked: ReadonlySet<string>
 ): Promise<void> {
   await assertSkillsCanOpen({
-    skillIds: reach
-      .filter((r) => ticked.has(r.id) && opensEverywhere(r))
-      .map((r) => r.skillId),
+    skillIds: reach.flatMap((r) =>
+      ticked.has(r.id) && opensEverywhere(r) ? [r.skillId] : []
+    ),
     userId,
   });
 }
