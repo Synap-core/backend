@@ -33,6 +33,11 @@
  *  - `dryRun: true` computes the full report without writing anything.
  */
 
+import {
+  changeAutomationsGiven,
+  readAutomationsGiven,
+  whyAutomationLeft,
+} from "./automations-given.js";
 import { CATALOG_SOURCE_KEY, SYNAP_CATALOG } from "./container-address.js";
 import { createLogger } from "@synap-core/core";
 import {
@@ -686,17 +691,33 @@ export async function reconcileCapabilitiesToTemplates(
       // unstamped (`stampedHash`), so the update stays offered; otherwise a
       // person renamed or deleted it, and there is nothing to offer.
       const starters = await missingSelfStarters(cachedDef, container);
+      // One the record says a person deleted is not offered: no Apply makes it.
+      const givenHere = readAutomationsGiven(metadata);
+      const whyLeft = (name: string) => whyAutomationLeft(givenHere, name);
+      for (const name of [...starters.automations])
+        if (whyLeft(name) === "given") starters.automations.delete(name);
       const starterNames = [...starters.automations, ...starters.playbooks];
       const newStarters =
         cachedDef.contentHash !== storedContentHash ? starterNames : [];
-      const heldStarters = opts.applyNotifyPolicy ? [] : newStarters;
+      // Nobody can tell whether a person deleted these, and this Apply had no
+      // box to ask: they wait, said, and the version stays unstamped so its
+      // page still offers them. An answer there settles each one.
+      const asked = opts.applyNotifyPolicy
+        ? newStarters.filter(
+            (n) => starters.automations.has(n) && whyLeft(n) === "unsure"
+          )
+        : [];
+      const heldStarters = opts.applyNotifyPolicy ? asked : newStarters;
       const stampedHash =
         heldStarters.length > 0 ? undefined : cachedDef.contentHash;
       const heldEntry: CapabilityReconcileEntry = {
         containerId: container.id,
         name: container.name,
         templateKey,
-        reason: `waits for you: it adds what starts by itself (${heldStarters.join(", ")})`,
+        reason:
+          asked.length > 0
+            ? `waits for your choice: ${asked.map((n) => `Automation "${n}"`).join(", ")} (new, or removed by you). Review this update to choose.`
+            : `waits for you: it adds what starts by itself (${heldStarters.join(", ")})`,
       };
 
       const hasDrift =
@@ -872,9 +893,20 @@ export async function reconcileCapabilitiesToTemplates(
       // template doesn't declare). A throw here (e.g. a required param this
       // reconcile has no value for) is a genuine "can't safely resolve" —
       // reported as a conflict, not forced.
+      // On a container older than the record, what is missing now may be what
+      // a person deleted: said before the pass writes the first record.
+      if (!readAutomationsGiven(metadata) && starters.automations.size > 0)
+        await changeAutomationsGiven(
+          container.id,
+          (before) =>
+            before ??
+            Object.fromEntries(
+              [...starters.automations].map((n) => [n, "unsure" as const])
+            )
+        );
       await createCapabilityFromDefinition(
         opts.applyNotifyPolicy || starterNames.length === 0
-          ? cachedDef
+          ? { ...cachedDef, contentHash: stampedHash }
           : {
               ...cachedDef,
               contentHash: stampedHash,

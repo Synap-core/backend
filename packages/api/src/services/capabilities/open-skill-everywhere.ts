@@ -35,6 +35,8 @@ import {
   tools,
 } from "@synap/database";
 
+import { keepGivenOnTheMove } from "./automations-given.js";
+
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = typeof db | Tx;
 
@@ -371,6 +373,7 @@ export async function openSkillEverywhere(input: {
     const plan = await planOpening(tx, input);
     const everywhere = { workspaceId: null, updatedAt: new Date() };
     if (plan.containers.length > 0) {
+      await keepGivenOnTheMove(tx, plan.containers);
       await tx
         .update(capabilities)
         .set(everywhere)

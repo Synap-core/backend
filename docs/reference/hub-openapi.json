@@ -5517,6 +5517,10 @@
           "source": { "type": "string", "enum": ["live", "stored", "new"] },
           "asOf": { "type": "string" },
           "access": { "type": "string", "enum": ["read", "edit"] },
+          "contentVersion": {
+            "type": "string",
+            "description": "The version of everything the board holds as read: a whole-board write (`synap_update_view_content`, `baseContentVersion`) is refused when the board has changed since."
+          },
           "legacyFormat": { "type": "boolean", "enum": [true] },
           "scene": {
             "type": "object",
@@ -5559,7 +5563,25 @@
                         "viewType": { "type": "string" },
                         "cellInstanceId": { "type": "string" },
                         "cellKey": { "type": "string" },
-                        "url": { "type": "string" }
+                        "url": { "type": "string" },
+                        "documentId": { "type": "string" }
+                      }
+                    },
+                    "style": {
+                      "type": "object",
+                      "properties": {
+                        "color": { "type": "string" },
+                        "fill": { "type": "string" },
+                        "size": { "type": "string" },
+                        "dash": { "type": "string" }
+                      }
+                    },
+                    "image": {
+                      "type": "object",
+                      "properties": {
+                        "assetId": { "type": "string" },
+                        "name": { "type": "string" },
+                        "mimeType": { "type": "string" }
                       }
                     },
                     "artboard": {
@@ -5630,6 +5652,15 @@
                       "required": ["shapeId", "x", "y", "via"]
                     },
                     "text": { "type": "string" },
+                    "style": {
+                      "type": "object",
+                      "properties": {
+                        "color": { "type": "string" },
+                        "fill": { "type": "string" },
+                        "size": { "type": "string" },
+                        "dash": { "type": "string" }
+                      }
+                    },
                     "relationId": { "type": "string" },
                     "graphSourced": { "type": "boolean", "enum": [true] },
                     "placedBy": {
@@ -5700,6 +5731,7 @@
           "source",
           "asOf",
           "access",
+          "contentVersion",
           "scene"
         ]
       },
@@ -5766,13 +5798,16 @@
                     "html",
                     "artboard-deck",
                     "automation",
-                    "url"
+                    "url",
+                    "image",
+                    "document",
+                    "board"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
             },
             "maxItems": 50
           },
@@ -5855,11 +5890,12 @@
         "type": "object",
         "properties": {
           "viewId": { "type": ["string", "null"] },
+          "documentId": { "type": ["string", "null"] },
           "title": { "type": ["string", "null"] },
           "created": { "type": "boolean" },
           "place": { "$ref": "#/components/schemas/BoardPlace" }
         },
-        "required": ["viewId", "title", "created", "place"]
+        "required": ["viewId", "documentId", "title", "created", "place"]
       },
       "BoardResolveRequest": {
         "type": "object",
@@ -42095,7 +42131,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42131,7 +42168,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42167,7 +42205,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42203,7 +42242,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42239,7 +42279,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42275,7 +42316,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42311,7 +42353,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42347,7 +42390,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42383,7 +42427,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42448,7 +42493,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42484,7 +42530,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42520,7 +42567,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42556,7 +42604,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42592,7 +42641,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42628,7 +42678,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42664,7 +42715,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },

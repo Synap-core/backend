@@ -670,3 +670,79 @@ describe("windowBoardScene: reading a big board in parts", () => {
     expect(p3.arrows.map((a) => a.id)).toEqual(["shape:arr"]);
   });
 });
+
+describe("buildBoardScene: what a shape looks like and what an image is (report #10)", () => {
+  const scene = buildBoardScene({
+    "page:p": { typeName: "page", id: "page:p", name: "Page 1" },
+    "asset:a": {
+      typeName: "asset",
+      id: "asset:a",
+      type: "image",
+      props: { name: "diagram.png", mimeType: "image/png", src: "data:…" },
+    },
+    "shape:g": {
+      typeName: "shape",
+      id: "shape:g",
+      type: "geo",
+      parentId: "page:p",
+      x: 0,
+      y: 0,
+      props: {
+        w: 10,
+        h: 10,
+        color: "red",
+        fill: "semi",
+        size: "l",
+        dash: "dashed",
+      },
+    },
+    "shape:i": {
+      typeName: "shape",
+      id: "shape:i",
+      type: "image",
+      parentId: "page:p",
+      x: 0,
+      y: 50,
+      props: { w: 64, h: 32, assetId: "asset:a" },
+    },
+    "shape:d": {
+      typeName: "shape",
+      id: "shape:d",
+      type: "cell",
+      parentId: "page:p",
+      x: 0,
+      y: 100,
+      props: {
+        w: 360,
+        h: 300,
+        cellInstanceId: "",
+        cellKey: "document",
+        cellProps: JSON.stringify({ documentId: "d-1" }),
+      },
+    },
+  });
+  const by = Object.fromEntries(scene.shapes.map((s) => [s.id, s]));
+
+  it("returns colour, fill, size and dash as stored", () => {
+    expect(by["shape:g"]!.style).toEqual({
+      color: "red",
+      fill: "semi",
+      size: "l",
+      dash: "dashed",
+    });
+  });
+
+  it("an image names its picture from its asset; a document card names its document", () => {
+    expect(by["shape:i"]!.image).toEqual({
+      assetId: "asset:a",
+      name: "diagram.png",
+      mimeType: "image/png",
+    });
+    expect(by["shape:d"]!.refs).toMatchObject({
+      cellKey: "document",
+      documentId: "d-1",
+    });
+    // The asset is still counted as a record that is not a shape.
+    expect(scene.counts.skipped.asset).toBe(1);
+  });
+});

@@ -322,6 +322,7 @@ describe("access refused on the card", () => {
     expect(card?.action).toMatchObject({
       kind: "door",
       door: "access-request:allow",
+      ref: requestId,
       secondary: ["session:hand-off"],
     });
   });

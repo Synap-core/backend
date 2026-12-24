@@ -21,13 +21,16 @@ export interface TemplateGuess {
 }
 
 /**
- * How many templates declare this subtype. Extensions count: today they are
+ * The templates that declare this subtype. Extensions count: today they are
  * added to a space, but they made spaces of their own before (`networking` and
  * `business-developer` made spaces of the subtype `crm`).
  */
-const templatesMaking = (subtype: string): number =>
-  listWorkspaceTemplates().filter((t) => t.workspace.subtype === subtype)
-    .length;
+export const templatesOfSubtype = (
+  subtype: string
+): Array<{ slug: string; name: string }> =>
+  listWorkspaceTemplates()
+    .filter((t) => t.workspace.subtype === subtype)
+    .map((t) => ({ slug: t.meta.slug, name: t.meta.name }));
 
 /** `null` = the space has no template, or one that an install wrote. */
 export function templateGuessOf(space: {
@@ -43,7 +46,10 @@ export function templateGuessOf(space: {
   const state = readTemplateState(space.settings, {
     packageSlug: space.packageSlug,
   });
-  const guess = { slug: subtype, several: templatesMaking(subtype) > 1 };
+  const guess = {
+    slug: subtype,
+    several: templatesOfSubtype(subtype).length > 1,
+  };
   if (!state?.slug) return guess;
   // A saved slug: an install, an adoption or a build leaves its key, its
   // template id or its mark beside it, and they name the SAME template. A start

@@ -82,6 +82,8 @@ export interface SpaceUpdateChanges {
   pathsAdded?: Array<{ kind: string; field: string }>;
   /** The rest of what the update writes on the space, one line each. */
   alsoChanged?: string[];
+  /** Left out with no choice to make, one line each with why. */
+  notAdded?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
   layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
@@ -292,6 +294,10 @@ export function spaceUpdatePreviewRows(
   if (c.alsoChanged?.length) {
     changed = true;
     row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.notAdded?.length) {
+    changed = true;
+    row("notAdded", "Not added", c.notAdded);
   }
   if (c.layerTwo?.applied.length) {
     changed = true;

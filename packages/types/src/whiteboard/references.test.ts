@@ -118,6 +118,30 @@ describe("a board as references", () => {
     expect(out["shape:slide"].props.title).toBe("Slide 3");
   });
 
+  it.each([
+    ["a web page, http(s)", "iframe-embed", "https://example.com/a", true],
+    [
+      "a web page, any other address",
+      "iframe-embed",
+      "data:text/html,x",
+      false,
+    ],
+    [
+      "another cell's setting of that name",
+      "chart-line",
+      "https://example.com/a",
+      false,
+    ],
+  ])("keeps an address: %s", (_what, cellKey, url, kept) => {
+    const props = {
+      cellInstanceId: "c1",
+      cellKey,
+      cellProps: JSON.stringify({ url, title: "COPY" }),
+    };
+    const out = boardRecordReference({ ...at, type: "cell", props });
+    expect(JSON.parse(out.props.cellProps)).toEqual(kept ? { url } : {});
+  });
+
   it("leaves everything a person wrote, record for record", () => {
     expect(boardReferences(WRITTEN)).toEqual(WRITTEN);
   });
