@@ -36,14 +36,9 @@ import {
   db,
   eq,
   and,
-  eventOutbox,
-  findObservationCopy,
   findObservationCopyOfUser,
   getRequestGrant,
-  isPodRecordedFact,
-  isProducerGrant,
   lockLegacyObservationKey,
-  PRODUCER_KEY_STAMP,
   recordObservationCopy,
   settleObservationKey,
   supersedeObservationKey,
@@ -89,16 +84,6 @@ const logger = createLogger({ module: "observations/record" });
 const DEV_LOOP_ACTED_ON: ReadonlySet<string> = new Set([
   DEV_LOOP_EVENT_TYPES.prMerged,
   DEV_LOOP_EVENT_TYPES.prClosed,
-]);
-
-/**
- * The facts that may meet a session's fact check (`session.facts`) without
- * moving anything else: a finished run, a deploy. Only when the pod recorded
- * them (`isPodRecordedFact`): no other copy can grade one.
- */
-const DEV_LOOP_GRADED: ReadonlySet<string> = new Set([
-  DEV_LOOP_EVENT_TYPES.ciFinished,
-  DEV_LOOP_EVENT_TYPES.deployed,
 ]);
 
 /**
@@ -304,39 +289,6 @@ async function recordedFor(
 }
 
 /**
- * Was the recorded copy of a fact posted by a producer's key? Read off its
- * owed row, which commits with the claim, else off its event. A copy nobody
- * can read is not known to be one.
- */
-async function isRecordedByProducer(
-  tx: Parameters<typeof claimObservationKey>[0],
-  eventId: string,
-  holder: ObservationKeyHolder,
-  occurredAt: Date | undefined
-): Promise<boolean> {
-  const [owed] = await tx
-    .select({ payload: eventOutbox.payload })
-    .from(eventOutbox)
-    .where(eq(eventOutbox.id, eventId))
-    .limit(1);
-  if (owed) return isPodRecordedFact(owed.payload.data);
-  const at = Math.min(
-    holder.claimedAt.getTime(),
-    occurredAt?.getTime() ?? Infinity
-  );
-  const [row] = await readEvents(
-    { since: new Date(at - RECORDED_EVENT_LEAD_MS) },
-    (ev) =>
-      tx
-        .select({ data: ev.c.data })
-        .from(ev.from)
-        .where(and(ev.where, eq(ev.c.id, eventId)))
-        .limit(1)
-  );
-  return isPodRecordedFact(row?.data as Record<string, unknown> | undefined);
-}
-
-/**
  * ONE FACT, ONE EVENT per claim (pipeline-health W1). Claims the fact's key
  * (`observationFactKey`) in the transaction that owes the fact, so a failed
  * owe rolls the claim back with it, and decides what this copy does
@@ -350,8 +302,7 @@ async function decideCopy(
   tx: Parameters<typeof claimObservationKey>[0],
   key: string,
   claimant: ObservationClaimant,
-  occurredAt: Date | undefined,
-  byProducer: boolean
+  occurredAt: Date | undefined
 ): Promise<CopyDecision> {
   let claim = await claimObservationKey(tx, key, claimant);
   for (const ms of IN_FLIGHT_WAIT_MS) {
@@ -369,13 +320,6 @@ async function decideCopy(
   if (claim.supersedable && holder)
     return { kind: "supersede", held: holder, eventId };
   const { principal } = claimant;
-  // A PRODUCER's copy never loses to one it did not post: an agent's key may
-  // post the same run first, and "already recorded" would then hide the real
-  // report (`PRODUCER_KEY_STAMP`).
-  const unstamped =
-    byProducer &&
-    !!holder &&
-    !(await isRecordedByProducer(tx, eventId, holder, occurredAt));
   // Whose fact is recorded. A key claimed before 0555 names no principal: its
   // event does. Reading "unknown" as "the same person" dropped this person's
   // copy, and every hold and Wait of theirs reads only their own facts, so a
@@ -389,14 +333,11 @@ async function decideCopy(
     // Looked up by PERSON, whichever of their agents posted it: a person's
     // fact is recorded once for them. This also catches a displaced holder
     // (their claim was kept as a copy when a stronger copy took the key).
-    const kept = byProducer
-      ? await findObservationCopy(tx, key, principal)
-      : await findObservationCopyOfUser(tx, key, principal.userId);
+    const kept = await findObservationCopyOfUser(tx, key, principal.userId);
     return kept
       ? { kind: "duplicate", eventId: kept.eventId ?? eventId }
       : { kind: "corroborate", eventId };
   }
-  if (unstamped) return { kind: "supersede", held: holder!, eventId };
   // The same person: nothing new to record. A different agent of theirs is
   // remembered as a copy; the same principal again is not.
   if (
@@ -510,16 +451,13 @@ export async function recordObservation(
     agentUserId: agentUserId ?? null,
   };
   const claimant: ObservationClaimant = { trust, principal };
-  const byProducer = trust === "keyed" && isProducerGrant(grant);
   const timedKey = observationFactKey(input.type, input.data, input.occurredAt);
   const legacyKey = observationLegacyFactKey(
     input.type,
     input.data,
     input.occurredAt
   );
-  // A producer cannot claim the producer stamp: only the pod's own goes on.
-  const { [PRODUCER_KEY_STAMP]: _claimed, ...payload } =
-    await withResolvedSession(input);
+  const payload = await withResolvedSession(input);
   const data: Record<string, unknown> = {
     ...payload,
     subjectRef: input.subjectRef,
@@ -534,7 +472,6 @@ export async function recordObservation(
     // choose it. Recorded on the row; left out of the trigger hop's data
     // (`observationTriggerReactor`).
     trust,
-    ...(byProducer ? { [PRODUCER_KEY_STAMP]: true } : {}),
   };
 
   // The events row this fact will be, judged NOW by the one validator its
@@ -568,7 +505,7 @@ export async function recordObservation(
           ? legacyKey
           : timedKey;
       const decision: CopyDecision = factKey
-        ? await decideCopy(tx, factKey, claimant, input.occurredAt, byProducer)
+        ? await decideCopy(tx, factKey, claimant, input.occurredAt)
         : { kind: "own" };
       if (decision.kind === "duplicate") return { prior: decision.eventId };
       const owed = await oweObservation(tx, {
@@ -621,8 +558,7 @@ export async function recordObservation(
           tx,
           factKey,
           owed.id,
-          claimant,
-          byProducer
+          claimant
         );
         if (!took) throw new Error("the fact's key changed while it was taken");
         if (decision.held.principalUserId) {
@@ -744,7 +680,6 @@ export const observationTriggerReactor: Reactor = {
     const {
       ingestedAt: _heardAt,
       trust: _trust,
-      [PRODUCER_KEY_STAMP]: _producerKey,
       ...triggerData
     }: Record<string, unknown> = payload.data ?? {};
     await boss.send("automation-trigger-match", {
@@ -791,13 +726,10 @@ export const observationTriggerReactor: Reactor = {
 export const observationSweepReactor: Reactor = {
   id: "observation-sweep",
   observations: true,
-  // The facts it acts on, the ones that may meet a fact check, and the ones a
-  // reaction WOULD act on were they not
+  // The facts it acts on, and the ones a reaction WOULD act on were they not
   // unverified: a person is asked about those (`proposeAssertedFact`).
   match: (payload) =>
     DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
-    (DEV_LOOP_GRADED.has(payload.observationType ?? "") &&
-      isPodRecordedFact(payload.data)) ||
     (!actsOnTrust(payload.observationContext?.trust) &&
       holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
   async handler(payload, { boss }) {

@@ -59,7 +59,6 @@ import {
   devRunPrKeyOf,
   devSha7Of,
   events,
-  podRecordedWhere,
   repoState,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
@@ -106,8 +105,6 @@ export interface StatesReadOptions {
    * hypertable plans and scans only the chunks from it on.
    */
   since: Date;
-  /** Read only the facts the pod may grade a check on (`podRecordedWhere`). */
-  podRecorded?: boolean;
 }
 
 const PR_TYPES = [
@@ -294,7 +291,6 @@ export async function readPullRequestStates(
   const since = options.since.getTime();
   const floor = JSON.stringify({
     build,
-    podRecorded: options.podRecorded === true,
     userId: reader.userId,
     roster: reader.roster,
     // `undefined` (every event) and `null` (personal only) are two lenses.
@@ -316,8 +312,7 @@ export async function readPullRequestStates(
         database,
         build,
         now,
-        options.since,
-        options.podRecorded === true
+        options.since
       ).finally(() => {
         const left = (byFloor.get(floor) ?? []).filter((r) => r !== entry);
         if (left.length) byFloor.set(floor, left);
@@ -344,14 +339,10 @@ async function readStates(
   database: typeof db,
   build: RunningBuild,
   now: Date,
-  since: Date,
-  podRecorded: boolean
+  since: Date
 ): Promise<Map<string, PullRequestStateFacts>> {
   const out = new Map<string, PullRequestStateFacts>();
-  const floor = eventVisibleWhere(reader);
-  const visible = podRecorded
-    ? and(floor, podRecordedWhere(events.data))!
-    : floor;
+  const visible = eventVisibleWhere(reader);
 
   const prRows = await readPullRequestFactRows(
     [...unique.keys()],

@@ -63,45 +63,6 @@ export function actingTrustWhere(data: SQL | AnyColumn): SQL {
   )})`;
 }
 
-/**
- * The stamp of a fact posted by a PRODUCER key: one whose whole grant is to
- * post events (the devbox's, the CI's). Such a key can work no session, so
- * what it posts is not something the session's agent said. `keyed` does not
- * tell the two apart: any agent's key that may write may post a `ci.finished`.
- * The pod's own reading of the request's grant, never the payload's.
- */
-export const PRODUCER_KEY_STAMP = "producerKey";
-
-const POST_EVENTS_ONLY = /^event\.(?:[a-z0-9_*-]+\.)?create$/;
-
-/** Is this grant only to post events? A key with no grant is not a producer's. */
-export function isProducerGrant(
-  grant:
-    | { scopes: ReadonlyArray<{ permissions: readonly string[] }> }
-    | null
-    | undefined
-): boolean {
-  const permissions = grant?.scopes.flatMap((s) => [...s.permissions]) ?? [];
-  return (
-    permissions.length > 0 && permissions.every((p) => POST_EVENTS_ONLY.test(p))
-  );
-}
-
-/** Did the pod record this fact itself, or hear it from a producer's key? */
-export function isPodRecordedFact(
-  data: Readonly<Record<string, unknown>> | null | undefined
-): boolean {
-  return (
-    data?.trust === "system" ||
-    (data?.trust === "keyed" && data[PRODUCER_KEY_STAMP] === true)
-  );
-}
-
-/** SQL: {@link isPodRecordedFact} over the event rows (`data` the row's JSON). */
-export function podRecordedWhere(data: SQL | AnyColumn): SQL {
-  return sql`(${data}->>'trust' = 'system' or (${data}->>'trust' = 'keyed' and ${data}->>'producerKey' = 'true'))`;
-}
-
 /** A trust's rank; a value the pod does not know ranks below `asserted`. */
 export function observationTrustRank(trust: string): number {
   return OBSERVATION_TRUSTS.indexOf(trust as ObservationTrust) + 1;
@@ -210,12 +171,7 @@ export async function supersedeObservationKey(
   db: Db | Tx,
   key: string,
   eventId: string,
-  claimant: ObservationClaimant,
-  /**
-   * The claimant is a PRODUCER's key and the held claim is not
-   * ({@link PRODUCER_KEY_STAMP}): it also replaces a claim of equal trust.
-   */
-  overUnstamped = false
+  claimant: ObservationClaimant
 ): Promise<boolean> {
   const rows = await db
     .update(observationKeys)
@@ -230,9 +186,7 @@ export async function supersedeObservationKey(
       and(
         eq(observationKeys.key, key),
         sql`${observationKeys.eventId} IS NOT NULL`,
-        overUnstamped
-          ? sql`${rankSql(observationKeys.trust)} <= ${observationTrustRank(claimant.trust)}`
-          : sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
+        sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
       )
     )
     .returning({ key: observationKeys.key });
