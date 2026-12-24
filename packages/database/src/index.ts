@@ -300,6 +300,7 @@ export {
   ensureTeamMemberRoleProfile,
   RETIRED_PROFILE_PROPERTIES,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,
@@ -307,6 +308,12 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
+export {
+  NEEDED_SYSTEM_STATES,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
+  neededSystemStateKeys,
+  lostNeededStates,
+} from "./utils/system-needs.js";
 export {
   systemLifecycleKeyIn,
   systemLifecycleKeys,
@@ -490,13 +497,17 @@ export {
   accessKey,
   addTemplateGiven,
   AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
   answerTemplateItems,
   carryFormerNames,
   hasTemplateRecord,
+  recordIsWhole,
+  TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
   recordTemplateGiven,
   templateItemChoiceId,
   templateItemKey,
+  templateTextPrint,
   templateWaits,
   type TemplateGiven,
   type TemplateItemLeft,
@@ -507,6 +518,15 @@ export {
   withRequiredLinkMark,
   type RequiredLinkMark,
 } from "./utils/required-link-mark.js";
+export {
+  leaveOutDeletedTypes,
+  restoreDeletedType,
+  leftOutItems,
+  sayLeftOut,
+  withoutAutomationsOn,
+  type LeftOutItems,
+  type LeftOutOfInstall,
+} from "./utils/leave-out-deleted-types.js";
 export {
   resolveProfileForApply,
   readProfileRetirement,

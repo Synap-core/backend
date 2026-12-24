@@ -1277,6 +1277,25 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
       state: "active",
       version: "b-1",
     });
+    // The pack's own entry says it began, until an apply of it ends.
+    const entry = async () =>
+      (await stateOf(id))?.packs?.find((p) => p.slug === pack.slug);
+    expect(await entry()).toMatchObject({
+      version: null,
+      started: true,
+      // Taken by the first write: a change to records never holds the retry.
+      firstInstall: "o-1",
+    });
+    await applyTemplate({
+      definition: body(pack) as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(await entry()).toMatchObject({ version: "o-1" });
+    expect(await entry()).not.toHaveProperty("started");
   });
 
   it("a pack that converges onto an UNFINISHED base records its version and never marks the base active", async () => {
@@ -1334,6 +1353,37 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
 // whose layer 1 never ran.
 
 describe("a failed layer-1 re-sync", () => {
+  it("an update is recorded as unfinished from its start, so one that stops is offered again", async () => {
+    const slug = "update-began";
+    const apply = (version: string, beforeLayerTwo?: () => Promise<void>) =>
+      applyTemplate({
+        definition: body({ slug, version, playbooks: ["Play"] }) as never,
+        actor: { userId: OWNER },
+        source: "contract",
+        catalogVersion: version,
+        identity: { packageSlug: slug, proposalId: slug },
+        ...(beforeLayerTwo ? { beforeLayerTwo } : {}),
+      });
+    const { workspaceId } = await apply("b-1");
+    const read = async () => {
+      const { rows } = await q<{ settings: unknown }>(
+        `select settings from workspaces where id = $1`,
+        [workspaceId]
+      );
+      return readTemplateState(rows[0]!.settings);
+    };
+    let during: Awaited<ReturnType<typeof read>> = null;
+    await apply("b-2", async () => {
+      during = await read();
+    });
+    expect(during).toMatchObject({
+      state: "layer-2-not-run",
+      version: "b-1",
+      pendingVersion: "b-2",
+    });
+    expect(await read()).toMatchObject({ state: "active", version: "b-2" });
+  });
+
   it("is re-synced by the next apply, and only that re-sync earns the stamp", async () => {
     const slug = "resync-fails-once";
     const apply = (pkg: Pkg) =>
