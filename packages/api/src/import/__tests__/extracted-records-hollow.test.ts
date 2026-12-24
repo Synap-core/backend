@@ -43,8 +43,12 @@ const run = async (
 ) => {
   const item: ImportItem = {
     title: "Hashguard",
+    path: [],
+    metadata: {},
     body: NOTE,
-    sourceType: "markdown",
+    links: [],
+    labels: [],
+    sourceFile: "Hashguard.md",
   };
   const client: StructureCapableClient = {
     async structure() {

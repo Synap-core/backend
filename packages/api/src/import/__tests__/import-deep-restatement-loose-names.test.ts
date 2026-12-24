@@ -352,6 +352,8 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
             profileSlug: "knowledge",
             title: "Matter is built from twelve fermions",
             description: "Six quarks and six leptons.",
+            excerpt:
+              "Electrons and up and down quarks make what we are made of.",
             confidence: 0.9,
           },
           {
@@ -359,6 +361,8 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
             profileSlug: "knowledge",
             title: "Second and third generation particles are unstable",
             description: "They decay into the first generation.",
+            excerpt:
+              "Photons, gluons, W and Z carry the forces; the Higgs gives mass.",
             confidence: 0.9,
           },
         ],
