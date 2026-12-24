@@ -111,6 +111,52 @@ export interface TemplateItemsSeen {
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
 
+const prefixOf = (key: string) => key.slice(0, key.indexOf(":"));
+/** Every prefix of `templateItemKey`; "" = a state's part, named by its own. */
+const PREFIXES = new Set(
+  Object.values(templateItemKey).map((make) =>
+    prefixOf(
+      (make as (...parts: never[]) => string)(...(["", "", "", ""] as never[]))
+    )
+  )
+);
+/** The kind of a key: `link` of `link:a->b:c`, `part` of `tone:a.b.c`. */
+const keyKind = (key: string) =>
+  PREFIXES.has(prefixOf(key)) ? prefixOf(key) || "part" : "part";
+
+/**
+ * Every kind of key this software records, read off `templateItemKey`: a kind
+ * added there is on the next record by itself, and not known on every one
+ * written before it.
+ */
+export const TEMPLATE_RECORD_KINDS: readonly string[] = [...PREFIXES]
+  .map((prefix) => prefix || "part")
+  .sort();
+
+/** What a record kept before it said so (`knows` absent). Never add to it. */
+const FIRST_KINDS = ["kind", "field", "state", "view", "home", "menu"];
+
+/**
+ * Would this record list the key if the template had given the item? Then one
+ * it does not list was never given; else nobody knows.
+ */
+export const recordKnows = (record: TemplateGiven, key: string): boolean => {
+  const knows = record.knows ?? FIRST_KINDS;
+  return knows.includes(keyKind(key)) || knows.includes(key);
+};
+
+/**
+ * What the template gave under a key: "" = not known (no record, or one that
+ * says nothing of it), undefined = it never gave one.
+ */
+export const givenBy = (
+  record: TemplateGiven | undefined,
+  key: string
+): string | undefined =>
+  record && !record.unsure.includes(key)
+    ? (record.given[key] ?? (recordKnows(record, key) ? undefined : ""))
+    : "";
+
 /** The record under the template's names of today. Pure. */
 export function carryFormerNames(
   record: TemplateGiven,
@@ -132,7 +178,7 @@ export function carryFormerNames(
         }
         if (unsure.delete(was) && !(is in given)) unsure.add(is);
       }
-  return { given, unsure: [...unsure].sort() };
+  return { ...record, given, unsure: [...unsure].sort() };
 }
 
 /** Did this package's template ever record on the space? */
@@ -185,7 +231,12 @@ export function nextTemplateGiven(
     // The kind is here: the yes to its access is used.
     if (key.startsWith("kind:")) delete given[accessKey(key)];
   }
-  return { given, unsure: [...unsure].sort() };
+  // What it could not tell is among the unsure now: from here on it knows.
+  return {
+    given,
+    unsure: [...unsure].sort(),
+    knows: [...TEMPLATE_RECORD_KINDS],
+  };
 }
 
 /**
@@ -209,6 +260,8 @@ export async function answerTemplateItems(
     // the record does not list is new.
     if (Object.keys(input.left).some((k) => k.startsWith("automation:")))
       given[AUTOMATIONS_LISTED] = "";
+    // Nothing recorded yet: nothing is known but what they answer here.
+    const knows = new Set(before ? (before.knows ?? FIRST_KINDS) : []);
     for (const [key, { why, now, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
       // From here on it reads as what the template gave: the pass takes the new.
@@ -219,11 +272,13 @@ export async function answerTemplateItems(
       if (why === "unsure") {
         unsure.delete(key);
         // A yes makes it new: the pass brings it.
-        if (yes) delete given[key];
-        else given[key] = "";
+        if (yes) {
+          delete given[key];
+          knows.add(key);
+        } else given[key] = "";
       }
     }
-    return { given, unsure: [...unsure].sort() };
+    return { given, unsure: [...unsure].sort(), knows: [...knows] };
   });
 }
 
@@ -285,6 +340,8 @@ export const addTemplateGiven = (
       ...(input.listed ? { [AUTOMATIONS_LISTED]: "" } : {}),
     },
     unsure: before?.unsure ?? [],
+    // No pass has read this space yet: of the rest nothing is known.
+    ...(before ? (before.knows ? { knows: before.knows } : {}) : { knows: [] }),
   }));
 
 async function changeRecord(

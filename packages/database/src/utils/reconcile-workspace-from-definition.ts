@@ -53,6 +53,8 @@ import { createHash } from "crypto";
 import {
   accessKey,
   carryFormerNames,
+  givenBy,
+  recordKnows,
   recordTemplateGiven,
   templateItemKey,
   type TemplateItemLeft,
@@ -828,7 +830,8 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    return key in record.given ? "removed" : null;
+    if (key in record.given) return "removed";
+    return recordKnows(record, key) ? null : "unsure";
   };
   const declaredKind = (slug: string) =>
     (definition.profiles ?? []).find((p) => p.slug === slug);
@@ -1176,7 +1179,7 @@ export async function reconcileWorkspaceFromDefinition(
           if (
             record &&
             has[part] === undefined &&
-            !(stateKey(prop.slug, state.key, part) in record.given)
+            givenBy(record, stateKey(prop.slug, state.key, part)) === undefined
           )
             continue;
           hold(
@@ -1436,7 +1439,7 @@ export async function reconcileWorkspaceFromDefinition(
                 live: liveStatesOf(live),
                 template: statesOf(prop),
                 given: (key, part) =>
-                  record ? record.given[stateKey(prop.slug, key, part)] : "",
+                  givenBy(record, stateKey(prop.slug, key, part)),
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
