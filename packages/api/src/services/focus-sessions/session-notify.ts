@@ -239,7 +239,7 @@ export async function readSessionDevboxJobs(
         .limit(DEVBOX_JOB_RUNS_CAP);
     }
   );
-  const jobs = foldDevboxJobs(rows, opts.podRecorded);
+  const jobs = foldDevboxJobs(rows);
   return {
     total: jobs.length,
     items: opts.uncapped ? jobs : jobs.slice(0, DEVBOX_JOBS_TOP_N),
