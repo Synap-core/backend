@@ -59,7 +59,7 @@ import {
   BUILT_IN_REACTIONS,
   bornReceiptTransition,
   decideDispatch,
-  declaredSubjectTypes,
+  someDeclaredRuleHears,
   factReactionMatches,
   isReactableFactType,
   isReactionFact,
@@ -479,7 +479,8 @@ export async function handleReactions(
 
 /**
  * Does some rule listen to this move? The built-ins are matched exactly (their
- * WHEN is static); a declared rule by its subject type. Most moves (a run
+ * WHEN is static, `"*"` included); a declared rule by its subject type (a
+ * source listing `"*"` hears every move). Most moves (a run
  * flipping running ↔ stale, a proposal expiring) queue no job at all.
  */
 function someRuleListens(payload: {
@@ -502,7 +503,7 @@ function someRuleListens(payload: {
   };
   return (
     BUILT_IN_REACTIONS.some((r) => reactionMatches(r, move)) ||
-    declaredSubjectTypes().has(move.subjectType)
+    someDeclaredRuleHears(move.subjectType)
   );
 }
 
@@ -591,7 +592,7 @@ export async function queueReceiptReactions(proposalId: string): Promise<void> {
         category: "done",
       })
     ) &&
-    !declaredSubjectTypes().has("proposal")
+    !someDeclaredRuleHears("proposal")
   ) {
     return;
   }

@@ -93,7 +93,9 @@ export function ruleFiresOn(
     return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
   }
   const w = r.when;
-  if (w.subjectType !== SUBJECT_TYPE[s.type]) return false;
+  if (w.subjectType !== "*" && w.subjectType !== SUBJECT_TYPE[s.type]) {
+    return false;
+  }
   if (w.carries && !s.propertyKeys?.includes(w.carries)) {
     return false;
   }

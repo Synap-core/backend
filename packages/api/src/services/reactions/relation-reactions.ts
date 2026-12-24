@@ -167,6 +167,7 @@ export async function readRelationReactionDeclarations(): Promise<RelationReacti
         ...(decl.terminal ? { terminal: decl.terminal } : {}),
         ...(decl.terminalWhy ? { terminalWhy: decl.terminalWhy } : {}),
         source: "declared",
+        area: "things",
         enabled: true,
         declaredOn: {
           kind: "relation",
