@@ -187,6 +187,8 @@ let stopFirstYes = false;
 let madeBefore = false;
 /** The new software starts once on the version the pod has. */
 let ownStart = false;
+/** The catalog still answers the versions of October and December. */
+let oldVersions = false;
 const stopped = new Map<string, boolean>();
 const finishedAfterStop = new Map<string, boolean>();
 /** The new version's own playbooks that the space does not have. */
@@ -485,7 +487,11 @@ async function answers(
 /** Exact versions the pod asked the catalog for. */
 const versionsAsked = new Set<string>();
 function versionOf(slug: string, version: string): object | undefined {
-  return (["october", "december", "live", "next"] as const)
+  // The real catalog keeps today's version and nothing older.
+  const kept: Which[] = oldVersions
+    ? ["october", "december", "live", "next"]
+    : ["live", "next"];
+  return kept
     .filter((which) => hasBody(slug, which))
     .map((which) => templateBody(slug, which))
     .find((body) => appliedPackageVersion(body) === version);
@@ -498,8 +504,12 @@ async function play(): Promise<void> {
       String(url)
     );
     const body = asked && versionOf(asked[1]!, asked[2]!);
+    if (asked)
+      versionsAsked.add(
+        `${asked[1]} ${asked[2]}: ${body ? "answered" : "not there"}`
+      );
+    if (asked && !body) return new Response("{}", { status: 404 });
     if (!body) throw new Error("no network in this test");
-    versionsAsked.add(`${asked[1]} ${asked[2]}`);
     return new Response(JSON.stringify({ package: { definition: body } }));
   });
   let installed = new Map<string, Map<string, string>>();
@@ -774,6 +784,8 @@ export function trial(
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
+    /** The catalog has the old versions back. The real one does not. */
+    oldVersions?: boolean;
     /** Default: yes for an old pod. No: software and version come at once. */
     ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
@@ -785,6 +797,7 @@ export function trial(
   madeBefore = opts.madeBefore ?? false;
   ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
   oldPod = opts.oldPod;
+  oldVersions = opts.oldVersions ?? false;
   runLater(opts.laterHours ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
