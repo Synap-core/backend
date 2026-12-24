@@ -1,0 +1,169 @@
+/**
+ * A board's content as references: what a placed thing IS (its id), and none
+ * of what its own record answers. Its name and fields are read by id, by each
+ * reader for themselves.
+ *
+ *   entityCard  title, properties, status, updatedAt, brandMeta go;
+ *   view        title, viewType go;
+ *   cell        title goes; with an instance, its settings too (its page's id
+ *               stays);
+ *   artboard    a slide still named after its page takes its default name.
+ *
+ * What a person wrote stays: a sticky, a text, a label, a section, an
+ * artboard's own title, and a card not created yet (`pending-…`), whose title
+ * is being typed. synap-app holds the same rule for what it writes
+ * (`whiteboard/shapes/board-reference.ts`).
+ */
+import {
+  ARTBOARD_PRESET_SIZES,
+  BOARD_SHAPE_TYPES,
+  HTML_CELL_KEY,
+} from "./records.js";
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** What a cell shape carries beside its instance: its page's id, when it has one. */
+export function cellReference(cellProps: unknown): string {
+  let given = cellProps;
+  if (typeof given === "string") {
+    try {
+      given = JSON.parse(given);
+    } catch {
+      given = null;
+    }
+  }
+  const id = isRec(given) ? given.sourceDocumentId : undefined;
+  return JSON.stringify(
+    typeof id === "string" && UUID.test(id) ? { sourceDocumentId: id } : {}
+  );
+}
+
+const without = (props: Rec, keys: readonly string[]): Rec =>
+  Object.fromEntries(Object.entries(props).filter(([k]) => !keys.includes(k)));
+
+const CARD_COPIES = ["title", "properties", "status", "updatedAt", "brandMeta"];
+
+/** One stored record as a reference; any other record is returned as it is. */
+export function boardRecordReference<T>(record: T): T {
+  if (!isRec(record) || !isRec(record.props)) return record;
+  const { props } = record;
+  if (record.type === BOARD_SHAPE_TYPES.entityCard) {
+    // Not created yet: the title is what the person is typing.
+    if (String(props.entityId ?? "").startsWith("pending-")) return record;
+    return { ...record, props: without(props, CARD_COPIES) } as T;
+  }
+  if (record.type === BOARD_SHAPE_TYPES.view)
+    return {
+      ...record,
+      props: without(props, ["title", "viewType", "brandMeta"]),
+    } as T;
+  if (record.type === BOARD_SHAPE_TYPES.cell) {
+    const rest = without(props, ["title"]);
+    if (rest.cellInstanceId) rest.cellProps = cellReference(rest.cellProps);
+    return { ...record, props: rest } as T;
+  }
+  return record;
+}
+
+/** A slide placed under its page's name, or its deck's (its page then has none). */
+function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
+  const title = isRec(artboard.props) ? artboard.props.title : undefined;
+  if (typeof title !== "string" || !title) return false;
+  return children.some(
+    ({ type, props }) =>
+      type === BOARD_SHAPE_TYPES.cell &&
+      isRec(props) &&
+      props.cellKey === HTML_CELL_KEY &&
+      !!props.cellInstanceId &&
+      (props.title === "" || props.title === title)
+  );
+}
+
+function defaultArtboardTitle(props: Rec): string {
+  const preset = ARTBOARD_PRESET_SIZES[String(props.presetId)];
+  return `${preset?.label ?? "Artboard"} ${props.pageIndex ?? 1}`;
+}
+
+/** Every record of a board (id → record) as a reference. */
+export function boardReferences<T extends Record<string, unknown>>(
+  records: T
+): T {
+  const children = new Map<string, Rec[]>();
+  for (const r of Object.values(records)) {
+    if (!isRec(r) || typeof r.parentId !== "string") continue;
+    const siblings = children.get(r.parentId);
+    if (siblings) siblings.push(r);
+    else children.set(r.parentId, [r]);
+  }
+  return Object.fromEntries(
+    Object.entries(records).map(([id, r]) => {
+      if (
+        isRec(r) &&
+        r.type === BOARD_SHAPE_TYPES.artboard &&
+        isRec(r.props) &&
+        namedAfterItsPage(r, children.get(id) ?? [])
+      )
+        return [
+          id,
+          { ...r, props: { ...r.props, title: defaultArtboardTitle(r.props) } },
+        ];
+      return [id, boardRecordReference(r)];
+    })
+  ) as T;
+}
+
+/**
+ * A board's whole content (`{ store }` with whatever sits beside it, or the
+ * bare records) as references. Anything else holds no board: `{}`.
+ */
+export function boardContentReferences(content: unknown): Rec {
+  if (!isRec(content)) return {};
+  if (isRec(content.store)) {
+    // An older body nests the records once more (`store.store`).
+    return {
+      ...content,
+      store: isRec(content.store.store)
+        ? { ...content.store, store: boardReferences(content.store.store) }
+        : boardReferences(content.store),
+    };
+  }
+  return boardReferences(content);
+}
+
+/** The same over a body as it is stored: its JSON text. Unreadable: `{}`. */
+export function boardBodyReferences(body: string): string {
+  try {
+    return JSON.stringify(boardContentReferences(JSON.parse(body)));
+  } catch {
+    // Legacy editor state (`yjs:`) or damage: never handed out as it is.
+    return "{}";
+  }
+}
+
+/** What people wrote on a board, for search: never a placed thing's name. */
+export function boardWrittenText(body: string): string {
+  let records: Rec;
+  try {
+    const content = boardContentReferences(JSON.parse(body));
+    const store = isRec(content.store) ? content.store : content;
+    records = isRec(store.store) ? store.store : store;
+  } catch {
+    return "";
+  }
+  const out: string[] = [];
+  for (const r of Object.values(records)) {
+    if (!isRec(r) || !isRec(r.props)) continue;
+    const { props } = r;
+    if (r.type === BOARD_SHAPE_TYPES.entityCard) continue;
+    if (r.type === BOARD_SHAPE_TYPES.view || r.type === BOARD_SHAPE_TYPES.cell)
+      continue;
+    for (const key of ["name", "title", "content", "text"]) {
+      const v = props[key];
+      if (typeof v === "string" && v.trim()) out.push(v.trim());
+    }
+  }
+  return out.join("\n");
+}

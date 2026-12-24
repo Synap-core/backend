@@ -41,6 +41,7 @@ import {
   getViewCategory,
 } from "../views.js";
 import { validateViewConfig } from "@synap-core/types";
+import { boardReferences } from "@synap-core/types/whiteboard";
 
 // Re-export for external use
 export { ViewContentSchema, getViewCategory };
@@ -618,7 +619,8 @@ export const hubViewsRouter = router({
         data: {
           id: input.viewId,
           version: input.version,
-          store: input.store,
+          // What waits for review holds references, as what it becomes.
+          store: input.store ? boardReferences(input.store) : undefined,
           elements: input.elements,
           embeddedEntities: input.embeddedEntities,
         },

@@ -87,7 +87,10 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { boardPlaceOf } from "@synap-core/types/whiteboard";
+import {
+  boardContentReferences,
+  boardPlaceOf,
+} from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -507,6 +510,13 @@ const owedOf = (fact: EchoReceipt) => ({
   sessionId: fact.sessionId ?? null,
 });
 
+/** A board's content as it is stored and served: references only. */
+function servedViewContent(type: string, content: unknown): unknown {
+  return getViewCategory(type) === "canvas"
+    ? boardContentReferences(content)
+    : content;
+}
+
 export const viewsRouter = router({
   /**
    * Create a new view (Synchronous: Direct DB insert)
@@ -793,7 +803,9 @@ export const viewsRouter = router({
       let docId: string | null = null;
       if (category === "canvas") {
         const initialContent = input.initialContent || {};
-        const contentStr = JSON.stringify(initialContent);
+        const contentStr = JSON.stringify(
+          servedViewContent(input.type, initialContent)
+        );
         const contentBuffer = Buffer.from(contentStr, "utf-8");
 
         const ext = "json";
@@ -1167,7 +1179,7 @@ export const viewsRouter = router({
         }
       }
 
-      return { view, content };
+      return { view, content: servedViewContent(view.type, content) };
     }),
 
   /**
@@ -1249,7 +1261,12 @@ export const viewsRouter = router({
           }
         }
 
-        return { view, content, entities: [], relations: [] };
+        return {
+          view,
+          content: servedViewContent(view.type, content),
+          entities: [],
+          relations: [],
+        };
       }
 
       // Structured views: Execute query from new query structure
@@ -1656,7 +1673,9 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(input.content);
+        const contentStr = JSON.stringify(
+          servedViewContent(view.type, input.content)
+        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
@@ -1962,7 +1981,9 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(content);
+        const contentStr = JSON.stringify(
+          servedViewContent(view.type, content)
+        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {

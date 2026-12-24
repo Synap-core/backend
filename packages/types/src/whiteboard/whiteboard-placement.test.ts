@@ -168,11 +168,11 @@ describe("buildPlacementRecords", () => {
       entityId: "e-1",
       entityType: "entity",
       profileId: null,
-      title: "Acme",
-      properties: {},
-      status: "active",
       progress: 0,
     });
+    // Its name and fields are its record's, read by id.
+    for (const copy of ["title", "properties", "status", "updatedAt"])
+      expect(card.props).not.toHaveProperty(copy);
     expect(card.meta).toMatchObject({ fitToMedia: true });
     expect(view.props).toEqual({
       w: 600,

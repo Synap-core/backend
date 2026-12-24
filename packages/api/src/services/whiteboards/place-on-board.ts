@@ -52,7 +52,6 @@ import {
   AUTOMATION_CELL_BY_MODE,
   BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
-  BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
   EMBED_CELL_GRID_SIZE,
@@ -494,6 +493,20 @@ export async function materializeBoardResources(
   return out;
 }
 
+/**
+ * A resource as a request waiting for review holds it: a thing that exists is
+ * named by its id. What the call makes itself (html, a url, a deck) is whole.
+ */
+function resourceReference(r: BoardResourceRef): BoardResourceRef {
+  if (r.kind === "entity") return { kind: r.kind, entityId: r.entityId };
+  if (r.kind === "view") return { kind: r.kind, viewId: r.viewId };
+  if (r.kind === "cellInstance") {
+    const { title: _title, props: _props, ...reference } = r;
+    return reference;
+  }
+  return r;
+}
+
 /** The url a resource would embed in an iframe, if any. */
 function embeddedUrlOf(r: BoardResourceRef): string | null {
   if (r.kind === "url") return r.url;
@@ -652,13 +665,9 @@ export async function resolveBoardReferences(
         .select({
           id: entities.id,
           type: entities.type,
-          title: entities.title,
           profileId: entities.profileId,
           workspaceId: entities.workspaceId,
           homeWorkspaceId: entities.homeWorkspaceId,
-          properties: entities.properties,
-          status: entities.status,
-          updatedAt: entities.updatedAt,
         })
         .from(entities)
         .where(
@@ -677,8 +686,6 @@ export async function resolveBoardReferences(
     ? await db
         .select({
           id: views.id,
-          type: views.type,
-          name: views.name,
           workspaceId: views.workspaceId,
         })
         .from(views)
@@ -699,7 +706,6 @@ export async function resolveBoardReferences(
         .select({
           id: cellInstances.id,
           cellType: cellInstances.cellType,
-          name: cellInstances.name,
           workspaceId: cellInstances.workspaceId,
         })
         .from(cellInstances)
@@ -719,22 +725,11 @@ export async function resolveBoardReferences(
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
         throw notFound("Entity", r.entityId);
-      const properties =
-        row.properties && typeof row.properties === "object"
-          ? (row.properties as Record<string, unknown>)
-          : {};
       return {
         kind: "entity",
         entityId: row.id,
         entityType: row.type,
         profileId: row.profileId,
-        title: row.title,
-        properties:
-          JSON.stringify(properties).length <= BOARD_PROPS_MAX_CHARS
-            ? properties
-            : {},
-        ...(row.status ? { status: row.status } : {}),
-        updatedAt: row.updatedAt?.toISOString(),
       };
     }
     if (r.kind === "view") {
@@ -744,8 +739,6 @@ export async function resolveBoardReferences(
       return {
         kind: "view",
         viewId: row.id,
-        viewType: row.type,
-        title: row.name,
       };
     }
     if (r.kind === "cellInstance") {
@@ -755,7 +748,6 @@ export async function resolveBoardReferences(
       return {
         ...r,
         cellKey: row.cellType,
-        title: row.name ?? r.title ?? null,
       };
     }
     if (r.kind === "automation") {
@@ -1107,7 +1099,7 @@ export async function placeOnBoard(
       data: {
         viewId: board.view.id,
         documentId: board.documentId,
-        resources,
+        resources: resources.map(resourceReference),
         options: request.options,
         placementKey,
         resourceCount: resources.length,

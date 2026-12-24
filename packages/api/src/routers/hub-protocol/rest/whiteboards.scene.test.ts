@@ -51,6 +51,7 @@ const m = vi.hoisted(() => ({
   storageCalls: [] as string[],
   fetchImpl: null as null | ((url: string) => Promise<Response>),
   fetchCalls: [] as string[],
+  nameReaders: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -81,6 +82,18 @@ vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({
   resolveDocumentRoomAccess: async (userId: string, documentId: string) => {
     m.accessCalls.push([userId, documentId]);
     return m.access;
+  },
+}));
+// The names are read live by id (`board-names.pglite.test.ts` has the floors).
+vi.mock("../../../services/whiteboards/board-names.js", () => ({
+  withBoardNames: async (
+    shapes: Array<{ id: string; refs?: { entityId?: string } }>,
+    reader: { userId: string }
+  ) => {
+    m.nameReaders.push(reader.userId);
+    return shapes.map((s) =>
+      s.refs?.entityId ? { ...s, title: `Card title ${s.refs.entityId}` } : s
+    );
   },
 }));
 vi.mock("../../views.js", async (importOriginal) => ({
@@ -166,6 +179,7 @@ beforeEach(() => {
   m.storageCalls = [];
   m.fetchImpl = roomClosed;
   m.fetchCalls = [];
+  m.nameReaders = [];
 });
 
 describe("GET /whiteboards/:viewId/scene: which source answers", () => {
@@ -537,7 +551,10 @@ describe("MCP synap_read_board: the same reader", () => {
     fenced(body.title, "Board name X");
     fenced(body.scene.pages[0].name, "Page name X");
     fenced(by["shape:f"].title, "Frame name X");
-    fenced(by["shape:c"].title, "Card title X");
+    // The live name, read for this reader; never the copy the board holds.
+    fenced(by["shape:c"].title, "Card title e1");
+    expect(m.nameReaders).toEqual([USER]);
+    expect(JSON.stringify(body)).not.toContain("Card title X");
     fenced(by["shape:u"].refs.url, "https://evil.example/x");
     fenced(body.scene.arrows[0].text, "Arrow X");
     // Ids are not typed text: left bare.

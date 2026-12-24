@@ -80,6 +80,7 @@ import {
 import {
   readCurrentDocumentBody,
   readDocumentAt,
+  servedBody,
 } from "../services/document-patch/read-document-at.js";
 import {
   DOCUMENT_AT_MAX_LENGTH,
@@ -960,9 +961,15 @@ export const documentsRouter = router({
 
       // Verify the caller may read the parent document before returning
       // content (the version row carries no user/workspace of its own).
-      await loadReadableDocument(requireUserId(ctx.userId), version.documentId);
+      const document = await loadReadableDocument(
+        requireUserId(ctx.userId),
+        version.documentId
+      );
 
-      const content = await readDocumentVersionContent(version);
+      const content = servedBody(
+        document.type,
+        await readDocumentVersionContent(version)
+      );
 
       return {
         ...version,

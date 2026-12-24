@@ -353,7 +353,7 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       type: "entityCard",
       parentId: "page:page",
       index: "a4",
-      props: { entityId: ENTITY, title: "Acme" },
+      props: { entityId: ENTITY },
       meta: {
         pending: true,
         placedBy: { userId: USER, agentUserId: AGENT },
@@ -1106,7 +1106,7 @@ describe("every gate runs before any write; one write carries everything granted
 });
 
 describe("the ids a call names are checked, and the card shows the row", () => {
-  it("an entity card shows what the ROW says, not what the agent wrote", async () => {
+  it("an entity card names the record by id: its kind is the ROW's, nothing else is stored", async () => {
     await place({
       resources: [
         {
@@ -1118,11 +1118,10 @@ describe("the ids a call names are checked, and the card shows the row", () => {
         },
       ],
     });
-    expect(m.applies[0].put[0].props).toMatchObject({
-      title: "Acme",
-      entityType: "task",
-      properties: {},
-    });
+    const { props } = m.applies[0].put[0];
+    expect(props).toMatchObject({ entityId: ENTITY, entityType: "task" });
+    // Neither what the agent wrote nor the row's own name and fields.
+    expect(JSON.stringify(props)).not.toMatch(/Fake|Acme|spoofed/);
   });
 
   it("an entity that does not exist or is not readable refuses the whole call", async () => {

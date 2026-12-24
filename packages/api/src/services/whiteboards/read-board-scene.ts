@@ -26,7 +26,11 @@ import { db, documents, eq, views } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isStorageObjectNotFound } from "@synap/storage/interface";
 import { createLogger } from "@synap-core/core";
-import { boardRoomId, boardStoreMapName } from "@synap-core/types/whiteboard";
+import {
+  boardReferences,
+  boardRoomId,
+  boardStoreMapName,
+} from "@synap-core/types/whiteboard";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
@@ -36,6 +40,8 @@ import {
   type BoardSceneWindow,
   type BoardSceneWindowed,
 } from "./board-scene.js";
+
+import { withBoardNames } from "./board-names.js";
 
 const logger = createLogger({ module: "read-board-scene" });
 
@@ -404,6 +410,10 @@ export async function readBoardScene(
 ): Promise<BoardSceneRead> {
   const board = await resolveBoardView(input);
   const read = await loadBoardRecords(board.roomId, board.documentId);
+  const scene = windowBoardScene(
+    buildBoardScene(boardReferences(read.records)),
+    input.window ?? {}
+  );
   return {
     viewId: board.view.id,
     documentId: board.documentId,
@@ -413,6 +423,12 @@ export async function readBoardScene(
     source: read.source,
     asOf: read.asOf,
     ...(read.legacyFormat ? { legacyFormat: true as const } : {}),
-    scene: windowBoardScene(buildBoardScene(read.records), input.window ?? {}),
+    scene: {
+      ...scene,
+      shapes: await withBoardNames(scene.shapes, {
+        userId: input.userId,
+        confinedWorkspaceId: input.confinedWorkspaceId,
+      }),
+    },
   };
 }
