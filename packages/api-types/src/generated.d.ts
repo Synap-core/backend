@@ -18330,6 +18330,12 @@ export interface WorkspacePreflightReport {
 	 * apply still succeeds) and do NOT flip this false.
 	 */
 	ok: boolean;
+	/**
+	 * What the install will leave out because a person deleted a type on this
+	 * pod, one line each. The person reads it before they say yes; it does not
+	 * flip `ok`. Absent: nothing is.
+	 */
+	notAdded?: string[];
 	/** Structural / cross-reference errors (same set the create door throws on). */
 	validationErrors: string[];
 	profiles: {
@@ -18539,6 +18545,8 @@ export interface PropertyRelationResolutionReport {
  * Why a pass left an item the template declares and the space does not hold:
  *   removed — the template gave it, so a person removed it;
  *   unsure  — the space is older than the record: new or removed, not known;
+ *   deleted — a type of the pod a person deleted, never given here: a yes
+ *             restores it, also in the spaces that used it;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
  *             who reaches it;
@@ -18546,7 +18554,7 @@ export interface PropertyRelationResolutionReport {
  *             wrote it;
  *   maybe-edited — held, and written before the pod kept what it wrote.
  */
-export type TemplateItemLeft = "access" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
+export type TemplateItemLeft = "access" | "deleted" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
  * (would add, in a dry run) and what it left. The value is what the template
