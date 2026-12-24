@@ -7,12 +7,12 @@
  * "nothing uses it".
  */
 
-import Link from "next/link";
 import { Button } from "@heroui/react";
 import { formatRelative } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { objectPage } from "../object/content/markdown-model";
+import { ObjectPageLink } from "../beside/beside-door";
 import { CONNECTION_CATALOGS } from "./connection-copy";
 import { usedByView, type UsedByRead } from "./connection-model";
 
@@ -30,13 +30,13 @@ export function ConnectionExtras({
   return (
     <>
       <SectionCard title={t("lastUsed.title")}>
-        <p className="text-[12.5px] text-foreground/85">
+        <p className="type-meta text-foreground/85">
           {lastUsedAt ? formatRelative(lastUsedAt) : t("lastUsed.never")}
         </p>
       </SectionCard>
       <SectionCard title={t("usedBy.title")}>
         {view === "unavailable" && (
-          <div className="flex items-center gap-3 text-[12.5px] text-foreground/85">
+          <div className="flex items-center gap-3 type-meta text-foreground/85">
             <span>{t("usedBy.unavailable")}</span>
             <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
               {t("usedBy.retry")}
@@ -44,23 +44,21 @@ export function ConnectionExtras({
           </div>
         )}
         {view === "empty" && (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("usedBy.empty")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("usedBy.empty")}</p>
         )}
         {view === "items" && usedBy.status === "ok" && (
-          <ul className="flex flex-col gap-1.5 text-[12.5px]">
+          <ul className="flex flex-col gap-1.5 type-meta">
             {usedBy.items.map((item) => {
               const href = objectPage(item.kind, item.id);
               return (
                 <li key={`${item.kind}:${item.id}`} className="flex gap-2">
                   {href ? (
-                    <Link
+                    <ObjectPageLink
                       href={href}
                       className="font-medium text-primary underline-offset-2 hover:underline"
                     >
                       {item.name}
-                    </Link>
+                    </ObjectPageLink>
                   ) : (
                     <span className="font-medium">{item.name}</span>
                   )}
