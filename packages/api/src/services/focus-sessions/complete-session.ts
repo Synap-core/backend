@@ -91,6 +91,7 @@ import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
+  WORKSPACE_MEMBERSHIP_MISS,
 } from "../../utils/permission-check.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
@@ -703,7 +704,17 @@ export async function completeFocusSession(
     ignoreSessionForcePropose: true,
   });
 
-  if ("denied" in perm && perm.denied) {
+  // The pod's own close (a reaper, a sweep, a run's end) is housekeeping on the
+  // owner's session, not the owner acting in the space: an owner who is no
+  // longer a member (or a space that no longer exists) must not leave it open
+  // forever. Only that one refusal is set aside, only for the system actor with
+  // no agent; every other caller and every other refusal stands.
+  const systemClose = params.actor?.kind === "system" && !params.agentUserId;
+  if (
+    "denied" in perm &&
+    perm.denied &&
+    !(systemClose && perm.reason === WORKSPACE_MEMBERSHIP_MISS)
+  ) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
   if ("proposalId" in perm) {
