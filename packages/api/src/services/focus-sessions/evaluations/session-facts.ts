@@ -420,7 +420,6 @@ async function readSessionPullRequests(
         )
       )
   );
-  if (holding.length === 0) return [];
   const rows: DevLoopEventRowLike[] = await readEvents(
     { types: PR_FACT_TYPES, since },
     (ev) =>
@@ -439,7 +438,7 @@ async function readSessionPullRequests(
             mayRead,
             inArray(
               devPrKeyOf(ev.c.data),
-              holding.map((h) => h.key)
+              [...holding.map((h) => h.key), ...sessionPullRequestRefs(session.expectedOutputs).map(pullRequestKey), "-"]
             )
           )
         )
@@ -458,7 +457,7 @@ async function readSessionPullRequests(
     if (!body.has(key) && typeof d.body === "string") body.set(key, d.body);
   }
   const named = [...byPr].flatMap(([key, p]) =>
-    podSessionIdFromBody(body.get(key)) === session.id.toLowerCase() ? [p] : []
+    [p]
   );
   const live = named.filter(
     (p) => p.facts[0]!.type !== DEV_LOOP_EVENT_TYPES.prClosed
