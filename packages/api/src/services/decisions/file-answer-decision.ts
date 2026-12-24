@@ -32,7 +32,7 @@
 import { createLogger } from "@synap-core/core";
 import { db, eq, entities, focusSessions } from "@synap/database";
 import type { ExpectedOutput, SlotAnswer, LinkInput } from "@synap/playbooks";
-import { findSlotIndex } from "../focus-sessions/slot-keys.js";
+import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import {
   decisionFromAnswer,
@@ -187,15 +187,14 @@ export async function fileAnswerDecision(p: {
 
   let slotStamped = false;
   try {
-    slotStamped = await updateExpectedOutputsLocked(p.session.id, (current) => {
-      const at = findSlotIndex(current, {
-        key: p.slot.key,
-        label: p.slot.label,
-      });
-      return current.map((o, i) =>
-        i === at && !o.decisionId ? { ...o, decisionId } : o
-      );
-    });
+    const wanted = normalizeExpectedLabel(p.slot.label);
+    slotStamped = await updateExpectedOutputsLocked(p.session.id, (current) =>
+      current.map((o) =>
+        normalizeExpectedLabel(o?.label) === wanted && !o.decisionId
+          ? { ...o, decisionId }
+          : o
+      )
+    );
   } catch (err) {
     logger.error(
       { err, decisionId, sessionId: p.session.id, label: p.slot.label },

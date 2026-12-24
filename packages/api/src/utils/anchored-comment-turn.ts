@@ -40,7 +40,7 @@ import {
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { askFingerprint } from "@synap-core/types/ask";
-import { findSlotIndex } from "../services/focus-sessions/slot-keys.js";
+import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
 import type { MessageAnchor, SessionSlotAnchor } from "./message-anchor.js";
 
 type Database = typeof defaultDb;
@@ -388,8 +388,10 @@ export async function planSlotAnchorTurn(params: {
   const outputs: ExpectedOutput[] = Array.isArray(row?.expectedOutputs)
     ? (row.expectedOutputs as ExpectedOutput[])
     : [];
+  const wanted = normalizeExpectedLabel(anchor.label);
   const slot =
-    outputs[findSlotIndex(outputs, { label: anchor.label })] ?? null;
+    outputs.find((o) => !!o && normalizeExpectedLabel(o.label) === wanted) ??
+    null;
   const askChanged = slot
     ? askFingerprint(slot.ask ?? null) !== anchor.askFingerprint
     : false;

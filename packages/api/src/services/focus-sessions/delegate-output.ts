@@ -74,6 +74,7 @@ import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { OweExecutor } from "@synap/events";
+import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
@@ -308,9 +309,9 @@ export function stampDelegated(
   agentType: string,
   now: Date = new Date()
 ): ExpectedOutput[] {
-  const at = findSlotIndex(outputs, { label });
-  return outputs.map((o, i) => {
-    if (i !== at) return o;
+  const wanted = normalizeExpectedLabel(label);
+  return outputs.map((o) => {
+    if (normalizeExpectedLabel(o.label) !== wanted) return o;
     const { returnedReason: _r, returnedAt: _a, ...rest } = o;
     return {
       ...rest,

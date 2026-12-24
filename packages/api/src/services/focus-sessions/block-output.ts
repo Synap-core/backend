@@ -56,6 +56,7 @@ import {
   findUnreachableOutputRefs,
   unreachableOutputRefError,
 } from "./assert-output-ref-visible.js";
+import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 import { reconcileOwedSince } from "./update-session.js";
@@ -485,10 +486,12 @@ export async function blockExpectedOutput(
       );
       // Its `resolvesWhen`, vetted above: the question's Wait is born with
       // the hand-over (`oweSlotTransitions` → `bindAskWaits`).
-      const lifeAt = findSlotIndex(blocked, { label: slot.label });
       const stampedSlots = stampLife
-        ? blocked.map((o, i) =>
-            i === lifeAt ? { ...o, resolvesWhen: stampLife } : o
+        ? blocked.map((o) =>
+            normalizeExpectedLabel(o.label) ===
+            normalizeExpectedLabel(slot.label)
+              ? { ...o, resolvesWhen: stampLife }
+              : o
           )
         : blocked;
       if (params.agentUserId) {
@@ -696,8 +699,10 @@ export async function unblockExpectedOutput(
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
-      locked.before =
-        current[findSlotIndex(current, { label: slot.label })];
+      const wanted = normalizeExpectedLabel(slot.label);
+      locked.before = current.find(
+        (o) => normalizeExpectedLabel(o?.label) === wanted
+      );
       return stampUnblocked(current, slot.label);
     },
     {
@@ -802,11 +807,11 @@ export function stampBlocked(
   /** What the answer unblocks; `undefined` keeps a stored line. */
   unblocks?: string
 ): ExpectedOutput[] {
-  const at = findSlotIndex(outputs, { label });
+  const wanted = normalizeExpectedLabel(label);
   const trimmed = (why ?? "").trim();
   const unblocking = (unblocks ?? "").trim();
-  return outputs.map((o, i) => {
-    if (i !== at) return o;
+  return outputs.map((o) => {
+    if (normalizeExpectedLabel(o.label) !== wanted) return o;
     // Spread, never re-list: a field added to `ExpectedOutput` tomorrow rides
     // through here untouched instead of being silently dropped.
     const withRef: ExpectedOutput = { ...o };
@@ -864,9 +869,9 @@ export function stampUnblocked(
   label: string,
   opts: { keepBlocker?: boolean } = {}
 ): ExpectedOutput[] {
-  const at = findSlotIndex(outputs, { label });
-  return outputs.map((o, i) => {
-    if (i !== at) return o;
+  const wanted = normalizeExpectedLabel(label);
+  return outputs.map((o) => {
+    if (normalizeExpectedLabel(o.label) !== wanted) return o;
     const {
       owner: _owner,
       blockedReason: _blockedReason,

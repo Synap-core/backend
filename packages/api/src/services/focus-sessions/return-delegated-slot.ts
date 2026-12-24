@@ -146,11 +146,11 @@ export function stampReturned(
   label: string,
   reason?: string | null
 ): ExpectedOutput[] {
-  const at = findSlotIndex(outputs, { label });
+  const wanted = normalizeExpectedLabel(label);
   const returnedAt = new Date().toISOString();
   const trimmed = (reason ?? "").trim();
-  return outputs.map((o, i) => {
-    if (i !== at) return o;
+  return outputs.map((o) => {
+    if (normalizeExpectedLabel(o.label) !== wanted) return o;
     const { delegatedTo: _t, delegatedAt: _a, ...rest } = o;
     return {
       ...rest,
