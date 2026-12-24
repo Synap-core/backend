@@ -982,7 +982,8 @@ export async function reconcileWorkspaceFromDefinition(
     here: string,
     says: string
   ): boolean => {
-    const given = record ? record.given[key] : "";
+    // With no package there is no record to miss: nothing was ever given.
+    const given = record ? record.given[key] : installer ? "" : undefined;
     // Not here, and never given: it is new, which "" would not say.
     if (here || given !== undefined) hold(key, here === says ? says : "");
     if (here === says || takesAll) return false;
@@ -1803,7 +1804,7 @@ export async function reconcileWorkspaceFromDefinition(
               // Whoever made the type, one a person cleared is not filled in.
               (link && here == null)) &&
             // A field that is no path yet gets both below.
-            !(isPath && here == null && (!link || takesAll)) &&
+            !(isPath && here == null && (!link || takesAll || !installer)) &&
             !absentStates.has(`${prop.slug}.${String(says)}`)
           ) {
             const word =
