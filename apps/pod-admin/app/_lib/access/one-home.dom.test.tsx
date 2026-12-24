@@ -76,8 +76,15 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
+  // HeroUI's ModalContent / DrawerContent take `(onClose) => node`.
   const Pass = ({ children }: { children?: unknown }) => (
-    <div>{children as never}</div>
+    <div>
+      {
+        (typeof children === "function"
+          ? (children as (close: () => void) => unknown)(() => undefined)
+          : children) as never
+      }
+    </div>
   );
   const Open = ({
     isOpen,
