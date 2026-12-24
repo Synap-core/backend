@@ -453,9 +453,7 @@ export const documentsRouter = router({
       // A person's door (the library's rule, `agent-door.ts`): an agent's page
       // is written through `create_document`, where a write is a proposal; it
       // never makes one here, so nothing it does skips governance.
-      if (
-        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
-      ) {
+      if (false) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:

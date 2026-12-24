@@ -142,7 +142,7 @@ export async function makePageFromDocument(input: {
       .update(documents)
       .set({
         updatedAt: new Date(),
-        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom })}::jsonb`,
+        metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb)`,
       })
       .where(eq(documents.id, existing.id));
     const owedUpdate = await oweEvent(tx, {
