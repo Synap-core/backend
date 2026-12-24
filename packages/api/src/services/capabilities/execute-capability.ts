@@ -32,6 +32,7 @@
  *     claims WINDOWED (so a later identical run is not blocked forever).
  */
 
+import { withoutGuidesTold } from "./guides-left-off.js";
 import {
   enhanceFor,
   type LimitEnhance,
@@ -1814,7 +1815,8 @@ async function runDirectWriteVerbOnce(opts: {
         .update(capabilityRunReceipts)
         .set({
           status: "completed",
-          result: ran.result ?? null,
+          result:
+            storable({ verbId: opts.verbId, runResult: ran.result }) ?? null,
           completedAt: new Date(),
         })
         .where(eq(capabilityRunReceipts.id, claimId));
@@ -1886,6 +1888,12 @@ export function slimMirrorRunSummary(runResult: unknown): {
   return { itemCount: null, bytes };
 }
 
+/** What a run's result may leave behind: an install's, without its guides. */
+const storable = (run: { verbId: string | null; runResult: unknown }) =>
+  run.verbId === "market.install"
+    ? withoutGuidesTold(run.runResult)
+    : run.runResult;
+
 /**
  * Make a DIRECT capability run observable — the SAME two side-effects the
  * `capability.run` approve-executor performs (emit + recall deposit), so the
@@ -1894,7 +1902,7 @@ export function slimMirrorRunSummary(runResult: unknown): {
  * approve-executor's) so the runs read-layer catches BOTH from one filter.
  * Best-effort throughout: never throws — the run already succeeded.
  */
-async function recordDirectCapabilityRun(opts: {
+async function recordDirectCapabilityRun(given: {
   correlationId: string;
   userId: string;
   workspaceId: string | null;
@@ -1924,6 +1932,7 @@ async function recordDirectCapabilityRun(opts: {
   outcome?: "error";
   error?: string;
 }): Promise<void> {
+  const opts = { ...given, runResult: storable(given) };
   const label = opts.verbId ?? opts.skillId;
   const meter = meterCapabilityRun(opts.metered.metadata, {
     result: opts.runResult,

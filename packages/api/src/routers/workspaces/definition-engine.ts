@@ -158,7 +158,13 @@ export const definitionEngineProcedures = {
    * touched and none is named, so there is no row to gate a write on.
    */
   preflightFromDefinition: protectedProcedure
-    .input(z.object({ definition: z.record(z.string(), z.unknown()) }))
+    .input(
+      z.object({
+        definition: z.record(z.string(), z.unknown()),
+        /** The slug it is installed under, when the definition has no `_meta`. */
+        packageSlug: z.string().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       return preflightWorkspaceFromDefinition({
         definition: input.definition as unknown as WorkspaceDefinitionInput,
@@ -172,6 +178,7 @@ export const definitionEngineProcedures = {
               relation?: string;
             }>;
           },
+          packageSlug: input.packageSlug,
           userId: ctx.userId,
         }),
         dependencyProfiles: await resolveDependencyProfiles(input.definition),

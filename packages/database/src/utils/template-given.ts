@@ -138,8 +138,14 @@ export interface TemplateItemsSeen {
       now?: string;
       /** What a yes writes under its key: the template's version they took. */
       answer?: string;
-      /** What the template says there. Only when read for the record. */
+      /** A yes changes what other spaces read too, or may. */
+      shared?: true;
+      /** "access": this space used it before and gave it up, or may have. */
+      was?: "removed" | "unsure";
+      /** What the template says there: a no holds until it changes. */
       says?: string;
+      /** The line in the template's words alone, when `label` has a person's. */
+      plain?: string;
     }
   >;
   /**
@@ -266,6 +272,57 @@ export const bringBackKey = (kindKey: string) => `back:${kindKey}`;
 export function templateItemChoiceId(workspaceId: string, key: string): string {
   const print = createHash("sha256").update(key).digest("hex").slice(0, 16);
   return `item:${workspaceId}:${print}`;
+}
+
+/** What the template says of an item, short: a no is said to that, and no more. */
+export const saysPrint = (...says: ReadonlyArray<string | undefined>): string =>
+  templateTextPrint(JSON.stringify(says));
+
+/** The same for a left item, by the template's words alone. */
+export const leftSays = (
+  l: Pick<
+    TemplateItemsSeen["left"][string],
+    "label" | "plain" | "says" | "answer"
+  >
+): string => saysPrint(l.plain ?? l.label, l.says, l.answer);
+
+const datedNo = (id: string) => `${id}=`;
+
+/**
+ * Did the person say no to what the template says NOW? Their no is kept as the
+ * item's id, and beside it what the template said then (`<id>=<print>`). One
+ * from before that was kept counts for today's value (`dateOldNos` gives it one
+ * at the next start).
+ */
+export function saidNoTo(
+  declined: readonly string[],
+  id: string,
+  says: string
+): boolean {
+  if (!declined.includes(id)) return false;
+  const dated = declined.filter((d) => d.startsWith(datedNo(id)));
+  return dated.length === 0 || dated.includes(datedNo(id) + says);
+}
+
+/** The items a no was said to with no value beside it. */
+export const undatedNos = (declined: readonly string[]): string[] =>
+  declined.filter(
+    (d) => !d.includes("=") && !declined.some((o) => o.startsWith(datedNo(d)))
+  );
+
+/** The list after an answer: the last no only, and none for a yes. Pure. */
+export function nextDeclined(
+  before: readonly string[],
+  offered: ReadonlyArray<{ id: string; says: string }>,
+  ticked: ReadonlySet<string>
+): string[] {
+  const next = new Set(before);
+  for (const { id, says } of offered) {
+    for (const d of before)
+      if (d === id || d.startsWith(datedNo(id))) next.delete(d);
+    if (!ticked.has(id)) next.add(id).add(datedNo(id) + says);
+  }
+  return [...next];
 }
 
 /** The record after a pass. Pure. */
@@ -487,10 +544,14 @@ export function templateWaits(
 ): string[] {
   const left = Object.entries(report.items?.left ?? {})
     .filter(
-      ([key, { why }]) =>
-        why !== "removed" &&
-        why !== "edited" &&
-        !declined.includes(templateItemChoiceId(report.workspaceId, key))
+      ([key, item]) =>
+        item.why !== "removed" &&
+        item.why !== "edited" &&
+        !saidNoTo(
+          declined,
+          templateItemChoiceId(report.workspaceId, key),
+          leftSays(item)
+        )
     )
     .map(([, { label }]) => label);
   return [...(report.waiting ?? []), ...left];

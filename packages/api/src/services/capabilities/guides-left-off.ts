@@ -104,6 +104,20 @@ export function nameInstalling(pack: {
   if (now) now.pack = { slug: pack.slug, name: pack.name ?? now.pack.name };
 }
 
+/**
+ * An install's result as it may be STORED (a run's event, its receipt, a
+ * remembered fact): without the guides, whose names and links are one reader's.
+ */
+export function withoutGuidesTold(result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result))
+    return result;
+  const { guidesOff: _told, ...rest } = result as Record<string, unknown>;
+  // `market.install` answers `{ status, result }`.
+  return "result" in rest
+    ? { ...rest, result: withoutGuidesTold(rest.result) }
+    : rest;
+}
+
 const isOff = and(
   eq(skills.kind, "instruction"),
   // One made inactive is not in use: there is nothing to turn on.

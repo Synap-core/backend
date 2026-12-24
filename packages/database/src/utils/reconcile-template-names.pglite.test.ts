@@ -192,7 +192,7 @@ describe("a template renames what it named", () => {
     const before = (await read(AFTER)).changes;
     const view = before.find((c) => c.what === "view")!;
     expect(view.suggested).toBe(true);
-    const offered = before.map((c) => c.id);
+    const offered = before.map((c) => ({ id: c.id, says: c.to }));
     await rememberDeclinedItems(h.db, WS, { offered, ticked: new Set() });
     // Every later pass leaves the memory alone.
     await run(AFTER);

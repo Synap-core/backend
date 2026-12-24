@@ -6447,6 +6447,22 @@ _ue_in_window() { # <HH:MM-HH:MM> [now HH:MM]
     else [[ ! "$now" < "$a" ]] || [[ "$now" < "$b" ]]; fi
 }
 
+# A lab's open pod-admin preview holds AUTOMATIC updates (founder, 24 Dec 2026:
+# the preview being reviewed must not vanish under the next fast release). The
+# timer and an order the control plane marked `automatic` wait while
+# state/lab-preview.json is younger than _UE_LAB_PREVIEW_HOLD_SEC (12 h); a
+# person's Update now (pod admin, or an unmarked order) still installs, and the
+# update then removes the preview as before. 0 = hold.
+_UE_LAB_PREVIEW_HOLD_SEC=43200
+_ue_lab_preview_holds() { # cwd = deploy dir
+    local at t
+    [ "$(_ue_env_get SYNAP_LAB_POD)" = 1 ] && [ -f state/lab-preview.json ] || return 1
+    at="$(jq -r '.at // empty' state/lab-preview.json 2>/dev/null || true)"
+    t="$(date -u -d "$at" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$at" +%s 2>/dev/null || true)"
+    [[ "$t" =~ ^[0-9]+$ ]] || return 1   # an unreadable preview record holds nothing
+    [ $(( $(date -u +%s) - t )) -lt "$_UE_LAB_PREVIEW_HOLD_SEC" ]
+}
+
 # Sets the caller's mode/ref. 0 = run · 1 = nothing to do now · 2 = refused.
 _ue_unattended_plan() {
     export SYNAP_RELEASE_VERIFY=enforce
@@ -6465,6 +6481,11 @@ _ue_unattended_plan() {
             return 2
         fi
         _ue_log "update requested (${rid:-no id}, by $(jq -r '.requestedBy // "?"' "$req" 2>/dev/null || echo '?')): ${rel}"
+        if [ "$(jq -r '.automatic == true' "$req" 2>/dev/null)" = true ] && _ue_lab_preview_holds; then
+            _ue_log "a lab preview is open: this automatic update waits (up to 12 h, or until the preview is reset; Update now still installs)"
+            _ue_record noop "$(_ue_current_release_id)" "$(_ue_current_release_id)" "a lab preview is open: this automatic update waits" false
+            return 1
+        fi
         mode=release; ref="$rel"
     else
         _ue_policy_effective
@@ -6490,6 +6511,7 @@ _ue_unattended_plan() {
             return 2
         fi
         if ! _ue_in_window "$window"; then _ue_log "outside the update window ${window} (now $(date +%H:%M)) — nothing to do"; return 1; fi
+        if _ue_lab_preview_holds; then _ue_log "a lab preview is open: the automatic update waits (up to 12 h, or until the preview is reset)"; return 1; fi
         channel="$UEP_CHANNEL"
         _ue_log "automatic update: channel ${channel} (from: ${UEP_CHANNEL_SRC}), auto (from: ${UEP_AUTO_SRC})"
         case "$channel" in

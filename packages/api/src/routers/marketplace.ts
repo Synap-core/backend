@@ -94,6 +94,7 @@ import {
 } from "../services/capabilities/marketplace-install.js";
 import {
   listMarketSources,
+  provenanceSlug,
   type MarketSourceView,
 } from "../services/capabilities/market-sources.js";
 import {
@@ -1144,6 +1145,8 @@ export const marketplaceRouter = router({
               }>;
             },
             userId: ctx.userId,
+            packageSlug: provenanceSlug(view.source, input.slug),
+            source: view.source.official ? undefined : view.source.id,
           }),
           dependencyProfiles: await resolveDependencyProfiles(definition, {
             source: view.source.official ? undefined : view.source.id,

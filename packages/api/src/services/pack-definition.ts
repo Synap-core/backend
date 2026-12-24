@@ -35,22 +35,32 @@ export function isPackDefinition(def: unknown): boolean {
   return Array.isArray(tags) && tags.includes(SUITE_TAG);
 }
 
+export interface DeclaredDependency {
+  slug: string;
+  kind?: string;
+  relation?: string;
+}
+
+/** The workspaces a package `require`s, in declared order. */
+export const requiredWorkspaces = (
+  declared: ReadonlyArray<DeclaredDependency>
+): DeclaredDependency[] =>
+  declared.filter(
+    (d) =>
+      (d.kind ?? "workspace") === "workspace" &&
+      (d.relation ?? "require") === "require"
+  );
+
 /**
  * The pack's PRIMARY domain: the first workspace it `require`s (declared order)
  * that resolved to a live workspace. `null` ⇒ none resolved — the caller must
  * surface it, never fall back to creating a workspace.
  */
 export function primaryPackDomain(
-  declared: ReadonlyArray<{
-    slug: string;
-    kind?: string;
-    relation?: string;
-  }>,
+  declared: ReadonlyArray<DeclaredDependency>,
   resolved: ReadonlyArray<{ slug: string; workspaceId?: string }>
 ): { slug: string; workspaceId: string } | null {
-  for (const dep of declared) {
-    if ((dep.kind ?? "workspace") !== "workspace") continue;
-    if ((dep.relation ?? "require") !== "require") continue;
+  for (const dep of requiredWorkspaces(declared)) {
     const hit = resolved.find((r) => r.slug === dep.slug && r.workspaceId);
     if (hit?.workspaceId)
       return { slug: dep.slug, workspaceId: hit.workspaceId };
