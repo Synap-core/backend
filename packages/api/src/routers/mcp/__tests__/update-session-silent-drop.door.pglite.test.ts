@@ -51,31 +51,22 @@ vi.mock("../../../services/focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { focusSessions } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 // `update-session` FIRST (see session-update-outcomes-no-session-id.pglite.test.ts).
 await import("../../../services/focus-sessions/update-session.js");
 const { sessionHandlers } = await import("../handlers/session.js");
 
 const USER = "user-1";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
+// One subject per session: a shared one makes the second session's card a
+// duplicate of the first's (one card per question), which is not under test.
+let subject = "";
 async function session(): Promise<string> {
   const id = randomUUID();
+  subject = `dogfood:${id}`;
   await q(
     `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, criteria, agent_ids, metadata, origin, created_at, updated_at, started_at)
      values ($1, $2, 'Q', 'Q', 'active', '[]'::jsonb, '[]'::jsonb, '{}', '{}'::jsonb, 'agent', now(), now(), now())`,
@@ -94,6 +85,11 @@ const slots = async (id: string): Promise<Slot[]> =>
 const slot = async (id: string, key: string) =>
   (await slots(id)).find((s) => s.key === key);
 
+const FULL_ASK = { mode: "act", steps: ["Rotate it"] };
+// The unrelated "short of a full question" nudge is left out: only what these
+// cases are about is asserted.
+const said = (res: { warnings?: string[] }) =>
+  (res.warnings ?? []).filter((w) => !w.includes("short of a full question"));
 const outcome = (key: string, over: Record<string, unknown> = {}) => ({
   key,
   kind: "access",
@@ -102,8 +98,8 @@ const outcome = (key: string, over: Record<string, unknown> = {}) => ({
   blockedReason: "physical",
   why: "Only the person holds the token",
   unblocks: "The import",
-  subjectKey: "dogfood:door",
-  ask: { mode: "act", steps: ["Rotate it"] },
+  subjectKey: subject,
+  ask: FULL_ASK,
   ...over,
 });
 
@@ -123,7 +119,7 @@ const call = async (args: Record<string, unknown>) => {
 };
 
 beforeAll(async () => {
-  await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
+  await h.client!.exec(pgliteAllTablesDdl());
 }, 120_000);
 
 /** A session with "Rotate a" filed, then withdrawn. */
@@ -149,7 +145,7 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
     const filed = await slot(id, "a2");
     expect(filed).toBeDefined();
     expect(filed?.retiredAt).toBeUndefined();
-    expect(res.warnings).toBeUndefined();
+    expect(said(res)).toEqual([]);
   });
 
   it("the withdrawn slot's own key again: said, exactly, and nothing is revived", async () => {
@@ -157,7 +153,7 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
     const res = await call({ sessionId: id, outcomes: [outcome("a")] });
     expect(res.status).toBe("updated");
     expect((await slot(id, "a"))?.retiredAt).toBeTruthy();
-    expect(res.warnings).toEqual([
+    expect(said(res)).toEqual([
       `"Rotate a": not filed — key "a" names a slot this session withdrew (withdrawn), and a withdrawn slot stays withdrawn. Declare it again under a NEW key and label.`,
     ]);
   });
@@ -174,7 +170,7 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
       outcomes: [outcome("a3", { label: "Rotate a", why: "New reason" })],
     });
     expect(res.status).toBe("updated");
-    expect(res.warnings).toBeUndefined();
+    expect(said(res)).toEqual([]);
     expect((await slots(id)).length).toBe(before);
     expect((await slot(id, "a2"))?.why).toBe("New reason");
   });
@@ -186,13 +182,13 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
       outcomes: [
         outcome("b", {
           subjectKey: undefined,
-          ask: { mode: "act", steps: ["Rotate it"], subjectKey: "dogfood:x" },
+          ask: { ...FULL_ASK, subjectKey: "dogfood:x" },
         }),
       ],
     });
     expect(res.status).toBe("updated");
     expect(await slot(id, "b")).toBeDefined();
-    expect(res.warnings).toEqual([
+    expect(said(res)).toEqual([
       '"Rotate b": ask.subjectKey is not an ask field and was not read (`subjectKey`). `subjectKey` belongs on the outcome itself, beside `ask`.',
     ]);
   });
@@ -201,6 +197,6 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
     const id = await session();
     const res = await call({ sessionId: id, outcomes: [outcome("c")] });
     expect(res.status).toBe("updated");
-    expect(res.warnings).toBeUndefined();
+    expect(said(res)).toEqual([]);
   });
 });

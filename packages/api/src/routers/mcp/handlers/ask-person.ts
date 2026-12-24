@@ -409,12 +409,18 @@ export const askPersonHandlers = {
     // sent keyless it would fold into that record, stay withdrawn, and be
     // reported "asked" (finding 45163b76). It goes under a fresh key.
     if (!slotKey) {
-      const { db: podDb, focusSessions: sessions, and: andOp, eq: eqOp } =
-        await import("@synap/database");
+      const {
+        db: podDb,
+        focusSessions: sessions,
+        and: andOp,
+        eq: eqOp,
+      } = await import("@synap/database");
       const [held] = await podDb
         .select({ outputs: sessions.expectedOutputs })
         .from(sessions)
-        .where(andOp(eqOp(sessions.id, sessionId), eqOp(sessions.userId, userId)))
+        .where(
+          andOp(eqOp(sessions.id, sessionId), eqOp(sessions.userId, userId))
+        )
         .limit(1);
       const { freshKeyOverRetired } =
         await import("../../../services/focus-sessions/slot-keys.js");
@@ -470,9 +476,8 @@ export const askPersonHandlers = {
     // (a withdrawn namesake is never the answer).
     const { findSlotIndex } =
       await import("../../../services/focus-sessions/slot-keys.js");
-    const stored = filedSlots[
-      findSlotIndex(filedSlots, { key: slotKey, label: question })
-    ];
+    const stored =
+      filedSlots[findSlotIndex(filedSlots, { key: slotKey, label: question })];
     if (stored?.retiredReason === "answered_elsewhere") {
       const from = stored.resolvedBy?.ref ?? null;
       return ok({

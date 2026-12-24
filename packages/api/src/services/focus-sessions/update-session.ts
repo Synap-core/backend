@@ -1447,11 +1447,14 @@ export function declinedReaskLabels(
         (s) =>
           isRetiredSlot(s) &&
           normalizeExpectedLabel(s?.label) === label &&
-          isIdenticalReaskOfDecline(s as ReaskSlotLite, {
-            ...s,
-            ...item,
-            retiredAt: undefined,
-          } as ReaskSlotLite)
+          isIdenticalReaskOfDecline(
+            s as ReaskSlotLite,
+            {
+              ...s,
+              ...item,
+              retiredAt: undefined,
+            } as ReaskSlotLite
+          )
       );
     })
     .map((item) => item.label);

@@ -469,10 +469,10 @@ describe("synap_ask_person, on PGlite", () => {
       retiredAt: "2026-12-01T00:00:00.000Z",
       retiredReason: "withdrawn",
     };
-    await q(`update focus_sessions set expected_outputs = $2::jsonb where id = $1`, [
-      home,
-      JSON.stringify([withdrawn]),
-    ]);
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [home, JSON.stringify([withdrawn])]
+    );
     const out = await askPerson(key, {
       question: "Rotate the token?",
       ask: { mode: "confirm" },

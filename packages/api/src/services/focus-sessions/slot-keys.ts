@@ -280,7 +280,9 @@ export function freshKeyOverRetired(
 ): string | undefined {
   const norm = normalizeExpectedLabel(label);
   if (!norm) return undefined;
-  const named = outputs.filter((o) => normalizeExpectedLabel(o?.label) === norm);
+  const named = outputs.filter(
+    (o) => normalizeExpectedLabel(o?.label) === norm
+  );
   if (named.length === 0 || named.some((o) => !isRetiredSlot(o))) {
     return undefined;
   }

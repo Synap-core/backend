@@ -256,7 +256,11 @@ describe("a new outcome never folds into a withdrawn slot", () => {
     const res = await sendOutcomes(id, [outcome("a2")], { retireOutput: "a" });
     expect((await slot(id, "a"))?.retiredAt).toBeTruthy();
     expect((await slot(id, "a2"))?.retiredAt).toBeUndefined();
-    expect(res.warnings ?? []).toEqual([]);
+    expect(
+      (res.warnings ?? []).filter(
+        (w) => !w.includes("short of a full question")
+      )
+    ).toEqual([]);
   });
 
   it("a new key under the SAME label as a withdrawn slot, in a later call: a live slot of its own", async () => {
@@ -363,4 +367,3 @@ describe("a new outcome never folds into a withdrawn slot", () => {
     ).toEqual([]);
   });
 });
-

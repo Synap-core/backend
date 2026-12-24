@@ -9,20 +9,32 @@ import { unfiledOutcomeWarnings } from "../outcome-declarations.js";
 import { unknownAskKeyWarnings } from "../update-session.js";
 
 const slot = (over: Record<string, unknown>) =>
-  ({ kind: "access", label: "Rotate a", owner: "human", ...over }) as ExpectedOutput;
-const declared = (key: string, label = "Rotate a") =>
-  ({ key, kind: "access", label, owner: "human" }) as never;
+  ({
+    kind: "access",
+    label: "Rotate a",
+    owner: "human",
+    ...over,
+  }) as ExpectedOutput;
+const declared = (key: string, label = "Rotate a") => ({
+  key,
+  kind: "access",
+  label,
+  owner: "human",
+});
+const run = (
+  d: ReturnType<typeof declared>[],
+  written: ExpectedOutput[],
+  before: ExpectedOutput[]
+) => unfiledOutcomeWarnings(d as never, written, before);
 
 describe("unfiledOutcomeWarnings", () => {
   it("says nothing for a live slot", () => {
-    expect(
-      unfiledOutcomeWarnings([declared("a")], [slot({ key: "a" })], [])
-    ).toEqual([]);
+    expect(run([declared("a")], [slot({ key: "a" })], [])).toEqual([]);
   });
 
   it("names a withdrawn key, with the reason", () => {
     expect(
-      unfiledOutcomeWarnings(
+      run(
         [declared("a")],
         [slot({ key: "a", retiredAt: "t", retiredReason: "withdrawn" })],
         []
@@ -39,15 +51,15 @@ describe("unfiledOutcomeWarnings", () => {
       retiredReason: "merged",
       mergedInto: { sessionId: "s-1", key: "k-1" },
     });
-    expect(unfiledOutcomeWarnings([declared("a")], [merged], [merged])).toEqual([
+    expect(run([declared("a")], [merged], [merged])).toEqual([
       `"Rotate a": not handed to the person again — it is merged into session s-1's "k-1", which is their one card for it.`,
     ]);
     // A merge made by THIS call is said elsewhere (`mergedIntoOpenAskMessage`).
-    expect(unfiledOutcomeWarnings([declared("a")], [merged], [slot({ key: "a" })])).toEqual([]);
+    expect(run([declared("a")], [merged], [slot({ key: "a" })])).toEqual([]);
   });
 
   it("says a declared outcome no slot carries was not filed", () => {
-    expect(unfiledOutcomeWarnings([declared("z", "Other")], [slot({ key: "a" })], [])).toEqual([
+    expect(run([declared("z", "Other")], [slot({ key: "a" })], [])).toEqual([
       `"Other": not filed — no slot of this session carries it after this call. Nothing was written for it.`,
     ]);
   });
@@ -57,13 +69,13 @@ describe("unfiledOutcomeWarnings", () => {
       slot({ key: "a", retiredAt: "t", retiredReason: "withdrawn" }),
       slot({ key: "a2" }),
     ];
-    expect(unfiledOutcomeWarnings([declared("a3")], written, written)).toEqual([]);
+    expect(run([declared("a3")], written, written)).toEqual([]);
   });
 
   it("does not judge a fact (a criterion has no slot)", () => {
-    expect(
-      unfiledOutcomeWarnings([{ ...declared("f"), kind: "fact" } as never], [], [])
-    ).toEqual([]);
+    expect(run([{ ...declared("f"), kind: "fact" } as never], [], [])).toEqual(
+      []
+    );
   });
 });
 
@@ -71,11 +83,17 @@ describe("unknownAskKeyWarnings", () => {
   it("names a misspelt field without the 'belongs on the outcome' hint", () => {
     expect(
       unknownAskKeyWarnings({ label: "x", ask: { mode: "act", stepz: [] } })
-    ).toEqual(['"x": ask.stepz is not an ask field and was not read (`stepz`).']);
+    ).toEqual([
+      '"x": ask.stepz is not an ask field and was not read (`stepz`).',
+    ]);
   });
   it("is silent on a clean ask, a missing ask and an unknown mode", () => {
-    expect(unknownAskKeyWarnings({ label: "x", ask: { mode: "act", steps: [] } })).toEqual([]);
+    expect(
+      unknownAskKeyWarnings({ label: "x", ask: { mode: "act", steps: [] } })
+    ).toEqual([]);
     expect(unknownAskKeyWarnings({ label: "x" })).toEqual([]);
-    expect(unknownAskKeyWarnings({ label: "x", ask: { mode: "zzz", q: 1 } })).toEqual([]);
+    expect(
+      unknownAskKeyWarnings({ label: "x", ask: { mode: "zzz", q: 1 } })
+    ).toEqual([]);
   });
 });
