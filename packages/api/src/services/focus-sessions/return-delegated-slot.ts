@@ -152,10 +152,10 @@ export async function returnDelegatedSlot(
  */
 export function stampReturned(
   outputs: ExpectedOutput[],
-  ref: string | SlotRef,
+  target: string | SlotRef,
   reason?: string | null
 ): ExpectedOutput[] {
-  const hit = stampTargets(outputs, ref);
+  const hit = stampTargets(outputs, target);
   const returnedAt = new Date().toISOString();
   const trimmed = (reason ?? "").trim();
   return outputs.map((o, i) => {

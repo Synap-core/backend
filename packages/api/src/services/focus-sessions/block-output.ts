@@ -300,7 +300,7 @@ async function loadSlot(
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   // KEY first, then the label (`findSlotIndex`) — `expectedLabel` may carry
-  // either. Every stamp below then addresses the slot by its STORED label.
+  // either. Every stamp below then addresses THAT slot (`slotRefAt`).
   const slot = outputs[findSlotIndex(outputs, expectedLabel)];
   if (!slot) return { ok: false, result: { status: "unknown_label" } };
   if (slot.status === "done") {
@@ -796,7 +796,7 @@ export function handOverStamped(
  */
 export function stampBlocked(
   outputs: ExpectedOutput[],
-  ref: string | SlotRef,
+  target: string | SlotRef,
   blockedReason: BlockedReason,
   why?: string | null,
   now: Date = new Date(),
@@ -811,7 +811,7 @@ export function stampBlocked(
   /** What the answer unblocks; `undefined` keeps a stored line. */
   unblocks?: string
 ): ExpectedOutput[] {
-  const hit = stampTargets(outputs, ref);
+  const hit = stampTargets(outputs, target);
   const trimmed = (why ?? "").trim();
   const unblocking = (unblocks ?? "").trim();
   return outputs.map((o, i) => {
@@ -870,10 +870,10 @@ export function stampBlocked(
  */
 export function stampUnblocked(
   outputs: ExpectedOutput[],
-  ref: string | SlotRef,
+  target: string | SlotRef,
   opts: { keepBlocker?: boolean } = {}
 ): ExpectedOutput[] {
-  const hit = stampTargets(outputs, ref);
+  const hit = stampTargets(outputs, target);
   return outputs.map((o, i) => {
     if (!hit.has(i)) return o;
     const {

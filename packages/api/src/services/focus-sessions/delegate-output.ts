@@ -175,7 +175,7 @@ export async function delegateExpectedOutput(
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   // KEY first, then the label (`findSlotIndex`); the stamp below addresses
-  // the slot by its STORED label.
+  // THAT slot (`slotRefAt`), never a namesake.
   const slot = outputs[findSlotIndex(outputs, params.expectedLabel)];
   if (!slot) return { status: "unknown_label" };
   if (slot.status === "done") return { status: "already_done" };
@@ -261,7 +261,7 @@ export async function delegateExpectedOutput(
     ...(actingAgent ? { agentUserId: actingAgent } : {}),
   });
 
-  // The stamp is re-derived INSIDE the lock from the REQUESTED slot label —
+  // The stamp is re-derived INSIDE the lock from the REQUESTED slot —
   // never from the array this call read before the post. An earlier version
   // passed the already-stamped array in and then re-found "the delegated one"
   // by `find((o) => o.delegatedTo)`, which on a session with a sibling slot
@@ -314,11 +314,11 @@ export async function delegateExpectedOutput(
  */
 export function stampDelegated(
   outputs: ExpectedOutput[],
-  ref: string | SlotRef,
+  target: string | SlotRef,
   agentType: string,
   now: Date = new Date()
 ): ExpectedOutput[] {
-  const hit = stampTargets(outputs, ref);
+  const hit = stampTargets(outputs, target);
   return outputs.map((o, i) => {
     if (!hit.has(i)) return o;
     const { returnedReason: _r, returnedAt: _a, ...rest } = o;

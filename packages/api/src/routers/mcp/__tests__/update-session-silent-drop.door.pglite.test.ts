@@ -26,8 +26,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
+  // The delivery of an owed fact appends its `events` row through this
+  // repository: the real one writes to DATABASE_URL, not to this PGlite.
+  const EventRepository = actual.EventRepository as new (s: unknown) => object;
+  const sql = {
+    unsafe: async (text: string, params: unknown[] = []) =>
+      (await client.query(text, params)).rows,
+  };
   return {
     ...actual,
+    eventRepository: new EventRepository(sql),
     db: drizzle(client, {
       schema: { focusSessions: actual.focusSessions as never },
     }),
