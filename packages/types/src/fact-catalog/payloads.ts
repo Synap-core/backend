@@ -14,6 +14,8 @@
 // ships under this sub-path.
 import { z } from "zod/v4";
 
+import { BLOCK_LIFT_CAUSES } from "../blocked/blocked.js";
+
 /** An id-like string. Ids are not validated: these describe, they do not refuse. */
 const id = z.string();
 const lifecycleCategory = z.enum(["open", "active", "paused", "done", "lost"]);
@@ -379,6 +381,51 @@ export const RunEndedPayload = z.looseObject({
   /** The session still owes its person a slot (an open ask), as it ended. */
   personAskOpen: z.boolean(),
   endedAt: z.string(),
+});
+
+/**
+ * `focus_session.needs_you_raised`: an agent handed the session's person
+ * something. The slots named by `labels` are re-read when the push is made.
+ */
+export const NeedsYouRaisedPayload = z.looseObject({
+  sessionId: id,
+  reason: z.enum(["slots", "question", "relay", "back"]),
+  labels: z.array(z.string()),
+  byAgent: z.boolean(),
+  agentUserId: id.nullable(),
+  recipientUserId: id,
+  /** A room question: its room and its words, clipped. */
+  channelId: id.optional(),
+  text: z.string().optional(),
+});
+
+/**
+ * `focus_session.blocked`: something stopped the session (THE blocked fact,
+ * `session-blocks.ts`): what, why, the fix and who can lift it. A reason
+ * written as words is redacted; never a token.
+ */
+export const SessionBlockedPayload = z.looseObject({
+  sessionId: id,
+  blockId: id,
+  /** A `BLOCKED_WHATS` word. */
+  what: z.string(),
+  why: z.union([
+    z.object({ code: z.string() }),
+    z.object({ reason: z.string() }),
+  ]),
+  fix: z.object({ door: z.string(), label: z.string() }).nullable(),
+  /** A `BLOCK_LIFTERS` word. */
+  liftedBy: z.string(),
+  agentUserId: id.nullable(),
+  openedAt: z.string(),
+});
+
+/** `focus_session.block_lifted`: a block stopped holding, and how. */
+export const SessionBlockLiftedPayload = z.looseObject({
+  sessionId: id,
+  blockId: id,
+  cause: z.enum(BLOCK_LIFT_CAUSES),
+  liftedAt: z.string(),
 });
 
 export const RelayCorrectedPayload = z.looseObject({

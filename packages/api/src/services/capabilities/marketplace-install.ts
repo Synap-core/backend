@@ -125,6 +125,10 @@ import {
 } from "./install-scope.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
+import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
+import { isPackDefinition } from "../pack-definition.js";
+import { composeBaseSpace } from "../installed-template-space.js";
+import { isWorkspaceCompose } from "../preflight-compose-target.js";
 import {
   createCapabilityFromDefinition,
   type CreateCapabilityOptions,
@@ -177,6 +181,8 @@ import { attachTemplateInstallContext } from "../../utils/template-install-failu
 import {
   capabilityDependenciesOf,
   capabilityElementOf,
+  openPackage,
+  type OpenedPackage,
   skillElementOf,
 } from "./package-element.js";
 import {
@@ -184,6 +190,7 @@ import {
   isOfficialAgentTemplate,
 } from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import {
   deriveCapabilityAuth,
@@ -306,7 +313,10 @@ async function fetchFullPackageDefinition(
 
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
   } catch {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
@@ -472,7 +482,10 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   try {
     res = await fetch(
       `${source}/api/marketplace/cells?q=${encodeURIComponent(cellKey!)}`,
-      { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+      {
+        headers: TEMPLATE_LEVEL_HEADERS,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
     );
   } catch {
     throw new TRPCError({
@@ -527,6 +540,17 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
  * know, or a cached cell row that carries no renderer source.
  */
 export async function resolveCatalogDefinition(
+  kind: CatalogKind,
+  slug: string,
+  entry: CatalogCacheRowFull | null,
+  version?: string | null
+): Promise<OpenedPackage | null> {
+  const listed = await readCatalogDefinition(kind, slug, entry, version);
+  return listed && openPackage(kind, listed);
+}
+
+/** The definition as the catalog serves it; {@link resolveCatalogDefinition}. */
+async function readCatalogDefinition(
   kind: CatalogKind,
   slug: string,
   entry: CatalogCacheRowFull | null,
@@ -775,7 +799,7 @@ export interface ApplyMarketInstallInput {
    * from this very catalog row (`runMarketInstall` does, to disclose its
    * risks first). Skips the second fetch; the trust gate still runs here.
    */
-  verifiedDefinition?: Record<string, unknown>;
+  verifiedDefinition?: OpenedPackage;
 }
 
 type Bag = Record<string, unknown>;
@@ -914,7 +938,7 @@ function refuseTakeover(
 export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
-  definition: Record<string, unknown>,
+  definition: OpenedPackage,
   target: {
     params: Record<string, unknown>;
     workspaceId: string | null;
@@ -930,16 +954,8 @@ export async function assertNoTakeover(
     target.workspaceId
   );
 
-  // Capability keys: installed on this pod, or used by Synap's catalog. A
-  // capability package may also nest its definition under `capability`.
-  const keys = [
-    ...new Set(
-      [
-        ...claims.map((c) => c.def),
-        ...(kind === "capability" ? [bagOf(definition.capability)] : []),
-      ].flatMap((d) => textOf(d?.key) ?? [])
-    ),
-  ];
+  // Capability keys: installed on this pod, or used by Synap's catalog.
+  const keys = [...new Set(claims.flatMap((c) => textOf(c.def.key) ?? []))];
   if (keys.length > 0) {
     const [installed] = await db
       .select({
@@ -1482,7 +1498,7 @@ export async function applyMarketInstall(
   // A source a person added: the trust gate runs HERE too, so an approved
   // proposal re-checks it (a source blocked or turned showcase since the
   // proposal was filed installs nothing). The approver is a person.
-  let listed: Record<string, unknown> | null = null;
+  let listed: OpenedPackage | null = null;
   if (!source.official) {
     if (!entry) {
       throw new TRPCError({
@@ -1508,7 +1524,9 @@ export async function applyMarketInstall(
         cause: { code: "MARKET_SOURCE_REFUSED" },
       });
     }
-    listed = input.verifiedDefinition ?? (await resolveListedDefinition(entry));
+    listed =
+      input.verifiedDefinition ??
+      openPackage(input.kind, await resolveListedDefinition(entry));
     await assertNoTakeover(source, input.kind, listed, {
       params: input.params ?? {},
       workspaceId: input.workspaceId,
@@ -1516,7 +1534,9 @@ export async function applyMarketInstall(
       packageSlug: pslug,
     });
   }
-  const supplied = input.definition ?? listed;
+  const supplied = input.definition
+    ? openPackage(input.kind, input.definition)
+    : listed;
 
   // A CAPABILITY is resolvable WITHOUT a cache row. Opt-in capabilities
   // (syncByDefault:false, e.g. unipile-linkedin, arch-backend) never enter
@@ -2545,7 +2565,7 @@ const CARD_DESCRIPTION_MAX = 280;
  * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
  */
 export function marketInstallCardWords(
-  entry: Pick<CatalogCacheRowFull, "name" | "description"> | null
+  entry: { name: string | null; description: string | null } | null
 ): { name?: string; description?: string } {
   const name = entry?.name?.trim();
   const description = entry?.description?.replace(/\s+/g, " ").trim();
@@ -2560,6 +2580,55 @@ export function marketInstallCardWords(
         }
       : {}),
   };
+}
+
+/**
+ * What a template request makes, read from the definition (never from the
+ * caller): an extension is added to its base space, a suite makes no space of
+ * its own. `name` stands in when the catalog has no row yet; an extension's
+ * `workspaceName` is its BASE's name, never its own. An unreadable definition
+ * says nothing: the card keeps the plain title.
+ */
+async function templateRequestShape(input: {
+  slug: string;
+  source: string;
+  definition?: Record<string, unknown> | null;
+  userId: string;
+}): Promise<{ name?: string; addsTo?: string; suite?: boolean }> {
+  try {
+    const definition = (input.definition ??
+      (await resolveWorkspaceTemplate(input.slug, { source: input.source }))
+        ?.packageDefinition) as
+      | {
+          _meta?: { name?: string };
+          workspaceName?: string;
+          dependencies?: Array<{
+            slug: string;
+            kind?: string;
+            relation?: string;
+          }>;
+        }
+      | undefined;
+    if (!definition) return {};
+    const base = definition.dependencies?.find(isWorkspaceCompose);
+    const name =
+      definition._meta?.name ?? (base ? undefined : definition.workspaceName);
+    const addsTo = base
+      ? ((await composeBaseSpace(base.slug, input.userId))?.name ??
+        definition.workspaceName)
+      : undefined;
+    return {
+      ...(name ? { name } : {}),
+      ...(addsTo ? { addsTo } : {}),
+      ...(isPackDefinition(definition) ? { suite: true } : {}),
+    };
+  } catch (err) {
+    logger.warn(
+      { err, slug: input.slug },
+      "template request: definition unreadable, card keeps the plain title"
+    );
+    return {};
+  }
 }
 
 /**
@@ -2594,6 +2663,9 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
+  const sent = input.definition
+    ? openPackage(input.kind, input.definition)
+    : undefined;
   let decision = decideMarketInstall(await marketSourceGate(source), actor);
   if (decision.allow === "open_site") {
     throw new TRPCError({
@@ -2616,7 +2688,7 @@ export async function runMarketInstall(
   // An added source: fetch + verify once, and disclose what it brings BEFORE
   // a proposal is filed or anything is written. A person must have confirmed
   // code, network reach and the use of existing connections explicitly.
-  let verifiedDefinition: Record<string, unknown> | undefined;
+  let verifiedDefinition: OpenedPackage | undefined;
   let notices: string[] = [];
   if (!source.official) {
     if (!entry) {
@@ -2632,7 +2704,10 @@ export async function runMarketInstall(
           "A supplied definition installs only as a Synap package — a package from another source installs from its own signed listing.",
       });
     }
-    verifiedDefinition = await resolveListedDefinition(entry);
+    verifiedDefinition = openPackage(
+      input.kind,
+      await resolveListedDefinition(entry)
+    );
     const risks = assessMarketRisks(verifiedDefinition);
     if (actor === "person") {
       const missing = missingAcknowledgements(risks, input.acknowledge);
@@ -2665,7 +2740,7 @@ export async function runMarketInstall(
         slug: input.slug,
         source: source.id,
         version: input.version,
-        definition: input.definition ?? verifiedDefinition ?? null,
+        definition: sent ?? verifiedDefinition ?? null,
       });
   // A person who may not install it where it lands asks for it (decision
   // 8ec6b558: a pod member's install is a request): what they could install
@@ -2687,6 +2762,15 @@ export async function runMarketInstall(
     const from = source.official
       ? "the marketplace"
       : `${source.name} (${source.id})`;
+    const shape =
+      input.kind === "template"
+        ? await templateRequestShape({
+            slug: input.slug,
+            source: source.id,
+            definition: sent ?? verifiedDefinition,
+            userId: input.userId,
+          })
+        : {};
     const proposal = await createPendingProposal({
       userId: input.userId,
       workspaceId: input.workspaceId,
@@ -2721,7 +2805,12 @@ export async function runMarketInstall(
         // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
         // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
         // card's words cannot be moved off the package it installs.
-        ...marketInstallCardWords(entry),
+        ...marketInstallCardWords({
+          name: entry?.name || shape.name || null,
+          description: entry?.description ?? null,
+        }),
+        ...(shape.addsTo ? { addsTo: shape.addsTo } : {}),
+        ...(shape.suite ? { suite: true } : {}),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),

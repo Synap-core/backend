@@ -73,6 +73,10 @@ export type ImportQualityReport = {
     inventedFieldsDropped?: number;
     /** Records folded into their file note because they restated it. */
     restatementsFolded?: number;
+    /** Records an earlier import drew from a note: linked, not made again. */
+    drawnBeforeLinked?: number;
+    /** Links the pod already holds: not filed again. */
+    existingEdgesSkipped?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -554,7 +558,7 @@ export function buildImportQualityReport(
       message:
         `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.` +
         (excerptRejected !== undefined
-          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or is too short to check.`
+          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or does not carry the record (a heading, a word or two, another subject).`
           : ""),
       metric: withoutExcerpt,
     });
@@ -563,7 +567,7 @@ export function buildImportQualityReport(
     findings.push({
       id: "invented-fields",
       severity: "warn",
-      message: `${inventedFields} field(s) the AI filled were dropped: a status, choice, date or tag the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
+      message: `${inventedFields} field(s) the AI filled were dropped: a status, choice, date, tag or explanation the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
       metric: inventedFields,
     });
   }
@@ -583,6 +587,26 @@ export function buildImportQualityReport(
       severity: "info",
       message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
       metric: aiLinks,
+    });
+  }
+
+  const drawnBeforeLinked = num(stats.drawnBeforeLinked);
+  const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  if (drawnBeforeLinked || existingEdgesSkipped) {
+    findings.push({
+      id: "drawn-before",
+      severity: "info",
+      message: [
+        drawnBeforeLinked
+          ? `${drawnBeforeLinked} record(s) that this run's notes gave in an earlier import were linked, not made again.`
+          : "",
+        existingEdgesSkipped
+          ? `${existingEdgesSkipped} link(s) already in your pod were not filed again.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      metric: (drawnBeforeLinked ?? 0) + (existingEdgesSkipped ?? 0),
     });
   }
 
@@ -685,6 +709,8 @@ export function buildImportQualityReport(
       ...(restatements !== undefined
         ? { restatementsFolded: restatements }
         : {}),
+      ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
     },
     hierarchy: {
       containerCount: containers,

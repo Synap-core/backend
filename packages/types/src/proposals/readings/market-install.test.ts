@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalHeading } from "./title.js";
 import { proposalsT } from "../copy.js";
+import { setAmbientCatalogLocale } from "../../i18n/ambient.js";
 
 /**
  * A workspace template's install request reads as the space it makes
@@ -63,6 +64,41 @@ describe("describeMarketInstallProposal", () => {
     expect(
       proposalsT("fr")("proposals.reading.install.space", { name: "Finance" })
     ).toBe("Installer l’espace Finance");
+  });
+});
+
+describe("what approving makes, in both languages", () => {
+  const titles = (stamped: Record<string, unknown>, locale: "en" | "fr") => {
+    setAmbientCatalogLocale(locale);
+    return describeMarketInstallProposal({
+      ...row,
+      data: { ...data, name: "Music production", ...stamped },
+    })!.title;
+  };
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it.each([
+    [
+      "an extension",
+      { addsTo: "Music" },
+      "Add Music production to Music",
+      "Ajouter Music production à Music",
+    ],
+    [
+      "a suite",
+      { suite: true },
+      "Install Music production",
+      "Installer Music production",
+    ],
+    [
+      "a space, and a request filed before the stamp",
+      {},
+      "Install the Music production space",
+      "Installer l’espace Music production",
+    ],
+  ])("%s", (_what, stamped, en, fr) => {
+    expect(titles(stamped, "en")).toBe(en);
+    expect(titles(stamped, "fr")).toBe(fr);
   });
 });
 

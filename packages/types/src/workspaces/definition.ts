@@ -133,6 +133,11 @@ export interface WorkspaceDocumentInput {
 
 export interface WorkspaceDefinitionInput {
   workspaceName?: string;
+  /**
+   * Names this template gave its space before. An accepted update renames a
+   * space that still has one of them; any other name is the person's and stays.
+   */
+  formerWorkspaceNames?: string[];
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
@@ -198,6 +203,8 @@ export interface WorkspaceDefinitionInput {
   profiles?: Array<{
     slug: string;
     displayName: string;
+    /** Names this template gave the kind before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
     // Proposal format: direct fields
     icon?: string;
     color?: string;
@@ -298,6 +305,10 @@ export interface WorkspaceDefinitionInput {
     }>;
   }>;
   views?: Array<{
+    /** Names this template gave the view before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
+    /** The template this view came from: the installed one is taken over. */
+    movedFrom?: string;
     /** View name in proposal format. Accepts both 'name' and 'displayName' (registry format). */
     name?: string;
     displayName?: string;

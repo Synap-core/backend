@@ -127,6 +127,8 @@ import {
   projectUrlPatterns,
   projectInputMap,
   mergePreservingExisting,
+  skillAgentTypesToApply,
+  skillScopeAfterApply,
 } from "./capability-drift.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
@@ -1514,7 +1516,10 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? undefined,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          // What the package ASKS for: wider use is the person's to grant, so it
+          // goes in the request. Only a write nobody approves keeps the
+          // narrower one (below).
+          scope: s.scope ?? existingSkill.scope,
           category: s.category,
           agentTypes: s.agentTypes,
           executionMode: s.executionMode ?? "sync",
@@ -1579,9 +1584,15 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? null,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          scope: skillScopeAfterApply(
+            s.scope,
+            existingSkill.scope
+          ) as typeof existingSkill.scope,
           category: s.category,
-          agentTypes: s.agentTypes,
+          agentTypes: skillAgentTypesToApply(
+            s.agentTypes,
+            existingSkill.agentTypes
+          ),
           executionMode: s.executionMode ?? "sync",
           timeoutSeconds: s.timeoutSeconds ?? 30,
           // THE SINGLE WRITER of the routing intent. Validated through the SAME

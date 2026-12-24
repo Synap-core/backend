@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
   ),
   // The AI path's client resolution: a test makes it fail once.
   resolveIS: vi.fn(),
+  // The read around linked notes, spied (the real one runs).
+  matchedReads: vi.fn(),
   // Body documents' storage, in memory (a file's note is always a document).
   blobs: new Map<string, string>(),
 }));
@@ -69,6 +71,13 @@ vi.mock("@synap/storage", () => ({
       Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
   },
 }));
+
+vi.mock("./import/import-source-links.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./import/import-source-links.js")>();
+  h.matchedReads.mockImplementation(actual.readMatchedRecordEdges);
+  return { ...actual, readMatchedRecordEdges: h.matchedReads };
+});
 
 // The vault import's pod reads (projects, held view keys): none here.
 vi.mock("./import/vault-structure-context.js", () => ({
@@ -259,7 +268,15 @@ beforeAll(async () => {
   await q(`insert into users (id, email) values ($1, 'owner@x.test')`, [OWNER]);
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
-     values (gen_random_uuid(),'note','note','kind','system','pod',null,true,'{}'::jsonb,null)`
+     values (gen_random_uuid(),'note','note','kind','system','pod',null,true,'{}'::jsonb,null),
+            (gen_random_uuid(),'question','question','kind','system','pod',null,true,'{}'::jsonb,null)`
+  );
+  // The two link types an import files (without them every edge is refused).
+  await q(
+    `insert into relation_defs (id, slug, display_name, user_id)
+     values (gen_random_uuid(),'references','References',$1),
+            (gen_random_uuid(),'derived_from','Derived from',$1)`,
+    [OWNER]
   );
 }, 120_000);
 
@@ -709,12 +726,19 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
             identities?: {
               rows: { matchedByName: Array<{ reason?: string }> };
             };
+            reimport?: unknown;
           };
         }>(`select data from proposals where id = $1`, [second.proposalId])
       ).rows[0]!.data;
       expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
         `moved from old/${title}.md`,
       ]);
+      // The count and its rows say what the identity row says.
+      expect(data.reimport).toMatchObject({
+        new: 0,
+        moved: 1,
+        rows: { moved: [{ path: moved, from: `old/${title}.md` }] },
+      });
       await apply(second.proposalId!);
       const after = (await live()).filter((n) => n.title === title);
       expect(after.map((n) => n.id)).toEqual([made.id]);
@@ -732,6 +756,95 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
       const third = await run(door, root(2), moved, text);
       expect(third.proposalId).toBeNull();
       expect(third.reimport).toMatchObject({ unchanged: 1 });
+    },
+    120_000
+  );
+
+  it.each([
+    ["analyze", "Mike"],
+    ["analyzeLarge", "November"],
+  ] as const)(
+    "%s links the record a note already gave and files no link again",
+    async (door, name) => {
+      const passage = `Gravity of ${name} is the only force that has no similar equation in the quantum world.`;
+      // Over ATOMIC_NOTE_MAX_CHARS, so its record is not folded into it.
+      const body = [
+        `See [[${name}Hub]].`,
+        passage,
+        "A long walk through the notes of that afternoon, nothing else. ".repeat(
+          12
+        ),
+      ].join("\n\n");
+      const files = (folder: string) => [
+        { path: `${folder}/${name}.md`, content: body },
+        { path: `${folder}/${name}Hub.md`, content: `The ${name} hub` },
+      ];
+      const draws = (title: string) =>
+        (h.structure as ReturnType<typeof vi.fn>).mockImplementation(
+          async (input: unknown) => ({
+            entities: JSON.stringify(input).includes(passage)
+              ? [
+                  {
+                    tempId: "k",
+                    profileSlug: "question",
+                    title,
+                    confidence: 1,
+                    properties: { excerpt: passage },
+                  },
+                ]
+              : [],
+            relations: [],
+          })
+        );
+      const read = (n: number, folder: string) =>
+        new ImportOrchestrator(ctx())[door]({
+          source: "markdown",
+          items: files(folder),
+          sourceRootId: `vault-${name}-${n}`,
+          aiStructure: true,
+        }) as Promise<Analyzed>;
+      const records = async () =>
+        (
+          await q<{ id: string }>(
+            `select id from entities where type = 'question' and title like $1 and deleted_at is null`,
+            [`%${name}%`]
+          )
+        ).rows;
+
+      h.matchedReads.mockClear();
+      draws(`Gravity of ${name} has no similar quantum equation`);
+      const first = await read(1, "old");
+      expect(h.matchedReads).not.toHaveBeenCalled();
+      await apply(first.proposalId!);
+      expect(await records()).toHaveLength(1);
+
+      draws(`No quantum equation for gravity of ${name}`);
+      const second = await read(2, "new");
+      const ops = (
+        await q<{
+          data: {
+            operations: Array<{
+              op: string;
+              profileSlug?: string;
+              existingEntityId?: string;
+            }>;
+          };
+        }>(`select data from proposals where id = $1`, [second.proposalId])
+      ).rows[0]!.data.operations;
+      expect(
+        ops.filter((o) => o.op === "create_entity" && !o.existingEntityId)
+      ).toEqual([]);
+      expect(ops.filter((o) => o.op === "create_relation")).toEqual([]);
+      await apply(second.proposalId!);
+      expect(await records()).toHaveLength(1);
+      const note = await byTitle(name);
+      const links = await q<{ type: string }>(
+        `select type from relations where source_entity_id = $1`,
+        [note.id]
+      );
+      expect(links.rows.map((r) => r.type)).toEqual(["references"]);
+      // One read around the linked notes, on the second run only.
+      expect(h.matchedReads).toHaveBeenCalledTimes(1);
     },
     120_000
   );

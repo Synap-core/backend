@@ -228,8 +228,9 @@ describe("a kind made of its fields needs one of its own (finding 6dfcf36d, roun
         retypedFrom: "app",
         description,
       });
-      // The app fields it was typed with do not ride on the product.
-      expect(v.properties).toEqual({ title });
+      // The app fields it was typed with do not ride on the product, and a
+      // copy of its title is not a field (round 24).
+      expect(v.properties).toEqual({});
     }
   );
 

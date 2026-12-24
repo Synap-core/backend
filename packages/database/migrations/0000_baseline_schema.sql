@@ -7605,6 +7605,18 @@ BEGIN
   END IF;
 END $$;
 
+-- 0564: when the pod last served its standing rules to an agent that connects
+-- (K2 W1), one row per agent and channel. Mirrors 0564_agent_standing_served.sql's
+-- table; its channel check and its foreign key to `users` are 0564's (it runs
+-- after the baseline on a new pod).
+CREATE TABLE IF NOT EXISTS "agent_standing_served" (
+  "agent_user_id" text NOT NULL,
+  "channel"       text NOT NULL,
+  "version"       text NOT NULL,
+  "served_at"     timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("agent_user_id", "channel")
+);
+
 -- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
 CREATE TABLE IF NOT EXISTS "needs_you_items" (
   "attention_key"   text        PRIMARY KEY,
@@ -7688,3 +7700,53 @@ CREATE TABLE IF NOT EXISTS "perf_tool_buckets" (
   "max_ms"       integer     NOT NULL DEFAULT 0,
   CONSTRAINT "perf_tool_buckets_pk" PRIMARY KEY ("bucket_start", "tool")
 );
+
+-- 0572: what stopped a session. Mirrors 0572_session_blocks.sql.
+CREATE TABLE IF NOT EXISTS "session_blocks" (
+  "id"             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  "session_id"     uuid        NOT NULL,
+  "block_key"      text        NOT NULL,
+  "what"           text        NOT NULL,
+  "why"            jsonb       NOT NULL,
+  "fix"            jsonb,
+  "lifted_by"      text        NOT NULL,
+  "agent_user_id"  text,
+  "opened_at"      timestamptz NOT NULL DEFAULT now(),
+  "opened_fact_id" uuid,
+  "lifted_at"      timestamptz,
+  "lifted_cause"   text,
+  "lifted_fact_id" uuid
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_session_blocks_open"
+  ON "session_blocks" ("session_id", "block_key") WHERE "lifted_at" IS NULL;
+CREATE INDEX IF NOT EXISTS "idx_session_blocks_session"
+  ON "session_blocks" ("session_id");
+
+-- 0574: code_host_landings — the space each of a person's GitHub installations
+-- brings its facts into (Sources, slice BE5). Mirrors 0574_code_host_landings.sql.
+CREATE TABLE IF NOT EXISTS "code_host_landings" (
+  "user_id"         text NOT NULL,
+  "installation_id" text NOT NULL,
+  "workspace_id"    uuid NOT NULL,
+  "created_at"      timestamptz NOT NULL DEFAULT now(),
+  "updated_at"      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "code_host_landings_pk" PRIMARY KEY ("user_id", "installation_id")
+);
+
+CREATE INDEX IF NOT EXISTS "code_host_landings_workspace_idx"
+  ON "code_host_landings" ("workspace_id");
+
+-- Guarded by to_regclass: the migration tests run slices of this file on a
+-- partial schema with no workspaces table.
+DO $$
+BEGIN
+  IF to_regclass('workspaces') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'code_host_landings_workspace_id_workspaces_id_fk'
+  ) THEN
+    ALTER TABLE "code_host_landings"
+      ADD CONSTRAINT "code_host_landings_workspace_id_workspaces_id_fk"
+      FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE;
+  END IF;
+END $$;

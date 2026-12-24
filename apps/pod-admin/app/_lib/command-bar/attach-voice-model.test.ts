@@ -347,6 +347,9 @@ describe("whether the microphone is drawn", () => {
     expect(
       voiceDoorStatus(true, { available: false, reason: "is_route_missing" })
     ).toEqual({ state: "answered", available: false });
+    expect(
+      voiceDoorStatus(true, { available: false, reason: "cloud_off" })
+    ).toEqual({ state: "answered", available: false, cloudOff: true });
     expect(voiceDoorStatus(true, {})).toEqual({ state: "failed" });
     expect(voiceDoorStatus(true, null)).toEqual({ state: "failed" });
     expect(voiceDoorStatus(false, { available: true })).toEqual({
@@ -422,12 +425,30 @@ describe("recording and writing it down", () => {
       key: "voice.tooLong",
       vars: { limit: "25 MB" },
     });
-    expect(transcribeRefusal(503).key).toBe("voice.refused.notConfigured");
     expect(transcribeRefusal(429).key).toBe("voice.refused.budget");
     expect(transcribeRefusal(415).key).toBe("voice.refused.type");
     expect(transcribeRefusal(401).key).toBe("voice.refused.signIn");
     expect(transcribeRefusal(502).key).toBe("voice.refused.other");
     expect(transcribeRefusal(0).key).toBe("voice.refused.other");
+  });
+
+  it("the door's code says which cause a shared status had", () => {
+    const said = (status: number, code: string) =>
+      transcribeRefusal(status, { code, error: "x" }).key;
+    expect(said(503, "transcription_not_configured")).toBe(
+      "voice.refused.notConfigured"
+    );
+    expect(said(503, "cloud_off")).toBe("voice.refused.cloudOff");
+    expect(said(503, "engine_busy")).toBe("voice.refused.engineBusy");
+    expect(said(502, "engine_down")).toBe("voice.refused.engineDown");
+    // A code with no words of its own keeps its status's.
+    expect(said(429, "llm_budget_exceeded")).toBe("voice.refused.budget");
+    expect(said(502, "intelligence_unreachable")).toBe("voice.refused.other");
+  });
+
+  it("a 503 without a known code never claims dictation is not set up", () => {
+    for (const body of [undefined, null, "busy", {}, { code: 3 }])
+      expect(transcribeRefusal(503, body).key).toBe("voice.refused.other");
   });
 
   it("reads the transcript; no words is not a transcript", () => {
