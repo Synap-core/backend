@@ -54,6 +54,7 @@ import {
   ROOM_POST_META_KEY,
   roomPostMeta,
   type RoomPostKind,
+  type RoomPostRecord,
 } from "./room-post-kind.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
@@ -81,6 +82,11 @@ export interface PostChannelMessageParams {
    * established door `rest/entities.ts:1027`. Absent ⇒ a human wrote it.
    */
   agentUserId?: string;
+  /**
+   * Pod-internal (`postRoomAskCards`): this question is the room's COPY of an
+   * ask already on its slot. Files nothing, claims no run, pushes nobody.
+   */
+  slotCopy?: boolean;
   /**
    * What an AGENT's post is: `'question'` (the person is needed — pushes once
    * per session window when the room is a session's) or `'update'` (default:
@@ -152,6 +158,12 @@ export interface PostChannelMessageParams {
    * only by `wakeSessionHolder` (`wake-session-holder.ts`), never from a wire.
    */
   holderWake?: "pending";
+  /**
+   * The pod's record of what a session created
+   * (`messages.metadata.roomPost.record`). SERVER-INTERNAL — written only by
+   * `session-record-line.ts`, on a system line, never from a wire.
+   */
+  record?: RoomPostRecord;
   /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
@@ -321,7 +333,12 @@ async function fileSlotQuestion(
   messageId: string
 ): Promise<PostChannelMessageResult["slot"]> {
   const { channelId, content, userId, agentUserId } = params;
-  if (!agentUserId || params.kind !== "question" || !params.slotLabel?.trim())
+  if (
+    !agentUserId ||
+    params.slotCopy ||
+    params.kind !== "question" ||
+    !params.slotLabel?.trim()
+  )
     return undefined;
   const { fileRoomQuestionOnSlot } =
     await import("../focus-sessions/room-question-slot.js");
@@ -406,7 +423,7 @@ export async function postChannelMessage(
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
   // EVERY agent question, with a slot or without, meets the escalation stop
   // (P11) here: dropping `slotLabel` is no way around it.
-  if (agentUserId && params.kind === "question") {
+  if (agentUserId && params.kind === "question" && !params.slotCopy) {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
@@ -458,8 +475,12 @@ export async function postChannelMessage(
   // subject.
   // An agent's question to the person: who it needs is read here, and owed
   // with the message below.
+  // A slot's copy (`slotCopy`) owes nothing: its slot already asked.
   const roomQuestion =
-    agentUserId && params.kind === "question" && !params.sessionPost
+    agentUserId &&
+    params.kind === "question" &&
+    !params.sessionPost &&
+    !params.slotCopy
       ? await import("./room-question-needs-you.js")
       : null;
   const questionPlan = roomQuestion
@@ -507,9 +528,11 @@ export async function postChannelMessage(
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
         ...(agentUserId ||
+        params.slotCopy ||
         params.comment?.anchor ||
         params.routeChoice ||
-        params.holderWake
+        params.holderWake ||
+        params.record
           ? {
               metadata: {
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
@@ -519,13 +542,24 @@ export async function postChannelMessage(
                 ...(sessionPostStamp
                   ? { [SESSION_POST_META_KEY]: sessionPostStamp }
                   : {}),
-                ...(agentUserId
+                ...(agentUserId || params.slotCopy
                   ? {
-                      [ROOM_POST_META_KEY]: roomPostMeta(
-                        params.kind,
-                        params.slotLabel,
-                        params.providerConfirmationId
-                      ),
+                      [ROOM_POST_META_KEY]: {
+                        ...roomPostMeta(
+                          params.kind,
+                          params.slotLabel,
+                          params.providerConfirmationId
+                        ),
+                        ...(params.slotCopy ? { slotCopy: true } : {}),
+                      },
+                    }
+                  : {}),
+                ...(params.record
+                  ? {
+                      [ROOM_POST_META_KEY]: {
+                        kind: "update",
+                        record: params.record,
+                      },
                     }
                   : {}),
                 ...(params.comment?.anchor
@@ -578,22 +612,28 @@ export async function postChannelMessage(
     };
   }
 
-  if (agentUserId) await claimRoomRun(channelId, agentUserId);
+  if (agentUserId && !params.slotCopy) {
+    await claimRoomRun(channelId, agentUserId);
+  }
 
   // Who hears about it — the ONE resolution every posting door shares
   // (`notify-room-post.ts`): @mentioned humans (an agent's operator included —
   // an agent post is not a self-mention), and for an agent in a session room
   // the question push or the in-app update. Only here, after a NEW row landed:
   // a replayed post notifies nobody twice. Never throws.
-  await notifyRoomPost({
-    channelId,
-    content,
-    messageId: msgId,
-    userId,
-    agentUserId,
-    workspaceId: channel.workspaceId,
-    sessionPost: Boolean(agentUserId && params.sessionPost),
-  });
+  // A slot's copy in its room (`slotCopy`) tells nobody: the slot itself
+  // already did.
+  if (!params.slotCopy) {
+    await notifyRoomPost({
+      channelId,
+      content,
+      messageId: msgId,
+      userId,
+      agentUserId,
+      workspaceId: channel.workspaceId,
+      sessionPost: Boolean(agentUserId && params.sessionPost),
+    });
+  }
   // After the mentions, so one person hears once about this post.
   if (needsYou) {
     const { dispatchNeedsYou } =
