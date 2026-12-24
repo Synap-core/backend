@@ -278,7 +278,7 @@ export async function closeQuestionsAllowedBy(
         if (!done) continue;
         closed++;
         await (afterCommit as (() => Promise<void>) | null)?.();
-        await tellRoomAllowed(w, requestId, now);
+        await tellRoomAllowed(w, requestId);
       } catch (err) {
         logger.warn(
           { err, sessionId: w.sessionId },
@@ -302,8 +302,7 @@ async function tellRoomAllowed(
     slot: { key: string | null; label: string | null };
     permission: string | null;
   },
-  requestId: string,
-  now: Date
+  requestId: string
 ): Promise<void> {
   if (!w.channelId) return;
   try {

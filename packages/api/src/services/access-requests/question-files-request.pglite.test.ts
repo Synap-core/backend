@@ -9,15 +9,7 @@
  * `onAllowed`, and the matching rows go red.
  */
 
-import {
-  describe,
-  it,
-  expect,
-  afterAll,
-  beforeAll,
-  beforeEach,
-  vi,
-} from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
