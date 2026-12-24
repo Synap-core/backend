@@ -1353,10 +1353,12 @@ export async function reconcileWorkspaceFromDefinition(
       return leave(key, given ? "edited" : "maybe-edited", line, here, says);
     if (!mayChange(line)) return false;
     // Read for the record of an older space: the former software wrote these
-    // when it made the type or the field, or not at all, never again after.
-    // One that is not here may never have come: not known, so it is asked.
+    // when it made the type or the field, or only since v1.2.13. One that is
+    // not here may never have come: not known, so it is asked.
     const mayNeverHaveCome =
-      !!opts.readsGiven && !here && /^(about|starts|role):/.test(key);
+      !!opts.readsGiven &&
+      !here &&
+      /^(about|starts|role|links|required):/.test(key);
     hold(key, mayNeverHaveCome ? "" : says);
     return true;
   };
