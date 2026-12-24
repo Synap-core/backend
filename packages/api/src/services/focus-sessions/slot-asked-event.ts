@@ -30,7 +30,7 @@ import {
   type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
-import { eq, focusSessions } from "@synap/database";
+import { eq, focusSessions, getRequestApiKeyId } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
@@ -258,7 +258,9 @@ export function slotAskedEventData(
   sessionId: string,
   slot: ExpectedOutput,
   askedByAgentUserId: string | null,
-  repose = false
+  repose = false,
+  /** The key the agent asked through: an agent can hold several. */
+  askedByApiKeyId: string | null = null
 ): Record<string, unknown> {
   return {
     ...(repose ? { repose: true } : {}),
@@ -270,6 +272,7 @@ export function slotAskedEventData(
     ask: slot.ask ?? null,
     askFingerprint: askFingerprint(slot.ask ?? null),
     askedByAgentUserId,
+    ...(askedByApiKeyId ? { askedByApiKeyId } : {}),
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }
@@ -317,7 +320,8 @@ export async function oweSlotsAsked(
           p.sessionId,
           slot,
           p.agentUserId ?? null,
-          repose
+          repose,
+          p.agentUserId ? (getRequestApiKeyId() ?? null) : null
         ),
         delivery: "full",
       })),

@@ -71,6 +71,7 @@ import {
   AskResolvesWhenSchema,
 } from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
+import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
 import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
@@ -464,13 +465,19 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
+            // A slot the proposing agent hands the person, it asked (the
+            // direct door's stamp). The param slots are the track's: passed
+            // as already there, so they are never stamped as the agent's.
             expectedOutputs: fileAskList(
-              [],
+              trackParamSlots,
               sanitizeDeclaredOutputs(
                 (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??
                   []
               ).concat(trackParamSlots),
-              { door: "proposal_start" }
+              {
+                door: "proposal_start",
+                provenance: { askedBy: proposal.agentUserId },
+              }
             ),
             channelId: (innerData.channelId as string | undefined) ?? null,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
@@ -864,6 +871,17 @@ export function registerFocusSessionExecutors(): void {
           userId,
           workspaceId: created.workspaceId,
           goal: created.goal,
+        });
+      }
+
+      // A question born with the session is in its room from the start (the
+      // direct door's rule), once the room exists.
+      if (created) {
+        await postRoomAskCards({
+          sessionId: created.id,
+          before: [],
+          after: (created.expectedOutputs ?? []) as ExpectedOutput[],
+          agentUserId: proposal.agentUserId,
         });
       }
 

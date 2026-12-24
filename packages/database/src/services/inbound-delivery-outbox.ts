@@ -21,6 +21,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
   inboundDeliveries,
+  type InboundArrival,
   type InboundDeliveryRow,
 } from "../schema/inbound-deliveries.js";
 import {
@@ -164,13 +165,22 @@ export async function claimInboundDelivery(
 export async function settleInboundDelivery(
   db: Db,
   id: string,
-  outcome: { delivered: string[]; complete: boolean; error?: string | null }
+  outcome: {
+    delivered: string[];
+    complete: boolean;
+    error?: string | null;
+    /** What a service's typed act made of it (0577); kept across a retry. */
+    arrival?: InboundArrival | null;
+  }
 ): Promise<void> {
   await settleOutboxRow(INBOUND_DELIVERY_OUTBOX, db, id, {
     complete: outcome.complete,
     // A complete settle may still say why nothing fired (no space).
     error: outcome.error,
-    progress: { delivered: outcome.delivered },
+    progress: {
+      delivered: outcome.delivered,
+      ...(outcome.arrival !== undefined ? { arrival: outcome.arrival } : {}),
+    },
   });
 }
 

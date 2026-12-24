@@ -319,6 +319,8 @@ export const SlotAskedPayload = z.looseObject({
   ask: z.unknown(),
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
+  /** The key the agent asked through (an agent can hold several). */
+  askedByApiKeyId: id.optional(),
   decisionId: id.optional(),
   /** New words on a question already open: not a new question (day cap). */
   repose: z.literal(true).optional(),

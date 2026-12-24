@@ -18,6 +18,7 @@ import {
 } from "@synap/database";
 import {
   listReactions,
+  type ReactionArea,
   type ReactionDeclaration,
   isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
@@ -34,6 +35,11 @@ export interface ReactionRuleView {
   do: string;
   enabled: boolean;
   source: ReactionDeclaration["source"];
+  /**
+   * The part of the pod it belongs to (sessions, proposals, ...): the list
+   * groups and pauses by it. Null only for a declaration that names none.
+   */
+  area: ReactionArea | null;
   /** Its moves fire other rules. */
   chains: boolean;
   /** A move into done or lost: proposed (the default, D3) or applied. */
@@ -58,6 +64,7 @@ export interface ReactionRuleView {
 }
 
 const SUBJECT_WORDS: Record<string, string> = {
+  "*": "Anything",
   entity: "A thing",
   track: "A goal",
   focus_session: "A session",
@@ -251,6 +258,7 @@ export async function listReactionRules(input: {
       do: reactionDoWords(r),
       enabled: r.enabled,
       source: r.source,
+      area: r.area ?? null,
       chains: r.chains === true,
       terminal: r.terminal ?? "propose",
       terminalWhy: r.terminalWhy ?? null,
