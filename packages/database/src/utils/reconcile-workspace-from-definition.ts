@@ -50,9 +50,12 @@
  */
 
 import { createHash } from "crypto";
+import { isLifecycleCategory } from "./lifecycle-model.js";
 import {
   accessKey,
   carryFormerNames,
+  givenBy,
+  recordKnows,
   recordTemplateGiven,
   templateItemKey,
   templateTextPrint,
@@ -741,6 +744,64 @@ function tileChangeWords(
     : `Home block "${String(to ?? now.widgetType)}" changes`;
 }
 
+/** Every key a type can have on the record, by what the template says of it. */
+function templateTypeKeys(type: {
+  slug: string;
+  description?: string;
+  presentation?: unknown;
+  uiHints?: unknown;
+  lifecycle?: { property: string; initialStatus?: string };
+  properties?: ReadonlyArray<{
+    slug: string;
+    role?: unknown;
+    relation?: string;
+    targetProfileSlug?: string;
+    constraints?: unknown;
+    enumOptions?: unknown;
+    enumValues?: unknown;
+  }>;
+}): string[] {
+  const { slug: kind, lifecycle } = type;
+  return [
+    templateItemKey.kind(kind),
+    ...(type.description ? [templateItemKey.about(kind)] : []),
+    ...(declaredProfilePresentation(type) ? [templateItemKey.look(kind)] : []),
+    ...(lifecycle ? [templateItemKey.path(kind)] : []),
+    ...(type.properties ?? []).flatMap((p) => [
+      templateItemKey.field(kind, p.slug),
+      ...((lifecycle?.property === p.slug && lifecycle.initialStatus) ||
+      (p.constraints as { defaultValue?: unknown } | undefined)?.defaultValue !=
+        null
+        ? [templateItemKey.starts(kind, p.slug)]
+        : []),
+      ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
+      ...(p.targetProfileSlug ? [templateItemKey.points(kind, p.slug)] : []),
+      ...(p.relation ? [templateItemKey.links(kind, p.slug)] : []),
+      ...(
+        normalizeEnumOptions(p.enumOptions) ??
+        (Array.isArray(p.enumValues) ? p.enumValues : []).map((key) => ({
+          key: String(key),
+        }))
+      ).flatMap((state) => [
+        templateItemKey.state(kind, p.slug, state.key),
+        ...statePartsOf(state)
+          .filter((part) => part !== "label")
+          .map((part) =>
+            templateItemKey.statePart(part, kind, p.slug, state.key)
+          ),
+      ]),
+    ]),
+  ];
+}
+
+/** Where the record keeps a menu item of the template. */
+const templateMenuKey = (
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string =>
+  item.kind === "view" && item.viewName
+    ? templateItemKey.menuView(item.viewName)
+    : templateItemKey.menu(sidebarItemKey(item));
+
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
 export function sidebarItemKey(
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
@@ -965,7 +1026,8 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    return key in record.given ? "removed" : null;
+    if (key in record.given) return "removed";
+    return recordKnows(record, key) ? null : "unsure";
   };
   const forAdmin: HeldForAdmin[] = [];
   if (opts.withinSpace) report.heldForAdmin = forAdmin;
@@ -1028,7 +1090,7 @@ export async function reconcileWorkspaceFromDefinition(
     listed = false
   ): boolean => {
     // With no package there is no record to miss: nothing was ever given.
-    const given = record ? record.given[key] : installer ? "" : undefined;
+    const given = installer ? givenBy(record, key) : undefined;
     // Not here, and never given: it is new, which "" would not say.
     if (here || given !== undefined) hold(key, here === says ? says : "");
     if (here === says || takesAll) return false;
@@ -1254,6 +1316,54 @@ export async function reconcileWorkspaceFromDefinition(
   /** `withinSpace`: kinds other spaces read; only this space's fields on them. */
   const sharedProfileSlugs = new Set<string>();
   const leftOutSlugs = new Set<string>();
+  /** Types only this space reads, and this space's own fields on the others. */
+  const ownTypes = new Set<string>();
+  const ownFields = new Set<string>();
+  /** Links of a kind of link other spaces use too. */
+  const sharedLinks = new Set<string>();
+  /**
+   * Would a yes to this line change what another space reads? What is not
+   * known to stay here is said to: a new kind of key is never this space's by
+   * default.
+   */
+  const reachesOthers = (key: string): boolean => {
+    const at = key.indexOf(":");
+    const [of, rest] = [key.slice(0, at), key.slice(at + 1)];
+    if (["view", "document", "relation", "home", "menu", "kind"].includes(of))
+      return false;
+    if (of === "link" || of === "required") return sharedLinks.has(rest);
+    if ([...ownTypes].some((t) => rest === t || rest.startsWith(`${t}.`)))
+      return false;
+    // The type's own words, its path, and what a field is for it.
+    if (["about", "look", "path", "role", "starts"].includes(of)) {
+      const field = (definition.profiles ?? []).find(
+        (p) => p.lifecycle && rest === `${p.slug}.${p.lifecycle.property}`
+      );
+      return of !== "starts" || !!field || !ownFields.has(rest);
+    }
+    return ![...ownFields].some((f) => rest === f || rest.startsWith(`${f}.`));
+  };
+  /** Every key the template declares, whether or not the pass reaches it. */
+  const declaredKeys = new Set<string>([
+    // A bento or a flow is not recorded (`template-given.ts`).
+    ...normalizedViews
+      .filter((v) => v.type !== "bento" && v.type !== "flow")
+      .map((v) => templateItemKey.view(v.name)),
+    ...(definition.documents ?? []).map((d) =>
+      templateItemKey.document(d.slug)
+    ),
+    ...(definition.entityLinks ?? []).flatMap((l) => [
+      templateItemKey.link(templateLinkKey(l)),
+      ...(l.required ? [templateItemKey.required(templateLinkKey(l))] : []),
+    ]),
+    ...(definition.relationDefs ?? []).map((r) =>
+      templateItemKey.relation(r.slug)
+    ),
+    ...(
+      (definition.layoutConfig as WorkspaceLayoutDefinition | undefined)
+        ?.sidebarItems ?? []
+    ).map(templateMenuKey),
+  ]);
   const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
@@ -1295,6 +1405,13 @@ export async function reconcileWorkspaceFromDefinition(
         });
       }
     }
+
+    for (const key of templateTypeKeys({
+      ...profile,
+      description: resolvedDescription,
+      properties: resolvedProperties,
+    }))
+      declaredKeys.add(key);
 
     // Resolve-or-create the profile via the ONE shared dedup door (same rule as
     // create-from-definition): resolve-and-share an existing profile (grant, or
@@ -1437,7 +1554,7 @@ export async function reconcileWorkspaceFromDefinition(
           if (
             record &&
             has[part] === undefined &&
-            !(stateKey(prop.slug, state.key, part) in record.given)
+            givenBy(record, stateKey(prop.slug, state.key, part)) === undefined
           )
             continue;
           hold(
@@ -1550,6 +1667,8 @@ export async function reconcileWorkspaceFromDefinition(
     /** What this pass may write on the kind itself, not only on its fields here. */
     const mayWriteKind = !opts.withinSpace || ownKind(resolved, workspaceId);
     if (!mayWriteKind) sharedProfileSlugs.add(profile.slug);
+    if (createdInPass.has(resolved.id) || ownKind(resolved, workspaceId))
+      ownTypes.add(profile.slug);
     const sharedKind = mayWriteKind ? undefined : profile.slug;
 
     // Presentation (how the kind's entities are drawn). `ui_hints` is create-only on
@@ -1642,6 +1761,8 @@ export async function reconcileWorkspaceFromDefinition(
       (prop.constraints as Record<string, unknown> | undefined)?.defaultValue;
     /** The path's first status, when the space already had a starting value. */
     let pathStart: { take: boolean; value: unknown } | undefined;
+    /** The states its field has after this pass, the person's own included. */
+    let pathStates: readonly StoredEnumOption[] | undefined;
     // `getBySlug` FALLS BACK to a pod-wide GLOBAL def (`profile_id IS NULL`)
     // when the profile-scoped lookup misses. Accepting that hit as "the live
     // def" made the enum sync below UNION this template's enum INTO the global
@@ -1716,6 +1837,8 @@ export async function reconcileWorkspaceFromDefinition(
         : null;
       const live = declaredDef ?? liveOverlay ?? liveBase;
       const fieldKey = templateItemKey.field(profile.slug, prop.slug);
+      if ((live ? live.workspaceId : overlayWorkspaceId) === workspaceId)
+        ownFields.add(`${profile.slug}.${prop.slug}`);
       if (live) {
         hold(fieldKey);
         holdStates(prop, liveStatesOf(live));
@@ -1785,7 +1908,7 @@ export async function reconcileWorkspaceFromDefinition(
                 live: liveStatesOf(live),
                 template: statesOf(prop),
                 given: (key, part) =>
-                  record ? record.given[stateKey(prop.slug, key, part)] : "",
+                  givenBy(record, stateKey(prop.slug, key, part)),
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
@@ -1850,11 +1973,14 @@ export async function reconcileWorkspaceFromDefinition(
                   .map((key) => ({ key })),
               ]
             ).map((o) => o.key);
+            // Options and no closed list: the person lets any value in.
+            const opened = !takesAll && !liveEnum && !!liveOptions?.length;
             const changed =
               optionsChanged ||
-              // A list the person cleared stays absent: never an empty one.
-              merged.length !== (liveEnum?.length ?? 0) ||
-              merged.some((v, idx) => v !== liveEnum?.[idx]);
+              (!opened &&
+                // A list the person cleared stays absent: never an empty one.
+                (merged.length !== (liveEnum?.length ?? 0) ||
+                  merged.some((v, idx) => v !== liveEnum?.[idx])));
             if (changed && sharedKind && live.workspaceId !== workspaceId) {
               forAdmin.push({
                 what: "choices",
@@ -1884,7 +2010,7 @@ export async function reconcileWorkspaceFromDefinition(
                 // property whose options no reader could see.
                 liveConstraints = {
                   ...(liveConstraints ?? {}),
-                  enum: merged,
+                  ...(opened ? {} : { enum: merged }),
                   ...(mergedOptions ? { enumOptions: mergedOptions } : {}),
                 };
                 await propDefRepo.update(live.id, {
@@ -1908,31 +2034,57 @@ export async function reconcileWorkspaceFromDefinition(
               slug: prop.slug,
             });
           }
-          // Its starting value: on the path's link for a path (every space
-          // shares it), else on the field.
+          // Its starting value: on the path's link alone for a path (every
+          // space shares it, and nothing reads the field's own copy), else on
+          // the field.
           const says = startOf(prop);
           const isPath = prop.slug === profile.lifecycle?.property;
-          const link = isPath
+          const onType = isPath
             ? (await profilePropRepo.getByProfile(resolved.id)).find(
-                (l) => l.isLifecycle && l.propertyDefId === live.id
+                (l) => l.propertyDefId === live.id
               )
             : undefined;
-          const here = link?.defaultValue ?? liveConstraints?.defaultValue;
+          const link = onType?.isLifecycle ? onType : undefined;
+          // A field that becomes the path keeps the start its link has, if any.
+          const here = link
+            ? link.defaultValue
+            : (onType?.defaultValue ?? liveConstraints?.defaultValue);
+          const startKey = templateItemKey.starts(profile.slug, prop.slug);
+          /** The template said one before, or nobody can tell. */
+          const saidBefore =
+            !!installer && givenBy(record, startKey) !== undefined;
+          /** The person took the path away: its start is no question either. */
+          const pathTaken =
+            isPath &&
+            !link &&
+            !!record?.given[templateItemKey.path(profile.slug)];
+          if (isPath) pathStates = mergedOptions ?? liveOptions;
           if (
             says != null &&
+            !pathTaken &&
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
-              // Whoever made the type, one a person cleared is not filled in.
-              (link && here == null)) &&
-            // A field that is no path yet gets both below.
-            !(isPath && here == null && (!link || takesAll || !installer)) &&
+              // Whoever made the type, one a person cleared is not filled in,
+              // and one the field has is not replaced as it becomes the path:
+              // asked then, and taken once they said yes.
+              (isPath &&
+                (here == null ||
+                  !link ||
+                  record?.given[startKey] === statePartValue(here)))) &&
+            // A field that is no path yet, and never had a start, gets both
+            // below.
+            !(
+              isPath &&
+              here == null &&
+              (takesAll || !installer || (!link && !saidBefore))
+            ) &&
             !absentStates.has(`${prop.slug}.${String(says)}`)
           ) {
             const word =
               statesOf(prop).find((o) => o.key === says)?.label ??
               statePartValue(says);
             const take = follow(
-              templateItemKey.starts(profile.slug, prop.slug),
+              startKey,
               `Starting value of ${fieldName(profile.slug, prop.slug)} becomes "${word}"`,
               here == null ? "" : statePartValue(here),
               statePartValue(says),
@@ -1947,6 +2099,7 @@ export async function reconcileWorkspaceFromDefinition(
             if (
               take &&
               !dryRun &&
+              (isOurs || live.workspaceId === workspaceId) &&
               (!link || liveConstraints?.defaultValue != null)
             )
               await propDefRepo.update(live.id, {
@@ -2048,13 +2201,43 @@ export async function reconcileWorkspaceFromDefinition(
     if (profile.lifecycle && leftOut(profile.lifecycle.property))
       lifecycleFolded = false;
     // A state the person removed is not where new things start, and a start
-    // they chose stays theirs.
+    // they chose stays theirs, one of their own states included.
     const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
+    const keptState = [
+      ...(normalizeEnumOptions(profile.lifecycle?.options) ?? []),
+      ...(pathStates ?? []),
+    ].filter((o) => o.key === kept);
+    // A path starts only on a state with a category.
+    const keptStarts = keptState.some((o) => isLifecycleCategory(o.category));
+    // Nor has one the person took off the type.
+    if (lifecycleFolded && profile.lifecycle && !isNew) {
+      const { property } = profile.lifecycle;
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      const defs = await propDefRepo.getManyByIds(
+        links.map((l) => l.propertyDefId)
+      );
+      if (
+        ![...defs.values()].some((d) => d.slug === property) &&
+        !report.properties.added.some(
+          (a) => a.profile === profile.slug && a.slug === property
+        )
+      )
+        lifecycleFolded = false;
+      else if (
+        keptState.length > 0 &&
+        !keptStarts &&
+        !links.some((l) => l.isLifecycle)
+      ) {
+        // The path would take their start away: the field stays as it is.
+        lifecycleFolded = false;
+        report.notAdded.push(
+          `The path of "${profile.displayName}": new ones start as "${keptState[0]!.label ?? keptState[0]!.key}", which has no category yet`
+        );
+      }
+    }
     const firstStatus =
       kept !== undefined
-        ? normalizeEnumOptions(profile.lifecycle?.options)?.some(
-            (o) => o.key === kept
-          )
+        ? keptStarts
           ? (kept as string)
           : undefined
         : profile.lifecycle &&
@@ -2571,6 +2754,8 @@ export async function reconcileWorkspaceFromDefinition(
       requiredByTemplate
     );
     // A link of a pod-wide relation is read in every space.
+    if (existingDef && existingDef.workspaceId !== workspaceId)
+      sharedLinks.add(key);
     const linkIsShared =
       !!opts.withinSpace &&
       !!existingDef &&
@@ -3051,10 +3236,7 @@ export async function reconcileWorkspaceFromDefinition(
         )
           continue;
         const k = sidebarItemKey(item);
-        const menuKey =
-          raw.kind === "view" && raw.viewName
-            ? templateItemKey.menuView(raw.viewName)
-            : templateItemKey.menu(sidebarItemKey(raw));
+        const menuKey = templateMenuKey(raw);
         if (baseKeys.has(k)) {
           hold(menuKey);
           continue;
@@ -3477,6 +3659,15 @@ export async function reconcileWorkspaceFromDefinition(
         ? names.unstamped.filter((s) => s.what !== "kind")
         : names.unstamped,
     });
+  for (const [key, line] of Object.entries(report.items.left))
+    if (reachesOthers(key)) line.shared = true;
+  report.items.passedOver = [...declaredKeys].filter(
+    (key) =>
+      !(key in report.items.held) &&
+      !(key in report.items.added) &&
+      !(key in report.items.left) &&
+      whyLeft(key) === "unsure"
+  );
   if (installer && !dryRun)
     await recordTemplateGiven(dbConn, {
       workspaceId,

@@ -96,6 +96,8 @@ export interface LeftItem {
   now?: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
+  /** A yes changes what other spaces read too, or may. */
+  shared?: true;
   /** What a tick does, when the reason alone would say it wrong. */
   note?: string;
   /** They were asked before and left it. */
@@ -187,7 +189,7 @@ async function readLeftItems(
     } else here[key] = "";
   return {
     left: Object.entries(items.left).map(
-      ([key, { why, label, now, answer }]) => ({
+      ([key, { why, label, now, answer, shared }]) => ({
         id: idOf(key),
         key,
         why,
@@ -196,6 +198,7 @@ async function readLeftItems(
         ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
         ...(now ? { now } : {}),
         ...(answer ? { answer } : {}),
+        ...(shared ? { shared } : {}),
         ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
       })
     ),
@@ -447,6 +450,12 @@ const STAYS_IN_SPACE: {
     n.what === "view" ||
     n.what === "playbook" ||
     ownKinds.has(n.rowId),
+  // Asked, and only about this space. "access" lets the space read more, and a
+  // reason not said here is an admin's.
+  left: (l) =>
+    !l.shared &&
+    ["removed", "unsure", "edited", "maybe-edited", "waits"].includes(l.why),
+  // `reach` is not here: it lets more people or agents in.
   moves: () => true,
   removed: () => true,
   doubles: () => true,
@@ -570,21 +579,26 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: n.id,
         label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
         suggested: n.suggested,
-        ...(n.sameName
-          ? { note: `You already have a type called "${n.to}"` }
-          : n.otherSpaces
-            ? {
-                note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-              }
-            : n.suggested
-              ? n.menuFollows
-                ? { note: "The menu and the opening board follow" }
-                : {}
-              : {
-                  note: n.declined
-                    ? "You kept the current name before"
-                    : "This may be a name you chose: tick it only if you want the new one",
-                }),
+        ...(n.sameName || n.otherSpaces
+          ? noteOf([
+              ...(n.sameName
+                ? [`You already have a type called "${n.to}"`]
+                : []),
+              ...(n.otherSpaces
+                ? [
+                    `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+                  ]
+                : []),
+            ])
+          : n.suggested
+            ? n.menuFollows
+              ? { note: "The menu and the opening board follow" }
+              : {}
+            : {
+                note: n.declined
+                  ? "You kept the current name before"
+                  : "This may be a name you chose: tick it only if you want the new one",
+              }),
       })),
     // Never ticked for them: each undoes a removal, or widens who reaches a type.
     ...items.left.map((l) => ({

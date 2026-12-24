@@ -70,6 +70,7 @@ import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-def
 import {
   answerTemplateItems,
   AUTOMATIONS_LISTED,
+  TEMPLATE_RECORD_KINDS,
   templateItemKey as key,
   templateWaits,
   type TemplateGiven,
@@ -177,6 +178,19 @@ async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   );
   return row!.r;
 }
+/** The kinds of key the first software kept, which wrote no `knows`. */
+const FIRST = ["kind", "field", "state", "view", "home", "menu"];
+/** The record as that software would have written it. */
+async function asFirstWritten(id: string): Promise<void> {
+  const { given } = await recordOf(id);
+  const kept = Object.fromEntries(
+    Object.entries(given).filter(([k]) => FIRST.includes(k.split(":")[0]!))
+  );
+  await q(
+    `update workspaces set settings = jsonb_set(settings, '{templateGiven,tpl}', $2::jsonb) where id = $1`,
+    [id, JSON.stringify({ given: kept, unsure: [] })]
+  );
+}
 /** Taken away as the app does it: both doors write through these. */
 const dropField = async (kind: string, slug: string) => {
   const [def] = await q<{ id: string }>(
@@ -244,6 +258,7 @@ describe("what a template gave a space", () => {
         [AUTOMATIONS_LISTED]: "",
       },
       unsure: [],
+      knows: TEMPLATE_RECORD_KINDS,
     });
   });
 
@@ -398,7 +413,63 @@ describe("what a template gave a space", () => {
       expect(await recordOf(id)).toEqual({
         given: { [key.view("All software")]: "", [AUTOMATIONS_LISTED]: "" },
         unsure: [],
+        knows: TEMPLATE_RECORD_KINDS,
       });
+    }
+  });
+
+  it("a record that never kept links says nothing of a missing one: asked, and only a yes brings it", async () => {
+    const def = (kind: string, more: object = {}) => ({
+      profiles: [
+        { slug: kind, displayName: kind, properties: [field("name")] },
+      ],
+      relationDefs: [{ slug: `${kind}_of`, displayName: "Of" }],
+      entityLinks: [
+        {
+          sourceProfileSlug: kind,
+          targetProfileSlug: kind,
+          type: `${kind}_of`,
+        },
+      ],
+      ...more,
+    });
+    for (const [kind, start] of [
+      ["first-record", false],
+      ["first-record-started", true],
+    ] as const) {
+      const link = key.link(`${kind}->${kind}:${kind}_of`);
+      const links = async () =>
+        (
+          await q(
+            `select 1 from profile_relations r join profiles p on p.id = r.source_profile_id where p.slug = $1`,
+            [kind]
+          )
+        ).length;
+      const id = await space();
+      await pass(id, def(kind), { accepted: "install" });
+      await asFirstWritten(id);
+      await q(
+        `delete from profile_relations r using profiles p where p.id = r.source_profile_id and p.slug = $1`,
+        [kind]
+      );
+      if (start) await pass(id, def(kind));
+
+      // A kind of key it did keep still tells a new item from a removed one.
+      const next = def(kind, { views: [{ name: "New", type: "whiteboard" }] });
+      const report = await pass(id, next, { accepted: "update" });
+      expect(await links()).toBe(0);
+      expect(report.items.left[link]?.why).toBe("unsure");
+      expect(report.views.added).toEqual(["New"]);
+
+      await answerTemplateItems(h.db, {
+        workspaceId: id,
+        packageSlug: "tpl",
+        left: report.items.left,
+        ticked: (one) => one === link,
+      });
+      await pass(id, next, { accepted: "update" });
+      expect(await links()).toBe(1);
+      expect((await recordOf(id)).knows).toEqual(TEMPLATE_RECORD_KINDS);
     }
   });
 
@@ -873,6 +944,65 @@ describe("a pod start asks first", () => {
     expect(report.views.skipped).toEqual(["Mine to keep"]);
   });
 
+  it("what a pass never reached stays unknown by name: it is asked once its type is back", async () => {
+    const id = await space();
+    const [one, two] = ["reach-one", "reach-two"];
+    const def = {
+      profiles: [one, two].map((slug) => ({
+        slug,
+        displayName: slug,
+        description: "Words",
+        properties: [{ ...field("size"), enumValues: ["s"] }, field("name")],
+      })),
+      views: [
+        { name: "Two's board", type: "table", scopeProfileSlug: two },
+        { name: "One's board", type: "table", scopeProfileSlug: one },
+      ],
+      relationDefs: [{ slug: "reach_of", displayName: "Of" }],
+      entityLinks: [
+        { sourceProfileSlug: one, targetProfileSlug: two, type: "reach_of" },
+      ],
+      layoutConfig: { sidebarItems: [{ kind: "profile", profileSlug: two }] },
+    };
+    await pass(id, def, { accepted: "install" });
+    await q(
+      `delete from views where workspace_id = $1 and name = 'Two''s board'`,
+      [id]
+    );
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = $1`,
+      [two]
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+
+    const report = await pass(id, def, { accepted: "update" });
+    // Its type is what stands in the way: no question about it now.
+    const waiting = [
+      key.view("Two's board"),
+      key.link(`${one}->${two}:reach_of`),
+      key.menu(`profile:${two}`),
+      key.field(two!, "size"),
+      key.state(two!, "size", "s"),
+      key.about(two!),
+    ];
+    for (const one of waiting)
+      expect(report.items.left, one).not.toHaveProperty([one]);
+    const { unsure } = await recordOf(id);
+    expect(unsure).toEqual(expect.arrayContaining(waiting));
+    // What the pass did weigh is not among them.
+    expect(unsure).not.toContain(key.view("One's board"));
+
+    // The app's own way to bring a deleted type back.
+    await new ProfileRepository(h.db as never).reactivate(row!.id);
+    const back = await pass(id, def, { accepted: "update" });
+    expect(back.views.added).toEqual([]);
+    expect(back.items.left[key.view("Two's board")]?.why).toBe("unsure");
+  });
+
   describe("the states of a type", () => {
     type State = [string, string];
     const deal = (kind: string, states: State[], initialStatus?: string) => ({
@@ -1114,6 +1244,8 @@ describe("a pod start asks first", () => {
       ["the record says the template gave it", "removed"],
       ["a space older than the record", "unsure"],
       ["the same, after a start has written one", "unsure"],
+      ["one of the first records", "unsure"],
+      ["the same as one of the first records, after a start", "unsure"],
     ])(
       "a colour, a category or a person-only mark the person cleared stays cleared, and a tick brings it back: %s",
       async (when, why) => {
@@ -1158,7 +1290,8 @@ describe("a pod start asks first", () => {
          where p.id = d.profile_id and p.slug = $1 and d.slug = 'stage'`,
           [kind, JSON.stringify(bare)]
         );
-        if (why === "unsure")
+        if (when.includes("first records")) await asFirstWritten(id);
+        else if (why === "unsure")
           await q(
             `update workspaces set settings = settings - 'templateGiven' where id = $1`,
             [id]
@@ -1406,9 +1539,15 @@ describe("a pod start asks first", () => {
 
     it.each(
       names.flatMap((what) =>
-        (["proven", "no record", "no record, then a start"] as const).map(
-          (when) => [what, when] as const
-        )
+        (
+          [
+            "proven",
+            "no record",
+            "no record, then a start",
+            "one of the first records",
+            "one of the first records, then a start",
+          ] as const
+        ).map((when) => [what, when] as const)
       )
     )("%s stays cleared, and is asked about (%s)", async (what, when) => {
       const { clear, read, next, same, key: keyOf } = VALUES[what]!;
@@ -1418,12 +1557,13 @@ describe("a pod start asks first", () => {
       await pass(id, def(kind, 1), { accepted: "install" });
       expect(await value()).toBeTruthy();
       await q(clear, [kind]);
-      if (when !== "proven")
+      if (when.startsWith("one of")) await asFirstWritten(id);
+      else if (when !== "proven")
         await q(
           `update workspaces set settings = settings - 'templateGiven' where id = $1`,
           [id]
         );
-      if (when === "no record, then a start") await pass(id, def(kind, 1));
+      if (when.endsWith("then a start")) await pass(id, def(kind, 1));
 
       const report = await pass(id, def(kind, 2), { accepted: "update" });
       expect(await value()).toBeNull();
@@ -1535,9 +1675,6 @@ describe("a pod start asks first", () => {
       const REFILLED: Record<string, string> = {
         "profiles.ui_hints.nameFromCatalog":
           "the pod's own mark: the name the template gave, never shown",
-        // A plain list, with no options behind it: the test right below.
-        "property_defs.constraints.enum":
-          "the keys of `enumOptions`, which the person still has",
       };
       /** No template writes them: nothing to fill in again. */
       const NOT_THE_TEMPLATES: Record<string, string> = {
@@ -1620,6 +1757,50 @@ describe("a pod start asks first", () => {
       expect(report.properties.enumsUpdated).toEqual([]);
     });
 
+    it("labelled choices a person opened to any value stay open, and still follow the template's labels", async () => {
+      const kind = "opened-choices";
+      const of = (label: string) => ({
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Story",
+            properties: [
+              {
+                ...field("size"),
+                enumValues: ["s"],
+                enumOptions: [{ key: "s", label }],
+              },
+            ],
+          },
+        ],
+      });
+      const id = await space();
+      await pass(id, of("Small"), { accepted: "install" });
+      // The field's own form saves its rules whole: the list left out.
+      const [row] = await q<{ id: string; constraints: object }>(
+        `select d.id, d.constraints from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'size'`,
+        [kind]
+      );
+      const { enum: _list, ...open } = row!.constraints as { enum: unknown };
+      await new PropertyDefRepository(h.db as never).update(row!.id, {
+        constraints: open,
+      });
+      const now = async () =>
+        (
+          await q<{ constraints: object }>(
+            `select constraints from property_defs where id = $1`,
+            [row!.id]
+          )
+        )[0]!.constraints;
+      const same = await pass(id, of("Small"), { accepted: "update" });
+      expect(await now()).toEqual(open);
+      expect(same.properties.enumsUpdated).toEqual([]);
+      await pass(id, of("Little"), { accepted: "update" });
+      expect(await now()).toEqual({
+        enumOptions: [{ key: "s", label: "Little" }],
+      });
+    });
+
     it("the kind of link a person chose stays, and is asked about", async () => {
       const kind = "chosen-link";
       const { read } = VALUES["the kind of link a field writes"]!;
@@ -1660,6 +1841,206 @@ describe("a pod start asks first", () => {
       );
       await pass(id, says(false), { accepted: "update" });
       expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBe("true");
+    });
+
+    describe("the first status of a path", () => {
+      /** v1 starts at "active", v2 at "draft"; the field keeps its own copy. */
+      const story = (kind: string, v: 1 | 2, path: boolean) => ({
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Story",
+            properties: [
+              field("name"),
+              {
+                ...field("status"),
+                enumValues: ["draft", "active"],
+                constraints: { defaultValue: v === 1 ? "active" : "draft" },
+              },
+            ],
+            ...(path
+              ? {
+                  lifecycle: {
+                    property: "status",
+                    initialStatus: v === 1 ? "active" : "draft",
+                    options: [
+                      { key: "draft", category: "open" },
+                      { key: "active", category: "active" },
+                    ],
+                  },
+                }
+              : {}),
+          },
+        ],
+      });
+      const first = async (kind: string) =>
+        (
+          await q<{ v: string | null; path: boolean }>(
+            `select l.default_value #>> '{}' as v, l.is_lifecycle as path from profile_properties l
+             join property_defs d on d.id = l.property_def_id join profiles p on p.id = d.profile_id
+             where p.slug = $1 and d.slug = 'status'`,
+            [kind]
+          )
+        )[0];
+      const forget = (id: string) =>
+        q(
+          `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+          [id]
+        );
+      const tick = async (id: string, kind: string, report: unknown) => {
+        await answerTemplateItems(h.db, {
+          workspaceId: id,
+          packageSlug: "tpl",
+          left: (report as { items: { left: never } }).items.left,
+          ticked: (one) => one === key.starts(kind, "status"),
+        });
+        await pass(id, story(kind, 2, true), { accepted: "update" });
+      };
+
+      it.each([true, false])(
+        "is the link's own, whatever copy the field keeps (on record: %s)",
+        async (known) => {
+          const kind = `first-copy-${known ? "known" : "old"}`;
+          const id = await space();
+          await pass(id, story(kind, 1, true), { accepted: "install" });
+          await q(
+            `update profile_properties l set default_value = null from property_defs d join profiles p on p.id = d.profile_id
+             where l.property_def_id = d.id and p.slug = $1 and d.slug = 'status'`,
+            [kind]
+          );
+          if (!known) await forget(id);
+          await pass(id, story(kind, 1, true));
+          const report = await pass(id, story(kind, 2, true), {
+            accepted: "update",
+          });
+          expect(await first(kind)).toEqual({ v: null, path: true });
+          expect(report.items.left[key.starts(kind, "status")]?.why).toBe(
+            known ? "removed" : "unsure"
+          );
+          await tick(id, kind, report);
+          expect(await first(kind)).toEqual({ v: "draft", path: true });
+        }
+      );
+
+      it.each([true, false])(
+        "stays cleared when its field becomes the path (on record: %s)",
+        async (known) => {
+          const kind = `first-becomes-${known ? "known" : "old"}`;
+          const id = await space();
+          await pass(id, story(kind, 1, false), { accepted: "install" });
+          await q(
+            `update property_defs d set constraints = d.constraints - 'defaultValue' from profiles p
+             where p.id = d.profile_id and p.slug = $1 and d.slug = 'status'`,
+            [kind]
+          );
+          if (!known) await forget(id);
+          await pass(id, story(kind, 1, false));
+          const report = await pass(id, story(kind, 2, true), {
+            accepted: "update",
+          });
+          expect(await first(kind)).toEqual({ v: null, path: true });
+          expect(report.items.left[key.starts(kind, "status")]?.why).toBe(
+            known ? "removed" : "unsure"
+          );
+          await tick(id, kind, report);
+          expect(await first(kind)).toEqual({ v: "draft", path: true });
+        }
+      );
+
+      it.each([
+        ["done", "of its own", { v: "mine", path: true }],
+        [undefined, "with no category", { v: null, path: false }],
+      ] as const)(
+        "a field that starts on a state of the person's (%s) keeps that start when it becomes the path",
+        async (category, what, expected) => {
+          const kind = `first-own-${category ?? "plain"}`;
+          const id = await space();
+          await pass(id, story(kind, 1, false), { accepted: "install" });
+          await q(
+            `update property_defs d set constraints = d.constraints || $2::jsonb from profiles p
+             where p.id = d.profile_id and p.slug = $1 and d.slug = 'status'`,
+            [
+              kind,
+              JSON.stringify({
+                enum: ["draft", "active", "mine"],
+                enumOptions: [
+                  { key: "draft" },
+                  { key: "active" },
+                  { key: "mine", label: "Mine", ...(category && { category }) },
+                ],
+                defaultValue: "mine",
+              }),
+            ]
+          );
+          const report = await pass(id, story(kind, 2, true), {
+            accepted: "update",
+          });
+          expect(await first(kind), what).toEqual(expected);
+          expect(report.properties.lifecycles?.refused).toEqual([]);
+          // Never silent: what stands in the way is named.
+          expect(report.notAdded).toEqual(
+            category
+              ? []
+              : [
+                  'The path of "Story": new ones start as "Mine", which has no category yet',
+                ]
+          );
+        }
+      );
+
+      it("a type another template made keeps its field's start as it becomes the path, and it is asked", async () => {
+        const kind = "first-theirs";
+        const id = await space();
+        await pass(id, story(kind, 1, false), {
+          accepted: "install",
+          by: "another",
+        });
+        await pass(id, story(kind, 1, false), { accepted: "install" });
+        const report = await pass(id, story(kind, 2, true), {
+          accepted: "update",
+        });
+        expect(await first(kind)).toEqual({ v: "active", path: true });
+        expect(report.items.left[key.starts(kind, "status")]).toMatchObject({
+          why: "maybe-edited",
+          now: "active",
+        });
+        await tick(id, kind, report);
+        expect(await first(kind)).toEqual({ v: "draft", path: true });
+      });
+
+      it("arrives with the path when the template never said one before", async () => {
+        const kind = "first-new";
+        const id = await space();
+        const bare = story(kind, 1, false);
+        delete (bare.profiles[0]!.properties[1] as { constraints?: unknown })
+          .constraints;
+        await pass(id, bare, { accepted: "install" });
+        const report = await pass(id, story(kind, 2, true), {
+          accepted: "update",
+        });
+        expect(await first(kind)).toEqual({ v: "draft", path: true });
+        expect(report.items.left).toEqual({});
+      });
+
+      it("a path is not offered while its field is off the type, and the update finishes", async () => {
+        const kind = "first-field-off";
+        const id = await space();
+        await pass(id, story(kind, 1, true), { accepted: "install" });
+        await q(
+          `delete from profile_properties l using property_defs d, profiles p
+           where l.property_def_id = d.id and p.id = d.profile_id and p.slug = $1 and d.slug = 'status'`,
+          [kind]
+        );
+        await forget(id);
+        const report = await pass(id, story(kind, 2, true), {
+          accepted: "update",
+        });
+        expect(report.items.left).not.toHaveProperty([key.path(kind)]);
+        expect(report.properties.lifecycles).toMatchObject({
+          declared: [],
+          refused: [],
+        });
+      });
     });
 
     it("a first status cleared on a type another template made stays cleared too", async () => {

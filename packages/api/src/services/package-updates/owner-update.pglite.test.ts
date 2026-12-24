@@ -555,6 +555,68 @@ describe("the owner of a space accepts its update", () => {
     expect((await mine()).fields).toEqual(["budget"]);
   });
 
+  it("where new ones of a shared kind start is asked of an admin, never of the owner", async () => {
+    const [offer, status] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{"nameFromPackage":"another"}'::jsonb)`,
+      [offer, THEIRS]
+    );
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+      [offer, MINE]
+    );
+    await q(
+      `insert into property_defs (id, slug, value_type, profile_id, constraints) values ($1,'status','string',$2,'{"enum":["draft","active"],"enumOptions":[{"key":"draft","category":"open"},{"key":"active","category":"active"}],"defaultValue":"active"}'::jsonb)`,
+      [status, offer]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, is_lifecycle, default_value) values ($1,$2,false,null)`,
+      [offer, status]
+    );
+    publish({
+      ...IN_THE_SPACE,
+      profiles: [
+        ...IN_THE_SPACE.profiles,
+        {
+          slug: "offer",
+          displayName: "Offer",
+          scope: "shared",
+          properties: [
+            {
+              slug: "status",
+              label: "Status",
+              valueType: "string",
+              enumValues: ["draft", "active"],
+            },
+          ],
+          lifecycle: {
+            property: "status",
+            initialStatus: "draft",
+            options: [
+              { key: "draft", category: "open" },
+              { key: "active", category: "active" },
+            ],
+          },
+        },
+      ],
+    });
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    const start = expect.stringMatching(
+      /^Starting value of "Status" \(Offer\)/
+    );
+    expect(plan.forAdmin).toContainEqual(start);
+    expect(
+      plan.spaces!.flatMap((s) => (s.choices ?? []).map((c) => c.label))
+    ).not.toContainEqual(start);
+    await accept();
+    expect(
+      await q(
+        `select default_value, is_lifecycle from profile_properties where property_def_id = $1`,
+        [status]
+      )
+    ).toEqual([{ default_value: null, is_lifecycle: false }]);
+  });
+
   it("of every kind of choice, only those known to stay in the space are its owner's", async () => {
     const theirs = randomUUID();
     const own = randomUUID();
@@ -589,7 +651,19 @@ describe("the owner of a space accepts its update", () => {
       removed: [
         { id: "removed:playbook:1", name: "Old review", state: "offer" },
       ],
-      // A list this code does not know yet.
+      left: [
+        { id: "item:1", key: "view:Board", why: "removed", label: "Board" },
+        { id: "item:2", key: "kind:lead", why: "access", label: "Lead" },
+        {
+          id: "item:3",
+          key: "starts:lead.status",
+          why: "maybe-edited",
+          label: "Start",
+          shared: true,
+        },
+        { id: "item:4", key: "x:y", why: "a new reason", label: "Later" },
+      ],
+      // It lets more people in: never the owner's.
       reach: [
         {
           id: "reach:1",
@@ -600,8 +674,10 @@ describe("the owner of a space accepts its update", () => {
     // Each list there is today is decided on, and none is left to a default.
     expect(Object.keys(real.items).sort()).toEqual([
       "doubles",
+      "left",
       "moves",
       "names",
+      "reach",
       "removed",
       "settled",
       "unread",
@@ -616,6 +692,7 @@ describe("the owner of a space accepts its update", () => {
     expect(split.items.names[3]!.rowId).toBe(own);
     expect(split.items.removed).toHaveLength(1);
     expect(split.items).toMatchObject({ reach: [] });
+    expect(split.items.left.map((l) => l.label)).toEqual(["Board"]);
     expect(split.shared.names.map((n) => n.what)).toEqual([
       "kind",
       "a new sort of name",
@@ -624,6 +701,9 @@ describe("the owner of a space accepts its update", () => {
     expect(split.forAdmin).toEqual([
       'Kind "Old" becomes "New"',
       'Kind "Old" becomes "New"',
+      "Lead",
+      "Start",
+      "Later",
       'Skill "Send" can be used by everyone on the pod',
     ]);
     // What the owner is not offered, the server refuses from them.
@@ -631,6 +711,9 @@ describe("the owner of a space accepts its update", () => {
       `name:kind:${theirs}`,
       split.shared.names[1]!.id,
       "reach:1",
+      "item:2",
+      "item:3",
+      "item:4",
     ])
       expect(() =>
         assertItemChoices([id], [{ workspaceId: MINE, items: split.items }])
