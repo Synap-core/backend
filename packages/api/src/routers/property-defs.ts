@@ -36,7 +36,6 @@ import { entityPropertyIndex } from "@synap/database/schema";
 // PropertySlugConflictError not used, removed
 import { TRPCError } from "@trpc/server";
 import { choiceOptionToneRefusal } from "@synap-core/types/property-render";
-import { auditLog } from "../utils/audit-log.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
@@ -666,16 +665,6 @@ export const propertyDefsRouter = router({
 
       // The same event the approved retire writes: a deleted field leaves a
       // trace on both doors (nothing reads "never had it" from silence).
-      void auditLog({
-        subjectType: "property_def",
-        action: "retire",
-        phase: "completed",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: existing.workspaceId,
-        data: { slug: existing.slug, via: "propertyDefs.delete" },
-      });
-
       logger.info(
         { propertyDefId: input.id, userId: ctx.userId },
         "Property definition deleted"
