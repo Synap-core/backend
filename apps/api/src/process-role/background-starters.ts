@@ -485,6 +485,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       api.registerNeedsYouProjectionReactor();
       // An agent's hand-off to the person, owed by its write: the push.
       api.registerSessionNeedsYouReactor();
+      // A refused agent's session is marked blocked; the person's Allow (the
+      // owed `access_request.decided`) lifts it.
+      api.registerAccessBlockReactor();
       // A playbook run the pod ran has closed: one job grades its criteria.
       api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
@@ -821,6 +824,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
+        const { registerSessionBlockSweeper } =
+          await import("@synap/jobs/workers/playbook-run-reaper.js");
         const { registerInboundAttachmentIngestRunner } =
           await import("@synap/jobs/workers/inbound-attachment-worker.js");
         const { registerEntityMediaCopyRunner } =
@@ -935,6 +940,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // The blocks a clock raises or lifts (never started, AI back).
+        registerSessionBlockSweeper(() => api.sweepSessionBlocks());
         // ... and its Wait grades it through the same slot (W-off-a): the
         // hold's Wait and hold-resume each claim that Wait first, so the
         // dual-run runs the judge once. Unfilled, the Wait stays

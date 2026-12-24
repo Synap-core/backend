@@ -14,7 +14,15 @@
  * it: those are kept as `<space id>:<name>`. With none of a space's on the
  * record, this is its first time there, and everything is made.
  */
-import { capabilities, db, drizzleSql, eq } from "@synap/database";
+import {
+  and,
+  capabilities,
+  db,
+  drizzleSql,
+  eq,
+  inArray,
+  isNotNull,
+} from "@synap/database";
 
 export const AUTOMATIONS_GIVEN_KEY = "automationsGiven" as const;
 export type AutomationsGiven = Record<string, "given" | "unsure">;
@@ -77,4 +85,51 @@ export async function changeAutomationsGiven(
       })
       .where(eq(capabilities.id, containerId));
   });
+}
+
+/**
+ * These capabilities are about to leave their space for the whole pod: what
+ * their record says of that space is kept under its name too, or an automation
+ * a person deleted there would read as new.
+ */
+export async function keepGivenOnTheMove(
+  tx: Pick<typeof db, "select" | "update">,
+  containerIds: readonly string[]
+): Promise<void> {
+  const rows = await tx
+    .select({
+      id: capabilities.id,
+      space: capabilities.workspaceId,
+      metadata: capabilities.metadata,
+    })
+    .from(capabilities)
+    .where(
+      and(
+        inArray(capabilities.id, [...containerIds]),
+        isNotNull(capabilities.workspaceId)
+      )
+    );
+  for (const { id, space, metadata } of rows) {
+    const given = readAutomationsGiven(metadata);
+    if (!given) continue;
+    // One of another space, or of the pod, has its own name already.
+    const own = Object.entries(given).filter(
+      ([key]) => !/^(pod|[0-9a-f-]{36}):/i.test(key)
+    );
+    const next = {
+      ...given,
+      ...Object.fromEntries(
+        own.map(([name, why]) => [
+          givenAutomationKey({ containerSpace: null, space }, name),
+          why,
+        ])
+      ),
+    };
+    await tx
+      .update(capabilities)
+      .set({
+        metadata: drizzleSql`jsonb_set(${capabilities.metadata}, ${`{${AUTOMATIONS_GIVEN_KEY}}`}::text[], ${JSON.stringify(next)}::jsonb, true)`,
+      })
+      .where(eq(capabilities.id, id));
+  }
 }
