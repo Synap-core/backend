@@ -150,7 +150,7 @@ function legacyBody(cut: number, map = `tl_map_${BOARD}`): string {
   const d = new Y.Doc();
   d.getMap(map).set("shape:old", {
     typeName: "shape",
-    props: { title: "Old name" },
+    props: { text: "Old text" },
   });
   const state = Y.encodeStateAsUpdate(d);
   const kept = cut ? state.slice(0, cut) : state;
@@ -228,15 +228,22 @@ describe("bindState flags a whiteboard room whose saved content failed to load",
     "%s → flagged on the server, nothing written into the doc",
     async (_n, arrange) => {
       arrange();
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
       const doc = roomDoc();
       await server().persistence.bindState(ROOM, doc);
+      // The log says which board, and why.
+      expect(said).toHaveBeenCalledWith(
+        expect.stringContaining(ROOM),
+        expect.objectContaining({ message: expect.stringMatching(/./) })
+      );
+      said.mockRestore();
       expect(whiteboardLoadFailed(doc)).toBe(true);
       expect(whiteboardLoadFailure(doc)?.message).toBe(
         WHITEBOARD_LOAD_FAILED_MESSAGE
       );
       // Nothing of a refused file is in what people receive, or taken from them.
       expect(Buffer.from(Y.encodeStateAsUpdate(doc)).toString()).not.toContain(
-        "Old name"
+        "Old text"
       );
       expect(doc.getMap(`tl_map_${BOARD}`).size).toBe(0);
       const s = server();
@@ -258,6 +265,12 @@ describe("bindState flags a whiteboard room whose saved content failed to load",
       1,
     ],
     ["a whole legacy yjs: body", legacyBody(0), 1],
+    ["a legacy yjs: body of an empty room", "yjs:AAA=", 0],
+    [
+      "an agent's seed without typeName",
+      '{"version":1,"category":"canvas","store":{"shape:a":{"type":"geo"}}}',
+      1,
+    ],
   ])("%s opens, editable", async (_n, body, records) => {
     mocks.download.mockResolvedValue(Buffer.from(body));
     const doc = roomDoc();
