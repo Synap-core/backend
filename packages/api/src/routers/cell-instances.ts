@@ -33,6 +33,7 @@ import {
   RelationRepository,
   RelationDefRepository,
   SYSTEM_RELATION_TYPES,
+  drizzleSql,
   cellInstances,
   documents,
   entities,
@@ -244,15 +245,29 @@ export const cellInstancesRouter = router({
     }),
 
   /**
-   * Replace a cell instance's config.
+   * Save a cell instance's config: merged into the stored one key by key, or,
+   * with `replace`, stored as sent. A caller says `replace` when it sends the
+   * whole config it has just read, so a key it left out is removed. An older
+   * client says nothing and may hold only part of it.
    */
   updateConfig: protectedProcedure
-    .input(z.object({ id: z.string().uuid(), config: ConfigSchema }))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        config: ConfigSchema,
+        replace: z.boolean().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const [row] = await db
         .update(cellInstances)
-        .set({ config: input.config, updatedAt: new Date() })
+        .set({
+          config: input.replace
+            ? input.config
+            : drizzleSql`coalesce(${cellInstances.config}, '{}'::jsonb) || ${JSON.stringify(input.config)}::jsonb`,
+          updatedAt: new Date(),
+        })
         .where(
           and(eq(cellInstances.id, input.id), eq(cellInstances.userId, userId))
         )
