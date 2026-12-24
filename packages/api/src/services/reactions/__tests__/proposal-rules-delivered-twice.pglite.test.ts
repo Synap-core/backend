@@ -24,7 +24,8 @@
  * effect's message without its derived job id (two messages); the retire
  * reactor registered by hand next to its rule (the expiry is not the rule's:
  * no applied log row); the import reactor registered by hand next to its rule
- * (the close names no rule). Each goes red.
+ * (the close names no rule); the settle rule back under the chain-depth cap
+ * (its at-the-cap case). Each goes red.
  *
  * Stubbed, and why: the close door (`completeFocusSession`, its own suites)
  * records its input and closes the row; pg-boss is a queue that records
@@ -114,6 +115,8 @@ import {
   registerReactionsReactor,
 } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { MAX_REACTION_DEPTH } from "@synap/jobs/utils/reactions.js";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { PROPOSAL_REVIEWED_NOTIFY_QUEUE } from "@synap/jobs/workers/proposal-reviewed-notifier.js";
 import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 import { DECLINED_IMPORT_RUN_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/imports.js";
@@ -222,24 +225,138 @@ const bell = async (proposalId: string) =>
     )
   ).rows[0]!.status;
 
+/** A cause as deep as the chain cap: one more link is past it. */
+const atTheCap = () => ({
+  transitionId: randomUUID(),
+  chainId: `deep-${randomUUID()}`,
+  depth: MAX_REACTION_DEPTH,
+});
+
+/** A pending proposal with a bell row, approved through the door; its move. */
+async function decidedProposal(cause?: TransitionCause) {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
+     values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', $3, now(), now())`,
+    [id, randomUUID(), USER]
+  );
+  await bellRow(id);
+  await transitionProposal(db, {
+    to: ProposalStatus.APPROVED,
+    set: { reviewedBy: USER, reviewedAt: new Date() },
+    where: eq(proposals.id, id),
+    ...(cause ? { cause } : {}),
+  });
+  const [move] = await owedMovesOf(id, "approved");
+  expect(move).toBeDefined();
+  return { id, moveId: move!.id };
+}
+
+/**
+ * A finding a person moved to fixed while an agent's "move it to fixed
+ * (from fixing)" request waits, with its bell row: the move its door owed.
+ */
+async function mootingMove(cause?: TransitionCause) {
+  const entityId = randomUUID();
+  await q(
+    `insert into entities (id, user_id, type, title, properties, system_data, status, status_category, created_at, updated_at)
+     values ($1, $2, 'finding', 'Red main', '{}'::jsonb, '{}'::jsonb, 'fixed', 'done', now(), now())`,
+    [entityId, USER]
+  );
+  const stale = randomUUID();
+  await q(
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, created_at, updated_at)
+     values ($1, 'entity', $2, 'transition', $3::jsonb, 'pending', $4, $5, now(), now())`,
+    [
+      stale,
+      entityId,
+      JSON.stringify({ data: { expectedFrom: "fixing", to: "fixed" } }),
+      USER,
+      AGENT,
+    ]
+  );
+  await bellRow(stale);
+  const transitionId = randomUUID();
+  const at = new Date().toISOString();
+  await q(
+    `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+     values ($1, $2::jsonb, now())`,
+    [
+      transitionId,
+      JSON.stringify({
+        transitionId,
+        subjectType: "entity",
+        subjectId: entityId,
+        entityId,
+        profileSlug: "finding",
+        role: null,
+        facetId: null,
+        property: "status",
+        from: "fixing",
+        to: "fixed",
+        fromCategory: "active",
+        category: "done",
+        actorKind: "human",
+        actorClass: "human",
+        appId: null,
+        userId: USER,
+        agentUserId: null,
+        sessionId: null,
+        proposalId: null,
+        workspaceId: null,
+        reason: null,
+        staleExpected: false,
+        occurredAt: at,
+        recordedAt: at,
+        backdated: false,
+        hold: null,
+        ...(cause ? { cause } : {}),
+      }),
+    ]
+  );
+  return { stale, transitionId };
+}
+
+const statusOfProposal = async (id: string) =>
+  (
+    await q<{ status: string }>(`select status from proposals where id = $1`, [
+      id,
+    ])
+  ).rows[0]!.status;
+
+/** An import run at review whose one proposal is rejected through the door. */
+async function declinedImport(cause?: TransitionCause) {
+  const sessionId = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, origin, current_stage, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
+     values ($1, $2, 'Import my notes', 'active', 'human', 'review', '[]'::jsonb, '{}', $3::jsonb, now(), now(), now())`,
+    [sessionId, USER, JSON.stringify({ intake: { door: "import" } })]
+  );
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, session_id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
+     values ($1, $2, 'entity', $3, 'import.graph', '{}'::jsonb, 'pending', $4, now(), now())`,
+    [id, sessionId, randomUUID(), USER]
+  );
+  await transitionProposal(db, {
+    to: ProposalStatus.REJECTED,
+    set: { reviewedBy: USER, reviewedAt: new Date() },
+    where: eq(proposals.id, id),
+    ...(cause ? { cause } : {}),
+  });
+  const [move] = await owedMovesOf(id, "rejected");
+  expect(move!.transition.sessionId).toBe(sessionId);
+  return { sessionId, moveId: move!.id };
+}
+
+const closesOf = (sessionId: string) =>
+  h.closes.filter((c) => c.sessionId === sessionId);
+
 describe("each converted rule acts once when its job is delivered twice", () => {
   it("a decided proposal: its bell is actioned and its room gets ONE message", async () => {
-    const id = randomUUID();
-    await q(
-      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
-       values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', $3, now(), now())`,
-      [id, randomUUID(), USER]
-    );
-    await bellRow(id);
-    await transitionProposal(db, {
-      to: ProposalStatus.APPROVED,
-      set: { reviewedBy: USER, reviewedAt: new Date() },
-      where: eq(proposals.id, id),
-    });
-    const [move] = await owedMovesOf(id, "approved");
-    expect(move).toBeDefined();
+    const { id, moveId } = await decidedProposal();
 
-    expect(await deliverAndRunTwice(move!.id)).toBe(1);
+    expect(await deliverAndRunTwice(moveId)).toBe(1);
 
     expect(await bell(id)).toBe("actioned");
     const isMine = (s: { queue: string; data: unknown }) =>
@@ -257,73 +374,11 @@ describe("each converted rule acts once when its job is delivered twice", () => 
   });
 
   it("a move that made an agent's request moot: the request is expired ONCE, by the rule", async () => {
-    const entityId = randomUUID();
-    await q(
-      `insert into entities (id, user_id, type, title, properties, system_data, status, status_category, created_at, updated_at)
-       values ($1, $2, 'finding', 'Red main', '{}'::jsonb, '{}'::jsonb, 'fixed', 'done', now(), now())`,
-      [entityId, USER]
-    );
-    const stale = randomUUID();
-    await q(
-      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, created_at, updated_at)
-       values ($1, 'entity', $2, 'transition', $3::jsonb, 'pending', $4, $5, now(), now())`,
-      [
-        stale,
-        entityId,
-        JSON.stringify({ data: { expectedFrom: "fixing", to: "fixed" } }),
-        USER,
-        AGENT,
-      ]
-    );
-    await bellRow(stale);
-    // A person moved the finding to fixed: the move its door owed.
-    const transitionId = randomUUID();
-    const at = new Date().toISOString();
-    await q(
-      `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
-       values ($1, $2::jsonb, now())`,
-      [
-        transitionId,
-        JSON.stringify({
-          transitionId,
-          subjectType: "entity",
-          subjectId: entityId,
-          entityId,
-          profileSlug: "finding",
-          role: null,
-          facetId: null,
-          property: "status",
-          from: "fixing",
-          to: "fixed",
-          fromCategory: "active",
-          category: "done",
-          actorKind: "human",
-          actorClass: "human",
-          appId: null,
-          userId: USER,
-          agentUserId: null,
-          sessionId: null,
-          proposalId: null,
-          workspaceId: null,
-          reason: null,
-          staleExpected: false,
-          occurredAt: at,
-          recordedAt: at,
-          backdated: false,
-          hold: null,
-        }),
-      ]
-    );
+    const { stale, transitionId } = await mootingMove();
 
     expect(await deliverAndRunTwice(transitionId)).toBe(1);
 
-    const [row] = (
-      await q<{ status: string }>(
-        `select status from proposals where id = $1`,
-        [stale]
-      )
-    ).rows;
-    expect(row!.status).toBe("expired");
+    expect(await statusOfProposal(stale)).toBe("expired");
     // ONE expiry owed, recording the move that retired it.
     const expiries = await owedMovesOf(stale, "expired");
     expect(expiries).toHaveLength(1);
@@ -337,38 +392,46 @@ describe("each converted rule acts once when its job is delivered twice", () => 
   });
 
   it("an import whose every proposal was declined: the run closes ONCE, by the rule", async () => {
-    const sessionId = randomUUID();
-    await q(
-      `insert into focus_sessions (id, user_id, goal, status, origin, current_stage, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
-       values ($1, $2, 'Import my notes', 'active', 'human', 'review', '[]'::jsonb, '{}', $3::jsonb, now(), now(), now())`,
-      [sessionId, USER, JSON.stringify({ intake: { door: "import" } })]
-    );
-    const id = randomUUID();
-    await q(
-      `insert into proposals (id, session_id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
-       values ($1, $2, 'entity', $3, 'import.graph', '{}'::jsonb, 'pending', $4, now(), now())`,
-      [id, sessionId, randomUUID(), USER]
-    );
-    await transitionProposal(db, {
-      to: ProposalStatus.REJECTED,
-      set: { reviewedBy: USER, reviewedAt: new Date() },
-      where: eq(proposals.id, id),
-    });
-    const [move] = await owedMovesOf(id, "rejected");
-    expect(move!.transition.sessionId).toBe(sessionId);
+    const { sessionId, moveId } = await declinedImport();
 
-    expect(await deliverAndRunTwice(move!.id)).toBe(1);
+    expect(await deliverAndRunTwice(moveId)).toBe(1);
 
-    expect(h.closes.map((c) => c.sessionId)).toEqual([sessionId]);
-    expect(h.closes[0]).toMatchObject({
+    expect(closesOf(sessionId)).toHaveLength(1);
+    expect(closesOf(sessionId)[0]).toMatchObject({
       terminalStatus: "closed",
       cause: {
         reactionId: DECLINED_IMPORT_RUN_REACTION_ID,
-        transitionId: move!.id,
+        transitionId: moveId,
       },
     });
     expect(
-      await appliedLog(DECLINED_IMPORT_RUN_REACTION_ID, move!.id)
+      await appliedLog(DECLINED_IMPORT_RUN_REACTION_ID, moveId)
     ).toHaveLength(1);
+  });
+});
+
+/**
+ * The three reactors ran whatever the chain's depth; their rules are not
+ * under the chain-depth cap (`underChainGuard: false`), so a move at the cap
+ * still settles, retires and closes. NEGATIVE CONTROL: the settle rule back
+ * under the cap, and its case goes red.
+ */
+describe("a move at the chain-depth cap still reaches each converted rule", () => {
+  it("a decided proposal at the cap: its bell is actioned", async () => {
+    const { id, moveId } = await decidedProposal(atTheCap());
+    await handleReactions({ transitionId: moveId });
+    expect(await bell(id)).toBe("actioned");
+  });
+
+  it("a mooting move at the cap: the request is expired", async () => {
+    const { stale, transitionId } = await mootingMove(atTheCap());
+    await handleReactions({ transitionId });
+    expect(await statusOfProposal(stale)).toBe("expired");
+  });
+
+  it("a declined import at the cap: the run is closed", async () => {
+    const { sessionId, moveId } = await declinedImport(atTheCap());
+    await handleReactions({ transitionId: moveId });
+    expect(closesOf(sessionId)).toHaveLength(1);
   });
 });

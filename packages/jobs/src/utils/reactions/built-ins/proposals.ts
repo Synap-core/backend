@@ -49,6 +49,11 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // Its writes are acts (a bell row, a room message): a proposal another
     // rule moved settles too.
     hearsUnchained: true,
+    // Not under the chain-depth cap, as the reactor it replaces never was:
+    // it marks bell rows and sends one room job keyed on the move, and moves
+    // nothing, so it cannot extend a loop; capped, a decision deep in a
+    // chain would stay in the bell.
+    underChainGuard: false,
     alwaysOn: {
       why: "Without it a decided proposal would stay in your bell as if it still waited on you, and its room would never hear the decision.",
     },
@@ -73,6 +78,14 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // A move an automation, a hold resume or another rule made moots
     // requests too (the reactor heard every writer); its write is an act.
     hearsUnchained: true,
+    // Not under the chain-depth cap, as the reactor it replaces never was: it
+    // only expires undecided proposals, and a proposal's expiry satisfies no
+    // other proposal (the retire rule has none for a proposal's move), so it
+    // cannot loop; capped, a moot request deep in a chain would stay pending.
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it a request a change made unnecessary would stay waiting on you until its approval failed as stale.",
+    },
     source: "built_in",
     area: "proposals",
     enabled: true,

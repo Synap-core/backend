@@ -430,8 +430,11 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
-      // W1 S2: paused, a decided proposal would stay in the bell.
+      // W1 S2: paused, a decided proposal would stay in the bell, a moot
+      // request pending, a declined import at review.
       PROPOSAL_SETTLE_REACTION_ID,
+      MOOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -678,7 +681,13 @@ describe("the guards", () => {
       BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
         (r) => r.id
       )
-    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    ).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+      // W1 S2: the three former reactors, never under the cap before.
+      PROPOSAL_SETTLE_REACTION_ID,
+      MOOT_PROPOSALS_REACTION_ID,
+      DECLINED_IMPORT_RUN_REACTION_ID,
+    ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
       source: {

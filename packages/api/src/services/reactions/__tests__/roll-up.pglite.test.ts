@@ -155,7 +155,6 @@ import {
 import { reactionEnabledStates } from "../reaction-rule-rows.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
-import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -681,21 +680,12 @@ describe('statusOf include "reactions"', () => {
         }),
         last: expect.objectContaining({ outcome: "applied" }),
       }),
-      // W1 S2: the rule that hears every move fires on each thing.
-      expect.objectContaining({
-        ruleId: MOOT_PROPOSALS_REACTION_ID,
-        role: "fires",
-      }),
     ]);
     expect(read.get(last)).toEqual([
       expect.objectContaining({
         ruleId: POST_RULE,
         role: "fires",
         whenWords: "A post moves to done or lost",
-      }),
-      expect.objectContaining({
-        ruleId: MOOT_PROPOSALS_REACTION_ID,
-        role: "fires",
       }),
     ]);
   });

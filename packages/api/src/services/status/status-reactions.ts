@@ -87,6 +87,13 @@ const EFFECT_TARGET: Record<
   close_declined_import_run: null,
 };
 
+/**
+ * W1 S2: rules the status panel does not list. The moot-retire rule hears
+ * EVERY move (`subjectType: "*"`): listed, it would sit on every subject's
+ * panel with nothing to say there, and cost each subject a log read.
+ */
+const OFF_THE_STATUS_PANEL: ReadonlySet<string> = new Set(["retire_moot"]);
+
 /** Does this rule fire when this subject moves? Pure. */
 export function ruleFiresOn(
   r: ReactionDeclaration,
@@ -201,7 +208,11 @@ export async function readStatusReactions(
           asked.profileSlug ??
           (asked.profileId ? (slugOf.get(asked.profileId) ?? null) : null),
       };
-      const fires = views.filter((v) => ruleFiresOn(v.declaration, s));
+      const fires = views.filter(
+        (v) =>
+          ruleFiresOn(v.declaration, s) &&
+          !OFF_THE_STATUS_PANEL.has(v.declaration.do.effect)
+      );
       const moves = views.filter((v) => ruleMoves(v.declaration, s));
       if (fires.length === 0 && moves.length === 0) {
         out.set(s.id, []);

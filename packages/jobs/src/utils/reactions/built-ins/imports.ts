@@ -36,6 +36,14 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     // ended session (criteria unmet, merged asks freed) still hear it, one
     // link deeper, as they heard the reactor's causeless close.
     chains: true,
+    // Not under the chain-depth cap, as the reactor it replaces never was: it
+    // closes (or commits) one import run once, through doors that re-read
+    // the run, so it cannot loop; capped, a declined import deep in a chain
+    // would stay at review.
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it an import whose every proposal you declined would stay at review instead of closing.",
+    },
     source: "built_in",
     area: "imports",
     enabled: true,
