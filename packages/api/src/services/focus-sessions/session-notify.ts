@@ -221,7 +221,7 @@ export async function readSessionDevboxJobs(
           and(
             ev.where,
             drizzleSql`${ev.c.data}->>'workflow' LIKE 'devbox %'`,
-            opts.podRecorded ? podRecordedWhere(ev.c.data) : undefined,
+            undefined,
             sessionDevFactWhere(
               row.id,
               opts.podRecorded
