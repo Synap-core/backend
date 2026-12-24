@@ -771,12 +771,21 @@ export async function buildSyncGraphOperations(
       properties: e.properties,
       // Approval registers these through the link door, so the approved
       // import carries provider link + url + connection stamp immediately.
-      externalLinks: [e.identity, ...(e.alsoIdentities ?? [])].map((id) => ({
-        provider: id.source,
-        externalId: id.externalId,
-        url: id.url,
-        connectionId: ctx.connectionId,
-      })),
+      externalLinks: [e.identity, ...(e.alsoIdentities ?? [])].map((id) => {
+        // What the source wrote, kept on the primary link when the approval
+        // creates it: a later refresh keeps a person's edit by value.
+        const syncHash =
+          id === e.identity
+            ? handlers.map((h) => h.linkSyncHash?.(e)).find((v) => !!v)
+            : undefined;
+        return {
+          provider: id.source,
+          externalId: id.externalId,
+          url: id.url,
+          connectionId: ctx.connectionId,
+          ...(syncHash ? { syncHash } : {}),
+        };
+      }),
       ...(existingId ? { existingEntityId: existingId } : {}),
     });
   }

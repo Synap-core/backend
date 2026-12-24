@@ -1108,6 +1108,13 @@ export interface CompositeCreateEntityOp {
     externalId: string;
     url?: string | null;
     connectionId?: string | null;
+    /**
+     * What the source wrote into this record, as digests the declared-record
+     * refresh reads (`entity_external_links.sync_hash`): stamped on the link
+     * when the approval creates it, so a later source change can tell the
+     * source's own values from a person's edit.
+     */
+    syncHash?: string | null;
   }>;
 }
 

@@ -247,7 +247,13 @@ export interface SyncKindHandler {
     tx: SyncWriteTx
   ): Promise<boolean>;
   /**
-   * A record this run just CREATED, in the same transaction as its creation:
+   * What the source wrote into a record it is about to create, as the text a
+   * link's `sync_hash` keeps (`declared-record-kinds.ts`): carried on the first
+   * import's operations, so the approval stamps it when it creates the link.
+   */
+  linkSyncHash?(entity: SyncGraphEntity): string | undefined;
+  /**
+   * A record this run just CREATED (a steady write), in the same transaction:
    * the kind records what the source wrote, so a later refresh can tell the
    * source's values from a person's edit (`declared-record-kinds.ts`).
    */

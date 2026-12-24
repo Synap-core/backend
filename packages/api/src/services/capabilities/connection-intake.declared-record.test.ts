@@ -122,7 +122,10 @@ beforeEach(() => {
     },
   });
   lookup.mockReset();
-  lookup.mockResolvedValue(PROPS);
+  // A pod-level read (no space lens) finds no such kind: the kind lives in spaces.
+  lookup.mockImplementation(async (_kind: string, space: string | null) =>
+    space === null ? null : PROPS
+  );
   canWrite.mockReset();
   canWrite.mockResolvedValue(true);
   writableSpaces.mockReset();

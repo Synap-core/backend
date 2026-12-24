@@ -380,6 +380,19 @@ export function serializeDigests(d: RecordDigests): string {
   return JSON.stringify({ v: 1, ...(d.t ? { t: d.t } : {}), p: d.p });
 }
 
+/** What a record read from the source holds, as the text its link keeps. */
+function incomingDigests(entity: {
+  title: string;
+  properties: Record<string, unknown>;
+}): string {
+  return serializeDigests({
+    t: digestOf(entity.title),
+    p: Object.fromEntries(
+      Object.entries(entity.properties).map(([k, v]) => [k, digestOf(v)])
+    ),
+  });
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -494,6 +507,8 @@ function declaredRecordHandler(
         landing.valueTypes
       );
     },
+    linkSyncHash: (entity) =>
+      entity.profileSlug === slug ? incomingDigests(entity) : undefined,
     async afterCreate(
       entityId: string,
       entity: SyncGraphEntity,
@@ -507,15 +522,7 @@ function declaredRecordHandler(
       await tx
         .update(entityExternalLinks)
         .set({
-          syncHash: serializeDigests({
-            t: digestOf(entity.title),
-            p: Object.fromEntries(
-              Object.entries(entity.properties).map(([k, v]) => [
-                k,
-                digestOf(v),
-              ])
-            ),
-          }),
+          syncHash: incomingDigests(entity),
         })
         .where(
           and(
