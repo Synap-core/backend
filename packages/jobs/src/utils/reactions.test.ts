@@ -286,6 +286,9 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      // W1 S3: what a session's end owes (the wake rule hears a run's end too).
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
       "focus_session",
       "playbook_run",
@@ -381,6 +384,10 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -1053,17 +1060,13 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    expect(listenedFactTypes().has("proposal.created.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["proposal.created.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
-    );
+    expect(listenedFactTypes().has("proposal.created.completed")).toBe(true);
   });
 });
