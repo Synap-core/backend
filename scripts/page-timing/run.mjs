@@ -24,8 +24,8 @@
  * packages/api surface-frame-read.ts and the SDK's podBatchLinks: queries only
  * go POST with methodOverride, which pod admin does not set).
  * A pod read that fails (status >= 400, 207, or an error inside a streamed 200
- * body, `read-errors.mjs`) makes the run `error`: a failed read is never a fast
- * time.
+ * body, `read-errors.mjs`), or that is still unfinished shortly after the
+ * signal, makes the run `error`: a failed read is never a fast time.
  *
  * Signals (the ONE table is `config.pages[].signal`, read by `waitForSignal`):
  *   aria-busy-gone  no `main [aria-busy=true]` AND `contentSelector` present;
@@ -41,7 +41,7 @@ import { homedir, loadavg, cpus } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluate, median } from "./finding-rule.mjs";
-import { settleReads, watchReads } from "./read-errors.mjs";
+import { judgeRun, settleReads, watchReads } from "./read-errors.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KEEP_NIGHTS = 30;
@@ -203,8 +203,8 @@ function factsScript() {
 
 const POLL_MS = 100;
 const SETTLE_MS = 200;
-/** How long, after the page's time is taken, its streamed bodies may take. */
-const READ_BODIES_MS = 5000;
+/** How long, after the page's time is taken, its reads in flight may take. */
+const READS_SETTLE_MS = 5000;
 
 /** Where the page is: a redirect to /login or away from the route is an error. */
 function wrongPlace(pathname, expectedPath) {
@@ -300,12 +300,13 @@ async function measureOnce(browser, config, pageCfg, storageState, allowed) {
   const state = {
     violations: [],
     failedReads: [],
-    reading: new Set(),
+    open: new Set(),
     closed: false,
     signingIn: false,
   };
   const ctl = { inflight: 0, stopped: false };
   let out;
+  let unread = [];
   try {
     context = await browser.newContext({
       storageState,
@@ -346,8 +347,7 @@ async function measureOnce(browser, config, pageCfg, storageState, allowed) {
       pageCfg.timeoutMs,
       ctl
     );
-    const unread = await settleReads(state, READ_BODIES_MS);
-    if (out.facts) out.facts.unreadBodies = unread;
+    unread = await settleReads(state, READS_SETTLE_MS);
   } catch (err) {
     // goto timeouts count as timeouts; anything else is this run's error.
     out = /Timeout/i.test(String(err?.message))
@@ -361,13 +361,7 @@ async function measureOnce(browser, config, pageCfg, storageState, allowed) {
     state.closed = true;
     await context?.close().catch(() => {});
   }
-  const problems = [
-    ...state.violations,
-    ...state.failedReads.map((r) => `failed read ${r}`),
-  ];
-  if (problems.length)
-    out = { status: "error", error: problems.slice(0, 3).join("; ") };
-  return out;
+  return judgeRun(out, { ...state, unread });
 }
 
 function seriesPath(config) {
@@ -462,6 +456,7 @@ async function main() {
           status: r.status,
           ms: r.ms ?? null,
           error: r.error,
+          unreadBodies: r.unreadBodies,
         })),
         facts: runs.find((r) => r.facts)?.facts ?? null,
       };

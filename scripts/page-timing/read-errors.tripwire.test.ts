@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  judgeRun,
   readErrors,
   settleReads,
   watchReads,
@@ -114,17 +115,37 @@ describe("failed pod reads", () => {
         listeners[event] = fn as (arg: unknown) => void;
       },
     };
-    const state: ReadState = { failedReads: [], reading: new Set() };
+    const state: ReadState = { failedReads: [], open: new Set() };
     watchReads(page, state);
-    listeners.response!({
+    const request = {
       url: () =>
         "https://pod.test/trpc/projects.adminList,signals.list?batch=1",
+    };
+    listeners.request!(request);
+    listeners.response!({
+      url: request.url,
+      request: () => request,
       status: () => 200,
       text: async () => "<html>busy</html>",
     });
-    expect(await settleReads(state, 1000)).toBe(0);
+    expect(await settleReads(state, 1000)).toEqual([]);
     expect(state.failedReads).toEqual([
       "/trpc/projects.adminList,signals.list: unreadable body",
     ]);
+    // Asked, no answer yet: still in flight, and said so.
+    listeners.request!({ url: () => "https://pod.test/trpc/views.execute" });
+    expect(await settleReads(state, 50)).toEqual(["/trpc/views.execute"]);
+  });
+
+  it("a run with an unfinished read is an error, never ok", () => {
+    const clean = { violations: [], failedReads: [], unread: [] };
+    const ok = { status: "ok" as const, ms: 900 };
+    expect(judgeRun(ok, clean)).toEqual({ ...ok, unreadBodies: 0 });
+    const unread = ["/trpc/views.execute"];
+    expect(judgeRun(ok, { ...clean, unread })).toEqual({
+      status: "error",
+      error: "unread /trpc/views.execute",
+      unreadBodies: 1,
+    });
   });
 });

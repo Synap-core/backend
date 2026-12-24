@@ -6,7 +6,8 @@ export interface ReadError {
 }
 export interface ReadState {
   failedReads: string[];
-  reading: Set<Promise<void>>;
+  /** Pod reads asked and not finished yet. */
+  open: Set<{ url(): string }>;
   /** The context is closing: a body lost now is ours, not the pod's. */
   closed?: boolean;
 }
@@ -15,4 +16,13 @@ export function watchReads(
   page: { on(event: string, listener: (arg: never) => void): unknown },
   state: ReadState
 ): void;
-export function settleReads(state: ReadState, ms: number): Promise<number>;
+export function settleReads(state: ReadState, ms: number): Promise<string[]>;
+export interface RunResult {
+  status: "ok" | "timeout" | "error" | "no-signal";
+  ms?: number;
+  error?: string;
+}
+export function judgeRun(
+  out: RunResult,
+  found: { violations: string[]; failedReads: string[]; unread: string[] }
+): RunResult & { unreadBodies: number };

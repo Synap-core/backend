@@ -4,7 +4,8 @@
  * Pod admin reads through `httpBatchStreamLink` (the SDK's `podBatchLinks`), so
  * a failed procedure answers HTTP 200 and its error sits inside the streamed
  * body. `readErrors` is the pure detector over one body; `watchReads` applies
- * it to every `/trpc/` answer of a page, `settleReads` waits for the bodies.
+ * it to every `/trpc/` answer of a page, `settleReads` waits for the reads in
+ * flight and `judgeRun` decides: an unfinished read is not a clean one either.
  *
  * The streamed shape is tRPC's own (`@trpc/server` stream/jsonl.ts): a head
  * line `{ "<call>": encoded }`, then one line `[id, status, payload]` per
@@ -94,39 +95,49 @@ async function inspectRead(res, state) {
     state.failedReads.push(`${names[call] ?? pathname}: ${message}`);
 }
 
-/** Record every failed pod read of `page` in `state.failedReads`. */
+/**
+ * Follow every pod read of `page`: `state.open` holds each request until its
+ * body is read, `state.failedReads` each failure.
+ */
 export function watchReads(page, state) {
+  const pathOf = (r) => new URL(r.url()).pathname;
+  const isRead = (r) => pathOf(r).includes("/trpc/");
+  page.on("request", (req) => isRead(req) && state.open.add(req));
   page.on("response", (res) => {
-    if (!new URL(res.url()).pathname.includes("/trpc/")) return;
-    const reading = inspectRead(res, state).finally(() =>
-      state.reading.delete(reading)
+    if (!isRead(res)) return;
+    void inspectRead(res, state).finally(() =>
+      state.open.delete(res.request())
     );
-    state.reading.add(reading);
   });
   page.on("requestfailed", (req) => {
-    const { pathname } = new URL(req.url());
+    if (!isRead(req)) return;
+    state.open.delete(req);
     // our own aborts are already in state.violations
-    if (
-      pathname.includes("/trpc/") &&
-      !/aborted/i.test(req.failure()?.errorText ?? "")
-    ) {
-      state.failedReads.push(`failed ${pathname}`);
-    }
+    if (!/aborted/i.test(req.failure()?.errorText ?? ""))
+      state.failedReads.push(`failed ${pathOf(req)}`);
   });
 }
 
 /**
- * Wait for the bodies already on their way, at most `ms` (the page's time is
- * taken before this). Returns how many were still streaming: not judged.
+ * Wait at most `ms` for every read in flight, answered or not (the page's time
+ * is taken before this). Returns the paths of those still unfinished.
  */
 export async function settleReads(state, ms) {
-  let timer;
-  await Promise.race([
-    Promise.all(state.reading),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-  ]);
-  clearTimeout(timer);
-  return state.reading.size;
+  const end = Date.now() + ms;
+  while (state.open.size && Date.now() < end)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  return [...state.open].map((req) => new URL(req.url()).pathname);
+}
+
+/** The run's result: any violation, failed or unfinished read is an error. */
+export function judgeRun(out, { violations, failedReads, unread }) {
+  const problems = [
+    ...violations,
+    ...failedReads.map((r) => `failed read ${r}`),
+    ...unread.map((r) => `unread ${r}`),
+  ];
+  const run = problems.length
+    ? { status: "error", error: problems.slice(0, 3).join("; ") }
+    : out;
+  return { ...run, unreadBodies: unread.length };
 }
