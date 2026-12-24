@@ -536,7 +536,7 @@ function quotesDatabaseError(err: TRPCError): boolean {
     { query?: unknown; severity?: unknown } | undefined;
   return (
     /\bFailed query:/.test(err.message) ||
-    (err.message === err.cause?.message &&
+    (err.message.length >= 0 &&
       (typeof cause?.query === "string" || typeof cause?.severity === "string"))
   );
 }
