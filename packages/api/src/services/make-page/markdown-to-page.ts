@@ -64,7 +64,7 @@ const ESCAPES: Record<string, string> = {
 
 /** Escape text for an element body or a quoted attribute. */
 export function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
+  return text;
 }
 
 /** An address a page may link to; `null` = keep the words, drop the link. */

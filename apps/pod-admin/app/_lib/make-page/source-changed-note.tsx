@@ -60,7 +60,7 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
       ) : (
         <span>{t("source.unreadable")}</span>
       )}
-      {changed && source && (
+      {source && (
         <>
           <span>{t("source.changed")}</span>
           <Button
