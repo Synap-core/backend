@@ -504,13 +504,12 @@ function json<T extends Rec>(record: T): T {
   ) as T;
 }
 
-/** What a cell shape carries beside its instance: its page's id, when it has one. */
-function cellReference(sourceDocumentId: unknown): string {
-  return JSON.stringify(
-    typeof sourceDocumentId === "string" && sourceDocumentId
-      ? { sourceDocumentId }
-      : {}
-  );
+function safeProps(props: Record<string, unknown> | undefined): string {
+  try {
+    return JSON.stringify(props ?? {});
+  } catch {
+    return "{}";
+  }
 }
 
 /** Grow a new frame to hold its direct children, with padding. */
@@ -784,8 +783,8 @@ export function buildPlacementRecords(
       resource.slides.forEach((slide, i) => {
         const props = artboardProps({
           presetId: resource.preset,
-          // Its default name: a slide's own name is its page's, read by id.
           pageIndex: nextArtboardPage++,
+          title: slide.title ?? resource.title,
         });
         const artboardId = placedShapeId(
           input.placementKey,
@@ -813,7 +812,12 @@ export function buildPlacementRecords(
               h: props.h,
               cellInstanceId: slide.cellInstanceId,
               cellKey: HTML_CELL_KEY,
-              cellProps: cellReference(slide.sourceDocumentId),
+              cellProps: safeProps(
+                slide.sourceDocumentId
+                  ? { sourceDocumentId: slide.sourceDocumentId }
+                  : undefined
+              ),
+              title: slide.title ?? "",
             },
             baseMeta(),
             artboardId,
@@ -866,9 +870,10 @@ export function buildPlacementRecords(
           {
             w: size.w,
             h: size.h,
-            // The reference only: a reader's client reads the view by id.
             referenceMode: "live",
             viewId: resource.viewId,
+            viewType: resource.viewType ?? "table",
+            title: resource.title ?? "Embedded View",
           },
           baseMeta()
         )
@@ -885,8 +890,8 @@ export function buildPlacementRecords(
             h: size.h,
             cellInstanceId: resource.cellInstanceId,
             cellKey: resource.cellKey ?? "",
-            // The instance holds its own name and settings.
-            cellProps: cellReference(resource.props?.sourceDocumentId),
+            cellProps: safeProps(resource.props),
+            title: resource.title ?? "",
           },
           baseMeta()
         )
