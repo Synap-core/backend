@@ -459,6 +459,15 @@ export interface InstalledStandaloneRow {
 }
 
 /**
+ * One of Synap's own skills a person edited: its "catalog" is what the pod's
+ * software ships (`ensure-system-skills.ts`), its slug the skill's.
+ */
+export const isSystemSkillSource = (
+  source: Pick<MarketSource, "packageSlug">
+): boolean => source.packageSlug.startsWith("system/");
+export const NOT_SHIPPED = "Synap no longer ships this skill: it is yours.";
+
+/**
  * One installed row resolved against its package's CURRENT catalog entry:
  * `live` and `desired` cover exactly the baseline's managed keys, ready for
  * `threeWayMergeFields(live, source.baseline, desired)`. The reconcile, the
@@ -468,8 +477,11 @@ export interface InstalledStandaloneRow {
 export interface ResolvedStandaloneRow extends InstalledStandaloneRow {
   catalogVersion: string | null;
   catalogName: string;
-  /** The catalog row the definition was read from (its source and vendor). */
-  catalogEntry: CatalogCacheRowFull;
+  /**
+   * The catalog row the definition was read from (its source and vendor).
+   * Absent for one of Synap's own skills: the software ships it.
+   */
+  catalogEntry?: CatalogCacheRowFull;
   live: Record<string, unknown>;
   desired: Record<string, unknown>;
 }
@@ -480,6 +492,23 @@ export async function resolveInstalledRow(
   { ok: true; resolved: ResolvedStandaloneRow } | { ok: false; reason: string }
 > {
   const { adapter, row, source } = installed;
+  if (isSystemSkillSource(source)) {
+    const { shippedSystemSkill } = await import("./ensure-system-skills.js");
+    const shipped = shippedSystemSkill(source.packageSlug);
+    if (!shipped) return { ok: false, reason: NOT_SHIPPED };
+    return {
+      ok: true,
+      resolved: {
+        ...installed,
+        catalogVersion: shipped.version,
+        catalogName: shipped.name,
+        live: Object.fromEntries(
+          Object.keys(shipped.words).map((k) => [k, row[k]])
+        ),
+        desired: shipped.words,
+      },
+    };
+  }
   const name = (row.name as string) ?? "";
   // Resolve the source package's CURRENT definition. Cache row first (for
   // its `source`/`version`); a MISS (private package not in the public
@@ -706,7 +735,8 @@ export async function reconcileStandaloneConfigsToTemplates(
           threeWayMergeFields(live, source.baseline, desired),
           waits
             ? Object.keys(live)
-            : (adapter.heldFields?.(row, live, desired, catalogEntry) ??
+            : ((catalogEntry &&
+                adapter.heldFields?.(row, live, desired, catalogEntry)) ??
                 adapter.manualFields),
           live,
           source.baseline
