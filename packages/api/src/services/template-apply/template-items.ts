@@ -920,8 +920,9 @@ export function itemsWaiting(
   );
   return itemChoices({
     ...items,
-    // Asked with its move: alone, only once the move is answered.
-    moves: items.moves.map((m) => (seen.has(m.id) ? m : { ...m, own: [] })),
+    // An automation is asked with its move and never waits alone: without a
+    // tick it stays where it is, and keeps running.
+    moves: items.moves.map((m) => ({ ...m, own: [] })),
     // One it no longer ships stays as it is: nothing waits on that.
     removed: [],
   })

@@ -2507,10 +2507,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         expect(JSON.stringify(plan.spaces)).toContain(
           "You are not in that space."
         );
-        // An apply without a page says it too, and is done.
         const told = (await page.yes({})) as { warning?: string };
-        expect(told.warning).toContain("You are not in that space.");
-        expect(await offered()).toBe(false);
+        // One without a page says it too; the owner read it on theirs.
+        if (page === pages["the whole-space page"])
+          expect(told.warning).toContain("You are not in that space.");
+        expect(await page.done()).toBe(true);
       });
     });
 
