@@ -35,7 +35,7 @@ export function NewRecordSheet({
 }: {
   slug: string;
   name: string;
-  /** The space it is made from (a space's Home); none on the kind's page. */
+  /** The space it is made from (its Home, or the kind's page opened in it). */
   workspaceId?: string;
   onClose: () => void;
 }) {
