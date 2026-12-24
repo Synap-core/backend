@@ -16,13 +16,14 @@ import {
   templateItemKey,
   workspaces,
 } from "@synap/database";
-import { workerWhen } from "@synap-core/types/workers";
+import { workerWhen } from "@synap-core/types/workers/words";
 
 import {
   activatorKey,
   readPlaybookProcess,
 } from "../../schemas/playbook-process.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { readMarketSource } from "../capabilities/market-source.js";
 import {
   ruleIsOff,
   ruleRunsAsCompiled,
@@ -35,7 +36,6 @@ import {
 } from "./playbook-activators.js";
 import {
   planPlaybookReconcile,
-  readMarketSource,
   type PlaybookReconcilePlan,
 } from "./playbook-market-source.js";
 
