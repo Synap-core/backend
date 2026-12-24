@@ -20,6 +20,9 @@ import { readStoredEnumOptions } from "./property-enum.js";
 import { KNOWLEDGE_FORMS } from "./knowledge-contract.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 
+const OLD_DESCRIPTION =
+  "Reusable insights and cautions, with evidence and related graph entities.";
+
 const h = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("../client-pg.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -73,18 +76,23 @@ async function linksOf(profileId: string) {
     .where(eq(schema.profileProperties.profileId, profileId));
 }
 
-async function expectSpecifiedContract() {
+async function expectSpecifiedContract(oldPod = false) {
   const knowledge = await profileBySlug("knowledge");
   expect(knowledge).toBeTruthy();
   const description = (knowledge.uiHints as { description?: string })
     .description;
-  expect(description).toMatch(/fact/);
-  expect(description).toMatch(/caution/);
-  expect(description).toMatch(/convention/);
-  // What it is NOT — the routing rule, on the profile itself.
-  expect(description).toMatch(/Not knowledge/);
-  expect(description).toMatch(/\(issue\)/);
-  expect(description).toMatch(/\(decision\)/);
+  if (oldPod) {
+    // A start never rewrites what a pod holds that differs from Synap's text.
+    expect(description).toBe(OLD_DESCRIPTION);
+  } else {
+    expect(description).toMatch(/fact/);
+    expect(description).toMatch(/caution/);
+    expect(description).toMatch(/convention/);
+    // What it is NOT — the routing rule, on the profile itself.
+    expect(description).toMatch(/Not knowledge/);
+    expect(description).toMatch(/\(issue\)/);
+    expect(description).toMatch(/\(decision\)/);
+  }
 
   const links = await linksOf(knowledge.id);
   const by = (slug: string) => {
@@ -94,17 +102,35 @@ async function expectSpecifiedContract() {
   };
 
   expect(by("knowledgeForm").required).toBe(true);
-  expect(by("knowledgeForm").constraints.enum).toEqual([
-    "fact",
-    "caution",
-    "convention",
-  ]);
-  // The seed's literal and the contract's forms are one set.
-  expect(by("knowledgeForm").constraints.enum).toEqual([...KNOWLEDGE_FORMS]);
+  if (oldPod) {
+    // The choices code writes arrive; the person's old one stays.
+    expect(by("knowledgeForm").constraints.enum).toEqual([
+      "insight",
+      "caution",
+      "fact",
+      "convention",
+    ]);
+    for (const form of KNOWLEDGE_FORMS)
+      expect(by("knowledgeForm").constraints.enum).toContain(form);
+  } else {
+    expect(by("knowledgeForm").constraints.enum).toEqual([
+      "fact",
+      "caution",
+      "convention",
+    ]);
+    // The seed's literal and the contract's forms are one set.
+    expect(by("knowledgeForm").constraints.enum).toEqual([...KNOWLEDGE_FORMS]);
+  }
 
   const claim = by("ek_claim");
-  expect(claim.required).toBe(true);
-  expect(claim.uiHints.label).toBe("Claim");
+  if (oldPod) {
+    // Not rewritten: the pod's own label and "not required" stay.
+    expect(claim.required).toBe(false);
+    expect(claim.uiHints.label).toBe("Summary");
+  } else {
+    expect(claim.required).toBe(true);
+    expect(claim.uiHints.label).toBe("Claim");
+  }
 
   const verifiedAt = by("verifiedAt");
   expect(verifiedAt.valueType).toBe("date");
@@ -160,7 +186,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     await expectSpecifiedContract();
   }, 120_000);
 
-  it("converges a pod seeded by the old contract, then changes nothing", async () => {
+  it("an old pod gets the choices code writes, keeps its own text, then changes nothing", async () => {
     const knowledge = await profileBySlug("knowledge");
     // Rewind to the pre-narrowing state the live pods hold.
     await db
@@ -168,8 +194,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
       .set({
         uiHints: {
           ...(knowledge.uiHints as object),
-          description:
-            "Reusable insights and cautions, with evidence and related graph entities.",
+          description: OLD_DESCRIPTION,
         },
       })
       .where(eq(schema.profiles.id, knowledge.id));
@@ -233,7 +258,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
 
     const first = await ensureSystemProfiles();
     expect(first.error, first.error).toBeUndefined();
-    await expectSpecifiedContract();
+    await expectSpecifiedContract(true);
 
     const defsBefore = await db.select().from(schema.propertyDefs);
     const second = await ensureSystemProfiles();
@@ -243,7 +268,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     expect(second.linksCreated).toBe(0);
     const defsAfter = await db.select().from(schema.propertyDefs);
     expect(defsAfter).toHaveLength(defsBefore.length);
-    await expectSpecifiedContract();
+    await expectSpecifiedContract(true);
   }, 120_000);
 
   it("the entity door: a new claimless write is refused; a historic row stays updatable", async () => {
