@@ -193,8 +193,11 @@ function spaceVerdict(
     : verdict(installedVersion, latestVersion, whyNoLatest);
 }
 
-/** Spaces: each one's template and the overlay packs composed onto it. */
-async function workspacePackages(): Promise<InstalledPackage[]> {
+/**
+ * Spaces: each one's template and the overlay packs composed onto it, one
+ * entry PER SPACE (`listInstalledPackages` merges them by template).
+ */
+export async function listSpacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
     .select({
       id: workspaces.id,
@@ -483,7 +486,7 @@ async function rendererBundlePackages(): Promise<InstalledPackage[]> {
  */
 export async function listInstalledPackages(): Promise<InstalledPackage[]> {
   const all = [
-    ...(await workspacePackages()),
+    ...(await listSpacePackages()),
     ...(await capabilityPackages()),
     ...(await standalonePackages()),
     ...(await rendererBundlePackages()),

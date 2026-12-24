@@ -59,6 +59,7 @@ import {
   ACCESS_REQUEST_SCAN_LIMIT,
   type AccessRequestHalf,
 } from "./access-requests.js";
+import { nameRealisedDecisions } from "./decision-realised.js";
 
 export async function listProposedDecisionsPerson(args: {
   userId: string;
@@ -154,6 +155,7 @@ export async function listProposedDecisionsPerson(args: {
   const zone = scanned.some((r) => r.answerBy)
     ? await personTimeZone(db, args.userId)
     : null;
+  const realised = await nameRealisedDecisions(args.userId, scanned);
 
   return {
     rows: scanned
@@ -168,6 +170,7 @@ export async function listProposedDecisionsPerson(args: {
           landedAt: new Date(r.createdAt),
           ...(dueAt ? { dueAt } : {}),
           ...(waited.has(r.id) ? { holdsLiveWork: true as const } : {}),
+          ...(realised.has(r.id) ? { realised: true as const } : {}),
         };
       }),
     truncated: rows.length > ACCESS_REQUEST_SCAN_LIMIT,

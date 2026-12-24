@@ -35,6 +35,10 @@ export interface SpaceUpdateChanges {
   documentsAdded: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
+  /** The space has its own of this name: the template's is not added. */
+  automationsTheirs?: string[];
+  /** Each runs a playbook that is not the template's: left out. */
+  automationsRunTheirs?: string[];
   /** Synap's defaults only: automations nobody changed, brought up to date. */
   automationsUpdated?: string[];
   /** Synap's defaults only. */
@@ -42,11 +46,20 @@ export interface SpaceUpdateChanges {
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
-  playbooksUpdated: Array<{ name: string; fields: string[] }>;
+  playbooksUpdated: Array<{
+    name: string;
+    fields: string[];
+    /** What it may use from then on, each by its name. */
+    toolsAdded?: string[];
+  }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
+  /** The template's playbooks whose name one here already has: left as it is. */
+  playbooksYours?: string[];
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Removed here, or widening who reaches a type: only a person's own tick. */
+  leftForThem?: string[];
   /** Items taken over from another template. */
   itemsMoved?: Array<{
     what: "playbook" | "view";
@@ -67,6 +80,10 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -202,6 +219,14 @@ export function spaceUpdatePreviewRows(
       )
     );
   }
+  if (c.leftForThem?.length) {
+    changed = true;
+    row(
+      "leftForThem",
+      "Not brought by this update (a person takes each on the update's page)",
+      c.leftForThem
+    );
+  }
   for (const [path, label, items] of added) {
     if (items.length === 0) continue;
     changed = true;
@@ -264,12 +289,48 @@ export function spaceUpdatePreviewRows(
       c.choicesChanged
     );
   }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
+    );
+  }
+  if (c.layerTwo?.leftOut?.length) {
+    changed = true;
+    row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
   if (c.fieldsLeft.length > 0) {
     changed = true;
     row(
       "fieldsLeft",
       "Fields left as they are (their type differs from the template's)",
       c.fieldsLeft
+    );
+  }
+  if (c.automationsTheirs?.length) {
+    changed = true;
+    row(
+      "automationsTheirs",
+      "Automations not added: you already have one of this name",
+      c.automationsTheirs
+    );
+  }
+  if (c.automationsRunTheirs?.length) {
+    changed = true;
+    row(
+      "automationsRunTheirs",
+      "Automations left out: each runs a playbook you made yourself",
+      c.automationsRunTheirs
     );
   }
   if (c.automationsReplaced.length > 0) {
@@ -298,7 +359,12 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
+      c.playbooksUpdated.map((p) => {
+        const line = `${p.name} (${fieldList(p.fields)})`;
+        return p.toolsAdded?.length
+          ? `${line}. It may also use: ${list(p.toolsAdded)}`
+          : line;
+      })
     );
   }
   if (c.playbooksKept.length > 0) {
@@ -307,6 +373,14 @@ export function spaceUpdatePreviewRows(
       "playbooksKept",
       "Playbook edits kept",
       c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
+    );
+  }
+  if (c.playbooksYours?.length) {
+    changed = true;
+    row(
+      "playbooksYours",
+      "Playbooks not added: you already have one of this name",
+      c.playbooksYours
     );
   }
   if (!changed)

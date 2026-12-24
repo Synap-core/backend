@@ -168,7 +168,11 @@ import {
   readRequestRunFence,
   runnerMachineSql,
 } from "./run-fence.js";
-import { liftSessionBlocks, oweSessionBlocked } from "./session-blocks.js";
+import {
+  liftSessionBlocks,
+  openSessionBlock,
+  readOpenBlocks,
+} from "./session-blocks.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -235,7 +239,10 @@ async function oweRunEnded(
       agentUserId: p.agentUserId,
       verdict,
       // Why, with the verdict (0537): never without one.
-      reason: verdict && p.run.reason ? redactSecrets(p.run.reason) : null,
+      reason: (() => {
+        const reason = runEndReason(p.run);
+        return reason ? redactSecrets(reason) : null;
+      })(),
       exitCode,
       launchedBy: p.run.launchedBy ?? null,
       personAskOpen: session.personAskOpen === true,
@@ -243,6 +250,37 @@ async function oweRunEnded(
     },
     delivery: "full",
   });
+}
+
+/**
+ * The reason code a FAILED end carries when the runner gave none
+ * (`<CODE>: <message>`, the same shape as {@link runReasonCode} reads). Not a
+ * cannot-run code: `heldCannotRunCodeOfReason` does not know it, so it holds
+ * nothing; it only makes the blank a named, visible state.
+ */
+export const NO_REASON_REPORTED = "no_reason_reported";
+
+/**
+ * The reason a run's end is stored, served and owed with (0537): the
+ * runner's own words; or, for a FAILED verdict that came with none (blank),
+ * a plain "ended with exit code N, the runner gave no reason" under
+ * {@link NO_REASON_REPORTED}, so the room never shows a blank failure. null
+ * = no verdict (never a reason without one), or a verdict that needs none.
+ */
+export function runEndReason(
+  run:
+    | Pick<
+        NonNullable<ReturnType<typeof getRequestRunReport>>,
+        "verdict" | "reason" | "exitCode"
+      >
+    | null
+    | undefined
+): string | null {
+  if (!run?.verdict) return null;
+  if (run.reason && run.reason.trim()) return run.reason;
+  if (run.verdict !== "failed") return null;
+  const exit = run.exitCode ? `exit code ${run.exitCode}` : "no exit code";
+  return `${NO_REASON_REPORTED}: the run ended failed with ${exit} and the runner gave no reason`;
 }
 
 /**
@@ -286,7 +324,7 @@ async function settleRunBlocks(
   const code = runReasonCode(p.run);
   const block = code ? blockOfCannotRun(code, "run_refused") : null;
   if (!block) return [];
-  const owed = await oweSessionBlocked(tx, {
+  const owed = await openSessionBlock(tx, {
     sessionId: p.sessionId,
     block,
     agentUserId: p.agentUserId,
@@ -376,7 +414,7 @@ export async function recordRunPassReason(
       }
       const block = blockOfCannotRun(p.code, "run_refused");
       const opened = block
-        ? await oweSessionBlocked(tx, {
+        ? await openSessionBlock(tx, {
             sessionId: p.sessionId,
             block,
             agentUserId: p.agentUserId ?? null,
@@ -392,6 +430,36 @@ export async function recordRunPassReason(
       "run pass reason not recorded (non-fatal)"
     );
     return 0;
+  }
+}
+
+/**
+ * The agent a session waited on has a run on it now: its "never started" block
+ * is lifted at once (the sweep, `session-block-sweep.ts`, is the backstop).
+ * Never throws.
+ */
+async function liftNeverStarted(
+  sessionId: string,
+  agentUserId: string
+): Promise<void> {
+  try {
+    const waited = (await readOpenBlocks([sessionId])).some(
+      (b) => b.what === "never_started" && b.agentUserId === agentUserId
+    );
+    if (!waited) return;
+    const owed = await db.transaction((tx) =>
+      liftSessionBlocks(tx, {
+        sessionId,
+        match: { what: ["never_started"] },
+        cause: "run_started",
+      })
+    );
+    if (owed.length > 0) await dispatchOwed(owed);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "session runner: the never-started block was not lifted (the sweep will)"
+    );
   }
 }
 
@@ -550,12 +618,12 @@ export async function stampSessionRunner(p: {
         ...(run?.verdict && ofThisRun
           ? {
               verdict: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.verdict}::text END`,
-              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.reason ?? null}::text END`,
+              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runEndReason(run)}::text END`,
               reasonCode: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runReasonCode(run)}::text END`,
             }
           : {
               verdict: run?.verdict ?? null,
-              verdictReason: run?.verdict ? (run.reason ?? null) : null,
+              verdictReason: runEndReason(run),
               reasonCode: runReasonCode(run),
             }),
         launchedBy: run?.launchedBy ?? null,
@@ -618,6 +686,7 @@ export async function stampSessionRunner(p: {
     // The row may have moved (a revived `ended`): the next report is news.
     if (written.length > 0) {
       lastReported.delete(`${clientKey}\u0000${proc?.key ?? ""}`);
+      if (agentUserId) await liftNeverStarted(p.sessionId, agentUserId);
     }
     // An agent waiting on the session's answers is working it: its claim on
     // the run handed to it. A replaced run (0510) claims nothing.
@@ -852,7 +921,7 @@ export async function reportRunnerState(
           ...(ended && run?.verdict
             ? {
                 verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
-                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${runEndReason(run)}::text ELSE ${sessionRunners.verdictReason} END`,
               }
             : {}),
           // Why it cannot run (0557): only a held code its end names, never
@@ -883,7 +952,7 @@ export async function reportRunnerState(
             // is still news.
             ended ? undefined : runnerLiveSql(),
             ended && endSaid
-              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
+              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${runEndReason(run)}::text` : drizzleSql``})`
               : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
             or(
               isNull(sessionRunners.stateReportedAt),

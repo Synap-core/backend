@@ -1219,6 +1219,42 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
     expect(state?.failedLayer).toBeUndefined();
   });
 
+  it("a pack with an automation that could not be created: the reply names it, with why", async () => {
+    const id = await base("overlay-base-e", {
+      version: "b-1",
+      state: "active",
+    });
+    const reply = await applyTemplate({
+      definition: {
+        ...body(pack),
+        automations: [
+          {
+            name: "Weekly run",
+            triggerType: "manual",
+            triggerConfig: {},
+            flowDefinition: {
+              nodes: [
+                {
+                  id: "run",
+                  type: "playbook_run",
+                  position: { x: 0, y: 0 },
+                  data: { playbookName: "Nowhere" },
+                },
+              ],
+              edges: [],
+            },
+          },
+        ],
+      } as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(reply.warning).toMatch(/automations:Weekly run: /);
+  });
+
   it("a pack whose layer 2 throws: the base's own record is untouched", async () => {
     const id = await base("overlay-base-b", {
       version: "b-1",
@@ -2167,7 +2203,6 @@ describe("a template installed fresh takes over items another one holds", () => 
     ]);
     await applyItemChoices({
       userId: OWNER,
-      packageSlug: NEW,
       ids,
       spaces: [waits],
     });

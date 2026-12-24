@@ -197,6 +197,7 @@ export async function readBaseDefaultsChanges(input: {
       userId,
       definition: d,
       seedAutomations,
+      accepted: "install",
       dryRun: true,
     });
   const missing = await dryRun(definition, true).then((r) => ({
@@ -272,6 +273,7 @@ export async function reconcileBaseDefaults(input: {
       userId,
       definition,
       seedAutomations: true,
+      accepted: "install",
     });
     await record(workspaceId, {
       version: baseDefaultsVersion(base),
@@ -400,6 +402,7 @@ async function acceptBaseDefaults(input: {
       userId,
       definition,
       seedAutomations,
+      accepted: "install",
     });
   await run(c.known, "untouched");
   if (c.automationsAdded.length > 0) await run(c.fresh, true);

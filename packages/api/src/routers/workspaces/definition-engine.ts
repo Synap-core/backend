@@ -1108,6 +1108,7 @@ export const definitionEngineProcedures = {
           workspaceId: input.workspaceId,
           userId: ctx.userId,
           definition: input.definition as unknown as WorkspaceDefinitionInput,
+          accepted: "update",
           dryRun: true,
         });
 

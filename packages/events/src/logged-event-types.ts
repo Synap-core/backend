@@ -1227,6 +1227,22 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // Owed by the move of a goal, in its transaction. Named outside the grammar
+  // on purpose: pod sync sends every `.completed` row, and this one is read
+  // by the undo alone (`OWN_READER_EVENT_TYPES`, @synap/database).
+  TRACK_MOVE_RECORDED: {
+    type: "track.move.recorded",
+    label: "Goal move recorded",
+    domain: "Tracks",
+    description:
+      "What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it.",
+    subject: { type: "track", id: "the goal" },
+    payload: P.TrackMoveRecordedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   WAIT_SUPERSEDED: {
     type: "wait.superseded",
     label: "Wait superseded",

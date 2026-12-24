@@ -934,6 +934,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
   "system.capability_update_available": { door: "capabilities:updates" },
+  "space.update_waiting": { door: "capabilities:updates" },
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",
@@ -2306,6 +2307,8 @@ export interface LandedNeedSignalInput {
   dueAt?: Date;
   /** A decision's: an open session waits on it. */
   holdsLiveWork?: true;
+  /** A decision's: what carries it out was seen (`decision-realised.ts`). */
+  realised?: true;
 }
 
 /**
@@ -2316,10 +2319,11 @@ const DECISION_DUE_NEAR_MS = windowMs("decisionTimeoutHorizon");
 
 /**
  * A proposed decision keeps a headline card of its own only when it is due
- * (past or near) or holds up live work (plan 54c5b2d0 §5, option C). Pure.
+ * (past or near), holds up live work (plan 54c5b2d0 §5, option C), or is ready
+ * to accept because what carries it out was seen. Pure.
  */
 function decisionNeedsItsCard(row: LandedNeedSignalInput, now: Date): boolean {
-  if (row.holdsLiveWork) return true;
+  if (row.holdsLiveWork || row.realised) return true;
   return (
     !!row.dueAt && row.dueAt.getTime() - now.getTime() <= DECISION_DUE_NEAR_MS
   );
@@ -2415,6 +2419,8 @@ function accessRequestSignal(args: {
   now: Date;
   /** What approving it does (default `connect`; a key request CREATES a key). */
   action?: string;
+  /** The card's own action, when the target and verb do not say it. */
+  does?: NeedsYouAction;
 }): Signal {
   const signal: Signal = {
     id: args.id,
@@ -2442,7 +2448,7 @@ function accessRequestSignal(args: {
   };
   return built(
     signal,
-    accessAction(args.target.kind, args.action ?? "connect")
+    args.does ?? accessAction(args.target.kind, args.action ?? "connect")
   );
 }
 
@@ -2610,7 +2616,8 @@ export function signalFromBrokenConnection(
  * A landed object whose next step is the person's → one row: "Turn on
  * Automation "Weekly digest"", "Decide Decision "Pricing model"". Its door is
  * the object, where that step is taken; it stays while the step does (the
- * read derives it each time), with no lifetime.
+ * read derives it each time), with no lifetime. A decision whose work was seen
+ * done is accepted from the card itself (never auto-accepted: e82f81f4).
  */
 export function signalFromLandedNeed(
   row: LandedNeedSignalInput,
@@ -2625,6 +2632,15 @@ export function signalFromLandedNeed(
     lifetimeHours: null,
     now,
     action: row.action,
+    ...(row.realised
+      ? {
+          does: doorTo(
+            "decision:accept",
+            resolveActionLabel("accept"),
+            "target:open"
+          ),
+        }
+      : {}),
   });
 }
 
