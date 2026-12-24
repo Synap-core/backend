@@ -60,6 +60,10 @@ export type Edit =
   | { do: "deleteField"; kind: string; field: string }
   | { do: "addField"; kind: string; field: string; label: string }
   | { do: "deleteType"; kind: string }
+  /** What a type says about itself (`description`), or its look. */
+  | { do: "clearType"; kind: string; clear: "description" | "presentation" }
+  /** What a new record says in a field, or where its path starts. */
+  | { do: "clearStart"; kind: string; field: string }
   /** Their own type, with a name the new version also gives to one. */
   | { do: "ownType"; slug: string; name: string }
   | { do: "editPlaybook"; playbook: string; set: Json }
@@ -183,6 +187,20 @@ async function fieldRows(
     [field, kind, s.id]
   );
 }
+
+const startsOf = (s: Space, kind: string, field: string) =>
+  s.q<{ id: string; path: boolean; starts: unknown; constraints: Json | null }>(
+    `select d.id, l.is_lifecycle as path, d.constraints,
+            case when l.is_lifecycle then l.default_value
+                 else d.constraints->'defaultValue' end as starts
+       from property_defs d
+       join profile_properties l on l.property_def_id = d.id
+       join profiles p on p.id = l.profile_id
+      where d.slug = $1 and p.slug = $2 and p.is_active
+        and (d.workspace_id = $3 or d.workspace_id is null)
+      order by d.id`,
+    [field, kind, s.id]
+  );
 
 const optionsOf = (r: FieldRow): Option[] =>
   r.constraints?.enumOptions ??
@@ -511,6 +529,36 @@ export async function make(s: Space, e: Edit): Promise<void> {
       });
       return;
     }
+    case "clearType": {
+      const id = await kindId(s, e.kind);
+      const [row] = await s.q<{ hints: Json | null }>(
+        `select ui_hints as hints from profiles where id = $1`,
+        [id]
+      );
+      const { [e.clear]: had, ...rest } = row!.hints ?? {};
+      if (had == null) throw new Error(`edits: "${e.kind}" says none`);
+      await s.app.profiles.update({ id, uiHints: rest });
+      return;
+    }
+    case "clearStart": {
+      const rows = await startsOf(s, e.kind, e.field);
+      const r = one(
+        rows.filter((x) => x.starts != null),
+        `starting value of "${e.field}"`
+      );
+      if (r.path)
+        await s.app.propertyDefs.update({ id: r.id, initialStatus: null });
+      else
+        await s.app.propertyDefs.update({
+          id: r.id,
+          constraints: Object.fromEntries(
+            Object.entries(r.constraints ?? {}).filter(
+              ([k]) => k !== "defaultValue"
+            )
+          ),
+        });
+      return;
+    }
     case "ownType":
       await s.app.profiles.create({ slug: e.slug, displayName: e.name });
       return;
@@ -673,6 +721,13 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
          where d.slug = $1 and d.workspace_id = $2`,
         [e.field, s.id]
       );
+    case "clearType":
+      return s.q(
+        `select ui_hints->'${e.clear}' as says from profiles where slug = $1 and is_active order by id`,
+        [e.kind]
+      );
+    case "clearStart":
+      return (await startsOf(s, e.kind, e.field)).map((r) => r.starts);
     case "ownType":
       return s.q(
         `select slug, display_name from profiles where slug = $1 and workspace_id = $2 and is_active`,
