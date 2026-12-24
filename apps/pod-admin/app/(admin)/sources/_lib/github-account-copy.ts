@@ -44,8 +44,6 @@ export const en = {
   "agentsAccess.door": "Who may push where",
   "rail.failed": "Couldn’t read this account’s details.",
   retry: "Try again",
-  "more.label": "More actions",
-  "more.disconnect": "Disconnect",
   "disconnect.title": "Disconnect {name}?",
   "disconnect.consequence":
     "Pull requests and checks stop coming in, and your agents can no longer push to its repositories. You can connect it again from Settings › Review.",
@@ -101,8 +99,6 @@ export const fr: Catalog<typeof en> = {
   "agentsAccess.door": "Qui peut envoyer où",
   "rail.failed": "Impossible de lire les détails de ce compte.",
   retry: "Réessayer",
-  "more.label": "Plus d’actions",
-  "more.disconnect": "Déconnecter",
   "disconnect.title": "Déconnecter {name} ?",
   "disconnect.consequence":
     "Les pull requests et les vérifications n’arriveront plus, et vos agents ne pourront plus envoyer de code vers ses dépôts. Vous pourrez le reconnecter depuis Réglages › Revue.",
