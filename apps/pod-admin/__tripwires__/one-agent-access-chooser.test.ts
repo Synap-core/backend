@@ -8,6 +8,8 @@
  * and the Permissions banner wrote its own default. Now:
  *  - every screen that sets an AI's access draws `AgentAccessChooser`
  *    (the roles first: Normal pre-selected), never the grid;
+ *  - an agent's access has ONE home, its page's May do (lane T6): no other
+ *    screen mounts the chooser, the rest are doors there;
  *  - the grid (`KeyPermissionsModal`) is opened only as "By kind…", one
  *    step under a Change dialog or the chooser's Customise. The files that
  *    may open it are listed below with why; a new one fails here;
@@ -39,14 +41,10 @@ const GRID = "app/(admin)/keys/_lib/key-permissions-modal.tsx";
 
 /** The screens that set an AI's access: each draws the one chooser. */
 const AI_ACCESS_SCREENS = [
-  // Intelligence › Your AI: "Choose what it may do".
-  "app/(admin)/intelligence/_lib/your-ai-tab.tsx",
   // Synap AI's page, May do: Change.
   "app/_lib/access/synap-ai-access.tsx",
   // Synap AI's page, May do, before it is connected (`SynapAiConnect`).
   "app/_lib/object/views/agent-tabs.tsx",
-  // Permissions' banner: Customise.
-  "app/(admin)/permissions/_lib/synap-ai-banner.tsx",
   // Every other agent's page, May do: Change (saved as its one limit).
   "app/_lib/access/agent-access.tsx",
 ];
@@ -76,7 +74,7 @@ const PRESET_SCREENS: Record<string, RegExp> = {
 const GRID_OPENERS: Record<string, string> = {
   [CHOOSER]: "Customise › By kind… (the AI's key)",
   "app/(admin)/keys/_lib/key-drawer.tsx":
-    "a person's key: AccessEditor's By kind… (the Change dialog leads with areas)",
+    "a person's own key: AccessEditor's By kind… (an agent's key is read-only here)",
   "app/(admin)/devices/_lib/computer-access-section.tsx":
     "a computer's own key: AccessEditor's By kind… (the Change dialog leads with areas)",
 };
@@ -135,7 +133,17 @@ describe("one way to set what an AI may do", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("no other screen mounts the chooser: an agent's access has one home", () => {
+    expect(files.filter((f) => IMPORTS_CHOOSER.test(read(f))).sort()).toEqual(
+      [...AI_ACCESS_SCREENS].sort()
+    );
+  });
+
   it("the grid is opened only one step under a dialog, from the listed files", () => {
+    // No stale row: a file that stopped opening it leaves the list.
+    expect(
+      Object.keys(GRID_OPENERS).filter((f) => !IMPORTS_GRID.test(read(f)))
+    ).toEqual([]);
     const strays = files.filter(
       (f) => f !== GRID && !(f in GRID_OPENERS) && IMPORTS_GRID.test(read(f))
     );
