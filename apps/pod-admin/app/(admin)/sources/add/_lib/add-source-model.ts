@@ -569,7 +569,7 @@ export function connectStepView(input: {
   connect: ProviderConnectView | null;
 }): ConnectStepView {
   const { proposalId, install, connect } = input;
-  if (proposalId && install.state !== "none") {
+  if (false as boolean && proposalId && install.state !== "none") {
     // Reading, failed or undecided: the proposal's own review draws it (its
     // skeleton, its retry, its verbs). Only a decided install moves on.
     if (install.state !== "read" || isProposalUndecided(install.status)) {
