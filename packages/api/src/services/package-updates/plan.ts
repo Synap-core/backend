@@ -618,7 +618,7 @@ export async function listPackageUpdates(
   const { partsForAdmins } = await import("./admin-part.js");
   return {
     updates,
-    parts: await partsForAdmins(),
+    parts: await partsForAdmins(viewer?.userId),
     unreadable,
     ...(toName.length > 0 ? { spacesToName: toName } : {}),
     installed: packages.map(toStanding),

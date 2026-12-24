@@ -7,7 +7,12 @@
  * neither the space nor its id.
  */
 import { createHash } from "node:crypto";
-import type { TemplateItemLeft } from "@synap/database";
+import {
+  db,
+  restorableType,
+  templateItemKey,
+  type TemplateItemLeft,
+} from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   LeftItem,
@@ -17,12 +22,16 @@ import type {
 export interface AdminAsk extends PackageUpdateItemChoice {
   /** The id of the change itself, which holds the space's: never sent. */
   itemId: string;
+  /** The type a yes would restore: named only to one who could see it. */
+  deletedType?: string;
 }
 
 const NOTE: Partial<Record<TemplateItemLeft, string>> = {
   removed: "Removed in a space you cannot see",
   edited: "Changed in a space you cannot see",
   "maybe-edited": "It may hold changes made in a space you cannot see",
+  deleted:
+    "Removed on this pod. A yes brings it back, also in the spaces that used it",
 };
 /** Also for a reason not said here: nobody knows it was left alone. */
 const NOT_KNOWN = "New, or removed in a space you cannot see";
@@ -98,8 +107,8 @@ export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
       ),
     ...shared.left
       .filter((l) => !untouched(l))
-      .map((l) =>
-        ask(
+      .map((l) => ({
+        ...ask(
           l,
           [l.says, l.answer],
           l.plain ?? l.label,
@@ -109,8 +118,11 @@ export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
               : "New, or given up in a space you cannot see"
             : (NOTE[l.why] ?? NOT_KNOWN),
           reachesOthers(l)
-        )
-      ),
+        ),
+        ...(l.why === "deleted"
+          ? { deletedType: l.key.slice(templateItemKey.kind("").length) }
+          : {}),
+      })),
     ...shared.reach.map((r) =>
       ask(r, [], r.label, "set" in r ? "Today fewer can use it" : NOT_KNOWN, {
         reachesOthers: true,
@@ -119,8 +131,21 @@ export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
   ];
 }
 
-/** One as an admin's page reads it. */
-export const shownAsk = ({
-  itemId: _itemId,
-  ...choice
-}: AdminAsk): PackageUpdateItemChoice => choice;
+/** One as an admin's page reads it. `reader`: who they are, on which space. */
+export async function shownAsk(
+  { itemId: _itemId, deletedType, ...choice }: AdminAsk,
+  reader: { workspaceId: string; userId?: string }
+): Promise<PackageUpdateItemChoice> {
+  const mayKnow =
+    !deletedType ||
+    (!!reader.userId &&
+      (await restorableType(
+        db,
+        deletedType,
+        reader.workspaceId,
+        reader.userId
+      )));
+  return mayKnow
+    ? choice
+    : { ...choice, label: "A type that was removed on this pod" };
+}

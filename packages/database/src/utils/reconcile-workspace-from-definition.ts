@@ -53,6 +53,7 @@ import { createHash } from "crypto";
 import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
 import {
   accessKey,
+  bringBackKey,
   carryFormerNames,
   countOfInstalled,
   fillTemplateGiven,
@@ -102,6 +103,12 @@ import {
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
 import { ProfileScope, type Profile } from "../schema/profiles.js";
+import {
+  leaveOutUnknownTypes,
+  restorableType,
+  restoreDeletedType,
+  usesOfTypes,
+} from "./leave-out-deleted-types.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
@@ -328,6 +335,11 @@ export interface ReconcileOptions {
    * answer): a start writes no record, so the next one tries again.
    */
   recordLater?: boolean;
+  /**
+   * Who reads the report, when not `userId`: a deleted type they could never
+   * see is not in it.
+   */
+  reader?: string;
   /** Internal: read what `definition` gives, as on a space given nothing. */
   readsGiven?: true;
 }
@@ -664,7 +676,10 @@ type TemplateNamesOf = Pick<
   WorkspaceDefinitionInput,
   "profiles" | "relationDefs"
 >;
-const templateKindName = (definition: TemplateNamesOf, slug: string): string =>
+export const templateKindName = (
+  definition: TemplateNamesOf,
+  slug: string
+): string =>
   definition.profiles?.find((p) => p.slug === slug)?.displayName ??
   humanizeToken(slug);
 const templateRelationName = (
@@ -859,8 +874,23 @@ function templateTypeKeys(type: {
   ];
 }
 
+/** The types a view of a template shows. One missing: the view is left out. */
+export const typesOfView = (view: {
+  scopeProfileSlug?: string;
+  scopeProfileSlugs?: string[];
+}): string[] =>
+  view.scopeProfileSlugs ??
+  (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+
+/** The type a menu item opens. Missing: the item is left out. */
+export const menuItemType = (item: {
+  kind?: string;
+  profileSlug?: string;
+}): string | undefined =>
+  item.kind === "profile" ? item.profileSlug : undefined;
+
 /** Where the record keeps a menu item of the template. */
-const templateMenuKey = (
+export const templateMenuKey = (
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
 ): string =>
   item.kind === "view" && item.viewName
@@ -1277,7 +1307,7 @@ async function recordInstalled(
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
-  const { workspaceId, userId, definition } = opts;
+  const { workspaceId, userId } = opts;
   const dryRun = !!opts.dryRun;
 
   const dbConn = await getDb();
@@ -1297,6 +1327,14 @@ export async function reconcileWorkspaceFromDefinition(
       `reconcileWorkspaceFromDefinition: workspace ${workspaceId} not found`
     );
   }
+
+  // Before anything is read: what the reader may not know is not in the pass.
+  const unknown = await leaveOutUnknownTypes(dbConn, {
+    definition: opts.definition,
+    workspaceId,
+    userId: opts.reader ?? userId,
+  });
+  const { definition } = unknown;
 
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
@@ -1357,7 +1395,7 @@ export async function reconcileWorkspaceFromDefinition(
     },
     waiting: [],
     alsoChanged: [],
-    notAdded: [],
+    notAdded: [...unknown.lines],
     relationDefs: { created: [], skipped: [] },
   };
 
@@ -1718,7 +1756,13 @@ export async function reconcileWorkspaceFromDefinition(
   const foreignProfileSlugs = new Set<string>();
   /** `withinSpace`: kinds other spaces read; only this space's fields on them. */
   const sharedProfileSlugs = new Set<string>();
+  /** They were asked about it and said no: it stays listed, theirs to take back. */
+  const nos = readTemplateState(ws.settings, ws)?.declinedItems ?? [];
+  const refused = (key: string) =>
+    nos.includes(templateItemChoiceId(workspaceId, key));
   const leftOutSlugs = new Set<string>();
+  /** Those of them a person deleted on the pod. */
+  const deletedTypes = new Set<string>();
   /** Types only this space reads, and this space's own fields on the others. */
   const ownTypes = new Set<string>();
   const ownFields = new Set<string>();
@@ -1844,6 +1888,16 @@ export async function reconcileWorkspaceFromDefinition(
           ? ("share" as const)
           : ("leave" as const),
     };
+    // They said yes to its return: it is back in the spaces that used it, and
+    // what follows decides about this one as about any type of the pod.
+    // Never in a pass its owner alone accepted: other spaces use the type.
+    if (
+      !dryRun &&
+      accepted &&
+      !opts.withinSpace &&
+      bringBackKey(kindKey) in (record?.given ?? {})
+    )
+      await restoreDeletedType(dbConn, profile.slug, workspaceId, userId);
     // Read first: a row somebody deleted here is not revived unasked.
     let resolution = await resolveProfileForApply(profileRepo, {
       ...lookup,
@@ -1899,7 +1953,21 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
       // A type somebody deleted: nothing is made to show it.
-      if (resolution.conflict.retired) leftOutSlugs.add(profile.slug);
+      if (resolution.conflict.retired) {
+        leftOutSlugs.add(profile.slug);
+        deletedTypes.add(profile.slug);
+      }
+      // Left out of the install because it was deleted: they may want it now.
+      if (
+        (record?.unsure.includes(kindKey) || refused(kindKey)) &&
+        (await restorableType(
+          dbConn,
+          profile.slug,
+          workspaceId,
+          opts.reader ?? userId
+        ))
+      )
+        leave(kindKey, "deleted", `Type "${kindName(profile.slug)}"`);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
       continue;
     }
@@ -2989,9 +3057,7 @@ export async function reconcileWorkspaceFromDefinition(
       );
   };
   for (const [index, view] of normalizedViews.entries()) {
-    const viewKinds =
-      view.scopeProfileSlugs ??
-      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    const viewKinds = typesOfView(view);
     // By its stamp, its name, then a former name: a view the template
     // renamed, or the person did, is never made a second time.
     const existing = pickTemplateItemRow(
@@ -3632,8 +3698,7 @@ export async function reconcileWorkspaceFromDefinition(
       const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
-        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
-          continue;
+        if (leftOutSlugs.has(menuItemType(raw) ?? "")) continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.
@@ -4101,13 +4166,9 @@ export async function reconcileWorkspaceFromDefinition(
       seeds,
       mark: !dryRun,
     });
-    const nos = readTemplateState(ws.settings, ws)?.declinedItems ?? [];
-    const refused = (key: string) =>
-      nos.includes(templateItemChoiceId(workspaceId, key));
     for (const seed of seeds) {
       const key = templateItemKey.seed(seed);
       if (here.has(key)) hold(key);
-      // One they were asked about and refused stays listed: theirs to take back.
       else if (whyLeft(key) !== "removed" || refused(key))
         mayAdd(key, "other", `Starting record "${seed.title}"`, true, seed);
     }
@@ -4126,8 +4187,17 @@ export async function reconcileWorkspaceFromDefinition(
         ? names.unstamped.filter((s) => s.what !== "kind")
         : names.unstamped,
     });
+  // What shows a deleted type is asked about once the type is back.
+  const waitsForType = new Set(
+    deletedTypes.size > 0 ? usesOfTypes(definition, deletedTypes).keys : []
+  );
+  for (const [key, { why }] of Object.entries(report.items.left))
+    if (why === "unsure" && waitsForType.has(key)) {
+      delete report.items.left[key];
+      declaredKeys.add(key);
+    }
   for (const [key, line] of Object.entries(report.items.left))
-    if (reachesOthers(key)) line.shared = true;
+    if (reachesOthers(key) || line.why === "deleted") line.shared = true;
   report.items.passedOver = [...declaredKeys].filter(
     (key) =>
       !(key in report.items.held) &&
@@ -4154,6 +4224,7 @@ export async function reconcileWorkspaceFromDefinition(
             ([key]) => !key.startsWith("seed:")
           )
         ),
+        passedOver: [...report.items.passedOver, ...unknown.keys],
       },
       install: accepted === "install",
     });

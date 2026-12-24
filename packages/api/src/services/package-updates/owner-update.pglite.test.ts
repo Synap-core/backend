@@ -139,6 +139,7 @@ vi.mock("../playbooks/playbook-activators.js", () => ({
 }));
 
 import {
+  DELETED_BY_A_PERSON,
   runWithActingAgent,
   TEMPLATE_RECORD_KINDS,
   templateItemKey,
@@ -1130,6 +1131,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     must?: boolean;
     seed?: string;
     lead?: boolean;
+    audience?: boolean;
     about: string;
   };
   const release = async (version: string, says: Says) => {
@@ -1163,6 +1165,16 @@ describe("in the admin's half, what somebody of the space touched has its own bo
               : []),
           ],
         },
+        ...(says.audience
+          ? [
+              {
+                slug: "audience",
+                displayName: "Audience",
+                scope: "shared",
+                properties: [],
+              },
+            ]
+          : []),
         ...(says.lead
           ? [
               {
@@ -1550,6 +1562,85 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         true,
       ],
     ]);
+  });
+
+  describe("a shared type a person deleted on this pod", () => {
+    const NOTE =
+      "Removed on this pod. A yes brings it back, also in the spaces that used it";
+    /** Ann's type. Used by `space`, whose people could see it. */
+    const audience = async (space: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into profiles (id, slug, display_name, scope, user_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'audience','Audience','shared',$2,'kind','pod',false,$3::jsonb)`,
+        [id, ANN, JSON.stringify({ retired: { reason: DELETED_BY_A_PERSON } })]
+      );
+      await q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+        [id, space]
+      );
+      await setRecord({}, [templateItemKey.kind("audience")]);
+      await release("h-2", { audience: true, about: "One" });
+    };
+    const active = async () =>
+      (
+        await q<{ is_active: boolean }>(
+          `select is_active from profiles where slug = 'audience'`
+        )
+      ).map((p) => p.is_active);
+
+    it("is the admin's question; ticked, it is back once", async () => {
+      await audience(THEIRS);
+      const shown = (await part())!;
+      expect(shown.choices).toEqual([
+        {
+          id: expect.any(String),
+          label: 'Type "Audience"',
+          note: NOTE,
+          suggested: false,
+        },
+      ]);
+      // Never among the owner's own boxes.
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+          (s) => s.choices ?? []
+        )
+      ).toEqual([]);
+      await own("h-2");
+      expect(await active()).toEqual([false]);
+      await say([shown.choices![0]!.id]);
+      expect(await active()).toEqual([true]);
+    });
+
+    it("an admin who could never see it is asked without its name", async () => {
+      await audience(MINE);
+      const { choices } = (await part())!;
+      expect(choices).toMatchObject([
+        { label: "A type that was removed on this pod", note: NOTE },
+      ]);
+      expect(JSON.stringify(await part())).not.toMatch(/audience/i);
+    });
+
+    it("the owner's yes alone never brings it back, whatever the record holds", async () => {
+      await audience(THEIRS);
+      await setRecord({ "back:kind:audience": "" });
+      await own("h-2");
+      expect(await active()).toEqual([false]);
+    });
+
+    it("refused, it is folded, and theirs to take back", async () => {
+      await audience(THEIRS);
+      await own("h-2");
+      await say([]);
+      expect(await active()).toEqual([false]);
+      expect(await offered()).toBe(false);
+      await release("h-3", { audience: true, about: "Two" });
+      await own("h-3");
+      const { asked, folded } = await boxes();
+      expect(asked).toEqual([]);
+      expect(folded).toMatchObject([{ label: 'Type "Audience"', note: NOTE }]);
+      await say([folded[0]!.id]);
+      expect(await active()).toEqual([true]);
+    });
   });
 
   it("a box that is not the part's, or ticked and not shown: refused, and nothing is kept", async () => {

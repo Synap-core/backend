@@ -151,15 +151,26 @@ async function finish(
   return false;
 }
 
-/** The same, as an admin reads it: the lines, and no space. */
-export const partsForAdmins = async (): Promise<PackageUpdatePart[]> =>
-  (await waitingParts()).map(({ id, open: { lines, asks, folded } }) => ({
-    id,
-    lines,
-    ...(asks.length + folded.length > 0
-      ? { choices: [...asks, ...folded].map(shownAsk) }
-      : {}),
-  }));
+/** The same, as this admin reads it: the lines, and no space. */
+export const partsForAdmins = async (
+  userId?: string
+): Promise<PackageUpdatePart[]> =>
+  Promise.all(
+    (await waitingParts()).map(async ({ id, workspaceId, open }) => {
+      const boxes = [...open.asks, ...open.folded];
+      return {
+        id,
+        lines: open.lines,
+        ...(boxes.length > 0
+          ? {
+              choices: await Promise.all(
+                boxes.map((a) => shownAsk(a, { workspaceId, userId }))
+              ),
+            }
+          : {}),
+      };
+    })
+  );
 
 /** A pod admin's answer. The door proved they are one. */
 export async function answerAdminPart(
