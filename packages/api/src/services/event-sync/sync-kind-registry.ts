@@ -247,6 +247,17 @@ export interface SyncKindHandler {
     tx: SyncWriteTx
   ): Promise<boolean>;
   /**
+   * A record this run just CREATED, in the same transaction as its creation:
+   * the kind records what the source wrote, so a later refresh can tell the
+   * source's values from a person's edit (`declared-record-kinds.ts`).
+   */
+  afterCreate?(
+    entityId: string,
+    entity: SyncGraphEntity,
+    ctx: SyncKindContext,
+    tx: SyncWriteTx
+  ): Promise<void>;
+  /**
    * Its items land as their own CHANNEL records (`SyncGraph.records`, a mail
    * thread with its messages) before what is extracted from them. Written
    * only by a steady run under the `auto` rule; until one runs, the kind

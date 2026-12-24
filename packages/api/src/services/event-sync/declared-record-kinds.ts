@@ -494,6 +494,38 @@ function declaredRecordHandler(
         landing.valueTypes
       );
     },
+    async afterCreate(
+      entityId: string,
+      entity: SyncGraphEntity,
+      ctx: SyncKindContext,
+      tx: SyncWriteTx
+    ) {
+      if (entity.profileSlug !== slug) return;
+      // What the source wrote now, as digests, on the record's own link: the
+      // first refresh then tells the source's values from a person's edit by
+      // value, never by comparing dates.
+      await tx
+        .update(entityExternalLinks)
+        .set({
+          syncHash: serializeDigests({
+            t: digestOf(entity.title),
+            p: Object.fromEntries(
+              Object.entries(entity.properties).map(([k, v]) => [
+                k,
+                digestOf(v),
+              ])
+            ),
+          }),
+        })
+        .where(
+          and(
+            eq(entityExternalLinks.entityId, entityId),
+            eq(entityExternalLinks.provider, entity.identity.source),
+            eq(entityExternalLinks.externalId, entity.identity.externalId),
+            eq(entityExternalLinks.nangoConnectionId, ctx.connectionId)
+          )
+        );
+    },
     async refreshExisting(
       entityId: string,
       entity: SyncGraphEntity,

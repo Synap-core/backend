@@ -1098,6 +1098,9 @@ async function landSyncEntity(
       });
       const entityId = res.entity.id;
       if (res.action === "created") {
+        for (const h of handlers) {
+          if (h.afterCreate) await h.afterCreate(entityId, e, ctx, tx);
+        }
         const chain = await chainIn(tx);
         const data = {
           profileSlug: e.profileSlug,
