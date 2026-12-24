@@ -76,14 +76,15 @@ const isPermissionQuestion = (slot: ExpectedOutput): boolean =>
 
 /**
  * The permission a question names in its STRUCTURED field (`blockerKey`, in
- * the grant grammar), or null. Never guessed from `why`, the label or the
- * ask. Pure.
+ * the grant grammar), in the canonical spelling every request stores
+ * (`entity.update` is `entity.*.update`), or null. Never guessed from `why`,
+ * the label or the ask. Pure.
  */
 export function permissionNamedBy(slot: ExpectedOutput): string | null {
   const key = typeof slot.blockerKey === "string" ? slot.blockerKey.trim() : "";
   if (!key) return null;
   const valid = normalizeRequestPermissions([key]);
-  return valid.length === 1 && valid[0] === key ? key : null;
+  return valid.length === 1 ? valid[0]! : null;
 }
 
 /** The key's open request for what THIS session was refused. */

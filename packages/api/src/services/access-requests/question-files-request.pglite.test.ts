@@ -417,11 +417,28 @@ describe("a question joins only a request that asks what it names", () => {
     expect(ctx.openAccessRequestId).toBe(rows[0]!.id);
   });
 
+  it("a permission in its short spelling is a name too: never taken for the session's refusal", async () => {
+    const w = await world();
+    const s = await sessionWith([]);
+    await refuse(w.agentKey, s, ["document.update"]);
+    const ctx = await read(w.agentKey, s, [
+      permissionQuestion({ blockerKey: "entity.update" }),
+    ]);
+    const [open] = await openRequests(w.agentKey);
+    expect([...open!.permissions].sort()).toEqual([
+      "document.update",
+      "entity.*.update",
+    ]);
+    expect(ctx.openAccessRequestId).toBe(open!.id);
+  });
+
   it("a question on a permission the key holds never rides along with another one", async () => {
     const w = await world();
+    await grant(w.macKey, w.mac, ["agent.read"]);
+    await grant(w.agentKey, w.agent, ["agent.read"]);
     const ctx = await read(w.agentKey, await sessionWith([]), [
       permissionQuestion(),
-      permissionQuestion({ label: "Read it there", blockerKey: "entity.read" }),
+      permissionQuestion({ label: "Read it there", blockerKey: "agent.read" }),
     ]);
     expect(ctx.openAccessRequestId).toBeUndefined();
     expect(await openRequests(w.agentKey)).toEqual([]);
