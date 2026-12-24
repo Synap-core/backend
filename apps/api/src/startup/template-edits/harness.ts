@@ -865,7 +865,13 @@ async function namesOfIds(s: Space): Promise<Map<string, string>> {
 }
 /** The pod's own marks of who named what: not something a person sees. */
 function withoutStamps(hints: Json | null): Json {
-  const { nameFromCatalog: _a, nameFromPackage: _b, ...rest } = hints ?? {};
+  const {
+    nameFromCatalog: _a,
+    nameFromPackage: _b,
+    // What a start has given a built-in type.
+    systemFieldsGiven: _c,
+    ...rest
+  } = hints ?? {};
   return rest;
 }
 
