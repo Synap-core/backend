@@ -33,6 +33,9 @@
  *           never takes the Full suite from it (queue-verdict.mjs).
  *   reuse   the same tree as an all-green PR run of the FULL tier (or no
  *           suite: docs only), which already ran every test file on it.
+ * NOT an exception here: the delta mode (repo variable QUEUE_DELTA, off by
+ * default; scripts/ci/queue-delta.mjs). This file pins the rule with it off;
+ * on, an entry may run a selection (queue-delta.tripwire.test.ts).
  * An exception no push-set step needs is stale, and fails.
  *
  * The gate reader takes `&&` of atoms; every atom it neither reads nor knows
