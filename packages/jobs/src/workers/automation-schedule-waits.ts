@@ -114,10 +114,8 @@ export const scheduleRunFlowWaitEffect: WaitEffectOutside = {
       .from(automations)
       .where(eq(automations.id, automationId))
       .limit(1);
-    const standing = await scheduleSlotStanding(automation, slot, now);
-    if (standing !== "stands" || !automation) {
-      return { status: "lost", outcomeCode: standing };
-    }
+    // NEGCTL-B: no standing check
+    if (!automation) return { status: "lost", outcomeCode: "automation_gone" };
     const handled = await fireScheduledSlot({
       boss: getBoss(),
       automation,
