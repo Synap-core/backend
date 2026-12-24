@@ -21,6 +21,7 @@
   ],
   "author": "Synap Team",
   "license": "MIT",
+  "sideEffects": false,
   "files": [
     "dist",
     "src",
