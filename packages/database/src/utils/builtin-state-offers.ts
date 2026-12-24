@@ -142,7 +142,7 @@ export async function answerBuiltinStateOffers(
       const short = o.id.slice(
         `${decl.profileSlug}.${decl.propertySlug}.`.length
       );
-      if (!shown.has(o.id)) continue;
+      
       answered.add(short);
       if (accept.has(o.id)) {
         const template = decl.options.find((t) => t.key === o.state) as
