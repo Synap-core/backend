@@ -42395,7 +42395,31 @@ export type GoalMoveBlocker =
  | {
 	kind: "seats_without_access";
 	people: number;
+}
+/** People whose sessions would move to a project they cannot see. */
+ | {
+	kind: "session_owners_without_access";
+	people: number;
 };
+/** The links a move cuts, as its reader may be told. */
+export interface GoalMoveCuts {
+	/** Goals that stay behind and that a moved goal serves. */
+	parentGoals: Named[];
+	/** Spaces a moved goal advances and the new project does not use. */
+	spaces: {
+		named: Named[];
+		total: number;
+	};
+	/** A moved goal is the main goal of the project it leaves. */
+	mainGoal: boolean;
+}
+/** Who sees the work before and after, of all the people of the pod. */
+export interface GoalMovePeople {
+	/** They see the project it leaves and not the one it goes to. */
+	lose: number;
+	/** They see the project it goes to and not the one it leaves. */
+	gain: number;
+}
 export interface GoalMovePreview {
 	goal: Named;
 	from: Named;
@@ -42408,21 +42432,21 @@ export interface GoalMovePreview {
 		open: number;
 		/** Of `total`: those of other people and their agents. */
 		others: number;
-		/** The people they belong to who cannot see the new project. */
+		/**
+		 * The people they and the sub-sessions belong to who cannot see the new
+		 * project.
+		 */
 		ownersWithoutAccess: number;
 		total: number;
 	};
-	cut: {
-		/** A moved goal is the main goal of the old project: it will have none. */
-		mainGoal: boolean;
-		/** Goals that stay in the old project and that a moved goal serves. */
-		parentGoals: Named[];
-		/** Spaces a moved goal advances and the new project does not use. */
-		spaces: {
-			named: Named[];
-			total: number;
-		};
+	/**
+	 * Sub-sessions of those sessions that sit in the project, in no goal: they
+	 * follow their parent.
+	 */
+	subSessions: GoalMoveCount & {
+		open: number;
 	};
+	cut: GoalMoveCuts;
 	/** Checks that name the old project: they keep counting there. */
 	checksOnOldProject: Array<{
 		goalId: string;
@@ -42437,16 +42461,72 @@ export interface GoalMovePreview {
 	recordsFiled: GoalMoveCount;
 	/** Surfaces attached to a moved goal. */
 	homeSurfaces: number;
-	people: {
-		/** They see the new project and not the old one. */
-		gain: number;
-		/** They see the old project and not the new one. */
-		lose: number;
-	};
+	people: GoalMovePeople;
+	/**
+	 * The project it leaves was opened by a goal template and is left with no
+	 * goal: said, with what to do. `null` = not the case.
+	 */
+	leftEmpty: string | null;
 	/** Empty = nothing known stands in the way. */
 	blockers: GoalMoveBlocker[];
 	/** What this answer does not cover, in words. */
 	leftOut: string[];
+	/**
+	 * What would move and where, as one opaque value: the move takes it back,
+	 * and is refused when it is no longer true (`goal-move-plan.ts`).
+	 */
+	fingerprint: string;
+}
+/** A worker the move left paused, as its person may be told. */
+export interface PausedWorker {
+	/** `null` = of a playbook this person cannot open. */
+	name: string | null;
+	why: string;
+}
+export interface GoalMoved {
+	status: "moved";
+	sessions: number;
+	goals: number;
+	/** Workers that stay paused until rebuilt: `tracks.rebuildWorkers`. */
+	pausedWorkers: PausedWorker[];
+	/** An undo's: sessions that stay in the goal they were filed in since. */
+	stayed: number;
+	/** The sub-project it left has no goal any more: what to do. */
+	leftEmpty: string | null;
+}
+export interface GoalMoveUndoPreview {
+	to: {
+		id: string;
+		name: string;
+	};
+	goals: number;
+	sessions: number;
+	/** Started in the goal since the move: it goes back too. */
+	newWork: {
+		goals: number;
+		sessions: number;
+	};
+	/**
+	 * Sessions someone filed in another goal of the project since, with their
+	 * sub-sessions: they stay there. Named for who may open them.
+	 */
+	staying: GoalMoveCount & {
+		named: Array<{
+			id: string;
+			name: string;
+		}>;
+	};
+	/** Links made since the move that do not hold in the old project. */
+	cut: GoalMoveCuts;
+	/** Who sees the work now and will not, and the other way round. */
+	people: GoalMovePeople;
+	/** The sub-project it leaves has no goal any more: what to do. */
+	leftEmpty: string | null;
+	/** Why it cannot be undone, each in words. Empty = it can. */
+	refusals: string[];
+	/** Workers the move left paused, still to rebuild. */
+	pausedWorkers: number;
+	fingerprint: string;
 }
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
@@ -80081,6 +80161,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				nextCursor: string | null;
 			};
 		}>;
+		move: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				fingerprint: string;
+				id: string;
+				reasoning?: string | undefined;
+				toProjectId: string;
+			};
+			meta: object;
+			output: ProposedOutcome | GoalMoved;
+		}>;
 		movePreview: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
@@ -80095,6 +80185,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SessionGoalFiling;
+		}>;
+		rebuildWorkers: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				pausedWorkers: PausedWorker[];
+			};
 		}>;
 		reopen: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -80309,6 +80408,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: StartStageSessionResult;
+		}>;
+		undoMove: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				fingerprint: string;
+				id: string;
+			};
+			meta: object;
+			output: GoalMoved;
+		}>;
+		undoMovePreview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: GoalMoveUndoPreview;
 		}>;
 	}>>;
 	transcription: import("@trpc/server").TRPCBuiltRouter<{
