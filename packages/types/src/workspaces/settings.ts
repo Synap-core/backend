@@ -86,6 +86,8 @@ export interface TemplatePackEntry {
   firstInstall?: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
+  /** An apply of it began and has not finished: accepted again, it does. */
+  started?: true;
 }
 
 export interface TemplateState {
@@ -1051,11 +1053,13 @@ export interface WorkspaceSettings {
    * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
    * key to a state's label, "" for anything else. `unsure`: declared by the
    * template and not on a space older than the record, so nobody can tell new
-   * from removed. Server-owned.
+   * from removed. `knows`: the kinds of key the software that wrote it kept
+   * (absent = the first ones); a key of another kind that is not listed says
+   * nothing. Server-owned.
    */
   templateGiven?: Record<
     string,
-    { given: Record<string, string>; unsure: string[] }
+    { given: Record<string, string>; unsure: string[]; knows?: string[] }
   >;
 
   // ─── Provenance & provisioning status ────────────────────────────────────────

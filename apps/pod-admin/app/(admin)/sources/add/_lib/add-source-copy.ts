@@ -74,6 +74,15 @@ export const en = {
 
   // Step 3, a service.
   "connect.title": "Connect {service}",
+  "connect.needsApproval": "Adding {service} needs your OK first.",
+  "connect.needsApprovalWhy":
+    "Approve it below, fill in what it asks for, and {service} is connected on the same card.",
+  "connect.needsApprovalMember":
+    "A pod admin has to OK adding {service} first. You can connect it here once they do.",
+  "connect.declined":
+    "Adding {service} was declined, so there is nothing to connect.",
+  "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
+  "connect.seeRequest": "See the request",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -187,6 +196,16 @@ export const fr: Catalog<typeof en> = {
   "form.unreachable": "Lecture impossible. Vérifiez l’adresse et réessayez.",
 
   "connect.title": "Connecter {service}",
+  "connect.needsApproval": "Ajouter {service} demande votre accord.",
+  "connect.needsApprovalWhy":
+    "Approuvez ci-dessous, renseignez ce qui est demandé, et {service} est connecté sur la même carte.",
+  "connect.needsApprovalMember":
+    "Un admin du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
+  "connect.declined":
+    "L’ajout de {service} a été refusé : il n’y a rien à connecter.",
+  "connect.declinedNext":
+    "Demandez une autre solution à Synap AI, ou à un admin du pod.",
+  "connect.seeRequest": "Voir la demande",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",

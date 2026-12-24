@@ -22,6 +22,7 @@ import {
   db,
   eq,
   isUniqueViolation,
+  leaveOutDeletedTypes,
   readTemplateNames,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
@@ -29,6 +30,7 @@ import {
   templateItemKey,
   type TemplateItemLeft,
   type WorkspaceDefinitionInput,
+  withoutAutomationsOn,
   rememberDeclinedItems,
   TemplateNameMovedError,
   WorkspaceIdentityConflictError,
@@ -49,6 +51,8 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
+  answerMissingAutomations,
+  askedOf,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -88,6 +92,8 @@ export interface LeftItem {
   label: string;
   /** An automation the space holds: a yes lets the template replace it. */
   rowId?: string;
+  /** One thing a state says: what it says here. */
+  now?: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
   /** What a tick does, when the reason alone would say it wrong. */
@@ -112,7 +118,7 @@ async function readLeftItems(
   definition: TemplateNamesSource,
   body: Pick<
     Parameters<typeof readTemplateItems>[0],
-    "playbooks" | "automations" | "rules"
+    "playbooks" | "automations" | "rules" | "userId"
   >
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
@@ -128,6 +134,7 @@ async function readLeftItems(
   const report = await reconcileWorkspaceFromDefinition({
     workspaceId,
     userId: ws.ownerId,
+    ...(body.userId ? { reader: body.userId } : {}),
     definition: definition as WorkspaceDefinitionInput,
     installedByPackage: packageSlug,
     accepted: "update",
@@ -141,13 +148,21 @@ async function readLeftItems(
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here: Record<string, string> = { ...items.held, ...items.added };
   const rowOf = new Map<string, string>();
-  for (const automation of body.automations ?? []) {
+  // One on a deleted type is asked about once the type is back.
+  const { types } = await leaveOutDeletedTypes(db, {
+    definition: definition as WorkspaceDefinitionInput,
+    workspaceId,
+    userId: body.userId ?? ws.ownerId,
+  });
+  const { kept } = withoutAutomationsOn(body.automations ?? [], types);
+  for (const automation of kept) {
     const key = templateItemKey.automation(automation);
     const { row, verdict } = await judgeTemplateAutomation({
       workspaceId,
       packageSlug,
       automation,
       playbooks: body.playbooks,
+      beforeUpdate: true,
     });
     // One they archived or deleted stays away, with no question.
     if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
@@ -180,17 +195,25 @@ async function readLeftItems(
       if (note) noteOfKey.set(key, note);
     } else here[key] = "";
   return {
-    left: Object.entries(items.left).map(([key, { why, label, answer }]) => ({
-      id: idOf(key),
-      key,
-      why,
-      label,
-      declined: declined.has(idOf(key)),
-      ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
-      ...(answer ? { answer } : {}),
-      ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
-    })),
-    settled: Object.keys(here).map(idOf),
+    left: Object.entries(items.left).map(
+      ([key, { why, label, now, answer }]) => ({
+        id: idOf(key),
+        key,
+        why,
+        label,
+        declined: declined.has(idOf(key)),
+        ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
+        ...(now ? { now } : {}),
+        ...(answer ? { answer } : {}),
+        ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
+      })
+    ),
+    // A state that is there has its label too, once a yes took it.
+    settled: Object.keys(here).flatMap((key) =>
+      key.startsWith("state:")
+        ? [idOf(key), idOf(key.replace("state:", "label:"))]
+        : [idOf(key)]
+    ),
     declined,
   };
 }
@@ -322,10 +345,12 @@ export async function readTemplateItems(input: {
         moved.moves
       ),
       rules: input.rules,
+      userId: input.userId,
     }
   );
-  const reach = (
-    await readTemplateSkillReach(workspaceId, input.capabilities)
+  const reach = askedOf(
+    await readTemplateSkillReach(workspaceId, input.capabilities),
+    input.userId
   ).map((r) => ({ ...r, declined: declined.has(r.id) }));
   return {
     names: names.changes,
@@ -456,12 +481,21 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: n.id,
         label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
         suggested: n.suggested,
-        ...(n.otherSpaces
-          ? {
-              note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-            }
+        ...(n.sameName || n.otherSpaces
+          ? noteOf([
+              ...(n.sameName
+                ? [`You already have a type called "${n.to}"`]
+                : []),
+              ...(n.otherSpaces
+                ? [
+                    `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+                  ]
+                : []),
+            ])
           : n.suggested
-            ? {}
+            ? n.menuFollows
+              ? { note: "The menu and the opening board follow" }
+              : {}
             : {
                 note: n.declined
                   ? "You kept the current name before"
@@ -509,8 +543,10 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
 }
 
 const LEFT_NOTE: Record<TemplateItemLeft, string> = {
-  removed: "You removed it: tick it to bring it back",
-  unsure: "New, or removed by you: tick it if you want it",
+  deleted:
+    "Removed on this pod. A yes brings it back, also in the spaces that used it",
+  removed: "Removed here: tick it to bring it back",
+  unsure: "New, or removed here: tick it if you want it",
   access:
     "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",
@@ -668,6 +704,7 @@ export async function applyItemChoices(input: {
         left: Object.fromEntries(items.left.map((l) => [l.key, l])),
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
+    await answerMissingAutomations(items.reach, ticked);
     await widenSkills(input.userId, items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [

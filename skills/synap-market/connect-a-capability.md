@@ -218,7 +218,7 @@ At the first call (the pod):
 - "Unsupported provider scheme. Supported: nango://, vault://, mcp://, code-host://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
 - "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
 - "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
-- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/accounts/connect?service=<key>`), or "Sources › Add a source" when the pod has no public URL.
+- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/sources/add?step=service&service=<key>`), or "Sources › Add a source" when the pod has no public URL.
 - "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
 - "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
 - "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.

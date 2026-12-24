@@ -27,13 +27,17 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { PageShell } from "../../components/page-header";
 import { SectionCard } from "../../components/section-card";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { toneOfState, type CardState } from "./source-list-model";
 import { WEBHOOK_SOURCE_CATALOGS } from "./webhook-source-copy";
 
 export function KeySourcePage({
   row,
+  serviceCrumb,
 }: {
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb: Crumb | null;
   row: {
     /** The row's `secrets` id: what `connectors.removeKeySource` takes. */
     id: string;
@@ -115,6 +119,7 @@ export function KeySourcePage({
           ),
           breadcrumb: [
             { label: navLabel("sources"), href: navHref("sources") },
+            ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],
         }}
