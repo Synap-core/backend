@@ -3064,6 +3064,10 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     for (const [slug, renderers] of Object.entries(PROFILE_DEFAULT_RENDERERS)) {
       const profileId = createdProfiles.get(slug);
       if (!profileId) continue;
+      // Bound when the kind is created, never again: a person can clear a
+      // kind's renderer (profiles.update with `null`), and an absent binding
+      // is never proof of an older version.
+      if (!newProfileSlugs.has(slug)) continue;
       const existing = await profileRepo.getBySlug(slug);
       if (!existing) continue;
       const current = (

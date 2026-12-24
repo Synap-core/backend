@@ -162,6 +162,12 @@ describe("a start keeps what a person did to a built-in type", () => {
     const r2 = await startOnce();
     expect(r2.error, r2.error).toBeUndefined();
     await expectShipped("after a second start");
+    // A kind's default renderer that never came arrives with a new kind.
+    expect(
+      (await db.select().from(schema.profiles)).filter(
+        (p) => Object.keys(p.defaultRenderers ?? {}).length > 0
+      ).length
+    ).toBeGreaterThan(0);
     expect(await has("decision", "alternatives")).toBe(true);
     expect(
       (await states("question", "questionStatus")).map((o) => o.key)
@@ -535,6 +541,15 @@ describe("a start keeps what a person did to a built-in type", () => {
         .set({ uiHints: rest })
         .where(eq(schema.profiles.id, p.id));
     }
+    const withRenderers = (await db.select().from(schema.profiles)).filter(
+      (p) => Object.keys(p.defaultRenderers ?? {}).length > 0
+    );
+    expect(withRenderers.length).toBeGreaterThan(0);
+    for (const p of withRenderers)
+      await db
+        .update(schema.profiles)
+        .set({ defaultRenderers: {} })
+        .where(eq(schema.profiles.id, p.id));
     const parented = (await db.select().from(schema.profiles)).filter(
       (p) => p.scope === ProfileScope.SYSTEM && p.parentProfileId
     );
@@ -560,6 +575,11 @@ describe("a start keeps what a person did to a built-in type", () => {
             .presentation,
           `${slug} presentation (start ${i + 1})`
         ).toBeUndefined();
+      for (const p of withRenderers)
+        expect(
+          Object.keys((await profile(p.slug)).defaultRenderers ?? {}),
+          `${p.slug} renderers (start ${i + 1})`
+        ).toEqual([]);
       for (const p of parented)
         expect(
           (await profile(p.slug)).parentProfileId,
