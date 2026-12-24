@@ -5,10 +5,10 @@
  * 2026: "we need to consolidate this on pod-admin"). A Synap AI turn reads
  * and writes under ONE grant: the one on its pod-held key (decision 9bd40dfc;
  * `ensureSynapAiKey`), never narrowed by an app's. So this section reads THAT
- * key as the holder (`access.forHolder` kind key) and Change opens the ONE
- * access chooser on it (`AgentAccessChooser`, founder 19 Dec 2026: presets
- * first, the kind-by-kind rows only under Customise), saved through
- * `apiKeys.setGrants` and the agent's posture. No second grant store, no
+ * key as the holder (`access.forHolder` kind key) and Change role opens the
+ * ONE access chooser on it (`AgentAccessChooser`: the roles, the
+ * kind-by-kind rows only under Customise), saved as a role on the agent and
+ * its posture. No second grant store, no
  * second editor: Intelligence › Your AI opens the same chooser on the same
  * key. Nothing is granted until the person saves.
  */
@@ -44,6 +44,7 @@ export function SynapAiAccess({
       <AccessPanel
         holder={holder}
         onChange={() => setChoosing(true)}
+        changeLabel={t("access.panel.changeRole")}
         title={title}
         lead={lead}
         everyArea={everyArea}

@@ -155,7 +155,7 @@ import {
 import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { checkProvideRef } from "./provide-ref.js";
 import {
@@ -2672,33 +2672,42 @@ export async function relaySessionAnswer(p: {
     const lock: {
       refused?: "unknown_label" | "already_done" | "retired" | "ask_changed";
     } = {};
-    const stamped = await updateExpectedOutputsLocked(session.id, (current) => {
-      const again = selectSlotToAnswer(current, slot.label);
-      if ("refused" in again) {
-        lock.refused = again.refused;
-        return null;
+    // The one interrupt a relay raises: the agent is stopped until the person
+    // taps, and they may be nowhere near the pod. Owed with the stamp.
+    let needsYou: OwedEvent | null = null;
+    const stamped = await updateExpectedOutputsLocked(
+      session.id,
+      (current) => {
+        const again = selectSlotToAnswer(current, slot.label);
+        if ("refused" in again) {
+          lock.refused = again.refused;
+          return null;
+        }
+        const live = current[again.index]!;
+        if (!isOpenAsk(live)) return null;
+        if (askFingerprint(effectiveSlotAsk(live)) !== seenAsk) {
+          lock.refused = "ask_changed";
+          return null;
+        }
+        return current.map((o, i) =>
+          i === again.index ? { ...o, pendingRelay } : o
+        );
+      },
+      {
+        owe: async (tx) => {
+          needsYou = await oweSessionNeedsYou(tx, {
+            sessionId: session.id,
+            byAgent: true,
+            reason: { kind: "relay", slot: { ...slot, pendingRelay } },
+          });
+        },
       }
-      const live = current[again.index]!;
-      if (!isOpenAsk(live)) return null;
-      if (askFingerprint(effectiveSlotAsk(live)) !== seenAsk) {
-        lock.refused = "ask_changed";
-        return null;
-      }
-      return current.map((o, i) =>
-        i === again.index ? { ...o, pendingRelay } : o
-      );
-    });
+    );
     if (!stamped) return { status: lock.refused ?? "not_open" };
     const onQuestion = question
       ? await stampOpenQuestion(question.id, "pendingRelay", pendingRelay)
       : false;
-    // The one interrupt a relay raises: the agent is stopped until the person
-    // taps, and they may be nowhere near the pod.
-    await notifySessionNeedsYou({
-      sessionId: session.id,
-      byAgent: true,
-      reason: { kind: "relay", slot: { ...slot, pendingRelay } },
-    });
+    await dispatchNeedsYou(needsYou);
     return {
       status: "awaiting_tap",
       stakes: "commitment",

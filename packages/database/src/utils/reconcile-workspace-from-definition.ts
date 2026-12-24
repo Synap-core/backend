@@ -126,6 +126,7 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
 import {
@@ -177,6 +178,21 @@ export interface ReconcileOptions {
    */
   mergeCapabilities?: boolean;
   /**
+   * Share with this space the kinds and roles the definition declares that
+   * already exist elsewhere on the pod. TRUE only when a person is installing
+   * the definition onto the space for the first time. Absent, the pass is a
+   * re-apply (a pod start, an accepted update): it never widens who can use
+   * something that exists. Such a kind is left out, with the views and the
+   * sidebar items on it, and reported in `profiles.leftOut`.
+   */
+  shareExisting?: boolean;
+  /**
+   * The profiles created so far by one pass over several spaces (a pod start).
+   * This call adds what it creates; what is in it is shared with every space
+   * of the pass that declares it.
+   */
+  createdInPass?: Set<string>;
+  /**
    * The template IDENTITY to bind to the reconciled space (an explicit
    * install-onto-existing, the boot pass). Never the version: the stamp says
    * "converged", which this layer-1 pass alone cannot earn — it is written
@@ -207,6 +223,12 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * The caller took out of `definition` the views that still sit in another
+   * template (`withoutItemsElsewhere`, @synap/api), so a `movedFrom` view left
+   * in it is nowhere and may be made. Unset (the start-up passes), none is.
+   */
+  movedViewsChecked?: boolean;
   /**
    * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
    * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
@@ -286,6 +308,15 @@ export interface ReconcileReport {
     reused: string[];
     /** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
     promoted: string[];
+    /**
+     * Declared kinds and roles that exist on the pod and this space cannot
+     * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+     */
+    leftOut?: Array<{
+      slug: string;
+      name: string;
+      reason: "not-in-this-space" | "limited-to-a-space";
+    }>;
     /**
      * Slugs where an existing same-slug profile was found but could NOT be
      * safely promoted (another user's private row, or the pod-wide slug seat is
@@ -390,7 +421,16 @@ export interface ReconcileReport {
      */
     relations?: PropertyRelationResolutionReport;
   };
-  views: { added: string[]; skipped: string[]; deferred: string[] };
+  views: {
+    added: string[];
+    skipped: string[];
+    deferred: string[];
+    /**
+     * Views that come from another template (`movedFrom`), not made because
+     * the caller did not say where they are (`movedViewsChecked`).
+     */
+    awaiting?: string[];
+  };
   /**
    * Template documents (`utils/template-documents.ts`, the installer the create
    * door shares), keyed on `metadata.templateDocument.slug` in the space.
@@ -803,6 +843,8 @@ export async function reconcileWorkspaceFromDefinition(
   const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
+  const leftOutSlugs = new Set<string>();
+  const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -857,7 +899,18 @@ export async function reconcileWorkspaceFromDefinition(
       workspaceId,
       actorUserId: userId,
       dryRun,
+      existing: opts.shareExisting ? "share" : "leave",
+      createdInPass,
     });
+    if (resolution.leftOut) {
+      leftOutSlugs.add(profile.slug);
+      (report.profiles.leftOut ??= []).push({
+        slug: profile.slug,
+        name: profile.displayName ?? profile.slug,
+        reason: resolution.leftOut,
+      });
+      continue;
+    }
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
@@ -885,7 +938,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (resolution.promotionDeferred)
         report.profiles.deferred.push(profile.slug);
       if (!dryRun) {
-        resolved = await profileRepo.create({
+        const created: Parameters<ProfileRepository["create"]>[0] = {
           slug: profile.slug,
           // Installed by a workspace definition; the workspace is the owner
           // whose removal should retire it.
@@ -925,11 +978,18 @@ export async function reconcileWorkspaceFromDefinition(
           // above) — a category change on an existing profile is a definition
           // edit that reconcile does not retro-apply.
           roleCategory: profile.roleCategory,
+        };
+        // Created and shared with its space in ONE transaction: a kind stored
+        // without its share would read as "exists, not used here" to the next
+        // pass, and be left out of the very space that made it.
+        resolved = await dbConn.transaction(async (tx) => {
+          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
+          const row = await repo.create(created);
+          if (resolution.createScope === "shared")
+            await repo.grantAccess(row.id, workspaceId, userId);
+          return row;
         });
-        if (resolution.createScope === "shared")
-          await profileRepo
-            .grantAccess(resolved.id, workspaceId, userId)
-            .catch(() => {});
+        createdInPass.add(resolved.id);
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.
@@ -1297,12 +1357,6 @@ export async function reconcileWorkspaceFromDefinition(
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
   const installedBy = installer ? { installedByPackage: installer } : {};
-  const viewNameStamp = (metadata: unknown): string | null => {
-    const s = (metadata as Record<string, unknown> | null)?.[
-      VIEW_NAME_STAMP_KEY
-    ];
-    return typeof s === "string" ? s : null;
-  };
   const spaceViews =
     normalizedViews.length > 0
       ? await dbConn.query.views.findMany({
@@ -1318,6 +1372,15 @@ export async function reconcileWorkspaceFromDefinition(
     }))
   );
   for (const [index, view] of normalizedViews.entries()) {
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
+    const viewKinds =
+      view.scopeProfileSlugs ??
+      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
+      report.views.deferred.push(view.name);
+      continue;
+    }
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
@@ -1332,6 +1395,13 @@ export async function reconcileWorkspaceFromDefinition(
     );
     if (existing) {
       report.views.skipped.push(view.name);
+      continue;
+    }
+    if (
+      (view as { movedFrom?: unknown }).movedFrom &&
+      !opts.movedViewsChecked
+    ) {
+      (report.views.awaiting ??= []).push(view.name);
       continue;
     }
     report.views.added.push(view.name);
@@ -1703,6 +1773,8 @@ export async function reconcileWorkspaceFromDefinition(
       const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
+        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
+          continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.

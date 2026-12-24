@@ -18649,6 +18649,15 @@ export interface ReconcileReport {
 		 */
 		deferred: string[];
 		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
+		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
 		 */
@@ -18764,6 +18773,11 @@ export interface ReconcileReport {
 	};
 	views: {
 		added: string[];
+		/**
+		 * Views that come from another template (`movedFrom`), not made because
+		 * the caller did not say where they are (`movedViewsChecked`).
+		 */
+		awaiting?: string[];
 		deferred: string[];
 		skipped: string[];
 	};
@@ -21525,6 +21539,35 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.conversion_reverted.completed";
 		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_NEEDS_YOU_RAISED: {
+		readonly class: "fact";
+		readonly description: "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.";
+		readonly domain: "Focus sessions";
+		readonly label: "Needs you";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			byAgent: import("zod").ZodBoolean;
+			channelId: import("zod").ZodOptional<import("zod").ZodString>;
+			labels: import("zod").ZodArray<import("zod").ZodString>;
+			reason: import("zod").ZodEnum<{
+				back: "back";
+				question: "question";
+				relay: "relay";
+				slots: "slots";
+			}>;
+			recipientUserId: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			text: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.needs_you_raised.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_PROMOTED_PLAYBOOK: {
 		readonly class: "fact";
@@ -26344,6 +26387,27 @@ kind?: string): {
 	targetProjectId: string | null;
 	targetWorkspaceId: string | null;
 };
+export interface NamedRecord {
+	id: string;
+	title: string | null;
+	/** What it is: its own kind, not the role that was asked for. */
+	kind: string;
+	/**
+	 *   ready        a run there can be about it;
+	 *   needs_role   it is here, and does not have the role yet;
+	 *   other_space  it is kept in another space, so a run there cannot use it.
+	 */
+	fit: "needs_role" | "other_space" | "ready";
+	/** Not this name: the same one with other accents. Maybe somebody else. */
+	near: boolean;
+}
+export interface RecordsNamed {
+	/** `unchecked`: the lookup failed or was partial, never "nobody". */
+	status: "clear" | "possible" | "unchecked";
+	records: NamedRecord[];
+	/** The caller's own pending request already creates one with this name. */
+	waiting: boolean;
+}
 export type MoveStatusResult = ApplyStatusMoveResult | {
 	/**
 	 * The same move (same thing, same destination) was already pending: it
@@ -38182,6 +38246,10 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Records an earlier import drew from a note: linked, not made again. */
+		drawnBeforeLinked?: number;
+		/** Links the pod already holds: not filed again. */
+		existingEdgesSkipped?: number;
 		/** Records drawn out of notes (not a file's own note). */
 		extracted?: number;
 		/** Of those: nothing of their own (no body, description or field). */
@@ -42038,6 +42106,38 @@ export type SetProjectWorkspaceMembershipOutcome = {
 	reviewUrl?: string;
 	status: "proposed";
 };
+export interface GoalHomeReading {
+	/** The new home a start would open. */
+	opens: {
+		inside: {
+			id: string;
+			name: string;
+		};
+		name: string;
+	};
+	/** Projects that are, or may be, its home already. */
+	existing: Array<{
+		id: string;
+		name: string;
+		/** It has ended and this person cannot open it again: who can. */
+		onlyReopenedBy?: string;
+		/** `archived` or `completed`: putting the goal in it opens it again. */
+		status: string;
+		/** Opened by this template for the same answers, or only the same name. */
+		why: "same_home" | "same_name";
+	}>;
+	/** The chosen project IS this home: the goal goes in it. */
+	isHome: boolean;
+	/** The spaces the home will use. */
+	spaces: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** Spaces the goal needs and this person cannot use, in words. */
+	unusableSpaces: string[];
+	/** No one-step undo: what to do instead. */
+	takeBack: string;
+}
 export type StageDomainFallbackReason = 
 /** No live workspace installed from that template is visible to the caller. */
 "no_workspace"
@@ -42227,12 +42327,21 @@ export type StartStageSessionResult = ({
 })) & StageSessionDomainOutcome;
 /**
  * Why a playbook cannot start from this goal, or `null` when it can:
- *   record     it works on a record this goal does not name;
+ *   record     it works on a record this goal does not name: a start names
+ *              one, of the kind `record` says when there is one to choose;
  *   no_space   nothing says which space it would run in (a pod-wide playbook,
  *              a project in no space);
  *   no_access  the reader may not write in the space it would run in.
  */
 export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+/** The record a start must name: its kind, and where a new one is kept. */
+export interface CriterionRecord {
+	kind: string;
+	/** `pod`: shared by every space. `workspace`: kept in the run's space. */
+	scope: "pod" | "workspace";
+	/** `kind` is a role: a record that exists can be given it. */
+	role: boolean;
+}
 export interface CriterionPlaybook {
 	id: string;
 	name: string;
@@ -42246,6 +42355,12 @@ export interface CriterionPlaybook {
 	/** The record a start from here is about: the goal's subject, where it fits. */
 	subjectId: string | null;
 	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * With `blocked: "record"`: the kind of record a start can be given. `null`
+	 * when none can: the playbook is kept for one record, or this reader's
+	 * space has no such kind.
+	 */
+	record: CriterionRecord | null;
 	/**
 	 * The READER's own runs of it (sessions are owner-private): ended, and of
 	 * those the ones somebody or something graded, a goal's check included.
@@ -56088,6 +56203,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					proposalId: string;
 				}[];
 			};
+		}>;
+		named: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				profileSlug: string;
+				title: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: RecordsNamed;
 		}>;
 		promotePropertyToBody: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -79899,6 +80023,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			} & {
 				entityId: string;
@@ -79931,6 +80060,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: TrackHistoryWire;
+		}>;
+		homePreview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				params?: Record<string, unknown> | undefined;
+				playbookId: string;
+				projectId: string;
+			};
+			meta: object;
+			output: GoalHomeReading | null;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -79973,6 +80111,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
 				status: "exists" | "started";
@@ -80092,6 +80235,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				direction?: string | undefined;
 				dropConditions?: string[] | null | undefined;
 				endState?: string | null | undefined;
+				home?: {
+					name?: string | undefined;
+					open?: true | undefined;
+					projectId?: string | undefined;
+					withoutSpaces?: true | undefined;
+				} | undefined;
 				kpi?: {
 					current?: number | undefined;
 					label?: string | undefined;
@@ -80119,8 +80268,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				} | undefined;
 				status: "exists" | "started";
 				track: TrackView;
 			};
@@ -80135,6 +80294,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
 				status: "exists" | "started";
