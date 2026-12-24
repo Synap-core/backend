@@ -69,4 +69,40 @@ describe("a first start that fails midway is resumable", () => {
     expect(await linkCount(after.id)).toBeGreaterThan(10);
     expect(after.uiHints.systemFieldsGiven).toContain("alternatives");
   }, 120_000);
+
+  it("a kind interrupted before its look, parent and renderers were given still gets them at the next start", async () => {
+    // The state an interrupted first start leaves: the record of fields given
+    // is still empty, and nothing after the kind's creation was written.
+    const kinds = (await db.select().from(schema.profiles)).filter(
+      (p: { scope: string; defaultRenderers: object | null }) =>
+        p.scope === ProfileScope.SYSTEM &&
+        Object.keys(p.defaultRenderers ?? {}).length > 0
+    );
+    expect(kinds.length).toBeGreaterThan(0);
+    for (const k of kinds) {
+      const { presentation: _p, ...hints } = (k.uiHints ?? {}) as Record<
+        string,
+        unknown
+      >;
+      await db
+        .update(schema.profiles)
+        .set({
+          uiHints: { ...hints, systemFieldsGiven: [] },
+          defaultRenderers: {},
+        })
+        .where(eq(schema.profiles.id, k.id));
+    }
+    const r = await ensureSystemProfiles();
+    expect(r.error, r.error).toBeUndefined();
+    for (const k of kinds) {
+      const [after] = await db
+        .select()
+        .from(schema.profiles)
+        .where(eq(schema.profiles.id, k.id));
+      expect(
+        Object.keys(after.defaultRenderers ?? {}).sort(),
+        `${k.slug} renderers come at the resumed start`
+      ).toEqual(Object.keys(k.defaultRenderers).sort());
+    }
+  }, 120_000);
 });

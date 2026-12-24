@@ -2719,6 +2719,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         : "workspace";
       if (existing) {
         createdProfiles.set(profile.slug, existing.id);
+        // A kind an earlier start created and was interrupted before it
+        // finished (its record of the fields given is still empty) is still
+        // new: its look, parent and renderers have not been given yet.
+        const givenRecord = (
+          (existing.uiHints ?? {}) as Record<string, unknown>
+        )[SYSTEM_FIELDS_GIVEN_KEY];
+        if (Array.isArray(givenRecord) && givenRecord.length === 0)
+          newProfileSlugs.add(profile.slug);
         // The entity scope is Synap's to set ONCE, when the kind is created.
         // Every earlier start already put it right, so a scope that differs
         // now was changed by a person (the governed scope door): it stays.
