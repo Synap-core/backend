@@ -712,7 +712,9 @@ async function secondVersion(
   await start();
   // The template now changes one automation the person had said no to.
   for (const slug of second.keys()) {
-    const theirs = ((templateBody(slug, "next").automations ?? []) as Named[])
+    const theirs = (
+      (templateBody(slug, "next").automations ?? []) as Array<{ name: string }>
+    )
       .map((a) => a.name)
       .find((name) =>
         first.get(slug)?.some((l) => l.label === `Automation "${name}"`)
