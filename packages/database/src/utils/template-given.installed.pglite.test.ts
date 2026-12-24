@@ -426,7 +426,7 @@ describe("a space older than the record, on a proven version", () => {
           ...DEAL,
           uiHints: { presentation: { shape: "card" } },
           properties: DEAL.properties.map((p: any) =>
-            p.slug === "amount" ? { ...p, role: "value" } : p
+            p.slug === "amount" ? { ...p, role: "amount" } : p
           ),
         },
         QUOTE,
@@ -439,18 +439,32 @@ describe("a space older than the record, on a proven version", () => {
     await q(
       `update property_defs set constraints = constraints - 'defaultValue' where slug = 'stage'`
     );
+    const roleOf = async () =>
+      (
+        await q<{ r: string | null }>(
+          `select l.semantic_role as r from profile_properties l join property_defs d on d.id = l.property_def_id where d.slug = 'amount'`
+        )
+      )[0]!.r;
+    expect(await roleOf()).toBe("amount");
+    await q(`update profile_properties set semantic_role = null`);
     await forget();
     await firstStart(one, { definition: one as never });
     const { given } = await record();
+    const role = key.role("deal", "amount");
     const about = key.about("deal");
     const starts = key.starts("deal", "stage");
-    expect(given).toMatchObject({ [about]: "", [starts]: "" });
+    expect(given).toMatchObject({ [about]: "", [starts]: "", [role]: "" });
     // What the template says nothing of has no key.
     expect(given).not.toHaveProperty([key.about("quote")]);
     expect(given).not.toHaveProperty([key.look("quote")]);
 
     const r = await apply(one, { accepted: "update" });
-    expect(lines(r)).toMatchObject({ [about]: "unsure", [starts]: "unsure" });
+    expect(lines(r)).toMatchObject({
+      [about]: "unsure",
+      [starts]: "unsure",
+      [role]: "unsure",
+    });
+    expect(await roleOf()).toBeNull();
     const [deal] = await q<{ h: Record<string, unknown> }>(
       `select ui_hints as h from profiles where slug = 'deal'`
     );
