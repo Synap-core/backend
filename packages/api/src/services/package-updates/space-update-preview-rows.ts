@@ -43,6 +43,11 @@ export interface SpaceUpdateChanges {
   automationsUpdated?: string[];
   /** Synap's defaults only. */
   commandsAdded?: string[];
+  /**
+   * Synap's defaults only, a pod admin only, on one space: built-in states a
+   * start could not decide. Unticked; `id` is what `acceptItems` names.
+   */
+  builtinStates?: Array<{ id: string; line: string }>;
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
@@ -289,6 +294,14 @@ export function spaceUpdatePreviewRows(
       "choicesChanged",
       "Lists of choices updated (yours are kept, labels follow the template)",
       c.choicesChanged
+    );
+  }
+  if (c.builtinStates?.length) {
+    changed = true;
+    row(
+      "builtinStates",
+      "Synap changed its own types (a pod admin takes each on the update's page)",
+      c.builtinStates.map((b) => b.line)
     );
   }
   if (c.alsoChanged?.length) {

@@ -55,6 +55,7 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
+import { builtinStateRowsFor } from "./builtin-states.js";
 import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
   readTemplateItems,
@@ -195,6 +196,7 @@ async function baseDefaultsChanges(input: {
   const base = await resolveWorkspaceTemplate(BASE_DEFAULTS_SLUG);
   if (!base) throw new Error("Synap's defaults could not be read");
   const c = await readBaseDefaultsChanges({ ...input, base });
+  const builtinStates = await builtinStateRowsFor(input);
   return {
     kindsAdded: [],
     fieldsAdded: [],
@@ -207,6 +209,7 @@ async function baseDefaultsChanges(input: {
     automationsUpdated: c.automationsUpdated,
     automationsReplaced: [],
     commandsAdded: c.commandsAdded,
+    ...(builtinStates.length > 0 ? { builtinStates } : {}),
     capabilitiesRemoved: [],
     playbooksAdded: [],
     playbooksUpdated: [],

@@ -72,6 +72,7 @@ import {
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import { readSkillReach, widenSkills } from "./skill-reach.js";
+import { answerBuiltinStates } from "./builtin-states.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -216,6 +217,9 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
+    // The pod's own types: a list, even an empty one, is the admin's answer.
+    if (input.acceptItems !== undefined)
+      await answerBuiltinStates({ userId, accept: input.acceptItems });
     const { failed } = await acceptBaseDefaultsOn({
       workspaceIds: pkg.workspaceIds,
       version: input.expectedVersion,
