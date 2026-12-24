@@ -76,6 +76,8 @@ import {
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import {
   answerMissingAutomations,
+  assertNothingMadeBeside,
+  assertWidenable,
   readSkillReach,
   widenSkills,
 } from "./skill-reach.js";
@@ -311,6 +313,12 @@ async function applyUnderLock(
     };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
+    // Every space's ticks together: two may ask for the same place.
+    await assertWidenable(
+      userId,
+      waiting.flatMap(({ items }) => items.reach),
+      new Set(ids)
+    );
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -384,6 +392,12 @@ async function applyUnderLock(
         : [];
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
+    await assertWidenable(userId, reach, ticked);
+    await assertNothingMadeBeside(
+      { slug: pkg.slug, containerIds: pkg.containerIds },
+      reach,
+      ticked
+    );
     await answerMissingAutomations(reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
@@ -391,7 +405,7 @@ async function applyUnderLock(
       // The person applying IS the consent a `notify` policy waits for.
       applyNotifyPolicy: true,
     });
-    await widenSkills(reach, ticked);
+    await widenSkills(userId, reach, ticked);
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }

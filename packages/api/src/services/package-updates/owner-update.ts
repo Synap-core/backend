@@ -55,6 +55,7 @@ import {
   type AdminHalf,
 } from "./update-halves.js";
 import { takenByYes } from "./admin-asks.js";
+import { assertWidenable } from "./skill-reach.js";
 import {
   pendingSpaceDataChanges,
   spaceDataChanges,
@@ -248,6 +249,18 @@ async function writeAsOwner(input: {
     const { shared, asks } = await ownItems(items, workspaceId);
     const shown = asks.filter((a) => answer.choices?.includes(a.id));
     const ticked = new Set(answer.ticked);
+    // One that cannot be opened is named and left; the rest goes on.
+    for (const r of shared.reach) {
+      const box = shown.find((a) => a.itemId === r.id && ticked.has(a.id));
+      if (!box) continue;
+      try {
+        await assertWidenable(ownerId, [r], new Set([r.id]));
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        ticked.delete(box.id);
+        notes.push(err.message);
+      }
+    }
     const taken = admin === "yes" ? takenByYes(shared) : [];
     // Only what they were shown is answered; the rest stays a question.
     const answered = new Set([...taken, ...shown.map((a) => a.itemId)]);
@@ -356,6 +369,8 @@ async function applyOwnUnderLock(
   const { own, space } = await read();
   const ids = input.acceptItems ?? [];
   assertItemChoices(ids, [space]);
+  // It can refuse: before the first write.
+  await assertWidenable(userId, own.items.reach, new Set(ids));
   // An admin who answered first was shown every line: nothing else is theirs.
   const admin = said.admin
     ? answerFor(said.admin, (await ownerPlan(userId, pkg, workspaceId)).half)
