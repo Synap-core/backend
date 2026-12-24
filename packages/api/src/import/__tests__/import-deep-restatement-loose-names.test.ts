@@ -151,7 +151,9 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
   });
 
   it("a long note keeps its records", async () => {
-    const out = await run(knowledge, body + MORE);
+    // Two sections: with no passage quoted, no record is placed in either
+    // (one record per section).
+    const out = await run(knowledge, `${body}\n## Suite${MORE}`);
     expect(made(out.operations)).toHaveLength(2);
     expect(out.stats.extractedDropped["restates-note"]).toBe(0);
   });

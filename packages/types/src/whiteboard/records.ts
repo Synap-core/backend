@@ -121,7 +121,12 @@ export type PlaceableBoardResource =
       kind: "artboard-deck-materialized";
       preset: string;
       title?: string;
-      slides: Array<{ cellInstanceId: string; title?: string }>;
+      slides: Array<{
+        cellInstanceId: string;
+        /** The slide's page, written on its cell shape. */
+        sourceDocumentId?: string;
+        title?: string;
+      }>;
     };
 
 /** The cell each automation mode is shown as (synap-app AUTOMATION_CELL_BY_MODE). */
@@ -807,7 +812,11 @@ export function buildPlacementRecords(
               h: props.h,
               cellInstanceId: slide.cellInstanceId,
               cellKey: HTML_CELL_KEY,
-              cellProps: "{}",
+              cellProps: safeProps(
+                slide.sourceDocumentId
+                  ? { sourceDocumentId: slide.sourceDocumentId }
+                  : undefined
+              ),
               title: slide.title ?? "",
             },
             baseMeta(),
