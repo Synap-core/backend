@@ -246,7 +246,7 @@ describe("the Why drawer", () => {
     reading(kind, AGENT, name);
     const cell = {
       area: id,
-      level: "read",
+      level: "see",
       places: [],
       source: null,
       clippedBy: null,

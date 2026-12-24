@@ -165,7 +165,7 @@ export function AccessWhyDrawer({
 
 /** The page where this holder's access is changed, when it has one. */
 function accessHome(
-  holder: AccessGridRow["holder"],
+  holder: NonNullable<AccessGridRow["holder"]>,
   area: AccessAreaId
 ): string | null {
   switch (holder.kind) {
