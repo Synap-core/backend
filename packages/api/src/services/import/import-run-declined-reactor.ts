@@ -86,3 +86,19 @@ export const closeDeclinedImportRunEffect: ReactionEffect = {
     }
   },
 };
+
+// NEGATIVE CONTROL: the hand-wired reactor registered again next to its rule.
+import { registerReactor } from "@synap/events";
+registerReactor({
+  id: "import-run-declined-close",
+  match: (payload) =>
+    payload.subjectType === "proposal" &&
+    payload.action === "transition" &&
+    typeof payload.sessionId === "string" &&
+    ["rejected", "withdrawn", "expired"].includes(String(payload.data?.to)),
+  async handler(payload) {
+    if (!(await closeDeclinedImportRun(payload.sessionId as string))) {
+      await commitImportRun({ sessionId: payload.sessionId as string });
+    }
+  },
+});
