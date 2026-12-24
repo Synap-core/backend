@@ -196,3 +196,15 @@ export const retireMootEffect: ReactionEffect = {
     }
   },
 };
+
+// NEGATIVE CONTROL: the hand-wired reactor registered again next to its rule.
+import { registerReactor } from "@synap/events";
+registerReactor({
+  id: "retire-satisfied-proposals",
+  match: (payload) => payload.action === "transition",
+  async handler(payload) {
+    await retireMootEffect.apply({} as never, {
+      transition: payload.data,
+    } as never);
+  },
+});
