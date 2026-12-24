@@ -73,11 +73,16 @@ export const INTAKE_OFFER_SOURCES = [
 ] as const;
 export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
 
-/** Best first: the order of the list and of the dedup. */
+/**
+ * Best first: the order of the list and of the dedup. `not_offered` = it is
+ * installed and connects through the pod's broker, but the broker has no
+ * integration for it: a pod admin has to set it up before anyone can connect.
+ */
 export const INTAKE_OFFER_STATES = [
   "connected",
   "installed",
   "installable",
+  "not_offered",
 ] as const;
 export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
 
@@ -99,6 +104,8 @@ export interface IntakeOffer {
   name: string;
   state: IntakeOfferState;
   connect: "broker" | "vault" | "none";
+  /** Who acts when it cannot be connected yet (`not_offered`). */
+  setupBy?: "pod_admin";
   arrival: IntakeArrival;
   /** Every intake type it brings, in the closed list's order. */
   intakes: IntakeTypeKey[];
@@ -460,6 +467,29 @@ async function readCatalog(
   });
 }
 
+/**
+ * An installed offer that connects through the broker, when the broker's
+ * integrations (a read that SUCCEEDED) do not hold its service: it cannot be
+ * connected until a pod admin sets it up, so it is `not_offered`, not a
+ * Connect that fails. The offers from the broker's own list are never marked.
+ */
+function markNotOffered(
+  offers: IntakeOffer[],
+  answer: ProvidersAnswer | null
+): IntakeOffer[] {
+  if (!answer || answer.nangoStatus === "error") return offers;
+  const held = new Set(
+    answer.providers.flatMap((p) => [p.id, normalizeServiceId(p.id)])
+  );
+  return offers.map((o) => {
+    if (o.state !== "installed" || o.connect !== "broker") return o;
+    const service = normalizeServiceId(o.key) ?? o.key;
+    return held.has(o.key) || held.has(service)
+      ? o
+      : { ...o, state: "not_offered", setupBy: "pod_admin" };
+  });
+}
+
 const rankOf = (s: IntakeOfferState) => INTAKE_OFFER_STATES.indexOf(s);
 
 /** One offer per service or package, best state first, then by name. */
@@ -532,14 +562,17 @@ export async function listIntakeOffers(input: {
   ) {
     failed.add("providers");
   }
-  const fromCatalog = (catalog ?? []).map((offer): IntakeOffer => {
-    const here = installed?.packages.get(offer.packageSlug!);
-    return here
-      ? { ...offer, state: here.state, capabilityId: here.capabilityId }
-      : offer;
-  });
+  const fromCatalog = markNotOffered(
+    (catalog ?? []).map((offer): IntakeOffer => {
+      const here = installed?.packages.get(offer.packageSlug!);
+      return here
+        ? { ...offer, state: here.state, capabilityId: here.capabilityId }
+        : offer;
+    }),
+    providers
+  );
   const offers = dedupe([
-    ...(installed?.offers ?? []),
+    ...markNotOffered(installed?.offers ?? [], providers),
     ...(providers ? offersOfProviders(providers, intake) : []),
     // A failed read still offers GitHub, as not yet connected: `unavailable`
     // says the state could not be told.

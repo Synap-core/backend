@@ -38895,7 +38895,8 @@ export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
 declare const INTAKE_OFFER_STATES: readonly [
 	"connected",
 	"installed",
-	"installable"
+	"installable",
+	"not_offered"
 ];
 export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
 export interface IntakeOffer {
@@ -38907,6 +38908,8 @@ export interface IntakeOffer {
 	name: string;
 	state: IntakeOfferState;
 	connect: "broker" | "none" | "vault";
+	/** Who acts when it cannot be connected yet (`not_offered`). */
+	setupBy?: "pod_admin";
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
