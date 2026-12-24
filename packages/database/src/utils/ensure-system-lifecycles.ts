@@ -271,7 +271,7 @@ export async function ensureSystemLifecycles(
             // absent part proves nothing (a person may have cleared it): every
             // difference is "not known" (""). It stays as the person left it,
             // nothing is asked, nothing is refilled.
-            given: () => "",
+            given: () => undefined,
             mayAdd: (o) => needed.has(o.key),
           });
     const merged = states;
