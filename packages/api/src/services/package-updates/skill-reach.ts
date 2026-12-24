@@ -69,6 +69,18 @@ export type SkillReach = {
     }
 );
 
+/**
+ * What this reader is asked: not a line about another person's own skill, which
+ * only that person can tick (`assertWidenable` refuses it from anyone else).
+ */
+export const askedOf = (
+  reach: readonly SkillReach[],
+  userId: string | undefined
+): SkillReach[] =>
+  reach.filter(
+    (r) => !("set" in r) || r.person === null || r.person === userId
+  );
+
 export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,
   label: r.label,

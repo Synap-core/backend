@@ -92,6 +92,11 @@ import {
 import { executeCapability } from "../capabilities/execute-capability.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { applyPackageUpdate } from "./apply.js";
+import {
+  itemChoices,
+  itemsWaiting,
+  readTemplateItems,
+} from "../template-apply/template-items.js";
 import { getPackageUpdatePlan } from "./plan.js";
 
 const CP = "https://cp.example.test";
@@ -407,6 +412,52 @@ describe('the tick "can be used in every space"', () => {
       expect(await homes()).toEqual(ALL(HOME));
     }
   );
+
+  it("on the page, a box about a person's own skill is that person's alone; it holds no update", async () => {
+    await q(`update skills set scope = 'user', user_id = $1 where id = $2`, [
+      BOB,
+      SEND,
+    ]);
+    const boxes = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.map(
+        (c) => c.label
+      );
+    const line = expect.stringContaining('"send_mail"');
+    expect(await boxes(BOB)).toContainEqual(line);
+    expect(await boxes(ANN)).not.toContainEqual(line);
+    // The rest of the page is as it was, and her yes goes through.
+    expect(await boxes(ANN)).toHaveLength(1);
+    await update([]);
+    expect(h.reconciled).toBe(1);
+
+    // The same where a space's template sets the capability up.
+    const asked = async (userId: string) => {
+      const items = await readTemplateItems({
+        workspaceId: HOME,
+        packageSlug: "crm",
+        definition: {},
+        playbooks: undefined,
+        capabilities: [
+          {
+            templateKey: "mail",
+            definition: {
+              key: "mail",
+              skills: [{ name: "send_mail", scope: "pod" }],
+            },
+          },
+        ],
+        automations: undefined,
+        rules: undefined,
+        userId,
+      });
+      return {
+        boxes: itemChoices(items).map((c) => c.label),
+        waits: itemsWaiting(items),
+      };
+    };
+    expect((await asked(BOB)).boxes).toEqual([line]);
+    expect(await asked(ANN)).toEqual({ boxes: [], waits: [] });
+  });
 
   it("a tool of that name is in every space already: said, and nothing moves", async () => {
     await q(
