@@ -53,6 +53,7 @@ import { createHash } from "crypto";
 import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
 import {
   accessKey,
+  bringBackKey,
   carryFormerNames,
   countOfInstalled,
   fillTemplateGiven,
@@ -101,7 +102,10 @@ import {
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
 import { ProfileScope, type Profile } from "../schema/profiles.js";
-import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
+import {
+  DELETED_BY_A_PERSON,
+  resolveProfileForApply,
+} from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
@@ -629,7 +633,10 @@ type TemplateNamesOf = Pick<
   WorkspaceDefinitionInput,
   "profiles" | "relationDefs"
 >;
-const templateKindName = (definition: TemplateNamesOf, slug: string): string =>
+export const templateKindName = (
+  definition: TemplateNamesOf,
+  slug: string
+): string =>
   definition.profiles?.find((p) => p.slug === slug)?.displayName ??
   humanizeToken(slug);
 const templateRelationName = (
@@ -824,8 +831,23 @@ function templateTypeKeys(type: {
   ];
 }
 
+/** The types a view of a template shows. One missing: the view is left out. */
+export const typesOfView = (view: {
+  scopeProfileSlug?: string;
+  scopeProfileSlugs?: string[];
+}): string[] =>
+  view.scopeProfileSlugs ??
+  (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+
+/** The type a menu item opens. Missing: the item is left out. */
+export const menuItemType = (item: {
+  kind?: string;
+  profileSlug?: string;
+}): string | undefined =>
+  item.kind === "profile" ? item.profileSlug : undefined;
+
 /** Where the record keeps a menu item of the template. */
-const templateMenuKey = (
+export const templateMenuKey = (
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
 ): string =>
   item.kind === "view" && item.viewName
@@ -1747,6 +1769,7 @@ export async function reconcileWorkspaceFromDefinition(
         (accepted && accessKey(kindKey) in (record?.given ?? {}))
           ? ("share" as const)
           : ("leave" as const),
+      bringBack: !!accepted && bringBackKey(kindKey) in (record?.given ?? {}),
     };
     // Read first: a row somebody deleted here is not revived unasked.
     let resolution = await resolveProfileForApply(profileRepo, {
@@ -1773,6 +1796,12 @@ export async function reconcileWorkspaceFromDefinition(
       report.profiles.conflicts.push(resolution.conflict);
       // A type somebody deleted: nothing is made to show it.
       if (resolution.conflict.retired) leftOutSlugs.add(profile.slug);
+      // Left out of the install because it was deleted: they may want it now.
+      if (
+        resolution.conflict.retired?.reason === DELETED_BY_A_PERSON &&
+        record?.unsure.includes(kindKey)
+      )
+        leave(kindKey, "unsure", `Type "${kindName(profile.slug)}"`);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
       continue;
     }
@@ -2771,9 +2800,7 @@ export async function reconcileWorkspaceFromDefinition(
       );
   };
   for (const [index, view] of normalizedViews.entries()) {
-    const viewKinds =
-      view.scopeProfileSlugs ??
-      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    const viewKinds = typesOfView(view);
     // By its stamp, its name, then a former name: a view the template
     // renamed, or the person did, is never made a second time.
     const existing = pickTemplateItemRow(
@@ -3386,8 +3413,7 @@ export async function reconcileWorkspaceFromDefinition(
       const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
-        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
-          continue;
+        if (leftOutSlugs.has(menuItemType(raw) ?? "")) continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.

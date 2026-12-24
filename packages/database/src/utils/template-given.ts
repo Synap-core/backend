@@ -247,6 +247,13 @@ export const AUTOMATIONS_TO_COME = "to-come";
 /** The mark a yes to a kind's `access` leaves on the record until it is used. */
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
 
+/**
+ * The mark a yes to a kind nobody could tell about leaves until it is here:
+ * one that was deleted on this pod is restored. It shares nothing: a kind
+ * another space has still asks for its own yes (`accessKey`).
+ */
+export const bringBackKey = (kindKey: string) => `back:${kindKey}`;
+
 /** The id of the tick box of one left item, on one space. */
 export function templateItemChoiceId(workspaceId: string, key: string): string {
   const print = createHash("sha256").update(key).digest("hex").slice(0, 16);
@@ -279,8 +286,11 @@ export function nextTemplateGiven(
   ]);
   for (const key of Object.keys(given)) {
     unsure.delete(key);
-    // The kind is here: the yes to its access is used.
-    if (key.startsWith("kind:")) delete given[accessKey(key)];
+    // The kind is here: a yes to it is used.
+    if (key.startsWith("kind:")) {
+      delete given[accessKey(key)];
+      delete given[bringBackKey(key)];
+    }
   }
   // What it could not tell is among the unsure now: from here on it knows.
   return {
@@ -438,6 +448,8 @@ export async function answerTemplateItems(
       // Taken off the record below: missing, it must read as new.
       if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
+      if (why === "unsure" && yes && key.startsWith("kind:"))
+        given[bringBackKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
         unsure.delete(key);

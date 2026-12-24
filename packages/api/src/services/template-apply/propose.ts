@@ -84,20 +84,25 @@ export async function admitTemplateApply(input: {
         reply: verdict.reply,
       };
   }
-  const preflight = await preflightWorkspaceFromDefinition({
-    definition: body as unknown as WorkspaceDefinitionInput,
-    userId,
-    composeTarget: await resolvePreflightComposeTarget({
-      definition: body,
-      userId,
-      targetWorkspaceId: body.targetWorkspaceId,
-    }),
-    dependencyProfiles: await resolveDependencyProfiles(body),
-  });
+  const preflight = await preflightWorkspaceFromDefinition(
+    await preflightInput(userId, body)
+  );
   return preflight.ok
     ? { ok: true }
     : { ok: false, refusal: "preflight", preflight };
 }
+
+/** What the preflight of a body reads: the space or the base it lands on. */
+const preflightInput = async (userId: string, body: PackageApplyBody) => ({
+  definition: body as unknown as WorkspaceDefinitionInput,
+  userId,
+  composeTarget: await resolvePreflightComposeTarget({
+    definition: body,
+    userId,
+    targetWorkspaceId: body.targetWorkspaceId,
+  }),
+  dependencyProfiles: await resolveDependencyProfiles(body),
+});
 
 export type ProposeTemplateApplyResult =
   | { kind: "denied"; reason: string }
@@ -318,6 +323,14 @@ export async function proposeTemplateApply(input: {
       ? await installedTemplateSpace(packageSlug, userId)
       : null;
   const isUpdate = !!(body.targetWorkspaceId || existingSpace);
+  // Said on the request, so the person reads it before they approve.
+  const notAdded = existingSpace
+    ? undefined
+    : (
+        await preflightWorkspaceFromDefinition(
+          await preflightInput(userId, body)
+        )
+      ).notAdded;
   const review =
     !input.catalogFixed &&
     (await installRidesNamedPermissionOnly(body, existingSpace));
@@ -361,6 +374,7 @@ export async function proposeTemplateApply(input: {
         ? { updatePreview: input.updatePreview }
         : {}),
       definition: body,
+      ...(notAdded ? { notAdded } : {}),
       // What approving brings — spaces, kinds, views, what waits on a
       // connection, and layer 2 — so the approval card shows it.
       contents: await resolvePackageContents(body),

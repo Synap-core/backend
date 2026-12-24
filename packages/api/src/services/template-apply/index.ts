@@ -18,7 +18,10 @@
  * no space to report on — with the typed errors the doors already map.
  */
 import {
+  db,
   layerOneUnconvergedLines,
+  recordTemplateGiven,
+  withoutAutomationsOn,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -492,11 +495,35 @@ export async function applyTemplate(
 
   let layer2: LayerTwoReport = { status: "skipped" };
   let finished: FinishTemplateApplyResult | null = null;
-  const runLayerTwo = (
-    body: PackagePostWorkspaceBody,
+  // A first install left out the types a person deleted: so are its
+  // automations on them, by name, and an update asks about them.
+  const deletedHere =
+    layerOne?.leftOut ??
+    (core.status === "composed" ? core.reconcile.leftOut : undefined);
+  const leftOutTypes = new Set(deletedHere?.types);
+  const leftOutKeys = new Set(deletedHere?.keys);
+  const automationsOut: string[] = [];
+  const runLayerTwo = async (
+    asked: PackagePostWorkspaceBody,
     posture: { agentUserId?: string }
-  ) =>
-    applyLayerTwo({
+  ) => {
+    let body = asked;
+    if (leftOutTypes.size > 0 && asked.automations?.length) {
+      const { kept, keys, names } = withoutAutomationsOn(
+        asked.automations as Array<{ key?: string; name: string }>,
+        leftOutTypes
+      );
+      body = { ...asked, automations: kept as typeof asked.automations };
+      automationsOut.push(...names);
+      for (const key of keys) leftOutKeys.add(key);
+      if (identity.packageSlug && keys.length > 0)
+        await recordTemplateGiven(db, {
+          workspaceId,
+          packageSlug: identity.packageSlug,
+          seen: { held: {}, added: {}, left: {}, views: [], passedOver: keys },
+        });
+    }
+    return applyLayerTwo({
       workspaceId,
       userId,
       body,
@@ -504,6 +531,7 @@ export async function applyTemplate(
       scopes: actor.scopes ?? [],
       source: input.source,
     });
+  };
   // An overlay pack composed onto a base that keeps its own template: the
   // outcome is the pack's — never recorded as the base's own (the finisher).
   const overlay = core.status === "composed" && !core.reconcile.identityStamped;
@@ -540,7 +568,11 @@ export async function applyTemplate(
           // another template still waits there.
           outcome === "created"
             ? { ...items, names: [], left: [], reach: [] }
-            : items
+            : {
+                ...items,
+                // Said in this result; the next update asks.
+                left: items.left.filter((l) => !leftOutKeys.has(l.key)),
+              }
         );
       } catch (err) {
         // Both layers are in: this must not turn them into a failed apply. Nor
@@ -667,6 +699,9 @@ export async function applyTemplate(
       ...(layerOne?.built?.notAdded ?? []),
       ...(resync?.passedOver ?? []),
       ...(resync?.notAdded ?? []),
+      ...automationsOut.map(
+        (name) => `Automation "${name}": it follows a type that was not added`
+      ),
     ].map((line) => `Not added: ${line}.`),
     ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
     // A space just built had nothing to delete.

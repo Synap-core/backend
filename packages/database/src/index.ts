@@ -519,6 +519,14 @@ export {
   type RequiredLinkMark,
 } from "./utils/required-link-mark.js";
 export {
+  leaveOutDeletedTypes,
+  leftOutItems,
+  sayLeftOut,
+  withoutAutomationsOn,
+  type LeftOutItems,
+  type LeftOutOfInstall,
+} from "./utils/leave-out-deleted-types.js";
+export {
   resolveProfileForApply,
   readProfileRetirement,
   type ProfileApplyResolution,

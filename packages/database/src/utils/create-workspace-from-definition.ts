@@ -25,6 +25,11 @@ import {
 import { ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
+import {
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
+} from "./leave-out-deleted-types.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
 import {
@@ -439,6 +444,8 @@ export interface CreateFromDefinitionResult {
   entityIds: string[];
   /** What the build left out, and why, one line each. */
   notAdded?: string[];
+  /** The types deleted on this pod, and all that was left out with them. */
+  leftOut?: LeftOutItems;
   /**
    * The template version this create materialized — NOT written. Layer 1 alone
    * never earns the stamp: the caller runs layer 2 and hands this to the ONE
@@ -475,6 +482,12 @@ export interface WorkspacePreflightReport {
    * apply still succeeds) and do NOT flip this false.
    */
   ok: boolean;
+  /**
+   * What the install will leave out because a person deleted a type on this
+   * pod, one line each. The person reads it before they say yes; it does not
+   * flip `ok`. Absent: nothing is.
+   */
+  notAdded?: string[];
   /** Structural / cross-reference errors (same set the create door throws on). */
   validationErrors: string[];
   profiles: {
@@ -619,7 +632,7 @@ export async function preflightWorkspaceFromDefinition(opts: {
   const { randomUUID } = await import("crypto");
 
   // Same normalization the create door applies (aliases, then references).
-  const definition = withDependencyProfileReferences(
+  let definition = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
     opts.composeTarget ? [] : opts.dependencyProfiles
   );
@@ -694,6 +707,13 @@ export async function preflightWorkspaceFromDefinition(opts: {
   profileRepo ??= new ProfileRepository(await getDb());
   // Fresh empty-workspace lens: models exactly what a create provisions.
   const workspaceId = randomUUID();
+  const leftOut = await leaveOutDeletedTypes(await getDb(), {
+    definition,
+    workspaceId: lensWorkspaceId ?? workspaceId,
+    userId,
+  });
+  definition = leftOut.definition;
+  if (leftOut.lines.length > 0) report.notAdded = leftOut.lines;
   /**
    * Slugs that WOULD land in the create loop's profileMap (everything but a
    * conflict). Pre-seeded with the pod-wide system profiles: they always exist
@@ -797,20 +817,27 @@ export async function createWorkspaceFromDefinition(
   // Some templates use `seedEntities` instead of `suggestedEntities` — merge
   // them. Then the kinds borrowed from dependencies become reference
   // declarations (`withDependencyProfileReferences`), before validation.
-  const definition = withDependencyProfileReferences(
+  const authored = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
     opts.dependencyProfiles
   );
 
   // ── Validate before touching the DB ─────────────────────────────────────────
   const templateLabel = templateName ?? packageSlug ?? "unnamed";
-  validateDefinition(definition, templateLabel);
+  validateDefinition(authored, templateLabel);
 
   const dbConn = await getDb();
   const eventRepo = new EventRepository(sql);
 
   const isResume = !!resumeFrom;
   const workspaceId = isResume ? resumeFrom!.workspaceId : randomUUID();
+  // A type a person deleted here stays deleted, and nothing is built on it.
+  const leftOut = await leaveOutDeletedTypes(dbConn, {
+    definition: authored,
+    workspaceId,
+    userId,
+  });
+  const { definition } = leftOut;
   // Before the first write: the system kinds linked without being declared.
   const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
     definition,
@@ -999,7 +1026,7 @@ export async function createWorkspaceFromDefinition(
   );
 
   /** What the build leaves out, said in the reply. */
-  const notAdded: string[] = [];
+  const notAdded: string[] = [...leftOut.lines];
   /**
    * Mark the workspace as failed in settings (for inspection / retry),
    * then throw a step-labeled error.
@@ -2386,6 +2413,7 @@ export async function createWorkspaceFromDefinition(
     viewIds,
     entityIds,
     ...(notAdded.length > 0 ? { notAdded } : {}),
+    ...leftOutItems(leftOut),
     ...(packageVersion ? { pendingVersionStamp: packageVersion } : {}),
     ...(startPage !== undefined ? { startPage } : {}),
   };
