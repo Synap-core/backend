@@ -324,15 +324,17 @@ export class ReachNotFound extends Error {}
 
 /**
  * The agent, through THE roster floor (`queryAgentUsers`): an agent the
- * viewer cannot list is not found.
+ * viewer cannot list is not found. Also the standing delivery's read of the
+ * calling agent (`standing-delivery.ts`).
  */
-async function loadAgent(
+export async function loadAgent(
   viewerUserId: string,
   agentUserId: string
 ): Promise<ReachAgentRow | null> {
   const { queryAgentUsers } = await import("../../routers/agent-users.js");
   const roster = (await queryAgentUsers({ userId: viewerUserId }, [], {
     includeComputers: false,
+    ids: [agentUserId],
   })) as unknown as ReachAgentRow[];
   return roster.find((a) => a.id === agentUserId) ?? null;
 }

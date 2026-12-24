@@ -154,7 +154,10 @@ export async function readVisibleProjectRefs(
 }
 
 /** May this person edit the project? (an editor of its space, or its owner) */
-async function mayEditProject(id: string, userId: string): Promise<boolean> {
+export async function mayEditProject(
+  id: string,
+  userId: string
+): Promise<boolean> {
   const [row] = await db
     .select({ workspaceId: projects.workspaceId, ownerId: projects.userId })
     .from(projects)

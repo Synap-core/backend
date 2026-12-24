@@ -78,7 +78,16 @@ import {
   toolMethodRowSpecs,
   writeToolMethodRows,
 } from "./tool-methods.js";
-import { findContainerByAddress } from "./container-address.js";
+import {
+  capabilityHome,
+  notInstalledTwiceError,
+  skillScopeAtHome,
+} from "./capability-home.js";
+import {
+  CATALOG_SOURCE_KEY,
+  SYNAP_CATALOG,
+  findContainerByAddress,
+} from "./container-address.js";
 import {
   catalogueAddOnVerbsOnBaseTool,
   resolveAddOnBase,
@@ -109,6 +118,7 @@ import {
   boxSkillMetadata,
   skillRequiresEdges,
 } from "../../routers/skills.js";
+import { skillEditNeedsApproval } from "../skills/skill-edit-approval.js";
 import {
   changedExecFieldNames,
   RE_APPROVAL_FIELDS,
@@ -126,6 +136,8 @@ import {
   projectUrlPatterns,
   projectInputMap,
   mergePreservingExisting,
+  skillAgentTypesToApply,
+  skillScopeAfterApply,
 } from "./capability-drift.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
@@ -480,6 +492,8 @@ export interface CreateCapabilityResult {
       status: "created" | "proposed";
       skillId: string | null;
       proposalId: string | null;
+      /** Present when an approved version stays in use meanwhile. */
+      note?: string;
     }[];
     playbooks: {
       name: string;
@@ -656,6 +670,21 @@ export function definitionSkillExecChanges(
   return changed;
 }
 
+/** The columns a held re-apply would change: what its proposal shows. */
+function heldDefinitionEdit(
+  existing: object,
+  columns: Record<string, unknown>
+): Record<string, unknown> {
+  const live = existing as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(columns).filter(
+      ([k, v]) =>
+        v !== undefined &&
+        canonicalJson(v ?? null) !== canonicalJson(live[k] ?? null)
+    )
+  );
+}
+
 /** How far the applier trusts where a definition came from. */
 export interface CreateCapabilityOptions {
   /**
@@ -666,6 +695,12 @@ export interface CreateCapabilityOptions {
    * package dependency, a third-party source.
    */
   officialSource?: boolean;
+  /**
+   * The catalog the definition comes from, recorded on what it installs
+   * (`capabilityHome`). Left out: Synap's when `officialSource`, else none
+   * said (an inline definition).
+   */
+  catalogSource?: string;
   /**
    * A PERSON is applying this definition as an update they chose: the owner's
    * "Apply" on a catalog update (pod admin, `capabilities.applyUpdates`, or
@@ -756,10 +791,21 @@ export async function createCapabilityFromDefinition(
   // construction.) Computed up-front (from RAW skills — `scope` is a fixed enum,
   // never a `{{param}}`) so the required-param guard below can look a candidate
   // secret up in the SAME scope createVaultSecret keys it by.
-  const skillScopes = (rawDef.skills ?? []).map((s) => s.scope ?? "pod");
-  const isPodScoped =
-    skillScopes.length > 0 && skillScopes.every((sc) => sc === "pod");
-  const connWorkspaceId = isPodScoped ? undefined : workspaceId;
+  //
+  // Where that is comes from ONE decision (`capabilityHome`): one already
+  // installed stays where it is.
+  const catalogSource =
+    opts.catalogSource ?? (opts.officialSource ? SYNAP_CATALOG : null);
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: workspaceId ?? null,
+    source: catalogSource,
+  });
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, { name: rawDef.name, userId });
+  }
+  const connWorkspaceId = home.workspaceId ?? undefined;
 
   // Reject a missing REQUIRED param up front. Otherwise `{{param}}` interpolates
   // to "" and we would store a BLANK credential — which then reads as a falsely
@@ -934,7 +980,12 @@ export async function createCapabilityFromDefinition(
   // installed in a scope that covers it, and it declares no tool or credential
   // of its own. Its skills then `require` the BASE's tools by name, so they run
   // through the base's tool rows (services/capabilities/addon.ts).
-  const addOnBase = await resolveAddOnBase(db, rawDef, connWorkspaceId ?? null);
+  const addOnBase = await resolveAddOnBase(
+    db,
+    rawDef,
+    connWorkspaceId ?? null,
+    catalogSource
+  );
 
   const proposals: string[] = [];
 
@@ -1350,6 +1401,14 @@ export async function createCapabilityFromDefinition(
     const [existingSkill] = await db
       .select({
         id: skillsTable.id,
+        // Read for the agent hold below (`skillEditNeedsApproval`).
+        userId: skillsTable.userId,
+        workspaceId: skillsTable.workspaceId,
+        name: skillsTable.name,
+        description: skillsTable.description,
+        scope: skillsTable.scope,
+        category: skillsTable.category,
+        agentTypes: skillsTable.agentTypes,
         kind: skillsTable.kind,
         code: skillsTable.code,
         providerSpec: skillsTable.providerSpec,
@@ -1469,6 +1528,75 @@ export async function createCapabilityFromDefinition(
         assertSkillCodeAllowed(s.kind ?? "code", s.code, s.executionMode);
       }
 
+      // An AGENT applying a definition over an approved skill: an edit that
+      // needs a person's approval is proposed through the skill edit door, and
+      // the row is not written. An official definition is not held here: the
+      // catalog's updates (the boot reconcile, a person's Apply) keep applying
+      // as before, and an agent's `market.install` is a proposal of its own.
+      const applyingAgent =
+        getActingAgentUserId() ??
+        (ctx as { agentUserId?: string | null }).agentUserId;
+      if (
+        applyingAgent &&
+        existingSkill.approved &&
+        opts.officialSource !== true
+      ) {
+        const edit = heldDefinitionEdit(existingSkill, {
+          kind: s.kind ?? "code",
+          code: s.code ?? null,
+          providerSpec: s.providerSpec ?? undefined,
+          description: s.description,
+          parameters: s.parameters,
+          // What the package ASKS for: wider use is the person's to grant, so it
+          // goes in the request. Only a write nobody approves keeps the
+          // narrower one (below).
+          scope: s.scope ?? existingSkill.scope,
+          category: s.category,
+          agentTypes: s.agentTypes,
+          executionMode: s.executionMode ?? "sync",
+          timeoutSeconds: s.timeoutSeconds ?? 30,
+          intent: resolveVerbIntent(s, knownIntents),
+          urlPatterns: projectUrlPatterns(s, readerTrust),
+          inputMap: projectInputMap(s, readerTrust),
+        });
+        const metadata = projectSkillMetadata(null, s.metadata) as
+          Record<string, unknown> | undefined;
+        const needsApproval =
+          execContentChanged ||
+          (await skillEditNeedsApproval({
+            edit: {
+              columns: edit,
+              metadata,
+              requiredToolsWidened: requiresWidened,
+            },
+            existing: existingSkill,
+            userId,
+            byAgent: true,
+          }));
+        if (needsApproval) {
+          const held = await skillsCaller.update({
+            id: existingSkill.id,
+            ...edit,
+            // The update door spells "no code" as an empty string.
+            ...("code" in edit ? { code: s.code ?? "" } : {}),
+            ...(metadata ? { metadata } : {}),
+            ...(requiredToolIds.length > 0 ? { requiredToolIds } : {}),
+            agentUserId: applyingAgent,
+          } as Parameters<typeof skillsCaller.update>[0]);
+          if (held.status === "proposed") {
+            proposals.push(held.proposalId);
+            createdSkills.push({
+              name: s.name,
+              status: "proposed",
+              skillId: existingSkill.id,
+              proposalId: held.proposalId,
+              ...(held.note ? { note: held.note } : {}),
+            });
+            continue;
+          }
+        }
+      }
+
       // The demotion, unless the person applying this update approves the new
       // version (`personApprovesUpdate`). A move to box is demoted even then:
       // the script would start running on the person's computer.
@@ -1487,9 +1615,15 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? null,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          scope: skillScopeAfterApply(
+            s.scope,
+            existingSkill.scope
+          ) as typeof existingSkill.scope,
           category: s.category,
-          agentTypes: s.agentTypes,
+          agentTypes: skillAgentTypesToApply(
+            s.agentTypes,
+            existingSkill.agentTypes
+          ),
           executionMode: s.executionMode ?? "sync",
           timeoutSeconds: s.timeoutSeconds ?? 30,
           // THE SINGLE WRITER of the routing intent. Validated through the SAME
@@ -1537,7 +1671,9 @@ export async function createCapabilityFromDefinition(
     const result = await skillsCaller.create({
       name: s.name,
       kind: s.kind ?? "code",
-      scope: s.scope ?? "pod",
+      scope: skillScopeAtHome(s.scope, home.kept) as NonNullable<
+        typeof s.scope
+      >,
       agentTypes: s.agentTypes,
       description: s.description,
       code: s.code,
@@ -1838,6 +1974,7 @@ export async function createCapabilityFromDefinition(
     templateKey: def.key,
     name: def.name,
     workspaceId: connWorkspaceId ?? null,
+    source: catalogSource,
   });
   const containerId = existingContainer
     ? existingContainer.id
@@ -1855,6 +1992,7 @@ export async function createCapabilityFromDefinition(
           metadata: {
             ...declaredContainerMetadata(rawDef),
             templateKey: def.key,
+            ...(catalogSource ? { [CATALOG_SOURCE_KEY]: catalogSource } : {}),
             ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           },
         })
@@ -1909,6 +2047,9 @@ export async function createCapabilityFromDefinition(
           ...existingMetadata,
           ...declaredContainerMetadata(rawDef),
           templateKey: def.key,
+          // Server-owned: what is recorded, else this catalog.
+          [CATALOG_SOURCE_KEY]:
+            existingMetadata[CATALOG_SOURCE_KEY] ?? catalogSource ?? undefined,
           ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           ...(declaredEmits !== undefined ? { emits: declaredEmits } : {}),
         },

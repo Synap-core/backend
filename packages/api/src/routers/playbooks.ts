@@ -211,8 +211,10 @@ import {
   resolveRunChoice,
   handedToLine,
 } from "../services/playbooks/run-playbook.js";
+import { runGoalFilingLine } from "../services/playbooks/run-goal-filing.js";
 import {
   alreadyRunningMessage,
+  findLiveRunOfGoalCriteria,
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
@@ -377,7 +379,8 @@ async function resolveVisibleSubjectId(
   if (subj) return subj.id;
   throw new TRPCError({
     code: "NOT_FOUND",
-    message: `Subject entity ${subjectId} not found in this workspace`,
+    message:
+      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
   });
 }
 
@@ -398,7 +401,8 @@ function alreadyRunningFields(
     reason: AlreadyRunningReason;
   },
   /** The goal criteria this call named: those the live run lacks are said. */
-  goalCriterionKeys?: string[]
+  goalCriterionKeys?: string[],
+  on?: "record" | "check"
 ) {
   const goalCriteria = goalCriteriaNotCarriedLine(
     goalCriterionKeys,
@@ -409,7 +413,7 @@ function alreadyRunningFields(
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
-    message: alreadyRunningMessage(playbookName, live.reason),
+    message: alreadyRunningMessage(playbookName, live.reason, on),
     proposalId: null as string | null,
   };
 }
@@ -3532,7 +3536,9 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */
@@ -3714,12 +3720,27 @@ export const playbooksRouter = router({
       // here) and the 0427 index floors the race. Never for a trial.
       const oneLivePerSubject =
         !input.startAnother && !input.trial && !!subjectId;
-      if (oneLivePerSubject) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: subjectId!,
-          userId: ctx.userId,
-        });
+      // A run with no object, started from a goal's check, is the one run of
+      // that check instead: a second tab gets it back, never a twin.
+      const oneLivePerCheck =
+        !input.startAnother &&
+        !input.trial &&
+        !subjectId &&
+        !!input.trackId &&
+        !!input.goalCriterionKeys?.length;
+      if (oneLivePerSubject || oneLivePerCheck) {
+        const live = oneLivePerSubject
+          ? await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: subjectId!,
+              userId: ctx.userId,
+            })
+          : await findLiveRunOfGoalCriteria({
+              playbookId: playbook.id,
+              userId: ctx.userId,
+              trackId: input.trackId!,
+              criterionKeys: input.goalCriterionKeys!,
+            });
         if (live) {
           // "Run it this way and remember" is the person's choice for the
           // playbook, not for this click: it is kept although nothing starts
@@ -3742,7 +3763,8 @@ export const playbooksRouter = router({
             ...alreadyRunningFields(
               playbook.name,
               live,
-              input.goalCriterionKeys
+              input.goalCriterionKeys,
+              oneLivePerSubject ? "record" : "check"
             ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
@@ -4100,6 +4122,8 @@ export const playbooksRouter = router({
       });
       const { run, session, parentLink, skipped, held, heldBecause, handedTo } =
         started;
+      const goalFiling =
+        "goalFiling" in started ? started.goalFiling : undefined;
 
       // A live run was found by the spine (the read above raced it, or a
       // concurrent start won the insert): nothing started, the live run is
@@ -4150,6 +4174,8 @@ export const playbooksRouter = router({
         };
       }
 
+      const goalLine = runGoalFilingLine(goalFiling, session.id);
+
       // B6: an agent's direct run is the PERSON's draft and does NOT start
       // until they accept it (`runPlaybook` holds it); say so, so the agent
       // tells them — and never reports a run that is not running.
@@ -4161,11 +4187,13 @@ export const playbooksRouter = router({
           message:
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
-            handedToLine(handedTo),
+            handedToLine(handedTo) +
+            goalLine,
           proposalId: null as string | null,
           ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
+          ...(goalFiling ? { goalFiling } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -4174,11 +4202,15 @@ export const playbooksRouter = router({
         run,
         session,
         status: "running" as const,
-        message: "Playbook run started" + handedToLine(handedTo),
+        message:
+          "Playbook run started" +
+          handedToLine(handedTo) +
+          (goalLine ? `${handedTo ? "" : "."}${goalLine}` : ""),
         proposalId: null as string | null,
         ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
+        ...(goalFiling ? { goalFiling } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),
       };
     }),

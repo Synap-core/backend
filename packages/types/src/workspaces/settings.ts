@@ -112,6 +112,18 @@ export interface TemplateState {
    */
   needsSetup?: string[];
   packs?: TemplatePackEntry[];
+  /** The template built this space (a space it only adopted says nothing). */
+  builtByTemplate?: true;
+  /**
+   * Choices of an update the person left unticked (`name:<what>:<row id>`):
+   * offered again, never ticked for them.
+   */
+  declinedItems?: string[];
+  /**
+   * The name the template last gave this space (`template-item-name.ts`).
+   * A space whose name differs from it was renamed by a person.
+   */
+  nameFromTemplate?: string;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -1009,6 +1021,18 @@ export interface WorkspaceSettings {
    * `installedPacks`) until W6 folds them in. Server-owned.
    */
   template?: TemplateState;
+
+  /**
+   * What each template or extension gave the space, by package slug
+   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+   * key to a state's label, "" for anything else. `unsure`: declared by the
+   * template and not on a space older than the record, so nobody can tell new
+   * from removed. Server-owned.
+   */
+  templateGiven?: Record<
+    string,
+    { given: Record<string, string>; unsure: string[] }
+  >;
 
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */

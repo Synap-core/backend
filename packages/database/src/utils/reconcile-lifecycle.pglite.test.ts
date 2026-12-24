@@ -61,7 +61,7 @@ vi.mock("../client-pg.js", async () => {
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
-import { lifecycleRefusalLines } from "./lifecycle-convergence.js";
+import { layerOneUnconvergedLines } from "./lifecycle-convergence.js";
 import { ProfileResolutionService } from "../services/profile-resolution-service.js";
 import { buildStoredConstraints } from "./property-enum.js";
 
@@ -434,7 +434,7 @@ describe("reconcile declares the catalog lifecycle", () => {
     expect(report.properties.lifecycles?.kept).toEqual([
       { profile: "task", property: "task-status", existing: "status" },
     ]);
-    expect(lifecycleRefusalLines(report)).toEqual([]);
+    expect(layerOneUnconvergedLines(report)).toEqual([]);
   });
 });
 

@@ -46,7 +46,10 @@ const TranscriptSchema = z.object({
   language: z.string().optional(),
   durationMs: z.number().optional(),
   model: z.string(),
-  provider: z.string(),
+  // The pod's own speech engine has no provider.
+  provider: z.string().nullable(),
+  // The engine that wrote it down (the pod's order, not always the first).
+  engineId: z.string().optional(),
 });
 
 /**

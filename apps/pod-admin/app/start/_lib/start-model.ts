@@ -39,6 +39,14 @@ export type CloudState =
   | { status: "not-linked" }
   | { status: "failed"; reason: string };
 
+// ── Step ids (one-flow onboarding) ─────────────────────────────────────────
+
+/**
+ * Every step id a page here is drawn for: the pod's ids, plus `defaults`,
+ * whose page stays reachable but is no longer a step of the journey.
+ */
+export type StepId = StartStepId | "start:defaults";
+
 /** `onboarding.startState`, the fields pod-admin reads. */
 export interface StartState {
   due: boolean;
@@ -47,30 +55,61 @@ export interface StartState {
     progress?: { values?: { start?: StartValues } };
   } | null;
   next: StartStepId | null;
+  /**
+   * What the pod counted (a fact it derives); null = it could not count. The
+   * whole object is null for a member, who is not onboarded.
+   */
+  facts?: {
+    agentsConnected: number | null;
+    toolsInstalled: number | null;
+    projectsCount: number | null;
+    waysIn: number | null;
+  } | null;
   cloud: CloudState | null;
   starts?: StartCard[];
+}
+
+/** The counts a step page shows; null = unmeasured, never 0. */
+export function stepCountsOf(state: StartState): {
+  toolsInstalled: number | null;
+  projectsCount: number | null;
+  agentsConnected: number | null;
+} {
+  return {
+    agentsConnected: state.facts?.agentsConnected ?? null,
+    toolsInstalled: state.facts?.toolsInstalled ?? null,
+    projectsCount: state.facts?.projectsCount ?? null,
+  };
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
 
 /**
- * Each step's page. Pod admin's journey is the work question (`/start`), the
- * secure-access step (`/start/access`) and the defaults (`/start/defaults`),
- * then done (founder, 7 Nov 2026, session 539e519b): the pod finishes the
- * journey when the defaults are passed. `start:done` is never a page: an
- * open journey whose next step is `done` goes Home. Add a step to
- * `STEPS_WITH_PAGE` only together with its page: the guard in
- * `start-shell.test.tsx` derives the existing pages from `app/`.
+ * Each step's page, in the order the trail shows them: the work question
+ * (`/start`), the tools, the first projects, the apps now approved, the
+ * person's AI, then secure access (`/start/access`), then done (plan 07f25702, one flow).
+ * `start:done` is never a page: an open journey whose next step is `done`
+ * goes Home. The defaults page (`/start/defaults`) stays reachable but is no
+ * longer a step on the trail. Add a step to `STEPS_WITH_PAGE` only together
+ * with its page: the guard in `start-shell.test.tsx` derives the existing
+ * pages from `app/`.
  */
 export const STEPS_WITH_PAGE: readonly StartStepId[] = [
   "start:intent",
+  "start:tools",
+  "start:projects",
+  "start:apps",
+  "start:ai",
   "start:access",
-  "start:defaults",
 ];
 
-export function startStepHref(step: StartStepId): string {
+/** The page the defaults step lives on: reachable, off the trail. */
+const DEFAULTS_HREF = "/start/defaults";
+
+export function startStepHref(step: StepId): string {
   if (step === "start:intent") return "/start";
   if (step === "start:done") return navHref("home");
+  if (step === "start:defaults") return DEFAULTS_HREF;
   if (STEPS_WITH_PAGE.includes(step)) {
     return `/start/${step.slice("start:".length)}`;
   }
@@ -84,12 +123,16 @@ export function startBandStep(param: string | null): StartStepId | null {
 }
 
 /** "Step N of M" — the trail every `/start` page shows. */
-export function startStepNumber(step: StartStepId): {
+export function startStepNumber(step: StepId): {
   n: number;
   of: number;
 } {
-  // `done` is not a step the person takes: the trail counts the pages.
-  return { n: START_STEP_IDS.indexOf(step) + 1, of: STEPS_WITH_PAGE.length };
+  // `done` is not a step the person takes: the trail counts the pages. The
+  // defaults page is off the trail: it reads as the last step.
+  const of = STEPS_WITH_PAGE.length;
+  const pages: readonly StepId[] = STEPS_WITH_PAGE;
+  const at = pages.indexOf(step);
+  return { n: at === -1 ? of : at + 1, of };
 }
 
 /**

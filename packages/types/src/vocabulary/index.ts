@@ -3584,6 +3584,10 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   code: "Code",
   flowDefinition: "Steps",
   triggerConfig: "Trigger",
+  // A playbook's.
+  goalTemplate: "Goal",
+  subjectProfile: "What it works on, and when it starts",
+  "metadata.goal": "Goal settings",
   providerSpec: "Provider",
   config: "Settings",
   query: "Query",
@@ -3606,6 +3610,8 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   launch: "How a person starts it",
   reopen: "How a conversation is reopened",
   doors: "How it reaches the pod",
+  mark: "Its logo",
+  connect: "How a person connects it",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
@@ -4692,6 +4698,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",

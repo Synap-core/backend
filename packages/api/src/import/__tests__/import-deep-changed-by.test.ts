@@ -143,6 +143,51 @@ describe("changedBy: what the import changed, and why", () => {
     expect(entry?.[1][0]?.why).toMatch(/Status/);
   });
 
+  // The sentence says a passage was taken out: never on a record whose body
+  // is still that passage (rule 7 puts the quoted passage back).
+  const passage =
+    "Keys are split in two halves before encryption, one kept by the owner.";
+  const drawn = (extra: Record<string, unknown>) =>
+    run({
+      entities: [
+        {
+          tempId: "d",
+          profileSlug: "decision",
+          title: "Split every key",
+          content: passage,
+          confidence: 0.9,
+          ...extra,
+        },
+      ],
+      relations: [],
+    } as Answer);
+  const marks = (out: Awaited<ReturnType<typeof run>>) =>
+    Object.values(out.stats.changedBy)
+      .flat()
+      .map((c) => c.rule);
+  const bodyOf = (out: Awaited<ReturnType<typeof run>>) =>
+    out.operations.flatMap((o) =>
+      o.op === "create_entity" && o.title === "Split every key"
+        ? [o.content]
+        : []
+    );
+
+  it("a copy the quoted passage puts back is not said to be taken out", async () => {
+    const out = await drawn({ excerpt: passage });
+    expect(bodyOf(out)).toEqual([passage]);
+    expect(marks(out)).not.toContain("section-copy-removed");
+    expect(out.stats.sectionCopiesRemoved).toBe(0);
+  });
+
+  it("a copy that leaves the record is said to be taken out", async () => {
+    const out = await drawn({
+      description: "Neither side can read a file alone.",
+    });
+    expect(bodyOf(out)).toEqual([undefined]);
+    expect(marks(out)).toContain("section-copy-removed");
+    expect(out.stats.sectionCopiesRemoved).toBe(1);
+  });
+
   it("a record no rule touched has no entry", async () => {
     const out = await run({
       entities: [
