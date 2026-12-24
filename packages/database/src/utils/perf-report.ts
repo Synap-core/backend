@@ -145,7 +145,9 @@ export function diffStatementCounters(
   cur: StatementReading,
   keep: number = PERF_TOP_KEPT
 ): StatementDiff {
-  const allRestarted = prev.statsResetMs !== cur.statsResetMs;
+  // Postgres reports microseconds; the stored baseline keeps milliseconds.
+  const ms = (v: number | null) => (v === null ? null : Math.floor(v));
+  const allRestarted = ms(prev.statsResetMs) !== ms(cur.statsResetMs);
   let resetStatements = 0;
   const byQuery = new Map<string, StatementDelta>();
   for (const [entry, [calls, execMs, planMs]] of Object.entries(cur.counters)) {
