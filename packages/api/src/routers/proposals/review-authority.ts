@@ -33,7 +33,7 @@ import {
 } from "../../services/cells/cell-live-rule.js";
 import {
   proposalSessionIds,
-  unreadableProposalSessionIds,
+  proposalSessionGate,
 } from "../../services/proposals/session-content-redaction.js";
 import {
   installProposalScope,
@@ -222,7 +222,7 @@ export type ReviewAuthorityFacts = {
   /**
    * A session this proposal belongs to — its subject (a session target) or the
    * run it was filed in (`session_id`) — exists and the viewer may not read it
-   * (`unreadableProposalSessionIds`). Covers every row the read-side redaction
+   * (`proposalSessionGate`). Covers every row the read-side redaction
    * withholds, so a row is never redacted-but-decidable. Resolved with the
    * door's roster semantics: human doors honour the room roster, agent doors
    * are owner-only.
@@ -263,7 +263,7 @@ async function subjectSessionUnreadableFor(
   asPerson: boolean
 ): Promise<boolean> {
   const read = async () =>
-    (await unreadableProposalSessionIds([proposal], reader)).size > 0;
+    (await proposalSessionGate([proposal], reader))(proposal);
   return asPerson ? runWithoutGrant(read) : read();
 }
 
@@ -660,9 +660,8 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     viewerIsAgentPrincipal
   );
   // One batched pair of selects for the whole page (see the redaction module).
-  const readSessions = () =>
-    unreadableProposalSessionIds(rows, { userId, roster });
-  const unreadableSessions = await (asPerson
+  const readSessions = () => proposalSessionGate(rows, { userId, roster });
+  const sessionBlocks = await (asPerson
     ? runWithoutGrant(readSessions)
     : readSessions());
 
@@ -697,9 +696,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     agentCreatedByUserId: row.agentUserId
       ? (creatorByAgentId.get(row.agentUserId) ?? null)
       : undefined,
-    subjectSessionUnreadable: proposalSessionIds(row).some((id) =>
-      unreadableSessions.has(id)
-    ),
+    subjectSessionUnreadable: sessionBlocks(row),
   });
 }
 
