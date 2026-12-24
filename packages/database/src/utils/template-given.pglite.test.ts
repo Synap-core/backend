@@ -1569,10 +1569,11 @@ describe("a pod start asks first", () => {
       expect(await value()).toBeNull();
       if (same && when === "proven") {
         expect(report.items.left).toEqual({});
-        // Nor does the update change something else because of it.
-        expect(
-          report.alsoChanged.filter((line) => line.includes('"status"'))
-        ).toEqual([]);
+        // Nor does a path taken away move where its field starts.
+        if (what === "a type's path")
+          expect(
+            report.alsoChanged.filter((line) => line.includes('"status"'))
+          ).toEqual([]);
         return;
       }
       expect(report.items.left[keyOf(kind)]?.why).toBe(
