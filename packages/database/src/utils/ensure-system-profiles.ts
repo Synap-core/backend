@@ -1184,7 +1184,7 @@ async function linkDeclaredFields(input: {
       });
       linksCreated++;
     }
-    if (!undecided) await record(link.profileSlug);
+    await record(link.profileSlug);
   }
   return { linksCreated, linksWaiting, fieldsUnproven };
 }
