@@ -28,6 +28,7 @@ import {
   eq,
   isNull,
   notificationPreferences,
+  podRecordedWhere,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import {
@@ -186,7 +187,11 @@ export async function readSessionDevboxJobs(
   database: Database,
   reader: SessionReader,
   row: { id: string; expectedOutputs: unknown; createdAt: Date | string },
-  opts: { uncapped?: boolean } = {}
+  opts: {
+    uncapped?: boolean;
+    /** Only the runs the pod may grade a check on (`podRecordedWhere`). */
+    podRecorded?: boolean;
+  } = {}
 ): Promise<{ total: number; items: PacketDevboxJobItem[] }> {
   const from = new Date(
     new Date(row.createdAt).getTime() - DEVBOX_JOBS_BEFORE_START_MS
@@ -205,6 +210,7 @@ export async function readSessionDevboxJobs(
           and(
             ev.where,
             drizzleSql`${ev.c.data}->>'workflow' LIKE 'devbox %'`,
+            opts.podRecorded ? podRecordedWhere(ev.c.data) : undefined,
             sessionDevFactWhere(
               row.id,
               sessionPullRequestRefs(row.expectedOutputs)

@@ -38,7 +38,10 @@ import {
   and,
   findObservationCopyOfUser,
   getRequestGrant,
+  isPodRecordedFact,
+  isProducerGrant,
   lockLegacyObservationKey,
+  PRODUCER_KEY_STAMP,
   recordObservationCopy,
   settleObservationKey,
   supersedeObservationKey,
@@ -84,6 +87,16 @@ const logger = createLogger({ module: "observations/record" });
 const DEV_LOOP_ACTED_ON: ReadonlySet<string> = new Set([
   DEV_LOOP_EVENT_TYPES.prMerged,
   DEV_LOOP_EVENT_TYPES.prClosed,
+]);
+
+/**
+ * The facts that may meet a session's fact check (`session.facts`) without
+ * moving anything else: a finished run, a deploy. Only when the pod recorded
+ * them (`isPodRecordedFact`): no other copy can grade one.
+ */
+const DEV_LOOP_GRADED: ReadonlySet<string> = new Set([
+  DEV_LOOP_EVENT_TYPES.ciFinished,
+  DEV_LOOP_EVENT_TYPES.deployed,
 ]);
 
 /**
@@ -457,7 +470,9 @@ export async function recordObservation(
     input.data,
     input.occurredAt
   );
-  const payload = await withResolvedSession(input);
+  // A producer cannot claim the producer stamp: only the pod's own goes on.
+  const { [PRODUCER_KEY_STAMP]: _claimed, ...payload } =
+    await withResolvedSession(input);
   const data: Record<string, unknown> = {
     ...payload,
     subjectRef: input.subjectRef,
@@ -472,6 +487,9 @@ export async function recordObservation(
     // choose it. Recorded on the row; left out of the trigger hop's data
     // (`observationTriggerReactor`).
     trust,
+    ...(trust === "keyed" && isProducerGrant(grant)
+      ? { [PRODUCER_KEY_STAMP]: true }
+      : {}),
   };
 
   // The events row this fact will be, judged NOW by the one validator its
@@ -680,6 +698,7 @@ export const observationTriggerReactor: Reactor = {
     const {
       ingestedAt: _heardAt,
       trust: _trust,
+      [PRODUCER_KEY_STAMP]: _producerKey,
       ...triggerData
     }: Record<string, unknown> = payload.data ?? {};
     await boss.send("automation-trigger-match", {
@@ -726,10 +745,13 @@ export const observationTriggerReactor: Reactor = {
 export const observationSweepReactor: Reactor = {
   id: "observation-sweep",
   observations: true,
-  // The facts it acts on, and the ones a reaction WOULD act on were they not
+  // The facts it acts on, the ones that may meet a fact check, and the ones a
+  // reaction WOULD act on were they not
   // unverified: a person is asked about those (`proposeAssertedFact`).
   match: (payload) =>
     DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
+    (DEV_LOOP_GRADED.has(payload.observationType ?? "") &&
+      isPodRecordedFact(payload.data)) ||
     (!actsOnTrust(payload.observationContext?.trust) &&
       holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
   async handler(payload, { boss }) {

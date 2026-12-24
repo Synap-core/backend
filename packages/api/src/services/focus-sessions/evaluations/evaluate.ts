@@ -8,6 +8,9 @@
  *                `suppressProposal` (a check never files a proposal). The run's
  *                result must carry a boolean `passed`; anything else — including
  *                an execution ERROR — is `unmeasured` with the reason, never `fail`.
+ *                `session.facts` is answered here, from what the POD recorded
+ *                (`session-facts.ts`): no fact yet records nothing, and a pass
+ *                stands even after the retry bound (`record.ts` rule 2).
  *   judge      — the IS criteria judge, never the model that worked the session.
  *                It reads the produced work's CONTENT (`judge-material.ts`),
  *                not only the output labels. A judge that could not run
@@ -88,6 +91,10 @@ import {
   loadRoomMaterial,
   MATERIAL_MAX,
 } from "./judge-material.js";
+import {
+  SESSION_FACTS_VERB,
+  isSessionFactCheck,
+} from "./session-facts-spec.js";
 
 const logger = createLogger({ module: "focus-sessions/evaluate" });
 
@@ -283,7 +290,20 @@ export async function evaluateSession(
   const criteria = readCriteria(session.criteria);
   const rows = await listSessionEvaluations({ sessionId, userId });
   const before = summarizeEvaluations(session.criteria, rows);
-  const pending = pendingCriteria(criteria, rows, before.evaluations).filter(
+  const movable = pendingCriteria(criteria, rows, before.evaluations);
+  // A fact check is read again even once its tries are spent: only a pass can
+  // come of it (`record.ts` refuses anything else).
+  const spentFacts = criteria.filter(
+    (c) =>
+      isSessionFactCheck(c.check) &&
+      !movable.includes(c) &&
+      !before.evaluations.some(
+        (r) =>
+          r.criterionKey === c.key &&
+          (r.verdict === "pass" || r.evaluatorKind === "human")
+      )
+  );
+  const pending = [...movable, ...spentFacts].filter(
     (c) =>
       (params.stageKey === undefined || c.stageKey === params.stageKey) &&
       (params.kinds === undefined || params.kinds.includes(c.check.kind)) &&
@@ -316,6 +336,7 @@ export async function evaluateSession(
       evaluatorId?: string | null;
       evidence?: Record<string, unknown>;
       rationale?: string;
+      podRecorded?: boolean;
     },
     /** Said with the recorded outcome (why this row did not spend an attempt). */
     note?: string
@@ -367,6 +388,38 @@ export async function evaluateSession(
       await record(c, posted.passed ? "pass" : "fail", {
         evidence: { [c.check.evidenceKey!]: posted },
         ...(posted.detail ? { rationale: posted.detail } : {}),
+      });
+    } else if (isSessionFactCheck(c.check)) {
+      // Loaded on use: the readers pull the event and pull-request graph.
+      const { readSessionFact } = await import("./session-facts.js");
+      let answer: Awaited<ReturnType<typeof readSessionFact>>;
+      try {
+        answer = await readSessionFact(session, c);
+      } catch (err) {
+        logger.warn(
+          { err, sessionId, criterionKey: c.key },
+          "the recorded facts could not be read"
+        );
+        results.push({
+          key: c.key,
+          status: "skipped",
+          reason: "The pod's recorded facts could not be read; try again.",
+        });
+        continue;
+      }
+      if (answer.met === null || (!answer.met && spentFacts.includes(c))) {
+        // No report is not a failure of the work: nothing is recorded.
+        results.push({ key: c.key, status: "skipped", reason: answer.detail });
+        continue;
+      }
+      await record(c, answer.met ? "pass" : "fail", {
+        evaluatorId: SESSION_FACTS_VERB,
+        rationale: answer.detail,
+        evidence: {
+          detail: answer.detail,
+          ...(answer.commits ? { commits: answer.commits } : {}),
+        },
+        podRecorded: true,
       });
     } else if (c.check.kind === "capability") {
       // A NEED ref (`need:gate/fetch_record`, 0426): the verb the provider the

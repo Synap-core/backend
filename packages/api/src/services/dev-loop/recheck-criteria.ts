@@ -18,6 +18,7 @@
 
 import { db, and, eq, focusSessions } from "@synap/database";
 import { readCriteria } from "@synap/playbooks";
+import { isSessionFactCheck } from "../focus-sessions/evaluations/session-facts-spec.js";
 import {
   evaluateSession,
   type EvaluateSessionResult,
@@ -84,4 +85,57 @@ export async function recheckCriteriaForOutcome(input: {
     kinds: [...EVENT_GRADED_KINDS],
     criterionKeys: about.map((c) => c.key),
   });
+}
+
+/**
+ * A fact about the session landed (a run ended, a pull request merged, a
+ * deploy): its `session.facts` checks that are met NOW are graded, through the
+ * same door. The event only says WHEN to look; what is recorded is read anew.
+ *
+ * Only a PASS is recorded here. A red run is news, not a try: graded on every
+ * push it would spend the two tries by itself and hand the person a card while
+ * the agent is still at work. `evaluate_session` records the fail.
+ */
+export async function recheckSessionFacts(input: {
+  sessionId: string;
+  /** Owner floor. */
+  userId: string;
+}): Promise<{ graded: string[] }> {
+  const [session] = await db
+    .select()
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, input.sessionId),
+        eq(focusSessions.userId, input.userId)
+      )
+    )
+    .limit(1);
+  const checks = session
+    ? readCriteria(session.criteria).filter((c) => isSessionFactCheck(c.check))
+    : [];
+  if (!session || checks.length === 0) return { graded: [] };
+  // Loaded on use: the readers pull the event and pull-request graph.
+  const { readSessionFact } =
+    await import("../focus-sessions/evaluations/session-facts.js");
+  const met: string[] = [];
+  for (const c of checks) {
+    if ((await readSessionFact(session, c)).met === true) met.push(c.key);
+  }
+  if (met.length === 0) return { graded: [] };
+  const result = await evaluateSession({
+    sessionId: input.sessionId,
+    userId: input.userId,
+    agentUserId: null,
+    kinds: ["capability"],
+    criterionKeys: met,
+  });
+  return {
+    graded:
+      result.status === "evaluated"
+        ? result.results
+            .filter((r) => r.status === "recorded")
+            .map((r) => r.key)
+        : [],
+  };
 }
