@@ -346,6 +346,16 @@ const ACCEPTED: Record<string, string> = {
   ),
   ...Object.fromEntries(
     [
+      "properties.workspaces.description",
+      "properties.tracks.description",
+      "properties.relations.items.properties.type.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "a plan step names exactly the fields it takes and any other key is refused (pod session dd0d5120), after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
       "synap_capture.properties.projects.description",
       "synap_create_project.properties.evidenceEntityIds.description",
       "synap_create_project.properties.workspaceId.description",
@@ -355,6 +365,17 @@ const ACCEPTED: Record<string, string> = {
     ].map((p) => [
       p,
       "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, with no home space the create is refused, and a goal can start from a template, after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "properties.home",
+      "properties.params.description",
+      "properties.direction.description",
+      "properties.kpi.description",
+    ].map((p) => [
+      `synap_start_track.${p}`,
+      "a goal template may open the sub-project it needs (founder, 23 Dec 2026): the start takes the person's choice of home, and the other texts are shorter to make room, after the manifest was frozen",
     ])
   ),
   "synap_create_view.properties.initialContent.description":

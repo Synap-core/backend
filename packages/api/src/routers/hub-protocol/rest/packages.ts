@@ -22,9 +22,9 @@ import {
   ComposeBaseNotFoundError,
   ComposeOverlayError,
 } from "../../../services/workspace-materialization-service.js";
-import {
-  TemplateIncompleteError,
-  type PackagePostWorkspaceBody,
+import type {
+  ButtonLeftOut,
+  PackagePostWorkspaceBody,
 } from "../../../services/package-apply-post-workspace.js";
 import {
   applyTemplate,
@@ -1195,22 +1195,25 @@ export function registerPackagesRoutes(app: HubHono): void {
     // space (`failed`, layer 2) and answered — never a 500 once layer 1 exists.
     if (applied.layer2.status === "applied")
       Object.assign(result, applied.layer2.post);
+    // A placement naming a playbook/automation that exists nowhere: the
+    // template is INCOMPLETE, a typed 422 the CLI can print. The rest of it was
+    // applied, and the space exists either way: every refusal names it.
+    const incomplete = (result.buttons as ButtonLeftOut[] | undefined)?.find(
+      (b) => b.reasonCode === "TEMPLATE_INCOMPLETE"
+    );
+    if (incomplete) {
+      return c.json(
+        {
+          error: `This template is incomplete: ${incomplete.message}.`,
+          reasonCode: incomplete.reasonCode,
+          missing: incomplete.missing,
+          workspaceId,
+        },
+        422
+      );
+    }
     if (applied.layer2.status === "failed") {
       const error = applied.layer2.error;
-      // A placement naming a playbook/automation that exists nowhere: the
-      // template is INCOMPLETE — a typed 422 the CLI can print.
-      // The space exists either way (decision 3): every refusal names it.
-      if (error instanceof TemplateIncompleteError) {
-        return c.json(
-          {
-            error: `This template is incomplete: ${error.message}.`,
-            reasonCode: error.reasonCode,
-            missing: error.missing,
-            workspaceId,
-          },
-          422
-        );
-      }
       // A fixed sentence: the raw cause (DB / connector internals) is in the
       // operator log (`applyTemplate`), never in the response.
       result.layer2 = {

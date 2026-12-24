@@ -180,6 +180,7 @@ import { runWithGrant } from "@synap/database";
 import { registerWhiteboardsRoutes } from "../../routers/hub-protocol/rest/whiteboards.js";
 import { restDoorAllowed } from "../../access/grant-door-fence.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
+import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { and, eq } from "drizzle-orm";
 import { views } from "@synap/database/schema";
 import { readFileSync } from "node:fs";
@@ -650,5 +651,133 @@ describe("a board says which place it is the board of (GET state)", () => {
       () => readState(ALICE, id)
     );
     expect(outside.status).toBe(404);
+  });
+});
+
+describe('0576: an old "Table" whiteboard is adopted as the pod board', () => {
+  const migration = () =>
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../database/migrations/0576_pod_board_adopts_table_whiteboard.sql"
+      ),
+      "utf8"
+    );
+  const person = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [id, `${id}@x.test`]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), SPACE, id]
+    );
+    return id;
+  };
+  /** A whiteboard as the chat app made it: view and document in a space. */
+  const oldBoard = async (
+    userId: string,
+    opts: {
+      name?: string;
+      viewAt?: string;
+      docAt?: string;
+      docDeleted?: boolean;
+    } = {}
+  ) => {
+    const viewId = randomUUID();
+    const documentId = randomUUID();
+    const viewAt = opts.viewAt ?? "2026-12-01T00:00:00Z";
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, updated_at, deleted_at) values ($1, $2, $3, $4, 'whiteboard', $5, $6)`,
+      [
+        documentId,
+        userId,
+        SPACE,
+        opts.name ?? "Table",
+        opts.docAt ?? viewAt,
+        opts.docDeleted ? viewAt : null,
+      ]
+    );
+    await q(
+      `insert into views (id, user_id, workspace_id, type, category, name, document_id, metadata, updated_at) values ($1, $2, $3, 'whiteboard', 'canvas', $4, $5, $6::jsonb, $7)`,
+      [
+        viewId,
+        userId,
+        SPACE,
+        opts.name ?? "Table",
+        documentId,
+        JSON.stringify({ entityCount: 0, createdBy: userId }),
+        viewAt,
+      ]
+    );
+    return { viewId, documentId };
+  };
+  const spaceOf = async (b: { viewId: string; documentId: string }) =>
+    (
+      await q(
+        `select v.workspace_id as view, d.workspace_id as doc from views v join documents d on d.id = v.document_id where v.id = $1 and d.id = $2`,
+        [b.viewId, b.documentId]
+      )
+    ).rows[0];
+  const inSpace = { view: SPACE, doc: SPACE };
+
+  it("the resolver finds the board last drawn on; nothing else moves; a second run changes nothing", async () => {
+    const eve = await person();
+    const frank = await person();
+    // Drawing saves the document, not the view.
+    const drawnOn = await oldBoard(eve, {
+      viewAt: "2026-12-01T00:00:00Z",
+      docAt: "2026-12-20T00:00:00Z",
+    });
+    const newerView = await oldBoard(eve, { viewAt: "2026-12-10T00:00:00Z" });
+    const otherName = await oldBoard(eve, {
+      name: "Sketch",
+      viewAt: "2026-12-22T00:00:00Z",
+    });
+    const deleted = await oldBoard(frank, { docDeleted: true });
+    // A person who already has a pod board keeps it.
+    const grace = await person();
+    const graceBoard = await resolveBoardOfPlace({
+      userId: grace,
+      place: { kind: "pod" },
+    });
+    const graceTable = await oldBoard(grace);
+    expect(await resolveDocumentRoomAccess(frank, drawnOn.documentId)).toBe(
+      "edit"
+    );
+
+    await h.client!.exec(migration());
+
+    expect(
+      await resolveBoardOfPlace({
+        userId: eve,
+        place: { kind: "pod" },
+        create: false,
+      })
+    ).toMatchObject({ viewId: drawnOn.viewId, title: "whiteboard" });
+    expect(await spaceOf(drawnOn)).toEqual({ view: null, doc: null });
+    expect(await resolveDocumentRoomAccess(eve, drawnOn.documentId)).toBe(
+      "edit"
+    );
+    // The space's members no longer reach the person's own board.
+    expect(await resolveDocumentRoomAccess(frank, drawnOn.documentId)).toBe(
+      "none"
+    );
+    for (const left of [newerView, otherName, deleted, graceTable]) {
+      expect(await spaceOf(left)).toEqual(inSpace);
+    }
+    expect(
+      (
+        await resolveBoardOfPlace({
+          userId: grace,
+          place: { kind: "pod" },
+          create: false,
+        })
+      ).viewId
+    ).toBe(graceBoard.viewId);
+
+    await h.client!.exec(migration());
+    expect(await spaceOf(newerView)).toEqual(inSpace);
   });
 });

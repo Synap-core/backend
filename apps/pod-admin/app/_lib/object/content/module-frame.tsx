@@ -101,6 +101,7 @@ import {
   type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
+import type { PageStarts } from "./page-starts";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -283,6 +284,12 @@ export function createModuleFrameHost(options: {
    */
   pageInit?: CellFramePageInit | null;
   /**
+   * The HTML pages this browser does not start by itself, and where the notes
+   * of a page's start go: ONLY for Synap's own board (`keepsPageStarts`).
+   * Absent: the frame is told of none and its notes go nowhere.
+   */
+  pageStarts?: PageStarts;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -324,6 +331,11 @@ export function createModuleFrameHost(options: {
     },
     init: (): Omit<CellFrameInitContext, "sdkVersion"> => {
       const narrow = options.narrow?.();
+      const about: Pick<CellFrameInitContext, "filters"> = options.context
+        ?.value
+        ? surfaceContextInitFields(options.context.value)
+        : hostFiltersOf(identity);
+      const held = options.pageStarts?.held() ?? {};
       return {
         workspaceId: lens.workspaceId ?? "",
         workspaceScope,
@@ -336,9 +348,10 @@ export function createModuleFrameHost(options: {
         // The context carries the host's filters (`withHostFilters`). A frame
         // with no anchor has no context: its filters ride alone, or a cell
         // that reads only them (the room's `channelId`) opens on nothing.
-        ...(options.context?.value
-          ? surfaceContextInitFields(options.context.value)
-          : hostFiltersOf(identity)),
+        ...about,
+        ...(Object.keys(held).length > 0
+          ? { filters: { ...about.filters, ...held } }
+          : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
       };
@@ -390,6 +403,7 @@ export function createModuleFrameHost(options: {
         }),
     on: {
       status: options.onStatus,
+      contextUpdate: options.pageStarts?.note,
       resize: options.onResize,
     },
   });
@@ -1091,6 +1105,7 @@ export function ModuleFrame({
   readOnly = false,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   code: string;
@@ -1178,6 +1193,8 @@ export function ModuleFrame({
   readOnly?: boolean;
   /** A page cell's place, for its init (`createModuleFrameHost`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`createModuleFrameHost`); a stable value. */
+  pageStarts?: PageStarts;
   /**
    * The host's search and stage filter on the view it draws (frame contract
    * 54). Kept OUT of the frame's identity: a change is posted to the running
@@ -1376,6 +1393,7 @@ export function ModuleFrame({
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
+      ...(pageStarts ? { pageStarts } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1448,7 +1466,18 @@ export function ModuleFrame({
     readSurfaceKey,
     readOnly,
     pageInitKey,
+    pageStarts,
   ]);
+
+  // Leaving the board while a page starts is no freeze (`page-starts.ts`).
+  useEffect(() => {
+    if (!pageStarts) return;
+    window.addEventListener("pagehide", pageStarts.left);
+    return () => {
+      window.removeEventListener("pagehide", pageStarts.left);
+      pageStarts.left();
+    };
+  }, [pageStarts]);
 
   // A fresh start of the same cell: a new run of the frame.
   const restart = () => {

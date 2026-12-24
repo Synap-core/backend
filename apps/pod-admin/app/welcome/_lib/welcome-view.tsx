@@ -17,9 +17,10 @@ import { publisherExit } from "../../../lib/open-in";
 import { HostName } from "../../_lib/host-name";
 import { ServiceMark } from "../../_lib/object/service-mark";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
-import { accountsConnectPath } from "../../accounts/connect/_lib/landing-model";
+import { sourcesConnectPath } from "../../accounts/connect/_lib/landing-model";
 import { WELCOME_CATALOGS } from "./copy";
 import { KeepYourAccess } from "../../_lib/keep-access/KeepYourAccess";
+import { ConnectAgentGrid } from "../../_lib/connect-agent/ConnectAgentGrid";
 import type {
   AccountsFact,
   ApprovedAppLike,
@@ -47,6 +48,7 @@ export interface WelcomeViewProps {
 const TITLE = {
   accounts: "step.accounts.title",
   apps: "step.apps.title",
+  ai: "step.ai.title",
   access: "step.access.title",
 } as const;
 
@@ -240,6 +242,7 @@ function StepBody(
 ) {
   if (props.step.id === "accounts") return <AccountsBody {...props} />;
   if (props.step.id === "apps") return <AppsBody {...props} />;
+  if (props.step.id === "ai") return <AiBody {...props} />;
   return <KeepYourAccess headingLevel="h3" />;
 }
 
@@ -307,7 +310,7 @@ function AccountsBody({
                 aria-label={t("accounts.connect.named", {
                   name: o.name || resolveServiceName(o.providerId),
                 })}
-                href={accountsConnectPath({
+                href={sourcesConnectPath({
                   service: o.providerId,
                   returnTo: "/welcome",
                 })}
@@ -366,6 +369,20 @@ function AppsBody({ apps }: WelcomeViewProps) {
           );
         }}
       />
+    </>
+  );
+}
+
+/**
+ * The member's way to connect an AI: the tile grid, which carries its own
+ * doors (an AI app's link, the computer, the web). Skip is the step's.
+ */
+function AiBody({ lead }: WelcomeViewProps & { lead: boolean }) {
+  const t = useT(WELCOME_CATALOGS);
+  return (
+    <>
+      <Note>{t("ai.lead")}</Note>
+      <ConnectAgentGrid audience="member" quiet={!lead} headingLevel={3} />
     </>
   );
 }

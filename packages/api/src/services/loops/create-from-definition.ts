@@ -31,13 +31,18 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import type { FlowDefinition } from "@synap/database";
+import {
+  recordTemplateGiven,
+  templateItemKey,
+  type FlowDefinition,
+} from "@synap/database";
 import type { LoopDefinition } from "@synap/playbooks";
 import { resolveComposedPlaybooks } from "@synap/playbooks";
 
 import { playbooksRouter } from "../../routers/playbooks.js";
 import { automationsRouter } from "../../routers/automations.js";
 import { createLinks } from "../links/links-service.js";
+import { isPackagesPlaybook } from "../playbooks/template-playbook-names.js";
 import { playbookRunNodeLabel } from "@synap-core/types/automations";
 import { interpolateDeep } from "../_shared/interpolate.js";
 import { cronTriggerRefusal, withScheduleActivators } from "./cron-triggers.js";
@@ -118,6 +123,22 @@ export function resolveLoopApplySource(
   return agentUserId ? "agent" : "user";
 }
 
+async function readGiven(
+  workspaceId: string,
+  packageSlug: string
+): Promise<Record<string, string> | undefined> {
+  const { db, eq, workspaces } = await import("@synap/database");
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return ws?.settings?.templateGiven?.[packageSlug]?.given;
+}
+
+const NAME_TAKEN =
+  "you already have a playbook of this name: it is left as it is";
+
 /**
  * Apply a `LoopDefinition` (or a templateKey-loaded one), instantiating its
  * {playbooks · triggers} for the acting user/workspace in `ctx`.
@@ -125,7 +146,9 @@ export function resolveLoopApplySource(
 export async function createLoopFromDefinition(
   rawDef: LoopDefinition,
   params: Record<string, unknown>,
-  ctx: Context
+  ctx: Context,
+  /** The package this loop comes with: a playbook it installed is known too. */
+  packageSlug?: string
 ): Promise<CreateLoopResult> {
   const userId = ctx.userId;
   if (!userId) throw new Error("createLoopFromDefinition: missing userId");
@@ -196,7 +219,7 @@ export async function createLoopFromDefinition(
       // non-archived only, oldest-wins. Peek closes the common case; create's
       // 23505 recovery closes the concurrent race.
       const [existing] = await db
-        .select({ id: playbooksTable.id })
+        .select({ id: playbooksTable.id, metadata: playbooksTable.metadata })
         .from(playbooksTable)
         .where(
           and(
@@ -207,6 +230,22 @@ export async function createLoopFromDefinition(
         )
         .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
         .limit(1);
+      const known =
+        existing &&
+        ((existing.metadata as { loopKey?: unknown } | null)?.loopKey ===
+          def.key ||
+          (packageSlug && isPackagesPlaybook(existing, packageSlug)));
+      if (existing && !known) {
+        // Not this loop's: left as it is, and nothing here starts it.
+        createdPlaybooks.push({
+          ref: pb.ref,
+          status: "skipped",
+          playbookId: null,
+          proposalId: null,
+          reason: NAME_TAKEN,
+        });
+        continue;
+      }
       if (existing) {
         playbookIdByRef.set(pb.ref, existing.id);
         createdPlaybooks.push({
@@ -259,7 +298,11 @@ export async function createLoopFromDefinition(
         // (schemas/playbook-definition.ts) carries `criteria` + `metadata`, and a
         // door that validated them must not drop them here.
         criteria: (pb as { criteria?: PlaybookCreateCriteria }).criteria,
-        metadata: (pb as { metadata?: Record<string, unknown> }).metadata,
+        // `loopKey`: how a later apply knows this playbook for the loop's.
+        metadata: {
+          ...(pb as { metadata?: Record<string, unknown> }).metadata,
+          loopKey: def.key,
+        },
         subjectProfile: pb.subjectProfile,
         schedule: pb.schedule,
         executor: pb.executor ?? "is-agent",
@@ -318,6 +361,44 @@ export async function createLoopFromDefinition(
   //    a trigger → single `playbook_run` node. Resolve playbookRef → id.
   const automationsCaller = automationsRouter.createCaller(ctx as never);
   const createdTriggers: CreateLoopResult["created"]["triggers"] = [];
+  // An automation the loop made and that is not there: the person deleted it.
+  // On a loop older than the record nobody can tell, so it is left out too.
+  const loopKeyOf = (name: string) =>
+    templateItemKey.loopTrigger(def.key, name);
+  const given =
+    workspaceId && packageSlug
+      ? await readGiven(workspaceId, packageSlug)
+      : undefined;
+  const recorded = Object.keys(given ?? {}).some((k) =>
+    k.startsWith(loopKeyOf(""))
+  );
+  const theirs = new Set<string>();
+  const deletedByPerson = async (trig: {
+    name: string;
+    playbookRef: string;
+  }): Promise<boolean> => {
+    if (!workspaceId || !packageSlug) return false;
+    const reused =
+      createdPlaybooks.find((p) => p.ref === trig.playbookRef)?.status ===
+      "reused";
+    if (recorded ? !(loopKeyOf(trig.name) in (given ?? {})) : !reused)
+      return false;
+    const { db, and, eq, ne, drizzleSql, automations } =
+      await import("@synap/database");
+    const [row] = await db
+      .select({ id: automations.id })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.workspaceId, workspaceId),
+          drizzleSql`lower(${automations.name}) = lower(${trig.name})`,
+          // The app's delete archives: the row stays, and is not there.
+          ne(automations.status, "archived")
+        )
+      )
+      .limit(1);
+    return !row;
+  };
   for (const trig of def.triggers ?? []) {
     if (trig.trigger.type === "cron") {
       const pbStatus = createdPlaybooks.find(
@@ -329,7 +410,8 @@ export async function createLoopFromDefinition(
           ? "its playbook already exists: its existing schedule (activator or automation) stands"
           : pbStatus === "created" || pbStatus === "proposed"
             ? null
-            : "its playbook was not created");
+            : (createdPlaybooks.find((p) => p.ref === trig.playbookRef)
+                ?.reason ?? "its playbook was not created"));
       createdTriggers.push({
         name: trig.name,
         status: refusal ? "skipped" : "folded",
@@ -347,7 +429,22 @@ export async function createLoopFromDefinition(
         automationId: null,
         proposalId: null,
         reason:
+          createdPlaybooks.find((p) => p.ref === trig.playbookRef)?.reason ??
           "its playbook was proposed or not created: an automation needs its id",
+      });
+      continue;
+    }
+
+    if (await deletedByPerson(trig)) {
+      theirs.add(trig.name);
+      createdTriggers.push({
+        name: trig.name,
+        status: "skipped",
+        automationId: null,
+        proposalId: null,
+        reason: recorded
+          ? "you deleted this automation: it stays deleted"
+          : "this automation is not in the space: left out, as you may have deleted it",
       });
       continue;
     }
@@ -401,6 +498,25 @@ export async function createLoopFromDefinition(
       status: result.status === "created" ? "created" : "proposed",
       automationId: result.id,
       proposalId: result.proposalId,
+    });
+  }
+
+  // One left out is listed too: it is theirs to bring back, not the next
+  // update's.
+  const listed = createdTriggers.filter(
+    (t) => t.status === "created" || theirs.has(t.name)
+  );
+  if (workspaceId && packageSlug && listed.length > 0) {
+    const { db } = await import("@synap/database");
+    await recordTemplateGiven(db, {
+      workspaceId,
+      packageSlug,
+      seen: {
+        held: Object.fromEntries(listed.map((t) => [loopKeyOf(t.name), ""])),
+        added: {},
+        left: {},
+        views: [],
+      },
     });
   }
 

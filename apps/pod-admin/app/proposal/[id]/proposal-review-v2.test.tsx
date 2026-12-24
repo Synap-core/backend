@@ -122,6 +122,12 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
     },
+    // Not for this reader to do: the card keeps the request's own line.
+    tracks: {
+      requestedMove: {
+        useQuery: () => ({ data: undefined, isLoading: false }),
+      },
+    },
     profiles: {
       get: {
         useQuery: (_input: unknown, opts: { enabled?: boolean }) => ({
@@ -1529,6 +1535,44 @@ describe("a session update reads as what it changes", () => {
     expect(page).not.toMatch(
       /ExpectedOutputs|CompleteOutput|pull-request|"key"/
     );
+    expect(html).not.toContain("data-proposed-record");
+  });
+});
+
+describe("an agent's request to move a goal", () => {
+  it("is drawn as the move, in the reader's words, never as a field of the payload", () => {
+    const says =
+      "Moves this goal to a project you cannot see. With 3 jobs, 1 worker.";
+    const payload = { id: ids.NEW, name: "Ship it", movesTo: says };
+    state.proposal = {
+      ...(sessionUpdate() as Record<string, unknown>),
+      targetType: "track",
+      targetId: ids.NEW,
+      targetName: "Ship it",
+      before: undefined,
+      data: { data: payload, changeType: "update", targetType: "track" },
+      request: {
+        targetType: "track",
+        targetId: ids.NEW,
+        changeType: "update",
+        data: payload,
+      },
+      review: {
+        changes: [
+          {
+            path: "movesTo",
+            label: "MovesTo",
+            operation: "update",
+            after: says,
+          },
+        ],
+      },
+    };
+    const html = render();
+    const page = text(html);
+    expect(page).toContain(says);
+    expect(page).toContain("couldn\u2019t be shown to you");
+    expect(page).not.toContain("MovesTo");
     expect(html).not.toContain("data-proposed-record");
   });
 });

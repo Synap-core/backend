@@ -166,4 +166,32 @@ describe("what an inbound source received is pod-admin only", () => {
       })
     ).rejects.toThrow();
   });
+
+  it("answers a clear 400 (not a 500) to a cursor that is not a real time", async () => {
+    for (const at of [
+      "2026-13-45 10:00:00.123456+00",
+      "2026-02-30 10:00:00+00",
+      "2026-12-22 25:61:61Z",
+      "2026-12-22 10:00:00+99",
+      "2026-12-22 ::.::Z",
+    ]) {
+      await expect(
+        as("admin-1").adminListInboundDeliveries({
+          id: SOURCE,
+          workspaceId: WS,
+          cursor: { at, id: SOURCE },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(h.deliveries).not.toHaveBeenCalled();
+  });
+
+  it("still takes the time its own page wrote (control)", async () => {
+    await as("admin-1").adminListInboundDeliveries({
+      id: SOURCE,
+      workspaceId: WS,
+      cursor: { at: "2026-12-22 10:00:00.123456+00", id: SOURCE },
+    });
+    expect(h.deliveries).toHaveBeenCalledTimes(1);
+  });
 });

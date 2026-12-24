@@ -554,6 +554,9 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       // (api `cited-answer.ts`).
       { slug: "answerMessageId", required: false, displayOrder: 21 },
       { slug: "answerQuote", required: false, displayOrder: 22 },
+      // What carries it out (api `decision-realised.ts`): once seen, the row
+      // asks the person to accept it.
+      { slug: "realisedBy", required: false, displayOrder: 23 },
     ],
   },
   // Question — what the user is investigating.
@@ -1889,6 +1892,16 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         valueType: PropertyValueType.STRING,
         constraints: { maxLength: 5000 },
         uiHints: { label: "Their answer", inputType: "text" },
+      },
+      {
+        slug: "realisedBy",
+        valueType: PropertyValueType.STRING,
+        constraints: {},
+        uiHints: {
+          label: "Carried out by",
+          inputType: "text",
+          helpText: "pr:<owner/name>#<n> or focus_session:<id>",
+        },
       },
       // The timeout arm of a decision (see the decision link list above).
       {

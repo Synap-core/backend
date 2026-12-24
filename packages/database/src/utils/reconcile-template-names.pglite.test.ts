@@ -107,10 +107,10 @@ const run = (definition: unknown, opts: object = {}) =>
     userId: USER,
     definition: definition as never,
     packageSlug: "builder",
-    stampNames: true,
+    accepted: "install",
     ...opts,
   });
-const start = (definition: unknown) => run(definition, { stampNames: false });
+const start = (definition: unknown) => run(definition, { accepted: undefined });
 const read = (template: object, packageSlug = "builder") =>
   readTemplateNames(h.db, { workspaceId: WS, packageSlug, template });
 /** Everything offered, ticked. */
