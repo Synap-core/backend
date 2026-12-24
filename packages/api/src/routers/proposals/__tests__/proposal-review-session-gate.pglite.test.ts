@@ -672,3 +672,77 @@ describe("(2) a proposal filed in a session owned by the viewer's own agent", ()
     expect(h.applied).toEqual([]);
   });
 });
+
+// ── Pod care never blocks deciding (founder, 24 Dec 2026) ──────────────────
+describe("a proposal filed in a person's Pod care session", () => {
+  const ADMIN = randomUUID();
+  const CARE = randomUUID();
+  const PLAIN = randomUUID();
+
+  /** A scanner's row for OWNER, filed in `sessionId`: no agent, no sourceId. */
+  async function fileScannerProposal(sessionId: string): Promise<string> {
+    const id = randomUUID();
+    const entityId = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, session_id, subject_user_id, data, revision_history, created_at, updated_at)
+       values ($1, 'pending', 'create', 'entity', $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, now(), now())`,
+      [
+        id,
+        entityId,
+        WS,
+        sessionId,
+        OWNER,
+        JSON.stringify({ data: { id: entityId, title: "Merge twins" } }),
+      ]
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [ADMIN]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+      [randomUUID(), WS, ADMIN]
+    );
+    for (const [id, metadata] of [
+      [CARE, '{"standing":"pod-care"}'],
+      [PLAIN, "{}"],
+    ] as const) {
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+         values ($1, $2, 'Review what the pod proposes on its own', 'active', $3::jsonb, '[]'::jsonb, now(), now(), now())`,
+        [id, OWNER, metadata]
+      );
+    }
+  });
+
+  it("an admin who is not the subject approves it", async () => {
+    const id = await fileScannerProposal(CARE);
+    await caller(human(ADMIN)).approve({ proposalId: id });
+    expect(h.applied).toEqual([id]);
+  });
+
+  it("list says the same", async () => {
+    const id = await fileScannerProposal(CARE);
+    const listed = (await caller(human(ADMIN)).list({
+      workspaceId: WS,
+      limit: 50,
+      offset: 0,
+    } as never)) as {
+      items: Array<{ id: string; viewerCanReview: boolean }>;
+    };
+    expect(listed.items.find((r) => r.id === id)?.viewerCanReview).toBe(true);
+  });
+
+  it("control: the same private session without the marker refuses on the session rule", async () => {
+    const id = await fileScannerProposal(PLAIN);
+    const got = (await caller(human(ADMIN)).get({ proposalId: id })) as {
+      viewerCanReviewReason: string;
+    };
+    expect(got.viewerCanReviewReason).toBe("session-only");
+    await expect(
+      caller(human(ADMIN)).approve({ proposalId: id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.applied).toEqual([]);
+  });
+});
