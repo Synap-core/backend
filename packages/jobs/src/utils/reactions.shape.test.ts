@@ -29,6 +29,7 @@ import {
   registerReactionSource,
   resetReactionRegistryForTests,
   someDeclaredRuleHears,
+  type BuiltInReaction,
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
@@ -322,7 +323,8 @@ describe("the lint over the declared list", () => {
   });
 
   it("every built-in is clean, names its area, sits in that area's file, and has a unique id", () => {
-    const byArea = Object.entries(BUILT_INS_BY_AREA);
+    const byArea: Array<[string, readonly BuiltInReaction[]]> =
+      Object.entries(BUILT_INS_BY_AREA);
     // Non-vacuity: the scan reads every area and every rule of the list.
     expect(byArea.map(([a]) => a).sort()).toEqual([...REACTION_AREAS].sort());
     const filed = byArea.flatMap(([, rules]) => rules);
