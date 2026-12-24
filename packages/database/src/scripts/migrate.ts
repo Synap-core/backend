@@ -1,3 +1,4 @@
+import { SHAPE_PROOF_MIGRATIONS as _X } from "../utils/builtin-shape.js";
 /**
  * PostgreSQL Migration Runner
  *
