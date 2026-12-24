@@ -70,6 +70,9 @@ function emptyReport(workspaceId: string, dryRun: boolean) {
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
     relationDefs: { created: [], skipped: [] },
+    waiting: [],
+    alsoChanged: [],
+    items: { held: {}, added: {}, left: {}, views: [] },
   };
 }
 
