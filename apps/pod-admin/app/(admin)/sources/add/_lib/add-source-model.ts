@@ -41,6 +41,15 @@ import {
 import { normalizeServiceId } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { obtainOf, type Obtain } from "../../../../_lib/secret/obtain";
+import {
+  isProposalUndecided,
+  type ProposalStatusValue,
+} from "@synap-core/types/proposals/attention";
+import type { ProviderConnectView } from "../../../../_lib/connect/provider-connect-model";
+import {
+  readLandingParams,
+  type LandingAsk,
+} from "../../../../accounts/connect/_lib/landing-model";
 
 // ─── The grid: From a tool ──────────────────────────────────────────
 
@@ -479,6 +488,101 @@ export function flowHref(flow: {
   }
   const s = q.toString();
   return s ? `/sources/add?${s}` : "/sources/add";
+}
+
+// ─── The connect step's link: an ask to answer, an approval, a way back ──
+
+/**
+ * What a link into the connect step carries besides the service (the pod's
+ * `sourcesConnectUrl`; the retired /accounts/connect redirects here with the
+ * same names): `session` + `label` + `fp` (the owed ask the connection
+ * answers), `proposal` (an install awaiting approval), `return` (where to go
+ * once connected: a path this console serves, never another site).
+ */
+export interface ConnectParams {
+  /** The whole owed slot, only when the link names all three parts. */
+  ask: LandingAsk | null;
+  proposalId: string | null;
+  returnTo: string | null;
+}
+
+export function readConnectParams(params: {
+  get(key: string): string | null;
+}): ConnectParams {
+  const source: Record<string, string | undefined> = {};
+  for (const k of ["session", "ask", "label", "fp", "proposal", "return"]) {
+    source[k] = params.get(k) ?? undefined;
+  }
+  const p = readLandingParams(source);
+  return { ask: p.ask, proposalId: p.proposalId, returnTo: p.returnTo };
+}
+
+/** Where the connect step goes once the account is connected. */
+export function afterConnectHref(
+  flow: { intent: string | null },
+  service: string,
+  returnTo: string | null
+): string {
+  return returnTo ?? flowHref({ step: "done", service, intent: flow.intent });
+}
+
+/** The install proposal as the connect step reads it. */
+export type InstallRead =
+  | { state: "none" }
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "read"; status: string };
+
+const INSTALLED: readonly ProposalStatusValue[] = ["approved", "auto_approved"];
+
+/**
+ * The install proposal the step follows: the link's, else the one the
+ * account's row names while it waits, else the one already followed (once
+ * decided the row no longer names it, and a declined install must still read
+ * declined, not "connect").
+ */
+export function installProposalOf(input: {
+  proposalId: string | null;
+  connect: ProviderConnectView | null;
+  seen: string | null;
+}): string | null {
+  if (input.proposalId) return input.proposalId;
+  if (input.connect?.kind === "pending_install" && input.connect.proposalIds[0]) {
+    return input.connect.proposalIds[0];
+  }
+  return input.seen;
+}
+
+/**
+ * What the connect step draws: the install's approval card while one is
+ * undecided (its own review, inline), a plain "declined" once it was, else
+ * the connect widget.
+ */
+export type ConnectStepView =
+  | { kind: "approve"; proposalId: string }
+  | { kind: "declined"; proposalId: string }
+  | { kind: "connect" };
+
+export function connectStepView(input: {
+  proposalId: string | null;
+  install: InstallRead;
+  connect: ProviderConnectView | null;
+}): ConnectStepView {
+  const { proposalId, install, connect } = input;
+  if (proposalId && install.state !== "none") {
+    // Reading, failed or undecided: the proposal's own review draws it (its
+    // skeleton, its retry, its verbs). Only a decided install moves on.
+    if (install.state !== "read" || isProposalUndecided(install.status)) {
+      return { kind: "approve", proposalId };
+    }
+    if (!(INSTALLED as readonly string[]).includes(install.status)) {
+      return { kind: "declined", proposalId };
+    }
+  }
+  if (connect?.kind === "pending_install" && connect.proposalIds[0]) {
+    return { kind: "approve", proposalId: connect.proposalIds[0] };
+  }
+  return { kind: "connect" };
 }
 
 /** Where Back goes from a step: the grid (chip kept), or the list from it. */
