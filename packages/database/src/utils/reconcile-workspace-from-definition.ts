@@ -1340,6 +1340,13 @@ export async function reconcileWorkspaceFromDefinition(
         hold(stateKey(prop.slug, state.key));
         for (const part of statePartsOf(state)) {
           const says = statePartValue(state[part]);
+          // Not here, and never given: it is new, which "" would not say.
+          if (
+            record &&
+            has[part] === undefined &&
+            !(stateKey(prop.slug, state.key, part) in record.given)
+          )
+            continue;
           hold(
             stateKey(prop.slug, state.key, part),
             takesAll || statePartValue(has[part]) === says ? says : ""
@@ -1644,7 +1651,7 @@ export async function reconcileWorkspaceFromDefinition(
                 live: liveStatesOf(live),
                 template: statesOf(prop),
                 given: (key, part) =>
-                  record?.given[stateKey(prop.slug, key, part)],
+                  record ? record.given[stateKey(prop.slug, key, part)] : "",
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
@@ -1668,7 +1675,7 @@ export async function reconcileWorkspaceFromDefinition(
                   prop.slug,
                   k.key
                 ),
-                "removed",
+                k.cleared === "sure" ? "removed" : "unsure",
                 `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.next}"`
               );
               continue;
