@@ -4,21 +4,20 @@
  * Your AI (the default tab of `/intelligence`): the signed-in person's own
  * Synap AI. Connected / Not connected / Paused (`synapAi.status`, the chat
  * gate's own read), the provider it runs on (`synapAi.runsOn`, the run
- * choice's read) and what it may read (its key's live grants). The one
- * action: choose what it may do (the ONE access chooser,
- * `AgentAccessChooser`, on its key: presets first, the kind-by-kind rows only
- * under Customise), or Resume when it is paused. Its own page is the personal
- * agent's (`/agents/[id]`).
+ * choice's read) and what it may read (its key's live grants). What it may do
+ * is set in one place, its own page's May do (`/agents/[id]?tab=may`): here
+ * it is ONE row, its role and the door there. Resume when it is paused.
  *
  * Apps link here when they refuse a chat because Synap AI is not connected
- * (`SYNAP_AI_CONSOLE_PATH`), and so does the Keys drawer of its key.
+ * (`SYNAP_AI_CONSOLE_PATH`).
  */
 
 import { addToast, Button } from "@heroui/react";
-import { ArrowUpRight, Play, ShieldCheck } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Play, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { agentHref } from "../../../../lib/console-nav";
+import { useEffect } from "react";
+import { agentAccessHref, agentHref } from "../../../../lib/console-nav";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
@@ -26,14 +25,20 @@ import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { ResourceRowError } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
-import { AgentAccessChooser } from "../../../_lib/access/agent-access-chooser";
+import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
+import {
+  AgentRoleChip,
+  useAgentRoles,
+} from "../../agents/_lib/agent-role-chip";
+import { agentRoleFace } from "../../agents/_lib/agent-role";
 import { runsOnLine, whatItMayRead, yourAiView } from "./intelligence-model";
 
 export function YourAiTab() {
   const utils = trpc.useUtils();
   const status = trpc.synapAi.status.useQuery(undefined, { staleTime: 30_000 });
   const runsOn = trpc.synapAi.runsOn.useQuery(undefined, { staleTime: 30_000 });
-  const [choosing, setChoosing] = useState(false);
+  const t = useT(ACCESS_CATALOGS);
+  const roles = useAgentRoles();
   const resume = trpc.agentUsers.setPaused.useMutation({
     onSuccess: () => {
       void utils.synapAi.status.invalidate();
@@ -72,18 +77,31 @@ export function YourAiTab() {
   const s = status.data;
   const view = yourAiView(s);
   const read = whatItMayRead(s.grants, permissionLabel);
-  const chooseButton = (primary: boolean) => (
-    <Button
-      size="sm"
-      radius="md"
-      color={primary ? "primary" : "default"}
-      variant={primary ? "solid" : "flat"}
-      startContent={<ShieldCheck className="h-3.5 w-3.5" />}
-      onPress={() => setChoosing(true)}
-    >
-      Choose what it may do
-    </Button>
-  );
+  const mayHref = agentAccessHref(s.agentUserId);
+  // Not connected: its key holds nothing, so there is no role to name.
+  const face = agentRoleFace(s.agentUserId, s.connected ? roles : null);
+  const mayRow = (primary: boolean) =>
+    face.kind === "none" ? (
+      <Button
+        as={Link}
+        href={mayHref}
+        size="sm"
+        radius="md"
+        color={primary ? "primary" : "default"}
+        variant={primary ? "solid" : "flat"}
+        startContent={<ShieldCheck className="h-3.5 w-3.5" />}
+      >
+        Choose what it may do
+      </Button>
+    ) : (
+      <span className="inline-flex items-center gap-2" data-synap-ai-may="">
+        <span className="type-meta text-foreground/80">
+          {t("access.synapAi.may")}
+        </span>
+        <AgentRoleChip face={face} href={mayHref} />
+        <ArrowRight aria-hidden className="h-3.5 w-3.5 text-foreground/50" />
+      </span>
+    );
 
   return (
     <div className="flex flex-col gap-6">
@@ -152,10 +170,10 @@ export function YourAiTab() {
                 >
                   Resume
                 </Button>
-                {chooseButton(false)}
+                {mayRow(false)}
               </>
             ) : (
-              chooseButton(true)
+              mayRow(true)
             )}
             <Button
               as={Link}
@@ -170,18 +188,6 @@ export function YourAiTab() {
           </div>
         </div>
       </SectionCard>
-
-      <AgentAccessChooser
-        isOpen={choosing}
-        keyId={s.keyId}
-        agentUserId={s.agentUserId}
-        name="Synap AI"
-        grants={s.grants}
-        onClose={() => {
-          setChoosing(false);
-          void utils.synapAi.status.invalidate();
-        }}
-      />
     </div>
   );
 }

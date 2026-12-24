@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
@@ -6801,6 +6802,15 @@ export interface WorkspaceSettings {
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
+	/**
+	 * The updates the pod's admins were told of: template slug to the version and
+	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * @synap/api). Server-owned.
+	 */
+	updateNotices?: Record<string, {
+		to: string[];
+		version: string;
+	}>;
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
 		/**

@@ -48,6 +48,7 @@ import {
   selfHealAgentTemplateLinks,
   backfillCapabilityEmits,
   notifyCapabilityUpdatesAvailable,
+  syncSpaceUpdateNotices,
   normalizeIssuerUrl,
   fetchFederationMetadata,
   syncTrustedIssuerScopeRequest,
@@ -1148,6 +1149,9 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to migrate the legacy Control Plane record on startup (non-fatal)"
     );
   }
+
+  // What still waits after the pass above: the pod's admins are told. Never throws.
+  await syncSpaceUpdateNotices();
 
   // Converge every installed capability CONTAINER to its Control-Plane template
   // (the capability-layer counterpart to reconcileWorkspacesToTemplates above) —
