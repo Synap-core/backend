@@ -24,7 +24,7 @@ import {
   documentSessions,
   views,
 } from "@synap/database/schema";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import {
   broadcastError,
@@ -110,10 +110,27 @@ export async function handleDocumentRestore(
     );
   }
 
+  const document = await db.query.documents.findFirst({
+    columns: { workspaceId: true, title: true },
+    where: eq(documents.id, documentId),
+  });
+  if (!document) throw new Error(`Document ${documentId} not found`);
+
   // Restore is a WRITE by the restoring person, checkpointed, so the rail says
-  // who brought the old text back (and the text it replaced is kept).
-  const claimed = await db.transaction((tx) =>
-    claimDocumentRevision(
+  // who brought the old text back (and the text it replaced is kept). Its
+  // fact commits with it.
+  const { claimed, owed } = await db.transaction(async (tx) => {
+    // Owed BEFORE the claim, whose body upload is the last step.
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: documentId,
+      userId,
+      workspaceId: document.workspaceId ?? null,
+      data: { id: documentId, title: document.title },
+      delivery: "full",
+    });
+    const revision = await claimDocumentRevision(
       tx,
       documentId,
       undefined,
@@ -123,8 +140,9 @@ export async function handleDocumentRestore(
         ...(version.mimeType ? { mimeType: version.mimeType } : {}),
         checkpoint: { message: `Restored from version ${version.version}` },
       }
-    )
-  );
+    );
+    return { claimed: revision, owed: owedUpdate };
+  });
 
   const emitted = await emitDocumentContentReplaced({
     documentId,
@@ -138,15 +156,8 @@ export async function handleDocumentRestore(
       "document:content-replaced emit failed after a restore — open editors were not told"
     );
   }
-  // Re-index the restored text (search reads the stored body).
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: documentId,
-    userId,
-    workspaceId: claimed.workspaceId,
-    data: { id: documentId },
-  });
+  // Deliver it (the events row, search re-index of the restored text).
+  await dispatchOwed(owed);
 
   await broadcastSuccess(userId, "document.restored", {
     documentId,

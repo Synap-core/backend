@@ -11,6 +11,7 @@
  */
 
 import type { DeclaredAutomation } from "./automations/template-automation-row.js";
+import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
@@ -701,7 +702,8 @@ export async function applyPackagePostWorkspace(
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},
-          ctx
+          ctx,
+          cap.definition ? {} : { catalogSource: SYNAP_CATALOG }
         );
         // A governed write inside it that only FILED a proposal created
         // nothing yet: report it `proposed`, so a version stamp that requires
@@ -1276,7 +1278,11 @@ export async function applyPackagePostWorkspace(
       automations: body.automations,
       playbooks: body.playbooks,
     }).catch((e: unknown) => {
-      moved.push({ status: "error", message: (e as Error).message });
+      moved.push({
+        name: "Schedules moved into a playbook",
+        status: "error",
+        message: (e as Error).message,
+      });
       return [];
     });
     const stop = async (m: (typeof old)[number]) => {
@@ -1485,6 +1491,7 @@ export async function applyPackagePostWorkspace(
       }
     } catch (e) {
       result.actionPlacements = {
+        name: "buttons",
         status: "error",
         message: (e as Error).message,
       };

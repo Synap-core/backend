@@ -90,7 +90,8 @@ vi.mock("./create-from-definition.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadCapabilityTemplate: vi.fn(async () => catalog.def),
 }));
-vi.mock("./catalog-cache-query.js", () => ({
+vi.mock("./catalog-cache-query.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   queryCatalogCache: vi.fn(async () => []),
 }));
 vi.mock("../../routers/capability-containers.js", () => ({
@@ -694,6 +695,10 @@ describe("a capability's own automation a person took away", () => {
       `insert into workspaces (id, name, owner_id, settings) values ($1,'S',$2,'{}'::jsonb) on conflict do nothing`,
       [SPACE, OWNER]
     );
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+      [SPACE, OWNER]
+    );
     await container();
     const inSpace = () =>
       createCapabilityFromDefinition(
@@ -832,5 +837,233 @@ describe("who can use an existing skill is not a package's to widen", () => {
 
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(await agentTypesOf()).toEqual(["writer"]);
+  });
+});
+
+describe("an update keeps a capability where it is installed", () => {
+  const SPACE = "55555555-5555-4555-8555-555555555555";
+  const homes = async (table: string) =>
+    (
+      await h.client!.query<{ name: string; workspace_id: string | null }>(
+        `select name, workspace_id from ${table} order by name, workspace_id nulls last`
+      )
+    ).rows.map((r) => [r.name, r.workspace_id]);
+  const keptInSpace = async () => {
+    await installAsContainer();
+    for (const t of ["skills", "tools", "capabilities"])
+      await h.client!.query(`update ${t} set workspace_id = $1`, [SPACE]);
+    await h.client!.query(`update capabilities set template_key = 'fal-ai'`);
+    await h.client!.query(`update skills set scope = 'workspace'`);
+  };
+  /** The new version, with no key to type in. */
+  const newVersion = (more: string[] = []) => {
+    const def = falDefinition();
+    const skill = { ...def.skills[0]!, scope: "pod", description: "Reworded." };
+    return {
+      ...def,
+      params: [],
+      vault: [],
+      tools: def.tools.map((t) => ({ ...t, credentialRef: undefined })),
+      skills: [skill, ...more.map((name) => ({ ...skill, name }))],
+    };
+  };
+
+  it.each([
+    ["at a start", undefined],
+    ["when a person applies it", { applyNotifyPolicy: true }],
+  ])(
+    "one installed in a space, %s: updated in that space",
+    async (_when, opts) => {
+      await keptInSpace();
+      catalogPublishes(newVersion(["fal_new"]));
+      const report = await reconcileCapabilitiesToTemplates(opts);
+      expect(report.conflicts).toEqual([]);
+      expect(report.applied).toHaveLength(1);
+      expect(await homes("skills")).toEqual([
+        ["fal_generate_image", SPACE],
+        ["fal_new", SPACE],
+      ]);
+      expect(await homes("tools")).toEqual([["fal_api", SPACE]]);
+      const { rows } = await h.client!.query<{ scope: string }>(
+        `select distinct scope from skills`
+      );
+      expect(rows).toEqual([{ scope: "workspace" }]);
+      const again = await reconcileCapabilitiesToTemplates(opts);
+      expect(again.applied).toEqual([]);
+    }
+  );
+
+  it("one installed for the whole pod is still updated for the whole pod", async () => {
+    await installAsContainer();
+    catalogPublishes(newVersion());
+    await reconcileCapabilitiesToTemplates();
+    expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
+  });
+
+  const INSTALLER = (workspaceId: string | null) =>
+    ({ userId: OWNER, workspaceId, authenticated: true }) as never;
+  const OTHER_SPACE = "66666666-6666-4666-8666-666666666666";
+
+  it.each([
+    ["with no space (a dependency, a connected provider)", null, "synap"],
+    ["from a second space", OTHER_SPACE, "synap"],
+    ["by a package of another catalog with its key", SPACE, "acme"],
+  ])(
+    "installed again %s: said, and nothing is set up a second time",
+    async (_how, workspaceId, catalogSource) => {
+      await keptInSpace();
+      await h.client!.query(
+        `update capabilities set metadata = metadata || '{"catalogSource":"synap"}'::jsonb`
+      );
+      await expect(
+        createCapabilityFromDefinition(
+          newVersion() as never,
+          {},
+          INSTALLER(workspaceId),
+          { catalogSource }
+        )
+      ).rejects.toThrow("is already installed in another space");
+      expect(await homes("skills")).toEqual([["fal_generate_image", SPACE]]);
+      expect(await homes("tools")).toEqual([["fal_api", SPACE]]);
+    }
+  );
+
+  it("a package of the same name goes where it says", async () => {
+    await keptInSpace();
+    await createCapabilityFromDefinition(
+      { ...newVersion(), key: "another-key" } as never,
+      {},
+      INSTALLER(SPACE),
+      { catalogSource: "acme" }
+    );
+    expect(await homes("skills")).toEqual([
+      ["fal_generate_image", SPACE],
+      ["fal_generate_image", null],
+    ]);
+  });
+
+  it("an update records the catalog it came from", async () => {
+    await keptInSpace();
+    catalogPublishes(newVersion());
+    await reconcileCapabilitiesToTemplates();
+    const { rows } = await h.client!.query<{ source: string }>(
+      `select metadata->>'catalogSource' as source from capabilities`
+    );
+    expect(rows).toEqual([{ source: "synap" }]);
+  });
+
+  it("the check of an added source's package reads the same decision", async () => {
+    await keptInSpace();
+    const { assertNoTakeover } = await import("./marketplace-install.js");
+    const check = (def: unknown) =>
+      assertNoTakeover(
+        { id: "acme", name: "Acme", official: false } as never,
+        "capability",
+        def as never,
+        {
+          params: {},
+          workspaceId: SPACE,
+          userId: OWNER,
+          packageSlug: "acme/fal",
+        }
+      );
+    const theirs = { ...newVersion(), key: "acme-fal", name: "Acme" };
+    // For the whole pod.
+    await expect(check(theirs)).resolves.toBeUndefined();
+    // For this space.
+    await expect(
+      check({
+        ...theirs,
+        skills: [{ ...theirs.skills[0]!, scope: "workspace" }],
+      })
+    ).rejects.toThrow("can't replace it");
+  });
+
+  it("a switched-off second copy is left as it is, and reported", async () => {
+    await keptInSpace();
+    const COPY = "77777777-7777-4777-8777-777777777777";
+    await h.client!.query(
+      `insert into capabilities (id, workspace_id, created_by, name, template_key, metadata) values ($1, null, $2, 'fal.ai Image Generation', 'fal-ai', '{"templateKey":"fal-ai","contentHash":"h1"}'::jsonb)`,
+      [COPY, OWNER]
+    );
+    catalogPublishes(newVersion());
+    const report = await reconcileCapabilitiesToTemplates();
+    expect(report.secondCopies?.map((c) => c.containerId)).toEqual([COPY]);
+    expect(report.applied.map((c) => c.containerId)).toEqual([CONTAINER]);
+    const { rows } = await h.client!.query<{ hash: string }>(
+      `select metadata->>'contentHash' as hash from capabilities where id = $1`,
+      [COPY]
+    );
+    expect(rows).toEqual([{ hash: "h1" }]);
+  });
+
+  const containers = async () =>
+    (
+      await h.client!.query<{ id: string; key: string | null }>(
+        `select id, coalesce(template_key, metadata->>'templateKey') as key from capabilities order by id`
+      )
+    ).rows;
+
+  it.each([
+    ["another key", { key: "another-key" }, "synap"],
+    ["another catalog", { key: "another-key" }, "acme"],
+  ])(
+    "a package of the same name, with %s, is a capability of its own",
+    async (_what, over, catalogSource) => {
+      await installAsContainer();
+      await h.client!.query(`update capabilities set template_key = 'fal-ai'`);
+      await createCapabilityFromDefinition(
+        { ...newVersion(), ...over } as never,
+        {},
+        INSTALLER(null),
+        { catalogSource }
+      );
+      expect(await containers()).toEqual([{ id: CONTAINER, key: "fal-ai" }]);
+    }
+  );
+
+  it("the same key from another catalog, for the whole pod: said, and nothing is written", async () => {
+    await installAsContainer();
+    await h.client!.query(
+      `update capabilities set template_key = 'fal-ai', metadata = metadata || '{"catalogSource":"synap"}'::jsonb`
+    );
+    await expect(
+      createCapabilityFromDefinition(
+        newVersion() as never,
+        {},
+        INSTALLER(null),
+        { catalogSource: "acme" }
+      )
+    ).rejects.toThrow("another catalog's capability with the same key");
+    const { rows } = await h.client!.query<{ description: string }>(
+      `select description from skills`
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.description).not.toBe("Reworded.");
+  });
+
+  it("one installed before keys were kept is still updated as itself", async () => {
+    await keptInSpace();
+    await h.client!.query(
+      `update capabilities set template_key = null, metadata = '{}'::jsonb`
+    );
+    const { queryCatalogCache } = await import("./catalog-cache-query.js");
+    vi.mocked(queryCatalogCache).mockResolvedValueOnce([
+      { name: "fal.ai Image Generation", slug: "fal-ai" },
+    ] as never);
+    catalogPublishes(newVersion());
+    const report = await reconcileCapabilitiesToTemplates();
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await homes("skills")).toEqual([["fal_generate_image", SPACE]]);
+    expect(await containers()).toEqual([{ id: CONTAINER, key: "fal-ai" }]);
+  });
+
+  it("a first install from inside a space still goes where its package says", async () => {
+    await createCapabilityFromDefinition(newVersion() as never, {}, {
+      userId: OWNER,
+      workspaceId: SPACE,
+      authenticated: true,
+    } as never);
+    expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
   });
 });

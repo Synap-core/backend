@@ -3612,6 +3612,8 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   launch: "How a person starts it",
   reopen: "How a conversation is reopened",
   doors: "How it reaches the pod",
+  mark: "Its logo",
+  connect: "How a person connects it",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
