@@ -30,10 +30,13 @@ const SEARCH_DELAY_MS = 250;
 export function NewRecordSheet({
   slug,
   name,
+  workspaceId,
   onClose,
 }: {
   slug: string;
   name: string;
+  /** The space it is made from (its Home, or the kind's page opened in it). */
+  workspaceId?: string;
   onClose: () => void;
 }) {
   const t = kindsT();
@@ -42,6 +45,8 @@ export function NewRecordSheet({
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
   const create = trpc.entities.create.useMutation({
+    // The caller's lens, never a pin: a pod-wide kind stays pod-wide.
+    ...(workspaceId ? { trpc: { context: { workspaceId } } } : {}),
     onSuccess: (out) => {
       void utils.entities.adminList.invalidate();
       void utils.entities.adminListProfiles.invalidate();
@@ -82,10 +87,13 @@ export function NewRecordSheet({
 export function MarkSheet({
   slug,
   name,
+  workspaceId,
   onClose,
 }: {
   slug: string;
   name: string;
+  /** The space the role is worn in; none leaves the pod's own rule. */
+  workspaceId?: string;
   onClose: () => void;
 }) {
   const t = kindsT();
@@ -129,7 +137,11 @@ export function MarkSheet({
       onSubmit={() => {
         if (!picked) return;
         setError(null);
-        attach.mutate({ entityId: picked, profileSlug: slug });
+        attach.mutate({
+          entityId: picked,
+          profileSlug: slug,
+          ...(workspaceId ? { workspaceId } : {}),
+        });
       }}
     >
       <Input

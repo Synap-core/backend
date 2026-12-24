@@ -45,6 +45,14 @@ import {
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
+import { templateGuessOf } from "../template-apply/template-guess.js";
+import {
+  BASE_DEFAULTS_NAME,
+  BASE_DEFAULTS_SLUG,
+  isSuperseded,
+  latestBaseDefaultsVersion,
+  readBaseDefaults,
+} from "../template-apply/base-defaults.js";
 import {
   readOverlayLedger,
   resolveTemplateCatalog,
@@ -61,6 +69,8 @@ export interface InstalledPackage extends PackageStanding {
   containerIds: string[];
   /** view/skill/automation: the installed rows (the plan compares them). */
   rows: InstalledStandaloneRow[];
+  /** workspace: the space `name` is the name of, and the template's own name. */
+  namedBy?: { workspaceId: string; otherwise: string };
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -68,6 +78,13 @@ export interface InstalledPackage extends PackageStanding {
 /** The reason a package is not compared, for a person. */
 const NOT_STAMPED =
   "Installed without a version stamp, so it cannot be compared with the catalog.";
+/** A space or an extension: its differences are read without a version. */
+const SPACE_NOT_STAMPED =
+  "Its version was never recorded. Review what the template would bring: accepting records it.";
+const SEVERAL_TEMPLATES =
+  "More than one template could have made this space, so the pod cannot tell which one updates it.";
+const TEMPLATE_ELSEWHERE =
+  "Another space uses this template or looks like it, so no update is offered here.";
 const SWITCHED_OFF =
   "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
@@ -131,6 +148,51 @@ function key(kind: InstalledPackageKind, slug: string): string {
   return `${kind}:${slug}`;
 }
 
+/**
+ * Synap's defaults: every space has them, and accepts them as a template's
+ * update. A space the start could not record is offered them too.
+ */
+function baseDefaultsPackages(
+  active: Array<{ id: string; settings: unknown }>,
+  latestVersion: string | null
+): InstalledPackage[] {
+  const older = isSuperseded(latestVersion, active);
+  return active.map((w) => {
+    const installedVersion = readBaseDefaults(w.settings)?.version ?? null;
+    const behind =
+      latestVersion !== null && !older && installedVersion !== latestVersion;
+    return {
+      slug: BASE_DEFAULTS_SLUG,
+      kind: "workspace" as const,
+      name: BASE_DEFAULTS_NAME,
+      installedVersion,
+      latestVersion,
+      hasUpdate: latestVersion === null ? null : behind,
+      ...(latestVersion === null
+        ? { reason: "This pod's copy of Synap's defaults could not be read." }
+        : {}),
+      // An apply reaches the spaces that are behind, no other.
+      workspaceIds: behind ? [w.id] : [],
+      containerIds: [],
+      rows: [],
+    };
+  });
+}
+
+/**
+ * A space's verdict. With no recorded version nothing can be compared by
+ * version, but the update's page reads the space itself: it is offered.
+ */
+function spaceVerdict(
+  installedVersion: string | null,
+  latestVersion: string | null,
+  whyNoLatest: string
+): Pick<PackageStanding, "hasUpdate" | "reason"> {
+  return latestVersion && !installedVersion
+    ? { hasUpdate: true, reason: SPACE_NOT_STAMPED }
+    : verdict(installedVersion, latestVersion, whyNoLatest);
+}
+
 /** Spaces: each one's template and the overlay packs composed onto it. */
 async function workspacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
@@ -139,15 +201,22 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       name: workspaces.name,
       settings: workspaces.settings,
       packageSlug: workspaces.packageSlug,
+      provisioningProposalId: workspaces.provisioningProposalId,
       archivedAt: workspaces.archivedAt,
     })
     .from(workspaces);
   // An archived space is frozen: no pass converges it, nothing updates it.
   const active = rows.filter((w) => w.archivedAt == null);
   const slugs = active.flatMap((w) =>
-    templateSlugsOf(w.settings).concat(w.packageSlug ? [w.packageSlug] : [])
+    templateSlugsOf(w.settings).concat(
+      w.packageSlug ?? templateGuessOf(w)?.slug ?? []
+    )
   );
-  if (slugs.length === 0) return [];
+  const defaults = baseDefaultsPackages(
+    active,
+    await latestBaseDefaultsVersion()
+  );
+  if (slugs.length === 0) return defaults;
   const catalog = await resolveTemplateCatalog(slugs);
   const names = new Map(
     (await queryCatalogCache({ kind: "workspace" })).map((e) => [
@@ -156,10 +225,41 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
     ])
   );
 
-  const out: InstalledPackage[] = [];
+  const stateOf = (w: (typeof active)[number]) =>
+    readTemplateState(w.settings, { packageSlug: w.packageSlug });
+  // One template, one space: every space that has it or looks like it.
+  const claims = active.map(
+    (w) => stateOf(w)?.slug ?? templateGuessOf(w)?.slug
+  );
+  const out: InstalledPackage[] = [...defaults];
   for (const w of active) {
-    const state = readTemplateState(w.settings, { packageSlug: w.packageSlug });
-    const slug = state?.slug ?? null;
+    const state = stateOf(w);
+    const guess = templateGuessOf(w);
+    const latestLegacy = guess && catalog.latestBySlug.get(guess.slug);
+    if (guess && latestLegacy) {
+      const legacy = guess.slug;
+      const reason = guess.several
+        ? SEVERAL_TEMPLATES
+        : claims.filter((c) => c === legacy).length > 1
+          ? TEMPLATE_ELSEWHERE
+          : null;
+      out.push({
+        slug: legacy,
+        kind: "workspace",
+        name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(legacy) ?? legacy },
+        installedVersion: null,
+        latestVersion: latestLegacy,
+        ...(reason
+          ? { hasUpdate: null, reason }
+          : spaceVerdict(null, latestLegacy, NOT_IN_CATALOG)),
+        // An update must not reach a space nobody can name the template of.
+        workspaceIds: reason ? [] : [w.id],
+        containerIds: [],
+        rows: [],
+      });
+    }
+    const slug = guess ? null : (state?.slug ?? null);
     if (slug) {
       const health = templateHealthFor(
         slug,
@@ -174,7 +274,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         !packageHasUpdate(health.installedVersion, health.latestVersion);
       const v = unfinished
         ? { hasUpdate: true, reason: UNFINISHED }
-        : verdict(
+        : spaceVerdict(
             health.installedVersion,
             health.latestVersion,
             lifecycleReason(health.lifecycle, health.replacedBy)
@@ -183,6 +283,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         slug,
         kind: "workspace",
         name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(slug) ?? slug },
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
@@ -221,7 +322,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...verdict(
+        ...spaceVerdict(
           health.installedVersion,
           health.latestVersion,
           lifecycleReason(health.lifecycle, health.replacedBy)

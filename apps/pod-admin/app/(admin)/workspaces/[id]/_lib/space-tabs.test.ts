@@ -56,7 +56,7 @@ describe("the space page's tabs", () => {
     // The Home is mounted on the page's scope, with its picker control
     // (the invitation's and an undrawable Home's door; lane H3).
     expect(home).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s*\/>/
+      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s+unbound=\{\s*isDefaultHome && \(\s*<DefaultHome\b/
     );
     // The map the Map tab drew before #1755, the same cell, under the Home,
     // focused by the link's ?layer=.
@@ -78,6 +78,14 @@ describe("the space page's tabs", () => {
     // An old map link stays on this page (no redirect to Data any more).
     expect(page).not.toContain("router.replace(");
     expect(page.match(/<SpaceMap\b/g)).toHaveLength(1);
+    // The default Home shows a picture of the map, so the live one is not
+    // drawn under it (never twice); a chosen Home keeps it.
+    expect(home).toMatch(
+      /\{liveMap && \(\s*<section\s+aria-labelledby="scope-home-map"/
+    );
+    expect(page).toMatch(
+      /const liveMap = home\.state !== "loading" && \(!isDefaultHome \|\| !!layer\);/
+    );
   });
 
   it("never prints the space's raw id under its title (finding d63cb782)", () => {

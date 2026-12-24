@@ -1,8 +1,6 @@
 /**
- * The pod's own report automation is CREATED only when a space is born. A pod
- * start runs the same defaults over every space, and may only refresh it where
- * nobody touched it (`reconcile-workspace-automations-commands.test.ts` pins
- * what each mode does to the row).
+ * A space is BORN with Synap's defaults. What a start and a person's accept do
+ * to one that exists: `base-defaults.pglite.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,7 +11,10 @@ const h = vi.hoisted(() => ({
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   reconcileWorkspaceFromDefinition: h.reconcile,
-  db: { transaction: async (fn: (tx: unknown) => unknown) => fn({}) },
+  db: {
+    transaction: async (fn: (tx: unknown) => unknown) => fn({}),
+    update: () => ({ set: () => ({ where: async () => undefined }) }),
+  },
   ensureGeneralSpace: async () => h.general,
 }));
 vi.mock("../capabilities/pod-owner.js", () => ({
@@ -46,18 +47,6 @@ describe("the pod's own defaults", () => {
     expect(h.reconcile.mock.calls[0]![0]).toMatchObject({
       seedAutomations: true,
       definition: { flowAutomations: [REPORT] },
-    });
-  });
-
-  it("a pod start only refreshes an untouched one", async () => {
-    await reconcileBaseDefaults({
-      workspaceId: "w",
-      userId: "u",
-      base: BASE,
-      atStart: true,
-    });
-    expect(h.reconcile.mock.calls[0]![0]).toMatchObject({
-      seedAutomations: "untouched",
     });
   });
 

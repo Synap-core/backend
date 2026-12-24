@@ -79,8 +79,10 @@ vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
     ...h.content("Built-in view"),
     playbooks: [],
   });
+  const actual =
+    await importOriginal<typeof import("@synap-core/workspace-templates")>();
   return {
-    ...(await importOriginal<object>()),
+    ...actual,
     getWorkspaceTemplate: (slug: string) => ({
       meta: { slug },
       dependencies: [],
@@ -112,6 +114,11 @@ vi.mock("@synap/api", async () => ({
       "../../../../packages/api/src/services/template-apply/start-left-as-is.js"
     )
   ).leaveAsIsAtStart,
+  templateGuessOf: (
+    await vi.importActual<
+      typeof import("../../../../packages/api/src/services/template-apply/template-guess.js")
+    >("../../../../packages/api/src/services/template-apply/template-guess.js")
+  ).templateGuessOf,
   overlayDefinitionForIdentifiedBase: <T>(d: T) => d,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate: h.playbooks,
@@ -125,7 +132,9 @@ vi.mock("@synap/api", async () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: async () => [],
   templateRulesConverged: () => true,
-  reconcileBaseDefaults: h.base,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
+  noteBaseDefaultsAtStart: h.base,
   finishBootConvergence: async () => ({
     versionStamped: true,
     packsRecorded: 0,
@@ -251,12 +260,12 @@ describe("a pod the catalog has served", () => {
 
   it("leaves a space known only by its subtype", async () => {
     await listed("other", "Other view");
-    const id = await spaceBySubtype("crm");
+    const id = await spaceBySubtype("content-os");
 
     await reconcileWorkspacesToTemplates();
 
     expect(await viewsOf(id)).toEqual([]);
-    expect(said(id)).toEqual(["crm"]);
+    expect(said(id)).toEqual(["content-os"]);
   });
 
   it("leaves an extension with no recorded version", async () => {
@@ -299,6 +308,38 @@ describe("a pod the catalog has served", () => {
 
     expect(await viewsOf(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
+  });
+});
+
+describe("a space known only by its old subtype", () => {
+  const savedAs = async (id: string) => {
+    const [row] = await q<{ package_slug: string | null; slug: string | null }>(
+      `select package_slug, settings #>> '{template,slug}' as slug from workspaces where id = $1`,
+      [id]
+    );
+    return row;
+  };
+
+  it("is still served, and its subtype is not saved as its template", async () => {
+    await listed("content-os", "Catalog view");
+    const id = await spaceBySubtype("content-os");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual(["Catalog view"]);
+    expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
+  });
+
+  it("is left alone when several real templates declare that subtype", async () => {
+    // `crm` is the subtype of CRM, and of the extensions that made spaces.
+    await listed("crm", "A guess");
+    const id = await spaceBySubtype("crm");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
+    expect(h.playbooks).not.toHaveBeenCalled();
+    expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
   });
 });
 

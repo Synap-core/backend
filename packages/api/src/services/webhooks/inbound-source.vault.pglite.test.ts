@@ -95,6 +95,7 @@ beforeAll(async () => {
       schema.secrets,
       schema.automations,
       schema.workspaces,
+      schema.profiles,
       schema.links,
     ])
   );

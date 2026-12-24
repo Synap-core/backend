@@ -32,6 +32,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../../../services/capabilities/marketplace-install.js";
+import { SYNAP_CATALOG } from "../../../services/capabilities/container-address.js";
 import { assertMayApplyCapabilityDefinition } from "../../../services/capabilities/install-scope.js";
 import {
   isSetupRequiredLike,
@@ -1002,7 +1003,8 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
       const result = await applyCapabilityDefinition(
         definition,
         body.params,
-        ctx
+        ctx,
+        body.definition ? {} : { catalogSource: SYNAP_CATALOG }
       );
       return c.json(result, 200);
     } catch (err) {
