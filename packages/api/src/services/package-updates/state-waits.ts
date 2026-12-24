@@ -34,11 +34,7 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { packageUpdateReviewPath } from "@synap-core/types/package-updates";
 
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
-import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
-import {
-  readTemplateItems,
-  templateLayersFor,
-} from "../template-apply/template-items.js";
+import { readUpdateEnginePass } from "./update-engine-pass.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 
 const logger = createLogger({ module: "package-update-state-waits" });
@@ -94,31 +90,8 @@ async function readWaitingStates(
       p.workspaceIds.includes(workspaceId)
   );
   if (!offered) return { slug, added: [] };
-  const layers = await templateLayersFor({ slug, workspaceId });
-  // Ask the engine what the update page asks: the definition without the items
-  // that wait in another template (same read, same cut).
-  const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
-  const layerTwo = layers.layerTwo as unknown as {
-    playbooks?: Array<{ name: string } & Record<string, unknown>>;
-  };
-  const items = await readTemplateItems({
-    workspaceId,
-    packageSlug: slug,
-    definition: layerOne,
-    playbooks: layerTwo.playbooks,
-    removedItems: layers.layerTwo.removedItems,
-    userId,
-  });
-  const report = await reconcileWorkspaceFromDefinition({
-    validateFlow: unfilteredAiFanoutError,
-    workspaceId,
-    userId,
-    definition: withoutItemsElsewhere(layerOne, items.moves),
-    movedViewsChecked: true,
-    installedByPackage: slug,
-    accepted: "update",
-    dryRun: true,
-  });
+  // The engine is asked exactly what the update page asks (one shared pass).
+  const { report } = await readUpdateEnginePass({ userId, workspaceId, slug });
   return {
     slug,
     added: report.properties.enumsUpdated

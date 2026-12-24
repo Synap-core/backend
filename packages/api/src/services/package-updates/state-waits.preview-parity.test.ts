@@ -61,6 +61,9 @@ vi.mock("../template-apply/template-items.js", () => ({
     names: [],
     left: [],
     settled: [],
+    moves: [],
+    removed: [],
+    doubles: [],
     unread: null,
   }),
 }));

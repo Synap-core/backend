@@ -73,7 +73,16 @@ vi.mock("../../../services/package-updates/standing.js", () => ({
 }));
 vi.mock("../../../services/template-apply/template-items.js", async (io) => ({
   ...(await io<Record<string, unknown>>()),
-  templateLayersFor: async () => ({ layerOne: {} }),
+  templateLayersFor: async () => ({ layerOne: {}, layerTwo: {} }),
+  readTemplateItems: async () => ({
+    names: [],
+    left: [],
+    settled: [],
+    moves: [],
+    removed: [],
+    doubles: [],
+    unread: null,
+  }),
 }));
 
 const typed = vi.hoisted(() => ({ refusal: null as unknown }));
