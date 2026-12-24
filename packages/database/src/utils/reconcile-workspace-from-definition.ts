@@ -1660,6 +1660,19 @@ export async function reconcileWorkspaceFromDefinition(
             const label =
               weighed!.states.find((o) => o.key === k.key)?.label ?? k.key;
             const state = `State "${label}" (${profile.displayName})`;
+            if (k.cleared) {
+              leave(
+                templateItemKey.statePart(
+                  k.part,
+                  profile.slug,
+                  prop.slug,
+                  k.key
+                ),
+                "removed",
+                `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.next}"`
+              );
+              continue;
+            }
             leave(
               templateItemKey.statePart(k.part, profile.slug, prop.slug, k.key),
               k.proven ? "edited" : "maybe-edited",

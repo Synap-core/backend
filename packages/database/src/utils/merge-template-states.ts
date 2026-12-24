@@ -3,7 +3,8 @@
  * on the space. The person's list is the base: its order stays, their own
  * states included, and
  *   - what a state says (its label, its category, its colour, …) follows the
- *     template only while it is still what the template gave;
+ *     template only while it is still what the template gave (one they
+ *     cleared stays cleared);
  *   - a new state goes just after the one it follows in the template;
  *   - one the space no longer has comes back only when `mayAdd` says so.
  * Pure.
@@ -22,6 +23,8 @@ export interface KeptPart {
   next: string;
   /** Does the record prove the person chose it? */
   proven: boolean;
+  /** The template gave one, and the person cleared it: it says nothing here. */
+  cleared?: true;
 }
 
 /** A part as the record keeps it and a line shows it. */
@@ -61,6 +64,19 @@ export function mergeTemplateStates(input: {
       // The template says what it said before: the person's simply stays.
       if (given !== theirs)
         kept.push({ key: live.key, part, now, next: theirs, proven: !!given });
+    }
+    for (const part of statePartsOf(t)) {
+      if (live[part] !== undefined || !input.given(live.key, part)) continue;
+      delete next[part];
+      const theirs = statePartValue(t[part]);
+      kept.push({
+        key: live.key,
+        part,
+        now: "",
+        next: theirs,
+        proven: true,
+        cleared: true,
+      });
     }
     return next as unknown as StoredEnumOption;
   });
