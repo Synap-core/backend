@@ -35,6 +35,10 @@ export interface SpaceUpdateChanges {
   documentsAdded: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
+  /** Synap's defaults only: automations nobody changed, brought up to date. */
+  automationsUpdated?: string[];
+  /** Synap's defaults only. */
+  commandsAdded?: string[];
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
@@ -43,6 +47,8 @@ export interface SpaceUpdateChanges {
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Removed here, or widening who reaches a type: only a person's own tick. */
+  leftForThem?: string[];
   /** Items taken over from another template. */
   itemsMoved?: Array<{
     what: "playbook" | "view";
@@ -63,6 +69,10 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -165,6 +175,12 @@ export function spaceUpdatePreviewRows(
     ["documentsAdded", "Documents added", c.documentsAdded],
     ["automationsAdded", "Automations added", c.automationsAdded],
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
+    ["commandsAdded", "Commands added", c.commandsAdded ?? []],
+    [
+      "automationsUpdated",
+      "Automations updated (nobody changed them here)",
+      c.automationsUpdated ?? [],
+    ],
   ];
   let changed = false;
   const names = c.names ?? [];
@@ -190,6 +206,14 @@ export function spaceUpdatePreviewRows(
           ? `${NAME_NOUN[n.what]} "${n.from}": "${n.to}" is already used here`
           : `${NAME_NOUN[n.what]} "${n.from}": you chose this name (the template says "${n.to}")`
       )
+    );
+  }
+  if (c.leftForThem?.length) {
+    changed = true;
+    row(
+      "leftForThem",
+      "Not brought by this update (a person takes each on the update's page)",
+      c.leftForThem
     );
   }
   for (const [path, label, items] of added) {
@@ -252,6 +276,22 @@ export function spaceUpdatePreviewRows(
       "choicesChanged",
       "Lists of choices updated (yours are kept, labels follow the template)",
       c.choicesChanged
+    );
+  }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
     );
   }
   if (c.fieldsLeft.length > 0) {

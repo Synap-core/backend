@@ -239,7 +239,10 @@ async function oweRunEnded(
       agentUserId: p.agentUserId,
       verdict,
       // Why, with the verdict (0537): never without one.
-      reason: verdict && p.run.reason ? redactSecrets(p.run.reason) : null,
+      reason: (() => {
+        const reason = runEndReason(p.run);
+        return reason ? redactSecrets(reason) : null;
+      })(),
       exitCode,
       launchedBy: p.run.launchedBy ?? null,
       personAskOpen: session.personAskOpen === true,
@@ -247,6 +250,37 @@ async function oweRunEnded(
     },
     delivery: "full",
   });
+}
+
+/**
+ * The reason code a FAILED end carries when the runner gave none
+ * (`<CODE>: <message>`, the same shape as {@link runReasonCode} reads). Not a
+ * cannot-run code: `heldCannotRunCodeOfReason` does not know it, so it holds
+ * nothing; it only makes the blank a named, visible state.
+ */
+export const NO_REASON_REPORTED = "no_reason_reported";
+
+/**
+ * The reason a run's end is stored, served and owed with (0537): the
+ * runner's own words; or, for a FAILED verdict that came with none (blank),
+ * a plain "ended with exit code N, the runner gave no reason" under
+ * {@link NO_REASON_REPORTED}, so the room never shows a blank failure. null
+ * = no verdict (never a reason without one), or a verdict that needs none.
+ */
+export function runEndReason(
+  run:
+    | Pick<
+        NonNullable<ReturnType<typeof getRequestRunReport>>,
+        "verdict" | "reason" | "exitCode"
+      >
+    | null
+    | undefined
+): string | null {
+  if (!run?.verdict) return null;
+  if (run.reason && run.reason.trim()) return run.reason;
+  if (run.verdict !== "failed") return null;
+  const exit = run.exitCode ? `exit code ${run.exitCode}` : "no exit code";
+  return `${NO_REASON_REPORTED}: the run ended failed with ${exit} and the runner gave no reason`;
 }
 
 /**
@@ -584,12 +618,12 @@ export async function stampSessionRunner(p: {
         ...(run?.verdict && ofThisRun
           ? {
               verdict: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.verdict}::text END`,
-              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.reason ?? null}::text END`,
+              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runEndReason(run)}::text END`,
               reasonCode: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runReasonCode(run)}::text END`,
             }
           : {
               verdict: run?.verdict ?? null,
-              verdictReason: run?.verdict ? (run.reason ?? null) : null,
+              verdictReason: runEndReason(run),
               reasonCode: runReasonCode(run),
             }),
         launchedBy: run?.launchedBy ?? null,
@@ -887,7 +921,7 @@ export async function reportRunnerState(
           ...(ended && run?.verdict
             ? {
                 verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
-                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${runEndReason(run)}::text ELSE ${sessionRunners.verdictReason} END`,
               }
             : {}),
           // Why it cannot run (0557): only a held code its end names, never
@@ -918,7 +952,7 @@ export async function reportRunnerState(
             // is still news.
             ended ? undefined : runnerLiveSql(),
             ended && endSaid
-              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
+              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${runEndReason(run)}::text` : drizzleSql``})`
               : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
             or(
               isNull(sessionRunners.stateReportedAt),

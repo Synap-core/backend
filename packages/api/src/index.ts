@@ -581,6 +581,7 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
+export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -837,7 +838,12 @@ export {
 } from "./services/reconcile-installed-packs.js";
 export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
-export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export {
+  baseDefaultsVersion,
+  isSuperseded,
+  noteBaseDefaultsAtStart,
+  reconcileBaseDefaults,
+} from "./services/template-apply/base-defaults.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

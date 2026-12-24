@@ -188,6 +188,7 @@ beforeEach(async () => {
 
 const apply = (workspaceId: string, dryRun = false) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId,
     userId: OWNER,
     definition: { profiles: [CONTACT_DECL] } as never,

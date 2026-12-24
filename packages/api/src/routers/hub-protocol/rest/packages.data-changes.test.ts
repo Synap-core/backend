@@ -51,6 +51,20 @@ vi.mock("../../../services/preflight-compose-target.js", () => ({
 // `@synap/database` enums at load time (e.g. `ProposalStatus` in
 // forms/guest-retention.ts) — a bare factory mock failed the whole suite at
 // import, before any assertion ran.
+// The space is a stand-in here: what the re-sync leaves for a person has its
+// own suites (`template-given.pglite.test.ts`, `whole-package-updates`).
+vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
+  ...(await o<Record<string, unknown>>()),
+  readTemplateItems: async () => ({
+    names: [],
+    left: [],
+    moves: [],
+    removed: [],
+    doubles: [],
+    settled: [],
+    unread: null,
+  }),
+}));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   preflightWorkspaceFromDefinition: (...a: unknown[]) => mockPreflight(...a),

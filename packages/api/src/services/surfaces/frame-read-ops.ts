@@ -83,6 +83,7 @@ import {
   podForecastsAnswer,
   podHealthAnswer,
   surfacesOfAnswer,
+  cellInstanceAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -1715,12 +1716,70 @@ export async function runFrameReadOp(
       const { readLauncher } = await import("./frame-launcher-reads.js");
       return readLauncher(ctx);
     }
+    // One placed cell (frame contract 60): the read its own surface makes, on
+    // the viewer's floor (their own, or their space's). Another person's is
+    // the procedure's NOT_FOUND, never an empty cell.
+    case "cellInstances.get": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id))
+        throw badRequest(`"${op}" id is not a placed cell's id.`);
+      const { cellInstancesRouter } =
+        await import("../../routers/cell-instances.js");
+      const cell = await cellInstancesRouter.createCaller(ctx).get({ id });
+      // The caller, not only the person: a key bound to one space reads a
+      // cell of that space only. The same answer as a cell that is not there.
+      const { callerPrincipal, keyBindingReaches } =
+        await import("./frame-read.js");
+      const userId = viewerCtx.userId;
+      if (
+        !userId ||
+        !keyBindingReaches(
+          callerPrincipal({ ...viewerCtx, userId }),
+          cell.workspaceId
+        )
+      ) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Cell instance not found",
+        });
+      }
+      return cellInstanceAnswer(cell);
+    }
+    // One read of an HTML page drawn inside a Synap frame (frame contract
+    // 60): THE door again, as that page. The page's floor, declaration,
+    // space, budget and log are the door's; nothing of the outer frame's
+    // reaches it. A page never asks as a page (the op is Synap-only).
+    case "page.read": {
+      const documentId = required(op, "a documentId", str(p.documentId));
+      if (!isUuid(documentId))
+        throw badRequest(`"${op}" documentId is not a page's id.`);
+      const { readAsPage } = await import("./frame-read.js");
+      return readAsPage(viewerCtx, {
+        documentId,
+        op: required(op, "an op", str(p.op)),
+        params: pageReadParams(str(p.params)),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
       throw new Error(`"${String(unanswered)}" has no frame read.`);
     }
   }
+}
+
+/** A page's own params, from the JSON `page.read` carries. Absent or not an object: refused, never "none". */
+function pageReadParams(json: string | undefined): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(required("page.read", "its params", json));
+  } catch (err) {
+    if (err instanceof TRPCError) throw err;
+    throw badRequest(`"page.read" params is not JSON.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw badRequest(`"page.read" params is not an object.`);
+  return parsed as Record<string, unknown>;
 }
 
 /** The reason a space's read failed, as the frame may read it. */

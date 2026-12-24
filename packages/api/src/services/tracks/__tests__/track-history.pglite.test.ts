@@ -392,7 +392,31 @@ describe("tracks.history (U5 item 1)", () => {
         JSON.stringify({ summary: "Create the brief" }),
       ]
     );
+    // 7. It changed project, then back: the fact each owes (`goal-move-apply`).
+    for (const moved of ["here", "back"]) {
+      await tick();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id) values ($1, now(), 'track.update.completed', $2, 'track', $3::jsonb, $4)`,
+        [
+          randomUUID(),
+          trackId,
+          JSON.stringify({ trackId, projectId: PROJECT, moved }),
+          USER,
+        ]
+      );
+    }
     history = (await readTrackHistory(trackId, human))!.events;
+  });
+
+  it("a move to another project and its undo, each by its person, naming no project", () => {
+    expect(of("moved")).toEqual([
+      expect.objectContaining({
+        undone: true,
+        actor: { kind: "human", id: USER, name: "Ana", isViewer: true },
+      }),
+      expect.objectContaining({ undone: false }),
+    ]);
+    expect(JSON.stringify(of("moved"))).not.toContain(PROJECT);
   });
 
   it("returns newest first", () => {

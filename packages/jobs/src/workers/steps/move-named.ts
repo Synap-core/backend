@@ -65,7 +65,8 @@ export interface MoveNamedOutcome {
     | "not_found"
     | "ambiguous"
     | "conflict"
-    | "refused";
+    | "refused"
+    | "unverified";
   proposalId?: string;
   /** The line was appended by this run (absent: no append configured). */
   appended?: boolean | "proposed";
@@ -88,6 +89,10 @@ export interface MoveNamedDeps {
     { status: "proposed"; proposalId: string } | { status: "updated" }
   >;
 }
+
+/** Why an unverified run moved nothing: what the person sees on the run. */
+export const UNVERIFIED_REASON =
+  "The text came from a source the pod cannot verify. Nothing moves until you accept the fact; then this runs again.";
 
 interface Row {
   id: string;
@@ -228,6 +233,34 @@ export async function executeMoveNamedStep(
       max: c.max,
       outcomes,
     };
+  }
+
+  // UNVERIFIED: the text came from a source that holds only a shared secret
+  // (a code-host delivery records its facts `asserted`), or a chain that
+  // passed through one. Decision bc17d17f: nothing acts on such a fact. The
+  // step moves and appends nothing; the person is asked once to accept the
+  // fact (`propose-asserted-pr.ts`, which counts this automation), and the
+  // verified copy fires this automation again, which then moves them
+  // (security review 24 Dec, finding 56960c4a).
+  if (deps.automationContext.unverified) {
+    for (const { named: n, row } of [...toMove, ...toAppendOnly]) {
+      outcomes.push({
+        named: n,
+        entityId: row.id,
+        from: row.status,
+        result: "unverified",
+        reason: UNVERIFIED_REASON,
+      });
+    }
+    logger.info(
+      {
+        automationRunId: deps.automationContext.automationRunId,
+        lineKey: c.lineKey,
+        held: toMove.length + toAppendOnly.length,
+      },
+      "move_named: unverified text, nothing moved"
+    );
+    return { status: "unverified", moved: 0, outcomes };
   }
 
   const append = async (row: Row): Promise<boolean | "proposed"> => {

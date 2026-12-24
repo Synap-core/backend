@@ -35,6 +35,8 @@ import {
   workspaces,
   nextWorkspaceCapabilities,
   reconcileWorkspaceFromDefinition,
+  templateLinkKey,
+  templateLinkWords,
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
@@ -54,6 +56,12 @@ import {
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
+import {
+  BASE_DEFAULTS_SLUG,
+  readBaseDefaultsChanges,
+} from "../template-apply/base-defaults.js";
+import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { layerTwoLines } from "./layer-two-lines.js";
 import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
@@ -156,6 +164,33 @@ async function playbookChanges(
   return out;
 }
 
+/** Synap's defaults, by the same read the accept runs. */
+async function baseDefaultsChanges(input: {
+  userId: string;
+  workspaceId: string;
+}): Promise<SpaceUpdateChanges> {
+  const base = await resolveWorkspaceTemplate(BASE_DEFAULTS_SLUG);
+  if (!base) throw new Error("Synap's defaults could not be read");
+  const c = await readBaseDefaultsChanges({ ...input, base });
+  return {
+    kindsAdded: [],
+    fieldsAdded: [],
+    fieldsLeft: [],
+    viewsAdded: [],
+    linksAdded: c.relationDefsAdded,
+    documentsAdded: [],
+    automationsAdded: c.automationsAdded,
+    // Only one nobody changed is updated.
+    automationsUpdated: c.automationsUpdated,
+    automationsReplaced: [],
+    commandsAdded: c.commandsAdded,
+    capabilitiesRemoved: [],
+    playbooksAdded: [],
+    playbooksUpdated: [],
+    playbooksKept: [],
+  };
+}
+
 /**
  * Read what approving `slug`'s update changes on `workspaceId`. Never throws:
  * a part that fails makes the whole preview `unread`, with why.
@@ -174,6 +209,8 @@ export async function previewSpaceTemplateUpdate(input: {
     targetVersion: input.targetVersion,
   };
   try {
+    if (input.slug === BASE_DEFAULTS_SLUG)
+      return { ...head, changes: await baseDefaultsChanges(input) };
     const layers = await templateLayersFor(input);
     const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
     const layerTwo = layers.layerTwo as unknown as {
@@ -196,6 +233,8 @@ export async function previewSpaceTemplateUpdate(input: {
       userId: input.userId,
       definition: withoutItemsElsewhere(layerOne, items.moves),
       movedViewsChecked: true,
+      installedByPackage: input.slug,
+      accepted: "update",
       dryRun: true,
     });
     const [ws] = await db
@@ -220,11 +259,14 @@ export async function previewSpaceTemplateUpdate(input: {
       fieldsAdded: report.properties.added.map(name.field),
       fieldsLeft: report.properties.conflicts.map(name.field),
       viewsAdded: report.views.added,
-      linksAdded: report.entityLinks.added,
+      linksAdded: (layerOne.entityLinks ?? [])
+        .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
+        .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
+      leftForThem: items.left.map((l) => l.label),
       itemsMoved: items.moves.map((m) => ({
         what: m.what,
         name: m.from,
@@ -245,6 +287,8 @@ export async function previewSpaceTemplateUpdate(input: {
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
       })),
+      alsoChanged: report.alsoChanged,
+      layerTwo: await layerTwoLines(layers.layerTwo, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

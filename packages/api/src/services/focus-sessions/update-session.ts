@@ -246,6 +246,7 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
+import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -4429,6 +4430,15 @@ const applySessionUpdate = async (
       outputsAfter = grades.outputs;
     }
   }
+  // A link this write recorded on an output says so in the room.
+  if (outputsAfter.length > 0) {
+    const { recordLinkLines } = await import("./session-record-line.js");
+    await recordLinkLines({
+      sessionId,
+      before: outputsBefore,
+      after: outputsAfter,
+    });
+  }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
     await postOwnCriteriaChangeNotice({
@@ -4811,6 +4821,14 @@ const applySessionUpdate = async (
     notAsked,
     context: askContext,
     onFile: onFile.filter((f) => f.skipped),
+  });
+
+  // Its question cards in the room (`outputsBefore` empty = nothing posed).
+  await postRoomAskCards({
+    sessionId,
+    before: outputsBefore,
+    after: outputsAfter,
+    agentUserId,
   });
 
   await dispatchNeedsYou(needsYouOwed);

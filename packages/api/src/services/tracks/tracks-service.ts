@@ -335,6 +335,8 @@ export interface TrackView {
   verdictBy: string | null;
   /** ISO-8601 — when it was closed; `null` when not recorded (before 0344). */
   verdictAt: string | null;
+  /** ISO-8601 — when it last changed project; `null` or absent = it never did. */
+  movedAt?: string | null;
   /** What "done" looks like, in words (0345) — `null` when unsaid. */
   endState: string | null;
   /**
@@ -397,6 +399,12 @@ export interface TrackView {
  * fills each stage's `sessionCount`; without it the key is absent — "not
  * counted", never a fabricated 0. Every read door uses {@link loadTrackViews}.
  */
+/** When it last changed project (`goal-move-apply.ts`), never from where. */
+function readMovedAt(metadata: unknown): string | null {
+  const at = (metadata as Record<string, unknown> | null)?.movedAt;
+  return typeof at === "string" ? at : null;
+}
+
 export function toTrackView(
   track: ProjectTrack,
   sessionsByStage?: Readonly<Record<string, number>>,
@@ -437,6 +445,7 @@ export function toTrackView(
     verdictReason: track.verdictReason ?? null,
     verdictBy: track.verdictBy ?? null,
     verdictAt: track.verdictAt ? new Date(track.verdictAt).toISOString() : null,
+    movedAt: readMovedAt(track.metadata),
     endState: readEndState(track.endState),
     criteria:
       goal?.criteria ??

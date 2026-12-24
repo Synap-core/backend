@@ -73,10 +73,12 @@ import {
   like,
   desc,
   isNull,
+  notInArray,
   or,
   actorsOfSamePerson,
   type AutomationTriggerConfig,
 } from "@synap/database";
+import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import type { automations } from "@synap/database";
 import { readAutomationAudience } from "@synap-core/types/automations";
 import type { SQL } from "drizzle-orm";
@@ -651,6 +653,8 @@ export async function readReplayRows(input: {
   const conditions: SQL[] = [
     inArray(events.userId, personActorIds),
     gte(events.timestamp, input.since),
+    // Kept for one reader of its own, never replayed to anyone.
+    notInArray(events.type, [...OWN_READER_EVENT_TYPES]),
   ];
   const prefilter = eventTypePrefilter(input.eventPattern);
   if (prefilter) conditions.push(prefilter);

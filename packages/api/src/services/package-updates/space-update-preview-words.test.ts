@@ -57,6 +57,7 @@ describe("a space update's lines", () => {
       playbooksAdded: [],
       playbooksUpdated: [],
       playbooksKept: [{ name: "Win a deal", fields: ["goalTemplate"] }],
+      alsoChanged: ['Home block "Pipeline"'],
     } satisfies SpaceUpdateChanges;
     const rows = spaceUpdatePreviewRows({
       installedVersion: null,
@@ -66,5 +67,9 @@ describe("a space update's lines", () => {
     expect(
       rows.find((r) => r.path === "updatePreview.playbooksKept")!.after
     ).toEqual(["Win a deal (Goal)"]);
+    // What no other line names is still said.
+    expect(
+      rows.find((r) => r.path === "updatePreview.alsoChanged")!.after
+    ).toEqual(['Home block "Pipeline"']);
   });
 });

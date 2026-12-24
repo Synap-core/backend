@@ -7,6 +7,9 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+/** The key of `projects.metadata` that says which template opened a home. */
+export const GOAL_HOME_KEY = "goalHome" as const;
+
 export const goalHomeRecordSchema = z.object({
   /** The goal template (a playbook) that opened it. */
   playbookId: z.string().min(1),
@@ -69,20 +72,29 @@ export const approvedReopen = (raw: unknown): boolean =>
 
 /** Where a request says its home, in the reader's words. */
 export const GOAL_HOME_WORDS_KEY = "subProject" as const;
+/** Where a request says the project it moves its goal to (`goal-move-words`). */
+export const GOAL_MOVE_WORDS_KEY = "movesTo" as const;
 
 /**
- * A reviewer reads the home in words, so what they send back no longer holds
- * it. That is not a decision to drop it: put it back as it was stored.
+ * A reviewer reads the home and the move in words, so what they send back no
+ * longer holds them. That is not a decision to drop them: put them back as
+ * they were stored.
  */
-export function keepGoalHome(
+export function keepGoalRequest(
   before: unknown,
   after: Record<string, unknown>
 ): void {
   const inner = (v: unknown) =>
     (v as { data?: Record<string, unknown> } | null)?.data;
-  const stored = inner(before)?.home;
+  const stored = inner(before);
   const next = inner(after);
   if (!stored || !next) return;
-  next.home = stored;
-  delete next[GOAL_HOME_WORDS_KEY];
+  for (const [key, words] of [
+    ["home", GOAL_HOME_WORDS_KEY],
+    ["move", GOAL_MOVE_WORDS_KEY],
+  ] as const) {
+    if (!stored[key]) continue;
+    next[key] = stored[key];
+    delete next[words];
+  }
 }

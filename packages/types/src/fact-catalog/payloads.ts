@@ -473,6 +473,19 @@ export const TrackCreatedPayload = z.object({
   methodVersion: z.unknown(),
 });
 
+/**
+ * What an undo of a goal's move puts back (`track.move.recorded`): its one
+ * reader is the undo (`services/tracks/goal-move-apply.ts`).
+ */
+export const TrackMoveRecordedPayload = z.object({
+  id,
+  fromId: id,
+  goals: z.array(z.object({ id, name: z.string() })),
+  sessions: z.number().int(),
+  cuts: z.array(z.looseObject({})),
+  mainGoalId: id.nullable(),
+});
+
 export const TrackUpdatedPayload = z.looseObject({
   trackId: id,
   projectId: id.nullable(),
