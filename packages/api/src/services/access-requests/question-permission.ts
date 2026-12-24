@@ -129,7 +129,6 @@ export async function fileRequestForPermissionQuestions(
   if (!keyId) return undefined;
   const named: string[] = [];
   for (const q of questions) {
-    if (namesNoPermission(q)) return undefined;
     const p = permissionNamedBy(q);
     if (!p && refused) continue;
     if (
@@ -307,7 +306,6 @@ export async function closeQuestionsAllowedBy(
         if (!slot || !isPermissionQuestion(slot) || offersRealChoices(slot))
           continue;
         if (!isOwedByYouIn(slot, outputs) || slot.answer) continue;
-        if (namesNoPermission(slot)) continue;
         // Another agent's question, or this agent's through another key.
         if (slot.askedBy && slot.askedBy !== key.userId) continue;
         const poser = posers.get(s.id)?.get(slot.label) ?? null;

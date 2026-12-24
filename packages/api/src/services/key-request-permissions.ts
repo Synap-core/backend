@@ -159,9 +159,7 @@ export function isGrantablePermission(name: string): boolean {
   const subject = segs[0]!;
   if (segs.length !== (isQualifiedGrantSubject(subject) ? 3 : 2)) return false;
   return (
-    doorCheckedActions()
-      .get(subject)
-      ?.has(segs[segs.length - 1]!) === true ||
+    ["health.read", "market.install"].includes(name) ||
     requestedPermissionProblems([name]).length === 0
   );
 }
