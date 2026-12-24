@@ -1535,6 +1535,9 @@ describe("a pod start asks first", () => {
       const REFILLED: Record<string, string> = {
         "profiles.ui_hints.nameFromCatalog":
           "the pod's own mark: the name the template gave, never shown",
+        // A plain list, with no options behind it: the test right below.
+        "property_defs.constraints.enum":
+          "the keys of `enumOptions`, which the person still has",
       };
       /** No template writes them: nothing to fill in again. */
       const NOT_THE_TEMPLATES: Record<string, string> = {
@@ -1594,6 +1597,27 @@ describe("a pod start asks first", () => {
         }
         expect(refilled.sort()).toEqual(Object.keys(REFILLED).sort());
       }, 300_000);
+    });
+
+    it("a cleared list of choices stays absent, never an empty one", async () => {
+      const kind = "cleared-choices";
+      const id = await space();
+      await pass(id, def(kind, 1), { accepted: "install" });
+      const read = async () =>
+        q(
+          `select d.constraints ? 'enum' as has from property_defs d join profiles p on p.id = d.profile_id
+           where p.slug = $1 and d.slug = 'size'`,
+          [kind]
+        );
+      expect(await read()).toEqual([{ has: true }]);
+      await q(
+        `update property_defs d set constraints = d.constraints - 'enum' from profiles p
+         where p.id = d.profile_id and p.slug = $1 and d.slug = 'size'`,
+        [kind]
+      );
+      const report = await pass(id, def(kind, 2), { accepted: "update" });
+      expect(await read()).toEqual([{ has: false }]);
+      expect(report.properties.enumsUpdated).toEqual([]);
     });
 
     it("the kind of link a person chose stays, and is asked about", async () => {
