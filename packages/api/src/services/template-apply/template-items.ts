@@ -668,7 +668,7 @@ export async function applyItemChoices(input: {
         left: Object.fromEntries(items.left.map((l) => [l.key, l])),
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
-    await widenSkills(items.reach, ticked);
+    await widenSkills(input.userId, items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [
         ...items.names.filter((n) => n.outcome === "offered"),
