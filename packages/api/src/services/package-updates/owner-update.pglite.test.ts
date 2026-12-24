@@ -2631,6 +2631,16 @@ describe("an item that waits in a space the reader is not in", () => {
   const [AWAY, POD, CAT] = [randomUUID(), randomUUID(), randomUUID()];
   /** What a person of that space wrote, and its ids. */
   const HIDDEN = ["Quiet room", "Our own plan", AWAY];
+  /** As an install stamps it: without a baseline it is no template's. */
+  const INSTALLED = JSON.stringify({
+    marketSource: {
+      packageSlug: "away",
+      key: "run-it",
+      packageVersion: "h-1",
+      installedAt: "2026-09-01T00:00:00.000Z",
+      baseline: { name: "Run it", goalTemplate: "g" },
+    },
+  });
   const ITEMS = {
     playbooks: [
       { name: "Run it", key: "run-it", goalTemplate: "g", movedFrom: "away" },
@@ -2663,20 +2673,25 @@ describe("an item that waits in a space the reader is not in", () => {
       );
     await q(`delete from playbooks where workspace_id = $1`, [AWAY]);
     await q(
-      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our own plan','g','active','is-agent','{"marketSource":{"packageSlug":"away","key":"run-it"}}'::jsonb)`,
-      [randomUUID(), AWAY, CAT]
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our own plan','g','active','is-agent',$4::jsonb)`,
+      [randomUUID(), AWAY, CAT, INSTALLED]
     );
     await q(
       `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Run board','table')`,
       [randomUUID(), AWAY, CAT]
     );
     publish({ ...FOR_EVERY_SPACE, views: ITEMS.views }, ITEMS);
+    // The pod finds both there: else nothing below would prove a word.
+    const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+    expect([items.moves.length, items.doubles.length]).toEqual([1, 1]);
   });
-  const seat = (user: string) =>
+  const seat = (user: string, space = AWAY, role = "editor") =>
     q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
-      [randomUUID(), AWAY, user]
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), space, user, role]
     );
+  /** The whole-space page and its yes are a pod admin's alone. */
+  const admin = () => seat(ANN, POD, "admin");
   const noNames = (read: unknown) => {
     const all = JSON.stringify(read);
     expect(HIDDEN.filter((word) => all.includes(word))).toEqual([]);
@@ -2701,6 +2716,7 @@ describe("an item that waits in a space the reader is not in", () => {
     expect(JSON.stringify(plan)).toContain("Run it");
   });
   it("the page of the whole space says it neutrally", async () => {
+    await admin();
     const plan = await wholePage();
     noNames(plan);
     expect(JSON.stringify(plan)).toContain("a space you are not in");
@@ -2710,8 +2726,16 @@ describe("an item that waits in a space the reader is not in", () => {
     noNames(await saved());
   });
   it("the receipt of the whole space, with a list and without", async () => {
-    noNames(await wholeYes({ acceptItems: [], shownItems: [] }));
-    noNames(await wholeYes({}).catch((err: Error) => err.message));
+    await admin();
+    const { warning } = (await wholeYes({
+      acceptItems: [],
+      shownItems: [],
+    })) as {
+      warning?: string;
+    };
+    noNames(warning);
+    expect(warning).toContain("cannot come from another space");
+    noNames(await wholeYes({}));
     noNames(await saved());
   });
   it("the pod admin's half, its answer and every notice, even when the owner is in that space", async () => {
@@ -2740,6 +2764,7 @@ describe("an item that waits in a space the reader is not in", () => {
   });
   it("one who is in both spaces reads the names; what is saved on the space holds none", async () => {
     await seat(ANN);
+    await admin();
     expect(JSON.stringify(await getOwnSpaceUpdatePlan(as(ANN), at))).toContain(
       "Quiet room"
     );
@@ -2754,8 +2779,8 @@ describe("an item that waits in a space the reader is not in", () => {
   });
   it("an item already in this space is never said to come from another", async () => {
     await q(
-      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our copy','g','active','is-agent','{"marketSource":{"packageSlug":"away","key":"run-it"}}'::jsonb)`,
-      [randomUUID(), MINE, ANN]
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our copy','g','active','is-agent',$4::jsonb)`,
+      [randomUUID(), MINE, ANN, INSTALLED]
     );
     const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
     const { forAnyReader, itemsWaiting } =
