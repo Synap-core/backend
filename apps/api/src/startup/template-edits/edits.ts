@@ -788,6 +788,50 @@ export const ROWS_APART: EditRow[] = [
   },
 ];
 
+/** Edits found missing once all the others held. */
+export const ROWS_MORE: EditRow[] = [
+  {
+    template: "brand-library",
+    edit: {
+      do: "clearState",
+      kind: "brand-color",
+      field: "color-status",
+      state: "deprecated",
+      clear: ["tone"],
+    },
+  },
+  {
+    template: "brand-library",
+    edit: {
+      do: "clearState",
+      kind: "brand-reference",
+      field: "reference-status",
+      state: "archived",
+      clear: ["category"],
+    },
+  },
+  {
+    template: "content-os",
+    edit: {
+      do: "clearState",
+      kind: "idea",
+      field: "idea-status",
+      state: "Dropped",
+      clear: ["tone"],
+    },
+  },
+  {
+    // The new version names "Engagement" so.
+    template: "operations",
+    edit: { do: "ownType", slug: "job", name: "Job" },
+  },
+  {
+    // The new version names "App" so.
+    template: "builder-workspace",
+    edit: { do: "ownType", slug: "software", name: "Software" },
+  },
+];
+
 /** Things that run by themselves, and a new version that changes their hour. */
 export const ROWS_HOURS: EditRow[] = [
   {

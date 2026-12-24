@@ -1,6 +1,5 @@
 /**
- * RUN ON THE OLD SOFTWARE'S CHECKOUT: makes the old pod of paused things.
- * Here the person accepts each update: the pod ends on today's versions.
+ * RUN ON THE OLD SOFTWARE'S CHECKOUT: makes the old pod for the later rows.
  * See `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
@@ -36,7 +35,7 @@ vi.mock(
   })
 );
 
-import { ROWS_HOURS } from "./template-edits/edits.js";
+import { ROWS_MORE } from "./template-edits/edits.js";
 import { makeOldPod } from "./template-edits/trial.js";
 
-makeOldPod(ROWS_HOURS, "today-hours", { accepts: true });
+makeOldPod(ROWS_MORE, "today-more", { accepts: true });

@@ -448,6 +448,8 @@ async function acceptAsBefore(which: Which): Promise<void> {
 }
 
 let oldPod: string | undefined;
+/** The person makes again, last, each edit the old software put back. */
+let redo = false;
 /** Rows the old software had put back before the new one came. */
 const putBack = new Map<EditRow, string>();
 async function openOldPod(): Promise<Map<EditRow, string>> {
@@ -470,6 +472,20 @@ async function openOldPod(): Promise<Map<EditRow, string>> {
     const now = stable(await see(spaces.get(row.template)!, row.edit));
     if (now === was) wanted.set(row, was);
     else putBack.set(row, `${was} → ${now}`);
+  }
+  // Again, after the old software's last start: nothing puts these back.
+  for (const row of redo ? [...putBack.keys()] : []) {
+    const space = spaces.get(row.template)!;
+    try {
+      await make(space, row.edit);
+      wanted.set(row, stable(await see(space, row.edit)));
+      putBack.delete(row);
+      notes.push(`made again: ${row.template} ${say(row.edit)}`);
+    } catch (err) {
+      notes.push(
+        `not made again: ${row.template} ${say(row.edit)}: ${(err as Error).message}`
+      );
+    }
   }
   return wanted;
 }
@@ -835,6 +851,8 @@ export function trial(
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
+    /** With it: what the old software put back is edited again, last. */
+    redo?: boolean;
     /** Default: yes for an old pod. No: software and version come at once. */
     ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
@@ -846,6 +864,7 @@ export function trial(
   madeBefore = opts.madeBefore ?? false;
   ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
   oldPod = opts.oldPod;
+  redo = opts.redo ?? false;
   runLater(opts.laterHours ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
