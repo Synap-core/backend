@@ -13,6 +13,9 @@
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -120,7 +123,10 @@ import {
   outcomeDeclarationsSchema,
 } from "../focus-sessions/outcome-declarations.js";
 import { FENCED_RAW_VERB_PERMISSIONS } from "../../access/grant-door-fence.js";
-import { grantVocabulary } from "../key-request-permissions.js";
+import {
+  grantVocabulary,
+  isGrantablePermission,
+} from "../key-request-permissions.js";
 
 const OWNER = "owner-p3";
 
@@ -314,6 +320,41 @@ async function slotsOf(sessionId: string): Promise<ExpectedOutput[]> {
   return row!.expected_outputs;
 }
 
+/**
+ * Every permission the pod's doors check by name, read from their SOURCE: the
+ * fence's door constructors (`NARROWED`, `READS`, `PERSON`), the `permits`
+ * calls and the `missing: [...]` a refusal names.
+ */
+const SRC = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const DIRS = ["access", "routers/hub-protocol/rest", "routers/mcp/tools"];
+
+function permissionsCheckedByName(): string[] {
+  const found = new Set<string>();
+  for (const dir of DIRS)
+    for (const file of readdirSync(join(SRC, dir))) {
+      if (!file.endsWith(".ts") || file.includes(".test.")) continue;
+      const src = readFileSync(join(SRC, dir, file), "utf8").replace(
+        /^\s*(?:\/\/|\/?\*).*$/gm,
+        ""
+      );
+      for (const m of src.matchAll(
+        /\bNARROWED\(\s*"(\w+)",\s*(?:\[[^\]]*\]|\w+)(?:,\s*"(\w+)")?/g
+      ))
+        found.add(`${m[1]}.${m[2] ?? "read"}`);
+      for (const m of src.matchAll(/\bPERSON\(\s*"(\w+)"/g))
+        found.add(`${m[1]}.read`);
+      for (const m of src.matchAll(/\bREADS\(([^)]*)\)/g))
+        for (const s of m[1]!.matchAll(/"(\w+)"/g)) found.add(`${s[1]}.read`);
+      for (const m of src.matchAll(
+        /\bpermits\(\w+,\s*\{\s*subject: "(\w+)",\s*action: "(\w+)"/g
+      ))
+        found.add(`${m[1]}.${m[2]}`);
+      for (const m of src.matchAll(/\bmissing: \["([\w.]+)"\]/g))
+        found.add(m[1]!);
+    }
+  return [...found].sort();
+}
+
 describe("a permission question files its own request (step 1)", () => {
   it("an unrefused key + a structured permission files ONE request and the question joins it", async () => {
     const w = await world();
@@ -348,6 +389,7 @@ describe("a permission question files its own request (step 1)", () => {
   it("the wire takes every permission the pod grants, and no malformed name", () => {
     const names = [
       ...Object.values(FENCED_RAW_VERB_PERMISSIONS),
+      ...permissionsCheckedByName(),
       ...[...grantVocabulary()].flatMap(([subject, verbs]) =>
         ["read", ...verbs].map((verb) => `${subject}.${verb}`)
       ),
@@ -360,6 +402,22 @@ describe("a permission question files its own request (step 1)", () => {
     ).toEqual([]);
     for (const bad of ["*", "health.", "Health.read", "a.b.c.d", "no token"])
       expect(slotBlockerKeyWireSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("every permission a door's source checks by name is one a question may name", async () => {
+    // Read from the SOURCE, never from the list under test.
+    const checked = permissionsCheckedByName();
+    expect(checked).toEqual(
+      expect.arrayContaining(["chat.stream", "package.install", "agent.read"])
+    );
+    expect(checked.filter((p) => !isGrantablePermission(p))).toEqual([]);
+    const w = await world();
+    await read(w.agentKey, await sessionWith([]), [
+      permissionQuestion({ blockerKey: "chat.stream" }),
+    ]);
+    expect((await openRequests(w.agentKey))[0]?.permissions).toEqual([
+      "chat.stream",
+    ]);
   });
 
   it("an ordinary blocker name, a bare subject or a typo is no permission: nothing filed, the question stays the person's card", async () => {
@@ -507,6 +565,25 @@ describe("a question joins only a request that asks what it names", () => {
       "health.read",
     ]);
     expect(ctx.openAccessRequestId).toBe(rows[0]!.id);
+  });
+
+  it("refusal first: a question on something that is no permission never joins the refusal's request", async () => {
+    const w = await world();
+    const s = await sessionWith([]);
+    await refuse(w.agentKey, s, ["agent.read"]);
+    for (const blockerKey of ["repo_access", "*"]) {
+      const q = permissionQuestion({ label: "GitHub repo access", blockerKey });
+      const ctx = await read(w.agentKey, s, [q]);
+      expect(ctx.openAccessRequestId, blockerKey).toBeUndefined();
+      expect(
+        owedCards(
+          fileAskList([], [q], { door: "output_mutations", context: ctx })
+        )
+      ).toHaveLength(1);
+    }
+    expect((await openRequests(w.agentKey))[0]!.permissions).toEqual([
+      "agent.read",
+    ]);
   });
 
   it("a permission in its short spelling is a name too: never taken for the session's refusal", async () => {
@@ -666,6 +743,39 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
       slots.find((x) => x.label === notGot.label)?.retiredAt
     ).toBeUndefined();
     expect((await slotsOf(unnamed))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("question first: a later refusal's Allow never closes a question on something that is no permission", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, [
+      "entity.read",
+      "entity.create",
+      "agent.read",
+    ]);
+    const repo = permissionQuestion({
+      label: "GitHub repo access",
+      blockerKey: "repo_access",
+    });
+    const unnamed = permissionQuestion({
+      label: "Let me see the agents",
+      blockerKey: undefined,
+    });
+    const s = await sessionWith([repo, unnamed]);
+    for (const q of [repo, unnamed])
+      await askedBy(w.agent, s, q.label, w.agentKey);
+    await refuse(w.agentKey, s, ["agent.read"]);
+    const [open] = await openRequests(w.agentKey);
+
+    await allow(open!.id);
+
+    const slots = await slotsOf(s);
+    expect(
+      slots.find((x) => x.label === repo.label)?.retiredAt
+    ).toBeUndefined();
+    // The Allow did land: the question about that refusal closed.
+    expect(slots.find((x) => x.label === unnamed.label)).toMatchObject({
+      retiredReason: "resolved",
+    });
   });
 
   it("an unnamed question stays when its refusal was seen again in a later session", async () => {

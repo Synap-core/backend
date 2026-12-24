@@ -89,6 +89,15 @@ export function permissionNamedBy(slot: ExpectedOutput): string | null {
   return valid.length === 1 ? valid[0]! : null;
 }
 
+/**
+ * Does it name something that is no permission (`repo_access`)? Then it asks
+ * for something else: no refusal, request or Allow is ever about it. Pure.
+ */
+const namesNoPermission = (slot: ExpectedOutput): boolean =>
+  typeof slot.blockerKey === "string" &&
+  slot.blockerKey.trim() !== "" &&
+  permissionNamedBy(slot) === null;
+
 /** The key's open request for what THIS session was refused. */
 export interface RefusedRequest {
   readonly id: string;
@@ -100,8 +109,9 @@ export interface RefusedRequest {
  * (nothing to join: the questions stay as asked). The fold joins EVERY
  * permission question of a write to one request, so each must be asked by it:
  *
- *  - one that names no permission is about what the session was refused
+ *  - one that names nothing is about what the session was refused
  *    (`refused`); with no refusal on file, nothing says what it asks;
+ *  - one that names something else (`repo_access`) joins nothing, ever;
  *  - one that names a permission the refused request asks already joins it;
  *  - one that names another is filed (merged into the key's open request, at
  *    most one per key), unless it offers real choices or the key already
@@ -119,6 +129,7 @@ export async function fileRequestForPermissionQuestions(
   if (!keyId) return undefined;
   const named: string[] = [];
   for (const q of questions) {
+    if (namesNoPermission(q)) return undefined;
     const p = permissionNamedBy(q);
     if (!p && refused) continue;
     if (
@@ -169,7 +180,8 @@ interface WaitingQuestion {
  *  - one that NAMES its permission: that one was granted, and THIS key posed
  *    it (the key on its `slot_asked` fact; the same agent's other key is
  *    another key) or was refused it in this session;
- *  - one that names none: only in a session this key was refused in
+ *  - one that names something else (`repo_access`): never;
+ *  - one that names nothing: only in a session this key was refused in
  *    (`access_refusals.last_session_id`), once the key holds everything it
  *    was refused since that session began, wherever: a refusal keeps only its
  *    LAST session, so one made here may be filed under a later one. Nothing
@@ -295,6 +307,7 @@ export async function closeQuestionsAllowedBy(
         if (!slot || !isPermissionQuestion(slot) || offersRealChoices(slot))
           continue;
         if (!isOwedByYouIn(slot, outputs) || slot.answer) continue;
+        if (namesNoPermission(slot)) continue;
         // Another agent's question, or this agent's through another key.
         if (slot.askedBy && slot.askedBy !== key.userId) continue;
         const poser = posers.get(s.id)?.get(slot.label) ?? null;
