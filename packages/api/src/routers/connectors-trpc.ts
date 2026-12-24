@@ -27,6 +27,11 @@ import {
   listSources,
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
+import {
+  readConnection,
+  ConnectionNotFoundError,
+  ConnectionUnreadError,
+} from "../services/sources/read-connection.js";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -1470,6 +1475,40 @@ export const connectorsRouter = router({
         whose: input.whose,
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       });
+    }),
+
+  /**
+   * ONE connection (account, key, webhook or feed): its row from the same
+   * unified rows as `sources`, what uses it (`usedBy`, `unavailable` when that
+   * read failed, never an empty list), the moves that apply (`actions`) and
+   * when it was last used. A member reads their own; a pod admin every row
+   * `sources({whose: "everyone"})` lists; anyone else gets NOT_FOUND.
+   */
+  connection: protectedProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await readConnection({
+          id: input.id,
+          userId: ctx.userId,
+          scope: {
+            access: AccessContext.from(ctx),
+            signedInPerson: isSignedInPerson(ctx),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ConnectionNotFoundError)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "This connection was not found.",
+          });
+        if (err instanceof ConnectionUnreadError)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Connections could not be read.",
+          });
+        throw err;
+      }
     }),
 
   /**

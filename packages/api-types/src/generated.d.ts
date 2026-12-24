@@ -38800,6 +38800,86 @@ export type SyncCounts = {
 	 */
 	unchanged?: number;
 };
+declare const ServiceConnectionSchema: z.ZodObject<{
+	account: z.ZodNullable<z.ZodString>;
+	binding: z.ZodNullable<z.ZodString>;
+	href: z.ZodNullable<z.ZodString>;
+	id: z.ZodString;
+	intakes: z.ZodArray<z.ZodObject<{
+		lastArrivalAt: z.ZodNullable<z.ZodString>;
+		mode: z.ZodEnum<{
+			feed: "feed";
+			pull: "pull";
+			push: "push";
+		}>;
+		state: z.ZodEnum<{
+			failing: "failing";
+			live: "live";
+			needs_moving: "needs_moving";
+			needs_you: "needs_you";
+			paused: "paused";
+		}>;
+		type: z.ZodString;
+	}, z.core.$strip>>;
+	kind: z.ZodEnum<{
+		account: "account";
+		feed: "feed";
+		key: "key";
+		webhook: "webhook";
+	}>;
+	name: z.ZodString;
+	ownerUserId: z.ZodNullable<z.ZodString>;
+	provider: z.ZodString;
+	state: z.ZodEnum<{
+		failing: "failing";
+		live: "live";
+		needs_moving: "needs_moving";
+		needs_you: "needs_you";
+		paused: "paused";
+	}>;
+	store: z.ZodEnum<{
+		code_host: "code_host";
+		connection: "connection";
+		source_config: "source_config";
+		tool_webhook: "tool_webhook";
+		webhook_subscription: "webhook_subscription";
+	}>;
+	workspaceId: z.ZodNullable<z.ZodString>;
+}, z.core.$strip>;
+export type ServiceConnection = z.infer<typeof ServiceConnectionSchema>;
+declare const CONNECTION_ACTIONS: readonly [
+	"reconnect",
+	"disconnect",
+	"rotate",
+	"remove",
+	"pause",
+	"resume",
+	"refresh"
+];
+export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
+export interface UsedByItem {
+	id: string;
+	name: string;
+	kind: "capability" | "tool";
+}
+export type UsedBy = {
+	items: UsedByItem[];
+	status: "ok";
+} | {
+	status: "unavailable";
+};
+export interface ConnectionRead {
+	connection: ServiceConnection;
+	/** The service step of a breadcrumb: its key and name. */
+	service: {
+		key: string;
+		name: string;
+	};
+	usedBy: UsedBy;
+	actions: ConnectionAction[];
+	/** When it was last used (a key read, or the latest arrival); null = never / not kept. */
+	lastUsedAt: string | null;
+}
 declare const INTAKE_ARRIVALS: readonly [
 	"pull",
 	"push",
@@ -54479,6 +54559,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					url: null;
 				};
 			};
+		}>;
+		connection: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: ConnectionRead;
 		}>;
 		connections: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
