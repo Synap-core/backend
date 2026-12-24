@@ -189,7 +189,7 @@ export async function readConnection(
     {
       ...input.scope,
       userId: input.userId,
-      whose: admin ? "everyone" : "mine",
+      whose: "everyone",
     },
     readers
   );
