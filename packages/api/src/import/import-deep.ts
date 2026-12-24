@@ -964,6 +964,7 @@ export async function deepStructureImportItems(
             ...(items[i].tags ?? []),
             JSON.stringify(items[i].metadata ?? {}),
           ].join("\n"),
+          noteTags: items[i].tags ?? [],
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {

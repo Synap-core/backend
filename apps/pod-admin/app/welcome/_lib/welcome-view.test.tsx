@@ -12,6 +12,24 @@ vi.mock("../../_lib/keep-access/KeepYourAccess", () => ({
   KeepYourAccess: () => <div data-keep-access="" />,
 }));
 
+vi.mock("../../_lib/connect-agent/ConnectAgentGrid", () => ({
+  ConnectAgentGrid: ({
+    audience,
+    quiet,
+    headingLevel,
+  }: {
+    audience: string;
+    quiet?: boolean;
+    headingLevel?: number;
+  }) => (
+    <div
+      data-connect-agent-grid={audience}
+      data-quiet={String(quiet)}
+      data-heading-level={headingLevel}
+    />
+  ),
+}));
+
 import { WelcomeView, type WelcomeViewProps } from "./welcome-view";
 import {
   memberSetupSteps,
@@ -68,6 +86,7 @@ function draw(
 const base: MemberSetupFacts = {
   accounts: read(OFFERED),
   apps: read({ offered: 1, connected: 0 }),
+  ai: read({ connected: 1 }),
   access: read({ passkeys: 0 }),
 };
 
@@ -75,7 +94,7 @@ describe("WelcomeView", () => {
   it("default state: current step open with Connect per tool, next step open, the third quiet", () => {
     const html = draw(base);
     expect(html).toContain("Finish setting up");
-    expect(html).toContain("Step 1 of 3");
+    expect(html).toContain("Step 1 of 4");
     expect(html).toContain("/sources/add?step=service&amp;service=google-mail");
     expect(html).toContain("return=%2Fwelcome");
     // The connected one is said, not offered again.
@@ -108,6 +127,7 @@ describe("WelcomeView", () => {
     const html = draw({
       accounts: read<AccountsFact>({ kind: "read", offered: [] }),
       apps: read({ offered: 0, connected: 0 }),
+      ai: read({ connected: 1 }),
       access: read({ passkeys: 1 }),
     });
     expect(html).toContain("You’re all set");
@@ -118,6 +138,49 @@ describe("WelcomeView", () => {
   it("a skipped step can be reopened", () => {
     const html = draw({ ...base, skipped: new Set(["accounts"]) });
     expect(html).toContain("Skipped");
-    expect(html).toContain("Step 2 of 3");
+    expect(html).toContain("Step 2 of 4");
+  });
+
+  it("an open ai step draws the grid for a member, never the admin's door, and says no agent or pod", () => {
+    const html = draw({
+      accounts: read<AccountsFact>({ kind: "read", offered: [] }),
+      apps: read({ offered: 0, connected: 0 }),
+      ai: read({ connected: 0 }),
+      access: read({ passkeys: 0 }),
+    });
+    expect(html).toContain("Step 3 of 4");
+    expect(html).toContain('data-step="ai"');
+    expect(html).toContain('data-connect-agent-grid="member"');
+    expect(html).not.toContain('href="/agents"');
+    const words = html.replace(/<[^>]*>/g, " ");
+    expect(words).toContain("Connect your AI");
+    expect(words).not.toMatch(/\b(agents?|pods?)\b/i);
+  });
+
+  it("the ai step is quiet and nested under its step heading when it is not the lead", () => {
+    const html = draw({
+      accounts: read(OFFERED),
+      apps: read({ offered: 1, connected: 1 }),
+      ai: read({ connected: 0 }),
+      access: read({ passkeys: 0 }),
+    });
+    expect(html).toContain('data-quiet="true"');
+    expect(html).toContain('data-heading-level="3"');
+  });
+
+  it("the ai step leads (not quiet) when it is the first open step", () => {
+    const html = draw({
+      accounts: read<AccountsFact>({ kind: "read", offered: [] }),
+      apps: read({ offered: 0, connected: 0 }),
+      ai: read({ connected: 0 }),
+      access: read({ passkeys: 0 }),
+    });
+    expect(html).toContain('data-quiet="false"');
+  });
+
+  it("a connected AI draws no ai step body: the step reads done", () => {
+    const html = draw(base);
+    expect(html).not.toContain("data-connect-agent-grid");
+    expect(html).toContain('data-step="ai" data-state="done"');
   });
 });

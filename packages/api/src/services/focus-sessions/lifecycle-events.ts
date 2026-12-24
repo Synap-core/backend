@@ -132,6 +132,9 @@ export const FOCUS_SESSION_RUN_END_ACTION = "run_ended" as const;
 export const FOCUS_SESSION_RUN_ENDED_EVENT_TYPE =
   `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_RUN_END_ACTION}.completed` as const;
 
+/** An agent handed the session's person something (`needs-you-raised.ts`). */
+export const FOCUS_SESSION_NEEDS_YOU_RAISE_ACTION = "needs_you_raised" as const;
+
 /**
  * Something stopped the session (THE blocked fact) and, later, stopped
  * holding it. Owed by one door only, `session-blocks.ts`.

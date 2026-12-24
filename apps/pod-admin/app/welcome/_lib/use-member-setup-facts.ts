@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { trpc } from "../../../lib/trpc";
 import {
   accessFactOf,
+  aiFactOf,
   accountsFact,
   appsFact,
   type ApprovedAppLike,
@@ -62,6 +63,7 @@ export function useMemberSetupFacts(): {
   const providers = trpc.connectors.providers.useQuery(undefined, opts);
   const approved = trpc.apps.podApproved.useQuery(undefined, opts);
   const own = trpc.apps.list.useQuery(undefined, opts);
+  const keys = trpc.apiKeys.list.useQuery(undefined, opts);
   const factors = trpc.presence.factors.useQuery(undefined, opts);
 
   const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId>>(
@@ -109,10 +111,11 @@ export function useMemberSetupFacts(): {
     return {
       accounts,
       apps: appsFactOf(approved, own),
+      ai: readOf(keys, aiFactOf),
       access: readOf(factors, accessFactOf),
       skipped,
     };
-  }, [tools, providers, approved, own, factors, skipped]);
+  }, [tools, providers, approved, own, keys, factors, skipped]);
 
   return {
     facts,
@@ -122,6 +125,7 @@ export function useMemberSetupFacts(): {
       void providers.refetch();
       void approved.refetch();
       void own.refetch();
+      void keys.refetch();
       void factors.refetch();
     },
     isFetching:
@@ -129,6 +133,7 @@ export function useMemberSetupFacts(): {
       providers.isFetching ||
       approved.isFetching ||
       own.isFetching ||
+      keys.isFetching ||
       factors.isFetching,
     skip,
     unskip,

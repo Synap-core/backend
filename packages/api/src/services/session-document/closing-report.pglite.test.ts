@@ -36,6 +36,11 @@ const h = vi.hoisted(() => ({
   failUploads: false,
 }));
 
+// A written section owes its `document.update` fact; delivery is not under test.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -150,6 +155,7 @@ import {
   views,
   automations,
   playbooks,
+  eventOutbox,
 } from "@synap/database/schema";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -311,6 +317,7 @@ beforeAll(async () => {
     views,
     automations,
     playbooks,
+    eventOutbox,
   ]) {
     await h.client!.exec(ddlFor(table as PgTable));
   }

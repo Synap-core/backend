@@ -49,10 +49,16 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
+import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
+import {
+  BASE_DEFAULTS_SLUG,
+  readBaseDefaultsChanges,
+} from "../template-apply/base-defaults.js";
+import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
@@ -155,6 +161,33 @@ async function playbookChanges(
   return out;
 }
 
+/** Synap's defaults, by the same read the accept runs. */
+async function baseDefaultsChanges(input: {
+  userId: string;
+  workspaceId: string;
+}): Promise<SpaceUpdateChanges> {
+  const base = await resolveWorkspaceTemplate(BASE_DEFAULTS_SLUG);
+  if (!base) throw new Error("Synap's defaults could not be read");
+  const c = await readBaseDefaultsChanges({ ...input, base });
+  return {
+    kindsAdded: [],
+    fieldsAdded: [],
+    fieldsLeft: [],
+    viewsAdded: [],
+    linksAdded: c.relationDefsAdded,
+    documentsAdded: [],
+    automationsAdded: c.automationsAdded,
+    // Only one nobody changed is updated.
+    automationsUpdated: c.automationsUpdated,
+    automationsReplaced: [],
+    commandsAdded: c.commandsAdded,
+    capabilitiesRemoved: [],
+    playbooksAdded: [],
+    playbooksUpdated: [],
+    playbooksKept: [],
+  };
+}
+
 /**
  * Read what approving `slug`'s update changes on `workspaceId`. Never throws:
  * a part that fails makes the whole preview `unread`, with why.
@@ -173,17 +206,30 @@ export async function previewSpaceTemplateUpdate(input: {
     targetVersion: input.targetVersion,
   };
   try {
+    if (input.slug === BASE_DEFAULTS_SLUG)
+      return { ...head, changes: await baseDefaultsChanges(input) };
     const layers = await templateLayersFor(input);
     const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
     const layerTwo = layers.layerTwo as unknown as {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
+    const items = await readTemplateItems({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+      removedItems: layers.layerTwo.removedItems,
+      userId: input.userId,
+    });
+    // As the apply: an item that waits in another template is not made here.
+    const applied = withoutItemsElsewhere(layerTwo, items.moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,
       userId: input.userId,
-      definition: layerOne,
+      definition: withoutItemsElsewhere(layerOne, items.moves),
+      movedViewsChecked: true,
       dryRun: true,
     });
     const [ws] = await db
@@ -196,14 +242,8 @@ export async function previewSpaceTemplateUpdate(input: {
       layerOne.workspaceCapabilities,
       layers.overlay
     );
-    const items = await readTemplateItems({
-      workspaceId: input.workspaceId,
-      packageSlug: input.slug,
-      definition: layerOne,
-      playbooks: layerTwo.playbooks,
-    });
-    const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(layerTwo, {
+    const playbooks = await withSureFormerNames(applied.playbooks ?? []);
+    const { automations } = await withLivePlaybookNames(applied, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -219,6 +259,21 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
+      itemsMoved: items.moves.map((m) => ({
+        what: m.what,
+        name: m.from,
+        from: m.fromSpaceName,
+        ...(m.refused ? { refused: m.refused } : {}),
+      })),
+      secondCopies: items.doubles.map((d) => ({
+        name: d.name,
+        from: d.spaceName,
+      })),
+      itemsRemoved: items.removed.map(({ what, name, state }) => ({
+        what,
+        name,
+        state,
+      })),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),

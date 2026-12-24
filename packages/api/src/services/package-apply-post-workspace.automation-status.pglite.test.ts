@@ -75,6 +75,10 @@ vi.mock("./capabilities/resolve-workspace-template.js", () => ({
 
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
+import {
+  AS_INSTALLED_KEY,
+  automationFingerprint,
+} from "./automations/server-metadata.js";
 import { previewSpaceTemplateUpdate } from "./package-updates/space-update-preview.js";
 
 const PERSON = randomUUID();
@@ -192,6 +196,50 @@ describe("a template re-apply keeps an existing automation's status", () => {
   it("a new automation is born with the template's status", async () => {
     await apply(automation(1, "draft"), "created");
     expect((await row()).status).toBe("draft");
+  });
+
+  it("the row carries the fingerprint of what the package wrote: a person's edit no longer matches it, a pause still does", async () => {
+    const install = (definition: Record<string, unknown>) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: {
+          automations: [definition],
+          _meta: { slug: "acme/pack" },
+        } as never,
+      });
+    const untouched = async () => {
+      const { rows } = await q<{
+        name: string;
+        description: string | null;
+        trigger_type: string;
+        trigger_config: unknown;
+        flow_definition: unknown;
+        metadata: Record<string, unknown>;
+      }>(`select * from automations`);
+      const r = rows[0]!;
+      expect(r.metadata[AS_INSTALLED_KEY]).toBeTruthy();
+      return (
+        r.metadata[AS_INSTALLED_KEY] ===
+        automationFingerprint({
+          name: r.name,
+          description: r.description,
+          triggerType: r.trigger_type,
+          triggerConfig: r.trigger_config,
+          flowDefinition: r.flow_definition,
+        })
+      );
+    };
+    await install(automation(1));
+    expect(await untouched()).toBe(true);
+    await q(`update automations set status = 'paused'`);
+    expect(await untouched()).toBe(true);
+    await q(
+      `update automations set trigger_config = '{"eventPattern":"mine"}'::jsonb`
+    );
+    expect(await untouched()).toBe(false);
+    await install(automation(2));
+    expect(await untouched()).toBe(true);
   });
 
   it("the space update preview announces no status change", async () => {

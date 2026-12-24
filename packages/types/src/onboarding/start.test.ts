@@ -17,6 +17,7 @@ const base: StartFacts = {
   waysIn: 0,
   toolsInstalled: 0,
   projectsCount: 0,
+  agentsConnected: 0,
   journeyStatus: null,
 };
 const f = (o: Partial<StartFacts>): StartFacts => ({ ...base, ...o });
@@ -29,12 +30,13 @@ const intent = { slug: "sales", source: "here" as const, at: T };
 const past = { at: T };
 
 describe("deriveStartSteps (§2.2 table)", () => {
-  it("pod admin's journey is intent, tools, projects, apps, access, done (founder plan, 22 Dec 2026: security last)", () => {
+  it("pod admin's journey is intent, tools, projects, apps, ai, access, done (founder plan, 22 Dec 2026: security last)", () => {
     expect([...START_STEP_IDS]).toEqual([
       "start:intent",
       "start:tools",
       "start:projects",
       "start:apps",
+      "start:ai",
       "start:access",
       "start:done",
     ]);
@@ -86,15 +88,55 @@ describe("deriveStartSteps (§2.2 table)", () => {
     expect(done(f({ values: { v: 1, apps: past } }))).toContain("start:apps");
   });
 
-  it("7. access: one way in is not enough; two are, with nothing recorded; next after apps", () => {
-    const one = f({ waysIn: 1 });
-    expect(done(one)).not.toContain("start:access");
-    expect(done(f({ waysIn: 2 }))).toContain("start:access");
+  it("6b. ai: going past it marks it; a connected AI marks it with nothing recorded", () => {
+    expect(done(f({ values: { v: 1, ai: past } }))).toContain("start:ai");
+    expect(done(f({ agentsConnected: 1 }))).toContain("start:ai");
+    expect(done(f({ agentsConnected: 0 }))).not.toContain("start:ai");
+  });
+
+  it("6c. ai: a failed read (null) NEVER marks it done; going past it still counts", () => {
+    expect(done(f({ agentsConnected: null }))).not.toContain("start:ai");
+    expect(
+      done(f({ agentsConnected: null, values: { v: 1, ai: past } }))
+    ).toContain("start:ai");
+  });
+
+  it("6d. ai sits between apps and access: next after apps is ai, next after ai is access", () => {
     const upToApps = f({
       values: { v: 1, intent, tools: past, projects: past, apps: past },
       waysIn: 1,
     });
-    expect(nextStartStep(deriveStartSteps(upToApps))).toBe("start:access");
+    expect(nextStartStep(deriveStartSteps(upToApps))).toBe("start:ai");
+    const upToAi = f({
+      values: {
+        v: 1,
+        intent,
+        tools: past,
+        projects: past,
+        apps: past,
+        ai: past,
+      },
+      waysIn: 1,
+    });
+    expect(nextStartStep(deriveStartSteps(upToAi))).toBe("start:access");
+  });
+
+  it("7. access: one way in is not enough; two are, with nothing recorded; next after ai", () => {
+    const one = f({ waysIn: 1 });
+    expect(done(one)).not.toContain("start:access");
+    expect(done(f({ waysIn: 2 }))).toContain("start:access");
+    const upToAi = f({
+      values: {
+        v: 1,
+        intent,
+        tools: past,
+        projects: past,
+        apps: past,
+        ai: past,
+      },
+      waysIn: 1,
+    });
+    expect(nextStartStep(deriveStartSteps(upToAi))).toBe("start:access");
   });
 
   it("8. access: going past it (Skip for now) marks it, whatever the count", () => {
@@ -115,6 +157,7 @@ describe("deriveStartSteps (§2.2 table)", () => {
         tools: past,
         projects: past,
         apps: past,
+        ai: past,
         access: past,
       },
     });
@@ -123,6 +166,7 @@ describe("deriveStartSteps (§2.2 table)", () => {
       "start:tools",
       "start:projects",
       "start:apps",
+      "start:ai",
       "start:access",
     ]);
     expect(nextStartStep(deriveStartSteps(facts))).toBe("start:done");
@@ -136,6 +180,7 @@ describe("deriveStartSteps (§2.2 table)", () => {
         tools: past,
         projects: past,
         apps: past,
+        ai: past,
         access: past,
       },
       journeyStatus: "completed",
