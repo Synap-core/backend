@@ -154,6 +154,20 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(after[1]!.label).toBe("Parked");
   }, 120_000);
 
+  it("a category a person cleared on a built-in state stays away: it waits, never refilled", async () => {
+    const q = await states("question", "questionStatus");
+    const cleared = q.map((o) => {
+      if (o.key !== "exploring") return o;
+      const { category: _gone, ...rest } = o as Record<string, unknown>;
+      return rest as typeof o;
+    });
+    await setStates("question", "questionStatus", cleared);
+    const r = await ensureSystemProfiles();
+    expect(r.error, r.error).toBeUndefined();
+    const after = await states("question", "questionStatus");
+    expect(after.find((o) => o.key === "exploring")?.category).toBeUndefined();
+  }, 120_000);
+
   it("Issue: an added state keeps its place", async () => {
     const i = await states("issue", "issueStatus");
     await setStates("issue", "issueStatus", [
