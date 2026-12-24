@@ -172,9 +172,13 @@ const campaignProp = (tag: string, relation?: string) => ({
   ...(relation ? { relation } : {}),
 });
 
-async function create(tag: string, postProps: Array<Record<string, unknown>>) {
+async function create(
+  tag: string,
+  postProps: Array<Record<string, unknown>>,
+  extra: Record<string, unknown> = {}
+) {
   const { workspaceId } = await createWorkspaceFromDefinition({
-    definition: template(tag, postProps) as never,
+    definition: template(tag, postProps, extra) as never,
     userId: USER,
     packageSlug: `pkg-${tag}`,
     createdBy: "provisioning",
@@ -211,6 +215,74 @@ describe("a template property declares the relation it creates", () => {
     const tag = uniq();
     await create(tag, [campaignProp(tag, "part_of_campaign")]);
     expect(await relationOf(tag)).toBe("part_of_campaign");
+  });
+
+  it("a new space asks nothing: its path's first status, a required link and a kind of link only a field names are there", async () => {
+    const tag = uniq();
+    const props = [
+      campaignProp(tag, "sponsored_by_campaign"),
+      {
+        slug: "stage",
+        label: "Stage",
+        valueType: "string",
+        enumValues: ["draft", "live"],
+      },
+    ];
+    const extra = {
+      relationDefs: [
+        { slug: "sponsored_by_campaign", displayName: "Sponsored by" },
+      ],
+      entityLinks: [
+        {
+          sourceProfileSlug: `${tag}-post`,
+          targetProfileSlug: `${tag}-campaign`,
+          type: "part_of_campaign",
+          label: "Campaign",
+          required: true,
+        },
+      ],
+    };
+    const withPath = () => {
+      const def = template(tag, props, extra);
+      Object.assign(def.profiles[0]!, {
+        lifecycle: {
+          property: "stage",
+          initialStatus: "draft",
+          options: [
+            { key: "draft", category: "open" },
+            { key: "live", category: "active" },
+          ],
+        },
+      });
+      return def;
+    };
+    const { workspaceId } = await createWorkspaceFromDefinition({
+      definition: withPath() as never,
+      userId: USER,
+      packageSlug: `pkg-${tag}`,
+      createdBy: "provisioning",
+    });
+    expect(await relationOf(tag)).toBe("sponsored_by_campaign");
+    const [row] = await q<{ first: string; required: boolean }>(
+      `select l.default_value #>> '{}' as first,
+              (select r.metadata->>'required' from profile_relations r where r.source_profile_id = p.id) = 'true' as required
+         from profile_properties l
+         join property_defs d on d.id = l.property_def_id
+         join profiles p on p.id = d.profile_id
+        where p.slug = $1 and d.slug = 'stage'`,
+      [`${tag}-post`]
+    );
+    expect(row).toEqual({ first: "draft", required: true });
+    // Read as its first start reads it: no question about what nobody touched.
+    const report = await reconcileWorkspaceFromDefinition({
+      workspaceId,
+      userId: USER,
+      definition: withPath() as never,
+      installedByPackage: `pkg-${tag}`,
+      dryRun: true,
+    });
+    expect(report.items.left).toEqual({});
+    expect(report.waiting).toEqual([]);
   });
 
   it("the reconcile writes it on an existing space, and a re-apply is a pure read", async () => {

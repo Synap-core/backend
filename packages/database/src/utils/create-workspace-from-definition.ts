@@ -47,6 +47,8 @@ import { views } from "../schema/views.js";
 import { entities, onboardingSeedSystemData } from "../schema/entities.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 import { RelationRepository } from "../repositories/relation-repository.js";
+import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
+import { withRequiredLinkMark } from "./required-link-mark.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
 import { ProfileRelationRepository } from "../repositories/profile-relation-repository.js";
 import { entityTemplates } from "../schema/entity-templates.js";
@@ -1461,6 +1463,33 @@ export async function createWorkspaceFromDefinition(
             `profiles[${profile.slug}].lifecycle`,
             new LifecycleDeclarationError(declared.reason)
           );
+        } else if (
+          // Where new ones start: a birth writes it, since a start only asks.
+          // A path a reused type already had keeps its own, cleared or not.
+          profile.lifecycle.initialStatus &&
+          (declared.status === "declared" ||
+            (declared.status === "unchanged" && !profileIsReused))
+        ) {
+          const own = profileIsReused
+            ? (
+                (await propDefRepo.getManyByIds([declared.propertyDefId])).get(
+                  declared.propertyDefId
+                )?.constraints as { defaultValue?: unknown } | null | undefined
+              )?.defaultValue
+            : undefined;
+          const initial = await setLifecycleInitialStatus(dbConn, {
+            propertyDefId: declared.propertyDefId,
+            initialStatus:
+              typeof own === "string" && own
+                ? own
+                : profile.lifecycle.initialStatus,
+            onlyWhenUnset: true,
+          });
+          if (initial.status === "refused")
+            logger.warn(
+              { slug: profile.slug, reason: initial.reason },
+              "First status not set on a new path"
+            );
         }
       }
       // The fields' ROLES (founder decision D1), after the lifecycle so a
@@ -1551,16 +1580,54 @@ export async function createWorkspaceFromDefinition(
           workspaceId,
           userId,
         });
+        // A link two shared types already have keeps its mark, or its absence.
+        const linked =
+          link.required &&
+          (await dbConn.query.profileRelations.findFirst({
+            where: (r, { and: all, eq: is }) =>
+              all(
+                is(r.sourceProfileId, sourceProfileId!),
+                is(r.targetProfileId, targetProfileId!),
+                is(r.relationDefId, relDef.id)
+              ),
+            columns: { sourceProfileId: true },
+          }));
         await profileRelRepo.link({
           sourceProfileId: sourceProfileId!,
           targetProfileId: targetProfileId!,
           relationDefId: relDef.id,
+          ...(link.required && !linked
+            ? {
+                metadata: withRequiredLinkMark(
+                  undefined,
+                  true,
+                  packageSlug ?? null
+                ).metadata,
+              }
+            : {}),
         });
       } catch (err) {
         await handleStepError(
           `relations[${link.sourceProfileSlug}->${link.targetProfileSlug}]`,
           err
         );
+      }
+    }
+    // Those no link names, for the fields that write them.
+    for (const rd of definition.relationDefs ?? []) {
+      try {
+        if (await relDefRepo.getBySlug(rd.slug, workspaceId)) continue;
+        await relDefRepo.create({
+          slug: rd.slug,
+          displayName: rd.displayName,
+          description: rd.description,
+          workspaceId,
+          userId,
+          uiHints: rd.uiHints,
+          isDirectional: rd.isDirectional,
+        });
+      } catch (err) {
+        await handleStepError(`relationDefs[${rd.slug}]`, err);
       }
     }
     completedSteps.push("relations");
@@ -1570,8 +1637,7 @@ export async function createWorkspaceFromDefinition(
   // 5b. Property relations — after the relation defs above. A property's
   // declared `relation` becomes its `relation_def_id`, so the property sync
   // links each new value. OUTSIDE `stepDone` like 4b (idempotent, also on
-  // resume). A slug declared only in `relationDefs` is not created by this
-  // door: refused here, resolved by the next reconcile.
+  // resume).
   // See `resolve-property-relation-defs.ts`.
   const propertyRelations = await resolvePropertyRelationDefs({
     definition,
