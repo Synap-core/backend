@@ -27,6 +27,12 @@ vi.mock("../../../services/capabilities/capability-connections.js", () => ({
   removeCredential: vi.fn(),
   updateCredential: vi.fn(),
 }));
+vi.mock("../../../utils/permission-check.js", () => ({
+  checkPermissionOrPropose: vi.fn(),
+  // The door words its proposed answer through this; the held-writes wording
+  // is permission-check's own test.
+  proposedMessageFor: (_type: unknown, message: string) => message,
+}));
 vi.mock("../utils.js", () => ({
   createHubProtocolCallerContext: h.ctxOf,
 }));

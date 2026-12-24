@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 146 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 147 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -27,6 +27,7 @@ The pod's MCP server lists 146 tools. A new agent key lists the `entry` tools; t
 | [`synap_delete_entity`](#synap_delete_entity)                             | Delete entity                     | data         | no        |
 | [`synap_create_document`](#synap_create_document)                         | Create document                   | data         | no        |
 | [`synap_update_document`](#synap_update_document)                         | Update document                   | data         | no        |
+| [`synap_list_document_versions`](#synap_list_document_versions)           | List a document's versions        | read         | yes       |
 | [`synap_propose_release`](#synap_propose_release)                         | Propose a release                 | data         | no        |
 | [`synap_delete_document`](#synap_delete_document)                         | Delete document                   | data         | no        |
 | [`synap_request_upload`](#synap_request_upload)                           | Request upload                    | data         | no        |
@@ -486,6 +487,19 @@ Edit a document with ops — a section, a passage, an addition — instead of re
 | `allow_removing_embeds` | boolean       | no       | Set true ONLY when removing an embed (synap-entity/view/cell) is the point of the edit; otherwise such an edit is refused.                                                                                                                                                                                                                                |
 | `reasoning`             | string        | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
 | `sessionId`             | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_list_document_versions
+
+**List a document's versions** · Group: `read` · readOnlyHint: true · openWorldHint: false
+
+A document's saved versions and releases, newest first — read-only, no body (read one with synap_get_document `at`). Each row: `id`, `version`, `message`, `kind` (draft | release), for a release its `releaseNumber`, `label`, `releasedByName`, `releasedAt`, `isCurrentRelease`, and who wrote it (`authorKind` user | ai | system, `authorName`) and when (`createdAt`). `kind: release` lists releases only. Also `currentReleaseId`, `currentVersion` and `canRelease`. Page with `nextCursor` as `cursor`. Use it before synap_propose_release to pick the version to release.
+
+| Parameter    | Type    | Required | Description                                                                       |
+| ------------ | ------- | -------- | --------------------------------------------------------------------------------- |
+| `documentId` | string  | yes      | Document UUID                                                                     |
+| `kind`       | enum    | no       | all (default) = every version; release = releases only. One of: `all`, `release`. |
+| `cursor`     | string  | no       | The previous page's `nextCursor`.                                                 |
+| `limit`      | integer | no       | Rows per page (default 50, at most 100).                                          |
 
 ## synap_propose_release
 

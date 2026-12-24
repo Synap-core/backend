@@ -13,7 +13,8 @@
  */
 
 import { db, views, eq, and } from "@synap/database";
-import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
+import { viewReadableWhere } from "../../../utils/view-visibility.js";
+import { grantReadPredicate } from "../../../access/grant-read.js";
 import {
   hasScope,
   logger,
@@ -35,6 +36,7 @@ import {
 } from "@synap-core/types/whiteboard";
 import {
   ScopedBoardError,
+  boardPlaceOfView,
   boardResolveReply,
   resolveScopedSurface,
 } from "../../../services/whiteboards/scoped-board.js";
@@ -706,7 +708,8 @@ export function registerWhiteboardsRoutes(app: HubHono) {
   /**
    * GET /whiteboards/:viewId/state
    *
-   * Returns the board's metadata only (view row). Its CONTENT (shapes, arrows,
+   * Returns the board's metadata only (view row), with `place`: the place it
+   * is the board of (`boardPlaceOfView`), null for any other view. Its CONTENT (shapes, arrows,
    * frames, from the live room or the stored file) is read through
    * `GET /whiteboards/:viewId/scene` (`readBoardScene`).
    */
@@ -717,21 +720,25 @@ export function registerWhiteboardsRoutes(app: HubHono) {
 
     const viewId = requireUuidParam(c, "viewId");
     if (viewId instanceof Response) return viewId;
-    // Floor the read to the caller's visibility — the SAME predicate views.list
-    // uses (isNull-personal-owned OR member/pod-visible workspace). Without it, a
+    // The list door's floor (`GET /views`): the caller's visibility (with a
+    // project's board shared to its members) AND the key's grant. Without it, a
     // valid hub-protocol.read key could fetch ANY view's row by id, leaking its
-    // documentId (the Yjs doc handle) across tenants on an id guess.
+    // documentId (the Yjs doc handle) across tenants on an id guess. A key
+    // bound to one space reads only that space's boards (as `/scene`).
     const userId = c.get("userId") as string;
+    const confined =
+      (c.get("keyWorkspaceId") as string | null | undefined) ?? null;
 
     try {
       const view = await db.query.views.findFirst({
         where: and(
           eq(views.id, viewId),
-          ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId)
+          viewReadableWhere(userId, undefined),
+          grantReadPredicate(views, userId)
         ),
       });
 
-      if (!view) {
+      if (!view || (confined && view.workspaceId !== confined)) {
         return c.json({ error: "Whiteboard not found" }, 404);
       }
 
@@ -740,6 +747,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
         documentId: view.documentId ?? null,
         title: view.name ?? null,
         workspaceId: view.workspaceId ?? null,
+        place: boardPlaceOfView(view),
         note: "Live shape state is maintained in the Yjs document accessed by connected clients.",
       });
     } catch (err) {

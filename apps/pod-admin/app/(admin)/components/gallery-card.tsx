@@ -35,6 +35,21 @@ export const GALLERY_GRID =
   "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3 items-start";
 
 /**
+ * The masonry sibling of `GALLERY_GRID`, for a gallery whose cards differ in
+ * height because SOME carry a real 3:2 preview (Building blocks): CSS
+ * multi-column, so each card keeps its own height and the next card in its
+ * column sits directly under it, never a ragged strip under a short card
+ * beside a tall one (founder, 24 Dec 2026). Columns are at least 16rem wide,
+ * as the grid's are (four at 1216px). Trade-off: multi-column fills a column
+ * top to bottom before the next, so the sort order reads column-wise, not
+ * row-wise; a JS row-balanced masonry would keep row order but is overkill
+ * here (the view renderer's masonry is a virtualised feed, not a card wall).
+ * All-compact galleries (Documents, Views, Pages, Tools) keep `GALLERY_GRID`.
+ */
+export const GALLERY_MASONRY =
+  "columns-[16rem] gap-3 [&>*]:mb-3 [&>*]:break-inside-avoid";
+
+/**
  * The preview tile's box, shared by every REAL card preview (a kind look's,
  * a cell's drawn small): one proportion, so tiles keep their shape as the
  * column width changes; never a fixed height. A card with no preview draws

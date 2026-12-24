@@ -59,6 +59,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_a: string, _b: string, run: () => unknown) =>
+      run(),
     podCpAuthHeaders: async () => ({
       via: "pod-jwt",
       headers: { Authorization: "Bearer pod.jwt" },
@@ -103,6 +105,7 @@ vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
 }));
 vi.mock("../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
+  resolvePodAdminUserIds: async () => [],
 }));
 // The agent's door is `market.install` (its own tests cover the filing).
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({

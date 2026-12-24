@@ -9,10 +9,11 @@
  * (`themeFrameCss`, composed by `frameTokensWithBrand`: Synap's tokens, then
  * this theme, then a project's brand).
  *
- * Only what the theme file itself declares travels, never a value the console
- * derives from it (`--heroui-*`) or a console look token (`--pa-*`); the
- * layer keeps the names a frame receives (`FRAME_TOKEN_NAMES`). Apply in
- * Settings reloads the page, so a frame built after it reads the new theme.
+ * Only `--synap-*` values travel: the theme file's own, and those the compiler
+ * writes for its look tokens (`PA_FRAME_TOKENS`). Never a `--heroui-*` or a
+ * `--pa-*`; the layer keeps the names a frame receives (`FRAME_TOKEN_NAMES`).
+ * Apply in Settings re-renders the stylesheet; open frames follow it
+ * (`lib/use-theme-frame-css.ts`).
  */
 
 import {

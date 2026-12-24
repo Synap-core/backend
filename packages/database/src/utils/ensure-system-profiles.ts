@@ -8,6 +8,7 @@
  */
 
 import { getDb } from "../client-pg.js";
+import { eq, sql as drizzleSql } from "drizzle-orm";
 import {
   PropertyDefRepository,
   ProfileRepository,
@@ -35,6 +36,8 @@ import { LINKEDIN_CONNECTION_VALUES } from "./linkedin-reach-values.js";
 import { foldPropertyKey } from "../services/did-you-mean.js";
 import { APP_KIND, APP_MADE_BY, APP_TYPES } from "./app-record.js";
 import { MAIL_KIND } from "./mail-record.js";
+import { BUILTIN_SHAPE, BUILTIN_SHAPE_SETTINGS_KEY } from "./builtin-shape.js";
+import { podSettings } from "../schema/pod-settings.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
 import {
   SYSTEM_LIFECYCLES,
@@ -256,6 +259,10 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
     required?: boolean;
     defaultValue?: unknown;
     displayOrder: number;
+    /** The built-in shape that first shipped this field (`builtin-shape.ts`). */
+    since?: number;
+    /** A migration the code that shipped it carried (the proof, see above). */
+    provedBy?: string;
   }>;
 }> = [
   // Core
@@ -565,11 +572,25 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       { slug: "defaultOption", required: false, displayOrder: 20 },
       // What a decision recorded from the person's answer came from
       // (api `cited-answer.ts`).
-      { slug: "answerMessageId", required: false, displayOrder: 21 },
-      { slug: "answerQuote", required: false, displayOrder: 22 },
+      {
+        slug: "answerMessageId",
+        required: false,
+        displayOrder: 21,
+        since: 1,
+        provedBy: "0571_session_evaluations_criterion.sql",
+      },
+      {
+        slug: "answerQuote",
+        required: false,
+        displayOrder: 22,
+        since: 1,
+        provedBy: "0571_session_evaluations_criterion.sql",
+      },
       // What carries it out (api `decision-realised.ts`): once seen, the row
       // asks the person to accept it.
-      { slug: "realisedBy", required: false, displayOrder: 23 },
+      // No migration came with it: a pod without a record of its fields cannot prove it
+      // never had it, so it stays away there (added by hand on a pod that wants it).
+      { slug: "realisedBy", required: false, displayOrder: 23, since: 1 },
     ],
   },
   // Question — what the user is investigating.
@@ -730,17 +751,17 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
   {
     profileSlug: "mail",
     propertySlugs: [
-      { slug: "title", required: true, displayOrder: 0 },
-      { slug: "from", required: false, displayOrder: 1 },
-      { slug: "fromName", required: false, displayOrder: 2 },
-      { slug: "to", required: false, displayOrder: 3 },
-      { slug: "cc", required: false, displayOrder: 4 },
-      { slug: "sentAt", required: false, displayOrder: 5 },
-      { slug: "body", required: false, displayOrder: 6 },
-      { slug: "threadId", required: false, displayOrder: 7 },
-      { slug: "externalId", required: false, displayOrder: 8 },
-      { slug: "provider", required: false, displayOrder: 9 },
-      { slug: "direction", required: false, displayOrder: 10 },
+      { slug: "title", required: true, displayOrder: 0, since: 1 },
+      { slug: "from", required: false, displayOrder: 1, since: 1 },
+      { slug: "fromName", required: false, displayOrder: 2, since: 1 },
+      { slug: "to", required: false, displayOrder: 3, since: 1 },
+      { slug: "cc", required: false, displayOrder: 4, since: 1 },
+      { slug: "sentAt", required: false, displayOrder: 5, since: 1 },
+      { slug: "body", required: false, displayOrder: 6, since: 1 },
+      { slug: "threadId", required: false, displayOrder: 7, since: 1 },
+      { slug: "externalId", required: false, displayOrder: 8, since: 1 },
+      { slug: "provider", required: false, displayOrder: 9, since: 1 },
+      { slug: "direction", required: false, displayOrder: 10, since: 1 },
     ],
   },
   // User Observation — uo_* properties
@@ -802,6 +823,11 @@ export interface EnsureSystemProfilesResult {
   defsWaiting?: Array<{ field: string } & DefMergeWaiting>;
   /** A kind whose entity scope differs from Synap's: the pod's stays (logged). */
   scopeWaiting?: Array<{ profileSlug: string; pod: string; synap: string }>;
+  /**
+   * Fields newer than v1.2.13 that a pod lacks and nothing proves it never had:
+   * they stay away (named once, at the start that judges them).
+   */
+  fieldsUnproven?: Array<{ profileSlug: string; field: string }>;
   /** Fossil links a start took away again (Synap's retirement table). */
   retiredAgain?: Array<{ profileSlug: string; propertySlug: string }>;
   /** The core kinds' lifecycle declarations (`ensure-system-lifecycles.ts`). */
@@ -865,6 +891,13 @@ export function reportEnsureSystemProfilesResult(
       { waiting },
       "Synap declares states a built-in type's list does not hold, or parts that differ: they stay as they are (nothing was added, nothing is recorded as done)"
     );
+  // Said once: the start that judges them records the kind as judged, so the
+  // next start does not reach them again.
+  if (result.fieldsUnproven && result.fieldsUnproven.length > 0)
+    logger.warn(
+      { fieldsUnproven: result.fieldsUnproven },
+      "Fields newer than v1.2.13 are missing on this pod and nothing proves it never had them: they stay away (add them by hand where wanted)"
+    );
   if (result.retirementsRefused && result.retirementsRefused.length > 0) {
     logger.warn(
       { retirementsRefused: result.retirementsRefused },
@@ -923,6 +956,85 @@ export const SYSTEM_PROFILE_SLUGS: ReadonlySet<string> = new Set([
   "tool_request",
 ]);
 
+/** What the pod says about the built-in shape (see `builtin-shape.ts`). */
+export interface BuiltinShapeRead {
+  /** False when the read failed: no field is judged by shape, none is recorded. */
+  known: boolean;
+  /** The highest shape a good start stored, or null (every pod before this). */
+  stored: number | null;
+  /** Migrations of `SHAPE_PROOF_MIGRATIONS` this pod had not applied before. */
+  proofBefore: ReadonlySet<string>;
+}
+
+/**
+ * A field of a kind with no record of what it was given: is it NEW to this pod?
+ * A stored shape answers it (newer than the last good start: it arrives, never
+ * lowered, so a downgrade and an upgrade again refill nothing). With none, only
+ * the migration proof does; otherwise it is not proven and stays away.
+ */
+function newToThePod(
+  prop: { since?: number; provedBy?: string },
+  shape: BuiltinShapeRead
+): boolean {
+  if (prop.since === undefined) return false;
+  if (shape.stored !== null) return prop.since > shape.stored;
+  return prop.provedBy !== undefined && shape.proofBefore.has(prop.provedBy);
+}
+
+async function readBuiltinShape(db: any): Promise<BuiltinShapeRead> {
+  const [row] = await db
+    .select({ settings: podSettings.settings })
+    .from(podSettings)
+    .orderBy(podSettings.createdAt)
+    .limit(1);
+  const raw = (row?.settings as Record<string, unknown> | undefined)?.[
+    BUILTIN_SHAPE_SETTINGS_KEY
+  ] as { ordinal?: unknown; proofBefore?: unknown } | undefined;
+  return {
+    known: true,
+    stored: typeof raw?.ordinal === "number" ? raw.ordinal : null,
+    proofBefore: new Set(
+      Array.isArray(raw?.proofBefore)
+        ? raw.proofBefore.filter((x): x is string => typeof x === "string")
+        : []
+    ),
+  };
+}
+
+/**
+ * Store the shape a good start ran: the highest ever, never lowered. One atomic
+ * statement that merges only this key, so a sibling setting is never clobbered
+ * and two starts at once end on the higher number.
+ */
+async function storeBuiltinShape(db: any, ordinal: number): Promise<void> {
+  const row = await db
+    .select({ id: podSettings.id })
+    .from(podSettings)
+    .orderBy(podSettings.createdAt)
+    .limit(1);
+  if (row.length === 0) {
+    await db
+      .insert(podSettings)
+      .values({ settings: { [BUILTIN_SHAPE_SETTINGS_KEY]: { ordinal } } });
+    return;
+  }
+  await db
+    .update(podSettings)
+    .set({
+      settings: drizzleSql`jsonb_set(
+        coalesce(${podSettings.settings}, '{}'::jsonb),
+        '{${drizzleSql.raw(BUILTIN_SHAPE_SETTINGS_KEY)}}',
+        coalesce(${podSettings.settings} -> '${drizzleSql.raw(BUILTIN_SHAPE_SETTINGS_KEY)}', '{}'::jsonb)
+          || jsonb_build_object('ordinal', GREATEST(
+               coalesce((${podSettings.settings} -> '${drizzleSql.raw(BUILTIN_SHAPE_SETTINGS_KEY)}' ->> 'ordinal')::int, -1),
+               ${ordinal}::int)),
+        true
+      )`,
+      updatedAt: new Date(),
+    })
+    .where(eq(podSettings.id, row[0].id));
+}
+
 /**
  * Link the fields Synap declares on built-in types, as a start does it, for
  * the core pass and the DevPlane pass alike. A start puts back only what
@@ -947,19 +1059,26 @@ async function linkDeclaredFields(input: {
       required?: boolean;
       defaultValue?: unknown;
       displayOrder: number;
+      since?: number;
+      provedBy?: string;
     }>;
   }>;
   createdProfiles: ReadonlyMap<string, string>;
   newProfileSlugs: ReadonlySet<string>;
   resolveDefId: (profileSlug: string, propSlug: string) => string | undefined;
+  shape: BuiltinShapeRead;
 }): Promise<{
   linksCreated: number;
   linksWaiting: NonNullable<EnsureSystemProfilesResult["linksWaiting"]>;
+  fieldsUnproven: NonNullable<EnsureSystemProfilesResult["fieldsUnproven"]>;
 }> {
   const { profileRepo, profilePropertyRepo, createdProfiles } = input;
   let linksCreated = 0;
   const linksWaiting: NonNullable<EnsureSystemProfilesResult["linksWaiting"]> =
     [];
+  const fieldsUnproven: NonNullable<
+    EnsureSystemProfilesResult["fieldsUnproven"]
+  > = [];
   const before = new Map<string, Set<string> | null>();
   const given = new Map<string, Set<string>>();
   for (const link of input.links) {
@@ -1006,6 +1125,7 @@ async function linkDeclaredFields(input: {
       ])
     );
     const needed = neededSystemFields(link.profileSlug);
+    let undecided = false;
 
     for (const prop of link.propertySlugs) {
       const propertyDefId = input.resolveDefId(link.profileSlug, prop.slug);
@@ -1029,11 +1149,32 @@ async function linkDeclaredFields(input: {
           });
         continue;
       }
+      // The shape could not be read: this field is neither brought in nor
+      // judged, and the kind is not recorded as judged (below), so the next
+      // start judges it.
+      if (
+        stamp === null &&
+        prop.since !== undefined &&
+        !input.shape.known &&
+        !isNew &&
+        !needed.has(prop.slug)
+      ) {
+        undecided = true;
+        continue;
+      }
       const arrives =
         isNew ||
         needed.has(prop.slug) ||
-        (stamp !== null && !stamp.has(prop.slug));
-      if (!arrives) continue;
+        (stamp !== null && !stamp.has(prop.slug)) ||
+        (stamp === null && newToThePod(prop, input.shape));
+      if (!arrives) {
+        if (stamp === null && prop.since !== undefined)
+          fieldsUnproven.push({
+            profileSlug: link.profileSlug,
+            field: prop.slug,
+          });
+        continue;
+      }
       await profilePropertyRepo.link({
         profileId,
         propertyDefId,
@@ -1043,9 +1184,9 @@ async function linkDeclaredFields(input: {
       });
       linksCreated++;
     }
-    await record(link.profileSlug);
+    if (!undecided) await record(link.profileSlug);
   }
-  return { linksCreated, linksWaiting };
+  return { linksCreated, linksWaiting, fieldsUnproven };
 }
 
 /**
@@ -1291,6 +1432,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
   let profilesCreated = 0;
   let propertiesCreated = 0;
   let linksCreated = 0;
+  // What the pod says about the built-in shape. A failed read stays "not
+  // known": no field is judged by shape and no kind is recorded as judged, so
+  // the next start judges them; it is never turned into "the pod stored nothing".
+  let shape: BuiltinShapeRead = {
+    known: false,
+    stored: null,
+    proofBefore: new Set(),
+  };
   const defsWaiting: NonNullable<EnsureSystemProfilesResult["defsWaiting"]> =
     [];
   const scopeWaiting: NonNullable<EnsureSystemProfilesResult["scopeWaiting"]> =
@@ -1307,6 +1456,11 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     return merged.value;
   };
 
+  try {
+    shape = await readBuiltinShape(db);
+  } catch {
+    // Stays `known: false` (see above).
+  }
   try {
     // 1. Create system property definitions
     const propertyDefs: CreatePropertyDefInput[] = [
@@ -3090,6 +3244,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       links: SYSTEM_PROFILE_PROPERTY_LINKS,
       createdProfiles,
       newProfileSlugs,
+      shape,
       resolveDefId: (profileSlug, propSlug) =>
         (profileSlug === "knowledge"
           ? knowledgeScopedDefIds.get(propSlug)
@@ -3098,6 +3253,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     });
     linksCreated += linkResult.linksCreated;
     const linksWaiting = linkResult.linksWaiting;
+    const fieldsUnproven = linkResult.fieldsUnproven;
 
     // ── RETIREMENT PASS ──────────────────────────────────────────────────
     // The link loop above is ADDITIVE ONLY: it links every slug the seed
@@ -3182,6 +3338,23 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
 
     const totalCreated = profilesCreated + propertiesCreated + linksCreated;
 
+    // The start ran to its end: record the shape it ran (never lowered). A
+    // start that threw, or whose lifecycle step failed, records nothing, so
+    // the next one judges the same fields again.
+    // A shape that could not be read stores nothing either: storing now would
+    // make the next start reject, for good, what this one never judged.
+    if (
+      shape.known &&
+      !("error" in lifecycles) &&
+      !("error" in temporalRoles)
+    ) {
+      try {
+        await storeBuiltinShape(db, BUILTIN_SHAPE);
+      } catch {
+        // Best effort: the next good start stores it.
+      }
+    }
+
     return {
       lifecycles,
       temporalRoles,
@@ -3195,6 +3368,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       linksCreated,
       ...(retirementsRefused.length > 0 ? { retirementsRefused } : {}),
       ...(linksWaiting.length > 0 ? { linksWaiting } : {}),
+      ...(fieldsUnproven.length > 0 ? { fieldsUnproven } : {}),
       ...(defsWaiting.length > 0 ? { defsWaiting } : {}),
       ...(scopeWaiting.length > 0 ? { scopeWaiting } : {}),
       ...(retiredAgain.length > 0 ? { retiredAgain } : {}),
@@ -3968,6 +4142,8 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
       links: profilePropertyLinks,
       createdProfiles,
       newProfileSlugs: extraKindsNew,
+      // No DevPlane field carries a `since`: nothing here is judged by shape.
+      shape: { known: true, stored: null, proofBefore: new Set() },
       resolveDefId: (_profileSlug, propSlug) =>
         createdPropertyDefs.get(propSlug),
     });

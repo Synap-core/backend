@@ -1877,6 +1877,10 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // as drawn), so `entity` is declared too. A pinned key is refused. Same as
   // MCP `synap_read_board` (BOARD_SCENE).
   [route("/whiteboards/:id/scene"), BOARD_SCENE],
+  // One view's row (title, space, document id, the place it is the board of):
+  // what the list door already gives, read through the same floor and the
+  // grant's view clause. A row the grant does not reach is a 404.
+  [route("/whiteboards/:id/state"), NARROWED("view", [])],
   // The surface find, the twin of MCP `synap_find_surfaces` (SURFACES_FIND).
   [/^\/surfaces\/?$/, SURFACES_FIND],
   // The surface inspect, the twin of MCP `synap_inspect_surface`.

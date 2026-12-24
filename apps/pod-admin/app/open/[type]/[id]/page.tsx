@@ -75,9 +75,9 @@ export default async function OpenPage({
   searchParams,
 }: OpenPageProps) {
   const { type, id } = await params;
-  const { flowType, surface, layer, tab, print } = await searchParams;
+  const { flowType, surface, layer, tab, print, space } = await searchParams;
   // `/open/update/<slug>`: one template update's Review page.
-  const update = packageUpdateOpenPath([type, id]);
+  const update = packageUpdateOpenPath([type, id], space);
   if (update) redirect(update);
   const parsed = parseOpenParams(type, id);
   const h = await headers();
