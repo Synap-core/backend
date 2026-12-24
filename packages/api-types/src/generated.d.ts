@@ -51880,6 +51880,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				config: Record<string, unknown>;
 				id: string;
+				replace?: boolean | undefined;
 			};
 			meta: object;
 			output: {
