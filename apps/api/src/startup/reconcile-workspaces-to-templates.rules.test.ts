@@ -45,6 +45,11 @@ vi.mock("@synap/database", async () => ({
       typeof import("../../../../packages/database/src/utils/template-item-name.js")
     >("../../../../packages/database/src/utils/template-item-name.js")
   ).templateNamesOffered,
+  templateWaits: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/template-given.js")
+    >("../../../../packages/database/src/utils/template-given.js")
+  ).templateWaits,
   layerOneUnconvergedLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")

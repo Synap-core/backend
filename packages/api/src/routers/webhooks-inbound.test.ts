@@ -350,6 +350,53 @@ describe("inbound webhook ingress auth", () => {
     expectNothingFired();
   });
 
+  it("refuses a source whose secret is empty: an empty-key signature is not a signature (finding 4411ee4d)", async () => {
+    subscriptionRow = { ...subscriptionRow!, secret: "" };
+    const body = JSON.stringify({ order: 42 });
+    const res = await post(SUB_ID, body, {
+      "x-synap-signature": sign("", body),
+    });
+
+    expect(res.status).toBe(401);
+    expectNothingFired();
+  });
+
+  describe("a source whose secret is in the vault (finding 4411ee4d)", () => {
+    const VAULT_ID = "0c0ffee0-0000-4000-8000-0000000000a1";
+    const body = JSON.stringify({ order: 42 });
+    beforeEach(() => {
+      subscriptionRow = {
+        ...subscriptionRow!,
+        secret: null,
+        secretRef: `vault://${VAULT_ID}`,
+      } as unknown as typeof subscriptionRow;
+    });
+    afterEach(() => {
+      vaultSecret = null;
+    });
+
+    it("accepts a delivery signed with the vault's secret (the path is reached)", async () => {
+      vaultSecret = SECRET;
+      const res = await post(SUB_ID, body, {
+        "x-synap-signature": sign(SECRET, body),
+      });
+      expect(res.status).toBe(200);
+      expect(resolveVaultSecretMock.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+        VAULT_ID,
+        OWNER_ID,
+      ]);
+    });
+
+    it("refuses one whose vault secret reads empty: the same 401", async () => {
+      vaultSecret = "";
+      const res = await post(SUB_ID, body, {
+        "x-synap-signature": sign("", body),
+      });
+      expect(res.status).toBe(401);
+      expectNothingFired();
+    });
+  });
+
   it("rejects a missing signature with 401 and fires no event", async () => {
     const res = await post(SUB_ID, JSON.stringify({ order: 42 }));
     expect(res.status).toBe(401);
@@ -797,6 +844,50 @@ describe("mailgun inbound webhook", () => {
     expect(recordInboundMessageMock).not.toHaveBeenCalled();
   });
 
+  describe("the body is read only after the token matched (security review 24 Dec)", () => {
+    /** A chunked body (no Content-Length) that counts the bytes pulled from it. */
+    function countedBody(text: string) {
+      const bytes = new TextEncoder().encode(text);
+      const seen = { pulled: 0 };
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            seen.pulled += bytes.byteLength;
+            controller.enqueue(bytes);
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return { stream, seen };
+    }
+    const postStream = (token: string, stream: ReadableStream<Uint8Array>) =>
+      app.request(`/api/webhooks/mailgun/${token}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+
+    it("a wrong token is 404 before one byte is read", async () => {
+      const { stream, seen } = countedBody("timestamp=1&token=t&signature=s");
+      const res = await postStream("not-the-token", stream);
+      expect(res.status).toBe(404);
+      expect(seen.pulled).toBe(0);
+      expect(recordInboundMessageMock).not.toHaveBeenCalled();
+    });
+
+    it("a pod with no mailgun tool is 404 before one byte is read", async () => {
+      toolRow = null;
+      const { stream, seen } = countedBody("timestamp=1&token=t&signature=s");
+      const res = await postStream(MG_TOKEN, stream);
+      expect(res.status).toBe(404);
+      expect(seen.pulled).toBe(0);
+    });
+  });
+
   it("returns 404 when no mailgun tool is configured", async () => {
     toolRow = null;
     const res = await postMailgun(MG_TOKEN, mailgunForm());
@@ -912,26 +1003,12 @@ describe("mailgun inbound webhook", () => {
     expect(tooBig.status).toBe(413);
   });
 
-  // Fails with the bodyLimit middleware removed: a chunked body (no
-  // Content-Length) past the bound is buffered whole by the form parser.
-  it("refuses a CHUNKED body (no Content-Length) past the Mailgun bound", async () => {
-    const chunk = new Uint8Array(1024 * 1024);
-    let sent = 0;
-    const body = new ReadableStream<Uint8Array>({
-      pull(c) {
-        if (sent++ < 41) c.enqueue(chunk);
-        else c.close();
-      },
-    });
-    const res = await app.request(`/api/webhooks/mailgun/${MG_TOKEN}`, {
-      method: "POST",
-      headers: { "content-type": "multipart/form-data; boundary=x" },
-      body,
-      // Node's fetch needs this for a streamed request body.
-      duplex: "half",
-    } as RequestInit);
-    expect(res.status).toBe(413);
-  });
+  // A CHUNKED body (no Content-Length) past the 40 MB bound is cut by the
+  // app's streamed cap, not by this router (a route bodyLimit read the body
+  // before the token was looked up): apps/api
+  // security.streamed-body-limit.test.ts, "a door with a larger budget of its
+  // own keeps it", row /api/webhooks/mailgun/token-1. Here: nothing is read
+  // before the token matched (above).
 
   it("rejects a request missing the Mailgun signature fields", async () => {
     const form = mailgunForm();

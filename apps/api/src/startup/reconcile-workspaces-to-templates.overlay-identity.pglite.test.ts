@@ -132,6 +132,8 @@ async function space(
         packageSlug,
         workspaceSubtype: subtype,
         ...(visibility ? { workspaceVisibility: visibility } : {}),
+        // Known to the pod: what its template adds from here on is new.
+        templateGiven: { [packageSlug]: { given: {}, unsure: [] } },
       }),
     ]
   );
@@ -152,8 +154,9 @@ const settingsOf = async (id: string) =>
 
 let attached: string;
 let normal: string;
-let atlas: string;
+let research: string;
 let library: string;
+let plain: string;
 const TAKEN_AWAY = randomUUID();
 let unset: string;
 
@@ -176,7 +179,7 @@ beforeAll(async () => {
     // Two templates that share kinds: one kind the pod already has and neither
     // space uses, one this start is the first to create.
     ...Object.fromEntries(
-      ["atlas", "library"].map((slug) => [
+      ["research", "library"].map((slug) => [
         slug,
         {
           ...template([], slug, `${slug} list`),
@@ -193,14 +196,24 @@ beforeAll(async () => {
         },
       ])
     ),
-    research: {
+    "open-research": {
       ...template([], "question", "Questions"),
       workspaceDefinition: {
         workspaceName: "Template",
-        workspaceSubtype: "research",
+        workspaceSubtype: "open-research",
         workspaceVisibility: "pod_visible",
         profiles: [],
       },
+    },
+  };
+  // Brings a new kind and nothing else: nothing waits for its person.
+  h.templates.plain = {
+    ...template([], "plain_kind", "none"),
+    workspaceDefinition: {
+      workspaceName: "Template",
+      profiles: [
+        { slug: "plain_kind", displayName: "plain_kind", properties: [] },
+      ],
     },
   };
   await q(
@@ -210,9 +223,10 @@ beforeAll(async () => {
   );
   attached = await space("networking", "my-network");
   normal = await space("crm", "old-crm");
-  atlas = await space("atlas", "atlas");
+  research = await space("research", "research");
   library = await space("library", "library");
-  unset = await space("research", "old-research", null);
+  plain = await space("plain", "plain");
+  unset = await space("open-research", "old-research", null);
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -225,25 +239,26 @@ describe("boot pass: a space whose own template is an overlay", () => {
     });
   });
 
-  it("still gets the overlay's kinds and views (the pass is not skipped)", async () => {
+  it("still gets the overlay's new kinds (the pass is not skipped); its views wait", async () => {
     expect(
       await q(`select slug from profiles where slug = 'circle'`)
     ).toHaveLength(1);
     expect(
       await q(`select name from views where workspace_id = $1`, [attached])
-    ).toEqual([{ name: "Circles" }]);
+    ).toEqual([]);
   });
 
-  it("a normal template still converges its subtype, never who can see the space", async () => {
+  it("a normal template's subtype and visibility wait for a yes too", async () => {
     expect(await settingsOf(normal)).toMatchObject({
-      workspaceSubtype: "crm",
+      workspaceSubtype: "old-crm",
       workspaceVisibility: "private",
     });
   });
 
   it("a space with no stored visibility keeps none: a start does not choose one", async () => {
     const settings = await settingsOf(unset);
-    expect(settings.workspaceSubtype).toBe("research");
+    // Its subtype waits for a yes, like the rest of what it already has.
+    expect(settings.workspaceSubtype).toBe("old-research");
     expect(settings).not.toHaveProperty("workspaceVisibility");
   });
 });
@@ -264,14 +279,12 @@ describe("boot pass: a kind that exists is never shared further", () => {
     expect(await spacesWith("taken_away")).toEqual([]);
   });
 
-  it("the version is not recorded for a space that something was left out of", () => {
-    expect(h.stamped).toContain(normal);
-    expect(h.stamped).not.toContain(atlas);
-    expect(h.stamped).not.toContain(library);
+  it("the version is recorded only where nothing waits and nothing was left out", () => {
+    expect(h.stamped).toEqual([plain]);
   });
 
   it("a kind this start creates reaches every space that declares it, once", async () => {
-    expect(await spacesWith("new_kind")).toEqual([atlas, library].sort());
+    expect(await spacesWith("new_kind")).toEqual([research, library].sort());
     expect(
       await q(`select id from profiles where slug = 'new_kind'`)
     ).toHaveLength(1);

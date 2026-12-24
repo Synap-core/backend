@@ -12,10 +12,26 @@ import type { Context } from "../types/context.js";
 export type AutomationDoor = "archive" | "delete";
 export const AUTOMATION_DOORS: AutomationDoor[] = ["archive", "delete"];
 
+/** The same for these rules (Know-how, Delete). */
+export async function removeRules(
+  userId: string,
+  ids: readonly string[]
+): Promise<void> {
+  const { db } = await import("@synap/database");
+  const { skillsRouter } = await import("../routers/skills.js");
+  if (ids.length === 0) throw new Error("no rule to take away");
+  const caller = skillsRouter.createCaller({
+    db,
+    authenticated: true,
+    userId,
+  } as unknown as Context);
+  for (const id of ids) await caller.delete({ id });
+}
+
 /** Every automation the person still has, or the ones of that name. */
 export async function removeAutomations(
   userId: string,
-  door: AutomationDoor,
+  door: AutomationDoor | "pause",
   name?: string
 ): Promise<void> {
   const { and, automations, db, eq, ne } = await import("@synap/database");

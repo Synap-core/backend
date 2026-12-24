@@ -80,6 +80,12 @@
  *      record of it that would be made is folded the same way, but a named
  *      one and an act (a task, an event, a decision: each has its own lifecycle),
  *      which restates nothing.
+ *      ONE RECORD PER SECTION (round 24, founder: "one note, one idea"; a
+ *      670-character note of five one-sentence sections gave five records).
+ *      Of the records of rule 6's kinds (not a named one, a link or an act),
+ *      a section of a note keeps at most one, the one whose passage covers
+ *      most of it, and a section of one or two sentences none: the others
+ *      are folded into the note (`recordsPastSectionLimit`).
  *   7. EXCERPT (round 21: 26 of 33 records had no body). The model gives each
  *      record the passage of its note it was drawn from, VERBATIM
  *      (`excerpt`). The code checks it is in the note (whitespace
@@ -578,6 +584,108 @@ export function restatesShortFileNote(input: {
   return (
     collapse(input.passage).length / noteLength >= FILE_NOTE_RESTATEMENT_SHARE
   );
+}
+
+/** A section of this many sentences or fewer gives no record of its own. */
+export const SECTION_FOLD_MAX_SENTENCES = 2;
+
+/**
+ * The sentences of one line: a line or bullet with words is at least one, and
+ * each ".", "!", "?" or "…" followed by a space starts another.
+ */
+const sentencesOfLine = (line: string): number =>
+  normLine(line)
+    .split(/(?<=[.!?…])\s+/)
+    .filter((part) => /[\p{L}\p{N}]/u.test(part)).length;
+
+/**
+ * A note's sections: each heading line with the text under it, up to the next
+ * heading; the whole note when it has none. A heading with no text of its own
+ * opens the section below it. `collapsed` includes the headings; `sentences`
+ * counts the text only. Pure.
+ */
+export function noteSections(
+  body: string
+): Array<{ collapsed: string; sentences: number }> {
+  const sections: Array<{ lines: string[]; sentences: number }> = [
+    { lines: [], sentences: 0 },
+  ];
+  for (const line of body.split("\n")) {
+    const heading = HEADING.test(line);
+    let section = sections[sections.length - 1]!;
+    if (heading && section.sentences > 0) {
+      section = { lines: [], sentences: 0 };
+      sections.push(section);
+    }
+    section.lines.push(line);
+    if (!heading) section.sentences += sentencesOfLine(line);
+  }
+  return sections.map((s) => ({
+    collapsed: collapse(s.lines.join("\n")),
+    sentences: s.sentences,
+  }));
+}
+
+/**
+ * The indices of a note's records past the one-per-section rule (rule 6).
+ * Only a kept record of rule 6's kinds is limited. Its section is the one
+ * holding most of its verified passage; a record with no such passage is
+ * placed only in a note of one section (elsewhere nothing says where it is
+ * from, so it stays). The record covering most of a section is kept, the
+ * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
+ * none. Pure.
+ */
+export function recordsPastSectionLimit(
+  records: ReadonlyArray<{
+    keep: boolean;
+    slug: string;
+    urlKey?: string;
+    excerpt?: unknown;
+  }>,
+  body: string
+): Set<number> {
+  const source = sourceText(body);
+  const sections = noteSections(body).filter((s) => s.collapsed);
+  // The sections joined by one space are the collapsed note.
+  let end = -1;
+  const spans = sections.map((s) => {
+    const start = end + 1;
+    end = start + s.collapsed.length;
+    return { start, end, sentences: s.sentences };
+  });
+  const past = new Set<number>();
+  const best = new Map<number, { index: number; covered: number }>();
+  records.forEach((record, index) => {
+    if (!record.keep || record.urlKey) return;
+    if (NAMED_KINDS.has(record.slug) || ACT_KINDS.has(record.slug)) return;
+    const passage = verifiedExcerpt(record.excerpt, source);
+    let section = spans.length === 1 ? 0 : -1;
+    let covered = 0;
+    if (passage) {
+      const flat = collapse(passage);
+      const at = source.collapsed.indexOf(flat);
+      spans.forEach((span, i) => {
+        const overlap =
+          Math.min(span.end, at + flat.length) - Math.max(span.start, at);
+        if (overlap > covered) {
+          covered = overlap;
+          section = i;
+        }
+      });
+    }
+    if (section < 0) return;
+    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES) {
+      past.add(index);
+      return;
+    }
+    const held = best.get(section);
+    if (!held) best.set(section, { index, covered });
+    else if (covered > held.covered) {
+      past.add(held.index);
+      best.set(section, { index, covered });
+    } else past.add(index);
+  });
+  return past;
 }
 
 /** Values that say "no answer" in a closed list (rule 8), folded. */

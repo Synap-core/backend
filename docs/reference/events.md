@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 190 event types its doors emit or log. 100 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 192 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -53,13 +53,14 @@ The pod's fact catalog: the 190 event types its doors emit or log. 100 reach rea
 
 ### Tracks
 
-| Event type                      | Name                | Description                                                                      | Subject                   | Reach   | Waitable | Filter keys                                                                   |
-| ------------------------------- | ------------------- | -------------------------------------------------------------------------------- | ------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
-| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.      | `track`: the goal (track) | fan-out | yes      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
-| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…). | `track`: the goal (track) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
-| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                            | `track`: the goal (track) | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
-| `track.create.completed`        | Goal created        | A goal (track) was started in a project.                                         | `track`: the goal (track) | fan-out | yes      | `playbookId`, `projectId`, `trackId`                                          |
-| `track.update.completed`        | Goal updated        | A goal (track) changed: its status, its verdict or its loop.                     | `track`: the goal (track) | fan-out | yes      | `fromStatus`, `loop`, `projectId`, `toStatus`, `trackId`                      |
+| Event type                      | Name                | Description                                                                                          | Subject                   | Reach   | Waitable | Filter keys                                                                   |
+| ------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
+| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.                          | `track`: the goal (track) | fan-out | yes      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
+| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…).                     | `track`: the goal (track) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
+| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                                                | `track`: the goal (track) | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
+| `track.create.completed`        | Goal created        | A goal (track) was started in a project.                                                             | `track`: the goal (track) | fan-out | yes      | `playbookId`, `projectId`, `trackId`                                          |
+| `track.update.completed`        | Goal updated        | A goal (track) changed: its status, its verdict or its loop.                                         | `track`: the goal (track) | fan-out | yes      | `fromStatus`, `loop`, `projectId`, `toStatus`, `trackId`                      |
+| `track.move.recorded`           | Goal move recorded  | What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it. | `track`: the goal         | log     | no       | `fromId`, `id`, `mainGoalId`, `sessions`                                      |
 
 ### Playbook runs
 
@@ -181,6 +182,17 @@ The pod's fact catalog: the 190 event types its doors emit or log. 100 reach rea
 | `user.update.completed`  | Account updated                | An account (a machine's user) changed.      | `user`: the user                          | log                 | no       |             |
 | `users.update.completed` | Account updated (materializer) | A user row was written by the materializer. | `users`: the user                         | log                 | no       |             |
 
+### Access
+
+| Event type                          | Name                     | Description                                         | Subject                                | Reach               | Waitable | Filter keys                              |
+| ----------------------------------- | ------------------------ | --------------------------------------------------- | -------------------------------------- | ------------------- | -------- | ---------------------------------------- |
+| `access_request.decided.completed`  | Access request decided   | A person allowed or dismissed an access request.    | `access_request`: the request          | fan-out, no trigger | yes      | `decidedByUserId`, `requestId`, `status` |
+| `role.create.completed`             | Access role created      | A custom access role was created.                   | `role`: the access role                | fan-out             | no       |                                          |
+| `role.update.completed`             | Access role updated      | A custom access role changed.                       | `role`: the access role                | fan-out             | no       |                                          |
+| `role.delete.completed`             | Access role deleted      | A custom access role was deleted.                   | `role`: the access role                | fan-out             | no       |                                          |
+| `capability_grant.revoke.completed` | Capability grant revoked | A grant on a capability was revoked.                | `capability_grant`: the granted object | log                 | no       |                                          |
+| `accessLogs.create`                 | Hub access logged        | A satellite read or wrote through the Hub Protocol. | `accessLogs`: the hub request          | log                 | no       |                                          |
+
 ### Webhooks
 
 | Event type                            | Name             | Description                                                                                             | Subject                                                               | Reach   | Waitable | Filter keys |
@@ -216,16 +228,6 @@ The pod's fact catalog: the 190 event types its doors emit or log. 100 reach rea
 | `view.create.completed` | View created | A saved view was created. | `view`: the view | fan-out | no       | `id`, `name`, `type` |
 | `view.update.completed` | View updated | A saved view changed.     | `view`: the view | fan-out | no       | `id`, `name`, `type` |
 | `view.delete.completed` | View deleted | A saved view was deleted. | `view`: the view | fan-out | no       | `id`, `name`, `type` |
-
-### Access
-
-| Event type                          | Name                     | Description                                         | Subject                                | Reach   | Waitable | Filter keys |
-| ----------------------------------- | ------------------------ | --------------------------------------------------- | -------------------------------------- | ------- | -------- | ----------- |
-| `role.create.completed`             | Access role created      | A custom access role was created.                   | `role`: the access role                | fan-out | no       |             |
-| `role.update.completed`             | Access role updated      | A custom access role changed.                       | `role`: the access role                | fan-out | no       |             |
-| `role.delete.completed`             | Access role deleted      | A custom access role was deleted.                   | `role`: the access role                | fan-out | no       |             |
-| `capability_grant.revoke.completed` | Capability grant revoked | A grant on a capability was revoked.                | `capability_grant`: the granted object | log     | no       |             |
-| `accessLogs.create`                 | Hub access logged        | A satellite read or wrote through the Hub Protocol. | `accessLogs`: the hub request          | log     | no       |             |
 
 ### Skills
 
@@ -387,7 +389,7 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects (record changes): `entity`, `document`, `workspace`, `view`, `relation`, `link`, `tag`, `project`, `proposal`, `message`, `user`, `role`, `apiKey`, `skill`, `agent`, `agentRun`, `chatThread`, `template`, `inboxItem`, `sharing`, `workspaceMember`, `projectMember`
 - Actions: `create`, `update`, `delete`, `archive`, `restore`
 - Phases: `requested`, `validated`, `completed`, `denied`
-- Subjects whose action is a domain verb: `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
+- Subjects whose action is a domain verb: `access_request`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
 - Observation namespaces: `dev`, `ci`

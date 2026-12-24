@@ -46,6 +46,8 @@ import {
 } from "@synap-core/types/package-updates";
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
+import { readSkillReach, skillReachChoice } from "./skill-reach.js";
+
 import {
   threeWayMergeFields,
   type ThreeWayMergeResult,
@@ -279,7 +281,9 @@ export async function spaceDataChanges(
 
 /** The preview's rows the page draws as tick boxes instead. */
 const CHOICE_ROWS = new Set(
-  ["names", "itemsMoved", "itemsArchivable"].map((p) => `updatePreview.${p}`)
+  ["names", "leftForThem", "itemsMoved", "itemsArchivable"].map(
+    (p) => `updatePreview.${p}`
+  )
 );
 
 /**
@@ -404,6 +408,19 @@ async function wholePackagePlan(
   const consentable = items.filter((c) => !c.destructive).length;
   const actions =
     p.kind === "capability" ? await capabilityActions(p) : undefined;
+  // Not read is not "none": then the page has no box and sends no list.
+  const choices =
+    p.kind === "capability"
+      ? await readSkillReach([{ slug: p.slug, containerIds: p.containerIds }])
+          .then((reach) => reach.map(skillReachChoice))
+          .catch((err: unknown) => {
+            logger.warn(
+              { err, slug: p.slug },
+              "package updates: who may use its skills could not be compared"
+            );
+            return undefined;
+          })
+      : undefined;
   return {
     slug: p.slug,
     kind: p.kind,
@@ -413,6 +430,7 @@ async function wholePackagePlan(
     latestVersion: p.latestVersion,
     ...(notes.length > 0 ? { notes } : {}),
     ...(actions ? { actions } : {}),
+    ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
     rows: [],
     ...(items.length > 0

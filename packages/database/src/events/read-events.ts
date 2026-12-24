@@ -40,7 +40,7 @@
  * retention. Neither holds today.
  */
 
-import { and, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, gte, inArray, lt, notInArray, sql, type SQL } from "drizzle-orm";
 import {
   subjectTypesOfStreams,
   type EventStream,
@@ -53,6 +53,47 @@ import { events } from "../schema/index.js";
  * every chunk.
  */
 export const EVENTS_EPOCH = new Date(0);
+
+/** What an undo of a goal's move puts back (`goal-move-apply.ts`). */
+export const GOAL_MOVE_RECORD_TYPE = "track.move.recorded";
+
+/**
+ * Records the pod keeps for ONE reader of its own, in the log because they are
+ * facts of an instant and live as long as it does. No general read returns
+ * them: not the repository's searches, not a lookup by id, not the visibility
+ * floor; and no hook of the log hears them (realtime, SSE, pod sync). Their
+ * reader names the type, and filters for the person who asks. Never named
+ * `.completed`: that is the suffix pod sync sends to other pods.
+ */
+export const OWN_READER_EVENT_TYPES = [GOAL_MOVE_RECORD_TYPE] as const;
+
+/**
+ * How long this pod keeps its events, in days (the retention an operator set,
+ * 0237), or `null`: kept for good.
+ */
+export async function eventsKeptForDays(reader: {
+  execute: (query: SQL) => PromiseLike<unknown>;
+}): Promise<number | null> {
+  const rowsOf = (r: unknown) =>
+    (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Array<
+      Record<string, unknown>
+    >;
+  const [jobs] = rowsOf(
+    await reader.execute(
+      sql`select to_regclass('timescaledb_information.jobs')::text as jobs`
+    )
+  );
+  if (!jobs?.jobs) return null;
+  const [kept] = rowsOf(
+    await reader.execute(
+      sql`select extract(epoch from (config->>'drop_after')::interval) / 86400 as days
+            from timescaledb_information.jobs
+           where proc_name = 'policy_retention' and hypertable_name = 'events'
+           limit 1`
+    )
+  );
+  return kept?.days == null ? null : Number(kept.days);
+}
 
 /** The time window of a read: `since` inclusive, `until` exclusive. */
 export interface EventsWindow {
@@ -86,6 +127,10 @@ export function eventsReadWhere(read: EventsRead): SQL {
   }
   const parts: SQL[] = [gte(events.timestamp, since)];
   if (until) parts.push(lt(events.timestamp, until));
+  // A record with a reader of its own is read only by naming its type.
+  if (!read.types) {
+    parts.push(notInArray(events.type, [...OWN_READER_EVENT_TYPES]));
+  }
   if (read.types) {
     // An empty list selects nothing, never everything.
     parts.push(

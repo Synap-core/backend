@@ -1007,7 +1007,7 @@ export async function moveProfileHome(
  * what those doors already accepted.
  */
 export async function setProfilePresentation(
-  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  db: Pick<PostgresJsDatabase<typeof schema>, "update" | "select">,
   profileId: string,
   presentation: Record<string, unknown>,
   opts: {
@@ -1017,25 +1017,31 @@ export async function setProfilePresentation(
      * `person` adds its avatar) is never flipped back on the next boot.
      */
     onlyIfAbsent?: boolean;
+    /** Answer whether it would write, and write nothing. */
+    dryRun?: boolean;
   } = {}
 ): Promise<boolean> {
   const json = JSON.stringify(presentation);
   const stored = drizzleSql`(${profiles.uiHints} -> 'presentation')`;
   const stamp = drizzleSql`(${profiles.uiHints} -> ${PRESENTATION_FROM_CATALOG_KEY}::text)`;
+  const writable = and(
+    eq(profiles.id, profileId),
+    opts.onlyIfAbsent
+      ? drizzleSql`${stored} IS NULL`
+      : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
+  );
+  if (opts.dryRun)
+    return (
+      (await db.select({ id: profiles.id }).from(profiles).where(writable))
+        .length > 0
+    );
   const rows = await db
     .update(profiles)
     .set({
       uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('presentation', ${json}::jsonb, ${PRESENTATION_FROM_CATALOG_KEY}::text, ${json}::jsonb)`,
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(profiles.id, profileId),
-        opts.onlyIfAbsent
-          ? drizzleSql`${stored} IS NULL`
-          : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
-      )
-    )
+    .where(writable)
     .returning({ id: profiles.id });
   return rows.length > 0;
 }

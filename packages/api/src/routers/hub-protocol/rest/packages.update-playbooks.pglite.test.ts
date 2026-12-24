@@ -52,6 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       append: async () => undefined,
       emitCompleted: async () => undefined,
     },
+    // Layer 1's own dry run is not under test: nothing is left there.
+    reconcileWorkspaceFromDefinition: async () => ({
+      items: { held: {}, added: {}, left: {}, views: [] },
+    }),
     preflightWorkspaceFromDefinition: async () => ({
       dryRun: true,
       ok: true,
@@ -357,7 +361,11 @@ describe("a template update reaches an existing space's playbooks", () => {
     });
     expect(
       report.results.find((r) => r.name === "Qualify a lead")
-    ).toMatchObject({ kind: "held", applied: [], held: ["activators"] });
+    ).toMatchObject({
+      kind: "held",
+      applied: [],
+      held: ["stages", "subjectProfile"],
+    });
     expect(playbookReportConverged({ ...report, missing: [] })).toBe(false);
     expect((await rowsByName()).get("Qualify a lead")).toEqual(before);
     expect(h.converged).toEqual([]);
@@ -367,7 +375,6 @@ describe("a template update reaches an existing space's playbooks", () => {
       templateElement: V2_PLAYBOOKS[0],
       packageSlug: SLUG,
       packageVersion: "h-v2",
-      installedAt: "2026-12-23T00:00:00.000Z",
     });
     expect(plan.applied).toContain("subjectProfile");
   });
@@ -470,35 +477,159 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Old review")).toHaveLength(1);
   });
 
-  it("a pod start that writes a playbook through `playbooks.update` still starts nothing", async () => {
-    const def = {
-      name: "No trigger",
-      goalTemplate: "Work",
-      subjectProfile: { profileSlug: "deal" },
-    };
+  it("a pod start writes no text the template changed; one that is as the template says counts as reached", async () => {
+    const def = { name: "No trigger", goalTemplate: "Work" };
     const id = await insertInstalled(def);
+    const before = await fullRow(id);
     h.converged = [];
-    h.atStart = [];
+    const start = (goalTemplate: string) =>
+      reconcileWorkspacePlaybooksToTemplate({
+        workspaceId: WS,
+        userId: OWNER,
+        templatePlaybooks: [{ ...def, goalTemplate }],
+        packageSlug: SLUG,
+        packageVersion: "h-v2",
+        installedAt: new Date().toISOString(),
+      });
+    const report = await start("Work harder");
+    expect(report.failed).toEqual([]);
+    expect(report.results[0]).toMatchObject({
+      kind: "held",
+      applied: [],
+      held: ["goalTemplate"],
+    });
+    expect(playbookReportConverged(report)).toBe(false);
+    expect(await fullRow(id)).toEqual(before);
+    expect(h.converged).toEqual([]);
+    expect(playbookReportConverged(await start("Work"))).toBe(true);
+  });
+
+  it("an update gives only the permissions it adds: one a person took away stays away", async () => {
+    await h.client!.exec(
+      `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+    );
+    const skill = async (name: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into skills (id, user_id, name, category) values ($1,$2,$3,'x')`,
+        [id, OWNER, name]
+      );
+      return id;
+    };
+    const [mail, calendar] = [
+      await skill("send_mail_k"),
+      await skill("calendar_k"),
+    ];
+    const def = (...tools: string[]) => ({
+      name: "Plan the day",
+      goalTemplate: "Plan",
+      tools,
+    });
+    const id = await insertInstalled(def("send_mail_k"));
+    const setTools = (tools: string[]) =>
+      q(`update playbooks set tools = $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify(tools),
+      ]);
+    await setTools(["send_mail_k"]);
+    const granted = async () =>
+      (
+        (await q(`select to_id from links where from_id = $1`, [id]))
+          .rows as Array<{ to_id: string }>
+      )
+        .map((r) => r.to_id)
+        .sort();
+    const apply = async (...tools: string[]) => {
+      const res = await buildApp().request("/packages/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          _meta: { slug: SLUG, version: "h-v3" },
+          workspaceName: "CRM",
+          profiles: [{ slug: "deal", displayName: "Deal" }],
+          playbooks: [def(...tools)],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+    };
+    // The person took the mail permission away: the page says what is added.
+    const plan = planPlaybookReconcile({
+      row: await fullRow(id),
+      templateElement: def("send_mail_k", "calendar_k"),
+      packageSlug: SLUG,
+      packageVersion: "h-v3",
+    });
+    expect(plan.toolsAdded).toEqual(["calendar_k"]);
+    await apply("send_mail_k", "calendar_k");
+    expect(await granted()).toEqual([calendar]);
+
+    // Their own list of tools is kept: nothing is given.
+    await q(`delete from links where from_id = $1`, [id]);
+    await setTools(["mine"]);
+    await apply("send_mail_k", "calendar_k", "another_k");
+    expect(await granted()).toEqual([]);
+
+    // An install that stopped before giving any owes them all, once.
+    await setTools(["send_mail_k", "calendar_k"]);
+    await q(
+      `update playbooks set metadata = jsonb_set(metadata, '{marketSource,grantsOwed}', 'true') where id = $1`,
+      [id]
+    );
+    await apply("send_mail_k", "calendar_k");
+    expect(await granted()).toEqual([mail, calendar].sort());
+    expect(
+      ((await fullRow(id)).metadata as { marketSource: object }).marketSource
+    ).not.toHaveProperty("grantsOwed");
+  });
+
+  it("a person's own playbook with the template's name: no start and no update touches it, and none is made beside it", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata, version)
+       values ($1,$2,$3,'Expert panel','My own way','active','is-agent','{}'::jsonb,1)`,
+      [id, WS, OWNER]
+    );
+    const before = await fullRow(id);
+    const panel = {
+      name: "Expert panel",
+      goalTemplate: "Ask the experts",
+      description: "Ask several experts",
+      grants: ["search"],
+      activators: [{ on: "created", mode: "run" }],
+    };
+    h.converged = [];
     const report = await reconcileWorkspacePlaybooksToTemplate({
       workspaceId: WS,
       userId: OWNER,
-      templatePlaybooks: [
-        {
-          ...def,
-          subjectProfile: { profileSlug: "deal", statusProperty: "dealStage" },
-        },
-      ],
+      templatePlaybooks: [panel],
       packageSlug: SLUG,
-      packageVersion: "h-v2",
+      packageVersion: "h-v3",
       installedAt: new Date().toISOString(),
     });
-    expect(report.failed).toEqual([]);
-    expect(report.results[0]).toMatchObject({
-      kind: "updated",
-      applied: ["subjectProfile"],
+    expect(report.results[0]).toMatchObject({ kind: "yours", applied: [] });
+    // Nothing waits for it: the update can finish.
+    expect(playbookReportConverged(report)).toBe(true);
+
+    const res = await buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v3" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks: [panel],
+      }),
     });
-    expect(h.atStart).toEqual([id]);
+    const body = (await res.json()) as { playbooks?: unknown[] };
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    expect(body.playbooks).toEqual([{ name: "Expert panel", status: "yours" }]);
+    expect(await fullRow(id)).toEqual(before);
+    expect((await rowsByName()).get("Expert panel")).toHaveLength(1);
+    expect(
+      (await q(`select * from links where from_id = $1`, [id])).rows
+    ).toEqual([]);
     expect(h.converged).toEqual([]);
+    await q(`delete from playbooks where id = $1`, [id]);
   });
 
   it("a link declared before the playbook it follows is compiled once that one is installed", async () => {
@@ -803,7 +934,11 @@ describe("a playbook that changes template, or leaves one", () => {
     more: { userId?: string; removedItems?: unknown } = {}
   ) => ({
     workspaceId: WS,
+    packageSlug: SLUG,
     items: await readTemplateItems({
+      automations: undefined,
+      capabilities: undefined,
+      rules: undefined,
       workspaceId: WS,
       packageSlug: SLUG,
       definition: {},
@@ -815,7 +950,6 @@ describe("a playbook that changes template, or leaves one", () => {
   const take = (spaces: Array<Awaited<ReturnType<typeof itemsOf>>>) =>
     applyItemChoices({
       userId: OWNER,
-      packageSlug: SLUG,
       ids: spaces.flatMap(({ items }) => itemChoices(items).map((c) => c.id)),
       spaces,
     });
@@ -960,7 +1094,6 @@ describe("a playbook that changes template, or leaves one", () => {
     const ids = [move.id, `carry:automation:${taken}`];
     const warnings = await applyItemChoices({
       userId: OWNER,
-      packageSlug: SLUG,
       ids,
       spaces: [waits],
     });
@@ -999,6 +1132,9 @@ describe("a playbook that changes template, or leaves one", () => {
       [randomUUID(), MARKETING, OWNER]
     );
     const items = await readTemplateItems({
+      automations: undefined,
+      capabilities: undefined,
+      rules: undefined,
       workspaceId: WS,
       packageSlug: SLUG,
       definition: {

@@ -1,15 +1,26 @@
 /**
  * Proposal Reviewed Notifier Worker
  *
- * When a proposal is approved or rejected, posts a system message back to
- * the channel where the proposal originated so agents waiting for approval
- * can continue their work.
+ * When a proposal is approved, rejected or withdrawn, posts a system message
+ * back to the channel where the proposal originated (`threadId`, else its
+ * source message's channel), else to its session's room, so the room records
+ * it and agents waiting for approval can continue their work.
  */
 
 import type PgBoss from "pg-boss";
-import { db, proposals, messages, eq } from "@synap/database";
-import { MessageRole } from "@synap/database/schema";
-import { randomUUID, createHash } from "crypto";
+import {
+  db,
+  proposals,
+  messages,
+  focusSessions,
+  computeMessageHash,
+  MessageRole,
+  MessageAuthorType,
+  MessageCategory,
+  eq,
+} from "@synap/database";
+import { EventNames } from "@synap-core/types/events";
+import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { createLogger } from "@synap-core/core";
 import {
   resolveObjectNoun,
@@ -19,16 +30,6 @@ import {
 const logger = createLogger({ module: "proposal-reviewed-notifier" });
 
 export const PROPOSAL_REVIEWED_NOTIFY_QUEUE = "proposal-reviewed-notify";
-
-function computeDedupKey(
-  proposalId: string,
-  channelId: string,
-  status: string
-): string {
-  return createHash("sha256")
-    .update(JSON.stringify({ proposalId, channelId, status }))
-    .digest("hex");
-}
 
 /**
  * Proposals whose own kind has a plain word of its own: the dev-loop gates
@@ -61,9 +62,36 @@ export function reviewedProposalKind(p: {
   return `${kind} ${noun}`;
 }
 
-/** The room line: "Deploy approved. You may continue your work." */
+/**
+ * The room line: "Deploy approved. You may continue your work." A withdrawal
+ * lets nobody continue: "Deploy withdrawn".
+ */
 export function proposalReviewedLine(kind: string, status: string): string {
+  if (status === "withdrawn") return `${kind} withdrawn`;
   return `${kind} ${status.replace(/_/g, " ")}. You may continue your work.`;
+}
+
+/** Fire-and-forget realtime emit via the bridge (as `proactive-post`). */
+function emitRealtimeEvent(payload: {
+  event: string;
+  data: Record<string, unknown>;
+  channelId: string;
+  userId: string;
+}): void {
+  const realtimeUrl = process.env.REALTIME_URL || "http://localhost:4001";
+  fetch(`${realtimeUrl}/bridge/emit`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(process.env.BRIDGE_SECRET
+        ? { "X-Bridge-Secret": process.env.BRIDGE_SECRET }
+        : {}),
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5_000),
+  })
+    // empty-ok: only the live push is lost; the line is stored and the next read of the room shows it
+    .catch(() => {});
 }
 
 export async function handleProposalReviewedNotify(
@@ -82,6 +110,7 @@ export async function handleProposalReviewedNotify(
         targetType: proposals.targetType,
         targetId: proposals.targetId,
         proposalType: proposals.proposalType,
+        sessionId: proposals.sessionId,
       })
       .from(proposals)
       .where(eq(proposals.id, proposalId))
@@ -104,6 +133,15 @@ export async function handleProposalReviewedNotify(
       channelId = msg?.channelId ?? null;
     }
 
+    if (!channelId && proposal.sessionId) {
+      const [session] = await db
+        .select({ channelId: focusSessions.channelId })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, proposal.sessionId))
+        .limit(1);
+      channelId = session?.channelId ?? null;
+    }
+
     if (!channelId) {
       logger.info(
         { proposalId },
@@ -117,16 +155,31 @@ export async function handleProposalReviewedNotify(
       status
     );
     const actorUserId = proposal.createdBy ?? proposal.agentUserId ?? "system";
-    const hash = computeDedupKey(proposalId, channelId, status);
+    // Keyed on the decision: a retry meets the primary key and writes nothing.
+    const messageId = deterministicUuidV5(
+      `proposal-reviewed:${proposalId}:${status}`
+    );
+    const hash = computeMessageHash(messageId, content);
+    const metadata = { proposalDecision: { proposalId, outcome: status } };
 
-    // Dedup: pg-boss may retry; skip if already notified
-    const [existing] = await db
-      .select({ id: messages.id })
-      .from(messages)
-      .where(eq(messages.hash, hash))
-      .limit(1);
+    const inserted = await db
+      .insert(messages)
+      .values({
+        id: messageId,
+        channelId,
+        role: MessageRole.SYSTEM,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content,
+        userId: actorUserId,
+        previousHash: "",
+        hash,
+        metadata: metadata as (typeof messages.$inferInsert)["metadata"],
+      })
+      .onConflictDoNothing({ target: messages.id })
+      .returning({ id: messages.id });
 
-    if (existing) {
+    if (inserted.length === 0) {
       logger.info(
         { proposalId, channelId },
         "Notification already sent — skipping"
@@ -134,13 +187,26 @@ export async function handleProposalReviewedNotify(
       return;
     }
 
-    await db.insert(messages).values({
-      id: randomUUID(),
+    emitRealtimeEvent({
+      event: EventNames.CHAT_MESSAGE,
+      data: {
+        threadId: channelId,
+        message: {
+          id: messageId,
+          threadId: channelId,
+          role: MessageRole.SYSTEM,
+          authorType: MessageAuthorType.BOT,
+          content,
+          userId: actorUserId,
+          timestamp: new Date(),
+          previousHash: "",
+          hash,
+          metadata,
+        },
+        userId: actorUserId,
+      },
       channelId,
-      role: MessageRole.SYSTEM,
-      content,
       userId: actorUserId,
-      hash,
     });
 
     logger.info(
