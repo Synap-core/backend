@@ -995,10 +995,20 @@ describe("the names a person takes", () => {
 
   it("the template failing after the renames: the same ticks go through again", async () => {
     const ids = (await choices()).map((c) => c.id);
+    // One page, sent twice: what it showed is the same both times.
+    const sent = {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: ids,
+      shownItems: ids,
+    };
     h.installFails = true;
-    await expect(update(ids)).rejects.toThrow(/could not be applied/);
+    await expect(applySent(person(), sent)).rejects.toThrow(
+      /could not be applied/
+    );
     h.installFails = false;
-    await update(ids);
+    await applySent(person(), sent);
     expect(await names()).toEqual(NEW);
     expect(h.installCalls).toHaveLength(1);
   });

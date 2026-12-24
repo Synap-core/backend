@@ -17,6 +17,11 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  ANOTHER_SPACE,
+  ASKER_CANNOT_MOVE,
+  THIS_SPACE,
+} from "./other-space-words.js";
+import {
   answerTemplateItems,
   applyTemplateNames,
   db,
@@ -79,6 +84,8 @@ import {
 } from "../package-updates/admin-asks.js";
 import {
   planItemMoves,
+  refusalOf,
+  withoutItsSpace,
   planRemovedItems,
   takeOverItem,
   withoutItemsElsewhere,
@@ -427,7 +434,9 @@ const offeredOf = (
       SAYS.moves
     ),
     ...of(
-      items.moves.flatMap((m) => m.own.filter((a) => a.refused === null)),
+      items.moves.flatMap((m) =>
+        m.own.filter((a) => a.refused === null && !a.unseen)
+      ),
       SAYS.own
     ),
     ...of(
@@ -879,9 +888,15 @@ export function answeredItems(
     names: of(items.names),
     left: of(items.left),
     reach: of(items.reach),
+    // A move keeps every automation it could take: what nobody ticked stays.
     moves: items.moves
-      .map((m) => ({ ...m, own: of(m.own) }))
-      .filter((m) => seen.has(m.id) || m.own.length > 0),
+      .filter((m) => seen.has(m.id) || of(m.own).length > 0)
+      .map((m) => ({
+        ...m,
+        own: m.own.map((a) =>
+          seen.has(a.id) ? a : { ...a, unseen: true as const }
+        ),
+      })),
     removed: of(items.removed),
   };
 }
@@ -896,6 +911,21 @@ export function assertShown(sent: {
   const unseen = (sent.acceptItems ?? []).filter((id) => !shown.has(id));
   if (unseen.length > 0) throw choicesMoved(unseen.length);
 }
+
+const forAll = (m: TemplateItemMove): TemplateItemMove =>
+  m.stays
+    ? { ...m, fromSpaceName: THIS_SPACE }
+    : withoutItsSpace(m, ANOTHER_SPACE);
+
+/** The items in words any reader may have, whichever spaces they are in. */
+export const forAnyReader = (items: TemplateItems): TemplateItems => ({
+  ...items,
+  moves: items.moves.map((m) => ({
+    ...forAll(m),
+    refused: m.refused && ASKER_CANNOT_MOVE,
+  })),
+  doubles: items.doubles.map((d) => ({ ...d, spaceName: ANOTHER_SPACE })),
+});
 
 /**
  * The questions still open for the reader: ONLY boxes the page draws
@@ -920,8 +950,10 @@ export function itemsWaiting(
   );
   return itemChoices({
     ...items,
-    // Asked with its move: alone, only once the move is answered.
-    moves: items.moves.map((m) => (seen.has(m.id) ? m : { ...m, own: [] })),
+    // An automation is asked with its move and never waits alone: without a
+    // tick it stays where it is, and keeps running. These lines are kept on
+    // the space, for all its people: not the other space's words.
+    moves: items.moves.map((m) => ({ ...forAll(m), own: [] })),
     // One it no longer ships stays as it is: nothing waits on that.
     removed: [],
   })
@@ -929,9 +961,12 @@ export function itemsWaiting(
     .map((c) => `Waits for your choice: ${c.label}`);
 }
 
-/** What cannot come from another space: told, and nothing waits on it. */
+/**
+ * What cannot come from another space: told, and nothing waits on it. An
+ * approved request keeps it, for others: the page has the reason.
+ */
 export const movesRefused = (items: TemplateItems): string[] =>
-  items.moves.flatMap((m) =>
+  forAnyReader(items).moves.flatMap((m) =>
     m.refused === null
       ? []
       : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
@@ -1008,15 +1043,15 @@ async function renameTicked(
  * Write the ticked names and moves. Every rename lands, or none does. A left
  * item is answered on the space's record, which the template's own apply then
  * reads. The
- * moves then run one by one: one that stops leaves the earlier ones done, and
- * the same ticks sent again finish the rest. Returns what the person must
- * know after it (an approval that lapsed).
+ * moves then run one by one: one the pod refuses after all leaves the rest
+ * done. `warnings`: what the person must know after it (an approval that
+ * lapsed). `stayed`: the spaces a ticked move did not reach, still asked.
  */
 export async function applyItemChoices(input: {
   userId: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<string[]> {
+}): Promise<{ warnings: string[]; stayed: ReadonlySet<string> }> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -1047,19 +1082,48 @@ export async function applyItemChoices(input: {
     });
   }
   const warnings: string[] = [];
+  const stayed = new Set<string>();
   for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
-      warnings.push(
-        ...(await takeOverItem(move, {
-          workspaceId,
-          packageSlug,
-          userId: input.userId,
-          ticked,
-        }))
-      );
+      try {
+        warnings.push(
+          ...(await takeOverItem(move, {
+            workspaceId,
+            packageSlug,
+            userId: input.userId,
+            ticked,
+          }))
+        );
+      } catch (err) {
+        // It changed since `assertMovable`. The rest is written: say so.
+        if (!(err instanceof TRPCError)) throw err;
+        stayed.add(workspaceId);
+        warnings.push(
+          `"${move.from}" did not come here, and stays in ${move.fromSpaceName}: ${err.message} The other changes you ticked were made.`
+        );
+      }
     }
-  return warnings;
+  return { warnings, stayed };
+}
+
+/** Throws when the pod would refuse a ticked move. Before the first write. */
+export async function assertMovable(
+  userId: string,
+  spaces: readonly SpaceTemplateItems[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  for (const { workspaceId, items } of spaces)
+    for (const move of items.moves) {
+      if (!ticked.has(move.id)) continue;
+      const refused = await refusalOf(move, { workspaceId, userId, ticked });
+      if (refused !== null)
+        throw packageUpdateRefusal(
+          "CONFLICT",
+          "CANNOT_OPEN",
+          `"${move.from}" cannot come here as you ticked it: ${refused} Nothing was written.`
+        );
+    }
 }
 
 /**

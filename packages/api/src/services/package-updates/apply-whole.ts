@@ -71,6 +71,7 @@ import {
   schedulesLeftOn,
   answeredItems,
   assertItemChoices,
+  assertMovable,
   assertShown,
   itemsWaiting,
   choicesMoved,
@@ -324,6 +325,7 @@ async function applyUnderLock(
       waiting.flatMap(({ items }) => items.reach),
       new Set(ids)
     );
+    await assertMovable(userId, waiting, new Set(ids));
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -334,20 +336,26 @@ async function applyUnderLock(
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.
-    if (input.acceptItems)
-      warnings.push(
-        ...(await applyItemChoices({
-          userId,
-          ids,
-          // Only what was on their page is answered.
-          spaces: (await readItems()).map((s) => ({
-            ...s,
-            items: answeredItems(s.items, input),
-          })),
-        }))
-      );
-    /** Did their page show every question this space still has? */
+    let stayed: ReadonlySet<string> = new Set();
+    if (input.acceptItems) {
+      const made = await applyItemChoices({
+        userId,
+        ids,
+        // Only what was on their page is answered.
+        spaces: (await readItems()).map((s) => ({
+          ...s,
+          items: answeredItems(s.items, input),
+        })),
+      });
+      warnings.push(...made.warnings);
+      stayed = made.stayed;
+    }
+    /**
+     * Did their page show every question this space still has? A move that was
+     * refused as it was made is one again.
+     */
     const answersAll = (workspaceId: string) =>
+      !stayed.has(workspaceId) &&
       waiting.every(
         (s) =>
           s.workspaceId !== workspaceId ||
@@ -611,6 +619,7 @@ async function fileSpaceUpdate(
           installedVersion: pkg.installedVersion,
           targetVersion: expectedVersion,
           body: body as unknown as Record<string, unknown>,
+          anyReader: true,
         });
     const filed = await proposeTemplateApply({
       userId,
