@@ -259,6 +259,33 @@ describe("readSourceItems", () => {
     expect(again).toMatchObject({ ok: true, items: [] });
   });
 
+  it("a cursor carries its window: paging with the cursor alone keeps `since`, and a different `since` is refused", async () => {
+    // A 90-day window holds "Sixty"; the 7-day default does not. Page one
+    // names the window, every later page passes the cursor ONLY.
+    const first = await read({ since: ago(90 * DAY), limit: 3 });
+    if (!first.ok) throw new Error(first.error);
+    const seen = first.items.map((i) => i.title);
+    let cursor = first.nextCursor ?? undefined;
+    for (let guard = 0; cursor && guard < 10; guard++) {
+      const out = await read({ cursor, limit: 3 });
+      if (!out.ok) throw new Error(out.error);
+      seen.push(...out.items.map((i) => i.title));
+      cursor = out.nextCursor ?? undefined;
+    }
+    expect(seen).toContain("Sixty");
+    expect(new Set(seen).size).toBe(seen.length);
+
+    // The same window passed again is accepted; another one is refused.
+    const same = await read({
+      since: ago(90 * DAY),
+      cursor: first.nextCursor!,
+    });
+    expect(same.ok).toBe(true);
+    expect(
+      await read({ since: ago(DAY), cursor: first.nextCursor! })
+    ).toMatchObject({ ok: false, reason: "bad_cursor" });
+  });
+
   it("is not found for a missing source, another user's, the relay credential; a bad cursor is refused", async () => {
     for (const sourceConfigId of [id(), SRC_OTHER, SRC_RELAY, "nope"]) {
       expect(await read({ sourceConfigId })).toMatchObject({

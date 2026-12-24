@@ -82,6 +82,7 @@ import {
   useProviderConnect,
 } from "../../../../_lib/connect/provider-connect";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
+import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
   backHref,
   capRows,
@@ -698,6 +699,7 @@ function VaultKeyForm({
   onBack: () => void;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
+  const tk = useT(KEY_USE_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
   const refusalWords = useRefusalWords();
@@ -716,19 +718,45 @@ function VaultKeyForm({
   );
   const [key, setKey] = useState("");
   const [tried, setTried] = useState(false);
+  // What saving the key did to the service's tools, said before moving on.
+  const [saved, setSaved] = useState<{ line: KeyUseLine; href: string } | null>(
+    null
+  );
   const add = trpc.capabilities.credentials.add.useMutation({
     onSuccess: (made) => {
       setKey("");
       void utils.connectors.intakeOffers.invalidate();
       void utils.connectors.sources.invalidate();
       void utils.capabilities.catalog.invalidate();
-      router.push(doneHref({ kind: "source", sourceId: made.id }));
+      const href = doneHref({ kind: "source", sourceId: made.id });
+      const line = keyUseLine(made.keyUse);
+      if (line) setSaved({ line, href });
+      else router.push(href);
     },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
   const call = vaultKeyCall(offer, key);
   const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
   const label = param?.label ?? t("vault.key");
+  if (saved) {
+    return (
+      <>
+        <p role="status" className="type-caption text-foreground/80">
+          {tk(`keyUse.${saved.line}`, { service: offer.name })}
+        </p>
+        <div>
+          <Button
+            color="primary"
+            radius="md"
+            className="min-h-11"
+            onPress={() => router.push(saved.href)}
+          >
+            {tk("keyUse.continue")}
+          </Button>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {param?.obtain && (

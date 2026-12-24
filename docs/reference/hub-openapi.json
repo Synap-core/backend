@@ -27179,7 +27179,7 @@
         },
         "responses": {
           "200": {
-            "description": "Created credential",
+            "description": "Created credential, and which tools now read it",
             "content": {
               "application/json": {
                 "schema": {
@@ -27201,7 +27201,48 @@
                       "type": "string",
                       "enum": ["connected", "needs_reauth"]
                     },
-                    "persisted": { "type": "boolean" }
+                    "persisted": { "type": "boolean" },
+                    "keyUse": {
+                      "type": "object",
+                      "properties": {
+                        "repointed": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "proposed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "proposalId": { "type": "string" }
+                            },
+                            "required": ["toolId", "proposalId"]
+                          }
+                        },
+                        "keptFixedKey": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "failed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "reason": { "type": "string" }
+                            },
+                            "required": ["toolId", "reason"]
+                          }
+                        }
+                      },
+                      "required": [
+                        "repointed",
+                        "proposed",
+                        "keptFixedKey",
+                        "failed"
+                      ]
+                    }
                   },
                   "required": [
                     "id",
@@ -27214,7 +27255,8 @@
                     "isPodWide",
                     "provider",
                     "health",
-                    "persisted"
+                    "persisted",
+                    "keyUse"
                   ]
                 }
               }
