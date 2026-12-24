@@ -6817,9 +6817,12 @@ export interface WorkspaceSettings {
 		admin?: {
 			at: string;
 			by: string;
+			/** Ids of the boxes they answered, and of those they ticked. */
+			choices?: string[];
 			id: string;
 			lines: string[];
 			said: "no" | "yes";
+			ticked?: string[];
 		};
 		owner?: {
 			at: string;
@@ -17405,15 +17408,19 @@ export interface SpaceToName {
  */
 export interface PackageUpdatePart {
 	id: string;
+	/** What nobody touched: a yes takes all of it. */
 	lines: string[];
+	/** What a person of the space removed or changed, or may have. */
+	choices?: PackageUpdateItemChoice[];
 }
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own
  * yes; `already`, another admin answered first and it is done;
- * `already-waits`, they did and the owner's part still waits; `unfinished`, still offered.
+ * `already-waits`, they did and the owner's part still waits; `unfinished`,
+ * still offered; `partly`, kept, and the boxes they did not see still wait.
  */
 export interface PackageUpdatePartResult {
-	outcome: "added" | "agreed" | "already" | "already-waits" | "left-out" | "unfinished";
+	outcome: "added" | "agreed" | "already" | "already-waits" | "left-out" | "partly" | "unfinished";
 	warning?: string;
 }
 export interface PackageUpdateList {
@@ -18635,10 +18642,12 @@ export interface TemplateItemsSeen {
 		label: string;
 		/** What it says here, as the record keeps it: a yes takes the template's. */
 		now?: string;
+		/** The line in the template's words alone, when `label` has a person's. */
+		plain?: string;
+		/** What the template says there: a no holds until it changes. */
+		says?: string;
 		/** A yes changes what other spaces read too, or may. */
 		shared?: true;
-		/** What the template says there. Only when read for the record. */
-		says?: string;
 		why: TemplateItemLeft;
 	}>;
 	/**
@@ -68171,8 +68180,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		answerPart: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				acceptItems?: string[] | undefined;
 				answer: "no" | "yes";
 				id: string;
+				shownItems?: string[] | undefined;
 			};
 			meta: object;
 			output: PackageUpdatePartResult;
