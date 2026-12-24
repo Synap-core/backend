@@ -39,6 +39,8 @@ import {
   templateLinkWords,
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
+  leaveOutDeletedTypes,
+  withoutAutomationsOn,
 } from "@synap/database";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
@@ -253,7 +255,22 @@ export async function previewSpaceTemplateUpdate(input: {
       userId: input.userId,
     });
     // As the apply: an item that waits in another template is not made here.
-    const applied = withoutItemsElsewhere(layerTwo, items.moves);
+    // Nor is one that follows a type deleted on this pod.
+    const { types } = await leaveOutDeletedTypes(db, {
+      definition: layerOne,
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+    });
+    const elsewhere = withoutItemsElsewhere(layerTwo, items.moves);
+    const applied = {
+      ...elsewhere,
+      ...(elsewhere.automations
+        ? {
+            automations: withoutAutomationsOn(elsewhere.automations, types)
+              .kept,
+          }
+        : {}),
+    };
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,

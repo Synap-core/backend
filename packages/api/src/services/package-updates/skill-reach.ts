@@ -6,8 +6,11 @@
  *   readSkillReach   what the update of these capabilities leaves narrow. The
  *                    page's boxes, the approval card's lines and the write all
  *                    come from it.
- *   widenSkills      writes the ticked ones, and nothing else on the skill.
+ *   widenSkills      writes the ticked ones. "In every space" opens the skill
+ *                    with what it needs to run (`openSkillEverywhere`).
+ *   assertWidenable  the same, asked before an update writes anything.
  */
+import { TRPCError } from "@trpc/server";
 import {
   and,
   automations,
@@ -16,6 +19,7 @@ import {
   drizzleSql,
   eq,
   inArray,
+  isNotNull,
   isNull,
   links,
   liveLinkWhere,
@@ -25,6 +29,10 @@ import {
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import {
+  assertSkillsCanOpen,
+  openSkillEverywhere,
+} from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
   skillScopeAfterApply,
@@ -84,7 +92,7 @@ export function skillReachOf(
         skillId: skill.id,
         label:
           def.scope === "pod"
-            ? `Skill "${skill.name}" can be used in every space`
+            ? `Skill "${skill.name}" can be used in every space, and its capability's tools with it`
             : `Skill "${skill.name}" can be used by everyone in its space`,
         set: { scope: def.scope as SkillScope },
       });
@@ -281,12 +289,90 @@ export async function answerMissingAutomations(
   }
 }
 
+/** One that opens a skill to every space, with what it needs. */
+const opensEverywhere = (
+  r: SkillReach
+): r is Extract<SkillReach, { skillId: string }> & {
+  set: { scope: SkillScope };
+} => "set" in r && "scope" in r.set && r.set.scope === "pod";
+
+/**
+ * What belongs to one space keeps its capability there. So a skill of it is
+ * not opened by an update that also makes a playbook or an automation: said
+ * before the first write, or the update would stop half way.
+ */
+export async function assertNothingMadeBeside(
+  ref: CapabilityRef,
+  reach: readonly SkillReach[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  if (!reach.some((r) => ticked.has(r.id) && opensEverywhere(r))) return;
+  const containers = await db
+    .select({ id: capabilities.id, metadata: capabilities.metadata })
+    .from(capabilities)
+    .where(
+      and(
+        inArray(capabilities.id, [...ref.containerIds]),
+        isNotNull(capabilities.workspaceId)
+      )
+    );
+  if (containers.length === 0) return;
+  const definition = ref.definition ?? (await catalogCapability(ref.slug));
+  const def = (definition?.capability ?? definition ?? {}) as {
+    automations?: Array<{ name: string }>;
+    playbooks?: unknown[];
+  };
+  // Stays away: one they deleted, or may have and did not tick now. Any other
+  // is made, or is here and joins the capability.
+  const left = new Set(
+    reach.flatMap((r) =>
+      "automation" in r && !ticked.has(r.id)
+        ? [`${r.automation.containerId}:${r.automation.name}`]
+        : []
+    )
+  );
+  const makes =
+    !!def.playbooks?.length ||
+    containers.some(({ id, metadata }) =>
+      (def.automations ?? []).some(
+        ({ name }) =>
+          whyAutomationLeft(readAutomationsGiven(metadata), name) !== "given" &&
+          !left.has(`${id}:${name}`)
+      )
+    );
+  if (makes)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "This update also sets up playbooks or automations, which belong to one space, so its skill can't be opened to every space. Untick it and accept again. Nothing was written.",
+    });
+}
+
+/** Throws when the ticked lines could not all be written, naming why. */
+export async function assertWidenable(
+  userId: string,
+  reach: readonly SkillReach[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  await assertSkillsCanOpen({
+    skillIds: reach.flatMap((r) =>
+      ticked.has(r.id) && opensEverywhere(r) ? [r.skillId] : []
+    ),
+    userId,
+  });
+}
+
+/** `userId`: the person who ticked them. */
 export async function widenSkills(
+  userId: string,
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
   for (const r of reach)
-    if ("set" in r && ticked.has(r.id))
+    if (!("set" in r) || !ticked.has(r.id)) continue;
+    else if (opensEverywhere(r))
+      await openSkillEverywhere({ skillId: r.skillId, userId });
+    else
       await db
         .update(skills)
         .set({ ...r.set, updatedAt: new Date() })

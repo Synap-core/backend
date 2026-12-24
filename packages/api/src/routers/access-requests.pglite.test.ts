@@ -38,6 +38,8 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -122,9 +124,15 @@ import {
 import { accessRouter } from "./access.js";
 import {
   noteAccessRefusal,
+  registerSessionRefusalBlocker,
   resetRefusalWindow,
   REFUSAL_WINDOW_MS,
 } from "../services/access-requests/refusals.js";
+import {
+  accessBlockReactor,
+  raiseAccessBlock,
+} from "../services/access-requests/access-block.js";
+import { readOpenBlocks } from "../services/focus-sessions/session-blocks.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { accessHandlers } from "./mcp/handlers/access.js";
 import { refusalWithRequest } from "./mcp/refusal-request.js";
@@ -307,7 +315,19 @@ const T0 = Date.parse("2026-11-29T08:00:00Z");
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
+    // The outbox and the session blocks are their migrations': their ids,
+    // order and open-row uniqueness are what an owe and a block rely on.
+    if (value === schema.eventOutbox || value === schema.sessionBlocks)
+      continue;
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+  }
+  for (const file of ["0502_event_outbox.sql", "0572_session_blocks.sql"]) {
+    await h.client!.exec(
+      readFileSync(
+        resolve(__dirname, "../../../database/migrations", file),
+        "utf8"
+      )
+    );
   }
   // The one-open-request rule is the partial unique index, not the code.
   await h.client!.exec(
@@ -1581,5 +1601,86 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
       ]);
       expect(await rerun(w.macKey)).toEqual([]);
     });
+  });
+});
+
+describe("a session refused access is blocked until the person decides", () => {
+  const decidedFacts = async (requestId: string) =>
+    (
+      await h.client!.query<{ payload: { data: Record<string, unknown> } }>(
+        `select payload from event_outbox
+          where type = 'access_request.decided.completed'
+            and payload -> 'data' ->> 'requestId' = $1`,
+        [requestId]
+      )
+    ).rows.map((r) => r.payload.data);
+  const hear = (data: Record<string, unknown>) =>
+    accessBlockReactor.handler(
+      {
+        subjectType: "access_request",
+        action: "decided",
+        owedDelivery: "full",
+        data,
+      } as never,
+      {} as never
+    );
+  const liftedCauses = async (sessionId: string) =>
+    (
+      await h.client!.query<{ lifted_cause: string | null }>(
+        `select lifted_cause from session_blocks where session_id = $1`,
+        [sessionId]
+      )
+    ).rows.map((r) => r.lifted_cause);
+
+  beforeAll(() => registerSessionRefusalBlocker(raiseAccessBlock));
+  afterAll(() => registerSessionRefusalBlocker(null));
+
+  async function refused() {
+    const w = await world();
+    const sid = await sessionOf(OWNER);
+    const note = () =>
+      runWithNamedSession(sid, () =>
+        noteAccessRefusal({
+          keyId: w.agentKey,
+          permissions: ["agent.read"],
+          door: "synap_list_agents",
+        })
+      );
+    const id = (await note())!;
+    return { ...w, sid, id, note };
+  }
+
+  it("Allow lifts the block; a repeated refusal and a redelivered decision change nothing", async () => {
+    const r = await refused();
+    const [block] = await readOpenBlocks([r.sid]);
+    expect(block).toMatchObject({
+      what: "access_refused",
+      agentUserId: r.agent,
+      liftedBy: "person",
+      fix: { door: "access-request:allow", ref: r.id },
+    });
+    expect("reason" in block!.why && block!.why.reason).toContain(
+      "Access refused"
+    );
+    resetRefusalWindow();
+    await r.note();
+    expect(await readOpenBlocks([r.sid])).toHaveLength(1);
+
+    // Its computer lacks the permission too: the Allow raises its limit.
+    await as(OWNER).requests.allow({ id: r.id, raiseComputer: true });
+    const [fact] = await decidedFacts(r.id);
+    expect(fact).toMatchObject({ status: "allowed", decidedByUserId: OWNER });
+    await hear(fact!);
+    await hear(fact!);
+    expect(await readOpenBlocks([r.sid])).toEqual([]);
+    expect(await liftedCauses(r.sid)).toEqual(["door_used"]);
+  });
+
+  it("Not now lifts it too: its door is gone", async () => {
+    const r = await refused();
+    await as(OWNER).requests.dismiss({ id: r.id });
+    const [fact] = await decidedFacts(r.id);
+    await hear(fact!);
+    expect(await liftedCauses(r.sid)).toEqual(["cleared_by_fact"]);
   });
 });

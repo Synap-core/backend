@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
@@ -20430,6 +20431,29 @@ export interface ServedEventDefinition extends Omit<EventDefinition, "filterKeys
 	payloadSchema: Record<string, unknown>;
 }
 declare const OperationalEventTypes: {
+	readonly ACCESS_REQUEST_DECIDED: {
+		readonly class: "fact";
+		readonly description: "A person allowed or dismissed an access request.";
+		readonly domain: "Access";
+		readonly label: "Access request decided";
+		readonly payload: import("zod").ZodObject<{
+			decidedByUserId: import("zod").ZodString;
+			requestId: import("zod").ZodString;
+			status: import("zod").ZodEnum<{
+				allowed: "allowed";
+				dismissed: "dismissed";
+			}>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the request";
+			readonly type: "access_request";
+		};
+		readonly type: "access_request.decided.completed";
+		readonly waitable: true;
+	};
 	readonly AGENT_ADD_QUEUED: {
 		readonly class: "fact";
 		readonly description: "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).";
@@ -21578,6 +21602,7 @@ declare const OperationalEventTypes: {
 			fix: import("zod").ZodNullable<import("zod").ZodObject<{
 				door: import("zod").ZodString;
 				label: import("zod").ZodString;
+				ref: import("zod").ZodOptional<import("zod").ZodString>;
 			}, import("zod/v4/core").$strip>>;
 			liftedBy: import("zod").ZodString;
 			openedAt: import("zod").ZodString;

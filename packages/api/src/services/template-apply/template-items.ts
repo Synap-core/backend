@@ -22,6 +22,7 @@ import {
   db,
   eq,
   isUniqueViolation,
+  leaveOutDeletedTypes,
   readTemplateNames,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
@@ -29,6 +30,7 @@ import {
   templateItemKey,
   type TemplateItemLeft,
   type WorkspaceDefinitionInput,
+  withoutAutomationsOn,
   rememberDeclinedItems,
   TemplateNameMovedError,
   WorkspaceIdentityConflictError,
@@ -115,7 +117,7 @@ async function readLeftItems(
   definition: TemplateNamesSource,
   body: Pick<
     Parameters<typeof readTemplateItems>[0],
-    "playbooks" | "automations" | "rules"
+    "playbooks" | "automations" | "rules" | "userId"
   >
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
@@ -131,6 +133,7 @@ async function readLeftItems(
   const report = await reconcileWorkspaceFromDefinition({
     workspaceId,
     userId: ws.ownerId,
+    ...(body.userId ? { reader: body.userId } : {}),
     definition: definition as WorkspaceDefinitionInput,
     installedByPackage: packageSlug,
     accepted: "update",
@@ -144,7 +147,14 @@ async function readLeftItems(
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here: Record<string, string> = { ...items.held, ...items.added };
   const rowOf = new Map<string, string>();
-  for (const automation of body.automations ?? []) {
+  // One on a deleted type is asked about once the type is back.
+  const { types } = await leaveOutDeletedTypes(db, {
+    definition: definition as WorkspaceDefinitionInput,
+    workspaceId,
+    userId: body.userId ?? ws.ownerId,
+  });
+  const { kept } = withoutAutomationsOn(body.automations ?? [], types);
+  for (const automation of kept) {
     const key = templateItemKey.automation(automation);
     const { row, verdict } = await judgeTemplateAutomation({
       workspaceId,
@@ -334,6 +344,7 @@ export async function readTemplateItems(input: {
         moved.moves
       ),
       rules: input.rules,
+      userId: input.userId,
     }
   );
   const reach = (
@@ -530,6 +541,8 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
 }
 
 const LEFT_NOTE: Record<TemplateItemLeft, string> = {
+  deleted:
+    "Removed on this pod. A yes brings it back, also in the spaces that used it",
   removed: "Removed here: tick it to bring it back",
   unsure: "New, or removed here: tick it if you want it",
   access:
@@ -690,7 +703,7 @@ export async function applyItemChoices(input: {
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
     await answerMissingAutomations(items.reach, ticked);
-    await widenSkills(items.reach, ticked);
+    await widenSkills(input.userId, items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [
         ...items.names.filter((n) => n.outcome === "offered"),

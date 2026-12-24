@@ -44,6 +44,10 @@ import {
   addTemplateGiven,
   templateItemKey,
   firstInstallMark,
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
+  sayLeftOut,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -78,6 +82,8 @@ export type ComposeReport = ReconcileReport & {
    * is the caller's to stamp, through `finishTemplateApply`.
    */
   identityStamped?: boolean;
+  /** What a first install left out: its types were deleted on this pod. */
+  leftOut?: LeftOutItems;
   /**
    * The overlay pack recorded in the target's `installedPacks` and the version
    * it is being applied at — NOT written to the ledger here (the entry keeps
@@ -244,7 +250,20 @@ export async function composeOntoBaseWorkspace(
       packageSlug: overlaySlug,
       views: definition.views,
     });
-    const applied = withoutItemsElsewhere(definition, moves);
+    // The first time this package lands here brings all of it.
+    const firstInstall = !(
+      landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
+    );
+    const here = withoutItemsElsewhere(definition, moves);
+    // But a type a person deleted on this pod, and what shows it.
+    const leftOut = firstInstall
+      ? await leaveOutDeletedTypes(db, {
+          definition: here,
+          workspaceId: composeTargetWorkspaceId,
+          userId,
+        })
+      : undefined;
+    const applied = leftOut?.definition ?? here;
     // Before the first write: one that stops half way is offered again. With no
     // version nothing records its end, so nothing records its start.
     const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
@@ -272,12 +291,15 @@ export async function composeOntoBaseWorkspace(
       mergeCapabilities: true,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
-      // The first time this package lands here brings all of it.
-      accepted:
-        landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
-          ? "update"
-          : "install",
+      accepted: firstInstall ? "install" : "update",
     });
+    if (leftOut)
+      await sayLeftOut(db, {
+        report,
+        leftOut,
+        workspaceId: composeTargetWorkspaceId,
+        packageSlug: overlaySlug,
+      });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
       // keeps its previous version (or none when new); the finisher records
@@ -345,7 +367,7 @@ export async function composeOntoBaseWorkspace(
     }
     // Seeds — adopt what the base already holds, create only what is missing.
     // Per-seed failures are collected (never thrown), like the other doors.
-    const seedList = definitionSeedEntities(definition);
+    const seedList = definitionSeedEntities(applied);
     const pendingPack =
       recordPack && !stampIdentity && input.overlay?.version
         ? { slug: overlaySlug!, version: input.overlay.version }
@@ -354,6 +376,7 @@ export async function composeOntoBaseWorkspace(
       return {
         ...report,
         identityStamped: stampIdentity,
+        ...leftOutItems(leftOut),
         ...(pendingPack ? { pendingPack } : {}),
       };
     // The pass weighed each one, unless this is the space's own template.
@@ -364,9 +387,8 @@ export async function composeOntoBaseWorkspace(
       userId,
       workspaceId: composeTargetWorkspaceId,
       seeds: seedList,
-      relations: (
-        definition as { suggestedRelations?: DefinitionSeedRelation[] }
-      ).suggestedRelations,
+      relations: (applied as { suggestedRelations?: DefinitionSeedRelation[] })
+        .suggestedRelations,
       ...(weighed
         ? {
             mayCreate: (s: DefinitionSeedEntity) =>
@@ -388,6 +410,7 @@ export async function composeOntoBaseWorkspace(
       ...report,
       seeds,
       identityStamped: stampIdentity,
+      ...leftOutItems(leftOut),
       ...(pendingPack ? { pendingPack } : {}),
     };
   } catch (e) {
