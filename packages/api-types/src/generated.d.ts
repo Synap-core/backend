@@ -14829,6 +14829,8 @@ export interface ProposalReviewGraph {
 		description?: string;
 		/** The pod's evidence verdict — `belowAgentFloor` is the reviewer marker. */
 		evidence?: PlanProjectEvidence;
+		/** The pod project approval reuses; absent when it creates one. */
+		existingProjectId?: string;
 		name: string;
 		ref: string;
 		subjectEntityId?: string;
@@ -15781,6 +15783,11 @@ export interface CompositeCreateProjectOp {
 	 * not a plan (`isPlanOperation`).
 	 */
 	resilient?: true;
+	/**
+	 * Server-stamped on an import's project: the pod project of this name, which
+	 * approval REUSES. Readers say "reuse", never "create".
+	 */
+	existingProjectId?: string;
 }
 /**
  * A GOAL in the plan (pathway plan 368179d7, P7). Materialized through THE
