@@ -19,6 +19,7 @@ export const en = {
   "reconnect.why":
     "Synap’s access to your {service} account expired or was turned off. Sign in again to use it.",
   "connected.line": "Your {service} account is connected.",
+  "connected.manage": "Manage your {service} account",
   "waiting.mark": "Signing in",
   "waiting.line": "Waiting for your {service} sign-in…",
   "waiting.why":
@@ -76,6 +77,7 @@ export const fr: Catalog<typeof en> = {
   "reconnect.why":
     "L’accès de Synap à votre compte {service} a expiré ou a été coupé. Reconnectez-vous pour l’utiliser.",
   "connected.line": "Votre compte {service} est connecté.",
+  "connected.manage": "Gérer votre compte {service}",
   "waiting.mark": "Connexion en cours",
   "waiting.line": "En attente de votre connexion à {service}…",
   "waiting.why":

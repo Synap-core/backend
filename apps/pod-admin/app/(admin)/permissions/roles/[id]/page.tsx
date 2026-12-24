@@ -13,22 +13,27 @@
  *              (`grantRoles.update`, through `setAreaLevel`: the shared
  *              model narrows or widens exactly one area); Duplicate; Delete
  *              (`grantRoles.archive`), which never changes what was already
- *              given (a role is copied when it is given)
+ *              given (a role is copied when it is given). While agents hold
+ *              it exactly, "Also update the N agents that hold it" (on by
+ *              default) gives them a changed level too (`grantRoles.reapply`,
+ *              founder decision D2); customised agents are never touched
  *
  * Who holds it: the agents whose limits equal it today (`roles.ts`); a
  * failed read says so. The id is a preset id or a stored role's uuid; one
  * that is neither is "No such role" (gone), never an empty page.
  */
 
-import { addToast, Button, Input } from "@heroui/react";
+import { addToast, Button, Checkbox, Input } from "@heroui/react";
 import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
   areaLevelLabel,
+  parsePlace,
+  placeSpaceIds,
   setAreaLevel,
   toGrantRoleInput,
   type AccessAreaId,
@@ -70,6 +75,7 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
+import { useReapplyRole } from "../../../../_lib/presence/use-sensitive-actions";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
@@ -167,8 +173,89 @@ function RoleBody({
   const [description, setDescription] = useState(role.description);
   useEffect(() => setName(role.name), [role.name]);
   useEffect(() => setDescription(role.description), [role.description]);
+  const entry = data.holders.get(role.id);
+  const holders = entry?.holders ?? [];
+  // The agents an edit can follow: those that hold the role exactly.
+  const following = holders.filter(
+    (h) => h.kind === "agent" && h.state === "holds"
+  ).length;
+  const [alsoAgents, setAlsoAgents] = useState(true);
+  // Read at save time: the level control can call an earlier `save`, which
+  // would still see the box as it was when that render ran.
+  const alsoAgentsNow = useRef(true);
+  const chooseAlsoAgents = (on: boolean) => {
+    alsoAgentsNow.current = on;
+    setAlsoAgents(on);
+  };
+  const reapply = useReapplyRole();
+  // What the agents still hold when giving them the edit did not go through.
+  const [behind, setBehind] = useState<GrantRole["grant"] | null>(null);
+  const giveToAgents = async (previous: GrantRole["grant"]) => {
+    setBehind(null);
+    // Read through the one parse (a stored empty list is no place: none).
+    let previousSpaces: readonly string[] = [];
+    try {
+      previousSpaces = placeSpaceIds(parsePlace(previous, "key"));
+    } catch {
+      previousSpaces = [];
+    }
+    try {
+      const out = await reapply.mutateAsync({
+        id: role.id,
+        previous: {
+          permissions: [...previous.permissions],
+          ...(previousSpaces.length
+            ? { workspaceIds: [...previousSpaces] }
+            : {}),
+          ...(previous.projectIds?.length
+            ? { projectIds: [...previous.projectIds] }
+            : {}),
+          ...(previous.entityIds?.length
+            ? { entityIds: [...previous.entityIds] }
+            : {}),
+        },
+      });
+      const said = [
+        out.updated > 0 ? t("role.reapplied", { n: out.updated }) : null,
+        out.proposed > 0
+          ? t("role.reapply.proposed", { n: out.proposed })
+          : null,
+      ].filter((line): line is string => line !== null);
+      if (said.length > 0)
+        addToast({ title: said.join(" · "), color: "default" });
+      if (out.failed.length > 0)
+        addToast({
+          title: t("role.reapply.notUpdated", {
+            names: andList(
+              ta,
+              out.failed.map((a) => a.name ?? "")
+            ),
+          }),
+          color: "warning",
+        });
+    } catch (e) {
+      if (
+        redirectToLoginIfUnauthorized(
+          e as Parameters<typeof redirectToLoginIfUnauthorized>[0]
+        )
+      )
+        return;
+      setBehind(previous);
+      addToast({
+        title: t("role.reapply.failed"),
+        description: readableError((e as Error).message),
+        color: "danger",
+      });
+    } finally {
+      void utils.grantRoles.holders.invalidate();
+      void utils.access.invalidate();
+    }
+  };
   const update = trpc.grantRoles.update.useMutation({
-    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onSuccess: () => {
+      void utils.grantRoles.list.invalidate();
+      void utils.grantRoles.holders.invalidate();
+    },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
@@ -195,11 +282,17 @@ function RoleBody({
       next.description ?? description,
       { ...role.grant, permissions }
     );
-    update.mutate({
-      id: role.id,
-      ...input,
-      ...(role.uses ? { uses: [...role.uses] } : {}),
-    });
+    // A new name or line changes what nobody holds.
+    const previous = role.grant;
+    const follow = !!next.permissions && alsoAgentsNow.current && following > 0;
+    update.mutate(
+      {
+        id: role.id,
+        ...input,
+        ...(role.uses ? { uses: [...role.uses] } : {}),
+      },
+      follow ? { onSuccess: () => void giveToAgents(previous) } : undefined
+    );
   };
 
   const [deleting, setDeleting] = useState(false);
@@ -224,8 +317,6 @@ function RoleBody({
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
   const shownName = roleName(tr, role);
-  const entry = data.holders.get(role.id);
-  const holders = entry?.holders ?? [];
 
   return (
     <PageShell>
@@ -335,7 +426,7 @@ function RoleBody({
                   words={levelWords}
                   quiet="none"
                   mark={(l) => <LevelBars level={l} inherit />}
-                  isDisabled={update.isPending}
+                  isDisabled={update.isPending || reapply.isPending}
                   onChange={(l) =>
                     save({
                       permissions: setAreaLevel(
@@ -350,6 +441,22 @@ function RoleBody({
             </div>
           ))}
         </div>
+        {editable && following > 0 ? (
+          <Checkbox
+            size="sm"
+            isSelected={alsoAgents}
+            onValueChange={chooseAlsoAgents}
+            isDisabled={update.isPending || reapply.isPending}
+          >
+            {t("role.reapply", { n: following })}
+          </Checkbox>
+        ) : null}
+        {editable && behind ? (
+          <ResourceRowError
+            message={t("role.reapply.failed")}
+            onRetry={() => void giveToAgents(behind)}
+          />
+        ) : null}
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
           {/* A role that changes nothing has no writes to ask about. */}
           {changes ? (

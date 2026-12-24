@@ -436,6 +436,57 @@ export function normalizeServiceId(
   return (ALIAS_TO_ID.get(key) as ServiceId | undefined) ?? null;
 }
 
+/**
+ * GitHub is ONE source, connected through the Control Plane's VERIFIED
+ * code-host connection (finding 63c42dc7), never through a broker row: every
+ * GitHub provider key a catalog may name (`github`, `github-app`, ...) takes
+ * that path. ONE rule for the server (catalog, market connect) and pod admin.
+ */
+export function isCodeHostProvider(id: string | null | undefined): boolean {
+  if (!id) return false;
+  const key = id.toLowerCase();
+  return (
+    key === "github" ||
+    key.startsWith("github-") ||
+    normalizeServiceId(id) === "github"
+  );
+}
+
+/** Where the person lands after connecting GitHub when no page is named. */
+export const CODE_HOST_DEFAULT_RETURN_TO = "/sources";
+
+/** The pod admin areas a GitHub connect may bring the person back to. */
+const CODE_HOST_RETURN_AREAS = [
+  "sources",
+  "settings",
+  "marketplace",
+  "applications",
+  "agents",
+  "approvals",
+  "projects",
+  "proposal",
+  "review",
+  "home",
+  "connect",
+  "my-connections",
+];
+
+/**
+ * The page a GitHub connect returns to, or `null` when it is not one: a path
+ * of ONE pod admin area (allow-list), starting with a single `/`, never a
+ * host, scheme, backslash, control or space character, at most 256 long. The
+ * pod checks it when asked (`preferences.connectCodeHost`) and again when it
+ * redirects (`/admin/code-host`): the same rule, never a second copy.
+ */
+export function safeCodeHostReturnTo(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 256) return null;
+  const m = /^\/([a-z0-9-]+)(?:[/?#][\x21-\x7e]*)?$/.exec(raw);
+  if (!m || !CODE_HOST_RETURN_AREAS.includes(m[1]!)) return null;
+  // No `//` or `\` anywhere in the path part (an open-redirect shape).
+  if (/\/\/|\\/.test(raw)) return null;
+  return raw;
+}
+
 /** `nango://google-calendar` → `google-calendar`; `vault://<uuid>` names no service. */
 const CREDENTIAL_SERVICE = /^(?:nango|messaging|oauth):\/\/([a-z0-9._-]+)/i;
 

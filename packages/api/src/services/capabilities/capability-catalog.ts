@@ -41,6 +41,10 @@ import {
 } from "./capability-enable-link.js";
 import { resolveBroker } from "../../connectors/index.js";
 import {
+  isCodeHostNotConfigured,
+  readCodeHostConnections,
+} from "../github/code-host.js";
+import {
   declaredProviders,
   isProviderUnavailable,
 } from "./provider-availability.js";
@@ -715,7 +719,8 @@ export function deriveProviderConnection(
  */
 export async function loadProviderConnections(
   userId: string,
-  withAvailability = false
+  withAvailability = false,
+  withCodeHost = false
 ): Promise<
   Pick<
     ConnState,
@@ -753,7 +758,59 @@ export async function loadProviderConnections(
       providerAvailable = declaredProviders(declared.integrations);
     }
   }
+  if (withCodeHost) {
+    // GitHub is connected through the Control Plane's VERIFIED code-host
+    // connection, which the broker never lists: its state joins the same map
+    // under its provider key, so every reader answers from one place. A pod
+    // with no code host configured has nothing to read (not a fault); a failed
+    // read is recorded as a fault, never "not connected".
+    const host = await readCodeHostProviderState(userId);
+    if (host.connectionId)
+      providerConn.set(CODE_HOST_PROVIDER, host.connectionId);
+    if (host.configured) providerAvailable?.add(CODE_HOST_PROVIDER);
+    if (host.fault && !providerConnFault) providerConnFault = host.fault;
+  }
   return { providerConn, providerAvailable, providerConnFault, broker };
+}
+
+/** The provider key `code-host://github` is read under (one code host today). */
+export const CODE_HOST_PROVIDER = "github";
+
+/**
+ * Whether the person has a verified GitHub connection, read live from the
+ * Control Plane. `configured: false` = no code host on this pod (nothing to
+ * read); a failed read is `fault`, never "not connected".
+ */
+export async function readCodeHostProviderState(userId: string): Promise<{
+  configured: boolean;
+  connectionId: string | null;
+  fault: { reason: string; message: string } | null;
+}> {
+  try {
+    const read = await readCodeHostConnections({
+      podUserId: userId,
+      repositories: false,
+      timeoutMs: 5_000,
+    });
+    const first = read.connections[0];
+    return {
+      configured: true,
+      connectionId: first ? first.installationId : null,
+      fault: null,
+    };
+  } catch (err) {
+    if (isCodeHostNotConfigured(err)) {
+      return { configured: false, connectionId: null, fault: null };
+    }
+    return {
+      configured: true,
+      connectionId: null,
+      fault: {
+        reason: "code_host_read_failed",
+        message: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
 }
 
 /**
@@ -768,7 +825,7 @@ export async function loadConnState(
   vaultSecretIds: string[]
 ): Promise<ConnState> {
   const { providerConn, providerAvailable, providerConnFault, broker } =
-    await loadProviderConnections(userId, true);
+    await loadProviderConnections(userId, true, true);
 
   // Connection-health mirror (0229): which of this user's capability connections
   // have been marked `needs_reauth` by the dispatch auth-failure signal. Read from

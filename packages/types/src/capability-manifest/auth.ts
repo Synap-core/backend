@@ -536,6 +536,12 @@ export interface CapabilityAuth {
   kind: "provider" | "vault" | "mcp" | "none";
   /** kind provider: the Nango provider key. */
   provider?: string;
+  /**
+   * kind provider, via `code-host://`: the connection is the person's GitHub,
+   * verified by the Control Plane, not a broker account (the broker never
+   * lists it, so its state and setup do not come from the broker).
+   */
+  codeHost?: true;
   /** kind vault: the id of an existing `vault://<id>` secret. */
   secretId?: string;
   /** The binding of the tool (or preferred method) that decided `kind` (default static). */
@@ -665,6 +671,21 @@ function deriveFromCarriers(
     const p = callable(t);
     if (p?.scheme === "nango")
       return { required: true, kind: "provider", provider: p.target, ...of(t) };
+  }
+  // `code-host://github`: the person's GitHub, verified by the Control Plane.
+  // It needs a connection like a provider (the person signs in to GitHub), so
+  // it is a "provider" need; its live state comes from the code-host read, not
+  // the broker (`loadProviderConnections`).
+  for (const t of carriers) {
+    const p = callable(t);
+    if (p?.scheme === "code-host")
+      return {
+        required: true,
+        kind: "provider",
+        provider: p.target,
+        codeHost: true,
+        ...of(t),
+      };
   }
   for (const t of carriers) {
     const p = callable(t);
