@@ -53,7 +53,7 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // it marks bell rows and sends one room job keyed on the move, and moves
     // nothing, so it cannot extend a loop; capped, a decision deep in a
     // chain would stay in the bell.
-    underChainGuard: false,
+    
     alwaysOn: {
       why: "Without it a decided proposal would stay in your bell as if it still waited on you, and its room would never hear the decision.",
     },
