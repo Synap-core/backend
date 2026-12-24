@@ -816,9 +816,12 @@ async function secondVersion(
   }
 }
 
-async function answers(
-  slug: string
-): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
+async function answers(slug: string): Promise<{
+  acceptItems: string[];
+  /** The boxes the page drew: only one of them can become a no. */
+  shownItems: string[];
+  acceptDataChanges: string[];
+}> {
   const plan = await getPackageUpdatePlan(slug);
   // The changes to existing records: the page cannot go on without a yes.
   const acceptDataChanges = (plan.dataChanges?.items ?? [])
@@ -845,6 +848,7 @@ async function answers(
       folded: (c as { saidNo?: boolean }).saidNo === true,
     }))
   );
+  const shownItems = offered.map((c) => c.id);
   const hours = new Set<string>();
   for (const { row, playbook } of pausedIn(slug)) {
     const about = offered.filter((c) => c.label.includes(`"${playbook}"`));
@@ -858,6 +862,7 @@ async function answers(
           (c) => c.suggested || (boxes === "schedules" && hours.has(c.id))
         )
         .map((c) => c.id),
+      shownItems,
       acceptDataChanges,
     };
   const names = offered.flatMap((c) => {
@@ -867,7 +872,7 @@ async function answers(
       : [];
   });
   if (names.length > 0) leftEmpty.set(slug, names);
-  return { acceptItems: [], acceptDataChanges };
+  return { acceptItems: [], shownItems, acceptDataChanges };
 }
 
 /**
@@ -1453,6 +1458,7 @@ export function overlaySilentOnPath(
         slug: which,
         expectedVersion: pkg.latestVersion!,
         acceptItems: lines.filter((l) => l.suggested).map((l) => l.id),
+        shownItems: lines.map((l) => l.id),
       }
     )) as { warning?: string };
     writeSync(
