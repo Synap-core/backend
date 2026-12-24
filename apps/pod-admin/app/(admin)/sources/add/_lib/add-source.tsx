@@ -1101,7 +1101,10 @@ export function ConnectStep({
               </p>
             </>
           ) : (
-            <p className="type-body text-foreground" data-connect-member-wait="">
+            <p
+              className="type-body text-foreground"
+              data-connect-member-wait=""
+            >
               {t("connect.needsApprovalMember", { service: name })}
             </p>
           )}

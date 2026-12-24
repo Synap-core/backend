@@ -930,7 +930,9 @@ describe("readConnectParams", () => {
 
   it("a session alone, or a part missing, answers nothing", () => {
     expect(readConnectParams(q(`session=${SESSION}`)).ask).toBeNull();
-    expect(readConnectParams(q(`session=${SESSION}&label=Mail`)).ask).toBeNull();
+    expect(
+      readConnectParams(q(`session=${SESSION}&label=Mail`)).ask
+    ).toBeNull();
     expect(readConnectParams(q("label=Mail&fp=abc")).ask).toBeNull();
   });
 
@@ -1023,8 +1025,14 @@ describe("connectStepView", () => {
   });
   it("installProposalOf: link first, then the row, then the one seen", () => {
     const row = { kind: "pending_install", proposalIds: ["row"] } as never;
-    expect(installProposalOf({ proposalId: "link", connect: row, seen: "s" })).toBe("link");
-    expect(installProposalOf({ proposalId: null, connect: row, seen: "s" })).toBe("row");
-    expect(installProposalOf({ proposalId: null, connect: null, seen: "s" })).toBe("s");
+    expect(
+      installProposalOf({ proposalId: "link", connect: row, seen: "s" })
+    ).toBe("link");
+    expect(
+      installProposalOf({ proposalId: null, connect: row, seen: "s" })
+    ).toBe("row");
+    expect(
+      installProposalOf({ proposalId: null, connect: null, seen: "s" })
+    ).toBe("s");
   });
 });

@@ -547,7 +547,10 @@ export function installProposalOf(input: {
   seen: string | null;
 }): string | null {
   if (input.proposalId) return input.proposalId;
-  if (input.connect?.kind === "pending_install" && input.connect.proposalIds[0]) {
+  if (
+    input.connect?.kind === "pending_install" &&
+    input.connect.proposalIds[0]
+  ) {
     return input.connect.proposalIds[0];
   }
   return input.seen;

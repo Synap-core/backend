@@ -133,9 +133,9 @@ describe("readLandingParams", () => {
       proposalId: PROPOSAL,
       returnTo: "/review",
     });
-    expect(path.startsWith("/sources/add?step=service&service=google-mail")).toBe(
-      true
-    );
+    expect(
+      path.startsWith("/sources/add?step=service&service=google-mail")
+    ).toBe(true);
     const q = new URLSearchParams(path.split("?")[1]);
     expect(readLandingParams(q)).toEqual({
       service: "google-mail",

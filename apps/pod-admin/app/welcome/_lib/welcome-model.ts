@@ -28,10 +28,7 @@
  * "Finish setting up" line (`useMemberSetupFacts` gathers the facts).
  */
 
-import {
-  accountsView,
-  type AccountsRead,
-} from "./accounts-model";
+import { accountsView, type AccountsRead } from "./accounts-model";
 import { findProviderRow } from "../../_lib/connect/provider-connect-model";
 
 export const WELCOME_STEP_IDS = ["accounts", "apps", "ai", "access"] as const;
