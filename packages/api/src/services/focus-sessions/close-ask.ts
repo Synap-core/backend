@@ -53,6 +53,7 @@ import type {
 } from "@synap/jobs/workers/waits.js";
 import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
+import { findSlotIndex } from "./slot-keys.js";
 
 const logger = createLogger({ module: "close-ask" });
 
@@ -61,11 +62,7 @@ function slotIndexOf(
   outputs: readonly ExpectedOutput[],
   slot: { key?: string | null; label?: string | null }
 ): number {
-  if (slot.key) {
-    const byKey = outputs.findIndex((o) => o?.key === slot.key);
-    if (byKey >= 0) return byKey;
-  }
-  return slot.label ? outputs.findIndex((o) => o?.label === slot.label) : -1;
+  return findSlotIndex(outputs, slot);
 }
 
 /**

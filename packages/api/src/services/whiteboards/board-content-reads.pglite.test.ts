@@ -41,7 +41,8 @@ vi.mock("@synap/storage", () => ({
   storage: {
     downloadBuffer: async (key: string) => {
       const body = h.files.get(key);
-      if (body === undefined) throw new Error(`no file ${key}`);
+      if (body === undefined)
+        throw Object.assign(new Error(`no file ${key}`), { name: "NoSuchKey" });
       return Buffer.from(body, "utf-8");
     },
     upload: async (key: string, body: Buffer) => {
@@ -231,6 +232,8 @@ describe("a board saved whole", () => {
     });
     expectReferences(h.files.get("k/board"));
     expectReferences(h.files.get("version"));
+    // The file as it was is kept aside, once.
+    expect(h.files.get("k/board.original")).toBe(BODY);
   });
 
   it("takes no old list from a caller that still sends one", async () => {

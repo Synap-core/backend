@@ -23,6 +23,10 @@ import { viewsShownWhere } from "../services/extensions/hidden.js";
 import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
+  isStorageObjectNotFound,
+  keepBoardOriginal,
+} from "@synap/storage/interface";
+import {
   db,
   eq,
   and,
@@ -93,6 +97,7 @@ import {
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
 import {
+  boardBodyHoldsCopies,
   boardContentReferences,
   boardPlaceOf,
   boardRoomId,
@@ -529,6 +534,22 @@ const owedOf = (fact: EchoReceipt) => ({
   agentUserId: fact.agentUserId ?? null,
   sessionId: fact.sessionId ?? null,
 });
+
+/**
+ * Before a whole-board write replaces the stored file: a file that still holds
+ * the names of what is placed on it is kept aside, once.
+ */
+async function keepOriginalOfBoard(storageKey: string): Promise<void> {
+  let stored: Buffer;
+  try {
+    stored = await storage.downloadBuffer(storageKey);
+  } catch (error) {
+    if (isStorageObjectNotFound(error)) return;
+    throw error;
+  }
+  if (boardBodyHoldsCopies(stored.toString("utf-8")))
+    await keepBoardOriginal(storage, storageKey, stored);
+}
 
 /** A board's content as it is stored and served: references only. */
 function servedViewContent(type: string, content: unknown): unknown {
@@ -1751,6 +1772,7 @@ export const viewsRouter = router({
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),
@@ -2071,6 +2093,7 @@ export const viewsRouter = router({
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),

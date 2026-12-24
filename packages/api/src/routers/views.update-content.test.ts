@@ -68,7 +68,14 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("@synap/storage", () => ({
-  storage: { buildPath: vi.fn(), upload },
+  storage: {
+    buildPath: vi.fn(),
+    upload,
+    // No file yet: there is no original to keep.
+    downloadBuffer: vi.fn(async () => {
+      throw Object.assign(new Error("no key"), { name: "NoSuchKey" });
+    }),
+  },
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

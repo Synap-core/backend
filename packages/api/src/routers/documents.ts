@@ -21,6 +21,7 @@ import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 import {
   db,
   eq,
@@ -784,7 +785,9 @@ export const documentsRouter = router({
 
       // 4. Delete from storage (after the commit: no slow work in the write).
       if (document.storageKey) {
-        await storage.delete(document.storageKey);
+        const [key, ...copies] = withBoardCopies(document.storageKey);
+        await storage.delete(key!);
+        await Promise.allSettled(copies.map((copy) => storage.delete(copy)));
       }
       await Promise.allSettled(
         versions

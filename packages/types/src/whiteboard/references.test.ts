@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  boardBodyHoldsCopies,
   boardBodyReferences,
   boardContentReferences,
   boardRecordReference,
@@ -95,6 +97,45 @@ const WRITTEN = {
     props: { entityId: "pending-1", entityType: "note", title: "Being typed" },
   },
 };
+
+interface Case {
+  what: string;
+  before: Array<{ id: string }>;
+  after: Array<{ id: string }>;
+}
+/** The same file in synap-app (`whiteboard/shapes`), which holds its rule to it. */
+const CASES = JSON.parse(
+  readFileSync(new URL("./references.cases.json", import.meta.url), "utf8")
+) as Case[];
+
+describe("the rule the app and the server share", () => {
+  const board = (shapes: Case["before"]) =>
+    Object.fromEntries(shapes.map((s) => [s.id, s]));
+
+  it.each(CASES.map((c) => [c.what, c] as const))("%s", (_what, c) => {
+    const once = boardReferences(board(c.before));
+    expect(once).toEqual(board(c.after));
+    expect(boardReferences(once)).toEqual(once);
+  });
+});
+
+describe("a stored body that still holds copies", () => {
+  it.each([
+    ["names", JSON.stringify({ store: BOARD }), true],
+    ["an old list", '{"store":{},"elements":[{"a":1}]}', true],
+    ["editor state", "yjs:AAAA", true],
+    ["damage", "{oops", true],
+    ["nothing at all", "", false],
+    ["a new board", "{}", false],
+    [
+      "a cleaned one",
+      boardBodyReferences(JSON.stringify({ store: BOARD })),
+      false,
+    ],
+  ])("%s", (_what, body, holds) => {
+    expect(boardBodyHoldsCopies(body)).toBe(holds);
+  });
+});
 
 describe("a board as references", () => {
   it("keeps what each thing is and where, and no copy of it", () => {

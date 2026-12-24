@@ -15,13 +15,14 @@
  * section, an artboard's title nothing proves to be a copy, and a card not
  * created yet (`pending-…`), whose title is being typed. A save stores this:
  * what goes here is lost. synap-app holds the same rule for what it writes
- * (`whiteboard/shapes/board-reference.ts`).
+ * (`whiteboard/shapes/board-reference.ts`); both are held to ONE set of cases,
+ * `references.cases.json`, the same file in the two repos.
  */
 import {
-  ARTBOARD_PRESET_SIZES,
   BOARD_SHAPE_TYPES,
   HTML_CELL_KEY,
   URL_CELL_KEY,
+  artboardProps,
 } from "./records.js";
 
 type Rec = Record<string, unknown>;
@@ -72,6 +73,8 @@ const without = (props: Rec, keys: readonly string[]): Rec =>
 
 const CARD_COPIES = ["title", "properties", "status", "updatedAt", "brandMeta"];
 
+const VIEW_COPIES = ["title", "viewType", "brandMeta"];
+
 /** One stored record as a reference; any other record is returned as it is. */
 export function boardRecordReference<T>(record: T): T {
   if (!isRec(record) || !isRec(record.props)) return record;
@@ -87,12 +90,12 @@ export function boardRecordReference<T>(record: T): T {
   )
     return {
       ...record,
-      props: without(props, ["title", "viewType", "brandMeta"]),
+      props: without(props, VIEW_COPIES),
     } as T;
   if (record.type === BOARD_SHAPE_TYPES.cell) {
     // A cell with no instance and no record has no other home for its title.
     if (!props.cellInstanceId && !namesRecord(props.cellProps)) return record;
-    const rest = without(props, ["title"]);
+    const rest = without(props, VIEW_COPIES);
     if (rest.cellInstanceId)
       rest.cellProps = cellReference(rest.cellProps, rest.cellKey);
     return { ...record, props: rest } as T;
@@ -118,8 +121,13 @@ function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
 }
 
 function defaultArtboardTitle(props: Rec): string {
-  const preset = ARTBOARD_PRESET_SIZES[String(props.presetId)];
-  return `${preset?.label ?? "Artboard"} ${props.pageIndex ?? 1}`;
+  const { presetId, pageIndex } = props;
+  return String(
+    artboardProps({
+      presetId: String(presetId),
+      pageIndex: typeof pageIndex === "number" ? pageIndex : 1,
+    }).title
+  );
 }
 
 /** Every record of a board (id → record) as a reference. */
@@ -178,6 +186,21 @@ export function boardBodyReferences(body: string): string {
   } catch {
     // Legacy editor state (`yjs:`) or damage: never handed out as it is.
     return "{}";
+  }
+}
+
+/** Whether a stored body still holds what `boardBodyReferences` takes out. */
+export function boardBodyHoldsCopies(body: string): boolean {
+  if (!body.trim()) return false;
+  try {
+    const content: unknown = JSON.parse(body);
+    return (
+      JSON.stringify(boardContentReferences(content)) !==
+      JSON.stringify(content)
+    );
+  } catch {
+    // Legacy editor state (`yjs:`) or damage: a rewrite would lose it.
+    return true;
   }
 }
 

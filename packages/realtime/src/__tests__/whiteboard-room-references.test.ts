@@ -254,8 +254,9 @@ describe("a live board holds references only", () => {
       stored({ [slide.id]: slide, [page.id]: page })
     );
     const first = await openRoom();
+    first.update(Y.encodeStateAsUpdate(browser(card("b"))));
     await first.s.persistence.writeState(ROOM, first.doc);
-    const saved = JSON.parse(String(mocks.upload.mock.calls[0]![1])).store;
+    const saved = JSON.parse(String(mocks.upload.mock.calls.at(-1)![1])).store;
     expect(saved[slide.id]).toEqual(slide);
     mocks.download.mockResolvedValue(stored(saved));
     const again = await openRoom();
@@ -266,11 +267,77 @@ describe("a live board holds references only", () => {
     const room = await openRoom();
     room.update(Y.encodeStateAsUpdate(browser(card("b", "COPY b"))));
     await room.s.persistence.writeState(ROOM, room.doc);
-    const saved = JSON.parse(String(mocks.upload.mock.calls[0]![1]));
+    const saved = JSON.parse(String(mocks.upload.mock.calls.at(-1)![1]));
     expect(saved.store).toEqual({
       "shape:a": card("a"),
       "shape:b": card("b"),
       "shape:sticky": sticky,
     });
+  });
+});
+
+describe("the file from before the names were taken out", () => {
+  const MISSING = Object.assign(new Error("no key"), { name: "NoSuchKey" });
+  const FIRST = JSON.stringify({ store: { "shape:a": card("a", "COPY a") } });
+  let files: Record<string, string>;
+  beforeEach(() => {
+    files = { [KEY]: FIRST };
+    mocks.download.mockImplementation(async (key: string) => {
+      if (!(key in files)) throw MISSING;
+      return Buffer.from(files[key]!);
+    });
+    mocks.upload.mockImplementation(async (key: string, body: Buffer) => {
+      files[key] = body.toString();
+      return { path: key };
+    });
+  });
+
+  /** One session: open, maybe draw, everyone leaves. */
+  async function session(...drawn: string[]) {
+    const room = await openRoom();
+    for (const id of drawn)
+      room.update(Y.encodeStateAsUpdate(browser(card(id))));
+    (room.s as unknown as { emit: (e: string, args: unknown[]) => void }).emit(
+      "all-document-connections-closed",
+      [room.doc]
+    );
+    await room.s.persistence.writeState(ROOM, room.doc);
+    return room;
+  }
+
+  it("opened and closed: every file is left as it was", async () => {
+    files[`${KEY}.bak`] = "the backup";
+    await session();
+    expect(files).toEqual({ [KEY]: FIRST, [`${KEY}.bak`]: "the backup" });
+  });
+
+  it("is kept at the first change, and never replaced after", async () => {
+    await session("b");
+    expect(files[KEY]).not.toContain("COPY");
+    expect(files[`${KEY}.original`]).toBe(FIRST);
+    await session("c");
+    // An older app put names back in the file: still not the first original.
+    files[KEY] = JSON.stringify({ store: { "shape:z": card("z", "COPY z") } });
+    await session("d");
+    expect(files[`${KEY}.original`]).toBe(FIRST);
+  });
+
+  it("a board that never held a name keeps none", async () => {
+    files[KEY] = JSON.stringify({ store: { "shape:a": card("a") } });
+    await session("b");
+    expect(Object.keys(files).sort()).toEqual([KEY, `${KEY}.bak`]);
+  });
+
+  it("cannot be kept: the board is not saved, and the next save tries again", async () => {
+    const room = await openRoom();
+    room.update(Y.encodeStateAsUpdate(browser(card("b"))));
+    const working = mocks.upload.getMockImplementation()!;
+    mocks.upload.mockRejectedValue(new Error("full"));
+    await room.s.persistence.writeState(ROOM, room.doc);
+    expect(files).toEqual({ [KEY]: FIRST });
+    mocks.upload.mockImplementation(working);
+    await room.s.persistence.writeState(ROOM, room.doc);
+    expect(files[`${KEY}.original`]).toBe(FIRST);
+    expect(files[KEY]).toContain("shape:b");
   });
 });
