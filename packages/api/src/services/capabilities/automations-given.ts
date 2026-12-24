@@ -108,7 +108,8 @@ export async function keepGivenOnTheMove(
         inArray(capabilities.id, [...containerIds]),
         isNotNull(capabilities.workspaceId)
       )
-    );
+    )
+    .for("update");
   for (const { id, space, metadata } of rows) {
     const given = readAutomationsGiven(metadata);
     if (!given) continue;

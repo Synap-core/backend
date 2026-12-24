@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   },
   reconciled: 0,
   sent: [] as string[],
+  /** What else the capability's new version sets up. */
+  more: {} as Record<string, unknown>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -39,6 +41,7 @@ vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
       { name: "send_mail", scope: "pod" },
       { name: "read_mail", scope: "pod" },
     ],
+    ...h.more,
   }),
 }));
 vi.mock("../capabilities/reconcile-capabilities-to-templates.js", () => ({
@@ -119,6 +122,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.reconciled = 0;
   h.sent = [];
+  h.more = {};
   await h.client!.exec(
     `delete from space_access; delete from links; delete from skills; delete from secrets; delete from tools; delete from mcp_servers; delete from capabilities; delete from cp_catalog_cache; delete from workspace_members; delete from workspaces; delete from users;`
   );
@@ -397,6 +401,61 @@ describe('the tick "can be used in every space"', () => {
     // One of them is fine.
     await update([both.find((id) => id.includes(SEND))!]);
     expect(await homes()).toEqual(ALL(null));
+  });
+
+  describe("an update that also sets up what belongs to one space", () => {
+    const record = async () =>
+      (
+        await q<{ given: unknown }>(
+          `select metadata -> 'automationsGiven' as given from capabilities where id = $1`,
+          [CAP]
+        )
+      )[0]!.given;
+    const given = (list: object) =>
+      q(
+        `update capabilities set metadata = metadata || jsonb_build_object('automationsGiven', $2::jsonb) where id = $1`,
+        [CAP, JSON.stringify(list)]
+      );
+    const missing = async () =>
+      (await getPackageUpdatePlan("mail")).choices!.find((c) =>
+        c.label.startsWith("Automation")
+      )!.id;
+
+    it.each([
+      ["a new automation", { automations: [{ name: "Weekly" }] }],
+      ["a playbook", { playbooks: [{ name: "Answer" }] }],
+    ])(
+      "%s: the tick is refused, and nothing is written",
+      async (_what, more) => {
+        h.more = more;
+        await given({});
+        expect(await refused()).toContain("belong to one space");
+        expect(await record()).toEqual({});
+      }
+    );
+
+    it("an automation ticked beside it: refused, and that answer is not kept", async () => {
+      h.more = { automations: [{ name: "Weekly" }] };
+      await given({ Weekly: "unsure" });
+      const ids = [await box("send_mail"), await missing()];
+      await expect(update(ids)).rejects.toThrow(/belong to one space/);
+      expect(h.reconciled).toBe(0);
+      expect(await homes()).toEqual(ALL(HOME));
+      expect(await record()).toEqual({ Weekly: "unsure" });
+    });
+
+    it.each([
+      ["deleted", { Weekly: "given" }],
+      ["left unticked", { Weekly: "unsure" }],
+    ])(
+      "an automation that stays away (%s) does not stop it",
+      async (_why, list) => {
+        h.more = { automations: [{ name: "Weekly" }] };
+        await given(list);
+        await update([await box("send_mail")]);
+        expect(await homes()).toEqual(ALL(null));
+      }
+    );
   });
 
   it("a capability with playbooks stays in its space", async () => {
