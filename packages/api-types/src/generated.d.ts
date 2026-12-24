@@ -9169,6 +9169,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "cellInstances.get": readonly [
+		"id"
+	];
 	readonly "chat.branches": readonly [
 		"channelId"
 	];
@@ -9337,6 +9340,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"bucket",
 		"count"
+	];
+	readonly "page.read": readonly [
+		"documentId",
+		"op",
+		"params"
 	];
 	readonly "palette.search": readonly [
 		"query",
