@@ -57,6 +57,7 @@ vi.mock("@synap/storage", async (importOriginal) => ({
   },
 }));
 
+import { SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
@@ -1447,6 +1448,12 @@ describe("a pod start asks first", () => {
           "source_profile_id = (select id from profiles where slug = $1)",
       };
       type Table = keyof typeof TABLES;
+      const TABLE_OF = {
+        profiles: schema.profiles,
+        property_defs: schema.propertyDefs,
+        profile_properties: schema.profileProperties,
+        profile_relations: schema.profileRelations,
+      };
       interface Slot {
         table: Table;
         column: string;
@@ -1472,30 +1479,33 @@ describe("a pod start asks first", () => {
       const slotsOf = async (kind: string): Promise<Slot[]> => {
         const slots: Slot[] = [];
         for (const table of Object.keys(TABLES) as Table[]) {
-          const columns = await q<{
-            column: string;
-            nullable: string;
-            preset: string | null;
-            type: string;
-          }>(
-            `select column_name as column, is_nullable as nullable, column_default as preset, data_type as type
-             from information_schema.columns where table_name = $1 and table_schema = 'public'`,
-            [table]
-          );
-          for (const { column, nullable, preset, type } of columns) {
-            const keys =
-              type === "jsonb"
+          for (const c of getTableConfig(TABLE_OF[table]).columns) {
+            // It must say something, or the database itself fills it in.
+            if (c.notNull && (!c.hasDefault || c.default instanceof SQL))
+              continue;
+            const bags =
+              c.dataType === "json"
                 ? await q<{ k: string }>(
-                    `select distinct jsonb_object_keys(${column}) as k from ${table}
-                     where ${TABLES[table]} and jsonb_typeof(${column}) = 'object'`,
+                    `select distinct jsonb_object_keys(${c.name}) as k from ${table}
+                     where ${TABLES[table]} and jsonb_typeof(${c.name}) = 'object'`,
                     [kind]
                   )
                 : [];
-            for (const { k: bag } of keys)
-              slots.push({ table, column, bag, empty: `${column} - '${bag}'` });
-            // One that must say something cannot be cleared.
-            if (keys.length === 0 && (nullable === "YES" || preset))
-              slots.push({ table, column, empty: preset ?? "null" });
+            for (const { k: bag } of bags)
+              slots.push({
+                table,
+                column: c.name,
+                bag,
+                empty: `${c.name} - '${bag}'`,
+              });
+            if (bags.length === 0)
+              slots.push({
+                table,
+                column: c.name,
+                empty: !c.notNull
+                  ? "null"
+                  : `'${typeof c.default === "object" ? JSON.stringify(c.default) : String(c.default)}'`,
+              });
           }
         }
         return slots;
@@ -1517,9 +1527,11 @@ describe("a pod start asks first", () => {
         const empty: string[] = [];
         for (const slot of await slotsOf("slots-all")) {
           const said = await read(slot, "slots-all");
-          await wipe(slot, "slots-all").catch(() => undefined);
+          await q("begin");
+          await wipe(slot, "slots-all");
           if ((await read(slot, "slots-all")) === said)
             empty.push(nameOf(slot));
+          await q("rollback");
         }
         expect(empty.sort()).toEqual(Object.keys(NOT_THE_TEMPLATES).sort());
       });
