@@ -60,7 +60,7 @@ export async function typeGithubWebhookDelivery(
     .from(webhookSubscriptions)
     .where(eq(webhookSubscriptions.id, row.subscriptionId))
     .limit(1);
-  if (source?.service !== "github") return null;
+  if (!source) return null;
 
   if (!row.event) {
     return {
