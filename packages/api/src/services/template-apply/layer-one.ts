@@ -286,12 +286,10 @@ export async function applyLayerOne(
   // What the template gave a space being born: what is THERE once it is built,
   // read by the re-sync itself (dry), so birth and update name an item the same
   // way. An item the build did not make is left off: listed, it would read as
-  // removed and stay hidden; left off, the next pass brings it as new. When it
-  // cannot be read, the record still says this was an install: the automations
-  // layer 2 brings next are new.
+  // removed and stay hidden; left off, the next pass brings it as new. A
+  // failure costs only the record: the next pass writes it, as on an older space.
   const recordBirth = async (workspaceId: string): Promise<void> => {
     if (!packageSlug) return;
-    const nothing = { held: {}, added: {}, left: {}, views: [] };
     try {
       const { items } = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
@@ -301,12 +299,6 @@ export async function applyLayerOne(
         installedByPackage: packageSlug,
         accepted: "install",
         dryRun: true,
-      }).catch((err: unknown) => {
-        logger.warn(
-          { err, workspaceId, packageSlug },
-          "template apply: what the template gave could not be read; the next pass lists it"
-        );
-        return { items: nothing };
       });
       await recordTemplateGiven(db, {
         workspaceId,

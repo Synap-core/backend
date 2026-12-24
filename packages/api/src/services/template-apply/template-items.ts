@@ -150,6 +150,7 @@ async function readLeftItems(
       packageSlug,
       automation,
       playbooks: body.playbooks,
+      beforeUpdate: true,
     });
     if (verdict === "theirs" || verdict === "runs-theirs") continue;
     if (["create", "replace", "same"].includes(verdict)) here[key] = "";

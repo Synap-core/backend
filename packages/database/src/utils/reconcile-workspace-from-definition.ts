@@ -66,7 +66,15 @@ import {
 import { readEvents } from "../events/read-events.js";
 import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
-import { eq, and, inArray, isNull, or, sql as drizzleSql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  or,
+  sql as drizzleSql,
+} from "drizzle-orm";
 import {
   entities,
   ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,

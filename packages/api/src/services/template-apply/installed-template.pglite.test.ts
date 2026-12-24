@@ -303,7 +303,7 @@ describe("the automations of the installed version", () => {
       missing: [],
     });
 
-    const verdict = async (record?: object) => {
+    const verdict = async (record?: object, beforeUpdate = false) => {
       await space({
         ...has(versionOf(ONE)),
         ...(record ? { templateGiven: { crm: record } } : {}),
@@ -314,6 +314,7 @@ describe("the automations of the installed version", () => {
           packageSlug: "crm",
           automation: CHASE,
           playbooks: [],
+          beforeUpdate,
         })
       ).verdict;
     };
@@ -322,8 +323,10 @@ describe("the automations of the installed version", () => {
       "unsure"
     );
     expect(await verdict({ given, unsure: [] })).toBe("create");
-    // No record at all: the page must not promise what the apply will not do.
-    expect(await verdict()).toBe("unsure");
+    // No record at all: a page must not promise what the update, which writes
+    // one first, will not do. An install has none either, and brings it.
+    expect(await verdict(undefined, true)).toBe("unsure");
+    expect(await verdict()).toBe("create");
   });
 
   it("one nobody changed is marked as the template's; one they changed is not", async () => {
