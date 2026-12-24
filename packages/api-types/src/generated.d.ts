@@ -42515,6 +42515,7 @@ declare const START_STEP_IDS: readonly [
 	"start:tools",
 	"start:projects",
 	"start:apps",
+	"start:ai",
 	"start:access",
 	"start:done"
 ];
@@ -46550,6 +46551,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: KeyAccess;
 				actsAsYou: boolean;
 				awaitingApproval: boolean;
+				connectedAgent: boolean;
 				createdAt: Date;
 				expiresAt: Date | null;
 				grants: Pick<{
@@ -65189,9 +65191,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				connect: {
+					address: "both" | "managed" | "pod";
+					checked: string;
+					command?: string | undefined;
+					deeplink?: string | undefined;
+					docs?: string | undefined;
+					method: "cli" | "command" | "deeplink" | "steps";
+					needsComputer: boolean;
+					rank?: number | undefined;
+					steps?: string[] | undefined;
+				} | null;
+				description: string | null;
 				harness: string;
+				mark: string | null;
 				name: string;
 				slug: string;
+				tags: string[];
+				worker: boolean;
 			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -67501,7 +67518,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cloud: null;
 				counts: {
 					done: number;
-					total: 6;
+					total: 7;
 				};
 				due: boolean;
 				facts: null;
@@ -67545,6 +67562,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				due: boolean;
 				facts: {
+					agentsConnected: number | null;
 					projectsCount: number | null;
 					toolsInstalled: number | null;
 					waysIn: number | null;
@@ -67578,7 +67596,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
+				next: "start:access" | "start:ai" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
