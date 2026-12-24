@@ -39,6 +39,7 @@ import { presenceInput } from "../utils/presence-input.js";
 import { assertSignedIn } from "./access-shared.js";
 import {
   agentHoldersOfRole,
+  namedSpaces,
   reapplyGrantRole,
 } from "../services/grant-role-reapply.js";
 import { listGrantRoleHolders } from "../services/grant-role-holders.js";
@@ -235,7 +236,7 @@ export const grantRolesRouter = router({
       return reapplyGrantRole({
         roleId: role.id,
         previous: input.previous,
-        roleNamesSpaces: !!role.workspaceIds?.length,
+        roleNamesSpaces: namedSpaces(role).length > 0,
         actorId: ctx.userId,
       });
     }),

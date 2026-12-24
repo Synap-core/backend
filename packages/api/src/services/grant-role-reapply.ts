@@ -16,6 +16,12 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import {
+  parsePlace,
+  placeSpaceIds,
+  PlaceError,
+  type PlaceScopeLike,
+} from "@synap-core/types/grants";
 import { changeHolderAccess, liveGrantsOf } from "./access-change.js";
 import {
   listGrantRoleHolders,
@@ -43,6 +49,20 @@ export interface RoleReapplyResult {
 }
 
 /**
+ * The spaces a grant or role names, read through the one parse (`parsePlace`);
+ * none for a scope that names no space. A stored empty list is no place:
+ * read as none here, never a crash in the middle of a reapply.
+ */
+export function namedSpaces(scope: PlaceScopeLike): readonly string[] {
+  try {
+    return placeSpaceIds(parsePlace(scope, "key"));
+  } catch (err) {
+    if (err instanceof PlaceError) return [];
+    throw err;
+  }
+}
+
+/**
  * The spaces one agent's grants name, or `undefined` when its keys work in
  * different ones (one role write could not keep them all).
  */
@@ -52,9 +72,8 @@ async function spacesOf(
   const seen = new Map<string, string[] | undefined>();
   for (const keyId of holder.keyIds)
     for (const g of (await liveGrantsOf(keyId)) ?? []) {
-      const spaces = g.workspaceIds?.length
-        ? [...g.workspaceIds].sort()
-        : undefined;
+      const named = namedSpaces(g);
+      const spaces = named.length ? [...named].sort() : undefined;
       seen.set(JSON.stringify(spaces ?? null), spaces);
     }
   if (seen.size > 1) return undefined;
@@ -69,13 +88,14 @@ export async function reapplyGrantRole(args: {
   roleNamesSpaces: boolean;
   actorId: string;
 }): Promise<RoleReapplyResult> {
-  const holders = await agentHoldersOfRole(args.actorId, args.roleId, {
-    roleId: args.roleId,
+  const { roleId } = args;
+  const holders = await agentHoldersOfRole(args.actorId, roleId, {
+    roleId,
     grant: args.previous,
   });
   // A role that named its spaces gave them; otherwise they are the agent's own.
   const keepsOwnSpaces =
-    !args.roleNamesSpaces && !args.previous.workspaceIds?.length;
+    !args.roleNamesSpaces && namedSpaces(args.previous).length === 0;
   let updated = 0;
   let proposed = 0;
   const failed: RoleReapplyResult["failed"][number][] = [];
@@ -90,7 +110,7 @@ export async function reapplyGrantRole(args: {
     try {
       const out = await changeHolderAccess({
         ref: { kind: "agent", id: h.id },
-        change: { kind: "role", roleId: args.roleId, ...own },
+        change: { kind: "role", roleId, ...own },
         actorId: args.actorId,
       });
       if (out.status === "proposed") proposed++;
