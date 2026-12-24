@@ -79,8 +79,12 @@ describe("renderPage", () => {
     const html = render("page");
     expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(html).toContain("<title>Launch plan</title>");
+    // The opening words (before the first h2) are section-1, with no heading.
     expect(html).toContain(
-      '<section data-block-id="section-1"><h2 id="section-1">Goals</h2>'
+      '<section data-block-id="section-1">' + "<p>Opening words"
+    );
+    expect(html).toContain(
+      '<section data-block-id="section-2"><h2 id="section-2">Goals</h2>'
     );
     expect(html).toContain("<li>first</li>");
     expect(html).toContain("<table>");

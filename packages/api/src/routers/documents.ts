@@ -48,6 +48,7 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   isSourceChanged,
   makePageFromDocument,
@@ -437,8 +438,9 @@ export const documentsRouter = router({
    * document's text into one of three looks, written through the ONE html
    * page door as a page that remembers its source (`metadata.madeFrom`).
    * Again for the same document and look = a NEW VERSION of that page, the
-   * old one kept in its history. A person's write: it applies (an agent
-   * writes pages through the Hub door, where a write is a proposal).
+   * old one kept in its history. A person's write: it applies. An agent is
+   * refused here (`isAgentCaller`): it writes pages through the Hub door,
+   * where a write is a proposal.
    */
   makePage: podProcedure
     .input(
@@ -448,6 +450,18 @@ export const documentsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A person's door (the library's rule, `agent-door.ts`): an agent's page
+      // is written through `create_document`, where a write is a proposal; it
+      // never makes one here, so nothing it does skips governance.
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A person makes a page from a document. An agent writes a page with create_document, where the write is a proposal.",
+        });
+      }
       const userId = requireUserId(ctx.userId);
       const source = await loadReadableDocument(userId, input.documentId);
       // The page lands where its document lives; writing there is checked on
