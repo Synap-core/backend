@@ -83,11 +83,13 @@ export interface ResolvePropertyTargetsOptions {
   propDefRepo: PropertyDefRepository;
   /**
    * May this pass write the target? Asked for each field that is here, with the
-   * type it points to now: none, the template's (`"same"`) or `"other"`.
+   * type it points to now: none, the template's (`"same"`) or `"other"`, and
+   * whether the field is on the type itself (not this space's own).
    */
   decide?: (
     entry: PropertyTargetEntry,
-    now: "none" | "same" | "other"
+    now: "none" | "same" | "other",
+    onType: boolean
   ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
@@ -204,7 +206,8 @@ export async function resolvePropertyTargetProfiles(
           ? "none"
           : live.targetProfileId === targetProfileId
             ? "same"
-            : "other"
+            : "other",
+        live.workspaceId == null
       ) ?? true;
     // Already pointed somewhere (this pass on an earlier boot, the legacy
     // seeder, or an operator edit) — never overwrite, never thrash.

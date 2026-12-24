@@ -30,11 +30,11 @@ import {
   type Ask,
   type AskCardSlot,
 } from "@synap-core/types/ask";
-import { eq, focusSessions } from "@synap/database";
+import { eq, focusSessions, getRequestApiKeyId } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
-import { storedTwins } from "./slot-keys.js";
+import { isRetiredSlot, storedTwins } from "./slot-keys.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ASK_ACTION,
@@ -47,6 +47,9 @@ export function newlyAskedSlots(
 ): ExpectedOutput[] {
   const prior = new Map<string, ExpectedOutput>();
   for (const o of before) {
+    // A WITHDRAWN slot is a record, not a question already asked: the same
+    // words filed again under a new key are a new ask and owe their fact.
+    if (isRetiredSlot(o)) continue;
     const key = normalizeExpectedLabel(o?.label);
     if (key && !prior.has(key)) prior.set(key, o);
   }
@@ -255,7 +258,9 @@ export function slotAskedEventData(
   sessionId: string,
   slot: ExpectedOutput,
   askedByAgentUserId: string | null,
-  repose = false
+  repose = false,
+  /** The key the agent asked through: an agent can hold several. */
+  askedByApiKeyId: string | null = null
 ): Record<string, unknown> {
   return {
     ...(repose ? { repose: true } : {}),
@@ -267,6 +272,7 @@ export function slotAskedEventData(
     ask: slot.ask ?? null,
     askFingerprint: askFingerprint(slot.ask ?? null),
     askedByAgentUserId,
+    ...(askedByApiKeyId ? { askedByApiKeyId } : {}),
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }
@@ -314,7 +320,8 @@ export async function oweSlotsAsked(
           p.sessionId,
           slot,
           p.agentUserId ?? null,
-          repose
+          repose,
+          p.agentUserId ? (getRequestApiKeyId() ?? null) : null
         ),
         delivery: "full",
       })),

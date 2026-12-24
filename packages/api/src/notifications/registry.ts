@@ -194,6 +194,11 @@ export interface NotificationDef {
    */
   needsYou?: NotificationNeedsYouRole;
   /**
+   * Its producer closes it (`actioned`) once the person answered: until then
+   * needs-you keeps it, read or cleared from the bell.
+   */
+  staysUntilAnswered?: true;
+  /**
    * How unread rows of this type FOLD into one needs-you row. Omit ⇒ per
    * target (`(type, source)`, `foldNotifications`). `"groupKey"` ⇒ per the
    * producer's collapse key: the same agent failing on run after run is ONE
@@ -1470,15 +1475,19 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    // Updates of spaces wait for the people who can apply them, the pod's
-    // admins (`services/package-updates/space-update-notices.ts`): ONE open
-    // notice per admin for the whole pod, refreshed while unread, dismissed
-    // once nothing waits. A heads-up, not a headline ask: nothing is blocked.
+    // An update of a space waits, said to whoever can accept it
+    // (`services/package-updates/space-update-notices.ts`): ONE open notice
+    // per admin for the whole pod, and one per space to its owner where no
+    // admin can. Refreshed while unread, dismissed once nothing waits. A
+    // heads-up, not a headline ask: nothing is blocked.
     type: "space.update_waiting",
     category: "system",
     label: "Space updates waiting",
     icon: "package",
     priority: "normal",
+    // It waits for the person's yes or no, so it stays in Needs you until then.
+    needsYou: "item",
+    staysUntilAnswered: true,
     titleTemplate: "{{title}}",
     bodyTemplate: "{{body}}",
     dedupeWindowMs: 60 * 60 * 1000,
@@ -2338,6 +2347,10 @@ export function needsYouFoldBy(type: string | undefined): "groupKey" | null {
   if (!type) return null;
   return NOTIFICATION_REGISTRY_MAP.get(type)?.foldBy ?? null;
 }
+
+/** The types needs-you keeps after they are read (`staysUntilAnswered`). */
+export const staysUntilAnsweredTypes = (): string[] =>
+  NOTIFICATION_REGISTRY.filter((d) => d.staysUntilAnswered).map((d) => d.type);
 
 /**
  * The needs-you role of a notification type — its registry row's `needsYou`,

@@ -749,10 +749,10 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
           };
         }>(`select data from proposals where id = $1`, [second.proposalId])
       ).rows[0]!.data;
-      expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
-        `moved from old/${title}.md`,
-      ]);
-      // The count and its rows say what the identity row says.
+      // A moved file matched on its identical text: said as moved, never as
+      // "matched by name only".
+      expect(data.identities?.rows.matchedByName).toEqual([]);
+      // The count and its rows say it moved.
       expect(data.reimport).toMatchObject({
         new: 0,
         moved: 1,

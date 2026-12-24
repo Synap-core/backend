@@ -132,6 +132,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "settings || {template + its legacy mirror keys} (minus retired mirror keys)",
   },
+  "packages/api/src/services/package-updates/update-halves.ts": {
+    sites: 2,
+    why: "jsonb_set on updateParts, in one statement; and keys of updateParts and updateNotices removed",
+  },
   "packages/api/src/services/package-updates/space-update-notices.ts": {
     sites: 1,
     why: "jsonb_set on updateNotices, in one statement (two syncs at once both keep theirs)",
