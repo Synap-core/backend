@@ -14,8 +14,9 @@
  *                                    choice (`choices`), which pod admin asks.
  *   PAGE_OUT_OF_DATE            412  what it offers changed since the page
  *                                    was opened: reload it.
- *   CANNOT_OPEN            403, 409  a ticked skill cannot be opened further;
- *                                    the sentence says why. Untick it.
+ *   CANNOT_OPEN            403, 409  a ticked skill cannot be opened further,
+ *                                    or a ticked item cannot come from its
+ *                                    space; the sentence says why. Untick it.
  *
  * The code rides on the error AND on its `cause`: tRPC's formatter forwards
  * `cause.reasonCode` (init-trpc.ts), and the Hub door reads it with

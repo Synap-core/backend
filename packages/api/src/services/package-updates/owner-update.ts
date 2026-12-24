@@ -299,25 +299,27 @@ async function writeAsOwner(input: {
       list.filter((item) => answered.has(item.id));
     if (answered.size > 0)
       notes.push(
-        ...(await applyItemChoices({
-          userId: ownerId,
-          ids: [
-            ...taken,
-            ...shown.filter((a) => ticked.has(a.id)).map((a) => a.itemId),
-          ],
-          spaces: [
-            {
-              workspaceId,
-              packageSlug: pkg.slug,
-              items: {
-                ...shared,
-                names: of(shared.names),
-                left: of(shared.left),
-                reach: of(shared.reach),
+        ...(
+          await applyItemChoices({
+            userId: ownerId,
+            ids: [
+              ...taken,
+              ...shown.filter((a) => ticked.has(a.id)).map((a) => a.itemId),
+            ],
+            spaces: [
+              {
+                workspaceId,
+                packageSlug: pkg.slug,
+                items: {
+                  ...shared,
+                  names: of(shared.names),
+                  left: of(shared.left),
+                  reach: of(shared.reach),
+                },
               },
-            },
-          ],
-        }))
+            ],
+          })
+        ).warnings
       );
   }
   // Dynamic import: the workspaces router pulls a large graph.
@@ -425,20 +427,22 @@ async function applyOwnUnderLock(
         ...own.forAdmin,
         ...own.asks.filter((a) => !a.saidNo).map((a) => a.label),
       ];
-  const ticked = input.acceptItems
+  const { warnings: ticked, stayed } = input.acceptItems
     ? await applyItemChoices({
         userId,
         ids,
         spaces: [{ ...space, items: answered }],
       })
-    : [];
+    : { warnings: [], stayed: new Set<string>() };
+  // A move they ticked was refused as it was made: it stays their question.
+  const answeredAll = unseen.length === 0 && stayed.size === 0;
   const { reply, notes } = await writeAsOwner({
     ownerId: userId,
     pkg,
     workspaceId,
     held,
     ...(admin ? { answer: said.admin } : {}),
-    itemChoicesMade: unseen.length === 0,
+    itemChoicesMade: answeredAll,
   });
   if (ids.length > 0)
     await archiveItemChoices({
@@ -453,7 +457,7 @@ async function applyOwnUnderLock(
   // Their half is done: landed, or only an admin's answer is missing. Else it
   // stays theirs, to finish.
   if (
-    unseen.length === 0 &&
+    answeredAll &&
     ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
   )
     await recordHalf(at, {

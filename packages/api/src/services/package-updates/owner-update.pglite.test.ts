@@ -2596,7 +2596,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         expect(ids).toHaveLength(4);
         await expect(
           page.yes({ acceptItems: ids, shownItems: ids })
-        ).rejects.toThrow(/Not both\. Nothing was written/);
+        ).rejects.toMatchObject({
+          message: expect.stringMatching(/Not both\. Nothing was written/),
+          // The code the page shows the sentence for.
+          cause: { reasonCode: "CANNOT_OPEN" },
+        });
         expect((await mine()).views).toEqual(["Deals"]);
         expect(Object.values(await homes())).toEqual([
           "there",
@@ -2607,23 +2611,51 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         expect(playbook).toBeTruthy();
       });
 
-      it("a move refused only when it is made: the rest is written, and both are said", async () => {
-        await page.reader();
-        // The look before said yes; one of that name came here since.
-        h.refusesMove = () => null;
-        await movesHere({ automations: ["My recap"] });
-        await runs("", "My recap", MINE);
-        const ids = await alsoRenames();
-        const { warning } = (await page.yes({
-          acceptItems: ids,
-          shownItems: ids,
-        })) as { warning?: string };
-        expect(warning).toMatch(
-          /"Run it" did not come here, and stays in Space of other: .*The other changes you ticked were made\./
-        );
-        expect((await mine()).views).toEqual(["All deals"]);
-        expect(Object.values(await homes())).toEqual(["there", "there"]);
-      });
+      it.each([true, false])(
+        "a move refused only when it is made: the rest is written, both are said, and it stays offered while it can come (%s)",
+        async (possible) => {
+          await page.reader();
+          // The look before said yes; one of that name came here since.
+          h.refusesMove = () => null;
+          const moves = await movesHere({ automations: ["My recap"] });
+          await runs("", "My recap", MINE);
+          const ids = await alsoRenames();
+          const { warning } = (await page.yes({
+            acceptItems: ids,
+            shownItems: ids,
+          })) as { warning?: string };
+          expect(warning).toMatch(
+            /"Run it" did not come here, and stays in Space of other: .*The other changes you ticked were made\./
+          );
+          expect((await mine()).views).toEqual(["All deals"]);
+          expect(Object.values(await homes())).toEqual(["there", "there"]);
+          // They said yes to it: it is asked again, and then it comes.
+          expect(await page.done()).toBe(false);
+          if (!possible) {
+            // Refused for good: no box, and nothing waits on it.
+            h.refusesMove = () => "Not now.";
+            expect(await page.boxes()).toEqual([]);
+            await page.yes({ acceptItems: [], shownItems: [] });
+            expect(Object.values(await homes())).toEqual(["there", "there"]);
+            expect(await page.done()).toBe(true);
+            return;
+          }
+          h.refusesMove = null;
+          const again = await page.boxes();
+          expect(again.map((c) => [c.id, c.saidNo ?? false])).toEqual([
+            [moves.move, false],
+          ]);
+          await page.yes({
+            acceptItems: [moves.move],
+            shownItems: [moves.move],
+          });
+          expect(await homes()).toEqual({
+            [moves.playbook]: "here",
+            [moves.own[0]!]: "there",
+          });
+          expect(await page.done()).toBe(true);
+        }
+      );
 
       it("a move the pod refuses draws no box, and is still told", async () => {
         await page.reader();

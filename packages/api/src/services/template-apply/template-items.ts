@@ -1043,15 +1043,15 @@ async function renameTicked(
  * Write the ticked names and moves. Every rename lands, or none does. A left
  * item is answered on the space's record, which the template's own apply then
  * reads. The
- * moves then run one by one: one that stops leaves the earlier ones done, and
- * the same ticks sent again finish the rest. Returns what the person must
- * know after it (an approval that lapsed).
+ * moves then run one by one: one the pod refuses after all leaves the rest
+ * done. `warnings`: what the person must know after it (an approval that
+ * lapsed). `stayed`: the spaces a ticked move did not reach, still asked.
  */
 export async function applyItemChoices(input: {
   userId: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<string[]> {
+}): Promise<{ warnings: string[]; stayed: ReadonlySet<string> }> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -1082,6 +1082,7 @@ export async function applyItemChoices(input: {
     });
   }
   const warnings: string[] = [];
+  const stayed = new Set<string>();
   for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
@@ -1097,12 +1098,13 @@ export async function applyItemChoices(input: {
       } catch (err) {
         // It changed since `assertMovable`. The rest is written: say so.
         if (!(err instanceof TRPCError)) throw err;
+        stayed.add(workspaceId);
         warnings.push(
           `"${move.from}" did not come here, and stays in ${move.fromSpaceName}: ${err.message} The other changes you ticked were made.`
         );
       }
     }
-  return warnings;
+  return { warnings, stayed };
 }
 
 /** Throws when the pod would refuse a ticked move. Before the first write. */
@@ -1116,10 +1118,11 @@ export async function assertMovable(
       if (!ticked.has(move.id)) continue;
       const refused = await refusalOf(move, { workspaceId, userId, ticked });
       if (refused !== null)
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `"${move.from}" cannot come here as you ticked it: ${refused} Nothing was written.`,
-        });
+        throw packageUpdateRefusal(
+          "CONFLICT",
+          "CANNOT_OPEN",
+          `"${move.from}" cannot come here as you ticked it: ${refused} Nothing was written.`
+        );
     }
 }
 
