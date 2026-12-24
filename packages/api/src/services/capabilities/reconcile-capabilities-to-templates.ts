@@ -33,12 +33,14 @@
  *  - `dryRun: true` computes the full report without writing anything.
  */
 
+import { CATALOG_SOURCE_KEY, SYNAP_CATALOG } from "./container-address.js";
 import { createLogger } from "@synap-core/core";
 import {
   db,
   eq,
   and,
   or,
+  isNotNull,
   isNull,
   liveLinkWhere,
   inArray,
@@ -122,6 +124,11 @@ export interface CapabilityReconcileReport {
   /** Drift detected but re-apply could not safely resolve it (e.g. a required
    *  param the reconcile has no value for) — reported, never forced. */
   conflicts: CapabilityReconcileEntry[];
+  /**
+   * Pod-wide, switched off, beside the one a space uses: left as it is, for a
+   * person to remove. Absent when there is none.
+   */
+  secondCopies?: CapabilityReconcileEntry[];
 }
 
 /**
@@ -438,8 +445,18 @@ export async function reconcileCapabilitiesToTemplates(
     cacheRows.map((r) => [r.name.toLowerCase(), r.slug])
   );
 
+  const secondCopies = await switchedOffSecondCopies(containers);
   for (const container of containers) {
     report.checked++;
+    if (secondCopies.has(container.id)) {
+      (report.secondCopies ??= []).push({
+        containerId: container.id,
+        name: container.name,
+        templateKey: container.templateKey ?? undefined,
+        reason: "switched off, beside the one a space uses: left as it is",
+      });
+      continue;
+    }
     try {
       const metadata = (container.metadata ?? {}) as Record<string, unknown>;
       const storedTemplateKey =
@@ -838,6 +855,17 @@ export async function reconcileCapabilitiesToTemplates(
         continue;
       }
 
+      // One from before keys were kept: this pass has just found its key, and
+      // the applier finds a container by its key, never by its name.
+      if (backfilled) {
+        await stampContainerMetadata(
+          container.id,
+          metadata,
+          templateKey,
+          undefined
+        );
+      }
+
       // Re-apply through the GOVERNED, add-only door. `createCapabilityFromDefinition`
       // reuses the existing container + tools, and for skills matched BY NAME
       // re-projects the template-owned fields (never touches a skill the
@@ -873,7 +901,8 @@ export async function reconcileCapabilitiesToTemplates(
       );
       await stampContainerMetadata(
         container.id,
-        metadata,
+        // The catalog it came from, as the applier has just recorded it.
+        { [CATALOG_SOURCE_KEY]: SYNAP_CATALOG, ...metadata },
         templateKey,
         stampedHash,
         declaredContainerMetadata(cachedDef)
@@ -905,11 +934,70 @@ export async function reconcileCapabilitiesToTemplates(
       skipped: report.skipped.length,
       updatesAvailable: report.updatesAvailable.length,
       conflicts: report.conflicts.length,
+      ...(report.secondCopies
+        ? { secondCopies: report.secondCopies.map((c) => c.name) }
+        : {}),
     },
     "Capability→template reconcile pass complete"
   );
 
   return report;
+}
+
+/**
+ * The pod-wide containers with the address of one kept in a space and no part
+ * switched on: a second copy nobody uses. Read over the pod's containers, not
+ * only the ones this pass was asked for.
+ */
+async function switchedOffSecondCopies(
+  asked: ReadonlyArray<{
+    id: string;
+    workspaceId: string | null;
+    templateKey: string | null;
+  }>
+): Promise<Set<string>> {
+  const podWide = asked.filter((c) => c.workspaceId === null && c.templateKey);
+  if (podWide.length === 0) return new Set();
+  const inSpaces = await db
+    .select({ templateKey: capabilities.templateKey })
+    .from(capabilities)
+    .where(
+      and(
+        inArray(
+          capabilities.templateKey,
+          podWide.map((c) => c.templateKey!)
+        ),
+        isNotNull(capabilities.workspaceId)
+      )
+    );
+  const kept = new Set(inSpaces.map((c) => c.templateKey));
+  const out = new Set<string>();
+  for (const copy of podWide.filter((c) => kept.has(c.templateKey))) {
+    const parts = await db
+      .select({ type: links.fromType, id: links.fromId })
+      .from(links)
+      .where(
+        and(
+          eq(links.toType, "capability"),
+          eq(links.toId, copy.id),
+          eq(links.linkType, "member_of"),
+          liveLinkWhere()
+        )
+      );
+    const on = async (table: typeof skills | typeof tools, type: string) => {
+      const ids = parts.filter((p) => p.type === type).map((p) => p.id);
+      if (ids.length === 0) return false;
+      const [row] = await db
+        .select({ id: table.id })
+        .from(table)
+        .where(and(inArray(table.id, ids), eq(table.approved, true)))
+        .limit(1);
+      return row !== undefined;
+    };
+    if (!(await on(skills, "skill")) && !(await on(tools, "tool")))
+      out.add(copy.id);
+  }
+  return out;
 }
 
 /**
