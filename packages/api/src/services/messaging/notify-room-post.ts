@@ -17,8 +17,7 @@
  *     AGENT-authored post (`agentUserId` set) the operator is NOT the author,
  *     so mentioning them counts.
  *   - An agent's `kind: 'question'` in a SESSION room → `session.needs_you`
- *     (push, once per session window) to the session's owner. Its fact is
- *     owed with the message (`room-question-needs-you.ts`), not here.
+ *     (push, once per session window) to the session's owner.
  *   - An agent's `kind: 'update'` (the default) in a session room produces NO
  *     notification (founder decision F, 2026-09-25) — it lives only in the
  *     room and the session's state mark.
@@ -51,71 +50,26 @@ import { createLogger } from "@synap-core/core";
 import { extractHumanMentionHandles } from "../../utils/agent-handles.js";
 import { handleCandidatesFor } from "../../routers/channels/helpers.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
+import { notifySessionNeedsYou } from "../focus-sessions/notify-needs-you.js";
+import { resolveRoomSession } from "./room-session.js";
 
 const logger = createLogger({ module: "notify-room-post" });
 
 export { ROOM_POST_KINDS, type RoomPostKind } from "./room-post-kind.js";
+import type { RoomPostKind } from "./room-post-kind.js";
 
 const PREVIEW_MAX = 140;
 const preview = (content: string) =>
   content.length > PREVIEW_MAX ? `${content.slice(0, PREVIEW_MAX)}…` : content;
 
 /**
- * THE mention resolution: which of this channel's HUMAN members the plain
- * `@handle`s in `content` name (agent handles aside), by display name.
+ * THE mention resolution: the plain `@handle`s in `content` that are not agent
+ * handles, matched against this channel's HUMAN members by display name, each
+ * notified once with `chat.mention`. Returns the member ids notified.
  *
  * `agentUserId` set ⇒ the post is the AGENT's, so no member is excluded as
  * "the sender" — the operator's id equals `senderUserId` and is exactly who an
  * agent mentions. Otherwise the sender is excluded (no self-mention).
- */
-export async function mentionedHumans(p: {
-  channelId: string;
-  content: string;
-  senderUserId: string;
-  agentUserId?: string | null;
-}): Promise<{
-  matched: Array<{ memberId: string; name: string | null }>;
-  humanMembers: Array<{ memberId: string; name: string | null }>;
-}> {
-  const handles = extractHumanMentionHandles(p.content);
-  if (handles.length === 0) return { matched: [], humanMembers: [] };
-  const rosterMembers = await db
-    .select({ memberId: channelMembers.memberId, name: users.name })
-    .from(channelMembers)
-    .innerJoin(users, eq(users.id, channelMembers.memberId))
-    .where(
-      and(
-        eq(channelMembers.channelId, p.channelId),
-        eq(channelMembers.memberKind, ChannelMemberKind.HUMAN)
-      )
-    );
-  // An OBJECT ROOM has no roster: its people are everyone who may read the
-  // object (the channel read rule, branch 5). A mention there reaches a
-  // reader of the document, never someone the document excludes.
-  const readers = await objectRoomHumanReaders(p.channelId);
-  const humanMembers = [
-    ...rosterMembers,
-    ...readers.filter(
-      (r) => !rosterMembers.some((m) => m.memberId === r.memberId)
-    ),
-  ];
-  const self = p.agentUserId ? null : p.senderUserId;
-  const matched: typeof humanMembers = [];
-  for (const member of humanMembers) {
-    if (member.memberId === self) continue; // no self-mention
-    if (matched.some((m) => m.memberId === member.memberId)) continue;
-    // A member matches a handle when a normalized form of their display
-    // name equals one of the mentioned handles.
-    const candidates = handleCandidatesFor(member.name);
-    if (!handles.some((h) => candidates.has(h))) continue;
-    matched.push(member);
-  }
-  return { matched, humanMembers };
-}
-
-/**
- * Notify each {@link mentionedHumans} once with `chat.mention`. Returns the
- * member ids notified.
  */
 export async function notifyHumanMentions(p: {
   channelId: string;
@@ -126,14 +80,36 @@ export async function notifyHumanMentions(p: {
   workspaceId?: string | null;
   messageId: string;
 }): Promise<string[]> {
+  const handles = extractHumanMentionHandles(p.content);
+  if (handles.length === 0) return [];
   const notified: string[] = [];
   try {
-    const { matched, humanMembers } = await mentionedHumans(p);
-    if (matched.length === 0) return [];
+    const rosterMembers = await db
+      .select({ memberId: channelMembers.memberId, name: users.name })
+      .from(channelMembers)
+      .innerJoin(users, eq(users.id, channelMembers.memberId))
+      .where(
+        and(
+          eq(channelMembers.channelId, p.channelId),
+          eq(channelMembers.memberKind, ChannelMemberKind.HUMAN)
+        )
+      );
+    // An OBJECT ROOM has no roster: its people are everyone who may read the
+    // object (the channel read rule, branch 5). A mention there reaches a
+    // reader of the document, never someone the document excludes.
+    const readers = await objectRoomHumanReaders(p.channelId);
+    const humanMembers = [
+      ...rosterMembers,
+      ...readers.filter(
+        (r) => !rosterMembers.some((m) => m.memberId === r.memberId)
+      ),
+    ];
+
     const senderName = p.agentUserId
       ? await agentDisplayName(p.agentUserId)
       : (humanMembers.find((m) => m.memberId === p.senderUserId)?.name ??
         "Someone");
+    const self = p.agentUserId ? null : p.senderUserId;
     const workspaceId =
       p.workspaceId !== undefined
         ? p.workspaceId
@@ -144,7 +120,13 @@ export async function notifyHumanMentions(p: {
             })
           )?.workspaceId ?? null);
 
-    for (const member of matched) {
+    for (const member of humanMembers) {
+      if (member.memberId === self) continue; // no self-mention
+      if (notified.includes(member.memberId)) continue;
+      // A member matches a handle when a normalized form of their display
+      // name equals one of the mentioned handles.
+      const candidates = handleCandidatesFor(member.name);
+      if (!handles.some((h) => candidates.has(h))) continue;
       notified.push(member.memberId);
       await NotificationService.create({
         type: "chat.mention",
@@ -209,12 +191,12 @@ async function agentDisplayName(agentUserId: string): Promise<string> {
 }
 
 /**
- * What a room post owes the people it @mentions, for any author. An agent's
- * `question` in a session room also needs the owner: that fact is owed with
- * the message itself (`room-question-needs-you.ts`), not here. A plain
- * `update` owes nothing (founder decision F, 2026-09-25), and neither does an
- * agent's coordination post to another session (`sessionPost`). Call AFTER the
- * message row landed (a duplicate/replayed post must not notify again).
+ * Everything a room post owes the people in the room: mentions for any
+ * author, and — for an AGENT's `question` post in a session room — the
+ * `session.needs_you` push. A plain `update` owes nothing (founder decision
+ * F, 2026-09-25), and neither does an agent's coordination post to another
+ * session (`sessionPost`). Call AFTER the message row landed (a duplicate/replayed
+ * post must not notify again).
  */
 export async function notifyRoomPost(p: {
   channelId: string;
@@ -223,6 +205,7 @@ export async function notifyRoomPost(p: {
   /** The authenticated owner (for an agent key: its operator). */
   userId: string;
   agentUserId?: string | null;
+  kind?: RoomPostKind;
   /** The channel's workspace; `undefined` ⇒ read from the channel row. */
   workspaceId?: string | null;
   /**
@@ -237,7 +220,7 @@ export async function notifyRoomPost(p: {
   // mention between two agents would ring them for a conversation between
   // machines. It is delivered through the session's change feed and inbox.
   if (p.sessionPost && p.agentUserId) return;
-  await notifyHumanMentions({
+  const mentioned = await notifyHumanMentions({
     channelId: p.channelId,
     content: p.content,
     senderUserId: p.userId,
@@ -245,4 +228,31 @@ export async function notifyRoomPost(p: {
     workspaceId: p.workspaceId,
     messageId: p.messageId,
   });
+  if (!p.agentUserId) return;
+
+  try {
+    // The session whose ROOM this is — the ONE room→session resolution.
+    const session = await resolveRoomSession(p.channelId);
+    if (!session) return;
+    // Already told about THIS post by name — one notification per person.
+    if (mentioned.includes(session.userId)) return;
+
+    if (p.kind === "question") {
+      await notifySessionNeedsYou({
+        sessionId: session.id,
+        byAgent: true,
+        agentUserId: p.agentUserId,
+        reason: { kind: "question", text: p.content, channelId: p.channelId },
+      });
+    }
+    // A plain `update` (the default) is NOT a notification (founder decision
+    // F, 2026-09-25): it lives in the room and the session's state mark
+    // only. There used to be an in-app `session.room_update` row here —
+    // removed along with its registry entry; see room-post-kind.ts.
+  } catch (err) {
+    logger.warn(
+      { err, channelId: p.channelId },
+      "session room post notification failed"
+    );
+  }
 }

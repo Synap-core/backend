@@ -57,7 +57,6 @@ import {
 import { GOAL_ACCEPTANCE_DECISIONS } from "@synap-core/types/units";
 import { trackGoalInputSchema } from "../../../services/tracks/goal-content.js";
 import { goalPlacementInputSchema } from "../../../services/tracks/goal-placement.js";
-import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
 import { lifecycleConflictOf } from "../../../services/lifecycle/conflict.js";
 import {
   advanceTrackStage,
@@ -107,8 +106,6 @@ const StartSchema = z
     params: ParamsBag.optional(),
     direction: z.string().max(280).optional(),
     kpi: trackKpiInputSchema.optional(),
-    // The choice of home, for a template that opens a sub-project.
-    home: goalHomeChoiceSchema.optional(),
     reasoning: z.string().max(2000).optional(),
     // What the goal holds (0345) — refined (2–5 criteria) by the service.
   })
@@ -273,7 +270,6 @@ export function registerTracksRoutes(app: HubHono): void {
       }
       return jsonGoverned(c, {
         status: result.status,
-        ...(result.home ? { home: result.home } : {}),
         track: await loadWrittenTrackView(result.track, actorOf(c)),
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),

@@ -78,7 +78,6 @@ export const entitiesRouter = router({
   listSavedUrls: readProcs.listSavedUrls,
   search: readProcs.search,
   searchAll: readProcs.searchAll,
-  named: readProcs.named,
   getByDocumentId: readProcs.getByDocumentId,
 
   /**

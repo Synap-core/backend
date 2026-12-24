@@ -30,12 +30,6 @@ export const TEMPLATE_ITEMS_MAX = 500;
 export const KIND_NAME_STAMP_KEY = "nameFromCatalog";
 export const VIEW_NAME_STAMP_KEY = "nameFromTemplate";
 
-/** The name the template last gave a view, off its metadata. */
-export function viewNameStamp(metadata: unknown): string | null {
-  const s = (metadata as Record<string, unknown> | null)?.[VIEW_NAME_STAMP_KEY];
-  return typeof s === "string" ? s : null;
-}
-
 /** `ui_hints` key naming the package whose template made the kind. */
 export const KIND_PACKAGE_STAMP_KEY = "nameFromPackage";
 
@@ -58,8 +52,8 @@ const NAMES_LISTED = 5;
 
 /**
  * The items of a template whose former names are not all read (`readFormerNames`,
- * and the first `TEMPLATE_ITEMS_MAX` of a list): a rename or a move among them is
- * not offered, so whoever applies the template is told. Their names, quoted short;
+ * and the first `TEMPLATE_ITEMS_MAX` of a list): a rename among them is not
+ * offered, so whoever applies the template is told. Their names, quoted short;
  * null when there are none.
  */
 export function unreadFormerNames(
@@ -70,10 +64,8 @@ export function unreadFormerNames(
   for (const list of lists)
     (list ?? []).forEach((el, at) => {
       const e = (el ?? {}) as Record<string, unknown>;
-      const former = Array.isArray(e.formerNames) ? e.formerNames : [];
-      // A `movedFrom` past the limit is not read either.
-      if (former.length === 0 && (!e.movedFrom || at < TEMPLATE_ITEMS_MAX))
-        return;
+      const former = e.formerNames;
+      if (!Array.isArray(former) || former.length === 0) return;
       if (
         at < TEMPLATE_ITEMS_MAX &&
         former.length <= FORMER_NAMES_MAX &&
@@ -249,19 +241,9 @@ export interface TemplateNameChange {
  * carries them would never be offered.
  */
 export function templateNamesOffered(
-  report:
-    | {
-        names?: readonly TemplateNameChange[];
-        views?: { awaiting?: readonly string[] };
-      }
-    | null
-    | undefined
+  report: { names?: readonly TemplateNameChange[] } | null | undefined
 ): string[] {
-  return [
-    ...(report?.names ?? [])
-      .filter((n) => n.outcome === "offered")
-      .map((n) => `${n.what}: ${n.from} → ${n.to}`),
-    // A view that comes from another template (`movedFrom`), same wait.
-    ...(report?.views?.awaiting ?? []).map((v) => `view: ${v}`),
-  ];
+  return (report?.names ?? [])
+    .filter((n) => n.outcome === "offered")
+    .map((n) => `${n.what}: ${n.from} → ${n.to}`);
 }

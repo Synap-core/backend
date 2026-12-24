@@ -179,20 +179,16 @@ function summaryHead(planned: PlannedRow[]) {
   };
 }
 
-/**
- * The full plan of one package: every row, every field, with values.
- * `readerId`: the person asking, who is told what THEY may move.
- */
+/** The full plan of one package: every row, every field, with values. */
 export async function getPackageUpdatePlan(
-  slug: string,
-  readerId?: string
+  slug: string
 ): Promise<PackageUpdatePlan> {
   const installed = await loadInstalledStandaloneRows({ packageSlugs: [slug] });
   if (installed.length === 0) {
     const whole = (await listInstalledPackages()).find(
       (p) => p.slug === slug && packageUpdateComparedBy(p.kind) === "package"
     );
-    if (whole) return wholePackagePlan(whole, readerId);
+    if (whole) return wholePackagePlan(whole);
   }
   const planned = await planPackageRows(slug);
   const fields = planned.flatMap((p) => p.fields);
@@ -254,21 +250,14 @@ export async function spaceDataChanges(
   }));
 }
 
-/** The preview's rows the page draws as tick boxes instead. */
-const CHOICE_ROWS = new Set(
-  ["names", "itemsMoved", "itemsArchivable"].map((p) => `updatePreview.${p}`)
-);
-
 /**
- * What the update changes on each space holding it, read as the person who
- * asks (what they may move), else the space's owner,
+ * What the update changes on each space holding it, read as the space's owner
  * by the preview an agent's request carries (`previewSpaceTemplateUpdate`),
  * so a person and an agent's reviewer read the same lines.
  */
 async function spaceChanges(
   p: InstalledPackage,
-  hasDataChanges: boolean,
-  readerId: string | undefined
+  hasDataChanges: boolean
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
   if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
   const { db, inArray, workspaces } = await import("@synap/database");
@@ -287,7 +276,7 @@ async function spaceChanges(
   for (const ws of spaces) {
     const rows = spaceUpdatePreviewRows(
       await previewSpaceTemplateUpdate({
-        userId: readerId ?? ws.ownerId,
+        userId: ws.ownerId,
         workspaceId: ws.id,
         slug: p.slug,
         installedVersion: p.installedVersion,
@@ -300,11 +289,7 @@ async function spaceChanges(
     );
     // Not read is not "none": then the page has no boxes, sends no list, and
     // the update stays offered.
-    const choices = await readSpaceTemplateItems(
-      p.slug,
-      ws.id,
-      readerId ?? ws.ownerId
-    )
+    const choices = await readSpaceTemplateItems(p.slug, ws.id)
       .then(({ items }) => itemChoices(items))
       .catch((err: unknown) => {
         logger.warn(
@@ -320,7 +305,7 @@ async function spaceChanges(
       changes: (rows ?? []).filter(
         (r) =>
           // Drawn as tick boxes (`choices`).
-          !(choices && CHOICE_ROWS.has(r.path)) &&
+          !(choices && r.path === "updatePreview.names") &&
           // The page shows the versions, and the changes to records, itself.
           r.path !== "updatePreview.version" &&
           !(hasDataChanges && r.path === "updatePreview.records")
@@ -332,8 +317,7 @@ async function spaceChanges(
 
 /** A whole-package update: its versions, what it changes, its data changes. */
 async function wholePackagePlan(
-  p: InstalledPackage,
-  readerId?: string
+  p: InstalledPackage
 ): Promise<PackageUpdatePlan> {
   if (p.hasUpdate !== true) {
     throw new TRPCError({
@@ -348,9 +332,7 @@ async function wholePackagePlan(
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
   const spaces =
-    p.kind === "workspace"
-      ? await spaceChanges(p, items.length > 0, readerId)
-      : [];
+    p.kind === "workspace" ? await spaceChanges(p, items.length > 0) : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
     p.kind === "renderer-bundle"

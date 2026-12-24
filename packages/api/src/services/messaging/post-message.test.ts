@@ -117,11 +117,6 @@ vi.mock("../focus-sessions/room-question-slot.js", () => ({
   checkRoomQuestionSlot,
 }));
 
-// The question's hand-off to the person reads the session: not this file's.
-vi.mock("./room-question-needs-you.js", () => ({
-  planRoomQuestion: async () => null,
-  owePlannedRoomQuestion: async () => null,
-}));
 vi.mock("./notify-room-post.js", () => ({
   notifyRoomPost: state.notifyRoomPost,
 }));
@@ -152,7 +147,7 @@ describe("postChannelMessage — ack integrity", () => {
     // A NEW row tells the room's people — once, with the landed message id.
     expect(state.notifyRoomPost).toHaveBeenCalledTimes(1);
     expect(state.notifyRoomPost).toHaveBeenCalledWith(
-      expect.objectContaining({ messageId: r.messageId })
+      expect.objectContaining({ messageId: r.messageId, kind: undefined })
     );
   });
 

@@ -87,11 +87,6 @@ describe("unreadFormerNames", () => {
       '"Long", "Many", "Late"'
     );
     expect(unreadFormerNames([[item("Read", ["Old"])]])).toBeNull();
-    const moved = { name: "Moved", movedFrom: "crm" };
-    expect(unreadFormerNames([[moved]])).toBeNull();
-    expect(
-      unreadFormerNames([[...Array(TEMPLATE_ITEMS_MAX).fill(item("P")), moved]])
-    ).toBe('"Moved"');
     expect(unreadFormerNames([Array(9).fill(item("L", [long]))])).toBe(
       '"L", "L", "L", "L", "L" and 4 more'
     );

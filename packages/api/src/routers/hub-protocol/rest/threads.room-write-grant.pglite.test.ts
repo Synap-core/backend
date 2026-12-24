@@ -58,7 +58,6 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
-import { eventOutboxDedupeIndexDdl } from "../../../__tests__/pglite-ddl.js";
 import { createHash, randomUUID } from "node:crypto";
 
 vi.hoisted(() => {
@@ -315,8 +314,6 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
-  // The arbiter an owe with a dedupe key conflicts on (a room question).
-  await h.client!.exec(eventOutboxDedupeIndexDdl());
   // The arbiter `runPlaybook`'s session → playbook link conflicts on.
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`

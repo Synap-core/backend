@@ -1323,10 +1323,6 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
-    if (existing.targetType === "track" && patch) {
-      const { keepGoalHome } = await import("../tracks/goal-home-input.js");
-      keepGoalHome(existing.data, merged as Record<string, unknown>);
-    }
     if (existing.targetType === "project" && patch) {
       const { keepHiddenParent } =
         await import("../projects/project-parent.js");

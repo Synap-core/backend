@@ -123,7 +123,7 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -539,6 +539,9 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
+  // The same locked base + merge, for the needs-you notification below.
+  let outputsBefore: ExpectedOutput[] = [];
+  let outputsAfter: ExpectedOutput[] = [];
   const followTx = db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -651,6 +654,8 @@ export async function followPlaybook(
       { door: "follow_playbook" }
     );
     blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
+    outputsBefore = currentOutputs;
+    outputsAfter = nextOutputs;
     // A slot whose derived status moved (a param slot retired above) owes its
     // transition in this same transaction; slots that only appear owe none.
     await oweSlotTransitions(tx, {
@@ -709,18 +714,7 @@ export async function followPlaybook(
       definitionSnapshot: buildDefinitionSnapshot(playbook),
     });
 
-    // An AGENT's follow that landed person-owned slots (a playbook step
-    // declared `owner: "human"`, an unanswered required param) tells the
-    // person. The person following a playbook themselves is not news.
-    const needsYou = await oweSessionNeedsYou(tx, {
-      sessionId,
-      byAgent: !!agentUserId,
-      agentUserId,
-      reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
-    });
-
     return {
-      needsYou,
       updated: row,
       addedCriteria: nextCriteria.length - currentCriteria.length,
       addedOutputs: added.length,
@@ -747,7 +741,15 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
-  await dispatchNeedsYou(txResult.needsYou);
+  // An AGENT's follow that landed person-owned slots (a playbook step declared
+  // `owner: "human"`, an unanswered required param) tells the person — once
+  // per session window. The person following a playbook themselves is not news.
+  await notifySessionNeedsYou({
+    sessionId,
+    byAgent: !!agentUserId,
+    agentUserId,
+    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
+  });
 
   // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
   // declare grades the person gives on an output; their slots are filed now,

@@ -69,43 +69,9 @@ export interface ProcessMatchLike {
 export interface ProcessInput {
   name: string;
   label: string;
-  /** `text` | `number` | `boolean` | `enum` (the form field kinds), or `record`. */
-  field: "text" | "number" | "boolean" | "enum" | "record";
+  /** `text` | `number` | `boolean` | `enum` (the form field kinds). */
+  field: "text" | "number" | "boolean" | "enum";
   options: string[];
-  /** With `field: "record"`: which records can be chosen, and where one is kept. */
-  record?: RecordNeed;
-}
-
-/** The record a start is about, when nothing names it yet. */
-export interface RecordNeed {
-  /** The kind (or role) it must be. */
-  kind: string;
-  /** `pod`: a new one is shared by every space; `workspace`: kept in this one. */
-  scope: "pod" | "workspace";
-  /** `kind` is a role: a record that exists can be given it. */
-  role: boolean;
-  /** The space the run happens in: a record of another space is refused there. */
-  workspaceId: string;
-}
-
-/**
- * What the person answered: one that exists; one that exists and is given the
- * role first; or a new one, `beside` the ones of that name they were shown.
- */
-export type RecordAnswer =
-  | { id: string }
-  | { attach: string; name: string }
-  | { create: string; beside: string[] };
-
-/**
- * Records put first in the form after a try: the one it created, and the ones
- * the pod then said it looks like. `pick` is already chosen.
- */
-export interface RecordOffer {
-  /** What happened, in the catalog's words. */
-  note: { key: "ask.record.made" | "ask.record.madeTwin"; name: string };
-  rows: Array<{ id: string; title: string; kind: string; made: boolean }>;
-  pick: string | null;
 }
 
 /**
@@ -152,33 +118,21 @@ function absent(value: unknown): boolean {
   );
 }
 
-/**
- * The first required input no start form asks for, and why: a record to pick,
- * or a secret. `null` when it can ask for all of them.
- */
-export function unaskableInput(
-  params: unknown
-): { label: string; what: "record" | "secret" } | null {
-  for (const p of requiredInputs(params)) {
-    const what =
-      isCredentialFieldName(p.name) || isCredentialFieldName(p.label)
-        ? "secret"
-        : playbookParamFieldType(p.type) === "entity-link"
-          ? "record"
-          : null;
-    if (what) return { label: p.label?.trim() || humanizeToken(p.name), what };
-  }
-  return null;
-}
-
 export function processAct(process: ProcessMatchLike): ProcessAct {
   if (process.scope !== "session" || !process.runsWithoutSubject) {
     return { act: "page" };
   }
-  if (unaskableInput(process.params)) return { act: "page" };
   const inputs: ProcessInput[] = [];
   for (const p of requiredInputs(process.params)) {
+    // A record to pick, or a secret: neither is asked in a list of rows.
     const mapped = playbookParamFieldType(p.type);
+    if (
+      mapped === "entity-link" ||
+      isCredentialFieldName(p.name) ||
+      isCredentialFieldName(p.label)
+    ) {
+      return { act: "page" };
+    }
     const options = (p.options ?? []).filter(
       (o) => typeof o === "string" && o.length > 0
     );

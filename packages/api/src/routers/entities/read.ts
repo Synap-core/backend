@@ -36,7 +36,6 @@ import {
 } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { EntitySchema } from "@synap-core/types";
-import { TITLE_HARD_MAX } from "@synap-core/types/titles";
 import { TRPCError } from "@trpc/server";
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
 import {
@@ -1193,25 +1192,6 @@ export const readProcs = {
   /**
    * Get entity by document ID (reverse lookup)
    */
-  /**
-   * Who already has this name, for a form about to create a record of
-   * `profileSlug` (a kind or a role) that a run in `workspaceId` is about:
-   * the duplicate door's own answer, plus what each match needs.
-   */
-  named: podProcedure
-    .input(
-      z.object({
-        title: z.string().trim().min(1).max(TITLE_HARD_MAX),
-        profileSlug: z.string().min(1),
-        workspaceId: z.string().uuid(),
-      })
-    )
-    .query(async ({ input, ctx }) => {
-      const { recordsNamed } =
-        await import("../../services/duplicates/records-named.js");
-      return recordsNamed({ ...input, userId: ctx.userId });
-    }),
-
   getByDocumentId: podProcedure
     .input(z.object({ documentId: z.string().uuid() }))
     .output(z.object({ entity: z.any().nullable() }))

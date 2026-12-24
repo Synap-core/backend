@@ -1,15 +1,13 @@
 /**
- * What a template changed about an item the pod already HOLDS, and the person
- * decides: its names, an item it takes over from another template, one it no
- * longer ships (`template-item-moves.ts`). One read, one apply:
+ * What a template changed about an item the space already HOLDS, and the
+ * person decides: today its names. One read, one apply:
  *
  *   readSpaceTemplateItems  what waits on one space. The page's tick boxes, the
  *                           preview lines and the apply all come from it.
  *   assertItemChoices       every ticked id is still offered (or already done,
  *                           so a retry passes), checked before the first write.
- *   applyItemChoices        writes the ticked names and moves, before the
- *                           template's own apply runs. Nothing else on the pod
- *                           writes them. archiveItemChoices runs after it.
+ *   applyItemChoices        writes the ticked ones, before the template's own
+ *                           apply runs. Nothing else on the pod writes them.
  *   itemsWaiting            what an apply nobody made choices for leaves: the
  *                           apply then stays unfinished, and the update offered.
  */
@@ -30,25 +28,10 @@ import {
   type TemplateNamesSource,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
-import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
-
-import { fieldList } from "../package-updates/space-update-preview-rows.js";
-import {
-  planItemMoves,
-  planRemovedItems,
-  takeOverItem,
-  type RemovedTemplateItem,
-  type TemplateItemDouble,
-  type TemplateItemMove,
-} from "./template-item-moves.js";
 
 export interface TemplateItems {
   names: TemplateNameChange[];
-  moves: TemplateItemMove[];
-  removed: RemovedTemplateItem[];
-  /** Views that cannot be moved: a second copy is made here. */
-  doubles: TemplateItemDouble[];
   /** Ids of items that are already as the template says. */
   settled: string[];
   /** Items whose former names were not all read: their rename is not offered. */
@@ -67,59 +50,24 @@ export async function readTemplateItems(input: {
   definition: TemplateNamesSource;
   /** Layer 2's playbooks. */
   playbooks: readonly unknown[] | undefined;
-  /** The template's `removedItems`. */
-  removedItems?: unknown;
-  /** Who would take the changes: a move they may not make is said as such. */
-  userId?: string;
 }): Promise<TemplateItems> {
   const template = { ...input.definition, playbooks: input.playbooks };
-  const { workspaceId, packageSlug } = input;
-  // The template changed no name and moved nothing: nothing to ask, nothing to read.
-  const renames = (v: unknown) => {
-    const e = v as { formerNames?: unknown; movedFrom?: unknown } | null;
-    return !!(e?.formerNames || e?.movedFrom);
-  };
-  const named =
-    !!template.formerWorkspaceNames ||
-    [template.profiles, template.views, template.playbooks].some((l) =>
+  // The template changed no name: nothing to ask, nothing to read.
+  const renames = (v: unknown) =>
+    !!(v as { formerNames?: unknown })?.formerNames;
+  if (
+    !template.formerWorkspaceNames &&
+    ![template.profiles, template.views, template.playbooks].some((l) =>
       l?.some(renames)
-    );
-  const names = {
-    changes: [] as TemplateNameChange[],
-    settled: [] as string[],
-    unread: null as string | null,
-  };
-  if (named) {
-    Object.assign(
-      names,
-      await readTemplateNames(db, { workspaceId, packageSlug, template })
-    );
-  }
-  const moved = await planItemMoves(
-    {
-      workspaceId,
-      packageSlug,
-      playbooks: input.playbooks,
-      views: template.views,
-    },
-    input.userId
-  );
-  const gone =
-    input.removedItems && packageSlug
-      ? await planRemovedItems({
-          workspaceId,
-          packageSlug,
-          removedItems: input.removedItems,
-        })
-      : { removed: [], settled: [] };
-  return {
-    names: names.changes,
-    moves: moved.moves,
-    removed: gone.removed,
-    doubles: moved.doubles,
-    settled: [...names.settled, ...moved.settled, ...gone.settled],
-    unread: names.unread,
-  };
+    )
+  )
+    return { names: [], settled: [], unread: null };
+  const { changes, settled, unread } = await readTemplateNames(db, {
+    workspaceId: input.workspaceId,
+    packageSlug: input.packageSlug,
+    template,
+  });
+  return { names: changes, settled, unread };
 }
 
 /**
@@ -134,10 +82,7 @@ export async function templateLayersFor(input: {
 }): Promise<{
   overlay: boolean;
   layerOne: TemplateNamesSource & Record<string, unknown>;
-  layerTwo: { playbooks?: unknown[]; removedItems?: unknown } & Record<
-    string,
-    unknown
-  >;
+  layerTwo: { playbooks?: unknown[] } & Record<string, unknown>;
 }> {
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
@@ -167,8 +112,7 @@ export async function templateLayersFor(input: {
 /** What waits on one space for the update of `slug`. */
 export async function readSpaceTemplateItems(
   slug: string,
-  workspaceId: string,
-  userId: string
+  workspaceId: string
 ): Promise<SpaceTemplateItems> {
   const { layerOne, layerTwo } = await templateLayersFor({ slug, workspaceId });
   return {
@@ -178,8 +122,6 @@ export async function readSpaceTemplateItems(
       packageSlug: slug,
       definition: layerOne,
       playbooks: layerTwo.playbooks,
-      removedItems: layerTwo.removedItems,
-      userId,
     }),
   };
 }
@@ -191,101 +133,31 @@ const NOUN: Record<TemplateNameChange["what"], string> = {
   playbook: "Playbook",
 };
 
-const noteOf = (sentences: string[]): { note?: string } =>
-  sentences.length > 0
-    ? { note: sentences.map((s) => s.replace(/\.$/, "")).join(". ") }
-    : {};
-
-/** What a move does beside moving the item, in the order it matters. */
-function moveNotes(m: TemplateItemMove): string[] {
-  const names = (list: string[]) => list.map((n) => `"${n}"`).join(", ");
-  return [
-    ...(m.brings.length > 0
-      ? [`Its automations come too: ${names(m.brings)}`]
-      : []),
-    ...m.own
-      .filter((a) => a.refused !== null)
-      .map(
-        (a) =>
-          `Your automation "${a.name}" stays in ${m.fromSpaceName}: ${a.refused}`
-      ),
-    ...m.warnings,
-    ...(m.what === "playbook" && m.fromSpaceName
-      ? [`Its past runs stay in ${m.fromSpaceName}`]
-      : []),
-    ...(m.updates.length > 0 ? [`Also updated: ${fieldList(m.updates)}`] : []),
-    ...(m.keeps.length > 0 ? [`Your changes kept: ${fieldList(m.keeps)}`] : []),
-  ];
-}
-
 /** The choices the page draws, one per change the person may take. */
 export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
-  return [
-    ...items.names
-      .filter((n) => n.outcome === "offered")
-      .map((n) => ({
-        id: n.id,
-        label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
-        suggested: n.suggested,
-        ...(n.otherSpaces
-          ? {
-              note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-            }
-          : n.suggested
-            ? {}
-            : {
-                note: n.declined
-                  ? "You kept the current name before"
-                  : "This may be a name you chose: tick it only if you want the new one",
-              }),
-      })),
-    ...items.moves
-      .filter((m) => m.refused === null)
-      .flatMap((m) => [
-        {
-          id: m.id,
-          label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
-          // It leaves a space the person may still use it in: their call.
-          suggested: false,
-          ...noteOf(moveNotes(m)),
-        },
-        ...m.own
-          .filter((a) => a.refused === null)
-          .map((a) => ({
-            id: a.id,
-            label: `Your automation "${a.name}" comes with "${m.from}"`,
-            suggested: false,
-            ...noteOf([
-              `Not ticked, it stays in ${m.fromSpaceName} and keeps running the playbook from there`,
-              ...a.warnings,
-            ]),
-          })),
-      ]),
-    ...items.removed
-      .filter((r) => r.state === "offer")
-      .map((r) => ({
-        id: r.id,
-        label: `Archive the playbook "${r.name}": the template no longer has it`,
-        suggested: false,
-      })),
-  ];
+  return items.names
+    .filter((n) => n.outcome === "offered")
+    .map((n) => ({
+      id: n.id,
+      label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
+      suggested: n.suggested,
+      ...(n.otherSpaces
+        ? {
+            note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+          }
+        : n.suggested
+          ? {}
+          : {
+              note: n.declined
+                ? "You kept the current name before"
+                : "This may be a name you chose: tick it only if you want the new one",
+            }),
+    }));
 }
 
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
-  // One it no longer ships stays as it is: nothing waits on that.
-  return [
-    ...itemChoices({
-      ...items,
-      moves: items.moves.map((m) => ({ ...m, own: [] })),
-      removed: [],
-    }).map((c) => `Waits for your choice: ${c.label}`),
-    ...items.moves.flatMap((m) =>
-      m.refused === null
-        ? []
-        : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
-    ),
-  ];
+  return itemChoices(items).map((c) => `Waits for your choice: ${c.label}`);
 }
 
 /** Refuse, before anything is written, a ticked item that is not offered now. */
@@ -352,18 +224,12 @@ async function renameTicked(
   await dispatchOwed(owed ?? []);
 }
 
-/**
- * Write the ticked names and moves. Every rename lands, or none does. The
- * moves then run one by one: one that stops leaves the earlier ones done, and
- * the same ticks sent again finish the rest. Returns what the person must
- * know after it (an approval that lapsed).
- */
+/** Write the ticked changes: every rename lands, or none does. */
 export async function applyItemChoices(input: {
   userId: string;
-  packageSlug: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<string[]> {
+}): Promise<void> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -382,47 +248,4 @@ export async function applyItemChoices(input: {
         .map((n) => n.id),
       ticked,
     });
-  const warnings: string[] = [];
-  for (const { workspaceId, items } of input.spaces)
-    for (const move of items.moves) {
-      if (!ticked.has(move.id) || move.refused !== null) continue;
-      warnings.push(
-        ...(await takeOverItem(move, {
-          workspaceId,
-          packageSlug: input.packageSlug,
-          userId: input.userId,
-          ticked,
-        }))
-      );
-    }
-  return warnings;
-}
-
-/**
- * Archive the ticked playbooks the template no longer has, through the
- * governed door, once the template's own apply stopped naming them. One edited
- * since is left.
- */
-export async function archiveItemChoices(input: {
-  userId: string;
-  ids: readonly string[];
-  spaces: readonly SpaceTemplateItems[];
-}): Promise<void> {
-  const ticked = new Set(input.ids);
-  for (const { workspaceId, items } of input.spaces)
-    for (const item of items.removed) {
-      if (item.state !== "offer" || !ticked.has(item.id)) continue;
-      const { playbooksRouter } = await import("../../routers/playbooks.js");
-      await playbooksRouter
-        .createCaller({
-          db,
-          authenticated: true,
-          userId: input.userId,
-          workspaceId,
-        } as unknown as Context)
-        .archive({
-          id: item.rowId,
-          reasoning: "The template no longer has it",
-        });
-    }
 }

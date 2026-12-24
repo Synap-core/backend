@@ -51,7 +51,6 @@
  *    AI-decision feed, the session room mint, block guidance.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { eventOutboxDedupeIndexDdl } from "../../../__tests__/pglite-ddl.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -324,7 +323,6 @@ beforeAll(async () => {
       }
     }
   }
-  await h.client!.exec(eventOutboxDedupeIndexDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]

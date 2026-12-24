@@ -52,41 +52,6 @@ export function capabilityElementOf(definition: unknown): unknown {
     : definition;
 }
 
-declare const opened: unique symbol;
-
-/**
- * A package's content, read once: the preview, the check and the install read
- * the same content.
- */
-export type OpenedPackage = Record<string, unknown> & {
-  readonly [opened]: true;
-};
-
-/**
- * Read a package's content. A capability listed whole (`{capability: {…},
- * dependencies}`) becomes its element with what the package requires beside
- * it; reading an opened one changes nothing. Every other kind is as listed.
- */
-export function openPackage(
-  kind: string,
-  listed: Record<string, unknown>
-): OpenedPackage {
-  if (kind !== "capability") return listed as OpenedPackage;
-  let element = listed;
-  let dependencies: unknown;
-  for (;;) {
-    dependencies ??= element.dependencies;
-    const inner = capabilityElementOf(element) as Record<string, unknown>;
-    if (inner === element) break;
-    element = inner;
-  }
-  return (
-    dependencies === undefined || element.dependencies === dependencies
-      ? element
-      : { ...element, dependencies }
-  ) as OpenedPackage;
-}
-
 /**
  * What a capability package `require`s present before it applies: the
  * package's own `dependencies` (on the wrapped CP package body, beside

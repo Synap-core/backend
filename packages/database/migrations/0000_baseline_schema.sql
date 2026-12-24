@@ -7605,18 +7605,6 @@ BEGIN
   END IF;
 END $$;
 
--- 0564: when the pod last served its standing rules to an agent that connects
--- (K2 W1), one row per agent and channel. Mirrors 0564_agent_standing_served.sql's
--- table; its channel check and its foreign key to `users` are 0564's (it runs
--- after the baseline on a new pod).
-CREATE TABLE IF NOT EXISTS "agent_standing_served" (
-  "agent_user_id" text NOT NULL,
-  "channel"       text NOT NULL,
-  "version"       text NOT NULL,
-  "served_at"     timestamp with time zone NOT NULL DEFAULT now(),
-  PRIMARY KEY ("agent_user_id", "channel")
-);
-
 -- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
 CREATE TABLE IF NOT EXISTS "needs_you_items" (
   "attention_key"   text        PRIMARY KEY,

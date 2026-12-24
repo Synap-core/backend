@@ -105,11 +105,6 @@ describe("synap_orient carries `yourTools`", () => {
       )
     );
     expect(access.loadKeyToolAccess).toHaveBeenCalledWith("key-1");
-    // No database here: the standing rules say they failed, orient answers.
-    expect(out.standing).toMatchObject({
-      status: "unavailable",
-      why: "read-failed",
-    });
   });
 
   it.each([

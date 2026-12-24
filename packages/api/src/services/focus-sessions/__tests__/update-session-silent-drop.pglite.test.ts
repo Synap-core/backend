@@ -161,8 +161,14 @@ vi.mock("../provide-ref.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { updateFocusSession } from "../update-session.js";
-import { resolveOutcomesUpdate } from "../outcome-declarations.js";
+import {
+  unknownAskKeyWarnings,
+  updateFocusSession,
+} from "../update-session.js";
+import {
+  resolveOutcomesUpdate,
+  unfiledOutcomeWarnings,
+} from "../outcome-declarations.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -249,7 +255,6 @@ describe("an outcome the door did not file is said, never silent", () => {
     const id = await session();
     expect((await sendOutcomes(id, [outcome("a")])).status).toBe("updated");
     const res = await sendOutcomes(id, [outcome("a2")], { retireOutput: "a" });
-    console.log("S1", JSON.stringify({ res, slots: await stored(id) }));
     expect((await slot(id, "a"))?.retiredAt).toBeTruthy();
     const filed = await slot(id, "a2");
     expect(
@@ -262,23 +267,44 @@ describe("an outcome the door did not file is said, never silent", () => {
     await sendOutcomes(id, [outcome("a")]);
     await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
     const res = await sendOutcomes(id, [outcome("a2")]);
-    console.log("S2", JSON.stringify({ res, slots: await stored(id) }));
     const filed = await slot(id, "a2");
     expect(
       filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
     ).toBe("card");
   });
 
-  it("a subjectKey inside the ask is named in a warning", async () => {
+  it("a subjectKey inside the ask is named (the wire parse strips it, so the RAW declaration is read)", () => {
+    const raw = outcome("b", {
+      subjectKey: undefined,
+      ask: { mode: "act", steps: ["Rotate it"], subjectKey: SUBJECT },
+    });
+    const said = unknownAskKeyWarnings(raw).join("\n");
+    expect(said).toContain("ask.subjectKey");
+    expect(said).toContain("belongs on the outcome");
+    // A clean ask says nothing; a misspelt field is named without the hint.
+    expect(unknownAskKeyWarnings(outcome("c"))).toEqual([]);
+    expect(
+      unknownAskKeyWarnings({
+        label: "x",
+        ask: { mode: "act", stepz: [] },
+      }).join("\n")
+    ).toContain("ask.stepz");
+  });
+
+  it("an outcome that names a withdrawn slot's KEY is said, not 'updated' in silence", async () => {
     const id = await session();
-    const res = await sendOutcomes(id, [
-      outcome("b", {
-        subjectKey: undefined,
-        ask: { mode: "act", steps: ["Rotate it"], subjectKey: SUBJECT },
-      }),
-    ]);
-    console.log("S3", JSON.stringify({ res, slots: await stored(id) }));
-    expect((res.warnings ?? []).join("\n")).toContain("subjectKey");
+    await sendOutcomes(id, [outcome("a")]);
+    await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
+    const again = [outcome("a")];
+    const res = await sendOutcomes(id, again);
+    const said = unfiledOutcomeWarnings(
+      again as never,
+      await stored(id),
+      []
+    ).join("\n");
+    expect(res.status).toBe("updated");
+    expect(said).toContain("withdrew");
+    expect(said).toContain("NEW key");
   });
 
   it("a new key under the label of a retired slot lands, or says why not", async () => {
@@ -286,7 +312,6 @@ describe("an outcome the door did not file is said, never silent", () => {
     await sendOutcomes(id, [outcome("a")]);
     await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
     const res = await sendOutcomes(id, [outcome("a2", { label: "Rotate a" })]);
-    console.log("S4", JSON.stringify({ res, slots: await stored(id) }));
     const filed = await slot(id, "a2");
     expect(
       filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
@@ -298,11 +323,9 @@ describe("an outcome the door did not file is said, never silent", () => {
     await sendOutcomes(first, [outcome("a")]);
     const second = await session();
     const merged = await sendOutcomes(second, [outcome("a")]);
-    console.log("S5a", JSON.stringify({ merged, slots: await stored(second) }));
     const res = await sendOutcomes(second, [outcome("a2")], {
       retireOutput: "a",
     });
-    console.log("S5b", JSON.stringify({ res, slots: await stored(second) }));
     const filed = await slot(second, "a2");
     expect(
       filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")

@@ -181,8 +181,6 @@ import { attachTemplateInstallContext } from "../../utils/template-install-failu
 import {
   capabilityDependenciesOf,
   capabilityElementOf,
-  openPackage,
-  type OpenedPackage,
   skillElementOf,
 } from "./package-element.js";
 import {
@@ -544,17 +542,6 @@ export async function resolveCatalogDefinition(
   slug: string,
   entry: CatalogCacheRowFull | null,
   version?: string | null
-): Promise<OpenedPackage | null> {
-  const listed = await readCatalogDefinition(kind, slug, entry, version);
-  return listed && openPackage(kind, listed);
-}
-
-/** The definition as the catalog serves it; {@link resolveCatalogDefinition}. */
-async function readCatalogDefinition(
-  kind: CatalogKind,
-  slug: string,
-  entry: CatalogCacheRowFull | null,
-  version?: string | null
 ): Promise<Record<string, unknown> | null> {
   // A source a person added: the signed listing is the ONLY way in — never a
   // Control Plane fallback — and a showcase source is never fetched at all.
@@ -799,7 +786,7 @@ export interface ApplyMarketInstallInput {
    * from this very catalog row (`runMarketInstall` does, to disclose its
    * risks first). Skips the second fetch; the trust gate still runs here.
    */
-  verifiedDefinition?: OpenedPackage;
+  verifiedDefinition?: Record<string, unknown>;
 }
 
 type Bag = Record<string, unknown>;
@@ -938,7 +925,7 @@ function refuseTakeover(
 export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
-  definition: OpenedPackage,
+  definition: Record<string, unknown>,
   target: {
     params: Record<string, unknown>;
     workspaceId: string | null;
@@ -954,8 +941,16 @@ export async function assertNoTakeover(
     target.workspaceId
   );
 
-  // Capability keys: installed on this pod, or used by Synap's catalog.
-  const keys = [...new Set(claims.flatMap((c) => textOf(c.def.key) ?? []))];
+  // Capability keys: installed on this pod, or used by Synap's catalog. A
+  // capability package may also nest its definition under `capability`.
+  const keys = [
+    ...new Set(
+      [
+        ...claims.map((c) => c.def),
+        ...(kind === "capability" ? [bagOf(definition.capability)] : []),
+      ].flatMap((d) => textOf(d?.key) ?? [])
+    ),
+  ];
   if (keys.length > 0) {
     const [installed] = await db
       .select({
@@ -1498,7 +1493,7 @@ export async function applyMarketInstall(
   // A source a person added: the trust gate runs HERE too, so an approved
   // proposal re-checks it (a source blocked or turned showcase since the
   // proposal was filed installs nothing). The approver is a person.
-  let listed: OpenedPackage | null = null;
+  let listed: Record<string, unknown> | null = null;
   if (!source.official) {
     if (!entry) {
       throw new TRPCError({
@@ -1524,9 +1519,7 @@ export async function applyMarketInstall(
         cause: { code: "MARKET_SOURCE_REFUSED" },
       });
     }
-    listed =
-      input.verifiedDefinition ??
-      openPackage(input.kind, await resolveListedDefinition(entry));
+    listed = input.verifiedDefinition ?? (await resolveListedDefinition(entry));
     await assertNoTakeover(source, input.kind, listed, {
       params: input.params ?? {},
       workspaceId: input.workspaceId,
@@ -1534,9 +1527,7 @@ export async function applyMarketInstall(
       packageSlug: pslug,
     });
   }
-  const supplied = input.definition
-    ? openPackage(input.kind, input.definition)
-    : listed;
+  const supplied = input.definition ?? listed;
 
   // A CAPABILITY is resolvable WITHOUT a cache row. Opt-in capabilities
   // (syncByDefault:false, e.g. unipile-linkedin, arch-backend) never enter
@@ -2663,9 +2654,6 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
-  const sent = input.definition
-    ? openPackage(input.kind, input.definition)
-    : undefined;
   let decision = decideMarketInstall(await marketSourceGate(source), actor);
   if (decision.allow === "open_site") {
     throw new TRPCError({
@@ -2688,7 +2676,7 @@ export async function runMarketInstall(
   // An added source: fetch + verify once, and disclose what it brings BEFORE
   // a proposal is filed or anything is written. A person must have confirmed
   // code, network reach and the use of existing connections explicitly.
-  let verifiedDefinition: OpenedPackage | undefined;
+  let verifiedDefinition: Record<string, unknown> | undefined;
   let notices: string[] = [];
   if (!source.official) {
     if (!entry) {
@@ -2704,10 +2692,7 @@ export async function runMarketInstall(
           "A supplied definition installs only as a Synap package — a package from another source installs from its own signed listing.",
       });
     }
-    verifiedDefinition = openPackage(
-      input.kind,
-      await resolveListedDefinition(entry)
-    );
+    verifiedDefinition = await resolveListedDefinition(entry);
     const risks = assessMarketRisks(verifiedDefinition);
     if (actor === "person") {
       const missing = missingAcknowledgements(risks, input.acknowledge);
@@ -2740,7 +2725,7 @@ export async function runMarketInstall(
         slug: input.slug,
         source: source.id,
         version: input.version,
-        definition: sent ?? verifiedDefinition ?? null,
+        definition: input.definition ?? verifiedDefinition ?? null,
       });
   // A person who may not install it where it lands asks for it (decision
   // 8ec6b558: a pod member's install is a request): what they could install
@@ -2767,7 +2752,7 @@ export async function runMarketInstall(
         ? await templateRequestShape({
             slug: input.slug,
             source: source.id,
-            definition: sent ?? verifiedDefinition,
+            definition: input.definition ?? verifiedDefinition,
             userId: input.userId,
           })
         : {};

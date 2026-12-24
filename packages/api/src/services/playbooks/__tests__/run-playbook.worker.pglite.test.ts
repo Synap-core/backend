@@ -15,7 +15,7 @@
  *
  * Mocked, each proven elsewhere: the three enablement counts (their SQL:
  * `@synap/database` `worker-enablement.pglite.test.ts`), the playbook
- * resolver, and `dispatchNeedsYou` — which runs right after the target
+ * resolver, and `notifySessionNeedsYou` — which runs right after the target
  * edges are written and throws a sentinel, so "a batch was born" is observed.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -110,9 +110,8 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
     ),
   };
 });
-vi.mock("../../focus-sessions/needs-you-raised.js", () => ({
-  oweSessionNeedsYou: async () => null,
-  dispatchNeedsYou: vi.fn(async () => {
+vi.mock("../../focus-sessions/notify-needs-you.js", () => ({
+  notifySessionNeedsYou: vi.fn(async () => {
     throw new Error(BORN);
   }),
 }));

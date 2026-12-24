@@ -123,47 +123,6 @@ function fillText(text: string, answers: Answers): string {
   return template.substituteWithMisses(written(String)).text;
 }
 
-/** What fills `{project}` in a home's name, unless the template asks it. */
-const PROJECT_NAME = "project";
-
-/**
- * The name of the sub-project a template opens (`metadata.goal.subProject`)
- * with the start's answers written in, and the answers it names: what makes
- * two homes of one template different. `{project}` is the chosen project's
- * name. A name nothing fills, or an answer left out, is refused.
- */
-export function goalHomeName(
-  playbook: Pick<Playbook, "name" | "params" | "metadata">,
-  answers: Record<string, unknown>,
-  projectName: string
-): { name: string; answers: Record<string, string> } {
-  const read = readGoalTemplate(playbook.metadata);
-  const text = ("goal" in read && read.goal?.subProject?.name) || "";
-  const declared = readPlaybookParams(playbook.params);
-  const { declaredValues } = validatePlaybookParams(declared, answers);
-  const values: Answers = {
-    [PROJECT_NAME]: projectName,
-    ...Object.fromEntries(
-      declared.map((p) => [p.name, String(declaredValues[p.name] ?? "").trim()])
-    ),
-  };
-  const used = parseCommandTemplate(text)
-    .substituteWithMisses({})
-    .misses.map((m) => m.name)
-    .filter((n) => declared.some((p) => p.name === n));
-  const blank = used.find((n) => values[n] === "");
-  if (blank) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `"${playbook.name}" names its sub-project with "${blank}": answer it (params) before it can start.`,
-    });
-  }
-  return {
-    name: fillText(text, values).trim(),
-    answers: Object.fromEntries(used.map((n) => [n, String(values[n])])),
-  };
-}
-
 /**
  * What a goal started from `playbook` holds: its end state and checks, and
  * the kind of work it says it is (`metadata.goal`), with the start's answers
