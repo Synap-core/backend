@@ -217,6 +217,11 @@ export interface ExtractedRecordVerdict {
   urlKey?: string;
   /** Why it is not made. */
   dropReason?: ExtractedRecordDropReason;
+  /**
+   * Not made because a description is all it has: still linked when the pod
+   * already holds the record.
+   */
+  describedOnly?: boolean;
   /** Its body or description copied a section of the source (dropped). */
   copiedSection: boolean;
 }
@@ -736,6 +741,57 @@ const isExplanationKey = (k: string): boolean =>
  */
 export const STATED_EXPLANATION_SHARE = 0.75;
 
+/** The field that states a claim (rule 8). */
+const isClaimKey = (k: string): boolean => /^(ek_)?claim$/i.test(k);
+
+/**
+ * Number words, English and French, by value. "one", "un" and "une" are left
+ * out: they are mostly articles and pronouns.
+ */
+const NUMBER_WORDS = new Map<string, number>([
+  ...[
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+    "deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize",
+  ].flatMap((list) =>
+    list.split(" ").map((word, i): [string, number] => [word, i + 2])
+  ),
+  ...Object.entries({
+    thirty: 30,
+    forty: 40,
+    fifty: 50,
+    sixty: 60,
+    seventy: 70,
+    eighty: 80,
+    ninety: 90,
+    hundred: 100,
+    thousand: 1000,
+    million: 1000000,
+    vingt: 20,
+    trente: 30,
+    quarante: 40,
+    cinquante: 50,
+    soixante: 60,
+    cent: 100,
+    mille: 1000,
+  }),
+]);
+
+/** The numbers a text states, in digits or words. Pure. */
+function statedNumbers(text: string): string[] {
+  const digits =
+    text
+      // "1,000" and "1 000" are one number.
+      .replace(/(\d)[ ,\u00a0\u202f](?=\d{3}(?!\d))/g, "$1")
+      .match(/\d+(?:[.,]\d+)?/g) ?? [];
+  return [
+    ...digits.map((d) => d.replace(",", ".")),
+    ...foldedWords(text).flatMap((w) => {
+      const n = NUMBER_WORDS.get(w);
+      return n ? [String(n)] : [];
+    }),
+  ];
+}
+
 /** `noteWords` are folded and singular. Pure. */
 function mostlyStated(value: unknown, noteWords: Set<string>): boolean {
   const words = foldedWords(String(value)).filter(
@@ -762,8 +818,8 @@ const isClassificationKey = (k: string): boolean =>
  * is stated by the excerpt (every word of it is a word of the excerpt); a
  * string that is a catch-all is dropped whatever the field; an empty string
  * is dropped. With `note` (the whole note's text, the kind's fields and the
- * note's declared tags), an option or classification value needs its words in
- * the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
+ * note's declared tags), a claim states no number its passage does not, an
+ * option or classification value needs its words in the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
  * `description` only when the record has a body of its own), a
  * date field a day the note states unambiguously, and tags are only those the
  * note declares, in its spelling. Pure.
@@ -784,6 +840,7 @@ export function withoutInvention(
   const dropped: string[] = [];
   const noteWords = new Set(foldedWords(note?.text ?? "").map(singular));
   const noteDates = new Set(statedDates(note?.text ?? ""));
+  const passageNumbers = new Set(statedNumbers(excerpt ?? ""));
   const saidByNote = (value: unknown): boolean => {
     const words = foldedWords(String(value));
     return words.length > 0 && words.every((w) => noteWords.has(singular(w)));
@@ -811,6 +868,15 @@ export function withoutInvention(
       typeof v === "string" &&
       !NEVER_CATCH_ALL.has(k) &&
       CATCH_ALL_VALUES.has(fold(v).trim())
+    ) {
+      dropped.push(k);
+      continue;
+    }
+    // A count or figure the passage does not give is not the note's.
+    if (
+      note &&
+      isClaimKey(k) &&
+      statedNumbers(String(v)).some((n) => !passageNumbers.has(n))
     ) {
       dropped.push(k);
       continue;
@@ -1861,10 +1927,13 @@ export function reviewExtractedRecord(
       dropReason: "restates-note",
     };
   }
+  // A description is the AI's text, not the note's: alone it makes no record
+  // out of a note.
+  const describedOnly = ownDescription && context.sourceTitle !== undefined;
   const own =
     !strippedCopy &&
     (Boolean(content) ||
-      ownDescription ||
+      (ownDescription && !describedOnly) ||
       ownFields ||
       Boolean(urlKey) ||
       TITLE_IS_CONTENT.has(slug) ||
@@ -1887,6 +1956,7 @@ export function reviewExtractedRecord(
       ...base,
       keep: false,
       dropReason: copiedSection ? "section-copy" : "no-own-content",
+      ...(describedOnly ? { describedOnly } : {}),
     };
   }
   // 6, atomic note: asked last, so a section copy stays a section copy.

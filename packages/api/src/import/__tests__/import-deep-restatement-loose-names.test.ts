@@ -117,6 +117,7 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
     profileSlug: "knowledge",
     title,
     description: "A rewording of the note.",
+    properties: { topic: "own" },
     confidence: 0.9,
   }));
   const run = (entities: unknown[], text = body) =>
@@ -185,6 +186,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
         profileSlug: "knowledge",
         title: "Hashguard keys split into two parts for encryption",
         description: "The owner keeps one half of every key.",
+        properties: { topic: "keys" },
         confidence: 0.9,
       },
       {
@@ -200,6 +202,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
         title: "Quantum computing risk to Hashguard encryption",
         description:
           "Concern that quantum computers could break current encryption in 10-15 years, requiring new algorithms.",
+        properties: { topic: "risk" },
         confidence: 0.9,
       },
     ],
@@ -245,17 +248,19 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
     expect(out.stats.extractedDropped["restates-note"]).toBe(1);
   });
 
-  it("a note's stand-in whose facts do not hang off it is kept (nothing to fold)", async () => {
+  it("a note's stand-in whose facts do not hang off it is not folded", async () => {
     const out = await deepStructureImportItems(
       [item("Hashguard white", body + MORE)],
       clientAnswering({ ...answer, relations: [] } as Answer),
       { validSlugs: SLUGS, kindShapes: KINDS },
       deps
     );
-    expect(made(out.operations).map((o) => o.title)).toContain(
+    // Not folded; with a description alone it is not made either.
+    expect(made(out.operations).map((o) => o.title)).not.toContain(
       "Hashguard white paper: why and technical approach"
     );
     expect(out.stats.extractedDropped["restates-note"]).toBe(0);
+    expect(out.stats.extractedDropped["no-own-content"]).toBe(1);
   });
 });
 

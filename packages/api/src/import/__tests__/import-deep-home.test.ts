@@ -185,6 +185,7 @@ describe("deepStructureImportItems multi-home stamping", () => {
               title: "From Path",
               // A record of its own (a title alone is not made: extracted-records.ts).
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "own" },
               confidence: 1,
             },
           ],
@@ -225,6 +226,7 @@ describe("deepStructureImportItems multi-home stamping", () => {
               title: "Lonely",
               // A record of its own (a title alone is not made: extracted-records.ts).
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "own" },
               confidence: 1,
             },
           ],
@@ -264,6 +266,7 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
             title: "Extracted",
             // A record of its own (a title alone is not made: extracted-records.ts).
             description: "Its own words, not a copy of the note.",
+            properties: { topic: "own" },
             confidence: 1,
           },
         ],
@@ -310,6 +313,7 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
               profileSlug: "note",
               title: "Atom",
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "own" },
               confidence: 1,
             },
           ],
@@ -454,6 +458,7 @@ describe("a note longer than the structure door reads", () => {
               title: `Idea ${k}`,
               // A record of its own (a title alone is not made: extracted-records.ts).
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "own" },
               confidence: 1,
             },
           ],
