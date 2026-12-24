@@ -152,7 +152,7 @@ export async function answerBuiltinStateOffers(
         });
         taken++;
       } else {
-        said.add(short);
+        
         declined++;
       }
     }
