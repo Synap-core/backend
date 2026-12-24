@@ -2,7 +2,8 @@
  * EVERY ASK LANDS IN THE ROOM, on PGlite: each door that hands the person a
  * question writes ONE question post into the session's room (`roomPost.kind
  * 'question'` + `slotLabel`), and the `post_message` path, which already wrote
- * one, gets no second.
+ * one, gets no second. Also the two births with no slot door: an approved
+ * session start and a stage entry.
  *
  * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
  * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
@@ -127,6 +128,11 @@ const { newlyOwedSlots } = await import("../notify-needs-you.js");
 const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
+const { registerFocusSessionExecutors } =
+  await import("../../../routers/proposals/executors/focus-session.js");
+const { proposalExecRegistry } =
+  await import("../../../routers/proposals/execution-registry.js");
+const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -319,6 +325,109 @@ describe("every ask lands in the room", () => {
     });
     const card = await expectOneCard(channelId);
     expect(card.content).toBe("EU or US account?");
+  });
+
+  const rePose = (sessionId: string) =>
+    fileAsk({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      ask: { ...ASK, prompt: "Use the EU account for billing?" },
+      agentUserId: BOT,
+    });
+
+  it("an approved session start: the agent's ask is in the new room, once", async () => {
+    registerFocusSessionExecutors();
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [channelId, OWNER]
+    );
+    const proposalId = randomUUID();
+    const targetId = randomUUID();
+    const data = {
+      goal: `Set up billing ${targetId}`,
+      channelId,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: LABEL,
+          owner: "human",
+          blockedReason: "decision",
+          ask: ASK,
+        },
+      ],
+    };
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
+       values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
+      [proposalId, targetId, JSON.stringify({ data })]
+    );
+    const approve = () =>
+      proposalExecRegistry.resolveExact("focus_session/create")!.execute({
+        proposal: {
+          id: proposalId,
+          targetId,
+          targetType: "focus_session",
+          proposalType: "create",
+          workspaceId: null,
+          projectId: null,
+          subjectUserId: OWNER,
+          agentUserId: BOT,
+          correlationId: null,
+          data: { data },
+        },
+        payload: null,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {},
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        },
+      } as never);
+
+    await approve();
+    const card = await expectOneCard(channelId);
+    expect(card.author_type).toBe("ai_agent");
+
+    // Approved again, then the same slot asked again: still the one card.
+    await approve();
+    await rePose(targetId);
+    await expectOneCard(channelId);
+  });
+
+  it("a stage entry: the stage's declared ask is in the room, once", async () => {
+    const { sessionId, channelId } = await seed([]);
+    const enter = () =>
+      mergeEnteredStageSlots({
+        sessionId,
+        stageKey: "setup",
+        stages: [
+          {
+            key: "setup",
+            name: "Setup",
+            expectedOutputs: [
+              {
+                kind: "decision",
+                label: LABEL,
+                owner: "human",
+                blockedReason: "decision",
+                ask: ASK,
+              },
+            ],
+          },
+        ],
+        byAgent: true,
+      });
+
+    expect(await enter()).toEqual({ added: [LABEL] });
+    await expectOneCard(channelId);
+
+    expect(await enter()).toEqual({ added: [] });
+    await rePose(sessionId);
+    await expectOneCard(channelId);
   });
 
   async function seedCard() {
