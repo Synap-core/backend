@@ -527,4 +527,71 @@ describe("the apply receipt", () => {
       ["d", "not_run"],
     ]);
   });
+
+  it("a link is keyed by its edge, as `byOp` keys it, a wait on a goal included", async () => {
+    let n = 0;
+    const link = async () => ({ linkId: `link-${++n}` });
+    const record = buildMaterializedRecord(
+      await materializeCompositeGraph(
+        [
+          { op: "create_session", ref: "s0", goal: "First" },
+          { op: "create_session", ref: "s1", goal: "Second" },
+          {
+            op: "create_link",
+            type: "blocked_by",
+            fromRef: "s1",
+            toRef: "s0",
+          },
+          {
+            op: "create_link",
+            type: "blocked_by",
+            fromRef: "s1",
+            toTrackId: "track-1",
+          },
+        ] as unknown as CompositeProposalOperation[],
+        {} as never,
+        {} as never,
+        undefined,
+        {
+          planCallers: {
+            sessionCaller: { create: async () => ({ id: `session-${++n}` }) },
+            linkCaller: { create: link, createCrossKind: link },
+          },
+        } as never
+      )
+    );
+    expect(states(record)).toEqual([
+      ["s0", "landed"],
+      ["s1", "landed"],
+      ["s1->s0:blocked_by", "landed"],
+      ["s1->track-1:blocked_by", "landed"],
+    ]);
+    for (const { key } of record.receipt!) {
+      expect(record.byOp).toHaveProperty([key]);
+    }
+  });
+
+  it("a stopped request that kept only its receipt still says what it landed", () => {
+    const line = (key: string, opIndex: number) => ({
+      key,
+      opIndex,
+      op: "create_entity",
+    });
+    const older: CompleteMaterializedRecord = {
+      receipt: [
+        { ...line("a", 0), state: "landed" },
+        { ...line("b", 1), state: "linked" },
+      ],
+    };
+    const newer: CompleteMaterializedRecord = {
+      receipt: [
+        { ...line("a", 0), state: "not_run", reason: "Not reached." },
+        { ...line("b", 1), state: "not_run", reason: "Not reached." },
+      ],
+    };
+    expect(states(mergeMaterializedRecords(older, newer))).toEqual([
+      ["a", "landed"],
+      ["b", "not_run"],
+    ]);
+  });
 });
