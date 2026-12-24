@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * Add exception: who (every agent, or one), what (one tool), where
- * (everywhere, or one space) and how (Asks first · Goes ahead · Never). The
- * door is `governanceRules.create`, with the proof of presence
+ * Add exception: who (every agent, or one), what (document edits, or one
+ * tool), where (everywhere, or one space) and how (Asks first · Goes ahead ·
+ * Never). The door is `governanceRules.create`, with the proof of presence
  * (`useCreateGovernanceRule`, a sensitive action); the pod checks who may
  * and whether that tool may ever go ahead, and its refusal is shown as it
  * said it. Asked step by step: the agent and the space pickers appear only
- * once "one agent" or "one space" is chosen.
+ * once "one agent" or "one space" is chosen. Document edits need no tool
+ * read, so they stay choosable while the tools load or when that read fails.
  */
 
 import { Radio, RadioGroup, Select, SelectItem, addToast } from "@heroui/react";
@@ -22,7 +23,10 @@ import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-ac
 import { FormModal } from "../../components/form-modal";
 import {
   EMPTY_EXCEPTION_DRAFT,
+  DOCUMENT_EDITS_KEY,
   createExceptionInput,
+  targetFromKey,
+  targetKey,
   type ExceptionDraft,
 } from "./add-exception-model";
 import { en, fr } from "./copy";
@@ -78,6 +82,13 @@ export function AddExceptionModal({
   const input = createExceptionInput(draft);
   const set = (patch: Partial<ExceptionDraft>) =>
     setDraft((d) => ({ ...d, ...patch }));
+  const targets = [
+    { key: DOCUMENT_EDITS_KEY, label: t("add.documentEdits") },
+    ...tools.data.map((c) => ({
+      key: targetKey({ kind: "tool", toolId: c.id }),
+      label: c.name || t("add.tool"),
+    })),
+  ];
 
   async function submit() {
     if (!input) return;
@@ -145,28 +156,27 @@ export function AddExceptionModal({
           </Select>
         ))}
 
-      {tools.isError ? (
+      <Select
+        size="sm"
+        radius="md"
+        variant="bordered"
+        label={t("add.what")}
+        isLoading={tools.isLoading}
+        selectedKeys={draft.what ? [targetKey(draft.what)] : []}
+        onSelectionChange={(keys) =>
+          set({ what: targetFromKey(Array.from(keys as Set<string>)[0]) })
+        }
+      >
+        {targets.map((o) => (
+          <SelectItem key={o.key}>{o.label}</SelectItem>
+        ))}
+      </Select>
+      {tools.isError && (
         <ResourceRowError
           compact
           message={t("add.toolsFailed")}
           onRetry={tools.refetch ? () => void tools.refetch?.() : undefined}
         />
-      ) : (
-        <Select
-          size="sm"
-          radius="md"
-          variant="bordered"
-          label={t("add.tool")}
-          isLoading={tools.isLoading}
-          selectedKeys={draft.toolId ? [draft.toolId] : []}
-          onSelectionChange={(keys) =>
-            set({ toolId: Array.from(keys as Set<string>)[0] ?? null })
-          }
-        >
-          {tools.data.map((c) => (
-            <SelectItem key={c.id}>{c.name || t("add.tool")}</SelectItem>
-          ))}
-        </Select>
       )}
 
       <RadioGroup

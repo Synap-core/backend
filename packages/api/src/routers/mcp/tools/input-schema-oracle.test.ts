@@ -97,6 +97,9 @@ const ALIAS_INTENT_MAX =
 const HAND_BACK =
   "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
 
+const NEXT_TIME =
+  "an act says how it could be automated next time (`nextTime`, plan aad5dabc S6); prompt, url and steps lost their descriptions (the ask's own line and system/synap/asks say them) to stay within the token budget, after the manifest was frozen";
+
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
 
@@ -145,10 +148,20 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const STANDING_VERSION =
+  "the standing rules' version the caller already holds, so they are not sent again (K2 W1, founder decision k2-outside-agents, 22 Dec 2026), after the manifest was frozen";
+
+const FROM_ANSWER =
+  "a decision recorded from the person's answer carries their words, for one tap (needs-you B5), after the manifest was frozen";
+
 const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_orient.properties.standingVersion": STANDING_VERSION,
+  "synap_start_session.properties.standingVersion": STANDING_VERSION,
+  "synap_capture.properties.fromAnswer": FROM_ANSWER,
+  "synap_create_entity.properties.fromAnswer": FROM_ANSWER,
   "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
   "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
   "synap_place_on_board.required": BOARD_OF_A_PLACE,
@@ -347,10 +360,22 @@ const ACCEPTED: Record<string, string> = {
       "synap_create_project.properties.evidenceEntityIds.description",
       "synap_create_project.properties.workspaceId.description",
       "synap_start_track.properties.criteria.description",
+      "synap_start_track.properties.playbookId.description",
       "synap_update_track.properties.criteria.description",
     ].map((p) => [
       p,
-      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen",
+      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, with no home space the create is refused, and a goal can start from a template, after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "properties.home",
+      "properties.params.description",
+      "properties.direction.description",
+      "properties.kpi.description",
+    ].map((p) => [
+      `synap_start_track.${p}`,
+      "a goal template may open the sub-project it needs (founder, 23 Dec 2026): the start takes the person's choice of home, and the other texts are shorter to make room, after the manifest was frozen",
     ])
   ),
   "synap_create_view.properties.initialContent.description":
@@ -407,6 +432,10 @@ const ACCEPTED: Record<string, string> = {
       [`${ask}.properties.urgency.enum`, ASK_URGENCY_NOW],
       [`${ask}.properties.did`, HAND_BACK],
       [`${ask}.properties.show`, HAND_BACK],
+      [`${ask}.properties.nextTime`, NEXT_TIME],
+      [`${ask}.properties.prompt.description`, NEXT_TIME],
+      [`${ask}.properties.url.description`, NEXT_TIME],
+      [`${ask}.properties.steps.description`, NEXT_TIME],
     ])
   ),
   "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,

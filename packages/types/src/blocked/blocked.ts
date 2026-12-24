@@ -36,6 +36,18 @@ export const BLOCK_LIFTERS = [
 
 export type BlockLifter = (typeof BLOCK_LIFTERS)[number];
 
+/** How a block stopped holding. */
+export const BLOCK_LIFT_CAUSES = [
+  "door_used",
+  "run_started",
+  "run_done",
+  "handed_elsewhere",
+  "session_ended",
+  "cleared_by_fact",
+] as const;
+
+export type BlockLiftCause = (typeof BLOCK_LIFT_CAUSES)[number];
+
 export interface SessionBlock {
   what: BlockedWhat;
   /** A code of the cannot-run vocabulary, else words already written. */

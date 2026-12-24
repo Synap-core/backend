@@ -1181,6 +1181,47 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); its
+  // reactor there is what calls the push producer.
+  FOCUS_SESSION_NEEDS_YOU_RAISED: {
+    type: "focus_session.needs_you_raised.completed",
+    label: "Needs you",
+    domain: "Focus sessions",
+    description:
+      "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.NeedsYouRaisedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // THE blocked fact and its lift: owed FULL by ONE door (`session-blocks.ts`).
+  FOCUS_SESSION_BLOCKED: {
+    type: "focus_session.blocked.completed",
+    label: "Session blocked",
+    domain: "Focus sessions",
+    description:
+      "Something stopped a session: what, why, the fix and who can lift it.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SessionBlockedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_BLOCK_LIFTED: {
+    type: "focus_session.block_lifted.completed",
+    label: "Block lifted",
+    domain: "Focus sessions",
+    description: "What stopped a session no longer holds, and how it ended.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SessionBlockLiftedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Tracks (goals) ───────────────────────────────────────────────────────
   TRACK_CREATED: {

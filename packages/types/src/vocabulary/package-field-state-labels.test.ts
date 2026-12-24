@@ -34,9 +34,14 @@ describe("package update words (one mark, every surface)", () => {
   it("names a field for a person, and never leaks an unknown token", () => {
     expect(resolvePackageFieldLabel("body")).toBe("Instructions");
     expect(resolvePackageFieldLabel("flowDefinition")).toBe("Steps");
+    expect(resolvePackageFieldLabel("goalTemplate")).toBe("Goal");
     expect(resolvePackageFieldLabel("wake")).toBe("How a computer starts it");
     expect(resolvePackageFieldLabel("harness")).toBe("Agent type");
     expect(resolvePackageFieldLabel("practices")).toBe("Skills its agents get");
+    expect(resolvePackageFieldLabel("mark")).toBe("Its logo");
+    expect(resolvePackageFieldLabel("connect")).toBe(
+      "How a person connects it"
+    );
     expect(resolvePackageFieldStateLabel("rolling-back")).toBe("Rolling back");
   });
 });

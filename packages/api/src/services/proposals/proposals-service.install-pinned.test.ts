@@ -36,6 +36,12 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
     // so a revise must not rename what the person approves.
     ["name", "Totally harmless"],
     ["description", "Does nothing."],
+    // The title and the first line of the card, and what it says it runs.
+    ["targetName", "Another title"],
+    ["_summary", "Another line."],
+    ["risks", []],
+    // A field added later.
+    ["somethingNew", "x"],
   ])("refuses a revise that changes %s", (field, value) => {
     expect(() =>
       computeRevisedEnvelope({
@@ -44,6 +50,16 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
         patch: { kind: "envelope", fields: { [field]: value } },
       })
     ).toThrow(new RegExp(field));
+  });
+
+  it("refuses the summary the card shows first", () => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.install",
+        envelope: INSTALL,
+        summary: "Another line.",
+      })
+    ).toThrow(/_summary/);
   });
 
   it("refuses it at the nested level a patch's own `data` reaches", () => {

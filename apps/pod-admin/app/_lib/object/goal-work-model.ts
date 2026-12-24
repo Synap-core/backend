@@ -16,7 +16,10 @@ import {
   WAIT_KINDS,
   type NeedsYouReason,
 } from "@synap-core/types/units";
-import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveStatusLabel,
+  resolveWaitKindLabel,
+} from "@synap-core/types/vocabulary";
 import { goalSessionRows, type GoalSessionRow } from "./goal-page-model";
 
 /** Rows shown per group before "Show all". */
@@ -117,7 +120,12 @@ export function goalWork(
     }));
   const restRows = goalSessionRows(rest);
   return {
-    needsYou: goalSessionRows(asking),
+    // What the reader needs of these is whose turn it is: theirs. The stored
+    // status ("Active") is the session's own page's.
+    needsYou: goalSessionRows(asking).map((r) => ({
+      ...r,
+      status: { kind: "stale", label: resolveStatusLabel("waiting_on_you") },
+    })),
     asks: asking.map((s) => ({
       sessionId: s.id,
       reason: reasonOf(s) as NeedsYouReason,

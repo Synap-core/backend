@@ -280,7 +280,7 @@ beforeAll(async () => {
     [WS_B, NOTE_B],
   ])
     await q(
-      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now())`,
+      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now(),'entity',gen_random_uuid()::text)`,
       [OWNER, ws, title]
     );
   for (const k of Object.values(KEYS)) {

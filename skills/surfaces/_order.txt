@@ -5,3 +5,5 @@ practices.md
 html.md
 cells.md
 cell-authoring.md
+make-a-board.md
+explain-a-flow.md

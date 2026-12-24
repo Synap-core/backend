@@ -157,23 +157,35 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
     );
   } else {
     body = (
-      <div className="flex flex-col divide-y divide-foreground/[0.05]">
-        {read.data.extensions.map((ext) => (
-          <ExtensionRow
-            key={ext.slug}
-            ext={ext}
-            t={t}
-            // One switch at a time: a second would answer over the first.
-            isDisabled={
-              pending !== null ||
-              (ext.slug in waiting && waiting[ext.slug] !== ext.state)
-            }
-            onSwitch={(on) =>
-              on ? void switchTo(ext, true) : setAsked(ext.slug)
-            }
-          />
-        ))}
-      </div>
+      <>
+        <div className="flex flex-col divide-y divide-foreground/[0.05]">
+          {read.data.extensions.map((ext) => (
+            <ExtensionRow
+              key={ext.slug}
+              ext={ext}
+              t={t}
+              // One switch at a time: a second would answer over the first.
+              isDisabled={
+                pending !== null ||
+                (ext.slug in waiting && waiting[ext.slug] !== ext.state)
+              }
+              onSwitch={(on) =>
+                on ? void switchTo(ext, true) : setAsked(ext.slug)
+              }
+            />
+          ))}
+        </div>
+        <Button
+          as={Link}
+          href="/marketplace"
+          size="sm"
+          variant="light"
+          radius="md"
+          className="mt-2 self-start"
+        >
+          {t("ext.add")}
+        </Button>
+      </>
     );
   }
 

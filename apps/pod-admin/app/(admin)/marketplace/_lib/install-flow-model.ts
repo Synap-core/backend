@@ -204,9 +204,18 @@ export interface UpdateStep {
 
 export function updateSteps(
   t: InstallT,
-  facts: { at: UpdateStepKey; from: string | null; to: string | null }
+  facts: {
+    at: UpdateStepKey;
+    from: string | null;
+    to: string | null;
+    /** Nothing to say before the review (`hasNews`): the step is not drawn. */
+    news?: boolean;
+  }
 ): UpdateStep[] {
-  const keys: UpdateStepKey[] = ["news", "reviewUpdate", "updated"];
+  const keys: UpdateStepKey[] =
+    facts.news === false
+      ? ["reviewUpdate", "updated"]
+      : ["news", "reviewUpdate", "updated"];
   const at = keys.indexOf(facts.at);
   return keys.map((key, i) => {
     const state: StepState = i < at ? "done" : i > at ? "upcoming" : "current";
