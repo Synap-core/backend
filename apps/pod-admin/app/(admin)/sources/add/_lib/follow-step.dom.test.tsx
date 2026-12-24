@@ -64,6 +64,11 @@ vi.mock("../../../../../lib/trpc", () => {
     });
   return { trpc: node("") };
 });
+// The query key of a real tRPC client; the fake one has no path to read.
+vi.mock("@trpc/react-query", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  getQueryKey: () => [],
+}));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
   usePathname: () => "/sources/add",
