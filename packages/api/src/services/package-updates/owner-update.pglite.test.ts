@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
     layerTwoFails: null as string | null,
+    /** Why the pod would refuse a move, by what is left behind. */
+    refusesMove: null as null | ((leave: string[]) => string | null),
     locks: new Map<string, Promise<unknown>>(),
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -119,6 +121,16 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
     return {};
   },
 }));
+vi.mock("../move-to-space.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../move-to-space.js")>();
+  return {
+    ...actual,
+    moveOutlook: async (input: { leave?: string[] }) =>
+      h.refusesMove
+        ? { refused: h.refusesMove(input.leave ?? []), warnings: [] }
+        : actual.moveOutlook(input as never),
+  };
+});
 vi.mock("../../utils/tier-check.js", () => ({
   assertPackageTierAccess: async () => undefined,
 }));
@@ -158,6 +170,7 @@ import {
   ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
+import { applyWholeUpdateAsPerson } from "./apply-whole.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
@@ -248,8 +261,9 @@ beforeEach(async () => {
   h.pending = [];
   h.ran.length = 0;
   h.layerTwoFails = null;
+  h.refusesMove = null;
   await h.client!.exec(
-    `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
+    `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from playbook_automations; delete from automations; delete from playbooks; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
   );
   for (const id of [ANN, BOB, EVE])
     await q(
@@ -2318,6 +2332,185 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       ).rejects.toMatchObject({ cause: { reasonCode: "PAGE_OUT_OF_DATE" } });
       expect((await mine()).views).toEqual([]);
     });
+  });
+
+  describe("what waits for a person is a box on their page", () => {
+    /** "Run it", of the template "other", is now part of this one. */
+    const movesHere = async (automation = false) => {
+      const [playbook, mine] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Run it','g','active','is-agent',$4::jsonb)`,
+        [
+          playbook,
+          THEIRS,
+          BOB,
+          JSON.stringify({ marketSource: { packageSlug: "other" } }),
+        ]
+      );
+      if (automation) {
+        await q(
+          `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'My recap','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active','{}'::jsonb)`,
+          [mine, THEIRS, ANN]
+        );
+        await q(
+          `insert into playbook_automations (id, playbook_id, automation_id) values ($1,$2,$3)`,
+          [randomUUID(), playbook, mine]
+        );
+      }
+      publish(IN_THE_SPACE, {
+        playbooks: [{ name: "Run it", goalTemplate: "g", movedFrom: "other" }],
+      });
+      return {
+        move: `move:playbook:${playbook}`,
+        mine: `carry:automation:${mine}`,
+      };
+    };
+    const field = templateItemKey.field("deal", "budget");
+    const STATES: Record<string, () => Promise<unknown>> = {
+      "nothing to choose": async () => undefined,
+      "a removed field": () => setRecord({ [field]: "" }),
+      "a field that may be removed": () => setRecord({}, [field]),
+      "a view that may be removed": () =>
+        setRecord({}, [templateItemKey.view("All deals")]),
+      "a move": async () => {
+        h.refusesMove = () => null;
+        await movesHere();
+      },
+      "a move the pod refuses": async () => {
+        h.refusesMove = () => "You are not in that space.";
+        await movesHere();
+      },
+      "a move and their automation": async () => {
+        h.refusesMove = () => null;
+        await movesHere(true);
+      },
+      "a move whose automation cannot come": async () => {
+        h.refusesMove = (leave) => (leave.length ? null : "It is not yours.");
+        await movesHere(true);
+      },
+      "a field and a move the pod refuses": async () => {
+        h.refusesMove = () => "You are not in that space.";
+        await setRecord({}, [field]);
+        await movesHere();
+      },
+      ...Object.fromEntries(
+        Object.entries(TOUCHED).map(([name, t]) => [
+          name,
+          async () => {
+            await t.touch();
+            await release("h-2", { ...t.says, about: "One" });
+          },
+        ])
+      ),
+    };
+    type Sent = { acceptItems?: string[]; shownItems?: string[] };
+    const pages = {
+      "the owner's page": {
+        boxes: async () =>
+          (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+            (s) => s.choices!
+          ),
+        yes: (sent: Sent) =>
+          applySent(as(ANN), { ...at, expectedVersion: "h-2", ...sent }),
+        // Theirs is done: landed, or only a pod admin's answer is missing.
+        done: async () =>
+          !(await offered()) ||
+          !!(await getOwnSpaceUpdatePlan(as(ANN), at)).answered?.owner,
+      },
+      "the whole-space page": {
+        boxes: async () =>
+          (await getPackageUpdatePlan("crm", { userId: ANN })).spaces!.find(
+            (s) => s.workspaceId === MINE
+          )!.choices!,
+        yes: async (sent: Sent) =>
+          applyWholeUpdateAsPerson(
+            ANN,
+            (await listSpacePackages()).find((p) => p.slug === "crm")!,
+            { expectedVersion: "h-2", ...sent } as never
+          ),
+        done: async () => !(await offered()),
+      },
+    };
+    const YES: Record<string, (ids: string[]) => Sent> = {
+      "with every box shown": (ids) => ({ acceptItems: [], shownItems: ids }),
+      "with the first box alone": (ids) => ({
+        acceptItems: [],
+        shownItems: ids.slice(0, 1),
+      }),
+      "with no box shown": () => ({ acceptItems: [], shownItems: [] }),
+      "with no list": () => ({}),
+    };
+
+    describe.each(Object.entries(pages))("%s", (_page, page) => {
+      describe.each(Object.entries(STATES))("%s", (_state, make) => {
+        it.each(Object.entries(YES))(
+          "a yes %s is done, or leaves a box",
+          async (_yes, send) => {
+            await make();
+            const before = await page.boxes();
+            const sent = send(before.map((c) => c.id));
+            const told = await page.yes(sent).then(
+              (r) => ("warning" in r ? r.warning : undefined) ?? "",
+              (err: Error) => err.message
+            );
+            const done = await page.done();
+            const open = done
+              ? []
+              : (await page.boxes()).filter((c) => !c.saidNo);
+            expect({ told, done, open: open.length > 0 }).toMatchObject(
+              done ? { done: true } : { done: false, open: true }
+            );
+            if (/choices? for you|for your choice/.test(told))
+              expect(open).not.toEqual([]);
+            // Every box was answered: nothing is left to ask.
+            if (sent.shownItems?.length === before.length)
+              expect(done).toBe(true);
+          }
+        );
+      });
+
+      it("a move the pod refuses draws no box, and is still told", async () => {
+        await STATES["a move the pod refuses"]!();
+        expect((await page.boxes()).map((c) => c.id)).not.toContainEqual(
+          expect.stringMatching(/^move:/)
+        );
+        const plan =
+          page === pages["the owner's page"]
+            ? await getOwnSpaceUpdatePlan(as(ANN), at)
+            : await getPackageUpdatePlan("crm", { userId: ANN });
+        expect(JSON.stringify(plan.spaces)).toContain(
+          "You are not in that space."
+        );
+        // An apply without a page says it too, and is done.
+        const told = (await page.yes({})) as { warning?: string };
+        expect(told.warning).toContain("You are not in that space.");
+        expect(await offered()).toBe(false);
+      });
+    });
+
+    describe.each(Object.entries(STATES))(
+      "a pod admin's page: %s",
+      (_state, make) => {
+        it.each([true, false])(
+          "it lists only what they can answer (boxes shown: %s)",
+          async (all) => {
+            await make();
+            const waits = await part();
+            if (!waits) return;
+            expect(
+              waits.lines.length + (waits.choices ?? []).length
+            ).toBeGreaterThan(0);
+            await say([], "yes", all ? undefined : []);
+            const left = await part();
+            if (all) expect(left).toBeUndefined();
+            else if (left)
+              expect((left.choices ?? []).filter((c) => !c.saidNo)).not.toEqual(
+                []
+              );
+          }
+        );
+      }
+    );
   });
 
   it("a record change that retires a type is on nobody's page, and holds no update", async () => {

@@ -57,7 +57,11 @@ import {
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
-import { itemsWaiting, readTemplateItems } from "./template-items.js";
+import {
+  itemsWaiting,
+  movesRefused,
+  readTemplateItems,
+} from "./template-items.js";
 import { heldForAdminLines } from "../package-updates/space-update-preview-rows.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
@@ -598,6 +602,8 @@ export async function applyTemplate(
   ];
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
+  /** What cannot come here: told, and nothing waits on it. */
+  let refusedMoves: string[] = [];
   const finish = async (rest: FinishInput) => {
     const layerTwo = (layerOne?.packageDefinition ??
       callerBody) as LayerTwoBody;
@@ -617,6 +623,7 @@ export async function applyTemplate(
           rules: layerTwo.rules,
           userId,
         });
+        refusedMoves = movesRefused(items);
         waiting = itemsWaiting(
           // Just made: nothing of a person's to ask about. An item that sits in
           // another template still waits there.
@@ -761,6 +768,7 @@ export async function applyTemplate(
         (name) => `Automation "${name}": it follows a type that was not added`
       ),
     ].map((line) => `Not added: ${line}.`),
+    ...refusedMoves.map((line) => `${line.replace(/\.$/, "")}.`),
     ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
     // A space just built had nothing to delete.
     ...(outcome === "created"
