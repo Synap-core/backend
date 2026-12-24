@@ -498,10 +498,18 @@ describe("apply, receipt and undo", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
-  it("the start-up pass files an automatic receipt, and Undo takes it back", async () => {
+  it("a start writes nothing of it; an operator's own pass lands it with their receipt, and Undo takes it back", async () => {
     await reconcileStandaloneConfigsToTemplates({
       ids: [UPD],
       receipt: { source: "automatic" },
+    });
+    expect((await skill(UPD)).body).toBe("old notes");
+    expect(await listPackageUpdateReceipts({ slug: "notes-skill" })).toEqual(
+      []
+    );
+    await reconcileStandaloneConfigsToTemplates({
+      ids: [UPD],
+      receipt: { source: "person", userId: person().userId as string },
     });
     const row = await skill(UPD);
     expect(row.body).toBe("new notes");
@@ -509,7 +517,7 @@ describe("apply, receipt and undo", () => {
 
     const [receipt] = await listPackageUpdateReceipts({ slug: "notes-skill" });
     expect(receipt).toMatchObject({
-      source: "automatic",
+      source: "person",
       fromVersion: "h-1",
       toVersion: "h-2",
       changes: [

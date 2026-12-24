@@ -1120,6 +1120,7 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
     try {
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: parsed.data.dryRun,
+        personAsked: true,
       });
       return c.json(report, 200);
     } catch (err) {

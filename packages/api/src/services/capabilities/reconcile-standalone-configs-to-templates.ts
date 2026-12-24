@@ -35,8 +35,11 @@
  *    (`viewsRouter` / `skillsRouter` / `automationsRouter` `.update`,
  *    `updateAgentTemplate`) — never a raw SQL UPDATE — so governance, audit,
  *    side-effects and re-approval are identical to a manual edit.
- *  - A kind's `manualFields` never change on their own: this pass leaves them
- *    as they are and reports them; a person applies them (the update plan).
+ *  - A POD START WRITES NO FIELD (founder, 24 Dec 2026): what the catalog
+ *    changed waits on Updates for a person's yes, edited or not. The start only
+ *    notes a row that already is as the catalog has it. An operator's own pass
+ *    is their yes, except for a kind's `manualFields`: those are answered on
+ *    the update's page alone.
  *  - A cache MISS for the source package (e.g. a PRIVATE package that never
  *    entered the public `cp_catalog_cache`) SKIPS that row (reported), never an
  *    error — private packages reconcile via the user-surface path, out of scope
@@ -75,7 +78,6 @@ import {
   lookupCatalogEntry,
   type CatalogCacheRowFull,
 } from "./marketplace-install.js";
-import { sameAutomationField } from "../automations/pod-derived-values.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import { skillElementOf } from "./package-element.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
@@ -192,8 +194,8 @@ export interface KindAdapter {
   /** The row's creator user-id — attribution for the governed write. */
   creatorOf(row: Record<string, unknown>): string | Promise<string>;
   /**
-   * Fields this pass never changes on its own, even untouched since install:
-   * they stay waiting in the update plan until a person applies them.
+   * Fields not even an operator's own pass changes, untouched or not: they
+   * stay waiting in the update plan until a person applies them there.
    */
   manualFields?: readonly string[];
   /**
@@ -206,15 +208,6 @@ export interface KindAdapter {
     live: Record<string, unknown>,
     desired: Record<string, unknown>,
     entry: CatalogCacheRowFull
-  ): readonly string[];
-  /**
-   * Fields the START-UP pass (`receipt.source: "automatic"`) leaves for a
-   * person on top of the ones above; an operator's own pass applies them.
-   */
-  heldAtStart?(
-    row: Record<string, unknown>,
-    live: Record<string, unknown>,
-    base: Record<string, unknown>
   ): readonly string[];
   /** Find the row's element within a fetched package definition (by name).
    *  `entry` is the catalog row it was read from (its source and vendor). */
@@ -348,17 +341,6 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.createdBy as string,
-    // One a person edited or switched off is left whole by a pod start: its
-    // other fields wait in the update plan instead of changing under them.
-    heldAtStart(row, live, base) {
-      const theirs =
-        row.status === "paused" ||
-        row.status === "archived" ||
-        Object.keys(base).some(
-          (k) => !sameAutomationField(k, live[k], base[k])
-        );
-      return theirs ? Object.keys(live) : [];
-    },
     findElement(def, rowName) {
       const list = Array.isArray(def.automations)
         ? (def.automations as Record<string, unknown>[])
@@ -383,9 +365,8 @@ const ADAPTERS: KindAdapter[] = [
     catalogKind: "agent",
     // What a computer runs, how, and where the pod's key is written are a
     // person's to change: the ONE person-only list the update door also
-    // reads. The start-up pass holds them for a person's apply, except a
-    // same-program update of an official template (`agentTemplateHeldFields`,
-    // decision D3): it applies, with an Undo receipt like any other.
+    // reads. An operator's own pass leaves them to the update's page, except a
+    // same-program update of an official template (`agentTemplateHeldFields`).
     manualFields: AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
     heldFields: agentTemplateHeldFields,
     async loadRows(ids) {
@@ -644,10 +625,10 @@ export async function reconcileStandaloneConfigsToTemplates(
     /** NARROW to rows installed from these packages (`marketSource.packageSlug`). */
     packageSlugs?: string[];
     /**
-     * Who the pass acts for, on the receipt each updated package gets
-     * (`package.updated`, History with Undo): `automatic` (the default) is
-     * the start-up pass (D3); `person` is an operator's on-demand pass, filed
-     * under `userId`.
+     * Who the pass acts for: `automatic` (the default) is the start-up pass,
+     * which writes no field; `person` is an operator's on-demand pass, filed
+     * under `userId` on the receipt each updated package gets
+     * (`package.updated`, History with Undo).
      */
     receipt?: { source: "automatic" | "person"; userId?: string };
   } = {}
@@ -674,6 +655,8 @@ export async function reconcileStandaloneConfigsToTemplates(
   }
   const slugFilter = opts.packageSlugs ? new Set(opts.packageSlugs) : null;
   const receipts = new Map<string, PendingReceipt>();
+  // A dry run that names nobody says what a person's pass would do.
+  const waits = opts.receipt ? opts.receipt.source === "automatic" : !dryRun;
 
   for (const adapter of ADAPTERS) {
     let rows: Record<string, unknown>[];
@@ -721,14 +704,10 @@ export async function reconcileStandaloneConfigsToTemplates(
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          [
-            ...(adapter.heldFields?.(row, live, desired, catalogEntry) ??
-              adapter.manualFields ??
-              []),
-            ...(opts.receipt?.source === "automatic"
-              ? (adapter.heldAtStart?.(row, live, source.baseline) ?? [])
-              : []),
-          ],
+          waits
+            ? Object.keys(live)
+            : (adapter.heldFields?.(row, live, desired, catalogEntry) ??
+                adapter.manualFields),
           live,
           source.baseline
         );
@@ -876,9 +855,9 @@ export async function reconcileStandaloneConfigsToTemplates(
     }
   }
 
-  // One receipt per updated package, so History shows what changed on its
-  // own and offers Undo (D3). A receipt that cannot be written never undoes
-  // the pass: the update landed, and the log says so.
+  // One receipt per updated package, so History shows what changed and offers
+  // Undo. A receipt that cannot be written never undoes the pass: the update
+  // landed, and the log says so.
   for (const pending of receipts.values()) {
     try {
       await recordPackageUpdateReceipt({

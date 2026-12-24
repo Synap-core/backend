@@ -194,7 +194,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(report.skipped).toHaveLength(0);
     expect(report.updated).toHaveLength(1);
@@ -227,7 +229,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(report.updated).toHaveLength(1);
     expect(report.ownerOwnedSkipped).toHaveLength(0);
@@ -270,7 +274,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(viewUpdate).not.toHaveBeenCalled();
     expect(report.updated).toHaveLength(0);
@@ -293,7 +299,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(viewUpdate).not.toHaveBeenCalled();
     expect(report.conflicts).toHaveLength(0);
@@ -376,7 +384,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(report.ownerOwnedSkipped).toEqual([]);
     expect(report.updated).toEqual([]);
@@ -406,7 +416,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(skillUpdate).toHaveBeenCalledTimes(1);
     const stamp = stampOf(state.updateCalls[0]!);
@@ -452,7 +464,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(skillUpdate).not.toHaveBeenCalled();
     expect(report.skipped[0]!.reason).toBe("up to date (no drift)");
@@ -496,7 +510,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
 
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    await reconcileStandaloneConfigsToTemplates({});
+    await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
 
     expect(skillUpdate).toHaveBeenCalledTimes(1);
     const call = state.updateCalls[0]!;
@@ -512,7 +528,9 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
     vi.clearAllMocks();
     state.updateCalls.length = 0;
     catalogSkill("h-3", { body: "v1", description: "upstream v3" });
-    const report = await reconcileStandaloneConfigsToTemplates({});
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
     expect(skillUpdate).not.toHaveBeenCalled();
     expect(report.ownerOwnedSkipped[0]!.reason).toContain(
       "conflicted (the catalog changed them too): [description]"
@@ -552,6 +570,7 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
     const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
       packageSlugs: ["task-views"],
     });
 
@@ -570,12 +589,15 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
   });
 });
 
-describe("a standalone automation at a pod start", () => {
+const HELD = "held for a person to apply";
+
+describe("a pod start changes nothing that was installed from the catalog", () => {
   const FLOW = { nodes: [], edges: [] };
-  const base = { description: "old", flowDefinition: FLOW };
-  const row = (over: Row): Row => ({
-    id: "a1",
+  const old = { description: "old", flowDefinition: FLOW };
+  const installed = (base: Row, over: Row = {}): Row => ({
+    id: "r1",
     name: "Nightly",
+    userId: "u1",
     createdBy: "u1",
     workspaceId: "w1",
     status: "active",
@@ -583,120 +605,82 @@ describe("a standalone automation at a pod start", () => {
     metadata: { marketSource: marketSource(base) },
     ...over,
   });
-  const pass = async (source: "automatic" | "person", over: Row) => {
-    state.automationRows = [row(over)];
+  const el = { name: "Nightly", description: "new", flowDefinition: FLOW };
+  const KINDS: Array<[string, () => void]> = [
+    [
+      "automation",
+      () => {
+        state.automationRows = [installed(old)];
+        catalog({ automations: [el] });
+      },
+    ],
+    [
+      "skill",
+      () => {
+        state.skillRows = [installed({ description: "old" })];
+        catalog({ skill: { name: "Nightly", description: "new" } });
+      },
+    ],
+    [
+      "view",
+      () => {
+        state.viewRows = [installed({ description: "old" })];
+        catalog({ views: [{ name: "Nightly", description: "new" }] });
+      },
+    ],
+  ];
+  const catalog = (definition: Row) =>
     lookupCatalogEntry.mockResolvedValue({
       source: "https://cp.example",
       version: "1.1.0",
-      definition: {
-        automations: [
-          { name: "Nightly", description: "new", flowDefinition: FLOW },
-        ],
-      },
+      definition,
     });
+  const pass = async (opts: Row = { receipt: { source: "automatic" } }) => {
     const { reconcileStandaloneConfigsToTemplates } =
       await import("./reconcile-standalone-configs-to-templates.js");
-    return reconcileStandaloneConfigsToTemplates({ receipt: { source } });
+    return reconcileStandaloneConfigsToTemplates(opts);
   };
-  const MINE = { flowDefinition: { nodes: [{ id: "mine" }], edges: [] } };
 
   beforeEach(() => {
     vi.clearAllMocks();
     state.viewRows = [];
     state.skillRows = [];
+    state.automationRows = [];
     state.updateCalls.length = 0;
   });
 
-  it("one nobody touched is updated", async () => {
-    await pass("automatic", {});
-    expect(state.updateCalls[0]).toMatchObject({ description: "new" });
-  });
-
-  it.each([
-    ["edited", MINE],
-    ["paused", { status: "paused" }],
-  ])(
-    "one a person %s is left whole, and the change waits",
-    async (_w, over) => {
-      const report = await pass("automatic", over);
+  it.each(KINDS)("%s nobody edited waits, whole", async (_kind, install) => {
+    install();
+    for (const opts of [undefined, {}]) {
+      const report = await pass(opts);
       expect(state.updateCalls).toEqual([]);
       expect(report.updated).toEqual([]);
-      expect(report.skipped[0]!.reason).toContain("held for a person");
+      expect(report.skipped[0]!.reason).toContain(HELD);
     }
-  );
+  });
 
-  /** One installed definition, and the row the pod stored for it. */
-  const stored = (defined: Row, live: Row) => ({
-    ...live,
-    metadata: { marketSource: marketSource({ ...base, ...defined }) },
-  });
-  const node = (type: string, data: Row) => ({
-    nodes: [{ id: "n", type, data }],
-    edges: [],
-  });
-  const HOOK = { webhookSource: { name: "GitHub" } };
-  it.each([
-    [
-      "a cron's zone",
-      { triggerConfig: { expression: "0 9 * * *" } },
-      { triggerConfig: { expression: "0 9 * * *", timezone: "Asia/Kolkata" } },
-    ],
-    [
-      "the webhook source it declares, bound",
-      { triggerConfig: HOOK },
-      { triggerConfig: { ...HOOK, webhookSubscriptionId: "src-1" } },
-    ],
-    [
-      "a skill's id from its name",
-      { flowDefinition: node("skill", { skillName: "Digest" }) },
-      {
-        flowDefinition: node("skill", { skillName: "Digest", skillId: "s-1" }),
-      },
-    ],
-    [
-      "a playbook's id from its name",
-      { flowDefinition: node("playbook_run", { playbookName: "Triage" }) },
-      {
-        flowDefinition: node("playbook_run", {
-          playbookName: "Triage",
-          playbookId: "p-1",
-        }),
-      },
-    ],
-  ])("what the pod added itself is no edit: %s", async (_w, defined, live) => {
-    await pass("automatic", stored(defined, live));
+  it.each(KINDS)("%s: a person's own pass lands it", async (_kind, install) => {
+    install();
+    await pass({ receipt: { source: "person" } });
     expect(state.updateCalls[0]).toMatchObject({ description: "new" });
   });
 
-  it.each([
-    [
-      "another schedule",
-      { triggerConfig: { expression: "0 9 * * *" } },
-      { triggerConfig: { expression: "0 18 * * *", timezone: "UTC" } },
-    ],
-    [
-      "a source bound by hand, none declared",
-      { triggerConfig: {} },
-      { triggerConfig: { webhookSubscriptionId: "src-1" } },
-    ],
-    [
-      "another skill",
-      { flowDefinition: node("skill", { skillName: "Digest" }) },
-      { flowDefinition: node("skill", { skillName: "Mine", skillId: "s-2" }) },
-    ],
-  ])(
-    "beside it, a person's edit still holds: %s",
-    async (_w, defined, live) => {
-      await pass("automatic", stored(defined, live));
-      expect(state.updateCalls).toEqual([]);
-    }
-  );
-
-  it("the person's own pass still lands what they did not edit", async () => {
-    await pass("person", MINE);
+  it("one already as the catalog has it is only noted as current: no field is written", async () => {
+    state.automationRows = [installed(old, { description: "new" })];
+    catalog({ automations: [el] });
+    await pass();
+    expect(state.updateCalls).toHaveLength(1);
+    expect(state.updateCalls[0]).not.toHaveProperty("description");
     expect(state.updateCalls[0]).toMatchObject({
-      description: "new",
-      ...MINE,
+      metadata: { marketSource: { packageVersion: "1.1.0" } },
     });
+  });
+
+  it("the person's own pass keeps their edit beside what it lands", async () => {
+    const mine = { flowDefinition: { nodes: [{ id: "mine" }], edges: [] } };
+    state.automationRows = [installed(old, mine)];
+    catalog({ automations: [el] });
+    await pass({ receipt: { source: "person" } });
+    expect(state.updateCalls[0]).toMatchObject({ description: "new", ...mine });
   });
 });

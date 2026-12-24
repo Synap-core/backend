@@ -410,6 +410,14 @@ export async function reconcileCapabilitiesToTemplates(
      * `updatesAvailable`.)
      */
     applyNotifyPolicy?: boolean;
+    /**
+     * An operator asked for this pass (Hub `POST /capabilities/reconcile`):
+     * what changed lands, except what is held for the update's own page.
+     * Without it, and without `applyNotifyPolicy`, the pass is the pod's own
+     * (a start, a catalog sync) and what a new version changes waits for a
+     * person's yes (founder, 24 Dec 2026).
+     */
+    personAsked?: boolean;
   } = {}
 ): Promise<CapabilityReconcileReport> {
   const dryRun = !!opts.dryRun;
@@ -853,7 +861,13 @@ export async function reconcileCapabilitiesToTemplates(
         }
       }
 
-      if (updatePolicy === "notify" && !opts.applyNotifyPolicy) {
+      // The pod's own pass brings nobody a new version. What this pod now
+      // reads better of the version it already has is not one.
+      const newVersion =
+        !storedContentHash || cachedDef.contentHash !== storedContentHash;
+      const waits =
+        updatePolicy === "notify" || (newVersion && !opts.personAsked);
+      if (waits && !opts.applyNotifyPolicy) {
         report.updatesAvailable.push({
           containerId: container.id,
           name: container.name,

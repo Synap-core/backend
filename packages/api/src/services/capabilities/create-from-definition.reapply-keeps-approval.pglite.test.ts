@@ -406,7 +406,9 @@ describe("a catalog update never switches off an approved capability on its own"
       falDefinition("return { ok: true, images: [args.prompt] };")
     );
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect((await skillRows())[0]!.approved).toBe(true);
     expect(await skillCode()).toBe(ORIGINAL_CODE);
@@ -473,7 +475,9 @@ describe("a catalog update never switches off an approved capability on its own"
       })),
     });
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied).toEqual([]);
     expect(report.updatesAvailable).toHaveLength(1);
@@ -561,7 +565,9 @@ describe("a catalog update never switches off an approved capability on its own"
     await ownerTurnsItOn();
     catalogPublishes(withProposeOnly(true));
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(report.updatesAvailable).toEqual([]);
@@ -577,7 +583,9 @@ describe("a catalog update never switches off an approved capability on its own"
     );
     catalogPublishes(withProposeOnly(false));
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied).toEqual([]);
     expect(report.updatesAvailable[0]!.held).toBe("changes_execution");
@@ -600,7 +608,9 @@ describe("a catalog update never switches off an approved capability on its own"
       })),
     });
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(report.updatesAvailable).toEqual([]);
@@ -780,7 +790,9 @@ describe("who can use an existing skill is not a package's to widen", () => {
       await personNarrows(chosen);
       catalogPublishes(reworded(declared));
 
-      const first = await reconcileCapabilitiesToTemplates();
+      const first = await reconcileCapabilitiesToTemplates({
+        personAsked: true,
+      });
 
       expect(first.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
       expect(await scopeOf()).toEqual({
@@ -795,7 +807,9 @@ describe("who can use an existing skill is not a package's to widen", () => {
     await personNarrows("user");
     catalogPublishes(falDefinition());
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied).toEqual([]);
     expect(report.updatesAvailable).toEqual([]);
@@ -806,7 +820,7 @@ describe("who can use an existing skill is not a package's to widen", () => {
     await installAsContainer();
     catalogPublishes(reworded("user"));
 
-    await reconcileCapabilitiesToTemplates();
+    await reconcileCapabilitiesToTemplates({ personAsked: true });
 
     expect((await scopeOf()).scope).toBe("user");
   });
@@ -833,7 +847,9 @@ describe("who can use an existing skill is not a package's to widen", () => {
     );
     catalogPublishes(forAgents(declared));
 
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
 
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(await agentTypesOf()).toEqual(["writer"]);
@@ -869,7 +885,7 @@ describe("an update keeps a capability where it is installed", () => {
   };
 
   it.each([
-    ["at a start", undefined],
+    ["by an operator's own pass", { personAsked: true }],
     ["when a person applies it", { applyNotifyPolicy: true }],
   ])(
     "one installed in a space, %s: updated in that space",
@@ -896,7 +912,7 @@ describe("an update keeps a capability where it is installed", () => {
   it("one installed for the whole pod is still updated for the whole pod", async () => {
     await installAsContainer();
     catalogPublishes(newVersion());
-    await reconcileCapabilitiesToTemplates();
+    await reconcileCapabilitiesToTemplates({ personAsked: true });
     expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
   });
 
@@ -945,7 +961,7 @@ describe("an update keeps a capability where it is installed", () => {
   it("an update records the catalog it came from", async () => {
     await keptInSpace();
     catalogPublishes(newVersion());
-    await reconcileCapabilitiesToTemplates();
+    await reconcileCapabilitiesToTemplates({ personAsked: true });
     const { rows } = await h.client!.query<{ source: string }>(
       `select metadata->>'catalogSource' as source from capabilities`
     );
@@ -987,7 +1003,9 @@ describe("an update keeps a capability where it is installed", () => {
       [COPY, OWNER]
     );
     catalogPublishes(newVersion());
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
     expect(report.secondCopies?.map((c) => c.containerId)).toEqual([COPY]);
     expect(report.applied.map((c) => c.containerId)).toEqual([CONTAINER]);
     const { rows } = await h.client!.query<{ hash: string }>(
@@ -1052,7 +1070,9 @@ describe("an update keeps a capability where it is installed", () => {
       { name: "fal.ai Image Generation", slug: "fal-ai" },
     ] as never);
     catalogPublishes(newVersion());
-    const report = await reconcileCapabilitiesToTemplates();
+    const report = await reconcileCapabilitiesToTemplates({
+      personAsked: true,
+    });
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(await homes("skills")).toEqual([["fal_generate_image", SPACE]]);
     expect(await containers()).toEqual([{ id: CONTAINER, key: "fal-ai" }]);
