@@ -41,15 +41,9 @@ import {
   type StoredEnumOption,
 } from "./property-enum.js";
 import type { LifecycleOption } from "./lifecycle-model.js";
+import { mergeTemplateStates } from "./merge-template-states.js";
 import {
-  mergeTemplateStates,
-  statePartValue,
-  type StatePart,
-} from "./merge-template-states.js";
-import {
-  FORMER_STATE_PARTS,
-  SYSTEM_STATES_DECLINED_KEY,
-  SYSTEM_STATES_OFFERED_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
   neededSystemStateKeys,
 } from "./system-needs.js";
 import { declareLifecycle } from "../services/lifecycle/declare-lifecycle.js";
@@ -176,29 +170,6 @@ export function systemLifecycleKeyIn(
   return option.key;
 }
 
-/**
- * What Synap gave a state part, as far as the code's history proves it: the
- * pod's own value when it equals an earlier shipped one (untouched, so the new
- * value arrives), `undefined` when the part was absent in that version and is
- * absent here, "" when it cannot be known.
- */
-function formerValue(
-  decl: { profileSlug: string; propertySlug: string },
-  live: readonly StoredEnumOption[],
-  key: string,
-  part: StatePart
-): string | undefined {
-  const formers =
-    FORMER_STATE_PARTS[
-      `${decl.profileSlug}.${decl.propertySlug}.${key}.${part}`
-    ];
-  if (!formers) return "";
-  const raw = live.find((o) => o.key === key)?.[part];
-  const now = raw === undefined ? "" : statePartValue(raw);
-  if (!formers.includes(now)) return "";
-  return raw === undefined ? undefined : now;
-}
-
 export interface EnsureSystemLifecyclesResult {
   declared: string[];
   optionsUpdated: string[];
@@ -296,58 +267,51 @@ export async function ensureSystemLifecycles(
         : mergeTemplateStates({
             live,
             template,
-            // No record of what Synap gave a built-in type is kept, so a part
-            // is known untouched only when it equals what an EARLIER shipped
-            // version said (`FORMER_STATE_PARTS`): then the new value arrives
-            // by itself. Any other difference or gap is "not known" (""): it
-            // stays away and is offered once, never refilled in silence.
-            given: (key, part) => formerValue(decl, live, key, part),
+            // No record of what Synap gave a built-in state is kept, and an
+            // absent part proves nothing (a person may have cleared it): every
+            // difference is "not known" (""). It stays as the person left it,
+            // nothing is asked, nothing is refilled.
+            given: () => "",
             mayAdd: (o) => needed.has(o.key),
           });
     const merged = states;
     // What waits: a state Synap declares that the list lacks, and the parts
-    // where the pod differs and it is not known whether anybody touched them.
-    // The parts are OFFERED once (recorded on the def; Synap's defaults shows
-    // them unticked, a no is kept in `systemStatesDeclined`); the log line is
-    // written only when the offer changes, never for what a person declined.
+    // where the pod differs and stays as it is. The log speaks once, when this
+    // set changes (the set is kept on the def, only for that).
     const hints = (def.uiHints ?? {}) as Record<string, unknown>;
-    const strings = (v: unknown): string[] =>
-      Array.isArray(v)
-        ? v.filter((x): x is string => typeof x === "string")
-        : [];
-    const recordedOffer = strings(hints[SYSTEM_STATES_OFFERED_KEY]);
-    const declined = new Set(strings(hints[SYSTEM_STATES_DECLINED_KEY]));
-    let offer: string[] = [];
+    const recorded = Array.isArray(hints[SYSTEM_STATES_LOGGED_KEY])
+      ? (hints[SYSTEM_STATES_LOGGED_KEY] as unknown[]).filter(
+          (x): x is string => typeof x === "string"
+        )
+      : [];
+    let differing: string[] = [];
     if (live.length > 0) {
       const missing = template
         .filter(
           (d) => !states.some((o) => o.key === d.key) && !needed.has(d.key)
         )
         .map((d) => d.key);
-      offer = kept
-        .map((k) => `${k.key}.${k.part}`)
-        .filter((p) => !declined.has(p))
-        .sort();
-      const changed = JSON.stringify(offer) !== JSON.stringify(recordedOffer);
-      if (missing.length > 0 || (offer.length > 0 && changed))
+      differing = kept.map((k) => `${k.key}.${k.part}`).sort();
+      const changed = JSON.stringify(differing) !== JSON.stringify(recorded);
+      if (missing.length > 0 || (differing.length > 0 && changed))
         out.waiting.push({
           profileSlug: decl.profileSlug,
           propertySlug: decl.propertySlug,
           keys: missing,
-          ...(offer.length > 0 && changed ? { parts: offer } : {}),
+          ...(differing.length > 0 && changed ? { parts: differing } : {}),
         });
     }
-    const offerChanged =
-      JSON.stringify(offer) !== JSON.stringify(recordedOffer);
+    const loggedChanged =
+      JSON.stringify(differing) !== JSON.stringify(recorded);
     const current = normalizeEnumOptions(stored.enumOptions) ?? null;
     if (
       JSON.stringify(normalizeEnumOptions(merged)) !==
         JSON.stringify(current) ||
-      offerChanged
+      loggedChanged
     ) {
       const nextHints = { ...hints };
-      if (offer.length > 0) nextHints[SYSTEM_STATES_OFFERED_KEY] = offer;
-      else delete nextHints[SYSTEM_STATES_OFFERED_KEY];
+      if (differing.length > 0) nextHints[SYSTEM_STATES_LOGGED_KEY] = differing;
+      else delete nextHints[SYSTEM_STATES_LOGGED_KEY];
       await db
         .update(propertyDefs)
         .set({
@@ -355,7 +319,7 @@ export async function ensureSystemLifecycles(
             constraints: stored,
             enumOptions: merged,
           }),
-          ...(offerChanged ? { uiHints: nextHints } : {}),
+          ...(loggedChanged ? { uiHints: nextHints } : {}),
           updatedAt: new Date(),
         })
         .where(eq(propertyDefs.id, def.id));

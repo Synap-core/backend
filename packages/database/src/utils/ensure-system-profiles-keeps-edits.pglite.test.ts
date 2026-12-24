@@ -165,13 +165,7 @@ describe("a start keeps what a person did to a built-in type", () => {
         waiting?: Array<{ propertySlug: string; parts?: string[] }>;
       }) ?? {}
     ).waiting ?? [];
-  const hintsOf = async (slug: string, field: string) =>
-    ((await linked((await profile(slug)).id, field))?.uiHints ?? {}) as Record<
-      string,
-      unknown
-    >;
-
-  it("a category a person cleared on a built-in state stays away; it is offered once, and the log speaks only when the offer changes", async () => {
+  it("a category a person cleared on a built-in state stays away at every start; the log speaks once", async () => {
     const q = await states("question", "questionStatus");
     await setStates(
       "question",
@@ -182,47 +176,26 @@ describe("a start keeps what a person did to a built-in type", () => {
         return rest as typeof o;
       })
     );
-    const first = await ensureSystemProfiles();
+    const first = await startOnce();
     expect(first.error, first.error).toBeUndefined();
-    const after = await states("question", "questionStatus");
-    expect(after.find((o) => o.key === "exploring")?.category).toBeUndefined();
-    // Offered once: recorded on the def, named in the log.
-    expect(
-      (await hintsOf("question", "questionStatus")).systemStatesOffered
-    ).toEqual(["exploring.category"]);
     expect(
       waitingOf(first).find((w) => w.propertySlug === "questionStatus")?.parts
     ).toEqual(["exploring.category"]);
-    // The next start: the same offer, no new line.
-    const second = await ensureSystemProfiles();
+    // Two more starts: still cleared, and the log has nothing new to say.
+    for (let i = 0; i < 2; i++) {
+      const again = await startOnce();
+      expect(
+        waitingOf(again).find((w) => w.propertySlug === "questionStatus")
+      ).toBeUndefined();
+    }
     expect(
-      waitingOf(second).find((w) => w.propertySlug === "questionStatus")
+      (await states("question", "questionStatus")).find(
+        (o) => o.key === "exploring"
+      )?.category
     ).toBeUndefined();
   }, 120_000);
 
-  it("a part a person said no to is not offered again", async () => {
-    const def = await linked((await profile("question")).id, "questionStatus");
-    await db
-      .update(schema.propertyDefs)
-      .set({
-        uiHints: {
-          ...((def as { uiHints?: Record<string, unknown> }).uiHints ?? {}),
-          systemStatesDeclined: ["exploring.category"],
-          systemStatesOffered: [],
-        },
-      })
-      .where(eq(schema.propertyDefs.id, def!.id));
-    const r = await ensureSystemProfiles();
-    expect(
-      waitingOf(r).find((w) => w.propertySlug === "questionStatus")
-    ).toBeUndefined();
-    expect(
-      (await hintsOf("question", "questionStatus")).systemStatesOffered
-    ).toBeUndefined();
-  }, 120_000);
-
-  it("a part equal to what an earlier version of Synap shipped arrives by itself, with no question", async () => {
-    // Before the approval marks existed, `accepted` and `rejected` had none.
+  it("a cleared approval mark on Decision stays cleared at every start: an absent part is never proof of an older version", async () => {
     const d = await states("decision", "decisionStatus");
     await setStates(
       "decision",
@@ -232,14 +205,17 @@ describe("a start keeps what a person did to a built-in type", () => {
         return rest as typeof o;
       })
     );
-    const r = await ensureSystemProfiles();
-    expect(r.error, r.error).toBeUndefined();
-    const after = await states("decision", "decisionStatus");
-    expect(after.find((o) => o.key === "accepted")?.humanOnly).toBe(true);
-    expect(after.find((o) => o.key === "rejected")?.humanOnly).toBe(true);
-    expect(
-      waitingOf(r).find((w) => w.propertySlug === "decisionStatus")
-    ).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      const r = await ensureSystemProfiles();
+      expect(r.error, r.error).toBeUndefined();
+      const after = await states("decision", "decisionStatus");
+      expect(
+        after.find((o) => o.key === "accepted")?.humanOnly
+      ).toBeUndefined();
+      expect(
+        after.find((o) => o.key === "rejected")?.humanOnly
+      ).toBeUndefined();
+    }
   }, 120_000);
 
   it("Issue: an added state keeps its place", async () => {
