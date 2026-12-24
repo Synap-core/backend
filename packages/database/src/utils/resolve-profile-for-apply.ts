@@ -210,8 +210,6 @@ export async function resolveProfileForApply(
      * "existing" yet, so another space of the pass still gets them.
      */
     createdInPass?: ReadonlySet<string>;
-    /** A person asked for this type back: one that was deleted is restored. */
-    bringBack?: boolean;
   }
 ): Promise<ProfileApplyResolution> {
   const base: ProfileApplyResolution = {
@@ -290,22 +288,6 @@ export async function resolveProfileForApply(
         retired: retirement,
       },
     };
-    if (
-      opts.bringBack &&
-      retirement.reason === DELETED_BY_A_PERSON &&
-      !kindMismatch(holder)
-    ) {
-      const restored = opts.dryRun
-        ? { ...holder, isActive: true }
-        : await profileRepo.reactivate(holder.id);
-      if (!opts.dryRun && holder.scope === ProfileScope.SHARED)
-        await profileRepo.grantAccess(
-          holder.id,
-          opts.workspaceId,
-          opts.actorUserId
-        );
-      return { ...base, profile: restored, reused: true };
-    }
     const target = retirement.mergedInto;
     if (typeof target !== "string" || target === holder.id) {
       return retiredConflict;

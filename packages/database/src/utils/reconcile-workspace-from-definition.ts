@@ -103,8 +103,13 @@ import {
 } from "../repositories/profile-repository.js";
 import { ProfileScope, type Profile } from "../schema/profiles.js";
 import {
-  DELETED_BY_A_PERSON,
+  mayAskForDeletedType,
+  restoreDeletedType,
+  usesOfTypes,
+} from "./leave-out-deleted-types.js";
+import {
   resolveProfileForApply,
+  type ProfileRetirement,
 } from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
@@ -325,6 +330,11 @@ export interface ReconcileOptions {
    * answer): a start writes no record, so the next one tries again.
    */
   recordLater?: boolean;
+  /**
+   * Who reads the report, when not `userId`: a deleted type they could never
+   * see is not in it.
+   */
+  reader?: string;
   /** Internal: read what `definition` gives, as on a space given nothing. */
   readsGiven?: true;
 }
@@ -419,6 +429,8 @@ export interface ReconcileReport {
       slug: string;
       existingKind: string;
       declaredKind: string;
+      /** Not a clash: the type was deleted or retired on the pod. */
+      retired?: ProfileRetirement;
     }>;
     /**
      * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
@@ -1680,6 +1692,8 @@ export async function reconcileWorkspaceFromDefinition(
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
   const leftOutSlugs = new Set<string>();
+  /** Those of them a person deleted on the pod. */
+  const deletedTypes = new Set<string>();
   /** Every key the template declares, whether or not the pass reaches it. */
   const declaredKeys = new Set<string>([
     // A bento or a flow is not recorded (`template-given.ts`).
@@ -1769,8 +1783,13 @@ export async function reconcileWorkspaceFromDefinition(
         (accepted && accessKey(kindKey) in (record?.given ?? {}))
           ? ("share" as const)
           : ("leave" as const),
-      bringBack: !!accepted && bringBackKey(kindKey) in (record?.given ?? {}),
     };
+    // They said yes to its return: it is back in the spaces that used it, and
+    // what follows decides about this one as about any type of the pod.
+    // A pass within one space (`withinSpace`) must never do this: other
+    // spaces use the type, so add `&& !opts.withinSpace` here with that option.
+    if (!dryRun && accepted && bringBackKey(kindKey) in (record?.given ?? {}))
+      await restoreDeletedType(dbConn, profile.slug, workspaceId);
     // Read first: a row somebody deleted here is not revived unasked.
     let resolution = await resolveProfileForApply(profileRepo, {
       ...lookup,
@@ -1795,13 +1814,21 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
       // A type somebody deleted: nothing is made to show it.
-      if (resolution.conflict.retired) leftOutSlugs.add(profile.slug);
+      if (resolution.conflict.retired) {
+        leftOutSlugs.add(profile.slug);
+        deletedTypes.add(profile.slug);
+      }
       // Left out of the install because it was deleted: they may want it now.
       if (
-        resolution.conflict.retired?.reason === DELETED_BY_A_PERSON &&
-        record?.unsure.includes(kindKey)
+        record?.unsure.includes(kindKey) &&
+        (await mayAskForDeletedType(
+          dbConn,
+          profile.slug,
+          workspaceId,
+          opts.reader ?? userId
+        ))
       )
-        leave(kindKey, "unsure", `Type "${kindName(profile.slug)}"`);
+        leave(kindKey, "deleted", `Type "${kindName(profile.slug)}"`);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
       continue;
     }
@@ -3888,6 +3915,15 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (accepted && !dryRun) await stampTemplateNames(dbConn, names);
+  // What shows a deleted type is asked about once the type is back.
+  const waitsForType = new Set(
+    deletedTypes.size > 0 ? usesOfTypes(definition, deletedTypes).keys : []
+  );
+  for (const [key, { why }] of Object.entries(report.items.left))
+    if (why === "unsure" && waitsForType.has(key)) {
+      delete report.items.left[key];
+      declaredKeys.add(key);
+    }
   report.items.passedOver = [...declaredKeys].filter(
     (key) =>
       !(key in report.items.held) &&

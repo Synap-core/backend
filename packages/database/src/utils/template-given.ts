@@ -102,6 +102,8 @@ export const templateItemKey = {
  * Why a pass left an item the template declares and the space does not hold:
  *   removed — the template gave it, so a person removed it;
  *   unsure  — the space is older than the record: new or removed, not known;
+ *   deleted — a type of the pod a person deleted, never given here: a yes
+ *             restores it, also in the spaces that used it;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
  *             who reaches it;
@@ -110,7 +112,13 @@ export const templateItemKey = {
  *   maybe-edited — held, and written before the pod kept what it wrote.
  */
 export type TemplateItemLeft =
-  "removed" | "unsure" | "waits" | "access" | "edited" | "maybe-edited";
+  | "removed"
+  | "unsure"
+  | "deleted"
+  | "waits"
+  | "access"
+  | "edited"
+  | "maybe-edited";
 
 /**
  * One pass's reading: what the space held before it, what the pass added
@@ -248,9 +256,9 @@ export const AUTOMATIONS_TO_COME = "to-come";
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
 
 /**
- * The mark a yes to a kind nobody could tell about leaves until it is here:
- * one that was deleted on this pod is restored. It shares nothing: a kind
- * another space has still asks for its own yes (`accessKey`).
+ * The mark a yes to a deleted kind leaves until the kind is restored. It opens
+ * it to no other space: one this space never used asks for its own yes
+ * (`accessKey`).
  */
 export const bringBackKey = (kindKey: string) => `back:${kindKey}`;
 
@@ -280,10 +288,13 @@ export function nextTemplateGiven(
     ...(seen.passedOver ?? []),
     ...Object.keys(seen.left).filter(
       (k) =>
-        ["unsure", "access"].includes(seen.left[k]!.why) ||
+        ["unsure", "deleted", "access"].includes(seen.left[k]!.why) ||
         (seen.left[k]!.why === "maybe-edited" && k.startsWith("home:"))
     ),
   ]);
+  // It is on the pod again, for other spaces: the yes to it is used.
+  for (const [key, { why }] of Object.entries(seen.left))
+    if (why === "access") delete given[bringBackKey(key)];
   for (const key of Object.keys(given)) {
     unsure.delete(key);
     // The kind is here: a yes to it is used.
@@ -448,10 +459,9 @@ export async function answerTemplateItems(
       // Taken off the record below: missing, it must read as new.
       if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
-      if (why === "unsure" && yes && key.startsWith("kind:"))
-        given[bringBackKey(key)] = "";
+      if (why === "deleted" && yes) given[bringBackKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
-      if (why === "unsure") {
+      if (why === "unsure" || why === "deleted") {
         unsure.delete(key);
         // A yes makes it new: the pass brings it.
         if (yes) delete given[key];

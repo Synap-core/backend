@@ -27,6 +27,7 @@ import {
   typesOfView,
 } from "./reconcile-workspace-from-definition.js";
 import {
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   resolveProfileForApply,
 } from "./resolve-profile-for-apply.js";
@@ -115,6 +116,65 @@ async function knew(
   return !!member;
 }
 
+/**
+ * The deleted types of these slugs that stand in the way here: the pod's own
+ * and this space's. One another space kept to itself is no concern of this one.
+ */
+const deletedTypesOf = async (
+  db: Db,
+  slugs: readonly string[],
+  workspaceId: string
+) =>
+  (
+    await db
+      .select({
+        id: profiles.id,
+        slug: profiles.slug,
+        scope: profiles.scope,
+        userId: profiles.userId,
+        workspaceId: profiles.workspaceId,
+        uiHints: profiles.uiHints,
+      })
+      .from(profiles)
+      .where(
+        and(
+          inArray(profiles.slug, [...slugs]),
+          eq(profiles.isActive, false),
+          or(
+            inArray(profiles.scope, [ProfileScope.SHARED, ProfileScope.SYSTEM]),
+            eq(profiles.workspaceId, workspaceId)
+          )
+        )
+      )
+  ).filter((p) => readProfileRetirement(p));
+
+const deletedByAPerson = async (db: Db, slug: string, workspaceId: string) =>
+  (await deletedTypesOf(db, [slug], workspaceId)).filter(
+    (p) => readProfileRetirement(p)?.reason === DELETED_BY_A_PERSON
+  );
+
+/** May this person be asked whether a deleted type should come back? */
+export async function mayAskForDeletedType(
+  db: Db,
+  slug: string,
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  for (const type of await deletedByAPerson(db, slug, workspaceId))
+    if (await knew(db, type, userId)) return true;
+  return false;
+}
+
+/** Bring a deleted type back, for the spaces that used it and no other. */
+export async function restoreDeletedType(
+  db: Db,
+  slug: string,
+  workspaceId: string
+): Promise<void> {
+  const [type] = await deletedByAPerson(db, slug, workspaceId);
+  if (type) await new ProfileRepository(db).reactivate(type.id);
+}
+
 export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
   db: Db,
   input: { definition: T; workspaceId: string; userId: string }
@@ -135,29 +195,7 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
     ...seeds.map((s) => s.profileSlug),
   ]);
   if (used.size === 0) return nothing;
-  const deleted = (
-    await db
-      .select({
-        id: profiles.id,
-        slug: profiles.slug,
-        scope: profiles.scope,
-        userId: profiles.userId,
-        workspaceId: profiles.workspaceId,
-        uiHints: profiles.uiHints,
-      })
-      .from(profiles)
-      .where(
-        and(
-          inArray(profiles.slug, [...used]),
-          eq(profiles.isActive, false),
-          // One another space kept to itself is no concern of this one.
-          or(
-            inArray(profiles.scope, [ProfileScope.SHARED, ProfileScope.SYSTEM]),
-            eq(profiles.workspaceId, workspaceId)
-          )
-        )
-      )
-  ).filter((p) => readProfileRetirement(p));
+  const deleted = await deletedTypesOf(db, [...used], workspaceId);
   if (deleted.length === 0) return nothing;
 
   const repo = new ProfileRepository(db);
@@ -179,6 +217,45 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
   }
   if (types.size === 0) return nothing;
 
+  const uses = usesOfTypes(definition, types);
+  const lines: string[] = [];
+  let unseen = 0;
+  for (const slug of types) {
+    const known = await Promise.all(
+      deleted.filter((p) => p.slug === slug).map((p) => knew(db, p, userId))
+    );
+    if (known.some(Boolean)) {
+      const names = uses.namesOf(slug);
+      lines.push(
+        `"${templateKindName(definition, slug)}"${names.length ? ` and what uses it (${names.join(", ")})` : ""}: it was removed on this pod`
+      );
+    } else unseen++;
+  }
+  // One they could never see: that it was here is not theirs to learn.
+  if (unseen > 0)
+    lines.push(
+      `${unseen === 1 ? "a type" : `${unseen} types`} this pod does not offer here`
+    );
+  return {
+    definition: uses.without,
+    types,
+    lines,
+    keys: [...[...types].map((s) => templateItemKey.kind(s)), ...uses.keys],
+  };
+}
+
+/** What of a template shows one of these types, and the template without it. */
+export function usesOfTypes<T extends WorkspaceDefinitionInput>(
+  definition: T,
+  types: ReadonlySet<string>
+): {
+  without: T;
+  /** Where the record keeps each. */
+  keys: string[];
+  /** In words, for one of the types. */
+  namesOf: (slug: string) => string[];
+} {
+  const seeds = definition.suggestedEntities ?? definition.seedEntities ?? [];
   const viewName = (v: { name?: string; displayName?: string }) =>
     v.name ?? v.displayName ?? "";
   const viewsOut = (definition.views ?? []).filter((v) =>
@@ -234,7 +311,7 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
         : s
     );
   const { primarySurface: _start, ...layoutRest } = layout ?? {};
-  const trimmed = {
+  const withoutTypes = {
     ...definition,
     profiles: definition.profiles?.filter((p) => !types.has(p.slug)),
     views: without(definition.views, viewsOut),
@@ -258,8 +335,7 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
       : {}),
   } as T;
 
-  // Who uses the type, in words, for one type at a time.
-  const parts = (slug: string): string[] => {
+  const namesOf = (slug: string): string[] => {
     const only = new Set([slug]);
     const views = viewsOut.filter((v) => typesOfView(v).includes(slug));
     const shown = new Set(views.map(viewName));
@@ -291,31 +367,10 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
         .map((i) => `Menu item "${i.label ?? i.viewName ?? i.profileSlug}"`),
     ];
   };
-  const lines: string[] = [];
-  let unseen = 0;
-  for (const slug of types) {
-    const known = await Promise.all(
-      deleted.filter((p) => p.slug === slug).map((p) => knew(db, p, userId))
-    );
-    if (known.some(Boolean)) {
-      const uses = parts(slug);
-      lines.push(
-        `"${templateKindName(definition, slug)}"${uses.length ? ` and what uses it (${uses.join(", ")})` : ""}: it was removed on this pod`
-      );
-    } else unseen++;
-  }
-  // One they could never see: that it was here is not theirs to learn.
-  if (unseen > 0)
-    lines.push(
-      `${unseen === 1 ? "1 type" : `${unseen} types`} of this template, and what uses ${unseen === 1 ? "it" : "them"}: this pod cannot add ${unseen === 1 ? "it" : "them"}`
-    );
-
   return {
-    definition: trimmed,
-    types,
-    lines,
+    without: withoutTypes,
+    namesOf,
     keys: [
-      ...[...types].map((s) => templateItemKey.kind(s)),
       // A bento or a flow is not recorded (`template-given.ts`).
       ...viewsOut
         .filter((v) => v.type !== "bento" && v.type !== "flow")

@@ -1167,8 +1167,14 @@ export async function createWorkspaceFromDefinition(
     Object.assign(profileMap, rebuilt.profileMap);
     profileIds.push(...rebuilt.profileIds);
     onProgress?.("profiles", 25, "Profiles restored");
-  } else {
-    for (const profile of definition.profiles ?? []) {
+  }
+  // On a resume, a type this space does not have is decided again: one passed
+  // over as deleted may have been restored since.
+  const toDecide = (definition.profiles ?? []).filter(
+    (p) => !stepDone("profiles") || !(p.slug in profileMap)
+  );
+  if (!stepDone("profiles") || toDecide.length > 0) {
+    for (const profile of toDecide) {
       // Templates declare scope in MIXED case ("WORKSPACE" and "shared" both
       // ship today) — normalize through the ONE shared door, never a local
       // uppercase-keyed `Record<string, string>` (that map returned `undefined`
@@ -1581,7 +1587,7 @@ export async function createWorkspaceFromDefinition(
         );
       }
     }
-    completedSteps.push("profiles");
+    if (!stepDone("profiles")) completedSteps.push("profiles");
     onProgress?.("profiles", 25, "Profiles ready");
   }
 

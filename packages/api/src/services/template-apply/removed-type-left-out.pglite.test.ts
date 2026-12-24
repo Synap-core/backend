@@ -315,6 +315,57 @@ const automationsOf = async (id: string) =>
     ])
   ).map((a) => a.name);
 
+/** The update page as `userId` reads it. */
+const read = async (workspaceId: string, slug: string, userId = OWNER) => [
+  {
+    workspaceId,
+    packageSlug: slug,
+    items: await readTemplateItems({
+      workspaceId,
+      packageSlug: slug,
+      definition: clients(slug) as never,
+      playbooks: [],
+      capabilities: undefined,
+      automations: clients(slug).automations as never,
+      userId,
+      rules: undefined,
+    }),
+  },
+];
+const typeChoice = async (workspaceId: string, slug: string) =>
+  itemChoices((await read(workspaceId, slug))[0]!.items).find(
+    (c) => c.label === 'Type "Audience"'
+  );
+/** The template's next version: one more view. */
+const clientsPlus = (slug: string, view: string) => ({
+  ...clients(slug, view),
+  views: [
+    ...clients(slug).views,
+    { name: view, type: "table", scopeProfileSlug: "lead" },
+  ],
+});
+const update = (slug: string) =>
+  install(slug, undefined, clientsPlus(slug, "New leads"));
+/** The person's answer to all that is asked: these ticked, the rest not. */
+const answer = async (
+  workspaceId: string,
+  slug: string,
+  ticked: readonly string[]
+) => {
+  const spaces = await read(workspaceId, slug);
+  await applyItemChoices({
+    userId: OWNER,
+    ids: itemChoices(spaces[0]!.items)
+      .filter((c) => ticked.includes(c.label))
+      .map((c) => c.id),
+    spaces,
+  });
+};
+const spacesOf = async (id: string) =>
+  (
+    await q(`select workspace_id from space_access where object_id = $1`, [id])
+  ).map((r) => r.workspace_id);
+
 describe("a first install on a pod where a person deleted a type it uses", () => {
   it("a new space: everything else is there, and what is not is named", async () => {
     const id = await deletedAudience();
@@ -432,12 +483,22 @@ describe("what a person may not know", () => {
   it("a type of a space they never saw is not named", async () => {
     const id = await deletedAudience(STRANGER);
     await usedIn(id, randomUUID());
-    const { warning } = await install("unseen");
+    const { workspaceId, warning } = await install("unseen");
     expect(warning).toContain(
-      "Not added: 1 type of this template, and what uses it: this pod cannot add it."
+      "Not added: a type this pod does not offer here."
     );
     expect(warning).not.toContain("removed");
     expect(warning).not.toContain('"Audience"');
+    // Nor is it, or anything on it, on the update page.
+    expect(
+      (await read(workspaceId, "unseen"))[0]!.items.left.map((l) => l.label)
+    ).toEqual([]);
+    // Another reader of the page, who used it, is asked.
+    expect(
+      (await read(workspaceId, "unseen", STRANGER))[0]!.items.left.map(
+        (l) => l.label
+      )
+    ).toEqual(['Type "Audience"']);
   });
 
   it("one a space of theirs used is named, whoever made it", async () => {
@@ -461,56 +522,59 @@ describe("what a person may not know", () => {
 });
 
 describe("the update page, after such an install", () => {
-  const read = async (workspaceId: string, slug: string) => [
-    {
-      workspaceId,
-      packageSlug: slug,
-      items: await readTemplateItems({
-        workspaceId,
-        packageSlug: slug,
-        definition: clients(slug) as never,
-        playbooks: [],
-        capabilities: undefined,
-        automations: undefined,
-        rules: undefined,
-      }),
-    },
-  ];
-  const typeChoice = async (workspaceId: string, slug: string) =>
-    itemChoices((await read(workspaceId, slug))[0]!.items).find(
-      (c) => c.label === 'Type "Audience"'
-    );
-  const update = (slug: string) =>
-    install(slug, undefined, {
-      ...clients(slug, "2"),
-      views: [
-        ...clients(slug).views,
-        { name: "New leads", type: "table", scopeProfileSlug: "lead" },
-      ],
-    });
-
-  it("offers the type unticked, and a yes brings it back", async () => {
+  it("offers the type alone, unticked, and a yes brings it back where it was used", async () => {
     const id = await deletedAudience();
+    const before = await plainSpace("before");
+    await usedIn(id, before);
     const { workspaceId } = await install("yes");
-    const choice = await typeChoice(workspaceId, "yes");
-    expect(choice).toMatchObject({
-      suggested: false,
-      note: "New, or removed here: tick it if you want it",
-    });
+    const [page] = await read(workspaceId, "yes");
+    // What shows it waits for the type: one question, not eight.
+    expect(itemChoices(page!.items)).toEqual([
+      expect.objectContaining({
+        label: 'Type "Audience"',
+        suggested: false,
+        note: "Removed on this pod. A yes brings it back, also in the spaces that used it",
+      }),
+    ]);
 
-    await applyItemChoices({
-      userId: OWNER,
-      ids: [choice!.id],
-      spaces: await read(workspaceId, "yes"),
-    });
+    await answer(workspaceId, "yes", ['Type "Audience"']);
     await update("yes");
     expect(await audiences()).toEqual([{ id, is_active: true }]);
-    // Now its board has a type to show: it is asked about.
-    const labels = itemChoices((await read(workspaceId, "yes"))[0]!.items).map(
-      (c) => c.label
+    // Not opened to this space: its own question, as for any type elsewhere.
+    expect(await spacesOf(id)).toEqual([before]);
+    expect(
+      (await read(workspaceId, "yes"))[0]!.items.left.find(
+        (l) => l.key === "kind:audience"
+      )
+    ).toMatchObject({
+      why: "access",
+      label: '"Audience" can be used in this space',
+    });
+
+    // Deleted again: the first yes was for once.
+    await new ProfileRepository(h.db as never).delete(id);
+    await install("yes", undefined, clientsPlus("yes", "Third"));
+    expect(await audiences()).toEqual([{ id, is_active: false }]);
+  });
+
+  it("restored in a space that used it, what shows it is asked about next", async () => {
+    const id = await deletedAudience();
+    const { workspaceId } = await install("used-here");
+    await usedIn(id, workspaceId);
+    await answer(workspaceId, "used-here", ['Type "Audience"']);
+    await update("used-here");
+    expect(await audiences()).toEqual([{ id, is_active: true }]);
+    const labels = (await read(workspaceId, "used-here"))[0]!.items.left.map(
+      (l) => l.label
     );
-    expect(labels).toContain('View "Audiences"');
-    expect(await viewsOf(workspaceId)).toEqual(["Leads", "New leads"]);
+    expect(labels).toEqual(
+      expect.arrayContaining([
+        'View "Audiences"',
+        'Home block "Audiences"',
+        'Menu item "Audiences"',
+        'Automation "on-audience"',
+      ])
+    );
   });
 
   it("a no is kept: it stays deleted and is not asked again", async () => {
@@ -573,6 +637,31 @@ describe("the update page, after such an install", () => {
       "access"
     );
   });
+});
+
+it("a type restored while an install was half done: the next try uses it", async () => {
+  const id = await deletedAudience();
+  // The build stops at its views, after the types.
+  await h.client!.exec(
+    `create or replace function refuse() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$;
+     create trigger refuse before insert on views for each row execute function refuse()`
+  );
+  try {
+    for (const slug of ["half", "half-too"])
+      await expect(install(slug)).rejects.toThrow("at step 'views[Leads]'");
+  } finally {
+    await h.client!.exec(`drop trigger refuse on views`);
+  }
+  // Still deleted: passed over by name again, up to the end.
+  await install("half-too").then(({ warning }) =>
+    expect(warning).toContain(SAID)
+  );
+  await new ProfileRepository(h.db as never).reactivate(id);
+
+  const { workspaceId, warning } = await install("half");
+  expect(warning).toBeNull();
+  expect(await viewsOf(workspaceId)).toEqual(["Audiences", "Leads"]);
+  expect(await spacesOf(id)).toEqual([workspaceId]);
 });
 
 it("a deleted field and a deleted kind of link leave no trace: the install finishes", async () => {
