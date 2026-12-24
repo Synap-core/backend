@@ -125,6 +125,19 @@ export async function judgeTemplateAutomation(
   return theirs ? { ...judged, verdict: "runs-theirs" } : judged;
 }
 
+/** Did this package write the row? */
+async function installedFrom(
+  metadata: Record<string, unknown> | null,
+  packageSlug: string,
+  key: string | undefined
+): Promise<boolean> {
+  const { INSTALLED_BY_PACKAGE_KEY } = await import("./server-metadata.js");
+  const installer = metadata?.[INSTALLED_BY_PACKAGE_KEY];
+  return installer
+    ? installer === packageSlug
+    : !!key && metadata?.templateKey === key;
+}
+
 async function judgeRow(input: AutomationToJudge): Promise<Judged> {
   const { workspaceId, packageSlug, automation: a } = input;
   const found = await findTemplateAutomationRow(workspaceId, a);
@@ -141,24 +154,24 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
     const given = ws?.settings?.templateGiven?.[packageSlug]?.given;
+    // Theirs to archive: the row itself says it, whatever the record knows.
+    const putAway =
+      !!found && (await installedFrom(found.metadata, packageSlug, a.key));
     const verdict = !given
       ? "create"
-      : templateItemKey.automation(a) in given
+      : putAway || templateItemKey.automation(a) in given
         ? "removed"
         : AUTOMATIONS_LISTED in given
           ? "create"
           : "unsure";
     return { row, verdict };
   }
-  const { AS_INSTALLED_KEY, INSTALLED_BY_PACKAGE_KEY, automationFingerprint } =
+  const { AS_INSTALLED_KEY, automationFingerprint } =
     await import("./server-metadata.js");
   const { stableStringify } = await import("../../utils/stable-stringify.js");
   const meta = row.metadata ?? {};
-  const installer = meta[INSTALLED_BY_PACKAGE_KEY];
-  const ours = installer
-    ? installer === packageSlug
-    : !!a.key && meta.templateKey === a.key;
-  if (!ours) return { row, verdict: "theirs" };
+  if (!(await installedFrom(meta, packageSlug, a.key)))
+    return { row, verdict: "theirs" };
   // What the apply writes: an absent part is left as it is.
   const differs = [
     [a.name, row.name],

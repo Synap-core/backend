@@ -326,17 +326,29 @@ describe("a template re-apply keeps an existing automation's status", () => {
     });
 
     it.each(AUTOMATION_DOORS)(
-      "taken away (%s): not brought back, unless ticked",
+      "taken away (%s): it stays away, with no question",
       async (door) => {
         await install(1);
         await removeAutomations(PERSON, door);
         await install(2);
         expect(await names()).toEqual([]);
-        expect(await answer(true)).toEqual(["removed"]);
+        expect((await choices()).left).toEqual([]);
+        await answer(true);
         await install(2);
-        expect(await names()).toEqual(["Weekly digest"]);
+        expect(await names()).toEqual([]);
       }
     );
+
+    it("archived on a space older than the record: the row says it, so no question", async () => {
+      await install(1);
+      await removeAutomations(PERSON, "archive");
+      await q(
+        `update workspaces set settings = '{"templateGiven":{"acme/pack":{"given":{},"unsure":[]}}}'::jsonb`
+      );
+      expect((await choices()).left).toEqual([]);
+      await install(2);
+      expect(await names()).toEqual([]);
+    });
 
     it("a person's own of the same name is left alone, with no box", async () => {
       await q(
@@ -419,7 +431,8 @@ describe("a template re-apply keeps an existing automation's status", () => {
       await install(2);
       expect(await names()).toEqual([]);
       expect(await answer(false)).toEqual(["unsure"]);
-      expect((await choices()).left.map((l) => l.why)).toEqual(["removed"]);
+      // A no is an answer: it is not asked again.
+      expect((await choices()).left).toEqual([]);
     });
   });
 
