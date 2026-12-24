@@ -26,6 +26,10 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import {
+  planItemMoves,
+  withoutItemsElsewhere,
+} from "./template-apply/template-item-moves.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -226,14 +230,22 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // A view that still sits in another template waits for the person there.
+    const { moves } = await planItemMoves({
+      workspaceId: composeTargetWorkspaceId,
+      packageSlug: overlaySlug,
+      views: definition.views,
+    });
+    const applied = withoutItemsElsewhere(definition, moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
       userId,
       definition:
         baseIdentity !== null && !stampIdentity
-          ? overlayDefinitionForIdentifiedBase(definition)
-          : definition,
+          ? overlayDefinitionForIdentifiedBase(applied)
+          : applied,
+      movedViewsChecked: true,
       mergeCapabilities: true,
       shareExisting: !landedBefore,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
