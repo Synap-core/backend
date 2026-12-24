@@ -510,7 +510,6 @@ async function readPullRequestRuns(
           and(
             ev.where,
             eq(devRunPrKeyOf(ev.c.data), pullRequestKey(pr)),
-            podRecordedWhere(ev.c.data),
             eventVisibleWhere({ userId, roster: false })
           )
         )
