@@ -47,6 +47,14 @@ export const templateItemKey = {
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
   relation: (slug: string) => `relation:${slug}`,
+  /**
+   * A rule, and what starts a playbook, that a person changed or deleted.
+   * Listed once they take the template's: the value is what they said yes to.
+   */
+  rule: (key: string) => `rule:${key}`,
+  trigger: (playbook: string) => `trigger:${playbook}`,
+  /** An automation a loop made. */
+  loopTrigger: (loop: string, name: string) => `loop:${loop}.${name}`,
   /** A Home block or a menu item that shows a view, by the view's name. */
   homeView: (name: string) => `home:view:${name}`,
   menuView: (name: string) => `menu:viewName:${name}`,
@@ -62,9 +70,12 @@ export const templateItemKey = {
  *   unsure  — the space is older than the record: new or removed, not known;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
- *             who reaches it.
+ *             who reaches it;
+ *   edited  — the space holds it, and a person changed it since the template
+ *             wrote it.
  */
-export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
+export type TemplateItemLeft =
+  "removed" | "unsure" | "waits" | "access" | "edited";
 
 /**
  * One pass's reading: what the space held before it, what the pass added
@@ -74,7 +85,15 @@ export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
 export interface TemplateItemsSeen {
   held: Record<string, string>;
   added: Record<string, string>;
-  left: Record<string, { why: TemplateItemLeft; label: string }>;
+  left: Record<
+    string,
+    {
+      why: TemplateItemLeft;
+      label: string;
+      /** What a yes writes under its key: the template's version they took. */
+      answer?: string;
+    }
+  >;
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
@@ -167,8 +186,9 @@ export async function answerTemplateItems(
   await changeRecord(db, input, (before) => {
     const given = { ...before?.given };
     const unsure = new Set(before?.unsure);
-    for (const [key, { why }] of Object.entries(input.left)) {
+    for (const [key, { why, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
+      if (yes && answer) given[key] = answer;
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {

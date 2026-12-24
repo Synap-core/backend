@@ -97,7 +97,10 @@ import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
 import { sessionHandBack } from "../hand-back-model";
-import { NotRunningReason } from "./session-run";
+import { NotRunningReason, WithWakeReason } from "./session-run";
+import { DoorActs } from "../../needs-you/door-acts";
+import { sessionRunAnchor } from "../../needs-you/door-route";
+import { focusAnchor } from "../fix-anchor";
 import type { SessionMove, SessionMoveKey } from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
@@ -207,6 +210,8 @@ export interface NeedsYouNextMove {
   move: SessionMove | null;
   pending: SessionMoveKey | null;
   onPick: (move: SessionMove) => void;
+  /** Open the page's Cancel confirm; absent = it cannot be cancelled. */
+  onCancel?: () => void;
 }
 
 export function NeedsYouSection({
@@ -524,24 +529,57 @@ function OwedRow({
   // The ONE request row Review draws (D4): its lines, doors and marks.
   const view = reviewRowView(row);
   const door = row.detail?.kind === "open" ? row.detail.door : null;
+  // Its action's buttons, unless it is answered in place here, or its door is
+  // this very page (then the act below says what to do).
+  const rowAct = row.lens.act;
+  const opensThisPage =
+    (rowAct?.door === "session:open" || rowAct?.door === "session:review") &&
+    row.doorContext.target?.id === sessionId;
+  const doorAct =
+    opensThisPage ||
+    act.kind === "reply" ||
+    act.kind === "grade" ||
+    act.kind === "room"
+      ? undefined
+      : rowAct;
   return (
     <div className="flex flex-col gap-1.5 pb-4">
-      <RequestRowLines
-        family={view.family}
-        what={view.what}
+      <WithWakeReason
+        agent={doorAct && act.kind === "start" ? act.agent : null}
         holds={view.holds}
-        // Its own session is where the reader already is: no door back to it.
-        who={view.who.filter(
-          (p) =>
-            !(
-              p.kind === "door" &&
-              p.door?.kind === "session" &&
-              p.door.id === sessionId
-            )
+      >
+        {(holds, wakeFix) => (
+          <>
+            <RequestRowLines
+              family={view.family}
+              what={view.what}
+              holds={holds}
+              // Its own session is where the reader already is: no door back to it.
+              who={view.who.filter(
+                (p) =>
+                  !(
+                    p.kind === "door" &&
+                    p.door?.kind === "session" &&
+                    p.door.id === sessionId
+                  )
+              )}
+            />
+            {wakeFix && <div className={UNDER_TILE}>{wakeFix}</div>}
+          </>
         )}
-      />
+      </WithWakeReason>
       <div data-owed-act={act.kind} className={UNDER_TILE}>
-        {act.kind === "reply" ? (
+        {doorAct ? (
+          <DoorActs
+            act={doorAct}
+            context={row.doorContext}
+            here={{
+              "session:hand-off": () =>
+                focusAnchor(sessionRunAnchor(sessionId)),
+              "session:cancel": nextMove?.onCancel ?? null,
+            }}
+          />
+        ) : act.kind === "reply" ? (
           <RoomReply
             sessionId={sessionId}
             channelId={channelId}

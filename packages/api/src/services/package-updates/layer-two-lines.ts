@@ -38,6 +38,8 @@ export interface LayerTwoLines {
   applied: string[];
   /** The space's own copy differs, and the template's takes its place. */
   replaced: string[];
+  /** Not made: the person took away what it needs. With why. */
+  leftOut?: string[];
 }
 
 interface At {
@@ -140,7 +142,7 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
   actionPlacements: async (items, at) => {
     // The applier pulls every layer-2 door: loaded only for a template that
     // declares one.
-    const { placementKey, resolvePlacementRow } =
+    const { placementKey, placementTakenAway, resolvePlacementRow } =
       await import("../package-apply-post-workspace.js");
     const out: LayerTwoLines = { applied: [], replaced: [] };
     const [ws] = await db
@@ -152,6 +154,17 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
       ?.actionPlacements ?? []) as ActionPlacement[];
     for (const item of items as ActionPlacement[]) {
       const row = await resolvePlacementRow(item, at.workspaceId);
+      const gone =
+        row === undefined
+          ? await placementTakenAway(item, {
+              workspaceId: at.workspaceId,
+              packageSlug: at.slug,
+            })
+          : null;
+      if (gone) {
+        (out.leftOut ??= []).push(`Button "${nameOf(item)}": ${gone}`);
+        continue;
+      }
       const next = row ? { ...item, ref: row.id } : item;
       const now = stored.find((s) => placementKey(s) === placementKey(next));
       if (!now) out.applied.push(line("action", nameOf(item)));
@@ -213,9 +226,10 @@ export async function layerTwoLines(
     const items = body[key];
     if (typeof read === "string" || !Array.isArray(items) || !items.length)
       continue;
-    const { applied = [], replaced = [] } = await read(items, at);
+    const { applied = [], replaced = [], leftOut = [] } = await read(items, at);
     out.applied.push(...applied);
     out.replaced.push(...replaced);
+    if (leftOut.length > 0) out.leftOut = [...(out.leftOut ?? []), ...leftOut];
   }
   return out;
 }

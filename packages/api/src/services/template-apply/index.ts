@@ -45,6 +45,7 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
+import { leftOutLines } from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
@@ -529,6 +530,10 @@ export async function applyTemplate(
               capabilities: (
                 (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
               ).capabilities,
+              rules: (
+                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
+              ).rules,
+              userId,
             })
           );
     return finishWithTruth(
@@ -631,6 +636,10 @@ export async function applyTemplate(
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
         : null;
+  // What a person took away and the update left so: nothing is unfinished.
+  const leftOut = leftOutLines(
+    layer2.status === "applied" ? layer2.post : undefined
+  );
 
   return {
     workspaceId,
@@ -649,7 +658,7 @@ export async function applyTemplate(
     ...(pendingVersionStamp ? { pendingVersionStamp } : {}),
     layer2,
     finished,
-    warning,
+    warning: [...(warning ? [warning] : []), ...leftOut].join(" ") || null,
   };
 }
 

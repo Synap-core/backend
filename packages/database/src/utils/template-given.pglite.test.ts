@@ -60,6 +60,9 @@ vi.mock("@synap/storage", async (importOriginal) => ({
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
+import { eventRepository } from "../repositories/event-repository.js";
+import { PropertyDefRepository } from "../repositories/property-def-repository.js";
+import { ViewRepository } from "../repositories/view-repository.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
@@ -153,11 +156,22 @@ async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   );
   return row!.r;
 }
-const dropField = (kind: string, slug: string) =>
-  q(
-    `delete from property_defs where slug = $2 and profile_id in (select id from profiles where slug = $1)`,
+/** Taken away as the app does it: both doors write through these. */
+const dropField = async (kind: string, slug: string) => {
+  const [def] = await q<{ id: string }>(
+    `select d.id from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = $2`,
     [kind, slug]
   );
+  await new PropertyDefRepository(h.db as never).delete(def!.id);
+};
+const dropViews = async (id: string, type?: string) => {
+  const repo = new ViewRepository(h.db as never, eventRepository);
+  for (const v of await q<{ id: string }>(
+    `select id from views where workspace_id = $1 and ($2::text is null or type = $2)`,
+    [id, type ?? null]
+  ))
+    await repo.delete(v.id, USER);
+};
 
 const fields = async (kind: string) =>
   (
@@ -324,17 +338,13 @@ describe("what a template gave a space", () => {
       expect(before.given).toHaveProperty([k]);
 
     // Deleted, then made again by hand: another row, the same item.
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("Apps"));
     expect(Object.keys((await recordOf(id)).given).sort()).toEqual(
       Object.keys(before.given).sort()
     );
 
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("All software", ["Apps"]));
     const after = await recordOf(id);
     for (const k of [
@@ -356,7 +366,7 @@ describe("what a template gave a space", () => {
     for (const between of [true, false]) {
       const id = await space();
       await pass(id, named("Apps"), { accepted: "install" });
-      const drop = () => q(`delete from views where workspace_id = $1`, [id]);
+      const drop = () => dropViews(id);
       await drop();
       if (between) {
         await pass(id, named("Software", ["Apps"]));
@@ -649,9 +659,7 @@ describe("a pod start asks first", () => {
     const t = template("oscar", { fields: ["note"] });
     await pass(id, t, { accepted: "install" });
     await dropField("oscar", "note");
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await q(
       `update views set config = '{"layout":"bento","blocks":[]}'::jsonb where workspace_id = $1`,
       [id]
@@ -729,6 +737,75 @@ describe("a pod start asks first", () => {
     expect(
       await q(`select id from profiles where slug = 'whiskey' and is_active`)
     ).toEqual([]);
+  });
+
+  it("a path whose field stays out is not declared, and the update finishes; a tick brings both", async () => {
+    const id = await space();
+    const withPath = {
+      profiles: [
+        {
+          slug: "pathfinder",
+          displayName: "Pathfinder",
+          properties: [
+            field("name"),
+            {
+              slug: "phase",
+              label: "Phase",
+              valueType: "string",
+            },
+            { ...field("code"), role: "reference" },
+          ],
+          lifecycle: {
+            property: "phase",
+            options: [
+              { key: "todo", label: "To do", category: "open" },
+              { key: "done", label: "Done", category: "done" },
+            ],
+            initialStatus: "todo",
+          },
+        },
+      ],
+    };
+    await pass(id, withPath, { accepted: "install" });
+    await dropField("pathfinder", "phase");
+    await dropField("pathfinder", "code");
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+    const phase = key.field("pathfinder", "phase");
+
+    const dry = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: withPath as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    const unticked = await pass(id, withPath, { accepted: "update" });
+    for (const report of [dry, unticked]) {
+      expect(report.items.left[phase]?.why).toBe("unsure");
+      expect(report.properties.lifecycles).toMatchObject({
+        declared: [],
+        refused: [],
+      });
+      expect(report.properties.roles?.refused ?? []).toEqual([]);
+      expect(report.properties.roles?.declared ?? []).toEqual([]);
+      expect(report.alsoChanged.join()).not.toMatch(/path|status/i);
+    }
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: unticked.items.left,
+      ticked: (k) => k === phase,
+    });
+    const ticked = await pass(id, withPath, { accepted: "update" });
+    expect(ticked.properties.lifecycles).toMatchObject({
+      declared: [{ profile: "pathfinder", property: "phase" }],
+      refused: [],
+    });
   });
 
   it("a type that exists in another space is never shared here without its own yes", async () => {

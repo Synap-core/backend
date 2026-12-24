@@ -121,6 +121,7 @@
     "synap_set_track_participant": {"chars": 2673},
     "synap_set_track_status": {"chars": 4647},
     "synap_set_workspace_focus": {"chars": 1425},
+    "synap_standing": {"chars": 772, "entry": 772},
     "synap_start_orchestrator": {"chars": 1973},
     "synap_start_session": {"chars": 14426, "entry": 11024},
     "synap_start_stage_session": {"chars": 1718},

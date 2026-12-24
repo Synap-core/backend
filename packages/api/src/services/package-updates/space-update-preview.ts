@@ -17,7 +17,7 @@
  *     reconcile writes (a template update replaces the list);
  *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
  *     its description, trigger, flow and status become the template's;
- *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
+ *   - playbooks: the three-way merge layer 2 runs (`planInstalledPlaybook`);
  *   - names: the one naming rule (`template-item-name.ts`),
  *     read once for the tick boxes, these lines and the apply
  *     (`template-apply/template-items.ts`).
@@ -44,13 +44,14 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
-import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
+import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
   readTemplateItems,
   templateLayersFor,
@@ -148,7 +149,7 @@ async function playbookChanges(
         out.playbooksAdded.push(p.name);
       continue;
     }
-    const plan = planPlaybookReconcile({
+    const plan = await planInstalledPlaybook({
       row: row as unknown as Record<string, unknown>,
       templateElement: p,
       packageSlug,
@@ -159,7 +160,11 @@ async function playbookChanges(
       continue;
     }
     if (plan.applied.length > 0)
-      out.playbooksUpdated.push({ name: p.name, fields: plan.applied });
+      out.playbooksUpdated.push({
+        name: p.name,
+        fields: plan.applied,
+        ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
+      });
     if (plan.ownerOwned.length > 0)
       out.playbooksKept.push({ name: p.name, fields: plan.ownerOwned });
   }
@@ -219,11 +224,24 @@ export async function previewSpaceTemplateUpdate(input: {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
+    const items = await readTemplateItems({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+      capabilities: layers.layerTwo.capabilities,
+      rules: layers.layerTwo.rules,
+      removedItems: layers.layerTwo.removedItems,
+      userId: input.userId,
+    });
+    // As the apply: an item that waits in another template is not made here.
+    const applied = withoutItemsElsewhere(layerTwo, items.moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,
       userId: input.userId,
-      definition: layerOne,
+      definition: withoutItemsElsewhere(layerOne, items.moves),
+      movedViewsChecked: true,
       installedByPackage: input.slug,
       accepted: "update",
       dryRun: true,
@@ -238,15 +256,8 @@ export async function previewSpaceTemplateUpdate(input: {
       layerOne.workspaceCapabilities,
       layers.overlay
     );
-    const items = await readTemplateItems({
-      workspaceId: input.workspaceId,
-      packageSlug: input.slug,
-      definition: layerOne,
-      playbooks: layerTwo.playbooks,
-      capabilities: layers.layerTwo.capabilities,
-    });
-    const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(layerTwo, {
+    const playbooks = await withSureFormerNames(applied.playbooks ?? []);
+    const { automations } = await withLivePlaybookNames(applied, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -265,6 +276,21 @@ export async function previewSpaceTemplateUpdate(input: {
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
       leftForThem: [...items.left, ...items.reach].map((l) => l.label),
+      itemsMoved: items.moves.map((m) => ({
+        what: m.what,
+        name: m.from,
+        from: m.fromSpaceName,
+        ...(m.refused ? { refused: m.refused } : {}),
+      })),
+      secondCopies: items.doubles.map((d) => ({
+        name: d.name,
+        from: d.spaceName,
+      })),
+      itemsRemoved: items.removed.map(({ what, name, state }) => ({
+        what,
+        name,
+        state,
+      })),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),

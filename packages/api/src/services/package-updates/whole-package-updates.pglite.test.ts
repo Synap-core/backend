@@ -925,6 +925,7 @@ describe("the names a person takes", () => {
       definition: h.template,
       playbooks: h.playbooks,
       capabilities: undefined,
+      rules: undefined,
     });
     const ids = items.names.map((n) => n.id);
     expect(ids).toHaveLength(3);
@@ -933,6 +934,7 @@ describe("the names a person takes", () => {
     const take = (userId: string) =>
       applyItemChoices({
         userId,
+        packageSlug: "brand-library",
         ids,
         spaces: [
           { workspaceId: WS_BRAND, packageSlug: "brand-library", items },
@@ -954,7 +956,7 @@ describe("the names a person takes", () => {
     ];
     expect(await update([])).toMatchObject({
       status: "applied",
-      warning: expect.stringContaining('Not renamed: "Build a kit"'),
+      warning: expect.stringContaining('Not renamed or moved: "Build a kit"'),
     });
     h.playbooks = [{ name: "Build a kit", formerNames: ["Make a kit"] }];
     expect(await update([])).not.toHaveProperty("warning");
@@ -1269,6 +1271,7 @@ describe("a skill the new version lets more people or agents use", () => {
         definition: {},
         playbooks: undefined,
         capabilities: [{ templateKey: "gmail" }],
+        rules: undefined,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

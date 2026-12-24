@@ -18,6 +18,7 @@ import {
   inArray,
   isNull,
   links,
+  liveLinkWhere,
   or,
   skills,
 } from "@synap/database";
@@ -123,7 +124,8 @@ export async function readSkillReach(
           eq(links.fromType, "skill"),
           eq(links.toType, "capability"),
           eq(links.linkType, "member_of"),
-          inArray(links.toId, [...ref.containerIds])
+          inArray(links.toId, [...ref.containerIds]),
+          liveLinkWhere()
         )
       );
     if (edges.length === 0) continue;
