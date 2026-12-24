@@ -39,6 +39,8 @@ import {
   templateLinkWords,
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
+  leaveOutDeletedTypes,
+  withoutAutomationsOn,
 } from "@synap/database";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
@@ -107,6 +109,7 @@ async function automationChanges(
       packageSlug,
       automation: a,
       playbooks,
+      beforeUpdate: true,
     });
     if (verdict === "create") added.push(a.name);
     if (verdict === "theirs") theirs.push(a.name);
@@ -252,7 +255,22 @@ export async function previewSpaceTemplateUpdate(input: {
       userId: input.userId,
     });
     // As the apply: an item that waits in another template is not made here.
-    const applied = withoutItemsElsewhere(layerTwo, items.moves);
+    // Nor is one that follows a type deleted on this pod.
+    const { types } = await leaveOutDeletedTypes(db, {
+      definition: layerOne,
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+    });
+    const elsewhere = withoutItemsElsewhere(layerTwo, items.moves);
+    const applied = {
+      ...elsewhere,
+      ...(elsewhere.automations
+        ? {
+            automations: withoutAutomationsOn(elsewhere.automations, types)
+              .kept,
+          }
+        : {}),
+    };
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,
@@ -274,7 +292,8 @@ export async function previewSpaceTemplateUpdate(input: {
       layers.overlay
     );
     const playbooks = await withSureFormerNames(applied.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(applied, {
+    // By the names the space gives the playbooks, as the apply reads them.
+    const live = await withLivePlaybookNames(applied, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -292,7 +311,7 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
-        automations ?? [],
+        live.automations ?? [],
         playbooks
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
@@ -324,14 +343,15 @@ export async function previewSpaceTemplateUpdate(input: {
           await readMovedSchedules({
             workspaceId: input.workspaceId,
             packageSlug: input.slug,
-            automations,
+            automations: live.automations,
             playbooks,
           })
         )
           .filter((m) => !m.edited)
           .map((m) => m.label),
       ],
-      layerTwo: await layerTwoLines(layers.layerTwo, input),
+      notAdded: report.notAdded,
+      layerTwo: await layerTwoLines(live, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

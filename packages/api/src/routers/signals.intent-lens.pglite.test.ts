@@ -190,6 +190,10 @@ async function session(id: string, subject: string) {
           label: `Decide ${id.slice(0, 4)}`,
           status: "pending",
           owner: "human",
+          // The agent's own decision question (a derived confirm): it ends
+          // with its session, so it waits in Working while a turn runs. A
+          // person deliverable would stay in the headline.
+          blockedReason: "decision",
           owedSince: new Date(Date.now() - 60 * 60_000).toISOString(),
         },
       ]),

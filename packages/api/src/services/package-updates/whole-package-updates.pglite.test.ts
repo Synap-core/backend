@@ -47,7 +47,8 @@ const h = vi.hoisted(() => ({
   /** The catalog's template: layer 1, and layer 2's playbooks. */
   template: {} as Record<string, unknown>,
   playbooks: undefined as undefined | Array<Record<string, unknown>>,
-  installFails: false,
+  /** True, or the one space whose apply throws. */
+  installFails: false as boolean | string,
   /** The catalog's definition of a capability; null = the real read. */
   capability: null as null | Record<string, unknown>,
   /** What the repositories announced on the event bus. */
@@ -131,7 +132,8 @@ vi.mock("../../routers/workspaces.js", () => ({
     _ctx: unknown,
     input: { slug: string; workspaceId?: string }
   ) => {
-    if (h.installFails) throw new Error("the template could not be applied");
+    if (h.installFails === true || h.installFails === input.workspaceId)
+      throw new Error("the template could not be applied");
     h.installCalls.push(input);
     return { warning: null };
   },
@@ -202,6 +204,7 @@ import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
+import { nameSpaceTemplate } from "./space-template-choice.js";
 import {
   applyItemChoices,
   itemChoices,
@@ -532,6 +535,51 @@ describe("one rule, every installed kind", () => {
         expect(await saved(extra, key)).toMatchObject([
           { hasUpdate: true, workspaceIds: [WS_OPS] },
         ]);
+    });
+
+    it("a person says which template it has: nothing is applied, and its update is offered from then on", async () => {
+      await legacy("crm");
+      const readable = () => true;
+      const list = () => listPackageUpdates({ userId: OWNER });
+      const [space] = (await list()).spacesToName!;
+      expect(space).toMatchObject({ workspaceId: WS_OPS, name: "Old one" });
+      const slugs = space!.templates.map((t) => t.slug);
+      expect(slugs).toContain("crm");
+      expect(slugs.length).toBeGreaterThan(1);
+
+      const pick = (slug: string, sees: () => boolean = readable) =>
+        nameSpaceTemplate({
+          userId: OWNER,
+          workspaceId: WS_OPS,
+          slug,
+          readable: sees,
+        });
+      // Not one of them, or a space the person is not in: nothing is written.
+      await expect(pick("operations")).rejects.toThrow(/no longer waits/);
+      await expect(pick("crm", () => false)).rejects.toThrow(/No such space/);
+      expect((await list()).spacesToName).toHaveLength(1);
+
+      await pick("crm");
+      const after = await list();
+      expect(after.spacesToName).toBeUndefined();
+      expect(after.updates).toContainEqual(
+        expect.objectContaining({ slug: "crm", kind: "workspace" })
+      );
+      expect(h.installCalls).toEqual([]);
+    });
+
+    it("one the person is not in is not named to them", async () => {
+      await legacy("crm");
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        WS_OPS,
+        randomUUID(),
+      ]);
+      await q(`delete from workspace_members where workspace_id = $1`, [
+        WS_OPS,
+      ]);
+      const list = await listPackageUpdates({ userId: OWNER });
+      expect(list.spacesToName).toBeUndefined();
+      expect(JSON.stringify(list)).not.toContain("Old one");
     });
 
     it("is offered nothing when a second space looks the same", async () => {
@@ -1075,6 +1123,7 @@ describe("an agent key's whole-package update is filed for the person", () => {
   });
 
   it("a capability: one capability.update proposal for its containers, nothing reconciled", async () => {
+    h.capability = {};
     const ctx = agent();
     const res = await applyPackageUpdate(ctx, {
       slug: "gmail",
@@ -1197,6 +1246,53 @@ describe("an agent key's whole-package update is filed for the person", () => {
   });
 });
 
+describe("an update that stopped", () => {
+  const packOnTwo = () =>
+    q(
+      `update workspaces set settings = jsonb_set(settings, '{template,packs}', '[{"slug":"business-model","version":"h-p1","installedAt":""}]'::jsonb) where id = any($1)`,
+      [[WS_BRAND, WS_OPS]]
+    );
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find((p) => p.slug === slug)!;
+
+  it("one space that fails does not stop the spaces after it, and the person is told how many", async () => {
+    await packOnTwo();
+    const spaces = (await standing("business-model")).workspaceIds;
+    expect(spaces).toHaveLength(2);
+    const apply = () =>
+      applyPackageUpdate(person(), {
+        slug: "business-model",
+        expectedVersion: "h-p2",
+        choices: {},
+      });
+    h.installFails = spaces[0]!;
+    expect(await apply()).toMatchObject({
+      status: "applied",
+      warning: expect.stringMatching(/stopped half way on 1 of 2 spaces/),
+    });
+    expect(h.installCalls.map((c) => c.workspaceId)).toEqual([spaces[1]]);
+    // None of them: the reason itself, as before.
+    h.installFails = true;
+    await expect(apply()).rejects.toThrow(/could not be applied/);
+  });
+
+  it("the list says so: a space's own template, and an extension", async () => {
+    await packOnTwo();
+    expect((await standing("brand-library")).reason).toBeUndefined();
+    expect((await standing("business-model")).reason).toBeUndefined();
+    await q(
+      `update workspaces set settings = jsonb_set(jsonb_set(settings, '{template,state}', '"layer-2-not-run"'), '{template,packs,0,started}', 'true') where id = $1`,
+      [WS_BRAND]
+    );
+    for (const slug of ["brand-library", "business-model"])
+      expect(await standing(slug), slug).toMatchObject({
+        hasUpdate: true,
+        unfinished: true,
+        reason: expect.stringMatching(/stopped half way\. Accept it again/),
+      });
+  });
+});
+
 describe("a skill the new version lets more people or agents use", () => {
   const SKILL = randomUUID();
   const skill = async () =>
@@ -1246,6 +1342,26 @@ describe("a skill the new version lets more people or agents use", () => {
     expect((await plan()).choices!.map((c) => c.label)).toEqual([LABELS[1]]);
   });
 
+  it("an automation of its own that is missing is asked about; a no is remembered, a yes brings it", async () => {
+    h.capability = { automations: [{ name: "Weekly sync" }] };
+    const boxes = async () =>
+      ((await plan()).choices ?? []).map((c) => [c.label, c.note]);
+    const LINE = 'Automation "Weekly sync"';
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^New, or removed by you/)],
+    ]);
+    // A no is an answer: it is not asked again.
+    await take([]);
+    expect(await boxes()).toEqual([]);
+    await q(
+      `update capabilities set metadata = metadata - 'automationsGiven' where id = $1`,
+      [CAP_GMAIL]
+    );
+    await take([(await plan()).choices![0]!.id]);
+    // From here on it counts as new: the apply makes it.
+    expect(await boxes()).toEqual([]);
+  });
+
   it("a line that is no longer offered refuses the whole update", async () => {
     const [box] = (await plan()).choices!;
     h.capability = { skills: [{ name: "send_mail", scope: "user" }] };
@@ -1275,6 +1391,40 @@ describe("a skill the new version lets more people or agents use", () => {
     ).toEqual(LABELS);
   });
 
+  it("a skill of the pod, with no person behind it: every admin reads its two lines, on each page", async () => {
+    await q(
+      `update skills set scope = 'workspace', workspace_id = null where id = $1`,
+      [SKILL]
+    );
+    await q(`update capabilities set template_key = 'gmail' where id = $1`, [
+      CAP_GMAIL,
+    ]);
+    const boxes = async (userId: string | undefined) => ({
+      capability: (
+        await getPackageUpdatePlan("gmail", userId ? { userId } : undefined)
+      ).choices!.map((c) => c.label),
+      space: itemChoices(
+        await readTemplateItems({
+          workspaceId: WS_BRAND,
+          packageSlug: "brand-library",
+          definition: {},
+          playbooks: undefined,
+          capabilities: [{ templateKey: "gmail" }],
+          automations: undefined,
+          rules: undefined,
+          userId,
+        })
+      ).map((c) => c.label),
+    });
+    const both = { capability: LABELS, space: LABELS };
+    for (const reader of [OWNER, randomUUID(), undefined])
+      expect(await boxes(reader)).toEqual(both);
+    // The same skill, once it is a person's own: that person alone.
+    await q(`update skills set scope = 'user' where id = $1`, [SKILL]);
+    expect(await boxes(OWNER)).toEqual(both);
+    expect(await boxes(randomUUID())).toEqual({ capability: [], space: [] });
+  });
+
   it("a space's template that sets the capability up: the same line, and a no is remembered so the update can finish", async () => {
     await q(`update capabilities set template_key = 'gmail' where id = $1`, [
       CAP_GMAIL,
@@ -1288,6 +1438,8 @@ describe("a skill the new version lets more people or agents use", () => {
         capabilities: [{ templateKey: "gmail" }],
         automations: undefined,
         rules: undefined,
+        // The skill is this person's own: only they are asked about it.
+        userId: OWNER,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

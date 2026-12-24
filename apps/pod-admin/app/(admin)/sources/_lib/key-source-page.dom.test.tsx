@@ -37,6 +37,31 @@ vi.mock("../../../../lib/trpc", () => {
         sources: {
           useQuery: read({
             unavailable: [],
+            // The door always returns both: `services` groups the same rows.
+            services: [
+              {
+                key: "capability:acme",
+                kind: "service",
+                provider: "generic",
+                name: "Acme",
+                state: "live",
+                connections: [
+                  {
+                    id: ID,
+                    store: "connection",
+                    provider: "generic",
+                    kind: "key",
+                    name: "Acme",
+                    account: null,
+                    workspaceId: null,
+                    ownerUserId: null,
+                    intakes: [{ type: "booking", lastArrivalAt: null }],
+                    state: "live",
+                    href: `/sources/${ID}`,
+                  },
+                ],
+              },
+            ],
             sources: [
               {
                 id: ID,

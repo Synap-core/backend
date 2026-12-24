@@ -61,7 +61,7 @@ import { parseWaitUntil, waitUntilOf } from "@synap-core/types/waits";
 import { isDeepStrictEqual } from "node:util";
 import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { nameOfAwaited, ownerWords } from "./close-ask.js";
-import { normalizeExpectedLabel } from "./expected-label.js";
+import { storedTwins } from "./slot-keys.js";
 import type { AskLifeStamp } from "./update-session.js";
 
 /** What the door does with a question's `resolvesWhen`. */
@@ -324,14 +324,9 @@ export async function vetSlotListResolvesWhen(input: {
     }
 > {
   const now = input.now ?? new Date();
-  const twinOf = (item: ExpectedOutput): ExpectedOutput | undefined => {
-    if (item.key) {
-      const byKey = input.stored.find((s) => s?.key === item.key);
-      if (byKey) return byKey;
-    }
-    const label = normalizeExpectedLabel(item.label);
-    return input.stored.find((s) => normalizeExpectedLabel(s?.label) === label);
-  };
+  // The ONE matcher of the merge (`storedTwins`): a new key over a withdrawn
+  // slot's words is a new question, not that record's twin.
+  const { twinOf } = storedTwins(input.stored);
   const incoming: ExpectedOutput[] = [];
   const askLife: AskLifeStamp[] = [];
   const notes: AskLifeNote[] = [];

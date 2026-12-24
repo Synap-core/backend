@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { personError } from "../../../../_lib/person-error";
 import {
   useConsoleLocale,
   useT,
@@ -30,6 +31,7 @@ import {
 import {
   type PackageUpdateSummary,
   type PackageUpdateUnreadable,
+  type SpaceToName,
 } from "./contract";
 import { en, fr } from "./copy";
 import { UpdateMark } from "./update-mark";
@@ -44,6 +46,7 @@ import {
 } from "./updates-model";
 import {
   useApplyPackageUpdate,
+  useNameSpaceTemplate,
   usePackageUpdateList,
   useUpdateHolds,
 } from "./use-package-updates";
@@ -82,6 +85,7 @@ export function UpdatesTab() {
 
   const { groups, current } = groupUpdates(list.data.updates, holds);
   const unreadable = list.data.unreadable;
+  const toName = list.data.spacesToName ?? [];
   const checked = formatRelative(list.dataUpdatedAt, Date.now(), { locale });
 
   return (
@@ -93,15 +97,17 @@ export function UpdatesTab() {
       )}
       <BatchApply list={list.data.updates} holds={holds} />
 
-      {groups.length === 0 && unreadable.length === 0 && (
-        <div className="flex items-center gap-2 rounded-lg px-3 py-6 text-[13px] text-foreground/75">
-          <CheckCircle2
-            aria-hidden
-            className="h-4 w-4 shrink-0 text-status-healthy"
-          />
-          {t("list.current", { when: checked })}
-        </div>
-      )}
+      {groups.length === 0 &&
+        unreadable.length === 0 &&
+        toName.length === 0 && (
+          <div className="flex items-center gap-2 rounded-lg px-3 py-6 type-caption text-foreground/75">
+            <CheckCircle2
+              aria-hidden
+              className="h-4 w-4 shrink-0 text-status-healthy"
+            />
+            {t("list.current", { when: checked })}
+          </div>
+        )}
 
       {groups.map(({ group, items }) => (
         <section key={group} aria-labelledby={`updates-${group}`}>
@@ -125,6 +131,29 @@ export function UpdatesTab() {
           </ul>
         </section>
       ))}
+
+      {toName.length > 0 && (
+        <section aria-labelledby="updates-to-name">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2
+              id="updates-to-name"
+              className="type-row-title font-medium tracking-tight text-foreground"
+            >
+              {t("toName.title")}
+            </h2>
+            <span className="type-meta text-foreground/65">
+              {t("toName.meta")}
+            </span>
+          </div>
+          <ul className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10">
+            {toName.map((space) => (
+              <li key={space.workspaceId}>
+                <SpaceToNameRow space={space} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {unreadable.length > 0 && (
         <section aria-labelledby="updates-unreadable">
@@ -235,6 +264,44 @@ function UpdateRow({
               {t("approval.proposal", { n: i + 1 })}
             </Link>
           ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One space, and one button per template it may come from. */
+function SpaceToNameRow({ space }: { space: SpaceToName }) {
+  const t = useT(CATALOGS);
+  const name = useNameSpaceTemplate();
+  return (
+    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+      <span className="min-w-0 flex-1 basis-40 type-caption font-medium text-foreground">
+        {t("toName.ask", { name: space.name })}
+      </span>
+      <span className="flex flex-wrap gap-2">
+        {space.templates.map((template) => (
+          <Button
+            key={template.slug}
+            size="sm"
+            variant="flat"
+            radius="md"
+            isDisabled={name.isPending}
+            isLoading={name.isPending && name.variables?.slug === template.slug}
+            onPress={() =>
+              name.mutate({
+                workspaceId: space.workspaceId,
+                slug: template.slug,
+              })
+            }
+          >
+            {template.name}
+          </Button>
+        ))}
+      </span>
+      {name.isError && (
+        <p role="alert" className="basis-full type-meta text-status-down">
+          {personError(name.error, t("toName.failed"))}
         </p>
       )}
     </div>

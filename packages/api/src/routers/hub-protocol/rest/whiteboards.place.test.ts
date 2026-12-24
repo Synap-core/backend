@@ -98,6 +98,12 @@ const m = vi.hoisted(() => ({
   applyImpl: null as null | ((body: any) => Promise<Response>),
   applies: [] as any[],
   transitions: 0,
+  /** Stored files the file read door answers for (`readableFileEntity`). */
+  files: {} as Record<string, unknown>,
+  fileReads: [] as Array<[string, string]>,
+  blobs: {} as Record<string, Buffer>,
+  /** Documents the caller may read (`readableBoardDocuments`). */
+  docRows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -150,9 +156,33 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/storage", () => ({
   storage: {
-    downloadBuffer: async () => Buffer.from(JSON.stringify({ store: RECORDS })),
+    downloadBuffer: async (key: string) =>
+      m.blobs[key] ?? Buffer.from(JSON.stringify({ store: RECORDS })),
   },
 }));
+// The ONE file read door: its answer per file id (the floor is its own test).
+vi.mock("../../file-upload.js", () => ({
+  readableFileEntity: async (userId: string, fileId: string) => {
+    m.fileReads.push([userId, fileId]);
+    return (
+      m.files[fileId] ?? {
+        ok: false,
+        status: 404,
+        error: "File entity not found",
+      }
+    );
+  },
+}));
+vi.mock(
+  "../../../services/whiteboards/board-pieces.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../../services/whiteboards/board-pieces.js")
+    >()),
+    readableBoardDocuments: async (_userId: string, ids: readonly string[]) =>
+      m.docRows.filter((d) => ids.includes(d.id as string)),
+  })
+);
 vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../utils/document-edit-access.js")
@@ -319,6 +349,10 @@ beforeEach(() => {
   m.htmlCells = [];
   m.applies = [];
   m.transitions = 0;
+  m.files = {};
+  m.fileReads = [];
+  m.blobs = {};
+  m.docRows = [];
   m.stateImpl = liveRoom(RECORDS);
   m.applyImpl = applied("live");
 });
@@ -1381,6 +1415,170 @@ describe("a request names its board once: a viewId or a place, never both", () =
     expect(r.content.map((c) => c.text ?? "").join("")).toContain(
       "Name the board once"
     );
+    expect(m.applies).toHaveLength(0);
+  });
+});
+
+describe("image and document pieces (report 42c47956, #4)", () => {
+  const FILE = "8c8c8c8c-0000-4000-8000-0000000000a1";
+  const DOCUMENT = "9d9d9d9d-0000-4000-8000-0000000000a2";
+  const readableFile = (over: Record<string, unknown> = {}) => ({
+    ok: true,
+    entity: {
+      id: FILE,
+      documentId: "doc-of-file",
+      storageKey: "files/u/diagram.png",
+      mimeType: "image/png",
+      title: "diagram.png",
+      size: 64,
+      deletedAt: null,
+      ...over,
+    },
+  });
+  const put = () => (m.applies[0]?.put ?? []) as Array<Record<string, any>>;
+
+  it("a stored file the person reads lands as the file's card (entityCard of type file); no bytes copied", async () => {
+    m.files[FILE] = readableFile();
+    const res = await place({ resources: [{ kind: "image", fileId: FILE }] });
+    expect(res.status).toBe(200);
+    // Read through the file door, as the person.
+    expect(m.fileReads.length).toBeGreaterThan(0);
+    expect(m.fileReads.every(([u, f]) => u === USER && f === FILE)).toBe(true);
+    const card = put().find((r) => r.typeName === "shape")!;
+    expect(card.type).toBe("entityCard");
+    expect(card.props).toMatchObject({
+      entityId: FILE,
+      entityType: "file",
+      title: "diagram.png",
+    });
+    expect(card.meta).toMatchObject({ pending: true, fitToMedia: true });
+    expect(put().some((r) => r.typeName === "asset")).toBe(false);
+  });
+
+  it("a file the person cannot read is refused before governance: reference_not_found, nothing written", async () => {
+    m.files[FILE] = {
+      ok: false,
+      status: 403,
+      error: "Forbidden: the person this key acts for cannot read this file.",
+      refusedBy: "person",
+    };
+    const res = await place({ resources: [{ kind: "image", fileId: FILE }] });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.reason).toBe("reference_not_found");
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
+  });
+
+  it.each([
+    ["a PDF", { mimeType: "application/pdf" }],
+    ["a trashed file", { deletedAt: new Date() }],
+  ])("refuses %s as an image before governance", async (_n, over) => {
+    m.files[FILE] = readableFile(over);
+    const res = await place({ resources: [{ kind: "image", fileId: FILE }] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).reason).toBe("image_refused");
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
+  });
+
+  it("a safe SVG lands as an image; one with a script is refused before governance", async () => {
+    const ok = await place({
+      resources: [
+        {
+          kind: "image",
+          svg: '<svg width="200" height="100"><rect width="200" height="100"/></svg>',
+          title: "Box",
+        },
+      ],
+    });
+    expect(ok.status).toBe(200);
+    const asset = put().find((r) => r.typeName === "asset")!;
+    expect(asset.props).toMatchObject({
+      mimeType: "image/svg+xml",
+      w: 200,
+      h: 100,
+      name: "Box",
+    });
+    expect(
+      String(asset.props.src).startsWith("data:image/svg+xml;base64,")
+    ).toBe(true);
+
+    m.applies = [];
+    m.gateCalls = [];
+    const bad = await place({
+      resources: [
+        { kind: "image", svg: "<svg><script>alert(1)</script></svg>" },
+      ],
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).reason).toBe("image_refused");
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
+  });
+
+  it("another board the person reads lands as its boardCard; a view that is not a board, or none, is refused", async () => {
+    const OTHER_BOARD = "aeaeaeae-0000-4000-8000-0000000000a3";
+    m.viewRows = [
+      { id: OTHER_BOARD, type: "whiteboard", name: "Roadmap", workspaceId: WS },
+    ];
+    const res = await place({
+      resources: [{ kind: "board", viewId: OTHER_BOARD }],
+    });
+    expect(res.status).toBe(200);
+    const card = put().find((r) => r.typeName === "shape")!;
+    expect(card.type).toBe("boardCard");
+    expect(card.props).toEqual({
+      w: 280,
+      h: 120,
+      viewId: OTHER_BOARD,
+      title: "Roadmap",
+    });
+
+    for (const rows of [
+      [{ id: OTHER_BOARD, type: "kanban", name: "Tasks", workspaceId: WS }],
+      [],
+    ]) {
+      m.applies = [];
+      m.gateCalls = [];
+      m.viewRows = rows;
+      const refused = await place({
+        resources: [{ kind: "board", viewId: OTHER_BOARD }],
+      });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).reason).toBe("reference_not_found");
+      expect(m.gateCalls).toHaveLength(0);
+      expect(m.applies).toHaveLength(0);
+    }
+  });
+
+  it("a document the person reads lands as a document cell with ITS title; one they cannot is refused", async () => {
+    m.docRows = [{ id: DOCUMENT, title: "Q1 brief", workspaceId: WS }];
+    const res = await place({
+      resources: [
+        { kind: "document", documentId: DOCUMENT, title: "typed by the agent" },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const cell = put().find((r) => r.type === "cell")!;
+    expect(cell.props).toMatchObject({
+      cellKey: "document",
+      cellInstanceId: "",
+      title: "Q1 brief",
+    });
+    expect(JSON.parse(cell.props.cellProps)).toEqual({ documentId: DOCUMENT });
+    // No cell row is made for it.
+    expect(m.cellInserts).toHaveLength(0);
+
+    m.applies = [];
+    m.gateCalls = [];
+    m.docRows = [];
+    const refused = await place({
+      resources: [{ kind: "document", documentId: DOCUMENT }],
+    });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).reason).toBe("reference_not_found");
+    expect(m.gateCalls).toHaveLength(0);
     expect(m.applies).toHaveLength(0);
   });
 });

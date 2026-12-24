@@ -76,6 +76,12 @@ import {
   reconcileChangedCapabilityTemplates,
   resetChangedTemplateAttempts,
 } from "./reconcile-capabilities-to-templates.js";
+import { changeAutomationsGiven } from "./automations-given.js";
+import {
+  answerMissingAutomations,
+  readSkillReach,
+  skillReachChoice,
+} from "../package-updates/skill-reach.js";
 import { DRIFT_COMPARATOR_VERSION } from "./capability-drift.js";
 
 const U = "22222222-2222-2222-2222-222222222222";
@@ -288,7 +294,17 @@ describe("what a new version starts by itself waits for a person", () => {
     });
   });
 
-  it("the timer and a start create nothing and keep the update offered; the person's Apply creates it", async () => {
+  const apply = () =>
+    reconcileCapabilitiesToTemplates({
+      containerIds: [PACK],
+      applyNotifyPolicy: true,
+    });
+  const offered = async () =>
+    (await reconcileCapabilitiesToTemplates()).updatesAvailable;
+
+  it("the timer and a start create nothing and keep the update offered; the person's Apply creates a new one", async () => {
+    // The record of what it gave says this one is new.
+    await changeAutomationsGiven(PACK, () => ({}));
     const timer = await reconcileChangedCapabilityTemplates();
     expect(timer?.updatesAvailable[0]?.reason).toContain("Nightly sync");
     expect(await names()).toEqual([]);
@@ -298,16 +314,60 @@ describe("what a new version starts by itself waits for a person", () => {
     expect(start.updatesAvailable[0]?.reason).toContain("Nightly sync");
     expect(await names()).toEqual([]);
 
-    const accepted = await reconcileCapabilitiesToTemplates({
-      containerIds: [PACK],
-      applyNotifyPolicy: true,
-    });
+    const accepted = await apply();
     expect(accepted.conflicts).toEqual([]);
+    expect(accepted.updatesAvailable).toEqual([]);
     expect(await names()).toEqual(["Nightly sync"]);
     expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-new" });
-    expect((await reconcileCapabilitiesToTemplates()).updatesAvailable).toEqual(
-      []
-    );
+    expect(await offered()).toEqual([]);
+  });
+
+  it.each([
+    ["ticked", ["Nightly sync"]],
+    ["left unticked", []],
+  ])(
+    "with no record, an Apply that asked nothing says what waits and stays offered, until it is answered: %s",
+    async (said, made) => {
+      // Twice: what it says is not lost by the first.
+      for (const _again of [1, 2]) {
+        const { updatesAvailable, conflicts } = await apply();
+        expect(conflicts).toEqual([]);
+        expect(updatesAvailable.map((u) => u.reason)).toEqual([
+          'waits for your choice: Automation "Nightly sync" (new, or removed by you). Review this update to choose.',
+        ]);
+        expect(await names()).toEqual([]);
+        expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
+      }
+      // The box its page draws, and the answer sent from it.
+      const boxes = await readSkillReach([
+        {
+          slug: "pack",
+          definition: h.templates.get("pack") as never,
+          containerIds: [PACK],
+        },
+      ]);
+      expect(boxes.map(skillReachChoice)).toEqual([
+        expect.objectContaining({
+          label: 'Automation "Nightly sync"',
+          suggested: false,
+        }),
+      ]);
+      await answerMissingAutomations(
+        boxes,
+        new Set(said === "ticked" ? [boxes[0]!.id] : [])
+      );
+      expect((await apply()).updatesAvailable).toEqual([]);
+      expect(await names()).toEqual(made);
+      expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-new" });
+      expect(await offered()).toEqual([]);
+    }
+  );
+
+  it("one a person deleted for sure is not announced by the next version, nor made", async () => {
+    await changeAutomationsGiven(PACK, () => ({ "Nightly sync": "given" }));
+    expect(await offered()).toEqual([]);
+    expect((await apply()).updatesAvailable).toEqual([]);
+    expect(await names()).toEqual([]);
   });
 
   it("the rest of a new version lands at a start; the automation a person deleted does not come back", async () => {

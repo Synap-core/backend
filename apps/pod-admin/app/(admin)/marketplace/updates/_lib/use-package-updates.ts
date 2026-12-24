@@ -63,6 +63,17 @@ export function useApplyPackageUpdate() {
   });
 }
 
+/** Say which template an old space has (`packageUpdates.nameTemplate`). */
+export function useNameSpaceTemplate() {
+  const utils = trpc.useUtils();
+  return trpc.packageUpdates.nameTemplate.useMutation({
+    onSettled: () => {
+      void utils.workspaces.templateHealth.invalidate();
+      return utils.packageUpdates.invalidate();
+    },
+  });
+}
+
 export function useUndoPackageUpdate() {
   const utils = trpc.useUtils();
   return trpc.packageUpdates.undo.useMutation({
