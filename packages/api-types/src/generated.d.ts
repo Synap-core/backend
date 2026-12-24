@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"link:open",
 	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
@@ -6813,11 +6814,36 @@ export interface WorkspaceSettings {
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
 	/**
-	 * The updates the pod's admins were told of: template slug to the version and
-	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * An update a space's owner and a pod admin each answer for their half of:
+	 * template slug to the version and what each said
+	 * (`services/package-updates/update-halves.ts`, @synap/api). Server-owned.
+	 */
+	updateParts?: Record<string, {
+		/** `lines`: what they were shown; `id` names that to them. */
+		admin?: {
+			at: string;
+			by: string;
+			/** Ids of the boxes they answered, and of those they ticked. */
+			choices?: string[];
+			id: string;
+			lines: string[];
+			said: "no" | "yes";
+			ticked?: string[];
+		};
+		owner?: {
+			at: string;
+			by: string;
+			said: "yes";
+		};
+		version: string;
+	}>;
+	/**
+	 * The updates people were told of: template slug to the version, who was told
+	 * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
 	 * @synap/api). Server-owned.
 	 */
 	updateNotices?: Record<string, {
+		notNow?: string[];
 		to: string[];
 		version: string;
 	}>;
@@ -17342,6 +17368,8 @@ export interface PackageStanding {
 	off?: true;
 	reason?: string;
 }
+/** Who may accept a space's update when no pod admin may. */
+export type PackageUpdateWaitsFor = "nobody" | "owner";
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
 export interface PackageUpdateSummary {
 	slug: string;
@@ -17357,6 +17385,12 @@ export interface PackageUpdateSummary {
 	/** Records the update would change (space updates only; 0 otherwise). */
 	dataChanges: number;
 	needs: PackageUpdateNeeds;
+	/**
+	 * A space's update no pod admin may accept, none being in the space: its
+	 * owner may (`owner`), or nobody on the pod may (`nobody`). Absent = a pod
+	 * admin may.
+	 */
+	waitsFor?: PackageUpdateWaitsFor;
 	/** The pod path that opens the review page (`/open/update/<slug>`). */
 	reviewUrl: string;
 }
@@ -17374,7 +17408,30 @@ export interface SpaceToName {
 		slug: string;
 	}>;
 }
+/**
+ * What a private space's update brings to every space: a pod admin's half of
+ * it. Never says which space.
+ */
+export interface PackageUpdatePart {
+	id: string;
+	/** What nobody touched: a yes takes all of it. */
+	lines: string[];
+	/** What a person of the space removed or changed, or may have. */
+	choices?: PackageUpdateItemChoice[];
+}
+/**
+ * `added` with the owner's half done; `agreed`, it comes with the owner's own
+ * yes; `already`, another admin answered first and it is done;
+ * `already-waits`, they did and the owner's part still waits; `unfinished`,
+ * still offered; `partly`, kept, and the boxes they did not see still wait.
+ */
+export interface PackageUpdatePartResult {
+	outcome: "added" | "agreed" | "already" | "already-waits" | "left-out" | "partly" | "unfinished";
+	warning?: string;
+}
 export interface PackageUpdateList {
+	/** What waits for a pod admin alone, from spaces none of them is in. */
+	parts: PackageUpdatePart[];
 	updates: PackageUpdateSummary[];
 	unreadable: Array<{
 		kind: string;
@@ -17534,12 +17591,21 @@ export interface PackageUpdateItemChoice {
 	note?: string;
 	/** Start ticked: the template named it and nobody changed it since. */
 	suggested: boolean;
+	/** A yes also changes it in the other spaces that use it: the page says so. */
+	reachesOthers?: true;
+	/**
+	 * They said no to it before, and the template says the same since: folded,
+	 * still theirs to tick, and never counted as a choice.
+	 */
+	saidNo?: true;
 }
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
 	kind: string;
 	/** `package`: no field rows; the update applies as a whole (see the type). */
+	/** As the list's: no pod admin may accept it. */
+	waitsFor?: PackageUpdateWaitsFor;
 	comparedBy: PackageUpdateComparedBy;
 	name: string;
 	installedVersion: string | null;
@@ -17596,6 +17662,19 @@ export interface PackageUpdatePlan {
 	 * each the person's to take, like a space's `choices`. Absent = not read.
 	 */
 	choices?: PackageUpdateItemChoice[];
+	/**
+	 * Read for the owner of one space (`packageUpdates.getForSpace`): what this
+	 * update changes for every space, one line each. Their yes leaves it, and it
+	 * waits for a pod admin. Absent = read as a pod admin.
+	 */
+	forAdmin?: string[];
+	/** With `forAdmin`: what was already said of the two halves. */
+	answered?: {
+		admin?: "no" | "yes";
+		owner?: "yes";
+	};
+	/** With `forAdmin`: why an update both answered did not finish. */
+	unfinished?: string;
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -18584,8 +18663,14 @@ export interface TemplateItemsSeen {
 		label: string;
 		/** What it says here, as the record keeps it: a yes takes the template's. */
 		now?: string;
-		/** What the template says there. Only when read for the record. */
+		/** The line in the template's words alone, when `label` has a person's. */
+		plain?: string;
+		/** What the template says there: a no holds until it changes. */
 		says?: string;
+		/** A yes changes what other spaces read too, or may. */
+		shared?: true;
+		/** "access": this space used it before and gave it up, or may have. */
+		was?: "removed" | "unsure";
 		why: TemplateItemLeft;
 	}>;
 	/**
@@ -18751,6 +18836,15 @@ export interface InstallLayerReport {
 	/** Operator-facing failure detail. Present only for `failed`. */
 	message?: string;
 }
+/** Something other spaces read too, that a pass within one space left alone. */
+export interface HeldForAdmin {
+	what: "choices" | "field" | "kind" | "link" | "path" | "value";
+	profile: string;
+	/** The field (`field`, `choices`, `path`) or the other kind (`link`). */
+	slug?: string;
+	/** What would change, in words (`value`: its words, its look, a start…). */
+	line?: string;
+}
 export interface ReconcileReport {
 	workspaceId: string;
 	dryRun: boolean;
@@ -18762,6 +18856,8 @@ export interface ReconcileReport {
 	 * This pass writes none of them, accepted or not.
 	 */
 	names?: TemplateNameChange[];
+	/** `withinSpace` only: what waits for a pod admin. Empty = nothing. */
+	heldForAdmin?: HeldForAdmin[];
 	/**
 	 * The space brief's three-way convergence (`settings.onboarding`). Absent
 	 * when this reconcile does not own the brief (no identity: a compose
@@ -39171,6 +39267,11 @@ export interface NotificationDef {
 	 */
 	needsYou?: NotificationNeedsYouRole;
 	/**
+	 * Its producer closes it (`actioned`) once the person answered: until then
+	 * needs-you keeps it, read or cleared from the bell.
+	 */
+	staysUntilAnswered?: true;
+	/**
 	 * How unread rows of this type FOLD into one needs-you row. Omit ⇒ per
 	 * target (`(type, source)`, `foldNotifications`). `"groupKey"` ⇒ per the
 	 * producer's collapse key: the same agent failing on run after run is ONE
@@ -43678,6 +43779,8 @@ export interface Signal {
 	occurredAt: Date;
 	/** Object-nav address, or null when the source has no addressable target. */
 	target: SignalTarget | null;
+	/** A page of the pod it opens when it is about no object (`/open/…`). */
+	link?: string;
 	/** Notification category vocabulary: governance | data | ai | system | inbox. */
 	category: string;
 	/**
@@ -44113,6 +44216,8 @@ export interface NotificationSignalInput {
 	 * registry row, never a per-type map here.
 	 */
 	actions?: unknown;
+	/** The row's own link (`notifications.workspace_url`): read for a `link` rule. */
+	workspaceUrl?: string | null;
 	/**
 	 * The producer's collapse key (`notifications.group_key`). Read ONLY for a
 	 * type whose registry `foldBy` is `"groupKey"` ({@link foldNotifications}).
@@ -67035,6 +67140,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				offset?: number | undefined;
 				status?: "all" | "dismissed" | "read" | "snoozed" | "unread" | undefined;
+				unanswered?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
@@ -68197,6 +68303,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		answerPart: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				acceptItems?: string[] | undefined;
+				answer: "no" | "yes";
+				id: string;
+				shownItems?: string[] | undefined;
+			};
+			meta: object;
+			output: PackageUpdatePartResult;
+		}>;
+		applyForSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				acceptItems?: string[] | undefined;
+				expectedVersion: string;
+				shownItems?: string[] | undefined;
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: PackageUpdateApplyResult;
+		}>;
 		applyUpdate: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				acceptDataChanges?: string[] | undefined;
@@ -68205,6 +68332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: unknown;
 				}> | undefined;
 				expectedVersion: string;
+				shownItems?: string[] | undefined;
 				slug: string;
 			};
 			meta: object;
@@ -68221,6 +68349,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				slug: string;
+			};
+			meta: object;
+			output: PackageUpdatePlan;
+		}>;
+		getForSpace: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+				workspaceId: string;
 			};
 			meta: object;
 			output: PackageUpdatePlan;
@@ -68248,6 +68384,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ok: true;
 			};
 		}>;
+		notNow: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				ok: true;
+			};
+		}>;
 		pauseUpdates: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				paused: boolean;
@@ -68255,6 +68401,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: RendererBundleUpdateState | null;
+		}>;
+		skipForSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				acceptItems?: string[] | undefined;
+				expectedVersion: string;
+				shownItems?: string[] | undefined;
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				ok: true;
+			};
 		}>;
 		undo: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

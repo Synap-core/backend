@@ -1145,7 +1145,13 @@ describe("a playbook that changes template, or leaves one", () => {
     });
     expect([items.moves, items.doubles]).toEqual([
       [],
-      [{ name: "Campaign board", spaceName: "Marketing" }],
+      [
+        {
+          name: "Campaign board",
+          fromSpaceId: MARKETING,
+          spaceName: "Marketing",
+        },
+      ],
     ]);
   });
 
