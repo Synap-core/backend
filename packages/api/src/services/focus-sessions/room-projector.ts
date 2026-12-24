@@ -187,8 +187,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
       : [];
   });
 
-  const { postChannelMessage, editRoomAskCard, announceRoomAskCardEdit } =
-    await import("../messaging/post-message.js");
+  const door = await import("../messaging/post-message.js");
   const claimed = new Set<string>();
   for (const { slot, key } of asks) {
     const card = cardOf(
@@ -200,7 +199,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
 
     if (!card) {
       const agentUserId = slot.askedBy;
-      await postChannelMessage({
+      await door.postChannelMessage({
         channelId,
         content: cardContent(slot),
         userId: session.userId,
@@ -221,7 +220,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
 
     if (isOpen(card) && (slot.askVersion ?? 1) > (card.meta.askVersion ?? 1)) {
       const owed = await db.transaction((tx) =>
-        editRoomAskCard(tx, {
+        door.editRoomAskCard(tx, {
           messageId: card.id,
           channelId,
           userId: session.userId,
@@ -230,7 +229,10 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
         })
       );
       if (owed) {
-        await announceRoomAskCardEdit(owed, { channelId, messageId: card.id });
+        await door.announceRoomAskCardEdit(owed, {
+          channelId,
+          messageId: card.id,
+        });
       }
     } else if (!card.meta.slotKey) {
       // Adopted: it takes the slot's key, so a renamed slot keeps it.
