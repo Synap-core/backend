@@ -98,7 +98,7 @@ async function readWaitingStates(
   // The space's own template, then each extension on it that is switched on.
   const slugs = [
     slug,
-    ...(state?.packs ?? []).filter((p) => !isPackOff(p)).map((p) => p.slug),
+    ...[],
   ];
   const offered = slugs.filter((one) =>
     listed.some(
