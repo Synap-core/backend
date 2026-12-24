@@ -296,7 +296,7 @@ export async function setInboundWebhookSourceService(input: {
 }): Promise<InboundWebhookSource> {
   const [updated] = await db
     .update(webhookSubscriptions)
-    .set({ service: input.service })
+    .set({ service: null })
     .where(
       and(eq(webhookSubscriptions.id, input.id), isInboundIn(input.workspaceId))
     )
