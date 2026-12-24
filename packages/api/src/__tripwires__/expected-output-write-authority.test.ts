@@ -79,6 +79,7 @@ const STORED: Required<
   attestedAt: "2026-09-01T12:00:00.000Z",
   retiredAt: "2026-09-01T13:00:00.000Z",
   retiredReason: "session_cancelled",
+  askVersion: 7,
   keptOwedAt: "2026-09-01T13:30:00.000Z",
   laterUntil: "2026-09-01T14:30:00.000Z",
   answerPickedUpAt: "2026-09-01T15:00:00.000Z",
@@ -162,6 +163,7 @@ const FORGED: typeof STORED = {
   attestedAt: "2026-09-08T12:00:00.000Z",
   retiredAt: "2026-09-08T13:00:00.000Z",
   retiredReason: "session_cancelled",
+  askVersion: 1,
   keptOwedAt: "2026-09-08T13:30:00.000Z",
   laterUntil: "2026-09-08T14:30:00.000Z",
   // An agent telling the person it read an answer it never read.

@@ -53653,6 +53653,10 @@
                           },
                           "required": ["kind"]
                         },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        },
                         "relationToSubject": {
                           "type": "string",
                           "maxLength": 80
@@ -58613,6 +58617,10 @@
                             "at": { "type": "string" }
                           },
                           "required": ["kind"]
+                        },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
                         },
                         "relationToSubject": {
                           "type": "string",
