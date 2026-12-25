@@ -1108,13 +1108,15 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("proposal.created.completed")).toBe(false);
+    // A reactable type no built-in hears (built-ins now hear both a session's
+    // close and a proposal's creation).
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["proposal.created.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("proposal.created.completed")).toBe(true);
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
   });
 });
