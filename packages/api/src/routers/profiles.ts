@@ -2479,6 +2479,8 @@ export const profilesRouter = router({
           // Not one this reader opens: this space's own look, if it has one.
           // The kind keeps the look it points to.
           pointsElsewhere = true;
+          if (pointsElsewhere)
+            return { viewId: null, config: null, userAuthored: false };
         }
       }
 
