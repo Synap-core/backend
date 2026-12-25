@@ -63,7 +63,8 @@ import {
   ownerAsk,
   ownerDecidesError,
   personNameOf,
-  reachedWhereTheyEdit,
+  podRoleMay,
+  reachedForOptOut,
   type OwnerAsk,
 } from "../../utils/record-write-rule.js";
 import {
@@ -77,6 +78,7 @@ import {
   isDoNotContactSet,
   isDoNotContactSetWrite,
   replacesDoNotContactEvidence,
+  touchesOptOut,
 } from "../../services/channels/do-not-contact-fields.js";
 import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
 import {
@@ -290,7 +292,7 @@ export const mutateProcs = {
           isDoNotContactSetWrite(input)
             ? or(
                 entityWriteVisibleWhere(ctx.userId),
-                reachedWhereTheyEdit(ctx.userId)
+                reachedForOptOut(ctx.userId)
               )
             : entityWriteVisibleWhere(ctx.userId)
         ),
@@ -516,11 +518,15 @@ export const mutateProcs = {
               }),
         };
       }
+      const act = touchesOptOut(input)
+        ? "record.opt_out_lift"
+        : "record.change";
+      const byRole =
+        ownersOnly && !notesOptOut && (await podRoleMay(ctx.userId, act));
       let ask: OwnerAsk | null = null;
-      if (ownersOnly && !notesOptOut) {
+      if (ownersOnly && !notesOptOut && !byRole) {
         ask = isAiWriteRequest(input)
-          ? await ownerAsk(existing, ctx.userId, {
-              kind: "change",
+          ? await ownerAsk(existing, ctx.userId, "record.change", {
               from: existing.workspaceId ?? ctx.workspaceId ?? null,
               into: [input.homeWorkspaceId, input.targetWorkspaceId],
             })
@@ -721,6 +727,8 @@ export const mutateProcs = {
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
         ask !== null ||
+        // Allowed by a role, an AI still asks its person.
+        (byRole && isAiWriteRequest(input)) ||
         (input.forcePropose === true && !notesOptOut);
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -959,7 +967,9 @@ export const mutateProcs = {
           // Granted above in the record's own space (`permWorkspaceId`).
           {
             spaceId: existing.workspaceId,
-            ...(own || notesOptOut ? { ofOwner: existing.userId } : {}),
+            ...(own || notesOptOut || byRole
+              ? { ofOwner: existing.userId }
+              : {}),
           }
         );
 
@@ -1272,9 +1282,8 @@ export const mutateProcs = {
       const decision = await mayDecideOnRecord(
         existing,
         ctx.userId,
-        isAiWriteRequest(input)
-          ? { kind: "delete", from: ctx.workspaceId ?? null }
-          : null
+        "record.delete",
+        isAiWriteRequest(input) ? { from: ctx.workspaceId ?? null } : null
       );
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
@@ -1521,9 +1530,8 @@ export const mutateProcs = {
       const decision = await mayDecideOnRecord(
         existing,
         ctx.userId,
-        isAiWriteRequest(input)
-          ? { kind: "restore", from: ctx.workspaceId ?? null }
-          : null
+        "record.restore",
+        isAiWriteRequest(input) ? { from: ctx.workspaceId ?? null } : null
       );
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule, as `delete` (above).
@@ -1741,10 +1749,10 @@ export const mutateProcs = {
           const decision = await mayDecideOnRecord(
             existing,
             ctx.userId,
+            "record.move",
             getActingAgentUserId() ||
               (ctx.agentUserId && !ctx.governanceProposalId)
               ? {
-                  kind: "move",
                   from: ctx.workspaceId ?? null,
                   into: [input.workspaceId],
                 }
@@ -1907,7 +1915,7 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
-      await mayDecideOnRecord(entity, ctx.userId);
+      await mayDecideOnRecord(entity, ctx.userId, "record.look");
 
       const currentSystemData =
         (entity.systemData as Record<string, unknown>) || {};
@@ -2068,9 +2076,8 @@ export const mutateProcs = {
       const decision = await mayDecideOnRecord(
         entity,
         ctx.userId,
-        isAiWriteRequest(ctx)
-          ? { kind: "look", from: ctx.workspaceId ?? null }
-          : null
+        "record.look",
+        isAiWriteRequest(ctx) ? { from: ctx.workspaceId ?? null } : null
       );
 
       const perm = await checkPermissionOrPropose({

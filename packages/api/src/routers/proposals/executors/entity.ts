@@ -732,7 +732,7 @@ export function registerEntityExecutors(): void {
         });
       }
       // As the direct door: in no space, its owner's or a pod admin's.
-      await mayDecideOnRecord(row, userId);
+      await mayDecideOnRecord(row, userId, "record.look");
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a

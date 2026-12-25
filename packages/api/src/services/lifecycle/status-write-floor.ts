@@ -28,7 +28,9 @@ export async function mayWriteStatusTarget(
       .from(entityFacets)
       .where(eq(entityFacets.id, target.facetId))
       .limit(1);
-    return Boolean(facet) && (await canWriteFacet(facet!, userId));
+    return (
+      Boolean(facet) && (await canWriteFacet(facet!, userId, "role.change"))
+    );
   }
   const [row] = await db
     .select({
@@ -47,5 +49,8 @@ export async function mayWriteStatusTarget(
     .limit(1);
   if (!row) return false;
   // In a space the gate asks the role; in no space nothing else would.
-  return row.workspaceId !== null || (await mayWorkOnRecord(row, userId));
+  return (
+    row.workspaceId !== null ||
+    (await mayWorkOnRecord(row, userId, "record.status"))
+  );
 }

@@ -54,11 +54,6 @@ import {
   type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import {
-  isSpaceWriteRole,
-  SPACE_MANAGE_ROLES,
-  SPACE_WRITE_ROLES,
-} from "@synap-core/types/workspaces";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { ownAgentsOf } from "../../access/session-visibility.js";
 import {
@@ -73,6 +68,7 @@ import {
   withoutHiddenRecords,
   withoutReviewWords,
 } from "./record-references.js";
+import { roleMay, rolesThatMay } from "../../utils/record-actions.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 
 const logger = createLogger({ module: "record-gate" });
@@ -457,7 +453,9 @@ function mayIn(space: SQL, person: SQL, roles: readonly string[]): SQL {
  * owner's to decide.
  */
 function ownerCouldDoIt(person: SQL): SQL {
-  const writes = (space: SQL) => mayIn(space, person, SPACE_WRITE_ROLES);
+  // By name, from the one table (`utils/record-actions.ts`).
+  const writes = (space: SQL) =>
+    mayIn(space, person, rolesThatMay("request.decide_own_change", "space"));
   const recordSpace = drizzleSql`e.workspace_id::text`;
   const facet = (extra: SQL) => drizzleSql`exists (
     select 1 from ${entityFacets} f
@@ -487,7 +485,7 @@ function ownerCouldDoIt(person: SQL): SQL {
       and ${writes(field("targetWorkspaceId"))}
       and ${writes(field("toWorkspaceId"))}
     when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'delete' then
-      ${mayIn(recordSpace, person, SPACE_MANAGE_ROLES)}
+      ${mayIn(recordSpace, person, rolesThatMay("request.decide_own_delete", "space"))}
     when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'transition' then
       ${writes(recordSpace)}
       and case when ${field("facetId")} is null then ${field("role")} is null else ${ownRole} end
@@ -556,7 +554,7 @@ export async function decidesAsRecordOwner(
 ): Promise<boolean> {
   if (!proposal.workspaceId) return false;
   const seat = await getWorkspaceMembership(db, proposal.workspaceId, userId);
-  if (isSpaceWriteRole(seat?.role)) return false;
+  if (roleMay(seat?.role, "request.decide_own_change", "space")) return false;
   return (await recordOwnerDecides([proposal.id], userId)).has(proposal.id);
 }
 
@@ -573,7 +571,7 @@ export async function approverSeat(
   if (!proposal.workspaceId) return pod;
   const seat = await getWorkspaceMembership(db, proposal.workspaceId, userId);
   if (
-    !isSpaceWriteRole(seat?.role) &&
+    !roleMay(seat?.role, "request.decide_own_change", "space") &&
     (await recordOwnerDecides([proposal.id], userId)).has(proposal.id)
   ) {
     return pod;

@@ -34,5 +34,5 @@ export async function assertMayPutRecordsBack(
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  for (const row of rows) await mayDecideOnRecord(row, userId);
+  for (const row of rows) await mayDecideOnRecord(row, userId, "record.undo");
 }

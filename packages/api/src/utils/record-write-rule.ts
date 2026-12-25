@@ -4,12 +4,14 @@
  * so the doors ask here, on the loaded row, before the gate:
  *
  *   - what decides about the record itself (delete, restore, move, look):
- *     its owner, or a pod admin ({@link mayDecideOnRecord});
+ *     its owner, or a role of the pod ({@link mayDecideOnRecord});
  *   - what a project's people work on (its status, its roles): its owner, or
- *     somebody who may edit a project it is filed in
- *     ({@link mayWorkOnRecord}). Reading the project is not enough;
- *   - "do not contact": whoever may edit where they reach the person
- *     ({@link maySetOptOut}). It only stops messages.
+ *     a role in a project it is filed in ({@link mayWorkOnRecord});
+ *   - "do not contact": a role in any space or project they reach the person
+ *     through ({@link maySetOptOut}). It only stops messages.
+ *
+ * This file answers how they REACH the record. Which roles may do what then
+ * is `record-actions.ts`, by the name of the action.
  *
  * An AI is asked for more: a pod admin's asks its person, and anybody else's
  * asks the record's owner, where the owner can really decide it
@@ -31,19 +33,14 @@ import {
   relations,
   users,
   workspaceMembers,
+  workspaces,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
-import {
-  isSpaceManageRole,
-  isSpaceWriteRole,
-  SPACE_WRITE_ROLES,
-} from "@synap-core/types/workspaces";
 import { AccessContext } from "../access/context.js";
 import { scopedDb } from "../access/scoped-db.js";
-import { PROJECT_WRITE_ROLES } from "./project-board.js";
 import { BELONGS_TO_PROJECT, roleInSpacesWhere } from "./project-scope.js";
-import { isPodAdmin } from "./workspace-role.js";
-import { assertWorkspaceWrite } from "./workspace-write-access.js";
+import { roleMay, rolesThatMay, type RecordAction } from "./record-actions.js";
+import { getPodAdminRole } from "./workspace-role.js";
 
 export interface RecordOwnership {
   id: string;
@@ -133,10 +130,25 @@ export const ownerDecidesError = async (record: Owned, readerId: string) =>
     message: await ownerDecidesMessage(record, readerId),
   });
 
-/** What an AI wants to do with somebody else's record. */
+/** May `userId` do this with anybody's record, by their role in the pod? */
+export async function podRoleMay(
+  userId: string,
+  action: RecordAction
+): Promise<boolean> {
+  // Nobody in the pod may: no read is needed.
+  if (rolesThatMay(action, "pod").length === 0) return false;
+  return roleMay(await getPodAdminRole(userId), action, "pod");
+}
+
+/** What the record's owner is asked for wherever it is asked from (#2796). */
+const OWNER_IS_ASKED: ReadonlySet<RecordAction> = new Set([
+  "record.change",
+  "record.delete",
+  "record.move",
+]);
+
+/** Where an AI asks for something on somebody else's record. */
 export interface WantedChange {
-  /** The six kinds a record's owner decides, or one that has no such right. */
-  kind: "change" | "delete" | "move" | "restore" | "look";
   /** The space it is asked from: the request is filed there. */
   from: string | null;
   /** The other spaces it writes into (a home, a destination). */
@@ -157,9 +169,10 @@ export interface OwnerAsk {
 export async function ownerAsk(
   record: Owned & { homeWorkspaceId: string | null },
   askerId: string,
+  action: RecordAction,
   wanted: WantedChange
 ): Promise<OwnerAsk | null> {
-  const { from, kind } = wanted;
+  const { from } = wanted;
   const ownerId = record.userId;
   if (!from) return null;
   const [person] = await db
@@ -172,14 +185,16 @@ export async function ownerAsk(
   for (const space of wanted.into ?? []) {
     if (!space) continue;
     const seat = await getWorkspaceMembership(db, space, ownerId);
-    if (!isSpaceWriteRole(seat?.role)) return null;
+    if (!roleMay(seat?.role, "record.place", "space")) return null;
   }
   const seat = await getWorkspaceMembership(db, from, ownerId);
   const elsewhere =
     record.workspaceId === null && record.homeWorkspaceId !== from;
-  const byOwnersRight =
-    elsewhere && (kind === "change" || kind === "delete" || kind === "move");
-  if (!byOwnersRight && !isSpaceManageRole(seat?.role)) return null;
+  if (
+    !(elsewhere && OWNER_IS_ASKED.has(action)) &&
+    !roleMay(seat?.role, "request.decide", "space")
+  )
+    return null;
   const owner = (await ownerNameFor(ownerId, askerId)) ?? "its owner";
   return {
     spaceId: from,
@@ -204,15 +219,18 @@ export interface RecordDecision {
 export async function mayDecideOnRecord(
   record: Owned & { homeWorkspaceId?: string | null },
   userId: string,
+  action: RecordAction,
   wanted?: WantedChange | null
 ): Promise<RecordDecision> {
   if (!(await isOthersUnplacedRecord(record, userId)))
     return { asks: false, ask: null };
-  if (await isPodAdmin(userId)) return { asks: Boolean(wanted), ask: null };
+  if (await podRoleMay(userId, action))
+    return { asks: Boolean(wanted), ask: null };
   const ask = wanted
     ? await ownerAsk(
         { ...record, homeWorkspaceId: record.homeWorkspaceId ?? null },
         userId,
+        action,
         wanted
       )
     : null;
@@ -229,26 +247,27 @@ export async function assertAsked(
   if (decision.ask) throw await ownerDecidesError(record, userId);
 }
 
-/** The spaces `userId` edits in. */
-const editedSpaces = (userId: string) =>
+/** The spaces where `userId` may do this. */
+const spacesWhere = (userId: string, action: RecordAction) =>
   db
     .select({ id: workspaceMembers.workspaceId })
     .from(workspaceMembers)
     .where(
       and(
         inArray(workspaceMembers.userId, membershipHolderIds(userId)),
-        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES])
+        inArray(workspaceMembers.role, [...rolesThatMay(action, "space")])
       )
     );
 
-/** Records `userId` reads because a space they edit in uses them. */
-export function reachedWhereTheyEdit(userId: string) {
+/** Records `userId` reads, used by a space where they may note an opt-out. */
+export function reachedForOptOut(userId: string) {
+  const spaces = spacesWhere(userId, "record.opt_out");
   return and(
     scopedDb(AccessContext.operator({ userId })).predicate(entities),
     or(
-      inArray(entities.workspaceId, editedSpaces(userId)),
-      inArray(entities.homeWorkspaceId, editedSpaces(userId)),
-      roleInSpacesWhere(entities.workspaceId, entities.id, editedSpaces(userId))
+      inArray(entities.workspaceId, spaces),
+      inArray(entities.homeWorkspaceId, spaces),
+      roleInSpacesWhere(entities.workspaceId, entities.id, spaces)
     )
   );
 }
@@ -258,11 +277,11 @@ export async function maySetOptOut(
   record: RecordOwnership,
   userId: string
 ): Promise<boolean> {
-  if (await mayWorkOnRecord(record, userId)) return true;
+  if (await mayWorkOnRecord(record, userId, "record.opt_out")) return true;
   const [reached] = await db
     .select({ id: entities.id })
     .from(entities)
-    .where(and(eq(entities.id, record.id), reachedWhereTheyEdit(userId)))
+    .where(and(eq(entities.id, record.id), reachedForOptOut(userId)))
     .limit(1);
   return Boolean(reached);
 }
@@ -277,24 +296,33 @@ export async function personNameOf(userId: string): Promise<string> {
   return row?.name?.trim() || "a colleague";
 }
 
-/** Its owner, a writer of its space, or (in no space) an editor of its project. */
+/**
+ * May `userId` do this, reaching the record through the space that keeps it,
+ * or (in no space) as its owner or through a project it is filed in?
+ */
 export async function mayWorkOnRecord(
   record: RecordOwnership,
-  userId: string
+  userId: string,
+  action: RecordAction
 ): Promise<boolean> {
   if (record.workspaceId) {
-    try {
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: record.workspaceId,
-      });
-      return true;
-    } catch (err) {
-      if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
-      throw err;
-    }
+    const seat = await getWorkspaceMembership(db, record.workspaceId, userId);
+    if (seat) return roleMay(seat.role, action, "space");
+    // Whoever owns the space may hold no seat row in it.
+    const [owned] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(
+        and(
+          eq(workspaces.id, record.workspaceId),
+          eq(workspaces.ownerId, userId)
+        )
+      )
+      .limit(1);
+    return Boolean(owned) && roleMay("owner", action, "space");
   }
   if (await isOwnRecord(record, userId)) return true;
-  const [editor] = await db
+  const [member] = await db
     .select({ projectId: projectMembers.projectId })
     .from(relations)
     .innerJoin(
@@ -306,9 +334,9 @@ export async function mayWorkOnRecord(
         eq(relations.sourceEntityId, record.id),
         eq(relations.type, BELONGS_TO_PROJECT),
         inArray(projectMembers.userId, membershipHolderIds(userId)),
-        inArray(projectMembers.role, PROJECT_WRITE_ROLES)
+        inArray(projectMembers.role, [...rolesThatMay(action, "project")])
       )
     )
     .limit(1);
-  return Boolean(editor);
+  return Boolean(member);
 }

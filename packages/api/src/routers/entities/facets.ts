@@ -134,7 +134,7 @@ export const facetProcs = {
       // In no space, no role decides: its owner, or an editor of its project.
       if (
         parent.workspaceId === null &&
-        !(await mayWorkOnRecord(parent, ctx.userId))
+        !(await mayWorkOnRecord(parent, ctx.userId, "role.add"))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -567,7 +567,7 @@ export const facetProcs = {
       const existing = await facetRepo.getById(input.facetId);
       if (
         !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
+        !(await canWriteFacet(existing, ctx.userId, "role.change")) ||
         !(await roleRowInKeyReach(existing.id))
       ) {
         throw new TRPCError({
@@ -834,7 +834,7 @@ export const facetProcs = {
       const existing = await facetRepo.getById(input.facetId);
       if (
         !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
+        !(await canWriteFacet(existing, ctx.userId, "role.remove")) ||
         !(await roleRowInKeyReach(existing.id))
       ) {
         throw new TRPCError({

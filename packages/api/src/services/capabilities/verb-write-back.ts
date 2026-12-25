@@ -108,7 +108,10 @@ export async function applyVerbWriteBack(args: {
     )
     .limit(1);
   // The write asks no gate: the runner must be one who may write the record.
-  if (!target || !(await mayWorkOnRecord(target, args.userId))) {
+  if (
+    !target ||
+    !(await mayWorkOnRecord(target, args.userId, "record.write_result"))
+  ) {
     return {
       status: "failed",
       entityId,
