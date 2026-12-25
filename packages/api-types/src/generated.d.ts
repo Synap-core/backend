@@ -43430,6 +43430,11 @@ export interface CriterionPlaybook {
 	/** When to use it, in its author's words. */
 	description: string | null;
 	why: "declared" | "goal" | "suggested";
+	/**
+	 * The keys of the goal's checks it moves: those the goal names it for, and,
+	 * when it is the goal's own, those the goal names no playbook for.
+	 */
+	moves: string[];
 	/** Its declared params: what a start must answer. */
 	params: unknown;
 	/** The space a start from here lands in. */
@@ -43452,9 +43457,26 @@ export interface CriterionPlaybook {
 		ended: number;
 	};
 }
+export interface MissingPlaybook {
+	/**
+	 * Said only with where it is. `null` = it is nowhere this reader can act on:
+	 * it may be in a space they cannot see, so its name is not theirs either.
+	 */
+	name: string | null;
+	space: string | null;
+	install: string | null;
+}
 export interface CriterionPlaybooks {
 	criterionKey: string;
 	playbooks: CriterionPlaybook[];
+	/**
+	 * What the goal's template names for it and this reader cannot use, one row
+	 * each: no active playbook of that name is one they see.
+	 * `space`: where an archived one is that they may read. `install`: the space
+	 * of the catalog that brings it, when no space of this pod came from it.
+	 * Both `null`, and so the name too: not known, or not theirs to know.
+	 */
+	missing: MissingPlaybook[];
 	/**
 	 * The goal's subject (its project's), for a session started with no
 	 * playbook. That start is always open to who can read the goal: a session is

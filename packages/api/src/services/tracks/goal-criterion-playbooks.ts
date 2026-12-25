@@ -36,25 +36,33 @@ import {
   playbooks,
   projects,
   sessionEvaluations,
+  workspaces,
 } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
 import {
   computePlaybookScorecards,
   type PlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
+import { derivePackageSearchTokens } from "@synap/jobs/workers/package-search-tokens.js";
 import { isStrongWordMatch } from "@synap-core/types/processes";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
 import { assertWorkspaceUsable } from "../../trpc.js";
+import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { dedicatedSubjectId } from "../playbooks/pinned-subject.js";
 import { playbookRunRefusal } from "../playbooks/playbook-lifecycle.js";
 import { resolvePlaybookRunWriteWorkspace } from "../playbooks/resolve-playbook-name.js";
 import { playbookDescriptionPreview } from "../playbooks/playbook-search-text.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { primaryWorkerPlaybookOf } from "./goal-loop.js";
-import { movedByOf, playbookNamed } from "./goal-moved-by.js";
+import {
+  movedByOf,
+  playbookNamed,
+  playbooksNamedWhere,
+} from "./goal-moved-by.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
 
@@ -88,6 +96,11 @@ export interface CriterionPlaybook {
   /** When to use it, in its author's words. */
   description: string | null;
   why: "declared" | "goal" | "suggested";
+  /**
+   * The keys of the goal's checks it moves: those the goal names it for, and,
+   * when it is the goal's own, those the goal names no playbook for.
+   */
+  moves: string[];
   /** Its declared params: what a start must answer. */
   params: unknown;
   /** The space a start from here lands in. */
@@ -108,9 +121,27 @@ export interface CriterionPlaybook {
   runs: { ended: number; checked: number };
 }
 
+export interface MissingPlaybook {
+  /**
+   * Said only with where it is. `null` = it is nowhere this reader can act on:
+   * it may be in a space they cannot see, so its name is not theirs either.
+   */
+  name: string | null;
+  space: string | null;
+  install: string | null;
+}
+
 export interface CriterionPlaybooks {
   criterionKey: string;
   playbooks: CriterionPlaybook[];
+  /**
+   * What the goal's template names for it and this reader cannot use, one row
+   * each: no active playbook of that name is one they see.
+   * `space`: where an archived one is that they may read. `install`: the space
+   * of the catalog that brings it, when no space of this pod came from it.
+   * Both `null`, and so the name too: not known, or not theirs to know.
+   */
+  missing: MissingPlaybook[];
   /**
    * The goal's subject (its project's), for a session started with no
    * playbook. That start is always open to who can read the goal: a session is
@@ -206,14 +237,18 @@ export async function readCriterionPlaybooks(input: {
     ...strong.map((m) => m.id),
   ];
 
-  const named = names.length > 0 ? inArray(playbooks.name, names) : undefined;
+  const named = names.length > 0 ? playbooksNamedWhere(names) : undefined;
   const byId = ids.length > 0 ? inArray(playbooks.id, ids) : undefined;
-  const rows =
+  const found =
     named || byId
       ? await scoped.findMany<Playbook>(playbooks, {
-          where: and(eq(playbooks.status, "active"), or(named, byId)),
+          where: and(
+            inArray(playbooks.status, ["active", "archived"]),
+            or(named, byId)
+          ),
         })
       : [];
+  const rows = found.filter((p) => p.status === "active");
   const ofName = (name: string) => playbookNamed(rows, name, home);
   const ofId = (id: string | null) => rows.find((p) => p.id === id);
   const picked = new Map<
@@ -228,6 +263,27 @@ export async function readCriterionPlaybooks(input: {
   for (const name of names) add(ofName(name), "declared");
   add(ofId(runPlaybookId), "goal");
   for (const m of strong) add(ofId(m.id), "suggested");
+  const moves = (row: Playbook, why: CriterionPlaybook["why"]): string[] =>
+    why === "suggested"
+      ? []
+      : readGoalCriteria(track.criteria).flatMap(({ key }) => {
+          const by = Object.hasOwn(movedBy, key) ? movedBy[key]! : [];
+          const moved =
+            by.length > 0
+              ? by.some((name) => playbookNamed([row], name, home))
+              : row.id === runPlaybookId;
+          return moved ? [key] : [];
+        });
+  const lacking = names.filter((name) => !ofName(name));
+  const spaces =
+    lacking.length > 0 ? await listMemberWorkspaces(actor.userId) : [];
+  const install = await spacesToInstall(db, lacking);
+  const missing = lacking.map((name) => {
+    const old = playbookNamed(found, name, home)?.workspaceId;
+    const space = spaces.find((w) => w.id === old)?.name ?? null;
+    const from = space ? null : (install.get(name) ?? null);
+    return { name: space || from ? name : null, space, install: from };
+  });
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
   const writable = new Map<string, Promise<boolean>>();
@@ -321,6 +377,7 @@ export async function readCriterionPlaybooks(input: {
           name: row.name,
           description: playbookDescriptionPreview(row.description) ?? null,
           why,
+          moves: moves(row, why),
           params: row.params,
           workspaceId,
           subjectId,
@@ -336,6 +393,7 @@ export async function readCriterionPlaybooks(input: {
         };
       })
     ),
+    missing,
     subjectId: about?.entityId ?? null,
   };
 }
@@ -389,4 +447,35 @@ async function gradedRuns(
     )
     .groupBy(focusSessions.playbookId);
   return new Map(rows.map((r) => [r.playbookId!, r.n]));
+}
+
+/**
+ * Which space of the official catalog brings a playbook this pod does not
+ * have. The pod's catalog copy holds no definition of a space, but the publish
+ * writes each of its playbooks' names among its tags, as that one deriver
+ * writes a tag. A name of one word is not looked up (any text gives such a tag), nor is one two spaces
+ * carry, or one whose space is on this pod already: then it is here, and not
+ * this reader's.
+ */
+async function spacesToInstall(
+  db: Db,
+  names: readonly string[]
+): Promise<Map<string, string>> {
+  const asked = names.filter((name) => /\s/.test(name.trim()));
+  if (asked.length === 0) return new Map();
+  const [catalog, installed] = await Promise.all([
+    queryCatalogCache({ kind: "template" }),
+    db.select({ slug: workspaces.packageSlug }).from(workspaces),
+  ]);
+  const here = new Set(installed.map((w) => w.slug));
+  return new Map(
+    asked.flatMap((name): Array<[string, string]> => {
+      const [tag = ""] = derivePackageSearchTokens({ meta: { tags: [name] } });
+      const from = catalog.filter((c) => c.tags?.includes(tag));
+      const [one] = from;
+      return from.length === 1 && !here.has(one!.slug)
+        ? [[name, one!.name]]
+        : [];
+    })
+  );
 }
