@@ -163,22 +163,25 @@ const ctxOf = async (userId: string, agentUserId?: string) =>
     ...(agentUserId ? { agentUserId } : {}),
   }) as never;
 
-/** An agent of the editor's asks for a relation type; its id and its request. */
-async function asked(slug: string) {
-  const agent = randomUUID();
-  await q(
-    `insert into users (id, email, user_type, created_by_user_id, agent_type)
-     values ($1, $2, 'agent', $3, 'claude-code')`,
-    [agent, `${agent}@x.test`, EDITOR]
-  );
-  const ctx = await ctxOf(EDITOR, agent);
-  const out = (await runWithActingAgent(agent, () =>
+/** `person`, or an agent of theirs, asks for a relation type. */
+async function asked(slug: string, person: string, through?: "agent") {
+  const agent = through ? randomUUID() : undefined;
+  if (agent)
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type)
+       values ($1, $2, 'agent', $3, 'claude-code')`,
+      [agent, `${agent}@x.test`, person]
+    );
+  const ctx = await ctxOf(person, agent);
+  const ask = () =>
     relationDefsRouter.createCaller(ctx).create({
       slug,
       displayName: "Pays for",
       isDirectional: false,
-    })
-  )) as { proposalId?: string };
+    });
+  const out = (await (agent ? runWithActingAgent(agent, ask) : ask())) as {
+    proposalId?: string;
+  };
   expect(out.proposalId, JSON.stringify(out)).toEqual(expect.any(String));
   const [row] = await q<{ data: { data: { id: string } } }>(
     `select data from proposals where id = $1`,
@@ -202,27 +205,31 @@ const statusOf = async (id: string) =>
 
 describe("an approved relation type", () => {
   it.each([
-    ["an admin of the space", "pays_for", ADMIN],
-    ["the owner of the space", "paid_by", OWNER],
-  ])("is made on the yes of %s, as it was asked", async (_who, slug, who) => {
-    const { proposalId, defId } = await asked(slug);
-    expect(await types(slug)).toEqual([]);
-    const requests = await q(`select id from proposals`);
-    await approve(who, proposalId);
-    expect(await types(slug)).toEqual([
-      {
-        id: defId,
-        display_name: "Pays for",
-        is_directional: false,
-        workspace_id: SPACE,
-      },
-    ]);
-    expect(await statusOf(proposalId)).toBe("approved");
-    expect(await q(`select id from proposals`)).toHaveLength(requests.length);
-  });
+    ["an admin, asked by a viewer", "pays_for", ADMIN, VIEWER, undefined],
+    ["the owner, asked by a viewer", "paid_by", OWNER, VIEWER, undefined],
+    ["the person behind the agent that asked", "owes", EDITOR, EDITOR, "agent"],
+  ] as const)(
+    "is made on the yes of %s",
+    async (_who, slug, who, by, through) => {
+      const { proposalId, defId } = await asked(slug, by, through);
+      expect(await types(slug)).toEqual([]);
+      const requests = await q(`select id from proposals`);
+      await approve(who, proposalId);
+      expect(await types(slug)).toEqual([
+        {
+          id: defId,
+          display_name: "Pays for",
+          is_directional: false,
+          workspace_id: SPACE,
+        },
+      ]);
+      expect(await statusOf(proposalId)).toBe("approved");
+      expect(await q(`select id from proposals`)).toHaveLength(requests.length);
+    }
+  );
 
   it("waits for somebody who may decide it", async () => {
-    const { proposalId } = await asked("waits_for");
+    const { proposalId } = await asked("waits_for", VIEWER);
     await expect(approve(VIEWER, proposalId)).rejects.toThrow();
     expect(await types("waits_for")).toEqual([]);
     expect(await statusOf(proposalId)).toBe("pending");
