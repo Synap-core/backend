@@ -107,7 +107,10 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 }));
 
 import { runWithActingAgent, runWithApprovedAct } from "@synap/database";
-import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../__tests__/pglite-ddl.js";
 import { entitiesRouter } from "../entities.js";
 import { proposalsRouter } from "../proposals.js";
 import { relationsRouter } from "../relations.js";
@@ -126,6 +129,8 @@ const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // What a link's ON CONFLICT names.
+  await h.client!.exec(linksUniqueEdgeDdl());
   for (const id of [OWNER, ADMIN, EDITOR, EDITOR_2, VIEWER, MAKER])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
