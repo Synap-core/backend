@@ -194,7 +194,7 @@ describe("a first consent's draft (design A §2)", () => {
   it("synap-chat: every place, every project; no write place picked (no templates); decisions off", () => {
     const d = firstDraft(offerOf(CHAT));
     expect(d.read).toEqual({ spaces: "all", projects: "all" });
-    expect(d.write).toEqual({ spaces: [], projects: [] });
+    expect(d.write).toEqual({ spaces: [], projects: [], podPlace: false });
     expect(d.permissions.has("proposal.approve")).toBe(false);
     // Nothing that cannot be given anywhere is drafted.
     expect(d.permissions.has("agent.read")).toBe(false);
@@ -204,7 +204,11 @@ describe("a first consent's draft (design A §2)", () => {
   it("Content Studio: its template spaces, for reads and writes; no project", () => {
     const d = firstDraft(offerOf(STUDIO));
     expect(d.read).toEqual({ spaces: ["w-content", "w-eco"], projects: [] });
-    expect(d.write).toEqual({ spaces: ["w-content", "w-eco"], projects: [] });
+    expect(d.write).toEqual({
+      spaces: ["w-content", "w-eco"],
+      projects: [],
+      podPlace: false,
+    });
   });
 
   it("no templates, one writable place: still nothing picked (a default only when declared)", () => {
@@ -612,7 +616,7 @@ describe("the W3d consent contract (be6caecc v1)", () => {
     const offer = offerOfContract(contract);
     const d = contractDraft(contract, offer);
     expect(d.read).toEqual({ spaces: "all", projects: "all" });
-    expect(d.write).toEqual({ spaces: ["w-c"], projects: [] });
+    expect(d.write).toEqual({ spaces: ["w-c"], projects: [], podPlace: false });
     const access = toAccess(d, offer);
     expect(access.permissions).toEqual(["entity.task.read", "session.update"]);
     expect(notEverywhere(d, canRows(offer, "person"), offer)).toEqual([
