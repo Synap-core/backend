@@ -285,6 +285,7 @@ const PLAN_OP_KEYS = {
     evidenceEntityIds: "caller",
     evidence: "server",
     resilient: "server",
+    existingProjectId: "server",
   },
   create_link: {
     op: "caller",

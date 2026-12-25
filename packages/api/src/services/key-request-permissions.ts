@@ -45,6 +45,7 @@ import {
   type GrantDraft,
   type KeyCeiling,
 } from "@synap-core/types/grants";
+import { doorCheckedActions } from "../access/grant-door-fence.js";
 import { GRANT_READ_SPECS } from "../access/grant-read.js";
 
 /**
@@ -140,6 +141,29 @@ export function requestedPermissionProblems(
       `A key holds at most ${MAX_GRANT_PERMISSIONS} permissions; this asks for ${count}.`
     );
   return problems;
+}
+
+/**
+ * Is this ONE name a permission the pod grants, naming its action? One a door
+ * checks by name (`health.read`, `chat.stream`: `doorCheckedActions`), or a
+ * known subject with an action it takes. A bare subject (`entity`) or an ordinary slug
+ * (`no_token`) parses in the grammar and is none.
+ */
+export function isGrantablePermission(name: string): boolean {
+  let segs: string[];
+  try {
+    segs = parsePermission(name);
+  } catch {
+    return false;
+  }
+  const subject = segs[0]!;
+  if (segs.length !== (isQualifiedGrantSubject(subject) ? 3 : 2)) return false;
+  return (
+    doorCheckedActions()
+      .get(subject)
+      ?.has(segs[segs.length - 1]!) === true ||
+    requestedPermissionProblems([name]).length === 0
+  );
 }
 
 /**

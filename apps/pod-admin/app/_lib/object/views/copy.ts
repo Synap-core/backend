@@ -195,7 +195,10 @@ export const en = {
   "agent.knows.partial":
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
-    "It connects by itself: no rule is pushed to it. It loads a skill when it asks for one.",
+    "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.lastSent": "Last sent {when}.",
+  "agent.knows.editNotSent": "Not sent since your edit",
+  "agent.knows.namedAtStart": "Named at start, loaded on request",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
   "agent.knows.aSpace": "A space",
@@ -543,7 +546,10 @@ export const fr: Catalog<typeof en> = {
   "agent.knows.partial":
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
-    "Il se connecte seul : aucune règle ne lui est poussée. Il charge une compétence quand il la demande.",
+    "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.lastSent": "Dernier envoi : {when}.",
+  "agent.knows.editNotSent": "Pas envoyée depuis votre modification",
+  "agent.knows.namedAtStart": "Nommée au démarrage, chargée à la demande",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
   "agent.knows.aSpace": "Un espace",

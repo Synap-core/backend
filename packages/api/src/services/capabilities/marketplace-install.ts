@@ -132,7 +132,7 @@ import { openLink } from "../../utils/deep-links.js";
 import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
 import { isPackDefinition } from "../pack-definition.js";
 import { composeBaseSpace } from "../installed-template-space.js";
-import { isWorkspaceCompose } from "../preflight-compose-target.js";
+import { isWorkspaceCompose } from "../landing-space.js";
 import {
   createCapabilityFromDefinition,
   type CreateCapabilityOptions,

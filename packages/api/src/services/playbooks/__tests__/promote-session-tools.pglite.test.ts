@@ -39,7 +39,10 @@ vi.mock("../../focus-sessions/session-conversion.js", () => ({
 vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: vi.fn(async () => undefined),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async () => {
+  const { stubOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return { emitSideEffects: async () => undefined, ...stubOwedFacts() };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";

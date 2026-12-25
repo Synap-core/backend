@@ -201,6 +201,32 @@ export async function stampStandingServed(input: {
   }
 }
 
+/** What the pod has sent one agent: the latest time, and every version held. */
+export interface StandingSent {
+  lastSentAt: Date | null;
+  sentVersions: string[];
+}
+
+/** The served stamps of one agent, over every channel. */
+export async function readStandingSent(
+  agentUserId: string
+): Promise<StandingSent> {
+  const rows = await db
+    .select({
+      version: agentStandingServed.version,
+      servedAt: agentStandingServed.servedAt,
+    })
+    .from(agentStandingServed)
+    .where(eq(agentStandingServed.agentUserId, agentUserId));
+  return {
+    lastSentAt: rows.reduce<Date | null>(
+      (last, r) => (last && last >= r.servedAt ? last : r.servedAt),
+      null
+    ),
+    sentVersions: rows.map((r) => r.version),
+  };
+}
+
 /**
  * The space of a session the person owns (`null`: it has none), or
  * `undefined` when there is no such session: the same floor as

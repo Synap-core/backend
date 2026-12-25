@@ -283,6 +283,8 @@ export interface Signal {
   occurredAt: Date;
   /** Object-nav address, or null when the source has no addressable target. */
   target: SignalTarget | null;
+  /** A page of the pod it opens when it is about no object (`/open/…`). */
+  link?: string;
   /** Notification category vocabulary: governance | data | ai | system | inbox. */
   category: string;
   /**
@@ -709,6 +711,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "activity",
   "event",
   "notificationType",
+  "link",
   "captureStatus",
   "access",
   "invite",
@@ -888,6 +891,7 @@ const HAND_OFF_LABEL = "Hand to another agent";
  *    so (the registry's own `navigate-object` kind);
  *  - `account`: the account it names, else the connections page;
  *  - `door`: a fixed page;
+ *  - `link`: the page of the pod its own link names (`workspaceUrl`);
  *  - `status`: no fixed page, with why: a status when the row names no object,
  *    else a card on that object like any other.
  */
@@ -896,6 +900,7 @@ export type NotificationDoorRule =
   | "account"
   | { opens: string }
   | { door: NeedsYouDoor }
+  | "link"
   | { status: string };
 
 const NO_PRODUCER = { status: "No producer on the pod; nothing to open." };
@@ -936,7 +941,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
   "system.capability_update_available": { door: "capabilities:updates" },
-  "space.update_waiting": { door: "capabilities:updates" },
+  "space.update_waiting": "link",
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",
@@ -969,8 +974,20 @@ function accountKeyOf(row: NotificationSignalInput): string | null {
 function notificationDoor(
   row: NotificationSignalInput,
   sessionId: string | null
-): { target: SignalTarget | null; action: NeedsYouAction | null } {
+): {
+  target: SignalTarget | null;
+  link?: string | null;
+  action: NeedsYouAction | null;
+} {
   const rule = NOTIFICATION_DOOR_RULES[row.type ?? ""] ?? "source";
+  if (rule === "link") {
+    const link = podLinkOf(row.workspaceUrl);
+    return {
+      target: null,
+      link,
+      action: link ? doorTo("link:open", resolveActionLabel("open")) : null,
+    };
+  }
   const named =
     targetFromNotification(row.sourceType, row.sourceId, row.actions) ??
     (typeof rule === "object" && "opens" in rule && row.sourceId
@@ -994,6 +1011,17 @@ function notificationDoor(
     };
   }
   return { target: named, action: targetAction(named) };
+}
+
+/** A link into this pod (`/open/…`), as a path; any other is not opened. */
+export function podLinkOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const { pathname, search } = new URL(url, "https://pod.invalid");
+    return pathname.startsWith("/open/") ? `${pathname}${search}` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The door to the object a row points at; no object, nothing to do. */
@@ -1107,6 +1135,8 @@ export interface NotificationSignalInput {
    * registry row, never a per-type map here.
    */
   actions?: unknown;
+  /** The row's own link (`notifications.workspace_url`): read for a `link` rule. */
+  workspaceUrl?: string | null;
   /**
    * The producer's collapse key (`notifications.group_key`). Read ONLY for a
    * type whose registry `foldBy` is `"groupKey"` ({@link foldNotifications}).
@@ -1350,7 +1380,7 @@ export function signalFromNotification(
   // block, like every other row the session owes — so a session never shows
   // as its card AND a loose notification row (needs-you duplicate cause 1).
   const sessionId = container?.sessionId ?? null;
-  const { target, action } = notificationDoor(row, sessionId);
+  const { target, link, action } = notificationDoor(row, sessionId);
   const signal: Signal = {
     id: `notification:${row.id}`,
     kind: "notification",
@@ -1360,6 +1390,7 @@ export function signalFromNotification(
     target,
     category: row.category,
     ...(row.type ? { notificationType: row.type } : {}),
+    ...(link ? { link } : {}),
     ...(sessionId && container?.sessionTitle
       ? { sessionTitle: container.sessionTitle }
       : {}),

@@ -26,7 +26,11 @@ export const en = {
     "{n, plural, one {# update went for approval.} other {# updates went for approval.}}",
   "group.choice.meta": "You edited what the catalog changed",
   "group.consent.meta": "The update changes existing records",
-  "group.review.meta": "Nobody edited what changed",
+  "group.review.meta": "Nothing changes until you say yes",
+  "group.auto": "Updates by itself, unless you edited it",
+  "group.auto.meta": "At the pod’s next start, or now",
+  "group.elsewhere": "Not yours to accept",
+  "group.elsewhere.meta": "Private spaces no pod admin is in",
   "group.approval.meta": "Approve the proposals first, then update",
   "approval.waiting":
     "{n, plural, one {Waiting on # proposal} other {Waiting on # proposals}}",
@@ -45,6 +49,9 @@ export const en = {
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
+  "mark.auto": "Ready",
+  "mark.owner": "Its owner accepts",
+  "mark.nobody": "Nobody can accept it",
   "mark.nothing": "Yours",
   "mark.unreadable": "Can’t check",
   "mark.current": "Up to date",
@@ -68,6 +75,34 @@ export const en = {
     "The catalog changed this package again since you opened the page. Nothing was written.",
   "review.conflict.reload": "Reload the update",
   "review.trail": "Updates",
+  "review.trail.space": "This space",
+  "parts.title": "Parts for the whole pod",
+  "parts.meta": "From a private space: every space would use them",
+  "parts.choices": "These only change if you tick them.",
+  "parts.showAll": "Show all {n}",
+  "parts.partly": "Saved. What was not shown yet still waits for you.",
+  "parts.yes": "Accept",
+  "parts.no": "Leave them out",
+  "parts.added": "Added. Every space can use them now.",
+  "parts.agreed": "Accepted. They come when the space’s owner says yes too.",
+  "parts.leftOut": "Left out. The space keeps the rest of its update.",
+  "parts.already": "Another admin answered first: it is done.",
+  "parts.alreadyWaits":
+    "Your part is already answered; the other part still waits.",
+  "parts.changed":
+    "These parts changed since you opened the page. Read them again.",
+  "parts.unfinished":
+    "The rest of this update waits in a space you cannot see.",
+  "parts.failed": "It didn’t apply. Nothing was written.",
+  "forAdmin.agreed": "A pod admin accepted these: they come with your update.",
+  "forAdmin.leftOut":
+    "A pod admin left these out. The rest is yours to accept.",
+  "yourPart.done": "Your part is done; an admin has theirs.",
+  "yourPart.finishing": "Your part is done; the pod is finishing the rest.",
+  "bar.skip": "Skip this version",
+  "forAdmin.title": "For the pod’s admin",
+  "forAdmin.note":
+    "Every space would use these, so a pod admin answers for them. The rest of your update does not wait.",
   "review.summary.choose":
     "The catalog changed this {kind}, and it was also edited on your pod. Choose what to keep.",
   "review.summary.consent":
@@ -128,6 +163,8 @@ export const en = {
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
   "space.choices": "Tick what you want changed",
+  "space.saidNo": "You said no before ({n})",
+  "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
   "records.title": "Changes to your records",
@@ -178,6 +215,9 @@ export const en = {
   "bar.keep":
     "{keeping, plural, one {# field stays yours} other {# fields stay yours}}",
   "bar.nothing": "Nothing is written; this update leaves the list.",
+  "bar.owner": "Its owner accepts it, in the space.",
+  "bar.nobody":
+    "Nobody can accept it: this private space has no owner on this pod.",
   "bar.missing":
     "{n, plural, one {Choose what to keep for {fields} first.} other {Choose what to keep for # fields first: {fields}.}}",
   "bar.keepMine": "Keep mine",
@@ -200,6 +240,12 @@ export const en = {
   "stop.done": "Updates stopped. {name} is fully yours now.",
   "stop.failed": "Couldn’t stop updates. Nothing changed.",
   "apply.failed": "The update didn’t apply. Nothing was written.",
+  "mark.partly": "Your part is done",
+  "after.package.partly":
+    "The update stays open until a pod admin takes what is listed for them.",
+  "receipt.partly": "Your part is updated in {name}.",
+  "receipt.partly.detail":
+    "{n, plural, one {One change waits} other {# changes wait}} for a pod admin, so the update stays open. Your edits were kept.",
   "receipt.applied": "Updated. {name} follows the catalog’s version {version}.",
   "receipt.changed": "Changed: {fields}. What it replaced is kept for 30 days.",
   "receipt.nothing": "Your choice is recorded; nothing on the pod changed.",
@@ -207,9 +253,11 @@ export const en = {
     "What the new version brings was added; {edits, select, replaced {your edits were kept, except in what was listed as replaced or as following the template} unread {some of your edits may have been replaced: a space could not be read before it} other {your edits were kept}}.",
   "receipt.proposed":
     "Sent for approval. It applies once someone with access approves it.",
+  "receipt.newChoices": "See the new choices",
   "receipt.openRequest": "Open the request",
   "receipt.next": "Next update",
   "receipt.all": "Back to updates",
+  "receipt.space": "Open the space",
   "receipt.undo": "Undo update",
   "receipt.undoing": "Undoing…",
   "receipt.undone": "Undone. {name} is back to what it was.",
@@ -264,7 +312,12 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# mise à jour envoyée pour approbation.} other {# mises à jour envoyées pour approbation.}}",
   "group.choice.meta": "Vous avez modifié ce que le catalogue a changé",
   "group.consent.meta": "La mise à jour modifie des fiches existantes",
-  "group.review.meta": "Personne n’a modifié ce qui a changé",
+  "group.review.meta": "Rien ne change sans votre accord",
+  "group.auto": "Se met à jour seul, sauf si vous l’avez modifié",
+  "group.auto.meta": "Au prochain démarrage du pod, ou maintenant",
+  "group.elsewhere": "Pas à vous d’accepter",
+  "group.elsewhere.meta":
+    "Des espaces privés dont aucun administrateur du pod n’est membre",
   "group.approval.meta":
     "Approuvez d’abord les propositions, puis mettez à jour",
   "approval.waiting":
@@ -279,6 +332,9 @@ export const fr: Catalog<typeof en> = {
   "mark.choice": "Votre modification et celle du catalogue",
   "mark.consent": "Modifie vos fiches",
   "mark.review": "Prête",
+  "mark.auto": "Prête",
+  "mark.owner": "À son propriétaire",
+  "mark.nobody": "Personne ne peut l’accepter",
   "mark.nothing": "À vous",
   "toName.title": "De quel modèle vient cet espace ?",
   "toName.meta":
@@ -307,6 +363,38 @@ export const fr: Catalog<typeof en> = {
     "Le catalogue a encore changé ce paquet depuis l’ouverture de la page. Rien n’a été écrit.",
   "review.conflict.reload": "Recharger la mise à jour",
   "review.trail": "Mises à jour",
+  "review.trail.space": "Cet espace",
+  "parts.title": "Des éléments pour tout le pod",
+  "parts.meta": "Venus d’un espace privé : tous les espaces s’en serviraient",
+  "parts.choices": "Ceux-ci ne changent que si vous les cochez.",
+  "parts.showAll": "Tout afficher ({n})",
+  "parts.partly":
+    "Enregistré. Ce qui n’a pas encore été affiché vous attend toujours.",
+  "parts.yes": "Accepter",
+  "parts.no": "Ne pas les prendre",
+  "parts.added": "Ajoutés. Tous les espaces peuvent s’en servir.",
+  "parts.agreed":
+    "Acceptés. Ils arrivent quand le propriétaire de l’espace accepte aussi.",
+  "parts.leftOut":
+    "Laissés de côté. L’espace garde le reste de sa mise à jour.",
+  "parts.already": "Un autre administrateur a déjà répondu : c’est fait.",
+  "parts.alreadyWaits":
+    "Votre part a déjà sa réponse ; l’autre part attend encore.",
+  "parts.changed":
+    "Ces éléments ont changé depuis l’ouverture de la page. Relisez-les.",
+  "parts.unfinished":
+    "Le reste de cette mise à jour attend dans un espace que vous ne voyez pas.",
+  "parts.failed": "Rien n’a été appliqué ni écrit.",
+  "forAdmin.agreed":
+    "Un administrateur du pod les a acceptés : ils arrivent avec votre mise à jour.",
+  "forAdmin.leftOut":
+    "Un administrateur du pod les a laissés de côté. Le reste vous appartient.",
+  "yourPart.done": "Votre part est faite ; un administrateur a la sienne.",
+  "yourPart.finishing": "Votre part est faite ; le pod termine le reste.",
+  "bar.skip": "Passer cette version",
+  "forAdmin.title": "Pour l’administrateur du pod",
+  "forAdmin.note":
+    "Tous les espaces s’en serviraient : un administrateur du pod répond pour eux. Votre mise à jour n’attend pas.",
   "review.summary.choose":
     "Le catalogue a changé cet élément ({kind}), et il a aussi été modifié sur votre pod. Choisissez ce que vous gardez.",
   "review.summary.consent":
@@ -370,6 +458,8 @@ export const fr: Catalog<typeof en> = {
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
   "space.choices": "Cochez ce que vous voulez changer",
+  "space.saidNo": "Vous aviez dit non ({n})",
+  "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
   "records.title": "Changements sur vos fiches",
@@ -421,6 +511,9 @@ export const fr: Catalog<typeof en> = {
   "bar.keep":
     "{keeping, plural, one {# champ reste à vous} other {# champs restent à vous}}",
   "bar.nothing": "Rien n’est écrit ; cette mise à jour quitte la liste.",
+  "bar.owner": "Son propriétaire l’accepte, dans l’espace.",
+  "bar.nobody":
+    "Personne ne peut l’accepter : cet espace privé n’a plus de propriétaire sur ce pod.",
   "bar.missing":
     "{n, plural, one {Choisissez d’abord ce que vous gardez pour {fields}.} other {Choisissez d’abord ce que vous gardez pour # champs : {fields}.}}",
   "bar.keepMine": "Garder le mien",
@@ -445,6 +538,12 @@ export const fr: Catalog<typeof en> = {
   "stop.done": "Mises à jour arrêtées. {name} est entièrement à vous.",
   "stop.failed": "Impossible d’arrêter les mises à jour. Rien n’a changé.",
   "apply.failed": "La mise à jour ne s’est pas appliquée. Rien n’a été écrit.",
+  "mark.partly": "Votre part est faite",
+  "after.package.partly":
+    "La mise à jour reste ouverte jusqu’à ce qu’un administrateur du pod prenne ce qui lui revient.",
+  "receipt.partly": "Votre part est à jour dans {name}.",
+  "receipt.partly.detail":
+    "{n, plural, one {Un changement attend} other {# changements attendent}} un administrateur du pod : la mise à jour reste donc ouverte. Vos modifications sont conservées.",
   "receipt.applied":
     "Mis à jour. {name} suit la version {version} du catalogue.",
   "receipt.changed":
@@ -454,9 +553,11 @@ export const fr: Catalog<typeof en> = {
     "Ce qu’apporte la nouvelle version a été ajouté ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui était indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications ont pu être remplacées : un espace n’avait pas pu être lu} other {vos modifications sont gardées}}.",
   "receipt.proposed":
     "Envoyée pour approbation. Elle s’applique dès qu’une personne autorisée l’approuve.",
+  "receipt.newChoices": "Voir les nouveaux choix",
   "receipt.openRequest": "Ouvrir la demande",
   "receipt.next": "Mise à jour suivante",
   "receipt.all": "Retour aux mises à jour",
+  "receipt.space": "Ouvrir l’espace",
   "receipt.undo": "Annuler la mise à jour",
   "receipt.undoing": "Annulation…",
   "receipt.undone": "Annulé. {name} est revenu à ce qu’il était.",

@@ -309,7 +309,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 1,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse
@@ -322,7 +322,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 1,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: { clientName: "Acme" },
         carriedSubjectId: undefined,
       }).refuse
@@ -333,7 +333,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 0,
-        hasSubjectProfile: true,
+        subjectProfile: { profileSlug: "post" },
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse
@@ -346,7 +346,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 0,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse

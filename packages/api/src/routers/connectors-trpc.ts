@@ -27,6 +27,11 @@ import {
   listSources,
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
+import {
+  readConnection,
+  ConnectionNotFoundError,
+  ConnectionUnreadError,
+} from "../services/sources/read-connection.js";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -105,6 +110,7 @@ import {
   readConnectionIntake,
   rereadConnectionKind,
   setConnectionIntakeRules,
+  setConnectionLandingSpace,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -1473,6 +1479,40 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * ONE connection (account, key, webhook or feed): its row from the same
+   * unified rows as `sources`, what uses it (`usedBy`, `unavailable` when that
+   * read failed, never an empty list), the moves that apply (`actions`) and
+   * when it was last used. A member reads their own; a pod admin every row
+   * `sources({whose: "everyone"})` lists; anyone else gets NOT_FOUND.
+   */
+  connection: protectedProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await readConnection({
+          id: input.id,
+          userId: ctx.userId,
+          scope: {
+            access: AccessContext.from(ctx),
+            signedInPerson: isSignedInPerson(ctx),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ConnectionNotFoundError)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "This connection was not found.",
+          });
+        if (err instanceof ConnectionUnreadError)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Connections could not be read.",
+          });
+        throw err;
+      }
+    }),
+
+  /**
    * Who can bring one INTAKE type in (`mail`, `booking`, or an alias such as
    * `email.thread`): one list, connected first, then installed, then
    * installable from the catalog. A source whose read failed is named in
@@ -1574,7 +1614,11 @@ export const connectorsRouter = router({
       if (!outcome.ok) {
         throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
       }
-      return { provider: outcome.provider, kinds: outcome.kinds };
+      return {
+        connectionId: outcome.connectionId,
+        provider: outcome.provider,
+        kinds: outcome.kinds,
+      };
     }),
 
   /**
@@ -1605,6 +1649,44 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * Choose the space ONE declared record kind (`record.<kind>`) of the caller's
+   * connection lands in; `spaceId: null` clears the choice. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). The stored intake rules stay. Another
+   * user's row is NOT_FOUND; a key the tool does not declare, a space the
+   * caller cannot write in, or one without the kind is BAD_REQUEST.
+   */
+  setLandingSpace: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        spaceId: z.string().uuid().nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can choose where a source's records land: an agent key cannot.",
+        });
+      }
+      const outcome = await setConnectionLandingSpace({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        spaceId: input.spaceId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, spaceId: outcome.spaceId };
     }),
 
   /**

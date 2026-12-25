@@ -81,6 +81,8 @@ export interface TrpcTemplateApplyInput {
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
   itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
+  /** The space's owner, checked by the caller (`package-updates/owner-update.ts`). */
+  withinSpace?: ApplyTemplateInput["withinSpace"];
   /** Written into the space's settings only where the key is absent. */
   settingsFill?: Record<string, unknown>;
   /** Written into a space built just now (absent keys only, like above). */
@@ -266,7 +268,9 @@ export async function applyTemplateForTrpc(
   // directly and their reply cannot carry a request, so only a pod admin
   // passes; anyone else asks through `ensureTemplate` (`install`), the
   // Marketplace or Hub `/packages/apply`, which file it for a pod admin.
+  // The owner of a space writes in it alone, so that rule does not ask them.
   if (
+    !input.withinSpace &&
     workspaceWriteAppliesTemplate("create", {
       definition: input.definition,
       packageSlug: identity.packageSlug,
@@ -287,6 +291,7 @@ export async function applyTemplateForTrpc(
       catalogVersion: input.catalogVersion,
       sentDefinition: input.sentDefinition,
       itemChoicesMade: input.itemChoicesMade,
+      withinSpace: input.withinSpace,
       onProgress: (step, pct, label) =>
         emitChatEvent({
           event: "workspace:creation_progress",

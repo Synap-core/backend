@@ -120,6 +120,8 @@ async function install(input: {
   tool: string;
   kinds: Record<string, unknown> | null;
   keyOf?: string;
+  /** A broker credential (`nango://<integration>`) instead of a stored key. */
+  brokerRef?: string;
   workspaceId?: string;
 }) {
   const [cap, tool, secret] = [randomUUID(), randomUUID(), randomUUID()];
@@ -147,7 +149,7 @@ async function install(input: {
       tool,
       input.tool,
       MEMBER,
-      `vault://${secret}`,
+      input.brokerRef ?? `vault://${secret}`,
       JSON.stringify(input.kinds ? { sync: { kinds: input.kinds } } : {}),
     ]
   );
@@ -302,6 +304,44 @@ describe("connectors.intakeOffers", () => {
     const res = await offersOf("mail");
     expect(res.unavailable).toEqual(["providers"]);
     expect(res.offers.map((o) => o.packageSlug)).toEqual(["nango-google"]);
+  });
+
+  describe("a broker package the broker has no integration for", () => {
+    const installBroker = (name: string, ref: string) =>
+      install({
+        name,
+        templateKey: name.toLowerCase(),
+        tool: name.toLowerCase(),
+        kinds: { booking: { arrival: "pull" } },
+        brokerRef: ref,
+      });
+
+    it("is not_offered, a pod admin acting, when the broker lists no such integration", async () => {
+      await installBroker("Spotify", "nango://spotify");
+      const res = await offersOf("booking");
+      expect(res.unavailable).toEqual([]);
+      expect(res.offers.find((o) => o.packageSlug === "spotify")).toMatchObject(
+        { state: "not_offered", connect: "broker", setupBy: "pod_admin" }
+      );
+    });
+
+    it("stays installed (to connect) when the broker lists the integration", async () => {
+      await installBroker("Google", "nango://google");
+      const res = await offersOf("booking");
+      const google = res.offers.find((o) => o.packageSlug === "google");
+      expect(google).toMatchObject({ state: "installed", connect: "broker" });
+      expect(google).not.toHaveProperty("setupBy");
+    });
+
+    it("is never called not_offered when the broker could not be read", async () => {
+      await installBroker("Spotify", "nango://spotify");
+      h.brokerFails = true;
+      const res = await offersOf("booking");
+      expect(res.unavailable).toEqual(["providers"]);
+      expect(res.offers.find((o) => o.packageSlug === "spotify")).toMatchObject(
+        { state: "installed" }
+      );
+    });
   });
 
   it("does not list a catalog row with no definition", async () => {

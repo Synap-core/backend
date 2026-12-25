@@ -701,6 +701,7 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
+export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -847,6 +848,7 @@ export {
   reconcileBaseDefaults,
 } from "./services/template-apply/base-defaults.js";
 export { installedForStart } from "./services/template-apply/installed-template.js";
+export { dateOldNos } from "./services/template-apply/template-items.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

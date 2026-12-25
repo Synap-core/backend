@@ -35,6 +35,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import {
   assertSkillsCanOpen,
   openSkillEverywhere,
+  SkillStaysError,
 } from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
@@ -42,6 +43,7 @@ import {
   type DefinitionSkillRow,
 } from "../capabilities/capability-drift.js";
 
+import { packageUpdateRefusal } from "./refusals.js";
 import {
   changeAutomationsGiven,
   readAutomationsGiven,
@@ -70,16 +72,36 @@ export type SkillReach = {
 );
 
 /**
- * What this reader is asked: not a line about another person's own skill, which
- * only that person can tick (`assertWidenable` refuses it from anyone else).
+ * What this reader is asked: not a line they could never tick. That is one
+ * about another person's own skill, and one to every space that is refused
+ * whatever they do (`SkillStaysError`). One they can clear the way for keeps
+ * its box: the refusal says how.
  */
-export const askedOf = (
+export async function askedOf(
   reach: readonly SkillReach[],
   userId: string | undefined
-): SkillReach[] =>
-  reach.filter(
-    (r) => !("set" in r) || r.person === null || r.person === userId
-  );
+): Promise<SkillReach[]> {
+  const out: SkillReach[] = [];
+  for (const r of reach) {
+    if ("set" in r && r.person !== null && r.person !== userId) continue;
+    if (userId && opensEverywhere(r)) {
+      const stays = await assertSkillsCanOpen({
+        skillIds: [r.skillId],
+        userId,
+      }).then(
+        () => false,
+        (err: unknown) => {
+          if (err instanceof SkillStaysError) return true;
+          if (err instanceof TRPCError) return false;
+          throw err;
+        }
+      );
+      if (stays) continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
 
 export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,
@@ -419,10 +441,11 @@ export async function assertNothingMadeBeside(
     servers: (def.mcpServers ?? []).map((m) => m.slug),
   });
   if (taken)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: `This update brings "${taken}", and every space already has another of that name, so its skill can't be opened to every space. Untick it, or rename the other one first. Nothing was written.`,
-    });
+    throw packageUpdateRefusal(
+      "CONFLICT",
+      "CANNOT_OPEN",
+      `This update brings "${taken}", and every space already has another of that name, so its skill can't be opened to every space. Untick it, or rename the other one first. Nothing was written.`
+    );
   // Stays away: one they deleted, or may have and did not tick now. Any other
   // is made, or is here and joins the capability.
   const left = new Set(
@@ -442,11 +465,11 @@ export async function assertNothingMadeBeside(
       )
     );
   if (makes)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "This update also sets up playbooks or automations, which belong to one space, so its skill can't be opened to every space. Untick it and accept again. Nothing was written.",
-    });
+    throw packageUpdateRefusal(
+      "CONFLICT",
+      "CANNOT_OPEN",
+      "This update also sets up playbooks or automations, which belong to one space, so its skill can't be opened to every space. Untick it and accept again. Nothing was written."
+    );
 }
 
 /**
@@ -475,10 +498,11 @@ export async function assertWidenable(
     )
     .limit(1);
   if (theirs)
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `"${theirs.name}" is another person's own skill: only they can open it further. Nothing was written.`,
-    });
+    throw packageUpdateRefusal(
+      "FORBIDDEN",
+      "CANNOT_OPEN",
+      `"${theirs.name}" is another person's own skill: only they can open it further. Nothing was written.`
+    );
   await assertSkillsCanOpen({
     skillIds: reach.flatMap((r) =>
       ticked.has(r.id) && opensEverywhere(r) ? [r.skillId] : []

@@ -38,7 +38,8 @@ export type PackageFieldState = (typeof PACKAGE_FIELD_STATES)[number];
  * What an update needs from a person, the group it is listed under:
  *   consent — it would change existing records (a space update's data change);
  *   choice  — at least one field changed on both sides;
- *   review  — only catalog changes: it applies on its own, and can be looked at;
+ *   review  — only catalog changes. Compared field by field it applies on its
+ *             own at the next start; a whole package waits for a person's yes;
  *   nothing — the catalog moved, but every field is the same or the pod's own.
  * Ordered most to least urgent; `derivePackageUpdateNeeds` is the one rule.
  */
@@ -172,6 +173,9 @@ export interface PackageStanding {
   reason?: string;
 }
 
+/** Who may accept a space's update when no pod admin may. */
+export type PackageUpdateWaitsFor = "owner" | "nobody";
+
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
 export interface PackageUpdateSummary {
   slug: string;
@@ -187,6 +191,12 @@ export interface PackageUpdateSummary {
   /** Records the update would change (space updates only; 0 otherwise). */
   dataChanges: number;
   needs: PackageUpdateNeeds;
+  /**
+   * A space's update no pod admin may accept, none being in the space: its
+   * owner may (`owner`), or nobody on the pod may (`nobody`). Absent = a pod
+   * admin may.
+   */
+  waitsFor?: PackageUpdateWaitsFor;
   /** The pod path that opens the review page (`/open/update/<slug>`). */
   reviewUrl: string;
 }
@@ -203,7 +213,50 @@ export interface SpaceToName {
   templates: Array<{ slug: string; name: string }>;
 }
 
+/**
+ * What a private space's update brings to every space: a pod admin's half of
+ * it. Never says which space.
+ */
+export interface PackageUpdatePart {
+  id: string;
+  /** What nobody touched: a yes takes all of it. */
+  lines: string[];
+  /** What a person of the space removed or changed, or may have. */
+  choices?: PackageUpdateItemChoice[];
+}
+
+export const answerPackageUpdatePartInputSchema = z.object({
+  id: z.string().min(1).max(64),
+  answer: z.enum(["yes", "no"]),
+  /** The `choices` they ticked, and those that were on their page. */
+  acceptItems: z.array(z.string().max(64)).max(1000).optional(),
+  shownItems: z.array(z.string().max(64)).max(1000).optional(),
+});
+export type AnswerPackageUpdatePartInput = z.input<
+  typeof answerPackageUpdatePartInputSchema
+>;
+
+/**
+ * `added` with the owner's half done; `agreed`, it comes with the owner's own
+ * yes; `already`, another admin answered first and it is done;
+ * `already-waits`, they did and the owner's part still waits; `unfinished`,
+ * still offered; `partly`, kept, and the boxes they did not see still wait.
+ */
+export interface PackageUpdatePartResult {
+  outcome:
+    | "added"
+    | "agreed"
+    | "left-out"
+    | "already"
+    | "already-waits"
+    | "partly"
+    | "unfinished";
+  warning?: string;
+}
+
 export interface PackageUpdateList {
+  /** What waits for a pod admin alone, from spaces none of them is in. */
+  parts: PackageUpdatePart[];
   updates: PackageUpdateSummary[];
   unreadable: Array<{
     slug: string;
@@ -366,6 +419,13 @@ export interface PackageUpdateItemChoice {
   note?: string;
   /** Start ticked: the template named it and nobody changed it since. */
   suggested: boolean;
+  /** A yes also changes it in the other spaces that use it: the page says so. */
+  reachesOthers?: true;
+  /**
+   * They said no to it before, and the template says the same since: folded,
+   * still theirs to tick, and never counted as a choice.
+   */
+  saidNo?: true;
 }
 
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
@@ -373,6 +433,8 @@ export interface PackageUpdatePlan {
   slug: string;
   kind: string;
   /** `package`: no field rows; the update applies as a whole (see the type). */
+  /** As the list's: no pod admin may accept it. */
+  waitsFor?: PackageUpdateWaitsFor;
   comparedBy: PackageUpdateComparedBy;
   name: string;
   installedVersion: string | null;
@@ -427,6 +489,16 @@ export interface PackageUpdatePlan {
    */
   choices?: PackageUpdateItemChoice[];
   /**
+   * Read for the owner of one space (`packageUpdates.getForSpace`): what this
+   * update changes for every space, one line each. Their yes leaves it, and it
+   * waits for a pod admin. Absent = read as a pod admin.
+   */
+  forAdmin?: string[];
+  /** With `forAdmin`: what was already said of the two halves. */
+  answered?: { owner?: "yes"; admin?: "yes" | "no" };
+  /** With `forAdmin`: why an update both answered did not finish. */
+  unfinished?: string;
+  /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,
    * `combine` when the two edits merge without overlapping. Absent = no
@@ -478,9 +550,35 @@ export const applyPackageUpdateInputSchema = z.object({
    * offered until they choose.
    */
   acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  /**
+   * Ids of every box that was on their page. Only one of these, left unticked,
+   * is a no; any other stays a question.
+   */
+  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
+>;
+
+/** "Not now" to an update of spaces: as one space's owner, or as a pod admin. */
+export const notNowPackageUpdateInputSchema = z.object({
+  slug: z.string().min(1),
+  workspaceId: z.string().uuid().optional(),
+});
+
+/** The owner of a space accepts the update of its template, in it alone. */
+export const spacePackageUpdateInputSchema = z.object({
+  workspaceId: z.string().uuid(),
+  slug: z.string().min(1),
+});
+export const applySpacePackageUpdateInputSchema =
+  spacePackageUpdateInputSchema.extend({
+    expectedVersion: z.string().min(1),
+    acceptItems: applyPackageUpdateInputSchema.shape.acceptItems,
+    shownItems: applyPackageUpdateInputSchema.shape.shownItems,
+  });
+export type ApplySpacePackageUpdateInput = z.input<
+  typeof applySpacePackageUpdateInputSchema
 >;
 
 /**
@@ -695,7 +793,14 @@ export function deriveWholePackageNeeds(dataChanges = 0): PackageUpdateNeeds {
   return dataChanges > 0 ? "consent" : "review";
 }
 
-/** The pod path that opens one update's review page. */
-export function packageUpdateReviewPath(slug: string): string {
-  return `/open/update/${encodeURIComponent(slug)}`;
+/**
+ * The pod path that opens one update's review page; with `workspaceId`, the
+ * one its space's owner accepts.
+ */
+export function packageUpdateReviewPath(
+  slug: string,
+  workspaceId?: string
+): string {
+  const path = `/open/update/${encodeURIComponent(slug)}`;
+  return workspaceId ? `${path}?space=${workspaceId}` : path;
 }

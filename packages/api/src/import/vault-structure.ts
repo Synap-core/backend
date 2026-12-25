@@ -489,6 +489,7 @@ export function planVaultStructure(
       ...(c.description ? { description: c.description } : {}),
       // A reused project keeps its own subject (the materializer skips it).
       ...(c.subjectRef && !existing ? { subjectRef: c.subjectRef } : {}),
+      ...(existing ? { existingProjectId: existing.id } : {}),
       resilient: true,
     });
     for (const note of memberNotes) {

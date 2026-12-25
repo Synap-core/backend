@@ -53,6 +53,7 @@ import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
 import { formatTimeOfDay, humanizeBytes } from "../../../../lib/format";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
+import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
@@ -360,6 +361,8 @@ export function HtmlFrame({
   // `var(--synap-…)` wears the reader's theme (`frameTokensCss`). Read again
   // when the console's theme changes, which runs the page again.
   const { resolvedTheme } = useTheme();
+  // A new theme file runs the page again, as a mode change does.
+  const themeCss = useThemeFrameCss();
   // A preview with no bridge reads nothing of the pod: no context either.
   const context = useFrameContext(
     bridge ? anchor : null,
@@ -411,6 +414,7 @@ export function HtmlFrame({
     html,
     bridge,
     resolvedTheme,
+    themeCss,
     brand,
     hotkeys,
     widgetEntityId,

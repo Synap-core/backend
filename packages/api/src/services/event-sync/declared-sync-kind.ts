@@ -44,6 +44,7 @@ import {
   skipWhenReason,
   writeShape,
   writesChannelRecords,
+  type DeclaredValueTypes,
 } from "./shape-writers.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
@@ -383,11 +384,12 @@ export function intakeOutcome(
   mapping: SyncKindMapping,
   item: unknown,
   provider: string,
-  exclude: readonly IntakeRule[]
+  exclude: readonly IntakeRule[],
+  valueTypes?: DeclaredValueTypes
 ): IntakeOutcome {
   const skipped = intakeSkip(mapping, item, exclude);
   if (skipped) return skipped;
-  const written = writeShape(mapping, item, provider);
+  const written = writeShape(mapping, item, provider, valueTypes);
   if (isShapeSkip(written)) return { outcome: "mapping", skip: written.skip };
   if (
     written.graph.entities.length === 0 &&
@@ -415,7 +417,8 @@ export function mapDeclaredItems(
   mapping: SyncKindMapping,
   items: unknown[],
   provider: string,
-  exclude: readonly IntakeRule[] = []
+  exclude: readonly IntakeRule[] = [],
+  valueTypes?: DeclaredValueTypes
 ): ReturnType<SyncKindHandler["mapItems"]> {
   const graph = emptySyncGraph();
   const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
@@ -424,7 +427,7 @@ export function mapDeclaredItems(
   // keeps the newest of them per reason (`mergeSkipSamples`).
   const skippedItems: SkippedItem[] = [];
   for (const item of items) {
-    const result = intakeOutcome(mapping, item, provider, exclude);
+    const result = intakeOutcome(mapping, item, provider, exclude, valueTypes);
     if (result.outcome === "in") {
       mergeSyncGraph(graph, result.graph);
       continue;

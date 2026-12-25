@@ -40,6 +40,10 @@ export const en = {
   "chip.connected": "Connected",
   "chip.toConnect": "Ready to connect",
   "chip.installable": "In the Marketplace",
+  "chip.notOffered": "Not offered",
+  "tile.setup.admin":
+    "Add {service} to the accounts this pod can connect, then come back.",
+  "tile.setup.member": "Ask a pod admin to add it.",
   "scratch.webhook": "A service that sends to your pod",
   "scratch.webhookWhy": "It posts to a web address Synap gives you.",
   "scratch.feed": "A web page or feed",
@@ -165,6 +169,10 @@ export const fr: Catalog<typeof en> = {
   "chip.connected": "Connecté",
   "chip.toConnect": "Prêt à connecter",
   "chip.installable": "Dans le Marketplace",
+  "chip.notOffered": "Non proposé",
+  "tile.setup.admin":
+    "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez.",
+  "tile.setup.member": "Demandez à un admin du pod de l’ajouter.",
   "scratch.webhook": "Un service qui envoie à votre pod",
   "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
   "scratch.feed": "Une page web ou un flux",

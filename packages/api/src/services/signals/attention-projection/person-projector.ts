@@ -173,7 +173,12 @@ const COMPUTE: Record<PersonFamily, (userId: string) => Promise<Computed>> = {
     const { notifications } = await notifCenterRouter
       .createCaller(ctx as Parameters<typeof notifCenterRouter.createCaller>[0])
       // `[]` = the full floor, pod-wide rows included.
-      .list({ workspaceId: [], status: "unread", limit: NOTIFICATION_LIMIT });
+      .list({
+        workspaceId: [],
+        status: "unread",
+        unanswered: true,
+        limit: NOTIFICATION_LIMIT,
+      });
     const pointerIds = notifications.flatMap((r) =>
       needsYouRole(r.type) === "session-pointer" && r.sourceId
         ? [r.sourceId]

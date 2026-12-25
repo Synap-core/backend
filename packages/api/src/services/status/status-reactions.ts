@@ -80,6 +80,8 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // The room's cards; no status.
+  converge_asks: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -93,7 +95,9 @@ export function ruleFiresOn(
     return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
   }
   const w = r.when;
-  if (w.subjectType !== SUBJECT_TYPE[s.type]) return false;
+  if (w.subjectType !== "*" && w.subjectType !== SUBJECT_TYPE[s.type]) {
+    return false;
+  }
   if (w.carries && !s.propertyKeys?.includes(w.carries)) {
     return false;
   }

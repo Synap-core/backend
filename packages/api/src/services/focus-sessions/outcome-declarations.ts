@@ -44,7 +44,11 @@ import {
   type SessionCriterion,
 } from "@synap/playbooks";
 import { expectedOutputWireSchema } from "./update-session.js";
-import { DECLARED_SLOT_KEY_RE, findSlotIndex } from "./slot-keys.js";
+import {
+  DECLARED_SLOT_KEY_RE,
+  findSlotIndex,
+  isRetiredSlot,
+} from "./slot-keys.js";
 
 /** The kind that makes an outcome a FACT (a criterion), not a deliverable. */
 export const FACT_OUTCOME_KIND = "fact";
@@ -310,10 +314,20 @@ export function upsertOutcomes(
   const split = splitDeclared(outcomes);
   const expectedOutputs = [...current.expectedOutputs];
   for (const slot of split.expectedOutputs) {
-    const at = findSlotIndex(expectedOutputs, {
-      key: slot.key,
-      label: slot.label,
-    });
+    // By key (a withdrawn slot included: a round-trip), else by label over
+    // the slots still in play: an outcome under a NEW key is never folded into
+    // a withdrawn slot of the same words, where it would stay withdrawn and
+    // unfiled (finding 45163b76).
+    const at = (() => {
+      const byKey = findSlotIndex(expectedOutputs, { key: slot.key });
+      return byKey !== -1
+        ? byKey
+        : findSlotIndex(
+            expectedOutputs,
+            { label: slot.label },
+            (s) => !isRetiredSlot(s)
+          );
+    })();
     if (at === -1) {
       expectedOutputs.push(withDecisionAsk(slot));
       continue;
@@ -370,4 +384,54 @@ export async function resolveOutcomesUpdate(p: {
     },
     p.outcomes
   );
+}
+
+/**
+ * What became of each deliverable an `outcomes` call declared, said back when
+ * it did NOT end as a live slot of this session. The door answers "updated"
+ * for the write as a whole; without this a declared outcome that landed on a
+ * WITHDRAWN slot (same key) or on a card already merged into another
+ * session's reads as filed (finding 45163b76). One sentence per outcome:
+ *  - not on the written list at all: not filed;
+ *  - on a withdrawn slot: it stayed withdrawn (declare it under a new key);
+ *  - on a slot merged BEFORE this call: the card it merged into.
+ * A merge made by THIS call is said by `mergedIntoOpenAskMessage`. Facts (a
+ * criterion, no slot) are not judged here. Pure.
+ */
+export function unfiledOutcomeWarnings(
+  declared: readonly OutcomeDeclaration[] | undefined,
+  written: readonly ExpectedOutput[],
+  before: readonly ExpectedOutput[]
+): string[] {
+  const warnings: string[] = [];
+  for (const o of declared ?? []) {
+    if ((o.kind ?? "").toLowerCase() === FACT_OUTCOME_KIND) continue;
+    const ref = { key: outcomeKeyOf(o), label: o.label };
+    const at = findSlotIndex(written, ref);
+    if (at === -1) {
+      warnings.push(
+        `"${o.label}": not filed — no slot of this session carries it after this call. Nothing was written for it.`
+      );
+      continue;
+    }
+    const slot = written[at]!;
+    if (!isRetiredSlot(slot)) continue;
+    if (slot.retiredReason === "merged") {
+      const was = findSlotIndex(before, ref);
+      if (was === -1 || before[was]!.retiredReason !== "merged") continue;
+      const into = slot.mergedInto;
+      warnings.push(
+        `"${o.label}": not handed to the person again — it is merged into ${
+          into ? `session ${into.sessionId}'s "${into.key}"` : "another card"
+        }, which is their one card for it.`
+      );
+      continue;
+    }
+    warnings.push(
+      `"${o.label}": not filed — key "${ref.key}" names a slot this session withdrew (${
+        slot.retiredReason ?? "retired"
+      }), and a withdrawn slot stays withdrawn. Declare it again under a NEW key and label.`
+    );
+  }
+  return warnings;
 }

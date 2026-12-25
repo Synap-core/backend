@@ -1044,6 +1044,40 @@ export function settleAgainstPod(
   };
 }
 
+/**
+ * A record the pod already held is not drawn from this run's note: the note
+ * `mentions` it, never `derived_from` the other way. Run after every step that
+ * links a row to an older record; `edges` are the pod's own around the matched
+ * notes, so a mention it holds is not filed again. A record linked because an
+ * earlier import drew it from this note is already dropped or joined by
+ * `settleAgainstPod`.
+ */
+export function mentionExisting(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: MatchedRecordEdges["edges"] = []
+): CompositeProposalOperation[] {
+  const idOf = podIdsByRef(operations);
+  const held = new Set(
+    edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
+  );
+  return operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      return [op];
+    const record = idOf(op.sourceRef);
+    if (!record) return [op];
+    const note = idOf(op.targetRef);
+    if (note && held.has(`mentions|${note}|${record}`)) return [];
+    return [
+      {
+        ...op,
+        type: "mentions",
+        sourceRef: op.targetRef,
+        targetRef: op.sourceRef,
+      },
+    ];
+  });
+}
+
 /** The entities whose fields a re-run compares (changed and moved files). */
 export function changedEntityIds(
   files: ReadonlyArray<KeyedImportFile>,

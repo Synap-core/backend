@@ -602,6 +602,8 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     mark: null,
     inlineAllow: false,
     batchIds: null,
+    // About no object: the page of the pod it names (`Signal.link`).
+    objectHref: s.link ?? null,
     ids: [s.id, ...(s.target ? [s.target.id] : [])],
   };
 }
@@ -680,6 +682,7 @@ export function reviewRows(
       doorContext: {
         rowKey: s.id,
         target: s.target ?? null,
+        link: s.link ?? null,
         sessionId,
         inviteToken: s.invite?.token ?? null,
         entityId: s.convertible?.entities[0]?.entityId ?? null,

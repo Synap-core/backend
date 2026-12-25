@@ -723,6 +723,15 @@ describe("packageUpdateOpenTarget — template updates' links", () => {
     );
   });
 
+  it("keeps the space its owner accepts it for, and only a space", () => {
+    expect(packageUpdateOpenTarget("update", "crm", ADMIN, ID)).toBe(
+      `${ADMIN}/open/update/crm?space=${ID}`
+    );
+    expect(packageUpdateOpenTarget("update", "crm", ADMIN, "a&b=c")).toBe(
+      `${ADMIN}/open/update/crm`
+    );
+  });
+
   it("sends /open/updates to the same path on pod-admin", () => {
     expect(packageUpdateOpenTarget(undefined, "updates", ADMIN)).toBe(
       `${ADMIN}/open/updates`

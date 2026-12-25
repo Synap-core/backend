@@ -124,12 +124,12 @@ function ddlFor(table: PgTable): string {
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-async function seed(slot: Record<string, unknown>): Promise<string> {
+async function seed(...slots: Record<string, unknown>[]): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into focus_sessions (id, user_id, goal, status, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
      values ($1, $2, 'Billing', 'active', $3::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
-    [id, OWNER, JSON.stringify([slot])]
+    [id, OWNER, JSON.stringify(slots)]
   );
   return id;
 }
@@ -264,6 +264,30 @@ describe("the ask is kept when answered (W1)", () => {
       h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE)
     ).toHaveLength(1);
   });
+  it("two live slots, one label: blocking the second by its KEY hands over the second only", async () => {
+    const id = await seed(
+      { kind: "document", label: LABEL, key: "first" },
+      { kind: "document", label: LABEL, key: "second" }
+    );
+    const r = await blockExpectedOutput({
+      sessionId: id,
+      userId: OWNER,
+      expectedLabel: "second",
+      blockedReason: "decision",
+      why: "Which account?",
+      ask: CHOOSE as never,
+      unblocks: "The billing switch-over",
+      agentUserId: "agent-1",
+    });
+    expect(r.status).toBe("blocked");
+    const { rows } = await q<{
+      expected_outputs: Array<Record<string, unknown>>;
+    }>(`select expected_outputs from focus_sessions where id = $1`, [id]);
+    const [a, b] = rows[0]!.expected_outputs;
+    expect(a!.owner).toBeUndefined();
+    expect(b).toMatchObject({ key: "second", owner: "human", ask: CHOOSE });
+  });
+
   it("the ask's record is OWED in the stamp's transaction: a failed owe hands nothing over (W-a)", async () => {
     const id = await seed({ kind: "document", label: LABEL });
     h.failOwe = FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE;

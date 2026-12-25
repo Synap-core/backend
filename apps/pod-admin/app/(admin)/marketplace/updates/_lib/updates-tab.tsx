@@ -3,7 +3,8 @@
 /**
  * Marketplace › Updates — every installed package whose catalog version
  * moved, grouped by what the pod says it needs from the person (Collection
- * template): Needs your OK · Needs your choice · Updates on its own · Yours,
+ * template): Needs your OK · Has choices for you · Waiting for your yes · Updates on its
+ * own · Not yours to accept · Yours,
  * and the packages whose catalog could not be read ("Can't check", with why).
  * Each update is a door to its Review page. The one primary applies the
  * updates that need nothing from anyone.
@@ -44,6 +45,7 @@ import {
   type UpdateGroup,
   type UpdateHold,
 } from "./updates-model";
+import { PodParts } from "./pod-parts";
 import {
   useApplyPackageUpdate,
   useNameSpaceTemplate,
@@ -86,6 +88,8 @@ export function UpdatesTab() {
   const { groups, current } = groupUpdates(list.data.updates, holds);
   const unreadable = list.data.unreadable;
   const toName = list.data.spacesToName ?? [];
+  // A pod older than its admin site sends none.
+  const parts = list.data.parts ?? [];
   const checked = formatRelative(list.dataUpdatedAt, Date.now(), { locale });
 
   return (
@@ -97,9 +101,12 @@ export function UpdatesTab() {
       )}
       <BatchApply list={list.data.updates} holds={holds} />
 
+      <PodParts parts={parts} />
+
       {groups.length === 0 &&
         unreadable.length === 0 &&
-        toName.length === 0 && (
+        toName.length === 0 &&
+        parts.length === 0 && (
           <div className="flex items-center gap-2 rounded-lg px-3 py-6 type-caption text-foreground/75">
             <CheckCircle2
               aria-hidden
@@ -116,7 +123,7 @@ export function UpdatesTab() {
               id={`updates-${group}`}
               className="text-[14px] font-medium tracking-tight text-foreground"
             >
-              {groupHeading(group)}
+              {groupHeading(t, group)}
             </h2>
             <span className="text-[12px] text-foreground/65">
               <GroupMeta group={group} />
@@ -209,6 +216,10 @@ function GroupMeta({ group }: { group: UpdateGroup }) {
       return <>{t("group.approval.meta")}</>;
     case "review":
       return <>{t("group.review.meta")}</>;
+    case "auto":
+      return <>{t("group.auto.meta")}</>;
+    case "elsewhere":
+      return <>{t("group.elsewhere.meta")}</>;
     case "nothing":
       return <>{t("group.nothing.meta")}</>;
   }
@@ -248,7 +259,10 @@ function UpdateRow({
             {rowSecondary(t, summary)}
           </span>
         </span>
-        <UpdateMark mark={groupMark(group)} label={groupMarkLabel(t, group)} />
+        <UpdateMark
+          mark={groupMark(group)}
+          label={groupMarkLabel(t, group, summary.waitsFor)}
+        />
       </Link>
       {proposalIds.length > 0 && (
         // Each proposal is its own door: approving them is the next step.

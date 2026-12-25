@@ -73,7 +73,8 @@ export default function MarketplacePage() {
                 label: tabLabel(
                   t("tab.updates"),
                   updates.data
-                    ? waitingUpdates(updates.data.updates, holds).length
+                    ? waitingUpdates(updates.data.updates, holds).length +
+                        (updates.data.parts?.length ?? 0)
                     : undefined
                 ),
                 content: <UpdatesTab />,

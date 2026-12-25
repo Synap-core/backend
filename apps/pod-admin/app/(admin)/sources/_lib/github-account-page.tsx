@@ -103,6 +103,8 @@ export interface GithubAccountViewProps {
   onDisconnect: () => void;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb?: Crumb | null;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
 }
 
 /** The page, drawn from what was read: no request of its own. */
@@ -113,6 +115,7 @@ export function GithubAccountView({
   onChooseSpace,
   onDisconnect,
   serviceCrumb = null,
+  extras,
 }: GithubAccountViewProps) {
   const t = useT(GITHUB_ACCOUNT_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
@@ -257,6 +260,7 @@ export function GithubAccountView({
           />
         </SectionCard>
       )}
+      {extras}
     </ObjectPage>
   );
 }
@@ -476,10 +480,13 @@ export function GithubAccountPage({
   row,
   spaceName,
   serviceCrumb,
+  extras,
 }: {
   row: GithubAccountRow;
   spaceName: string | null;
   serviceCrumb: Crumb | null;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
 }) {
   const t = useT(GITHUB_ACCOUNT_CATALOGS);
   const router = useRouter();
@@ -546,6 +553,7 @@ export function GithubAccountPage({
         spaceName={spaceName}
         serviceCrumb={serviceCrumb}
         installation={installation}
+        extras={extras}
         onChooseSpace={() => {
           setSpace.reset();
           setChoosing(true);

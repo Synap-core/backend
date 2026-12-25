@@ -948,6 +948,86 @@ describe("a pod start asks first", () => {
     expect(report.views.skipped).toEqual(["Mine to keep"]);
   });
 
+  it("a question says when its yes reaches other spaces, and what is not known to stay here says so", async () => {
+    const id = await space();
+    const SCOPES = {
+      own: { scope: "workspace", entityScope: "workspace" },
+      shared: { scope: "shared" },
+      unsaid: {},
+    };
+    const type = (
+      slug: string,
+      scope: keyof typeof SCOPES,
+      more: string[] = []
+    ) => ({
+      slug,
+      displayName: slug,
+      description: "Words",
+      ...SCOPES[scope],
+      properties: [field("name"), ...more.map(field)],
+    });
+    const V1 = {
+      profiles: [
+        type("reach-own", "own"),
+        type("reach-shared", "shared"),
+        type("reach-unsaid", "unsaid"),
+      ],
+    };
+    await pass(id, V1, { accepted: "install" });
+    await q(
+      `update profiles set ui_hints = ui_hints - 'description' where slug like 'reach-%'`
+    );
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+    const V2 = {
+      profiles: [
+        type("reach-own", "own", ["extra"]),
+        type("reach-shared", "shared", ["extra"]),
+        type("reach-unsaid", "unsaid", ["extra"]),
+        type("reach-new-own", "own"),
+        type("reach-new-shared", "unsaid"),
+      ],
+      views: [{ name: "New", type: "whiteboard" }],
+    };
+    const { items } = await pass(id, V2, { accepted: "update" });
+    const reaches = Object.fromEntries(
+      Object.entries(items.left).map(([k, l]) => [k, l.shared === true])
+    );
+    expect(reaches).toEqual({
+      [key.view("New")]: false,
+      [key.kind("reach-new-own")]: false,
+      [key.about("reach-own")]: false,
+      [key.field("reach-own", "extra")]: false,
+      [key.kind("reach-new-shared")]: true,
+      [key.about("reach-shared")]: true,
+      [key.field("reach-shared", "extra")]: true,
+      [key.about("reach-unsaid")]: true,
+      // The type was never shared: its new field is a copy for this space.
+      [key.field("reach-unsaid", "extra")]: false,
+    });
+    // And it is what a yes then does: one said to reach others is on the type
+    // itself, any other is read by this space alone.
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: items.left,
+      ticked: () => true,
+    });
+    await pass(id, V2, { accepted: "update" });
+    const written = await q<{ kind: string; space: string | null }>(
+      `select p.slug as kind, d.workspace_id as space from property_defs d
+         join profiles p on p.id = d.profile_id
+        where d.slug = 'extra' and p.slug like 'reach-%' order by p.slug`
+    );
+    expect(written).toEqual([
+      { kind: "reach-own", space: id },
+      { kind: "reach-shared", space: null },
+      { kind: "reach-unsaid", space: id },
+    ]);
+  });
+
   it("what a pass never reached stays unknown by name: it is asked once its type is back", async () => {
     const id = await space();
     const [one, two] = ["reach-one", "reach-two"];
@@ -1099,7 +1179,7 @@ describe("a pod start asks first", () => {
         ["won", "Won"],
       ];
       expect(await statesOf("xray")).toEqual(after);
-      expect(report.items.left).toEqual({
+      expect(report.items.left).toMatchObject({
         [key.statePart("label", "xray", "stage", "sent")]: {
           why: "edited",
           label: 'State "Quote sent" (Deal) becomes "Offer sent"',

@@ -17,7 +17,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -65,8 +65,11 @@ export function WebhookSourcePage({
   row,
   spaceName,
   serviceCrumb,
+  extras,
 }: {
   row: WebhookSourceRow;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
   /** The space's name; null = not read (the page shows the pod, never an id). */
@@ -275,6 +278,7 @@ export function WebhookSourcePage({
           canRead={canAct}
           active={active}
         />
+        {extras}
       </ObjectPage>
 
       <Modal

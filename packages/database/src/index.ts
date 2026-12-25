@@ -468,6 +468,8 @@ export {
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
+  type HeldForAdmin,
+  ownKind,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
@@ -504,7 +506,11 @@ export {
   recordIsWhole,
   TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
+  leftSays,
   recordTemplateGiven,
+  saidNoTo,
+  saysPrint,
+  undatedNos,
   templateItemChoiceId,
   templateItemKey,
   templateTextPrint,
@@ -520,6 +526,7 @@ export {
 } from "./utils/required-link-mark.js";
 export {
   leaveOutDeletedTypes,
+  restorableType,
   restoreDeletedType,
   leftOutItems,
   sayLeftOut,
@@ -529,6 +536,7 @@ export {
 } from "./utils/leave-out-deleted-types.js";
 export {
   resolveProfileForApply,
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   type ProfileApplyResolution,
   type ProfileRetirement,

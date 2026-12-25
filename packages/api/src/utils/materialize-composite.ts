@@ -1071,7 +1071,11 @@ export interface MaterializeOptions {
       provider: string,
       externalId: string,
       /** Source-app url + producing connection for an op's declared `externalLinks`. */
-      link?: { url?: string | null; connectionId?: string | null }
+      link?: {
+        url?: string | null;
+        connectionId?: string | null;
+        syncHash?: string | null;
+      }
     ) => Promise<void>;
     // Relation-retry idempotency: skip an edge that already exists for the tenant.
     relationExists?: (
@@ -2252,6 +2256,7 @@ export async function materializeCompositeGraph(
                 {
                   url: link.url ?? null,
                   connectionId: link.connectionId ?? null,
+                  ...(link.syncHash ? { syncHash: link.syncHash } : {}),
                 }
               );
             }

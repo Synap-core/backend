@@ -651,7 +651,7 @@ describe("/agents/[id]: the four tabs", () => {
     expect(html).toContain(`href="${navHref("rules")}"`);
   });
 
-  it("an agent that connects by itself is told once that no rule is pushed", () => {
+  it("an agent that connects by itself is told once when its rules are sent", () => {
     answer();
     h.tab = "knows";
     h.answers.set(
@@ -664,10 +664,14 @@ describe("/agents/[id]: the four tabs", () => {
           delivery: "connects",
           agentType: null,
         },
+        lastSentAt: new Date().toISOString(),
       })
     );
     const page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page.match(/no rule is pushed to it/g)?.length).toBe(1);
+    expect(page.match(/Its rules are sent when it starts work/g)?.length).toBe(
+      1
+    );
+    expect(page).toContain("Last sent");
   });
 
   it("a part the pod could not read is said, never folded into none", () => {

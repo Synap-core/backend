@@ -100,6 +100,7 @@ vi.mock(
   })
 );
 vi.mock("@synap/api", async () => ({
+  dateOldNos: async () => 0,
   resolveWorkspaceTemplate: (
     await vi.importActual<
       typeof import("../../../../packages/api/src/services/capabilities/resolve-workspace-template.js")

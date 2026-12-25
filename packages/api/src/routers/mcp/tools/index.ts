@@ -2188,6 +2188,38 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_list_document_versions",
+      group: "read",
+      // The service pod-admin's history panel reads
+      // (`documents.versions.list`), behind the document read floor.
+      access: fence.SEAMED,
+      annotations: {
+        title: "List a document's versions",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "A document's saved versions and releases, newest first — read-only, no body (read one with synap_get_document `at`). Each row: `id`, `version`, `message`, `kind` (draft | release), for a release its `releaseNumber`, `label`, `releasedByName`, `releasedAt`, `isCurrentRelease`, and who wrote it (`authorKind` user | ai | system, `authorName`) and when (`createdAt`). `kind: release` lists releases only. Also `currentReleaseId`, `currentVersion` and `canRelease`. Page with `nextCursor` as `cursor`. Use it before synap_propose_release to pick the version to release.",
+      input: z.object({
+        documentId: z.string().describe("Document UUID"),
+        kind: z
+          .enum(["all", "release"])
+          .optional()
+          .describe("all (default) = every version; release = releases only."),
+        cursor: z
+          .string()
+          .optional()
+          .describe("The previous page's `nextCursor`."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Rows per page (default 50, at most 100)."),
+      }),
+    }),
+    defineTool({
       name: "synap_propose_release",
       group: "data",
       // Files the person's `document/release` proposal: an agent never
@@ -7249,7 +7281,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views, HTML, cells, decks and document cards do not draw in pod admin yet. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()

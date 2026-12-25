@@ -12,7 +12,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -64,8 +64,11 @@ export function FeedSourcePage({
   id,
   state,
   serviceCrumb,
+  extras,
 }: {
   id: string;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
   /** Its state from the `connectors.sources` row. */
@@ -283,6 +286,7 @@ export function FeedSourcePage({
             )}
           </div>
         </SectionCard>
+        {extras}
       </ObjectPage>
     </PageShell>
   );

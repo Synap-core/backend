@@ -72,6 +72,7 @@ vi.mock("@synap/database", async () => ({
 }));
 
 vi.mock("@synap/api", () => ({
+  dateOldNos: async () => 0,
   resolveWorkspaceTemplate: async (slug: string) => ({
     version: "1.0.0",
     source: "bundle",
