@@ -35,6 +35,7 @@
 
 import {
   INTAKE_TYPES,
+  recordKindOfIntakeKey,
   resolveIntakeType,
   type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
@@ -65,6 +66,8 @@ export interface OfferInput {
   arrival: "pull" | "push" | "feed";
   /** Every intake type it brings (the filter chips narrow by these). */
   intakes: readonly string[];
+  /** The kinds it brings as records (a `record.<kind>` filter narrows by these). */
+  recordKinds?: readonly string[];
   /**
    * The connection, when the pod names it (a broker account). A connected
    * offer with none opens the Sources list.
@@ -105,8 +108,10 @@ export type OfferDoor =
 
 /** The Sources list on one intake type (its "What comes in" filter). */
 export function sourcesOfIntake(intake: string | null): string {
-  return intake
-    ? `/sources?${new URLSearchParams({ kind: intake }).toString()}`
+  // The list filters by TYPE: a `record.<kind>` key reads as its type.
+  const type = intake && (resolveIntakeType(intake) ?? intake);
+  return type
+    ? `/sources?${new URLSearchParams({ kind: type }).toString()}`
     : "/sources";
 }
 
@@ -284,8 +289,8 @@ export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.filter(
 ).map((t) => t.key);
 
 /**
- * The tools the grid shows: the chip's intake narrows the offers to those
- * that bring it, the search to those whose name or key holds the words
+ * The tools the grid shows: the chip's intake (or the address's
+ * `record.<kind>`) narrows the offers to those that bring it, the search to those whose name or key holds the words
  * (case-insensitive). The pod's order is kept.
  */
 export function gridTools(
@@ -294,9 +299,13 @@ export function gridTools(
 ): OfferInput[] {
   const q = filter.query.trim().toLowerCase();
   const family = filter.service ?? null;
+  const kind = filter.intake ? recordKindOfIntakeKey(filter.intake) : undefined;
   return offers.filter(
     (o) =>
-      (!filter.intake || o.intakes.includes(filter.intake)) &&
+      (!filter.intake ||
+        (kind
+          ? !!o.recordKinds?.includes(kind)
+          : o.intakes.includes(filter.intake))) &&
       (!family || sameServiceFamily(family, o.providerId ?? o.key)) &&
       (!q ||
         o.name.toLowerCase().includes(q) ||
@@ -421,8 +430,11 @@ export type FlowStep =
 
 export interface FlowState {
   step: FlowStep;
-  /** The filter chip that is on (a known intake key), else null. */
-  intent: IntakeTypeKey | null;
+  /**
+   * The filter chip that is on (a known intake type), or the full
+   * `record.<kind>` key the address names, else null.
+   */
+  intent: IntakeTypeKey | `record.${string}` | null;
   /**
    * A provider id (`service`, `done`) or an offer key (`vault`); on the grid,
    * the service whose tools it shows (`?service=`).
@@ -452,7 +464,9 @@ const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
 /**
  * The step the address names (`?intent=&step=&service=`), so Back works and a
  * reload lands where the person was. The bare address (or `?intent=<key>`
- * alone) is the grid, with that chip on; an unknown intake key is dropped. A
+ * alone) is the grid, with that chip on; an unknown intake key is dropped.
+ * `?intake=record.<kind>` (a kind's "Add a source") is the same filter on ONE
+ * kind; its key is kept whole. A
  * step that needs a service and has none, or an unknown step (the retired
  * `scratch` too), reads as the grid. The address answers (feed, API, webhook)
  * are a pod admin's: a member's address naming one reads as the grid, where
@@ -463,7 +477,10 @@ export function readFlow(
   params: { get(key: string): string | null },
   viewer: { isPodAdmin: boolean }
 ): FlowState {
-  const intent = resolveIntakeType(params.get("intent")?.trim() ?? "") ?? null;
+  const asked = (params.get("intake") ?? params.get("intent"))?.trim() ?? "";
+  const intent: FlowState["intent"] = recordKindOfIntakeKey(asked)
+    ? (asked as `record.${string}`)
+    : (resolveIntakeType(asked) ?? null);
   const service = params.get("service")?.trim() || null;
   const raw = params.get("step") as FlowStep | null;
   const grid: FlowState = { step: "grid", intent, service: null };
@@ -787,7 +804,7 @@ export function httpUrlOf(raw: string): string | null {
 /** The source's name: its address without the scheme (what a person reads). */
 export function sourceNameOf(url: string): string {
   const u = new URL(url);
-  const path = u.pathname.replace(/\/+$/, "");
+  const path = u.pathname.replace(/(?<!\/)\/+$/, "");
   return `${u.host}${path}`.slice(0, 255);
 }
 

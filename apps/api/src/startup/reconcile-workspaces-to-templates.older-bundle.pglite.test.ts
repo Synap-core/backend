@@ -158,7 +158,10 @@ import {
   leftAsIsWarnings,
 } from "../../../../packages/api/src/services/template-apply/start-left-as-is.js";
 import { appliedPackageVersion } from "../../../../packages/api/src/services/applied-package-version.js";
-import { reconcileWorkspaceFromDefinition } from "@synap/database";
+import {
+  readTemplateState,
+  reconcileWorkspaceFromDefinition,
+} from "@synap/database";
 import { __forgetTemplateBodiesForTest } from "../../../../packages/api/src/services/capabilities/resolve-workspace-template.js";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
@@ -340,6 +343,51 @@ describe("a pod the catalog has served", () => {
     expect(await broughtTo(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
   });
+
+  it("never names a space by itself, so one with a version and no name keeps it", async () => {
+    await listed("content-os", "Catalog view");
+    const id = await spaceWith(null, {
+      workspaceSubtype: "content-os",
+      packageVersion: "h-1",
+    });
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await broughtTo(id)).toEqual(["Catalog view"]);
+    const [row] = await q<{ slug: string | null; settings: unknown }>(
+      `select package_slug as slug, settings from workspaces where id = $1`,
+      [id]
+    );
+    expect(row!.slug).toBeNull();
+    expect(readTemplateState(row!.settings)).toMatchObject({
+      slug: null,
+      version: "h-1",
+    });
+  });
+
+  it.each([
+    ["offers what it offered then: left as it is", "h-new", [], ["crm"]],
+    ["has moved since: applied", "h-before", ["Catalog view"], []],
+  ])(
+    "a space given a version the catalog did not have, when the catalog %s",
+    async (_name, catalogThen, brought, left) => {
+      await listed("crm", "Catalog view");
+      const id = await spaceWith("crm", {
+        template: {
+          slug: "crm",
+          version: "h-sent",
+          state: "active",
+          at: "t0",
+          given: { crm: { version: "h-sent", catalog: catalogThen } },
+        },
+      });
+
+      await reconcileWorkspacesToTemplates();
+
+      expect(await broughtTo(id)).toEqual(brought);
+      expect(said(id)).toEqual(left);
+    }
+  );
 });
 
 /**

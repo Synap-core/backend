@@ -146,6 +146,26 @@ describe("the built-in rules", () => {
         "An outcome that moves keeps its room's questions current",
         97,
       ],
+      [
+        "builtin:ended-run-is-graded",
+        "A run that ends is graded against its criteria",
+        100,
+      ],
+      [
+        "builtin:ended-session-gets-its-report",
+        "A session that ends gets its closing report",
+        101,
+      ],
+      [
+        "builtin:session-news-wakes-who-waits",
+        "News of a run wakes the agent waiting on it",
+        102,
+      ],
+      [
+        "builtin:ended-run-moves-its-goal",
+        "A run that ends moves its goal on",
+        103,
+      ],
     ]);
   });
 
@@ -289,6 +309,9 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      // W1 S3: what a session's end owes (the wake rule hears a run's end too).
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
       [
         "fact:focus_session.slot_asked.completed",
@@ -398,6 +421,10 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -449,6 +476,10 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -700,6 +731,11 @@ describe("the guards", () => {
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      // W1 S3: acts that replaced reactors which heard every close.
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
@@ -1075,17 +1111,15 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    // A reactable type no built-in hears (built-ins now hear both a session's
+    // close and a proposal's creation).
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
-    );
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
   });
 });

@@ -357,6 +357,7 @@ export function FailedApproval({
   data,
   graph,
   handling = null,
+  notTheirs = false,
 }: {
   proposalId: string;
   /** `renderedRevision` of the proposal this page drew: a revise after it refuses the repair. */
@@ -370,6 +371,11 @@ export function FailedApproval({
   graph?: unknown;
   /** Who fixes it now (`failureHandlingView`); null = unstamped, as before. */
   handling?: FailureHandlingView | null;
+  /**
+   * The pod says this reader may not decide it: what went wrong stays, every
+   * fix goes (each ends in an approval). The footer says why.
+   */
+  notTheirs?: boolean;
 }) {
   // Sent back to the AI (or retried by the pod): the fix is theirs, so the
   // card offers no field repair. Items of a capture that could not be filed
@@ -384,7 +390,7 @@ export function FailedApproval({
   const t = proposalPageT();
   const options = trpc.proposals.repairOptions.useQuery(
     { proposalId },
-    { enabled: !handedOff || hasFailedItems }
+    { enabled: !notTheirs && (!handedOff || hasFailedItems) }
   );
   // The person's one action goes through the review's ONE decision path.
   const decision = useProposalDecision(proposalId, onDecided, {
@@ -428,7 +434,7 @@ export function FailedApproval({
     },
     onError: failed(t("fix.failed")),
   });
-  const memberFixes = readMemberFixes(options.data);
+  const memberFixes = notTheirs ? undefined : readMemberFixes(options.data);
   const onFix = (key: string, act: FixAct) => {
     fixMember.mutate(
       memberRepairInput({
@@ -504,7 +510,8 @@ export function FailedApproval({
       data-failed-approval=""
       className="flex flex-col gap-3 rounded-lg bg-warning/[0.06] px-4 py-3 ring-1 ring-inset ring-warning/25"
     >
-      {handling && (
+      {/* "Needs you: …" and its action are the decider's. */}
+      {handling && !notTheirs && (
         <HandlingLine
           handling={handling}
           busy={busy}
@@ -539,7 +546,7 @@ export function FailedApproval({
           onFix={onFix}
         />
       )}
-      {options.isError ? (
+      {notTheirs ? null : options.isError ? (
         <ResourceRowError
           compact
           message={t("repair.loadFailed")}

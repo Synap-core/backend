@@ -520,6 +520,82 @@ describe("an agent that connects from outside: sent its rules at start", () => {
     }
   });
 
+  it("says the most frequent way it gets them, from that way's own stamp", async () => {
+    h.personality = null;
+    const at = (day: string) => `2099-01-${day}T00:00:00.000Z`;
+    const stamp = (channel: string, served: string) =>
+      h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, $2, 'an-older-version', $3)`,
+        [OUTSIDE, channel, served]
+      );
+    const read = () =>
+      readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE });
+    try {
+      await h.client!.exec(`delete from agent_standing_served`);
+      // Older than every rule's last change.
+      await stamp("run", "2026-01-01T00:00:00.000Z");
+      await stamp("orient", at("03"));
+      const run = await read();
+      expect(run).toMatchObject({
+        sentBy: "run",
+        lastSentAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(byId(run.rules, ids.mustProse)).toMatchObject({
+        sentBy: "run",
+        editedSinceSent: true,
+      });
+      await stamp("prompt", at("01"));
+      const prompt = await read();
+      expect(prompt).toMatchObject({ sentBy: "prompt", lastSentAt: at("01") });
+      expect(byId(prompt.rules, ids.mustProse)).toMatchObject({
+        sentBy: "prompt",
+      });
+      expect(
+        byId(prompt.rules, ids.mustProse)?.editedSinceSent
+      ).toBeUndefined();
+      const now = await readReachesNow({
+        viewerUserId: PERSON,
+        skillId: ids.mustProse,
+      });
+      expect(now.agents.find((a) => a.agentUserId === OUTSIDE)).toMatchObject({
+        sentBy: "prompt",
+        lastSentAt: at("01"),
+      });
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
+  it("a bridge or worker stamp stops counting once newer words went out another way", async () => {
+    h.personality = null;
+    const stamp = (channel: string, version: string, served: string) =>
+      h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, $2, $3, $4)`,
+        [OUTSIDE, channel, version, served]
+      );
+    try {
+      await h.client!.exec(`delete from agent_standing_served`);
+      await stamp("prompt", "v1", "2099-01-01T00:00:00.000Z");
+      // The same words again at start: the bridge still holds them.
+      await stamp("orient", "v1", "2099-01-02T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({ sentBy: "prompt" });
+      // New words at start, none by the bridge since: it is gone.
+      await stamp("session-start", "v2", "2099-01-05T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({
+        sentBy: "session-start",
+        lastSentAt: "2099-01-05T00:00:00.000Z",
+      });
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
   it("the agent the pod runs is never said to be sent anything", async () => {
     const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
     expect(r.lastSentAt).toBeUndefined();

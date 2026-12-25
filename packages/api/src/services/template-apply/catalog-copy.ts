@@ -47,7 +47,7 @@ export async function catalogListing(
     return "unreadable";
   }
   if (officialCatalogEnvOff()) return "absent";
-  const base = officialCatalogUrl().replace(/\/+$/, "");
+  const base = officialCatalogUrl().replace(/(?<!\/)\/+$/, "");
   try {
     const res = await fetch(
       `${base}/api/packages/${encodeURIComponent(slug)}`,
@@ -61,9 +61,9 @@ export async function catalogListing(
 }
 
 /** The version the catalog gives THIS pod now, or null when it does not say. */
-async function currentVersion(slug: string): Promise<string | null> {
+export async function currentVersion(slug: string): Promise<string | null> {
   if (officialCatalogEnvOff()) return null;
-  const base = officialCatalogUrl().replace(/\/+$/, "");
+  const base = officialCatalogUrl().replace(/(?<!\/)\/+$/, "");
   try {
     const res = await fetch(
       `${base}/api/packages/${encodeURIComponent(slug)}`,

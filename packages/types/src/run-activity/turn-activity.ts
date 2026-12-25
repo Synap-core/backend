@@ -258,7 +258,7 @@ function labelFor(
     };
   }
   const authored = (step?.title?.trim() || step?.content?.trim())
-    ?.replace(/[.…]+$/u, "")
+    ?.replace(/(?<![.…])[.…]+$/u, "")
     .trim();
   const fallback = resolveToolLabel(toolName);
   const label = authored || fallback;

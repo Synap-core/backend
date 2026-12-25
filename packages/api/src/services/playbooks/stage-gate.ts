@@ -73,6 +73,7 @@ import {
   readStageOutcomes,
   type StageOutcomesInput,
 } from "../focus-sessions/stage-outputs-approved.js";
+import { gateNameSays, type GateReopens } from "@synap-core/types/proposals";
 import { trackRepository } from "../tracks/track-repo.js";
 
 const logger = createLogger({ module: "stage-gate" });
@@ -81,6 +82,13 @@ const logger = createLogger({ module: "stage-gate" });
 export const STAGE_GATE_TARGET_TYPE = "focus_session";
 /** A TRACK's stage gate (0272) targets the track — executor `track/playbook.stage_gate`. */
 export const TRACK_STAGE_GATE_TARGET_TYPE = "track";
+
+/** What an answer reopens (`GateReopens`), as the request stores it. */
+const GateReopensSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  label: z.string().min(1),
+});
 
 /**
  * The proposal `data` payload. Validated at the door for the same reason the
@@ -113,6 +121,10 @@ export const StageGatePayloadSchema = z
      * a viewer who may not read the session (`session-content-redaction.ts`).
      */
     targetName: z.string().min(1).max(600).optional(),
+    /** A yes takes the finished subject to this open status. */
+    reopens: GateReopensSchema.optional(),
+    /** A no sends the run back to a step that does (the stage's `onFail`). */
+    refusalReopens: GateReopensSchema.optional(),
   })
   .refine((p) => !!p.sessionId !== !!p.trackId, {
     message: "A stage gate names exactly one subject: sessionId or trackId",
@@ -126,7 +138,10 @@ export type StageGatePayload = z.infer<typeof StageGatePayloadSchema>;
 export function summarizeStageGate(payload: StageGatePayload): string {
   return buildObjectActionTitle({
     action: "stage_gate",
-    objectName: payload.targetName ?? payload.stageName,
+    objectName: gateNameSays(
+      { ...payload, changeType: "stage_gate" },
+      payload.targetName ?? payload.stageName
+    ),
   });
 }
 
@@ -259,6 +274,11 @@ export interface StageGateSubject {
    * none.
    */
   thingName?(): Promise<string | null>;
+  /**
+   * Would entering this stage take the thing out of a finished status? The
+   * human gate's request says so, for its yes and for its no.
+   */
+  reopens?(stage: string): Promise<GateReopens | null>;
   /** Where the human-gate proposal points. */
   proposal: {
     targetType: string;
@@ -352,6 +372,22 @@ async function openStageGate(
   playbookRunId: string | null
 ): Promise<OpenStageGateResult> {
   const proposalType = stageGateProposalType(gate);
+  // What each answer reopens. Unreadable ⇒ not said, and then not done: the
+  // answer covers only what the request shows.
+  const reopensBy = async (key: string | null | undefined) => {
+    if (!key || !subject.reopens) return null;
+    try {
+      return await subject.reopens(key);
+    } catch (err) {
+      logger.warn(
+        { err, subjectId: subject.id, stageKey: key },
+        "could not read what the gate's answer reopens; the request says nothing"
+      );
+      return null;
+    }
+  };
+  const reopens = await reopensBy(stage.key);
+  const refusalReopens = await reopensBy(stage.onFail?.toStage);
 
   const payload = StageGatePayloadSchema.parse({
     ...(subject.kind === "session"
@@ -369,6 +405,9 @@ async function openStageGate(
       stage.name,
       subject.thingName ? await subject.thingName() : null
     ),
+    // The moves, not words: each reader derives those (`gate-reopens.ts`).
+    ...(reopens ? { reopens } : {}),
+    ...(refusalReopens ? { refusalReopens } : {}),
   });
 
   const paused = await subject.pause({
@@ -662,6 +701,20 @@ export function sessionGateSubject(
         .where(eq(entities.id, params.subjectEntityId))
         .limit(1);
       return row?.title ?? null;
+    },
+    async reopens(stage) {
+      if (!params.subjectEntityId) return null;
+      const { stageReopensSubject } =
+        await import("../focus-sessions/stage-subject-status.js");
+      return stageReopensSubject({
+        session: {
+          id: params.sessionId,
+          playbookId: params.playbookId ?? null,
+          subjectEntityId: params.subjectEntityId,
+          workspaceId: params.workspaceId ?? null,
+        },
+        stage,
+      });
     },
     async checkFailing(fromStage) {
       const { evaluateSession } =
