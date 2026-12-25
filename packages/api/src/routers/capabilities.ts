@@ -1122,15 +1122,12 @@ export const capabilitiesRouter = router({
     tools: await removedBuiltInTools(),
   })),
 
-  /** Put one of them back, switched on. A pod admin's act, with their proof of presence. */
+  /**
+   * Put one of them back, switched OFF: `setToolEnabled` is the one door that
+   * turns a tool on. A pod admin's act.
+   */
   putBackBuiltIn: credentialProcedure
-    .input(
-      z.object({
-        name: z.string().min(1).max(200),
-        /** Read by the gate (`SENSITIVE_ACTIONS`). */
-        presence: presenceProofSchema.optional(),
-      })
-    )
+    .input(z.object({ name: z.string().min(1).max(200) }))
     .mutation(async ({ ctx, input }) => {
       await assertPodAdmin(requireUserId(ctx.userId));
       if (!(await putBackBuiltInTool(input.name)))

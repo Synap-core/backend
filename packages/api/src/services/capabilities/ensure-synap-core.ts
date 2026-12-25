@@ -54,6 +54,7 @@ import { runOwnerSeed } from "../owner-seed.js";
 import {
   changeSeededTools,
   noteBuiltInRemoved,
+  readRemovedPackage,
   readSeededTools,
   SYNAP_CORE_NAME,
 } from "./built-in-tools-seeded.js";
@@ -1949,7 +1950,7 @@ export async function removedBuiltInTools(): Promise<string[]> {
 }
 
 /**
- * Put ONE removed built-in tool back, switched on. `false` = it was not
+ * Put ONE removed built-in tool back, switched OFF. `false` = it was not
  * removed. Under the seed's lock (`seed-for-owner.ts`), so no start runs
  * beside it. A seed that fails leaves the tool removed, and throws.
  */
@@ -1964,21 +1965,8 @@ export async function putBackBuiltInTool(name: string): Promise<boolean> {
         own: drop(kept?.own),
       }))
     );
-    await ensureSynapCoreCapability();
-    if ((await absentBuiltInVerbs([name])).length === 0) {
-      // The seed reports nothing: it may have stopped before it switched it on.
-      await db
-        .update(skills)
-        .set({ approved: true })
-        .where(
-          and(
-            isNull(skills.workspaceId),
-            eq(skills.name, name),
-            eq(skills.approved, false)
-          )
-        );
-      return true;
-    }
+    await ensureSynapCoreCapability({ off: [name] });
+    if ((await absentBuiltInVerbs([name])).length === 0) return true;
     await db.transaction((tx) => noteBuiltInRemoved(tx, name));
     throw new Error(`The built-in tool "${name}" could not be put back.`);
   });
@@ -1987,8 +1975,11 @@ export async function putBackBuiltInTool(name: string): Promise<boolean> {
 /**
  * Ensure the `synap-core` built-in capability exists. Safe to call on every boot.
  * Non-fatal: any failure (or a pre-bootstrap pod) is logged and swallowed.
+ * `off`: a verb made now that is not switched on.
  */
-export async function ensureSynapCoreCapability(): Promise<void> {
+export async function ensureSynapCoreCapability({
+  off = [],
+}: { off?: readonly string[] } = {}): Promise<void> {
   try {
     // Convergence guard: skip ONLY when the pod-wide "Synap Core" capability
     // exists AND every builtin verb the current definition declares is already
@@ -2059,6 +2050,9 @@ export async function ensureSynapCoreCapability(): Promise<void> {
       : [];
     const had = new Map(seededSkills.map((s) => [s.name, s]));
     const kept = existing ? await readSeededTools() : null;
+    // The whole package was removed: it comes back as this pod had it.
+    const before = existing ? null : await readRemovedPackage();
+    const leaveOff = new Set([...off, ...(before?.off ?? [])]);
     // A removed name that has a row: an older version of the software made it
     // again (a rollback). Never deleted: somebody may want it by now.
     const returned = seededSkills.filter((s) => kept?.removed.includes(s.name));
@@ -2081,9 +2075,11 @@ export async function ensureSynapCoreCapability(): Promise<void> {
       [...(kept?.own ?? []), ...leftAsIs].filter((n) => had.has(n))
     );
     const removed = new Set(
-      [...(kept?.removed ?? []), ...(kept?.ever ?? [])].filter(
-        (n) => !had.has(n)
-      )
+      [
+        ...(kept?.removed ?? []),
+        ...(kept?.ever ?? []),
+        ...(before?.removed ?? []),
+      ].filter((n) => !had.has(n))
     );
     const definition: CapabilityDefinition = {
       ...SYNAP_CORE_DEFINITION,
@@ -2179,7 +2175,7 @@ export async function ensureSynapCoreCapability(): Promise<void> {
     // that was here keeps its switch: a person's "off" stays off, and one that
     // was on is not turned off by its own new version.
     const onIds = result.created.skills
-      .filter((s) => had.get(s.name)?.approved ?? true)
+      .filter((s) => had.get(s.name)?.approved ?? !leaveOff.has(s.name))
       .map((s) => s.skillId)
       .filter((id): id is string => Boolean(id));
     if (onIds.length > 0) {

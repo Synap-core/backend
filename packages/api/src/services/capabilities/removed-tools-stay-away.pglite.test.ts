@@ -90,20 +90,6 @@ vi.mock(
   })
 );
 
-/** The presence gate has its own suite: here, whether it is asked, and heard. */
-const presence = vi.hoisted(() => ({ asked: [] as string[], refuse: false }));
-vi.mock("../presence/gate.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  passPresenceForAction: async (input: { path: string }) => {
-    presence.asked.push(input.path);
-    if (presence.refuse) {
-      const { TRPCError } = await import("@trpc/server");
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "presence" });
-    }
-    return { verdict: { method: "passkey" }, pass: null };
-  },
-}));
-
 import {
   allSchemaTables,
   pgliteSchemaDdl,
@@ -111,7 +97,6 @@ import {
 import { seedForOwner } from "../seed-for-owner.js";
 import { SYNAP_CORE_DEFINITION } from "./ensure-synap-core.js";
 import { capabilitiesRouter } from "../../routers/capabilities.js";
-import { router } from "../../trpc.js";
 import { skillsRouter } from "../../routers/skills.js";
 import { readSeededTools } from "./built-in-tools-seeded.js";
 
@@ -313,60 +298,41 @@ describe("the built-in tools a person switched off or removed", () => {
   });
 
   describe("put back by a pod admin", () => {
-    /** Every such write of a skill fails, until the trigger is dropped. */
-    const failing = async (event: string, when: string) => {
-      await q(
-        `create or replace function stop_it() returns trigger language plpgsql as $$ begin raise exception 'stopped'; end $$`
-      );
-      await q(
-        `create trigger stops ${event} for each row when (${when}) execute function stop_it()`
-      );
-    };
     const as = (userId: string) =>
-      router({ capabilities: capabilitiesRouter }).createCaller({
+      capabilitiesRouter.createCaller({
         db: h.db,
         authenticated: true,
         userId,
       } as never);
 
-    it("one removed tool, on; the others stay away; and it stays", async () => {
+    it("one removed tool, switched OFF; the others stay away; and it stays so", async () => {
       await remove("entity.query");
       await remove("channel.create");
       await start();
-      expect(await as(PERSON).capabilities.removedBuiltIns()).toEqual({
+      expect(await as(PERSON).removedBuiltIns()).toEqual({
         tools: ["channel.create", "entity.query"],
       });
-      await as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" });
+      await as(PERSON).putBackBuiltIn({ name: "entity.query" });
       await start();
       expect(await verbs()).toEqual(without("channel.create"));
-      expect(await approved("entity.query")).toBe(true);
-      expect(await as(PERSON).capabilities.removedBuiltIns()).toEqual({
+      expect(await approved("entity.query")).toBe(false);
+      expect(await as(PERSON).removedBuiltIns()).toEqual({
         tools: ["channel.create"],
       });
       expect(told).toEqual([]);
     });
 
-    it("asks for the person's presence, like turning a tool on", async () => {
-      await remove("entity.query");
-      presence.asked.length = 0;
-      presence.refuse = true;
-      try {
-        await expect(
-          as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" })
-        ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-      } finally {
-        presence.refuse = false;
-      }
-      expect(presence.asked).toEqual(["capabilities.putBackBuiltIn"]);
-      expect(await verbs()).toEqual(without("entity.query"));
-    });
-
     it("a seed that stops: it says so, and the tool stays removed, through a start too", async () => {
       await remove("entity.query");
-      await failing("before insert on skills", "true");
+      await q(
+        `create function stop_it() returns trigger language plpgsql as $$ begin raise exception 'stopped'; end $$`
+      );
+      await q(
+        `create trigger stops before insert on skills for each row execute function stop_it()`
+      );
       try {
         await expect(
-          as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" })
+          as(PERSON).putBackBuiltIn({ name: "entity.query" })
         ).rejects.toThrow(/could not be put back/);
       } finally {
         await q(`drop trigger stops on skills`);
@@ -376,23 +342,10 @@ describe("the built-in tools a person switched off or removed", () => {
       expect(await verbs()).toEqual(without("entity.query"));
     });
 
-    it("a seed that made it and could not switch it on is never answered as done", async () => {
-      await remove("entity.query");
-      await failing("before update on skills", "new.approved");
-      try {
-        await expect(
-          as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" })
-        ).rejects.toThrow();
-      } finally {
-        await q(`drop trigger stops on skills`);
-      }
-      expect(await approved("entity.query")).toBe(false);
-    });
-
     it("not a removed one, or not a pod admin: refused, nothing changed", async () => {
       await remove("entity.query");
       await expect(
-        as(PERSON).capabilities.putBackBuiltIn({ name: "channel.create" })
+        as(PERSON).putBackBuiltIn({ name: "channel.create" })
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
       const other = randomUUID();
       await q(
@@ -400,15 +353,36 @@ describe("the built-in tools a person switched off or removed", () => {
         [other]
       );
       await expect(
-        as(other).capabilities.putBackBuiltIn({ name: "entity.query" })
+        as(other).putBackBuiltIn({ name: "entity.query" })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(
-        as(other).capabilities.removedBuiltIns()
-      ).rejects.toMatchObject({
+      await expect(as(other).removedBuiltIns()).rejects.toMatchObject({
         code: "FORBIDDEN",
       });
       expect(await verbs()).toEqual(without("entity.query"));
     });
+  });
+
+  it("the whole package removed: it comes back as the pod had it, what was removed stays away and what was off stays off", async () => {
+    await remove("entity.query");
+    await q(`update skills set approved = false where name = 'channel.create'`);
+    const [entry] = await q<{ id: string }>(
+      `select id from capabilities where name = 'Synap Core'`
+    );
+    await capabilitiesRouter
+      .createCaller({
+        db: h.db,
+        authenticated: true,
+        userId: PERSON,
+      } as never)
+      .uninstall({ capabilityId: entry!.id });
+    expect(await verbs()).toEqual([]);
+    for (const _ of [1, 2]) {
+      await start();
+      expect(await verbs()).toEqual(without("entity.query"));
+      expect(await approved("channel.create")).toBe(false);
+      expect(await approved("feed.post")).toBe(true);
+      expect((await readSeededTools())?.removed).toEqual(["entity.query"]);
+    }
   });
 
   it("a pod from before the list: a missing tool comes back once, its admins are told by name, and it stays away after the next removal", async () => {

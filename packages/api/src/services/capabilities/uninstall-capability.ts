@@ -25,6 +25,7 @@ import { isNull } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { requireUserId } from "../../utils/user-scoped.js";
 import { assertNoAddOnsOf } from "./addon.js";
+import { noteBuiltInPackageRemoved } from "./built-in-tools-seeded.js";
 
 /**
  * Uninstall a capability container by id.
@@ -60,6 +61,7 @@ function uninstallInTx(
   containerId: string
 ): Promise<{ success: true; deleted: { tools: number; skills: number } }> {
   return db.transaction(async (tx) => {
+    await noteBuiltInPackageRemoved(tx, containerId);
     // ── 1. Collect member ids ─────────────────────────────────────────────────
     const memberLinks = await tx
       .select({ fromType: links.fromType, fromId: links.fromId })

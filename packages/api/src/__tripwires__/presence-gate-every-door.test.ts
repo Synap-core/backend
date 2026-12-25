@@ -385,6 +385,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "client-portal membership on one anchor; the exposure floor scopes what it reads",
     "capabilities.install":
       "FOUNDER: installs a catalog pack the person chose; the grants it writes take a step-up where written",
+    "capabilities.putBackBuiltIn":
+      "a pod admin makes a removed built-in tool again, switched OFF: nothing can run it until capabilities.setToolEnabled turns it on, with its proof",
     "capabilities.applyUpdates":
       "FOUNDER: updates installed catalog packs; the grants it writes take a step-up where written",
     "marketplace.install":

@@ -16,10 +16,23 @@
  *
  * A pod admin puts a removed tool back (`capabilities.putBackBuiltIn`).
  *
+ * Removing the WHOLE entry removes this list with it, and the next start brings
+ * the entry back. What was removed or switched off by then is kept beside the
+ * pod's settings (`noteBuiltInPackageRemoved`), so it comes back the same.
+ *
  * No built-in tool was ever renamed. One that is must carry its former name
  * here, or it would come as a new tool.
  */
-import { and, capabilities, db, drizzleSql, eq, isNull } from "@synap/database";
+import {
+  and,
+  capabilities,
+  db,
+  drizzleSql,
+  eq,
+  isNull,
+  skills,
+} from "@synap/database";
+import { podSettings } from "@synap/database/schema";
 
 /** The entry's address: its name, pod-wide. */
 export const SYNAP_CORE_NAME = "Synap Core";
@@ -97,4 +110,70 @@ export async function noteBuiltInRemoved(
     removed: [...(kept?.removed ?? []), name],
     own: (kept?.own ?? []).filter((n) => n !== name),
   }));
+}
+
+const PACKAGE_KEY = "removedBuiltInTools";
+
+/**
+ * Somebody removes the whole entry: what this pod had removed or switched off
+ * of it, said in the transaction that deletes it, BEFORE its rows go. Any other
+ * capability: nothing.
+ */
+export async function noteBuiltInPackageRemoved(
+  conn: Pick<typeof db, "select" | "update" | "insert">,
+  capabilityId: string
+): Promise<void> {
+  const [entry] = await conn
+    .select({ metadata: capabilities.metadata })
+    .from(capabilities)
+    .where(and(where(), eq(capabilities.id, capabilityId)))
+    .for("update")
+    .limit(1);
+  if (!entry) return;
+  const rows = await conn
+    .select({ name: skills.name, approved: skills.approved })
+    .from(skills)
+    .where(and(isNull(skills.workspaceId), eq(skills.kind, "builtin")));
+  const here = new Set(rows.map((r) => r.name));
+  const kept = parse(entry.metadata);
+  const value = {
+    removed: [...(kept?.removed ?? []), ...(kept?.ever ?? [])].filter(
+      (n) => !here.has(n)
+    ),
+    off: rows.filter((r) => !r.approved).map((r) => r.name),
+  };
+  const bag = JSON.stringify({ [PACKAGE_KEY]: value });
+  const [settings] = await conn
+    .select({ id: podSettings.id })
+    .from(podSettings)
+    .orderBy(podSettings.createdAt)
+    .limit(1);
+  if (settings)
+    await conn
+      .update(podSettings)
+      .set({
+        settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${bag}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(podSettings.id, settings.id));
+  else
+    await conn
+      .insert(podSettings)
+      .values({ settings: { [PACKAGE_KEY]: value } });
+}
+
+/** What the pod had removed or switched off when the entry was removed. */
+export async function readRemovedPackage(): Promise<{
+  removed: string[];
+  off: string[];
+} | null> {
+  const [row] = await db
+    .select({ settings: podSettings.settings })
+    .from(podSettings)
+    .orderBy(podSettings.createdAt)
+    .limit(1);
+  const kept = (row?.settings as Record<string, unknown> | null | undefined)?.[
+    PACKAGE_KEY
+  ] as { removed?: unknown; off?: unknown } | undefined;
+  return kept ? { removed: names(kept.removed), off: names(kept.off) } : null;
 }
