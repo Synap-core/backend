@@ -176,13 +176,27 @@ describe("entities.named", () => {
     expect(check.candidates).toEqual([]);
   });
 
-  it("one kept in another space is said as such; one the reader cannot see is never named", async () => {
-    const far = await record("Grace Hopper", { space: ELSEWHERE });
+  it("one kept in another space: a pod-wide kind everybody here reads is usable; one not everybody here reads, or of that space's own kind, is said as such; one the reader cannot see is never named", async () => {
+    const shared = await record("Grace Hopper", { space: ELSEWHERE });
     await record("Grace Hopper", { space: THEIRS, owner: OTHER });
-    const found = await named("Grace Hopper", "person");
-    expect(found.records.map((r) => [r.id, r.fit])).toEqual([
-      [far, "other_space"],
-    ]);
+    const fits = async () =>
+      (await named("Grace Hopper", "person")).records.map((r) => [r.id, r.fit]);
+    expect(await fits()).toEqual([[shared, "ready"]]);
+    // Somebody joins this space who is not in the other one.
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), HERE, OTHER]
+    );
+    expect(await fits()).toEqual([[shared, "other_space"]]);
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [HERE, OTHER]
+    );
+    await q(
+      `update profiles set entity_scope = 'workspace' where slug = 'person'`
+    );
+    expect(await fits()).toEqual([[shared, "other_space"]]);
+    await q(`update profiles set entity_scope = 'pod' where slug = 'person'`);
   });
 
   it("nobody has it: clear", async () => {

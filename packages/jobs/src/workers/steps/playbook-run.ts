@@ -11,6 +11,8 @@ import {
   events,
   focusSessions,
   countWorkerPendingApprovals,
+  subjectKeptPrivate,
+  subjectReachInSpace,
   WORKER_HELD_OUTPUT_KEY,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
@@ -107,6 +109,40 @@ async function backStampEventSession(
       "playbook_run: could not back-stamp events.session_id (provenance only — the run is unaffected)"
     );
   }
+}
+
+/**
+ * The subject when it is kept in another space and a run in this one can be
+ * about it. One the owner reads, but not everybody here, stops a worker that
+ * needs it, with that reason; any other is undefined.
+ */
+async function subjectOfAnotherSpace(
+  id: string,
+  at: { workspaceId: string; ownerId: string; needed: boolean }
+): Promise<{ id: string; properties: unknown } | undefined> {
+  if (!isUuid(id)) return undefined;
+  const [entity] = await db
+    .select({
+      id: entities.id,
+      type: entities.type,
+      profileId: entities.profileId,
+      workspaceId: entities.workspaceId,
+      title: entities.title,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
+    .limit(1);
+  // No space: the run floor above already answered for it.
+  if (!entity?.workspaceId) return undefined;
+  const reach = await subjectReachInSpace(db, {
+    entity,
+    workspaceId: at.workspaceId,
+    userId: at.ownerId,
+  });
+  if (reach === "private" && at.needed)
+    throw new Error(subjectKeptPrivate(entity.title));
+  return reach === "usable" ? entity : undefined;
 }
 
 export async function executePlaybookRun(
@@ -291,19 +327,29 @@ export async function executePlaybookRun(
 
   // Bind the subject ONLY if the run's owner can read it in the run's space
   // (a run's entity floor, `runEntityVisibilityWhere`: this space's records
-  // and the owner's pod-wide ones). A crafted paramsMapping or
+  // and the owner's pod-wide ones), or if it is kept in another space and a
+  // run here can be about it (`subjectReachInSpace`, the run door's rule: a
+  // client saved in the sales space, onboarded in this one). A crafted paramsMapping or
   // trigger payload must not bind a session to an entity of another space or
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
   if (candidateSubjectId) {
-    const subj = await db.query.entities.findFirst({
-      columns: { id: true, properties: true },
-      where: and(
-        eq(entities.id, candidateSubjectId),
-        runEntityVisibilityWhere(workspaceId, ownerId)
-      ),
-    });
+    const subj =
+      (await db.query.entities.findFirst({
+        columns: { id: true, properties: true },
+        where: and(
+          eq(entities.id, candidateSubjectId),
+          runEntityVisibilityWhere(workspaceId, ownerId)
+        ),
+      })) ??
+      (await subjectOfAnotherSpace(candidateSubjectId, {
+        workspaceId,
+        ownerId,
+        // A worker that runs per thing is about THIS thing: without it there
+        // is no run to ask for. The others go on without one, as before.
+        needed: !!data.worker && data.worker.size !== "per_moment",
+      }));
     if (subj) {
       resolvedSubjectId = subj.id;
       subjectProperties =
