@@ -85123,14 +85123,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 			};
 		}>;
-		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				definition: Record<string, unknown>;
-				packageSlug?: string | undefined;
-			};
-			meta: object;
-			output: WorkspacePreflightReport;
-		}>;
 		podInviteSpaces: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -85138,6 +85130,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				name: string;
 			}[];
+		}>;
+		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				definition: Record<string, unknown>;
+				packageSlug?: string | undefined;
+			};
+			meta: object;
+			output: WorkspacePreflightReport;
 		}>;
 		previewInvite: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
