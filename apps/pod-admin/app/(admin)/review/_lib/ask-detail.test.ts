@@ -774,12 +774,12 @@ describe("the ask version the person saw goes back with their answer", () => {
     expect(relayCall(s, "reject").askVersion).toBe(2);
   });
 
-  it("absent → absent, never an invented 1", () => {
+  it("a never-revised slot (no stored version) sends 1, the version the pod reads", () => {
     const s = askSlotOf(signal)!;
     const built = answerCall(s, yes);
     expect(built.ok).toBe(true);
-    expect(built.ok && built.call).not.toHaveProperty("askVersion");
-    expect(relayCall(s, "confirm")).not.toHaveProperty("askVersion");
+    expect(built.ok && built.call.askVersion).toBe(1);
+    expect(relayCall(s, "confirm").askVersion).toBe(1);
   });
 
   it("a revision that keeps the ask still reads as a changed question", () => {

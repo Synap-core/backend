@@ -627,11 +627,17 @@ export function withSlotLabel(
     : message;
 }
 
-/** The version of the question the reader saw; nothing when unknown. */
+/**
+ * The version of the question the reader saw. A slot never revised stores no
+ * version and the pod reads it as 1 (answer-slot / session-answer:
+ * `stored.askVersion ?? 1`), so an unstamped slot sends 1: a revision after
+ * the read is then refused instead of answering the new question unseen. Pod
+ * admin ships with the pod, so the projection always carries a stored version.
+ */
 function seenVersion(slot: Pick<AskSlot, "askVersion">): {
-  askVersion?: number;
+  askVersion: number;
 } {
-  return slot.askVersion !== undefined ? { askVersion: slot.askVersion } : {};
+  return { askVersion: slot.askVersion ?? 1 };
 }
 
 export function answerCall(slot: AskSlot, draft: AskDraft): AnswerCallResult {
