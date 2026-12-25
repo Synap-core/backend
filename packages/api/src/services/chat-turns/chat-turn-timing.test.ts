@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const lines = vi.hoisted(() => [] as Array<[Record<string, unknown>, string]>);
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: (o: Record<string, unknown>, m: string) => lines.push([o, m]),
     warn: () => undefined,
