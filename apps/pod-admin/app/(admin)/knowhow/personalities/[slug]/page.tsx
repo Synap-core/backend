@@ -350,6 +350,8 @@ function UsedBy({
     isDefault: boolean;
     /** An agent that connects is sent its default when it starts work. */
     delivery: "turn" | "connects";
+    /** Its words can never be sent to it. */
+    personalityTooLong?: true;
   }>;
   /** `stageKey` null: the process's own runner names it, not one step. */
   steps: ReadonlyArray<{
@@ -393,7 +395,7 @@ function UsedBy({
                     !a.isDefault
                       ? undefined
                       : a.delivery === "connects"
-                        ? `${t("personality.default")} · ${t("reaches.sentAtStart")}`
+                        ? `${t("personality.default")} · ${t(a.personalityTooLong ? "mark.tooLong" : "reaches.sentAtStart")}`
                         : t("personality.default")
                   }
                   onSelect={() => router.push(agentHref(a.agentUserId))}

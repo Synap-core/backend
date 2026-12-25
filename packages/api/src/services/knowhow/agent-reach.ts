@@ -40,6 +40,7 @@
  */
 
 import { and, db, eq, inArray, skills } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { resolveAgentDirection } from "@synap-core/types/agents";
 import {
   isRuleSkill,
@@ -54,6 +55,8 @@ import {
   type TurnSkillRow,
   type TurnTier,
 } from "./turn-tiers.js";
+
+const logger = createLogger({ module: "knowhow/agent-reach" });
 
 /**
  * What the IS asks the turn's skills read for (`fetchApprovedSkills`), pinned
@@ -148,6 +151,11 @@ export interface AgentReach {
   personality: { slug: string; name: string } | null;
   /** An agent that connects: when standing rules were last sent to it (ISO). */
   lastSentAt?: string;
+  /**
+   * An agent that connects: its default personality's words can never be sent
+   * to it (`personalityTooLong`, `./standing-delivery.ts`).
+   */
+  personalityTooLong?: true;
   skills: ReachItem[];
   rules: ReachItem[];
   /** The person's own skills and rules, counted for a viewer who is not them. */
@@ -183,6 +191,8 @@ export interface ConnectsSends {
   named: readonly string[];
   /** Parts of the read that failed. */
   unavailable: AgentReach["unavailable"];
+  /** Its default personality's words can never be sent. */
+  personalityTooLong: boolean;
   /** When the pod last sent it anything, and the versions it sent. */
   lastSentAt: Date | null;
   sentVersions: readonly string[];
@@ -614,7 +624,7 @@ async function readConnectsSends(
 ): Promise<ConnectsSends | null> {
   const [
     { readStandingForAgent },
-    { readStandingSent, STANDING_SKILLS_NAMED },
+    { readStandingSent, personalityTooLong, STANDING_SKILLS_NAMED },
   ] = await Promise.all([
     import("./standing-for-agent.js"),
     import("./standing-delivery.js"),
@@ -647,6 +657,7 @@ async function readConnectsSends(
       .slice(0, STANDING_SKILLS_NAMED)
       .map((s) => s.id),
     unavailable: standing.unavailable,
+    personalityTooLong: personalityTooLong(standing),
     ...sent,
   };
 }
@@ -714,6 +725,29 @@ export function createReachReads(viewerUserId: string) {
 export type ReachReads = ReturnType<typeof createReachReads>;
 
 /**
+ * Whether a connected agent's default personality can never be sent to it, in
+ * its focus space: `AgentReach.personalityTooLong`, for a caller that lists
+ * agents (`personalities.usedBy`). A read that fails marks nothing.
+ */
+export async function readPersonalityTooLong(
+  viewerUserId: string,
+  agent: ReachAgentRow
+): Promise<boolean> {
+  const reads = createReachReads(viewerUserId);
+  try {
+    const sends = await reads.sends(
+      agent,
+      agent.createdByUserId ?? agent.id,
+      (await reads.focus(agent.id)) ?? ""
+    );
+    return sends?.personalityTooLong ?? false;
+  } catch (err) {
+    logger.warn({ err, agentUserId: agent.id }, "standing read failed");
+    return false;
+  }
+}
+
+/**
  * What one agent receives, before the rule marks and the privacy floor.
  * THE per-agent derivation: the agent page, "Reaches now" and the Know-how
  * overview all answer from it.
@@ -739,6 +773,7 @@ async function computeReach(
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
   let lastSentAt: string | undefined;
+  let tooLong = false;
   if (delivery === "turn") {
     const turn = await reads.turn(personUserId, workspaceId ?? "");
     unavailable = turn.unavailable;
@@ -761,6 +796,7 @@ async function computeReach(
     // A part of the standing read that failed may hide an every-turn skill.
     unavailable = sends?.unavailable ?? [];
     lastSentAt = sends?.lastSentAt?.toISOString();
+    tooLong = sends?.personalityTooLong ?? false;
     reached = reachItemsFor({ delivery, rows, workspaceId, sends });
   }
   return {
@@ -771,6 +807,7 @@ async function computeReach(
     personality,
     unavailable,
     ...(lastSentAt ? { lastSentAt } : {}),
+    ...(tooLong ? { personalityTooLong: true as const } : {}),
     ...reached,
   };
 }
@@ -810,6 +847,7 @@ async function readReachForAgent(input: {
     workspaceId: reach.workspaceId,
     personality: reach.personality,
     ...(reach.lastSentAt ? { lastSentAt: reach.lastSentAt } : {}),
+    ...(reach.personalityTooLong ? { personalityTooLong: true as const } : {}),
     skills: visible.filter((it) => it.kind === "skill"),
     rules: visible.filter((it) => it.kind === "rule"),
     hiddenPersonal: reach.items.length - visible.length,

@@ -34,7 +34,6 @@
  * defaulted — a default would silently move a workspace rule pod-wide.
  */
 
-import { REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -310,12 +309,8 @@ export const ruleHandlers = {
   synap_standing: async (ctx) => {
     const { toolName, args, userId, agentUserId } = ctx;
     requireScope(ctx.apiKeyScopes, "mcp.read", toolName);
-    const {
-      sessionSpaceFor,
-      stampStandingServed,
-      standingBlockFor,
-      withoutPersonalityWords,
-    } = await import("../../../services/knowhow/standing-delivery.js");
+    const { sessionSpaceFor, stampStandingServed, standingBlockFor } =
+      await import("../../../services/knowhow/standing-delivery.js");
     let workspaceId = ctx.requestedWorkspaceId ?? null;
     if (args.sessionId !== undefined) {
       const space = isUuid(args.sessionId)
@@ -346,11 +341,6 @@ export const ruleHandlers = {
         version: standing.version!,
       });
     }
-    // Over the reply cap, the personality's words give way, never the rules.
-    const whole = ok({ standing });
-    const over =
-      (whole.content[0] as { text: string }).text.length > REPLY_CAP_CHARS;
-    const smaller = over ? withoutPersonalityWords(standing) : null;
-    return smaller ? ok({ standing: smaller }) : whole;
+    return ok({ standing });
   },
 } satisfies McpHandlerMap;

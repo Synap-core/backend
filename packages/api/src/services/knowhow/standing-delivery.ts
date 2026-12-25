@@ -24,7 +24,8 @@
  *     fit is left out, counted and named, never cut); every-turn skills are
  *     names and load refs, at most {@link STANDING_SKILLS_NAMED}, the rest
  *     counted; the agent's personality words are whole, and give way first
- *     when a reply cannot hold them ({@link withoutPersonalityWords});
+ *     when a reply cannot hold them ({@link withoutPersonalityWords}), and
+ *     are never served when no reply can ({@link personalityTooLong});
  *   - the served stamp (`agent_standing_served`), written by the caller once
  *     the words are actually in a reply ({@link stampStandingServed}).
  */
@@ -35,6 +36,7 @@ import {
   agentStandingServed,
   type AgentStandingChannel,
 } from "@synap/database/schema";
+import { REPLY_CAP_CHARS } from "../../routers/mcp/reply-cap-budget.js";
 import { loadAgent } from "./agent-reach.js";
 import { readStandingForAgent, type Standing } from "./standing-for-agent.js";
 
@@ -69,6 +71,10 @@ const PERSONALITY_HOW =
 /** The degraded block: the rules are there, the personality's words are not. */
 const PERSONALITY_LEFT_OUT_HOW =
   "Follow these on every turn unless the person says otherwise. Your personality's words did not fit in this reply: read them with `standing`.";
+
+/** No reply can hold the words, `standing`'s included: never point there. */
+const PERSONALITY_TOO_LONG_HOW =
+  "Follow these on every turn unless the person says otherwise. Your personality's words are too long to send; the person can shorten them.";
 
 export type StandingBlock =
   | {
@@ -111,8 +117,36 @@ export type StandingBlock =
   | { status: "unchanged"; version: string }
   | { status: "unavailable"; why: StandingUnavailable; message: string };
 
-/** The served block of one standing read, cut to its budget. */
+/**
+ * THE "too long to send" answer, read by the delivery and by Know-how
+ * (`./agent-reach.ts`): the personality's words can reach the agent in no
+ * reply, because even `standing`'s own, which carries the block and nothing
+ * else, would be over the reply cap. It counts the rules beside them, so it
+ * is read per space, as the rules are.
+ */
+export function personalityTooLong(standing: Standing): boolean {
+  return (
+    Boolean(standing.personality?.instructions) &&
+    JSON.stringify({ standing: wholeBlock(standing) }).length > REPLY_CAP_CHARS
+  );
+}
+
+/** The served block of one standing read, without what no reply can hold. */
 function servedBlock(standing: Standing): StandingBlock {
+  const block = wholeBlock(standing);
+  if (!personalityTooLong(standing)) return block;
+  // It keeps its version: there is nothing more to send until the words change.
+  return {
+    ...withoutPersonalityWords(block)!,
+    version: standing.version,
+    how: PERSONALITY_TOO_LONG_HOW,
+  };
+}
+
+/** Every part of one standing read, cut to its budget. */
+function wholeBlock(
+  standing: Standing
+): Extract<StandingBlock, { status: "served" }> {
   const named = standing.everyTurnSkills.slice(0, STANDING_SKILLS_NAMED);
   const skillsOver = standing.everyTurnSkills.length - named.length;
   const leftOut = {
@@ -152,7 +186,7 @@ function servedBlock(standing: Standing): StandingBlock {
  */
 export function withoutPersonalityWords(
   block: StandingBlock
-): StandingBlock | null {
+): Extract<StandingBlock, { status: "served" }> | null {
   if (block.status !== "served" || !block.personality?.instructions)
     return null;
   const { version: _version, personality, ...rest } = block;

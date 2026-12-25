@@ -135,6 +135,8 @@ import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
+const { readPersonalityTooLong } =
+  await import("../../services/knowhow/agent-reach.js");
 const { STANDING_SKILLS_NAMED } =
   await import("../../services/knowhow/standing-delivery.js");
 // The row read imports the hub skills router on first use: load it at
@@ -567,6 +569,12 @@ describe("the personality a connected agent wears outside a hand", () => {
       leftOut?: { personality?: true };
     };
   let bare: Awaited<ReturnType<typeof read>>;
+  /** The boolean Know-how reads. */
+  const tooLong = () =>
+    readPersonalityTooLong(
+      PERSON,
+      h.roster.find((a) => a.id === OUTSIDE) as never
+    );
 
   beforeAll(async () => {
     h.focus = null;
@@ -627,7 +635,7 @@ describe("the personality a connected agent wears outside a hand", () => {
     expect(gone.version).toBe(bare.version);
   });
 
-  it("over the reply cap its words give way first: the rules are still sent", async () => {
+  it("words no reply can hold: the rules are served, and it is said too long", async () => {
     await setWords("q".repeat(18_000));
     for (const s of [
       (await call("synap_orient", {})).standing as never,
@@ -637,11 +645,29 @@ describe("the personality a connected agent wears outside a hand", () => {
       expect(s.text).toContain("- Never delete a client file.");
       expect(s.personality).toEqual({ slug: "reviewer", name: "Reviewer" });
       expect(s.leftOut?.personality).toBe(true);
-      // Passed back, a version would answer `unchanged`: the words never sent.
-      expect(s.version).toBeUndefined();
+      expect(s.how).toContain("too long to send");
+      // `standing` cannot hold them either: never sent there for them.
+      expect(s.how).not.toContain("`standing`");
+      expect(s.version).toEqual(expect.any(String));
       expect(JSON.stringify(s)).not.toContain("qqqq");
     }
     expect(await stamps()).not.toEqual([]);
+    expect(await tooLong()).toBe(true);
+  });
+
+  it("words that only this reply cannot hold: `standing` carries them", async () => {
+    await setWords("q".repeat(8_000));
+    h.replies.synap_orient = JSON.stringify({ pad: "p".repeat(9_000) });
+    const s = (await call("synap_orient", {})).standing as Awaited<
+      ReturnType<typeof read>
+    >;
+    expect(s.text).toContain("- Never delete a client file.");
+    expect(s.leftOut?.personality).toBe(true);
+    expect(s.how).toContain("`standing`");
+    // Passed back, a version would answer `unchanged`: the words never sent.
+    expect(s.version).toBeUndefined();
+    expect((await read()).personality?.instructions).toHaveLength(8_000);
+    expect(await tooLong()).toBe(false);
   });
 });
 

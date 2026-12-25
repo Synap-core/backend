@@ -117,11 +117,13 @@ describe("the personality a connected agent wears", () => {
   const draw = (
     delivery: "turn" | "connects",
     def: typeof worn | null,
-    locale: "en" | "fr" = "en"
+    locale: "en" | "fr" = "en",
+    personalityTooLong?: true
   ): string => {
     h.me = { locale };
     h.reach = {
       agent: { delivery },
+      personalityTooLong,
       unavailable: [],
       hiddenPersonal: 0,
       skills: [],
@@ -152,6 +154,15 @@ describe("the personality a connected agent wears", () => {
     expect(line(en)).toBe("Sent when it starts work");
     expect(line(draw("connects", worn, "fr"))).toBe(
       "Envoyée quand il commence à travailler"
+    );
+  });
+
+  it("says its words are too long to send, never that they are sent", () => {
+    const en = draw("connects", worn, "en", true);
+    expect(line(en)).toBe("Too long to send");
+    expect(en).not.toContain("Sent when it starts work</span>");
+    expect(line(draw("connects", worn, "fr", true))).toBe(
+      "Trop longue pour être envoyée"
     );
   });
 
