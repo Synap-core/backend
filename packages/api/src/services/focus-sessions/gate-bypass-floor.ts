@@ -41,18 +41,37 @@
  * "unmeasured is never passed" stays: the move waits for the grade, and a
  * criterion graded FAIL still holds through the gate as before.
  *
- * A step that FINISHES its record (its `subjectStatus` is a `done` option:
- * an invoice Paid, a newsletter Sent) also needs the proof of the steps the
- * move SKIPS: the gate reads only the step left, so "Send" → "Paid" opened
- * Paid without ever asking "Awaiting payment" for the payment. Only such a
- * step, and only while the record is not there yet: any other forward jump
- * stays free, and a run that follows a record already finished is not what
- * finishes it.
+ * FINISHING THE RECORD (a `done` status: an invoice Paid, a question Answered)
+ * needs the required checks of the steps an agent SKIPPED. The gate reads only
+ * the step left, so "Send" → "Paid" opened Paid without ever asking "Awaiting
+ * payment" for the payment. One rule ({@link finishProof}), whichever way in:
+ * entering a step that is the done status, or whose approved work reaches it
+ * (`onApproved`); passing the gate after that step; setting the record's status
+ * itself (`subject-move-gate.ts`).
+ *
+ * Skipped is what the run's own history says (`stage_history`): a step an
+ * agent's move went over and that was never entered, several small jumps
+ * included. Not skipped: a step a person moved the run over, and the steps
+ * before the one the run was born at.
+ *
+ * A step the run WENT THROUGH with a check that has not passed does not hold
+ * the move (lead, 25 Dec 2026): some checks can never pass (an
+ * invoice of a client with no contract), and the person decides. Their request
+ * says which check is unproven, and the close still names it.
+ *
+ * Free, on purpose: any other forward jump, a step whose own status is `lost`
+ * (dropping a thing skips its work), a record already at that status.
+ * One move the pod makes by itself IS asked, as the agent's: an output
+ * delivered over a skipped step's check no longer files the finish
+ * (`reach-stage-status-effect.ts`), and a later grade does not retry it. The
+ * finish is then asked for by the agent, or made by the person.
  */
 
 import {
   readCriteria,
   resolveStageGate,
+  stageOnApproved,
+  subjectStatusOwner,
   type PlaybookStage,
   type SessionCriterion,
 } from "@synap/playbooks";
@@ -60,7 +79,9 @@ import {
   db,
   focusSessions,
   eq,
+  readSessionStageHistory,
   resolveStatusMoveTarget,
+  type SessionStageHistoryEntry,
 } from "@synap/database";
 import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
 import { findLifecycleOption } from "@synap-core/types/lifecycle";
@@ -135,7 +156,7 @@ export async function refuseAgentGateBypass(
     return `Moving to "${toStage}" would skip the gated stage ${names}. Nothing was changed. Advance into it first — its gate decides whether the run goes on.`;
   }
   return (
-    (await skippedProofOfFinish(session, toStage!)) ??
+    (await finishProof(session, { toStage: toStage! })).refusal ??
     (await ungradedEntryCheck(session, toStage!))
   );
 }
@@ -206,48 +227,101 @@ function howToGrade(c: SessionCriterion): string {
     return `"${c.key}" (post evidence \`${c.check.evidenceKey ?? c.key}\` with synap_evaluate_session)`;
   return c.check.kind === "human"
     ? `"${c.key}" (the person grades it)`
-    : `"${c.key}" (checked in its step)`;
+    : `"${c.key}" (synap_evaluate_session grades it once the run has reached its step)`;
 }
 
 /**
- * The refusal when `toStage` would FINISH the session's record while a
- * required criterion of a step the move skips has not passed (header); else
- * null. The skipped steps are those strictly between, in the process's order:
- * a side step declared after the final one ("Chase") was not skipped.
+ * The steps before `end` an agent took the run over and nobody went through
+ * since: its own moves in the history, plus the one it asks for now. PURE.
  */
-async function skippedProofOfFinish(
-  session: GateBypassFloorInput["session"],
-  toStage: string
-): Promise<string | null> {
+export function skippedSteps(
+  stages: readonly PlaybookStage[],
+  history: readonly SessionStageHistoryEntry[],
+  from: number,
+  end: number
+): Set<string> {
+  const at = (key: string | null | undefined) =>
+    key ? stages.findIndex((s) => s?.key === key) : -1;
+  const over = (a: number, b: number) =>
+    stages.slice(a + 1, Math.max(a + 1, b)).map((s) => s.key);
+  const skipped = new Set<string>(over(from, end));
+  for (const e of history) {
+    // `actor` is the agent's id when an agent drove it, else the person's.
+    if (e.actor !== e.userId)
+      for (const key of over(at(e.fromStage), at(e.stageKey))) skipped.add(key);
+  }
+  for (const e of history) skipped.delete(e.stageKey);
+  for (const key of [...skipped]) if (at(key) >= end) skipped.delete(key);
+  if (from >= 0) skipped.delete(stages[from]!.key);
+  return skipped;
+}
+
+/**
+ * What a move that would FINISH the session's record says about the required
+ * criteria that have not passed (header):
+ *  - `refusal`: some belong to a step an agent skipped;
+ *  - `note`: they all belong to steps the run went through. One line for the
+ *    person's request.
+ * Neither when the move finishes nothing, or everything passed. `toStage`: the
+ * run enters that step. `toStatus`: the record's status is set.
+ */
+export async function finishProof(
+  session: Pick<
+    GateBypassFloorInput["session"],
+    "id" | "currentStage" | "playbookId"
+  >,
+  move: { toStage: string } | { toStatus: string }
+): Promise<{ refusal: string | null; note: string | null }> {
+  const nothing = { refusal: null, note: null };
   const proc = await loadSessionProcess({
     sessionId: session.id,
     playbookId: session.playbookId,
   });
-  if (!proc?.statusProperty) return null;
-  const keys = proc.stages.map((s) => s?.key);
-  const to = keys.indexOf(toStage);
-  const from = session.currentStage ? keys.indexOf(session.currentStage) : -1;
-  const between = to === -1 ? [] : proc.stages.slice(from + 1, to);
-  const entered = proc.stages[to];
-  const value = entered?.subjectStatus?.trim();
-  if (!value || between.length === 0) return null;
+  if (!proc?.statusProperty) return nothing;
+  const { stages } = proc;
+  const at = (key: string | null | undefined) =>
+    key ? stages.findIndex((s) => s?.key === key) : -1;
+  const from = at(session.currentStage);
 
   const [row] = await db
     .select({
       userId: focusSessions.userId,
       criteria: focusSessions.criteria,
+      stageHistory: focusSessions.stageHistory,
       subjectEntityId: focusSessions.subjectEntityId,
       workspaceId: focusSessions.workspaceId,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, session.id))
     .limit(1);
-  if (!row?.subjectEntityId) return null;
-  const skippedKeys = new Set(between.map((s) => s?.key));
+  if (!row?.subjectEntityId) return nothing;
+
+  // The values this move can reach, and the step they end at.
+  let reaches: Array<string | null>;
+  let end: number;
+  let droppedAs: string | undefined;
+  if ("toStatus" in move) {
+    const owner = subjectStatusOwner(stages, move.toStatus);
+    if (!owner) return nothing;
+    reaches = [move.toStatus];
+    // Reached by the step's approved work: that work's checks count too.
+    end = at(owner.ownerKey) + (owner.via === "reach" ? 1 : 0);
+  } else {
+    end = at(move.toStage);
+    if (end === -1) return nothing;
+    const entered = stages[end];
+    droppedAs = entered?.subjectStatus?.trim();
+    reaches = [
+      droppedAs || null,
+      resolveStageGate(entered) ? stageOnApproved(stages[from]) : null,
+      ...[entered, ...stages.slice(from + 1, end)].map(stageOnApproved),
+    ];
+  }
+  const before = new Set(stages.slice(0, end).map((s) => s?.key));
   const required = readCriteria(row.criteria).filter(
-    (c) => !!c.stageKey && skippedKeys.has(c.stageKey) && c.required !== false
+    (c) => !!c.stageKey && before.has(c.stageKey) && c.required !== false
   );
-  if (required.length === 0) return null;
+  if (!reaches.some(Boolean) || required.length === 0) return nothing;
 
   const profile = proc.profileSlug
     ? await readSubjectProfile(proc.profileSlug, row.workspaceId)
@@ -257,19 +331,46 @@ async function skippedProofOfFinish(
     ...(profile?.profileKind === "role" ? { role: proc.profileSlug } : {}),
     workspaceId: row.workspaceId,
   });
-  if (!subject.ok || subject.target.current === value) return null;
-  const option = findLifecycleOption(subject.target.lifecycle, value);
-  if (option?.category !== "done") return null;
+  if (!subject.ok) return nothing;
+  const { lifecycle, current } = subject.target;
+  const categoryOf = (v: string | null | undefined) =>
+    findLifecycleOption(lifecycle, v)?.category;
+  if (categoryOf(droppedAs) === "lost") return nothing;
+  if (!reaches.some((v) => v !== current && categoryOf(v) === "done"))
+    return nothing;
 
   const verdicts = await verdictsOf(session.id, row);
   const unproven = required.filter((c) => verdicts.get(c.key) !== "pass");
-  if (unproven.length === 0) return null;
-  const steps = between
-    .filter((s) => unproven.some((c) => c.stageKey === s?.key))
+  if (unproven.length === 0) return nothing;
+  const skipped = skippedSteps(
+    stages,
+    readSessionStageHistory(row.stageHistory),
+    from,
+    end
+  );
+  const overSkipped = unproven.filter((c) => skipped.has(c.stageKey!));
+  if (overSkipped.length === 0) {
+    const said = unproven.map((c) => `"${clip(c.statement)}"`).join("; ");
+    return {
+      refusal: null,
+      note: `${unproven.length === 1 ? "One check is" : `${unproven.length} checks are`} unproven: ${said}.`,
+    };
+  }
+  const steps = stages
+    .filter((s) => overSkipped.some((c) => c.stageKey === s?.key))
     .map((s) => `"${s.name ?? s.key}"`)
     .join(", ");
-  return `Stage "${entered?.name ?? toStage}" finishes the record, and the move skips ${steps}, whose required checks have not passed: ${unproven.map(howToGrade).join(", ")}. Nothing was changed. Go through the skipped step, or prove its check, then move again.`;
+  return {
+    refusal: `This can finish the record, and it skips ${steps}, whose required checks have not passed: ${overSkipped.map(howToGrade).join(", ")}. Nothing was changed. Go through the skipped step or prove its check, then move again; a person can make this move by hand.`,
+    note: null,
+  };
 }
+
+/** A check's statement, short enough for one line of a request. */
+const clip = (s: string): string => {
+  const t = s.trim().replace(/\s+/g, " ").replace(/\.$/, "");
+  return t.length > 120 ? `${t.slice(0, 119)}…` : t;
+};
 
 /**
  * What a FORWARD move from the current stage to `toStage` walks past, read from

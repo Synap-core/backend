@@ -389,6 +389,8 @@ export async function moveStatus(
   // treat it so); server code, a replay and a session's birth move already
   // run the session's own lifecycle.
   let gateEntries: GatedStageEntry[] | null = null;
+  /** The checks a finishing move leaves unproven, for the person's request. */
+  let unproven: string | undefined;
   if (agent && !input.approvedProposalId && !input.atSessionBirth) {
     // Dynamic: the advance door reaches this door back (its subject write).
     const { planSubjectMoveGates } =
@@ -398,6 +400,7 @@ export async function moveStatus(
       role: target.role ?? null,
       property: target.lifecycle.propertySlug,
       to,
+      userId: input.actor.userId,
     });
     if (plan.kind === "refused") {
       return {
@@ -408,6 +411,7 @@ export async function moveStatus(
       };
     }
     if (plan.kind === "enter") gateEntries = plan.entries;
+    unproven = plan.unproven;
   }
 
   const governanceWorkspaceId = target.workspaceId ?? input.workspaceId ?? null;
@@ -528,11 +532,13 @@ export async function moveStatus(
       forcePropose: podProposes ? true : input.forcePropose,
       ...(podProposes ? { machineAuthor: input.proposeAs } : {}),
       ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
-      reasoning:
+      reasoning: [
         input.reason ??
-        (reopens
-          ? reopensSentence(target.lifecycle, target.current, to)
-          : `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`),
+          (reopens
+            ? reopensSentence(target.lifecycle, target.current, to)
+            : `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`),
+        ...(unproven ? [unproven] : []),
+      ].join(" "),
       sessionId: input.sessionId ?? undefined,
       data,
     };
