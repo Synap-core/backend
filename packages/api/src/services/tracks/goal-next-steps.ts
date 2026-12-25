@@ -268,7 +268,8 @@ async function moversOf(
     : { playbooks: [], missing: [] };
   const usable = (p: CriterionPlaybook) =>
     p.blocked === null || (p.blocked === "record" && !!p.record);
-  const own = read.playbooks.filter((p) => p.why !== "suggested");
+  // The goal's own playbook moves only the checks no other is named for.
+  const own = read.playbooks.filter((p) => p.moves.includes(criterionKey));
   // Named only where a person can act on it. One this caller may not start, or
   // that is here and not theirs to see, is said to exist, never by its name.
   const where = read.missing.flatMap((m) =>
@@ -295,7 +296,9 @@ async function moversOf(
   const offered =
     own.length + persons.length > 0
       ? own.filter(usable)
-      : read.playbooks.filter(usable).slice(0, 1);
+      : read.playbooks
+          .filter((p) => p.why === "suggested" && usable(p))
+          .slice(0, 1);
   if (offered.length === 0) return { start: [], persons, spent: false };
   const ids = offered.map((p) => p.id);
   const db = await getDb();

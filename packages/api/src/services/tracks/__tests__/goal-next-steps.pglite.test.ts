@@ -387,6 +387,29 @@ describe("reading an open goal names its next step", () => {
     ).toEqual(["leads-match", "deals-won", "signed"]);
   });
 
+  it("the goal's own playbook never stands in for the ones a check names", async () => {
+    const own = await project();
+    const id = await goal({
+      projectId: own.id,
+      criteria: CHECKS.slice(0, 1),
+    });
+    await q(`update project_tracks set playbook_id = $2 where id = $1`, [
+      id,
+      win,
+    ]);
+    for (const playbookId of [positioning, qualify]) {
+      await session(id, {
+        playbookId,
+        status: "closed",
+        keys: ["leads-match"],
+      });
+    }
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.call).toBeUndefined();
+    expect(JSON.stringify(nextSteps)).toContain("each playbook had its turn");
+    expect(JSON.stringify(nextSteps)).not.toContain("Win a deal");
+  });
+
   it("each other playbook says what its own start changes in the call", async () => {
     const caption = await playbook("Draft the caption");
     await q(`update playbooks set executor = 'generate' where id = $1`, [
