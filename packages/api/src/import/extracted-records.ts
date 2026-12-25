@@ -68,8 +68,11 @@
  *      title is the model's stand-in for the note itself ("Hashguard white
  *      paper: why and technical approach" for "Hashguard white", its four
  *      facts hanging off it). It is not made: its links go to the note, and
- *      its description, when it is its own, is added to the note's (never
- *      lost, `describeSourceNote`). An idea of the note that nothing else hangs off ("Quantum
+ *      its description, when it is its own, is added to the note's
+ *      (`describeSourceNote`) if it speaks for the whole note: the note is
+ *      short, or the folded passage covers most of it (`summarisesNote`).
+ *      What a fragment of a long note says is not the note's description.
+ *      An idea of the note that nothing else hangs off ("Quantum
  *      computing risk to Hashguard encryption") is not a restatement.
  *      A record of ANY kind (but a named one: a person, an organisation, a
  *      place, a link is a node others link to) whose passage covers most of
@@ -93,6 +96,9 @@
  *      never kept or repaired. A verified passage is the record's body
  *      (a copy rule 2 would take out is wanted here: the record then holds
  *      its source text). A record with none is "hollow" and counted.
+ *      The model's own `content` is a body only when it too is in the note
+ *      (`isInNote`): a paraphrase or a translation is not the note's, so
+ *      it is left out and, like a description, makes no record by itself.
  *   8. NO INVENTION (round 21: research "concluded / medium", decisions
  *      "accepted", industry "Other"). After the AI, a status, confidence or
  *      verdict field is dropped unless the excerpt states its value, so the
@@ -222,6 +228,8 @@ export interface ExtractedRecordVerdict {
    * already holds the record.
    */
   describedOnly?: boolean;
+  /** A folded record's description may go to the note (rule 6). */
+  summarisesNote?: boolean;
   /** Its body or description copied a section of the source (dropped). */
   copiedSection: boolean;
 }
@@ -506,6 +514,11 @@ function namingPassage(title: string, source: SourceText): string | undefined {
   );
 }
 
+/** Is `text` the note's own words (whitespace collapsed)? Pure. */
+export function isInNote(text: string, source: SourceText): boolean {
+  return source.collapsed.includes(collapse(text));
+}
+
 /**
  * The model's quoted passage when it IS in the note (whitespace collapsed,
  * otherwise verbatim), else undefined (rule 7). Never repaired: a passage
@@ -520,6 +533,22 @@ export function verifiedExcerpt(
   const flat = collapse(excerpt);
   if (flat.length < EXCERPT_MIN_CHARS) return undefined;
   return source.collapsed.includes(flat) ? excerpt.trim() : undefined;
+}
+
+/**
+ * Does what was said of a folded record speak for the whole note (rule 6)?
+ * In a short note, yes. In a longer one only when the record's passage covers
+ * most of it: otherwise it is about one part. Pure.
+ */
+function speaksForNote(
+  passage: string | undefined,
+  source: SourceText
+): boolean {
+  const noteLength = source.collapsed.length;
+  if (noteLength <= SHORT_FILE_NOTE_MAX_CHARS) return true;
+  return (
+    collapse(passage ?? "").length / noteLength >= FILE_NOTE_RESTATEMENT_SHARE
+  );
 }
 
 /**
@@ -1875,6 +1904,14 @@ export function reviewExtractedRecord(
     properties = fitted.properties;
     if (!description) description = lifted = fitted.description;
   }
+  // 7. A body drawn out of a note is the note's words. One the model wrote
+  // (a paraphrase, a translation) is left out; the verified passage then
+  // takes its place. Without a note made here it may be the only copy.
+  const bodyRewritten =
+    context.sourceTitle !== undefined &&
+    content !== undefined &&
+    !isInNote(content, source);
+  if (bodyRewritten) content = undefined;
   let urlKey: string | undefined;
   if (URL_KINDS.has(slug)) {
     const key = urlRecordKey(properties.url) ?? urlRecordKey(properties.link);
@@ -1961,6 +1998,7 @@ export function reviewExtractedRecord(
       slug,
       ...(retypedFrom ? { retypedFrom } : {}),
       ...(description ? { description } : {}),
+      ...(speaksForNote(passage, source) ? { summarisesNote: true } : {}),
       excerptRejected,
       inventedFields,
       properties,
@@ -1970,14 +2008,16 @@ export function reviewExtractedRecord(
     };
   }
   // A description is the AI's text, not the note's: alone it makes no record
-  // out of a note.
+  // out of a note, and neither does a body the AI wrote.
   // Not the product rule 4 made of a company: the note names it.
   const namedProduct =
     slug !== "note" &&
     retypedFrom !== undefined &&
     ORGANISATION_KINDS.has(retypedFrom);
   const describedOnly =
-    ownDescription && context.sourceTitle !== undefined && !namedProduct;
+    (ownDescription || bodyRewritten) &&
+    context.sourceTitle !== undefined &&
+    !namedProduct;
   const own =
     !strippedCopy &&
     (Boolean(content) ||

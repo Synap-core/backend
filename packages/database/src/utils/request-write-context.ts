@@ -38,6 +38,7 @@ import {
 } from "@synap/governance-policy/grants";
 import {
   parseModelProvider,
+  normalizeClient,
   parseReportedModel,
   type ModelProviderSlug,
 } from "@synap-core/types/agents";
@@ -91,6 +92,8 @@ export interface RequestWriteContext {
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
   readonly supersedes?: SupersedesSlot;
+  /** What the calling client names itself (`X-Synap-Client`, see below). */
+  readonly clientName?: string;
   /** The notices a write's transaction holds until it commits (see below). */
   readonly heldNotices?: HeldNotices;
 }
@@ -1231,4 +1234,24 @@ export async function sendOrHoldNotice(
   const held = storage.getStore()?.heldNotices;
   if (held) held.queue.push(notice);
   else await notice();
+}
+
+// ═══ Concern: CLIENT NAME (K2 W3b) ═══════════════════════════════════════
+//
+// What the client says it is (`X-Synap-Client`), entered by the MCP door.
+// `synap_standing` labels its served stamp with it. Self-declared: it names a
+// delivery channel and nothing else, never an access decision.
+
+/** Run `fn` with the client's own name recorded; an unusable value enters none. */
+export function runWithClientName<T>(
+  raw: string | null | undefined,
+  fn: () => T
+): T {
+  const clientName = normalizeClient(raw);
+  return clientName ? runWithPatch({ clientName }, fn) : fn();
+}
+
+/** The calling client's `<name>/<version>`, when it names itself. */
+export function getRequestClientName(): string | undefined {
+  return storage.getStore()?.clientName;
 }

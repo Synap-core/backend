@@ -66,6 +66,7 @@ import type {
   SlotAnswerValue,
 } from "@synap/playbooks";
 import {
+  askPromptOf,
   askFingerprint,
   askOptionKey,
   buildAskSnapshot,
@@ -400,10 +401,9 @@ export async function answerExpectedOutput(
         return { status: "ask_changed" };
       }
 
-      // The question the person was SHOWN: a confirm's own prompt outranks the
+      // The question the person was SHOWN: the ask's own prompt outranks the
       // slot's `why` (the reason it is owed), which is only the fallback.
-      const prompt =
-        before.ask?.mode === "confirm" ? before.ask.prompt?.trim() : undefined;
+      const prompt = askPromptOf(before.ask);
       const question = prompt || before.why?.trim() || params.question?.trim();
       const declined = isDeclinedValue(params.value);
       const answer: SlotAnswer = {

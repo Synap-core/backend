@@ -13,21 +13,9 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-  addToast,
-} from "@heroui/react";
+import { Button, addToast } from "@heroui/react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  MoreHorizontal,
-  Plug,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { navWord } from "../../components/copy";
@@ -38,6 +26,11 @@ import {
 } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { ConnectionMenu } from "../../../_lib/connections/connection-menu";
+import {
+  controlsOf,
+  type ConnectionAction,
+} from "../../../_lib/connections/connection-model";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ServiceMark } from "../../../_lib/object/service-mark";
 import { PageFallback, PageShell } from "../../components/page-header";
@@ -63,6 +56,7 @@ import { toneOfState, type CardState } from "./source-list-model";
 export function FeedSourcePage({
   id,
   state,
+  actions,
   serviceCrumb,
   extras,
 }: {
@@ -71,6 +65,8 @@ export function FeedSourcePage({
   extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
+  /** The moves the server offers this caller (`connectors.connection`). */
+  actions: readonly ConnectionAction[];
   /** Its state from the `connectors.sources` row. */
   state: CardState;
 }) {
@@ -179,30 +175,10 @@ export function FeedSourcePage({
             label: tList(`state.${state}`),
           },
           overflow: (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="md"
-                  aria-label={tPage("feed.more")}
-                  title={tPage("feed.more")}
-                >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={tPage("feed.more")}>
-                <DropdownItem
-                  key="remove"
-                  className="text-danger"
-                  color="danger"
-                  onPress={() => setRemoving(true)}
-                >
-                  {tPage("feed.remove")}
-                </DropdownItem>
-              </DropdownMenu>
-            </Dropdown>
+            <ConnectionMenu
+              controls={controlsOf(actions)}
+              handlers={{ remove: () => setRemoving(true) }}
+            />
           ),
           breadcrumb: [
             ...crumbs,
