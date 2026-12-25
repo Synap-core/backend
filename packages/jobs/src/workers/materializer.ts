@@ -185,7 +185,13 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
 
   const proposal = await sharedDb.query.proposals.findFirst({
     where: eq(proposals.id, sourceProposalId),
-    columns: { id: true, status: true, workspaceId: true, agentUserId: true },
+    columns: {
+      id: true,
+      status: true,
+      workspaceId: true,
+      agentUserId: true,
+      data: true,
+    },
   });
 
   if (!proposal) {
@@ -214,6 +220,19 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
     logger.error(
       { sourceProposalId, status: proposal.status, eventType, subjectId },
       "REFUSED materialization: proposal is not approved."
+    );
+    return;
+  }
+
+  // The yes names the event it handed over (the catch-all executor). A job of
+  // another event belongs to an earlier try of the same yes, and may hold an
+  // older text: the later job makes the change, once.
+  const handedOver = (proposal.data as { validatedEventId?: unknown } | null)
+    ?.validatedEventId;
+  if (typeof handedOver === "string" && handedOver !== job.data.eventId) {
+    logger.info(
+      { sourceProposalId, eventId: job.data.eventId, handedOver },
+      "Materialize job of an earlier approval: left to the later one"
     );
     return;
   }

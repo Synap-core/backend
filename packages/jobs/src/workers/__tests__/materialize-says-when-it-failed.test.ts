@@ -187,6 +187,38 @@ describe("a write that is done", () => {
   });
 });
 
+describe("a request approved twice", () => {
+  const EVENT = "33333333-3333-4333-8333-333333333333"; // this job's
+  const approvedBy = (validatedEventId?: string) => {
+    h.proposal = {
+      id: "p-1",
+      status: "approved",
+      workspaceId: null,
+      data: validatedEventId ? { validatedEventId } : {},
+    };
+  };
+
+  it("is made by the job of the yes that counts, once", async () => {
+    approvedBy("44444444-4444-4444-8444-444444444444");
+    await expect(
+      run("link/create", LINK, { retryCount: 1, retryLimit: 3 })
+    ).resolves.toBeUndefined();
+    expect(h.insert).not.toHaveBeenCalled();
+    expect(completed).not.toHaveBeenCalled();
+    expect(recorded).not.toHaveBeenCalled();
+
+    approvedBy(EVENT);
+    await run("link/create", LINK);
+    expect(h.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("a request that names no event is made as before", async () => {
+    approvedBy();
+    await run("link/create", LINK);
+    expect(h.insert).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a worker that comes before the yes is noted", () => {
   it("looks again, and writes only once it reads approved", async () => {
     for (const status of ["pending", "approval_failed"]) {

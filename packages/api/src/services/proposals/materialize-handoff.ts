@@ -13,7 +13,11 @@ export function noteHandoff(eventId: string, job: Promise<unknown>): void {
   sending.set(eventId, job);
 }
 
-/** The approval: throws when this event's job could not be queued. */
+/**
+ * The approval: throws when this event's job could not be queued. Finds nothing,
+ * and passes, when no hook noted the event: the hook notes it while the event
+ * is being written, so before the approval can ask.
+ */
 export async function handoffOf(eventId: string): Promise<void> {
   const job = sending.get(eventId);
   sending.delete(eventId);
