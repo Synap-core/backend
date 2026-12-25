@@ -414,7 +414,8 @@ export function matchScopeNote(p: {
 async function alsoStartable(p: {
   userId: string;
   agentUserId?: string | null;
-  offered: readonly string[];
+  /** The ranked rows the reply already carries. */
+  ranked: ReadonlyArray<{ id: string }>;
 }) {
   const { readStartables, startableLine, startableRow } =
     await import("../../../services/playbooks/startable.js");
@@ -427,30 +428,33 @@ async function alsoStartable(p: {
   }
   if (!found) return undefined;
   const rest = (rows: typeof found.goals) =>
-    rows.filter((r) => !p.offered.includes(r.id));
+    rows.filter((r) => !p.ranked.some((m) => m.id === r.id));
   const goals = rest(found.goals);
   const work = rest(found.work);
   if (goals.length + work.length === 0) return undefined;
+  const listedGoals = goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
+    ...startableRow(g),
+    ...paramsOf(g.params),
+  }));
   // One line a playbook, "id name: what it is for": there can be a hundred,
-  // and the reply is capped whole. Over the budget the "for" goes first, so
-  // every NAME is still offered; then the last names, counted.
+  // and the reply is capped whole. What the rest of the reply leaves is their
+  // budget: the "for" shortens first, so every NAME is still offered; then
+  // the last names go, counted.
+  const size = (v: unknown) => JSON.stringify(v).length;
+  const budget = ALSO_REPLY_BUDGET - size(p.ranked) - size(listedGoals);
   const lines = (cap: number) =>
     work.map((w) => {
       const line = cap > 0 ? startableLine(w.description, cap) : undefined;
       return `${w.id} ${w.name}${line ? `: ${line}` : ""}`;
     });
-  const fits = (rows: string[]) =>
-    JSON.stringify(rows).length <= ALSO_WORK_BUDGET;
-  let listed = lines(ALSO_WORK_LINE_CAP);
-  if (!fits(listed)) listed = lines(0);
-  while (!fits(listed)) listed.pop();
+  const listed =
+    ALSO_WORK_LINE_CAPS.map(lines).find((rows) => size(rows) <= budget) ??
+    lines(0);
+  while (listed.length > 0 && size(listed) > budget) listed.pop();
   return {
     howTo:
       "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. `work` they asked for: start it now, synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: after their yes, synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.",
-    goals: goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
-      ...startableRow(g),
-      ...paramsOf(g.params),
-    })),
+    goals: listedGoals,
     work: listed,
     ...(goals.length > ALSO_GOALS_LISTED
       ? { moreGoals: goals.length - ALSO_GOALS_LISTED }
@@ -461,10 +465,10 @@ async function alsoStartable(p: {
   };
 }
 
-/** The "what it is for" of a listed playbook, in characters. */
-const ALSO_WORK_LINE_CAP = 60;
-/** The listed playbooks together, in characters (`REPLY_CAP_CHARS` is the reply's). */
-const ALSO_WORK_BUDGET = 8_000;
+/** The "what it is for" of a listed playbook, in characters: the longest that fits. */
+const ALSO_WORK_LINE_CAPS = [60, 40, 25];
+/** The whole reply but its notes; `REPLY_CAP_CHARS` caps it at 16,000. */
+const ALSO_REPLY_BUDGET = 14_000;
 const ALSO_GOALS_LISTED = 24;
 
 /** A goal template's questions, by name: what `params` answers. */
@@ -1133,7 +1137,7 @@ export const buildHandlers = {
       ? await alsoStartable({
           userId,
           agentUserId,
-          offered: result.map((r) => r.id),
+          ranked: result,
         })
       : undefined;
     // Only reshape in the AMBIGUOUS case (auto-picked among several member
