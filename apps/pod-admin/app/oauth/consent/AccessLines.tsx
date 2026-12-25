@@ -58,7 +58,8 @@ function joinNodes(nodes: readonly ReactNode[], last: string): ReactNode {
 /** A place's name, and on the app page a door to it. */
 function PlaceName({ part, door }: { part: PlacePart; door: boolean }) {
   const name = partWords(part);
-  if (!door || part.gone) return <>{name}</>;
+  // The pod place is no object: it has no page to open.
+  if (!door || part.gone || part.kind === "podPlace") return <>{name}</>;
   return (
     <Link
       href={`/open/${part.kind}/${encodeURIComponent(part.id)}`}

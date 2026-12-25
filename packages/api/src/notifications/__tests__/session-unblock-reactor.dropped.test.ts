@@ -46,8 +46,7 @@ vi.mock("../NotificationService.js", () => ({
   NotificationService: { create: h.create },
 }));
 
-const { sessionUnblockNotifyReactor } =
-  await import("../session-unblock-reactor.js");
+const { hearUnblock } = await import("../../__tests__/hear-unblock.js");
 
 const CLOSED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DEPENDENT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -103,7 +102,7 @@ describe("session-unblock-notify — a dropped blocker is not an unblocking", ()
     "stays SILENT when the last blocker ended %s without delivering",
     async (status) => {
       feed(status);
-      await sessionUnblockNotifyReactor.handler(payload, {} as never);
+      await hearUnblock(payload);
       expect(h.create).not.toHaveBeenCalled();
     }
   );
@@ -112,7 +111,7 @@ describe("session-unblock-notify — a dropped blocker is not an unblocking", ()
   // still announces, so the silence above is the rule, not a broken harness.
   it("still announces when the last blocker CLOSED (delivered)", async () => {
     feed("closed");
-    await sessionUnblockNotifyReactor.handler(payload, {} as never);
+    await hearUnblock(payload);
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.create.mock.calls[0]![0]).toMatchObject({
       type: "session.unblocked",

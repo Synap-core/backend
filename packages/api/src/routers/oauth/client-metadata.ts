@@ -48,6 +48,7 @@ import {
   type RequestedKindGroup,
 } from "@synap/database/schema";
 import {
+  isPodPlaceWritePermission,
   KindsRequestError,
   permissionsForKinds,
 } from "@synap-core/types/grants";
@@ -144,6 +145,14 @@ export interface ValidatedClientMetadataDocument {
    */
   requestedPodWide: string[];
   /**
+   * The ones declared at the POD PLACE too (`synap_requests[].podPlace:
+   * true`, decision 097415a5): a subset of `requestedPermissions`, each a
+   * write on the pod-place list (`isPodPlaceWritePermission`). Additive: the
+   * write is still offered per space, and a pod that does not know the key
+   * ignores it.
+   */
+  requestedPodPlace: string[];
+  /**
    * The entries that list their kinds (decision 51ad8d1e F4), as declared:
    * `{permission: "entity.read", kinds: ["note", "task"]}`, kinds each once.
    * `requestedPermissions` holds them expanded per kind (D4); this keeps the
@@ -234,6 +243,35 @@ function requestScope(permission: string, scope: unknown): "space" | "pod" {
     );
   }
   return "pod";
+}
+
+/**
+ * One `synap_requests[].podPlace` (decision 097415a5): absent or `false`
+ * (spaces only, as before) or `true` (offered at the POD PLACE too, the rows
+ * in no space, besides the spaces). An ADDITIVE key, not a `scope` value: a
+ * pod that does not know it ignores it and offers the write per space. `true`
+ * is accepted ONLY on a write of the pod-place list
+ * (`isPodPlaceWritePermission`), never on a read, never with `scope: "pod"`
+ * (a pod-wide read is its own place); a document asking otherwise is
+ * refused, as an invalid permission is.
+ */
+function requestPodPlace(
+  permission: string,
+  podPlace: unknown,
+  scope: "space" | "pod"
+): boolean {
+  if (podPlace === undefined || podPlace === false) return false;
+  if (podPlace !== true) {
+    throw new ClientMetadataError(
+      `synap_requests podPlace must be true or false (for ${permission})`
+    );
+  }
+  if (scope === "pod" || !isPodPlaceWritePermission(permission)) {
+    throw new ClientMetadataError(
+      `synap_requests: "${permission}" cannot be asked at the pod place: only a write on the pod-place list can (entity[.<kind>].create|update, view.create|update|update_content, document.create|update, relation.create), never with scope "pod"`
+    );
+  }
+  return true;
 }
 
 /**
@@ -416,6 +454,8 @@ export function validateClientMetadataDocument(
   const requestedReasons = new Map<string, string>();
   // Each permission's scope as first declared: "space" (default) or "pod".
   const scopeOf = new Map<string, "space" | "pod">();
+  // The permissions declared at the pod place too (any entry naming it).
+  const podPlaceOf = new Set<string>();
   // The entries that list their kinds, as declared (F4).
   const requestedKindGroups: RequestedKindGroup[] = [];
   if (d.synap_requests !== undefined) {
@@ -433,7 +473,10 @@ export function validateClientMetadataDocument(
           "each synap_requests entry must be an object"
         );
       }
-      const { permission, reason, scope, kinds } = r as Record<string, unknown>;
+      const { permission, reason, scope, kinds, podPlace } = r as Record<
+        string,
+        unknown
+      >;
       if (typeof permission !== "string") {
         throw new ClientMetadataError(
           "each synap_requests entry needs a permission string"
@@ -470,6 +513,7 @@ export function validateClientMetadataDocument(
           );
         }
         scopeOf.set(one, asked);
+        if (requestPodPlace(one, podPlace, asked)) podPlaceOf.add(one);
         if (!requestedPermissions.includes(one)) {
           requestedPermissions.push(one);
           const shown = typeof reason === "string" ? displayReason(reason) : "";
@@ -508,6 +552,7 @@ export function validateClientMetadataDocument(
     requestedPodWide: requestedPermissions.filter(
       (p) => scopeOf.get(p) === "pod"
     ),
+    requestedPodPlace: requestedPermissions.filter((p) => podPlaceOf.has(p)),
     requestedKindGroups,
     requestedReasons: Object.fromEntries(requestedReasons),
     requestedTemplates,

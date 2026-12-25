@@ -92,7 +92,8 @@
                     },
                     "workspaceIds": {
                       "type": ["array", "null"],
-                      "items": { "type": "string" }
+                      "items": { "type": "string" },
+                      "description": "The spaces the scope is limited to (null = not limited). Exactly `[\"00000000-0000-0000-0000-000000000000\"]` is the pod place: an app's writes at the rows in no space."
                     },
                     "projectIds": {
                       "type": ["array", "null"],
@@ -208,8 +209,8 @@
                 },
                 "place": {
                   "type": "string",
-                  "enum": ["pod", "spaces", "anywhere"],
-                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
+                  "enum": ["pod", "podPlace", "spaces", "anywhere"],
+                  "description": "`pod`: reads everywhere in the pod (an app's pod-wide reads); `podPlace`: writes at the pod place, the rows in no space (an app's); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
                 },
                 "spaces": {
                   "type": "array",
@@ -11421,7 +11422,7 @@
       "get": {
         "tags": ["Auth"],
         "summary": "What the calling credential holds, by place",
-        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
+        "description": "Returns the calling credential's own grant — the one the pod enforces on this request — as parts of permissions, each with the place it reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), `podPlace` (an app's writes at the pod place, the rows in no space), `spaces` (named, with their names) or `anywhere`. An app reads it to say what it can see. Read-only; never another credential's grant. 403 for a caller with no key (a signed-in session holds the person's own reach, not a grant).",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {
