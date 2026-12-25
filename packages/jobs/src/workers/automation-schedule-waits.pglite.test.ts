@@ -386,12 +386,36 @@ describe("the schedule coverage pass", () => {
     const paused = await cronAutomation({ status: "paused" });
 
     expect(await coverScheduleWaits()).toEqual({ checked: 1, armed: 1 });
-    expect(await coverScheduleWaits()).toEqual({ checked: 1, armed: 0 });
+    // Nothing lacks a Wait now: the pass reads nothing.
+    expect(await coverScheduleWaits()).toEqual({ checked: 0, armed: 0 });
 
     const ws = await waitsOf(id);
     expect(ws).toHaveLength(1);
     expect(ws[0]).toMatchObject({ state: "waiting", origin: "schedule" });
     expect(ws[0]!.then.params.slot).toBe(SLOT_ISO);
     expect(await waitsOf(paused)).toEqual([]);
+  });
+
+  it("does not read or touch an automation that already waits on its slot", async () => {
+    const waiting = await cronAutomation();
+    const waitId = await armSlot(waiting);
+    const lacking = await cronAutomation();
+    // A Wait on another slot does not count: this one is re-armed.
+    const stale = await cronAutomation();
+    await armScheduleWait(db, {
+      automationId: stale,
+      ownerId: OWNER,
+      workspaceId: SPACE,
+      slot: new Date(Date.parse(LATER)),
+    });
+    const before = await waitsOf(waiting);
+
+    // checked counts only what lacks a Wait on its slot (non-vacuity: 2, not 3).
+    expect(await coverScheduleWaits()).toEqual({ checked: 2, armed: 2 });
+
+    expect(await waitsOf(waiting)).toEqual(before);
+    expect((await waitsOf(waiting))[0]!.id).toBe(waitId);
+    expect(await waitsOf(lacking)).toHaveLength(1);
+    expect(await waitsOf(stale)).toHaveLength(2);
   });
 });

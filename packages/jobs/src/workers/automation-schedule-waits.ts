@@ -32,10 +32,14 @@ import {
   eq,
   gt,
   isNotNull,
+  drizzleSql,
+  exists,
+  not,
   armScheduleWait,
   sameScheduleSlot,
   scheduleWaitSlotOf,
-  waitingScheduleWaits,
+  uuidFromTextSql,
+  waits,
   SCHEDULE_WAIT_ORIGIN,
 } from "@synap/database";
 import { getBoss } from "@synap/events";
@@ -59,13 +63,12 @@ export const SCHEDULE_WAIT_LEASE_SECONDS = 120;
 type AutomationRow = typeof automations.$inferSelect;
 
 /** Why a slot no longer stands: the Wait's `superseded` code. */
+export type ScheduleSlotGone =
+  "automation_gone" | "not_active" | "not_cron" | "slot_moved" | "rule_expired";
+
 export type ScheduleSlotStanding =
-  | "stands"
-  | "automation_gone"
-  | "not_active"
-  | "not_cron"
-  | "slot_moved"
-  | "rule_expired";
+  | { stands: true; automation: AutomationRow }
+  | { stands: false; why: ScheduleSlotGone };
 
 /**
  * Does this slot still stand: the automation still active and cron, its
@@ -78,18 +81,21 @@ export async function scheduleSlotStanding(
   slot: Date,
   now: Date
 ): Promise<ScheduleSlotStanding> {
-  if (!automation) return "automation_gone";
-  if (automation.status !== "active") return "not_active";
-  if (automation.triggerType !== "cron") return "not_cron";
-  if (!sameScheduleSlot(automation.nextRunAt, slot)) return "slot_moved";
+  if (!automation) return { stands: false, why: "automation_gone" };
+  if (automation.status !== "active")
+    return { stands: false, why: "not_active" };
+  if (automation.triggerType !== "cron")
+    return { stands: false, why: "not_cron" };
+  if (!sameScheduleSlot(automation.nextRunAt, slot))
+    return { stands: false, why: "slot_moved" };
   const ruleId = ruleIdOfAutomation(automation.metadata);
   if (
     ruleId &&
     (await loadExpiredRuleIds([automation.metadata], now)).has(ruleId)
   ) {
-    return "rule_expired";
+    return { stands: false, why: "rule_expired" };
   }
-  return "stands";
+  return { stands: true, automation };
 }
 
 /**
@@ -115,12 +121,12 @@ export const scheduleRunFlowWaitEffect: WaitEffectOutside = {
       .where(eq(automations.id, automationId))
       .limit(1);
     const standing = await scheduleSlotStanding(automation, slot, now);
-    if (standing !== "stands" || !automation) {
-      return { status: "lost", outcomeCode: standing };
+    if (!standing.stands) {
+      return { status: "lost", outcomeCode: standing.why };
     }
     const handled = await fireScheduledSlot({
       boss: getBoss(),
-      automation,
+      automation: standing.automation,
       slot,
       now,
       via: "wait",
@@ -148,8 +154,10 @@ const COVER_PAGE = 500;
  * THE `schedule` COVERAGE PASS (registered by apps/api on the waits tick):
  * every active cron automation with a slot, whose rule has not expired, and
  * that has no waiting Wait on THAT slot, gets one. A waiting Wait on another
- * slot does not count (it ends `superseded` when it comes). Idempotent: a
- * second pass finds every slot armed and writes nothing.
+ * slot does not count (it ends `superseded` when it comes). The query reads
+ * only the automations lacking that Wait, so a pass costs what is missing,
+ * not the number of automations. Idempotent: a second pass finds nothing.
+ * `checked` counts the automations found lacking a Wait.
  */
 export async function coverScheduleWaits(
   now: Date = new Date()
@@ -159,16 +167,18 @@ export async function coverScheduleWaits(
   let after: string | null = null;
   for (;;) {
     const page: Array<
-      Pick<
-        AutomationRow,
-        "id" | "createdBy" | "workspaceId" | "nextRunAt" | "metadata"
-      >
+      Pick<AutomationRow, "id" | "createdBy" | "workspaceId" | "metadata"> & {
+        nextRunAt: Date;
+      }
     > = await db
       .select({
         id: automations.id,
         createdBy: automations.createdBy,
         workspaceId: automations.workspaceId,
-        nextRunAt: automations.nextRunAt,
+        // Typed non-null: the query below keeps only rows with a slot.
+        nextRunAt: drizzleSql<Date>`${automations.nextRunAt}`.mapWith(
+          automations.nextRunAt
+        ),
         metadata: automations.metadata,
       })
       .from(automations)
@@ -177,6 +187,25 @@ export async function coverScheduleWaits(
           eq(automations.status, "active"),
           eq(automations.triggerType, "cron"),
           isNotNull(automations.nextRunAt),
+          // No waiting schedule Wait on this slot. The Wait's slot is the ISO
+          // text `scheduleWaitInput` wrote (millisecond, UTC); its subject id
+          // is text, so the text side is read as a uuid (never the key cast).
+          not(
+            exists(
+              db
+                .select({ one: drizzleSql`1` })
+                .from(waits)
+                .where(
+                  and(
+                    eq(waits.state, "waiting"),
+                    eq(waits.subjectType, "automation"),
+                    eq(waits.origin, SCHEDULE_WAIT_ORIGIN),
+                    drizzleSql`${automations.id} = ${uuidFromTextSql(drizzleSql`${waits.subjectId}`)}`,
+                    drizzleSql`${waits.then}->'params'->>'slot' = to_char(${automations.nextRunAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+                  )
+                )
+            )
+          ),
           after ? gt(automations.id, after) : undefined
         )
       )
@@ -192,26 +221,14 @@ export async function coverScheduleWaits(
       const ruleId = ruleIdOfAutomation(a.metadata);
       return !(ruleId && expired.has(ruleId));
     });
-    const waiting = await waitingScheduleWaits(
-      db,
-      live.map((a) => a.id)
-    );
     for (const a of live) {
-      if (
-        waiting.some(
-          (w) =>
-            w.automationId === a.id && sameScheduleSlot(w.slot, a.nextRunAt)
-        )
-      ) {
-        continue;
-      }
       const r = await armScheduleWait(
         db,
         {
           automationId: a.id,
           ownerId: a.createdBy,
           workspaceId: a.workspaceId ?? null,
-          slot: a.nextRunAt!,
+          slot: a.nextRunAt,
         },
         now
       );

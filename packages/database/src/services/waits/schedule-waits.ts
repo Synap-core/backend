@@ -1,28 +1,10 @@
 /**
- * A CRON AUTOMATION'S SLOT IS A WAIT (W1-S5b, R3 "time as events"): an
- * active cron automation waits for its next slot as one Wait, so the slot
- * firing is a `wait.fired` fact on the log, on time (the exact-time job
- * `scheduleWaitDueJobs` sends at `untilAt`):
- *
- *   subject  the automation (`automation`, a Wait-only subject type);
- *   until    `{ date: <slot> }`, the instant `automations.next_run_at` holds
- *            (one millisecond later at midnight UTC, see `scheduleWaitInput`);
- *   then     `run_flow` with `{ automationId, slot }`: its run starts through
- *            the run door with THE claim the minute poll takes
- *            (`schedule:<automationId>:<slotMs>`), so the poll and the Wait
- *            firing one slot start one run (jobs
- *            `automation-schedule-waits.ts`, registered by apps/api);
- *   origin   `schedule`. No lapse.
- *
- * Whether the slot still stands (the automation still active and cron, its
- * `next_run_at` still this slot, its rule not expired) is judged when it
- * fires; a Wait that no longer stands ends `superseded`. The doors that move
- * the schedule also re-sync here ({@link syncScheduleWaits}), so an edit or a
- * pause ends the old Wait at once (`cancelled`) instead of at its slot.
- *
- * Every write is best effort and never throws: the minute poll still fires
- * every slot (S5c retires it), and the waits tick's coverage pass arms what
- * a door missed. Writes go through the one door (`waits-service.ts`).
+ * A cron automation's next slot is a Wait (W1-S5b, R3 "time as events"):
+ * origin `schedule`, subject the automation, until the slot, then `run_flow`.
+ * Its firing is a `wait.fired` fact on the log, on time, and runs through the
+ * same claim the minute poll takes, so the two start one run. Doors that move
+ * the schedule re-sync it ({@link syncScheduleWaits}); every write here is
+ * best effort, the poll and the waits tick's coverage pass are the net.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
