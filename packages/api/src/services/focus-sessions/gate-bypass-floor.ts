@@ -40,16 +40,32 @@
  * written, the check paused the run and its `onFail` sent it back. The rule
  * "unmeasured is never passed" stays: the move waits for the grade, and a
  * criterion graded FAIL still holds through the gate as before.
+ *
+ * A step that FINISHES its record (its `subjectStatus` is a `done` option:
+ * an invoice Paid, a newsletter Sent) also needs the proof of the steps the
+ * move SKIPS: the gate reads only the step left, so "Send" → "Paid" opened
+ * Paid without ever asking "Awaiting payment" for the payment. Only such a
+ * step, and only while the record is not there yet: any other forward jump
+ * stays free, and a run that follows a record already finished is not what
+ * finishes it.
  */
 
 import {
   readCriteria,
   resolveStageGate,
   type PlaybookStage,
+  type SessionCriterion,
 } from "@synap/playbooks";
-import { db, focusSessions, eq } from "@synap/database";
+import {
+  db,
+  focusSessions,
+  eq,
+  resolveStatusMoveTarget,
+} from "@synap/database";
 import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import { findLifecycleOption } from "@synap-core/types/lifecycle";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import { readSubjectProfile } from "@synap/jobs/utils/subject-profile.js";
 import { DEV_GATE_LEGACY_STAGES } from "../proposals/dev-approval.js";
 import { pendingStageGate } from "./follow-playbook.js";
 import { isTerminalSessionStatus } from "./session-statuses.js";
@@ -118,7 +134,10 @@ export async function refuseAgentGateBypass(
     const names = skipped.map((s) => `"${s.name ?? s.key}"`).join(", ");
     return `Moving to "${toStage}" would skip the gated stage ${names}. Nothing was changed. Advance into it first — its gate decides whether the run goes on.`;
   }
-  return ungradedEntryCheck(session, toStage);
+  return (
+    (await skippedProofOfFinish(session, toStage!)) ??
+    (await ungradedEntryCheck(session, toStage!))
+  );
 }
 
 /** The reason a check gate recorded for its hold, when it recorded one. */
@@ -159,28 +178,97 @@ async function ungradedEntryCheck(
       (c.check.kind === "evidence" || c.check.kind === "human")
   );
   if (left.length === 0) return null;
-  const { listSessionEvaluations, summarizeEvaluations } =
-    await import("./evaluations/record.js");
-  const graded = new Set(
-    summarizeEvaluations(
-      row.criteria,
-      await listSessionEvaluations({
-        sessionId: session.id,
-        userId: row.userId,
-      })
-    ).evaluations.map((e) => e.criterionKey)
-  );
+  const graded = await verdictsOf(session.id, row);
   const ungraded = left.filter((c) => !graded.has(c.key));
   if (ungraded.length === 0) return null;
-  const what = ungraded
-    .map((c) =>
-      c.check.kind === "evidence"
-        ? `"${c.key}" (post evidence \`${c.check.evidenceKey ?? c.key}\` with synap_evaluate_session)`
-        : `"${c.key}" (the person grades it)`
-    )
-    .join(", ");
+  const what = ungraded.map(howToGrade).join(", ");
   const name = entered?.name ?? toStage;
   return `Stage "${name}" checks "${fromStage}" on entry, and ${ungraded.length === 1 ? "this criterion has" : "these criteria have"} no grade yet: ${what}. Nothing was changed. Grade ${ungraded.length === 1 ? "it" : "them"}, then move again.`;
+}
+
+/** The current verdict per criterion of a session. */
+async function verdictsOf(
+  sessionId: string,
+  row: { userId: string; criteria: unknown }
+): Promise<Map<string, string>> {
+  const { listSessionEvaluations, summarizeEvaluations } =
+    await import("./evaluations/record.js");
+  const { evaluations } = summarizeEvaluations(
+    row.criteria,
+    await listSessionEvaluations({ sessionId, userId: row.userId })
+  );
+  return new Map(evaluations.map((e) => [e.criterionKey, e.verdict]));
+}
+
+/** A criterion by key, with how it gets its grade. */
+function howToGrade(c: SessionCriterion): string {
+  if (c.check.kind === "evidence")
+    return `"${c.key}" (post evidence \`${c.check.evidenceKey ?? c.key}\` with synap_evaluate_session)`;
+  return c.check.kind === "human"
+    ? `"${c.key}" (the person grades it)`
+    : `"${c.key}" (checked in its step)`;
+}
+
+/**
+ * The refusal when `toStage` would FINISH the session's record while a
+ * required criterion of a step the move skips has not passed (header); else
+ * null. The skipped steps are those strictly between, in the process's order:
+ * a side step declared after the final one ("Chase") was not skipped.
+ */
+async function skippedProofOfFinish(
+  session: GateBypassFloorInput["session"],
+  toStage: string
+): Promise<string | null> {
+  const proc = await loadSessionProcess({
+    sessionId: session.id,
+    playbookId: session.playbookId,
+  });
+  if (!proc?.statusProperty) return null;
+  const keys = proc.stages.map((s) => s?.key);
+  const to = keys.indexOf(toStage);
+  const from = session.currentStage ? keys.indexOf(session.currentStage) : -1;
+  const between = to === -1 ? [] : proc.stages.slice(from + 1, to);
+  const entered = proc.stages[to];
+  const value = entered?.subjectStatus?.trim();
+  if (!value || between.length === 0) return null;
+
+  const [row] = await db
+    .select({
+      userId: focusSessions.userId,
+      criteria: focusSessions.criteria,
+      subjectEntityId: focusSessions.subjectEntityId,
+      workspaceId: focusSessions.workspaceId,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, session.id))
+    .limit(1);
+  if (!row?.subjectEntityId) return null;
+  const skippedKeys = new Set(between.map((s) => s?.key));
+  const required = readCriteria(row.criteria).filter(
+    (c) => !!c.stageKey && skippedKeys.has(c.stageKey) && c.required !== false
+  );
+  if (required.length === 0) return null;
+
+  const profile = proc.profileSlug
+    ? await readSubjectProfile(proc.profileSlug, row.workspaceId)
+    : null;
+  const subject = await resolveStatusMoveTarget(db, {
+    entityId: row.subjectEntityId,
+    ...(profile?.profileKind === "role" ? { role: proc.profileSlug } : {}),
+    workspaceId: row.workspaceId,
+  });
+  if (!subject.ok || subject.target.current === value) return null;
+  const option = findLifecycleOption(subject.target.lifecycle, value);
+  if (option?.category !== "done") return null;
+
+  const verdicts = await verdictsOf(session.id, row);
+  const unproven = required.filter((c) => verdicts.get(c.key) !== "pass");
+  if (unproven.length === 0) return null;
+  const steps = between
+    .filter((s) => unproven.some((c) => c.stageKey === s?.key))
+    .map((s) => `"${s.name ?? s.key}"`)
+    .join(", ");
+  return `Stage "${entered?.name ?? toStage}" finishes the record, and the move skips ${steps}, whose required checks have not passed: ${unproven.map(howToGrade).join(", ")}. Nothing was changed. Go through the skipped step, or prove its check, then move again.`;
 }
 
 /**
