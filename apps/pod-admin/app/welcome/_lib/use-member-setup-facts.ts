@@ -19,7 +19,7 @@ import {
   type WelcomeStepId,
 } from "./welcome-model";
 import { WELCOME_SKIPS_KEY, parseSkips, serializeSkips } from "./welcome-skips";
-import type { AccountsRead } from "../../accounts/_lib/accounts-model";
+import type { AccountsRead } from "./accounts-model";
 
 function readOf<T, U>(
   q: {

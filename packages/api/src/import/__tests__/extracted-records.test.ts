@@ -395,6 +395,50 @@ describe("drawn before: a note read again does not give its record twice", () =>
     ).toBe(older);
   });
 
+  describe("a passage an older body already holds in other words", () => {
+    const overview = {
+      title: "Standard Model particles: fermions and bosons overview",
+      properties: {},
+      body: {
+        content: [
+          "Other fermions: two other generations act like the first four: Electron < Muon < Tau. The 2nd and 3rd generations are unstable and rapidly transform to the first generation. Why the 2nd and 3rd generations exist is unknown.",
+          "",
+          "The Dirac equation describes them: (iγ^μ∂_μ + θg_μ - m)ψ = 0",
+          "",
+          "Bosons: force => 4. Each force has its own boson: Photons (electromagnetism); Gluon (strong force); W and Z bosons (weak force).",
+        ].join("\n"),
+      },
+    };
+    const older = (title: string, excerpt: string) =>
+      drawnBeforeMatch({ title, excerpt }, [overview], { titleKey });
+
+    it.each([
+      [
+        "Heavier generations of particles decay into the first generation",
+        "But the other 2 generations of particles are unstable, and rapidly transform to the first generation. And we don't know why 2nd and 3rd generation exists.",
+      ],
+      [
+        "Each fundamental force is carried by its own boson",
+        ">Each force as is own boson",
+      ],
+    ])("%s is that record", (title, excerpt) => {
+      expect(older(title, excerpt)).toBe(overview);
+    });
+
+    it.each([
+      [
+        "Fermions come in three families of four",
+        "Nature made 2 other set of Fermions, acting like the other 4:",
+      ],
+      [
+        "A relativistic wave equation covers the matter particles",
+        "But there is the Dirac equation to describe it:",
+      ],
+    ])("%s is a record of its own", (title, excerpt) => {
+      expect(older(title, excerpt)).toBeUndefined();
+    });
+  });
+
   it("a title of three words is never matched by its words", () => {
     const older = {
       title: "Physics",

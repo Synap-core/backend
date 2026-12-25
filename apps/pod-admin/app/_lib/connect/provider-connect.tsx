@@ -156,7 +156,7 @@ export function useProviderConnect(
   options: {
     cardState?: CardConnectionState;
     onChange?: () => void;
-    /** An owed ask the new connection answers (the Accounts landing). */
+    /** An owed ask the new connection answers (the Add a source step). */
     answerFor?: ConnectAnswerFor | null;
   } = {}
 ): ProviderConnect | null {
@@ -282,23 +282,28 @@ export function useProviderConnect(
     if (codeHost) {
       // GitHub's authorize page, top-level: the Control Plane's confirm page
       // brings the person back to pod admin (`/admin/code-host`).
-      codeHostStart.mutate(undefined, {
-        onSuccess: (res) => window.location.assign(res.authorizeUrl),
-        onError: (err) => {
-          dispatch({ type: "start_failed" });
-          if (redirectToLoginIfUnauthorized(err)) return;
-          const data = err.data as { code?: string; reasonCode?: unknown };
-          setStartError(
-            t(
-              codeHostStartRefusalOf(
-                data?.code,
-                typeof data?.reasonCode === "string" ? data.reasonCode : null
-              ),
-              { service }
-            )
-          );
-        },
-      });
+      // `returnTo`: the page this was opened from (the pod allow-lists it).
+      const returnTo = `${window.location.pathname}${window.location.search}`;
+      codeHostStart.mutate(
+        { returnTo },
+        {
+          onSuccess: (res) => window.location.assign(res.authorizeUrl),
+          onError: (err) => {
+            dispatch({ type: "start_failed" });
+            if (redirectToLoginIfUnauthorized(err)) return;
+            const data = err.data as { code?: string; reasonCode?: unknown };
+            setStartError(
+              t(
+                codeHostStartRefusalOf(
+                  data?.code,
+                  typeof data?.reasonCode === "string" ? data.reasonCode : null
+                ),
+                { service }
+              )
+            );
+          },
+        }
+      );
       return;
     }
     signIn.start(
@@ -681,6 +686,11 @@ function SectionBody({
         <>
           <p className={LINE}>{t("connected.line", { service })}</p>
           {disconnect && <div>{disconnect}</div>}
+          {view.manageHref && (
+            <a href={view.manageHref} className={`${DOOR} self-start`}>
+              {t("connected.manage", { service })}
+            </a>
+          )}
         </>
       );
   }

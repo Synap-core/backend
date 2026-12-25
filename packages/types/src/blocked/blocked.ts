@@ -53,7 +53,8 @@ export interface SessionBlock {
   /** A code of the cannot-run vocabulary, else words already written. */
   why: { code: CannotRunCode } | { reason: string };
   /** The one thing that lifts it; null when there is no door to open. */
-  fix: { door: NeedsYouDoor; label: string } | null;
+  /** `ref` = what the door opens when the session is not it (a request's id, `credits`). */
+  fix: { door: NeedsYouDoor; label: string; ref?: string } | null;
   liftedBy: BlockLifter;
 }
 
@@ -116,6 +117,12 @@ export function blockOfCannotRun(
     fix: { door, label: fix[locale] },
     liftedBy: fix.liftedBy,
   };
+}
+
+/** The fix of a session no run can take: hand it to another agent. */
+export function handOffFix(locale: Locale = "en") {
+  const door = "session:hand-off" as const;
+  return { door, label: DOOR_FIXES[door][locale] };
 }
 
 /** The plain-words line of a block. */

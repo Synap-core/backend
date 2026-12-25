@@ -52,6 +52,10 @@ import {
   type IdentityReceipt,
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
+import {
+  classifyThrownFailure,
+  safeFailureSentence,
+} from "../routers/proposals/failure-classification.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
@@ -258,6 +262,17 @@ export interface MaterializeRelationFailure {
 
 function errorReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Why an op did not apply, as a person may read it. A thrown error goes through
+ * the ONE classifier (its text may quote SQL); a string is a sentence written
+ * here.
+ */
+function shownReason(err: unknown): string {
+  return typeof err === "string"
+    ? err
+    : safeFailureSentence(err, classifyThrownFailure(err));
 }
 
 export interface MaterializeEntityResult {
@@ -554,6 +569,18 @@ export interface MaterializeLinkRemovalResult {
   removed: boolean;
 }
 
+/**
+ * How an op ended when no result row of its own says it: a relation (its row
+ * carries no index), or an op that was left out without stopping the run,
+ * with the reason. `buildMaterializedRecord` turns it into the receipt.
+ */
+export interface MaterializeOpNote {
+  opIndex: number;
+  outcome: MaterializeOpOutcome;
+  /** SAFE to show (`shownReason`), never a thrown message. */
+  reason?: string;
+}
+
 /** Per-op result for a `create_document` op (connected plan). */
 export interface MaterializeDocumentResult {
   ref: string;
@@ -608,6 +635,14 @@ export class CompositePlanApplyError extends Error {
 }
 
 export interface MaterializeResult {
+  /**
+   * The ops this call was given: every `opIndex` below refers to it. Always
+   * set by the materializer; absent on a result built by hand, whose record
+   * then carries no receipt.
+   */
+  operations?: CompositeProposalOperation[];
+  /** How the ops ended that no row below accounts for. */
+  opNotes?: MaterializeOpNote[];
   /** Count of entities CREATED (excludes linked existing entities). */
   created: number;
   /** Count of relations created. */
@@ -1071,7 +1106,11 @@ export interface MaterializeOptions {
       provider: string,
       externalId: string,
       /** Source-app url + producing connection for an op's declared `externalLinks`. */
-      link?: { url?: string | null; connectionId?: string | null }
+      link?: {
+        url?: string | null;
+        connectionId?: string | null;
+        syncHash?: string | null;
+      }
     ) => Promise<void>;
     // Relation-retry idempotency: skip an edge that already exists for the tenant.
     relationExists?: (
@@ -1169,9 +1208,12 @@ export interface MaterializeOptions {
 /** Internal: stops a plan at its first failed step (never escapes the materializer). */
 class PlanStepAbort extends Error {
   readonly failure: PlanStepFailure;
-  constructor(failure: PlanStepFailure) {
+  /** `failure.reason` as a person may read it (`shownReason`). */
+  readonly shown: string;
+  constructor(failure: PlanStepFailure, shown: string) {
     super(failure.reason);
     this.failure = failure;
+    this.shown = shown;
   }
 }
 
@@ -1223,6 +1265,34 @@ export function readPartialMaterialization(
   err: unknown
 ): PartialMaterialization | undefined {
   return err && typeof err === "object" ? PARTIAL_BY_ERROR.get(err) : undefined;
+}
+
+/**
+ * What a plan's failure needs for its receipt, carried beside the error like
+ * {@link PartialMaterialization}, but apart from it: a plan's rows were handed
+ * to compensation, so they must never be recorded as what stayed.
+ */
+export interface FailedPlanRun {
+  /** What had applied when the step failed (then rolled back). */
+  applied: MaterializeResult;
+  /** Why the step failed, SAFE to show. */
+  shown: string;
+}
+
+const FAILED_PLAN_BY_ERROR = new WeakMap<object, FailedPlanRun>();
+
+/** The run a failed plan's error carries, when the materializer threw it. */
+export function readFailedPlanRun(
+  err: CompositePlanApplyError
+): FailedPlanRun | undefined {
+  return FAILED_PLAN_BY_ERROR.get(err);
+}
+
+/** How compensation names an edge a `remove_link` op dropped. */
+export function linkRemovalId(
+  r: Pick<MaterializeLinkRemovalResult, "fromSessionId" | "toKind" | "toId">
+): string {
+  return `${r.fromSessionId}>${r.toKind}:${r.toId}`;
 }
 
 /** The ids a partial result names — what compensation must account for. */
@@ -1288,7 +1358,7 @@ function appliedRowsOf(
       .filter((r) => r.removed)
       .map((r) => ({
         kind: "link_removal",
-        id: `${r.fromSessionId}>${r.toKind}:${r.toId}`,
+        id: linkRemovalId(r),
       })),
   ];
 }
@@ -1377,16 +1447,33 @@ export async function materializeCompositeGraph(
     options?.applyWhatItCan === true && !planMode ? [] : undefined;
   const failedMemberRefs = new Map<string, number>();
   const waitingOps: NonNullable<PartialMaterialization["waiting"]> = [];
-  const failPlanStep = (opIndex: number, err: unknown): void => {
-    if (!planMode) return;
+  const opNotes: MaterializeOpNote[] = [];
+  const leaveOut = (opIndex: number, reason: string): void => {
+    opNotes.push({ opIndex, outcome: "skipped", reason });
+  };
+  // Outside a plan the op is left out and the run goes on: its reason is kept
+  // for the receipt (ignored there when the op itself landed, e.g. an entity
+  // whose facet did not attach).
+  const failPlanStep = (
+    opIndex: number,
+    err: unknown,
+    shown = shownReason(err)
+  ): void => {
+    if (!planMode) {
+      leaveOut(opIndex, shown);
+      return;
+    }
     const op = operations[opIndex];
     const ref = (op as { ref?: unknown } | undefined)?.ref;
-    throw new PlanStepAbort({
-      opIndex,
-      ...(typeof ref === "string" && ref ? { ref } : {}),
-      op: op?.op ?? "create_entity",
-      reason: errorReason(err),
-    });
+    throw new PlanStepAbort(
+      {
+        opIndex,
+        ...(typeof ref === "string" && ref ? { ref } : {}),
+        op: op?.op ?? "create_entity",
+        reason: errorReason(err),
+      },
+      shown
+    );
   };
 
   // Pass 1 — entities → ref→realId map. An op may LINK an existing entity
@@ -1498,6 +1585,8 @@ export async function materializeCompositeGraph(
   const linkRemovalResults: MaterializeLinkRemovalResult[] = [];
 
   const buildResult = (): MaterializeResult => ({
+    operations,
+    opNotes,
     created,
     linked: relations.length,
     primaryId,
@@ -1858,6 +1947,7 @@ export async function materializeCompositeGraph(
           { ref: op.ref, name: op.name },
           "Skipping create_project op: this call site wired no project door (batch continues)"
         );
+        leaveOut(i, "Projects cannot be created from here.");
         continue;
       }
       try {
@@ -1878,6 +1968,7 @@ export async function materializeCompositeGraph(
           { err, ref: op.ref, name: op.name },
           "Skipping create_project op (batch continues, its members file into no project)"
         );
+        leaveOut(i, shownReason(err));
       }
     }
     // The refs of resilient projects that did not apply: what is filed into
@@ -2138,6 +2229,10 @@ export async function materializeCompositeGraph(
                 title: op.title ?? null,
                 existingIds: twinIds,
               });
+              leaveOut(
+                i,
+                "A record with this name already exists, so it was left out."
+              );
               await settle("entities", "skipped");
               continue;
             }
@@ -2252,6 +2347,7 @@ export async function materializeCompositeGraph(
                 {
                   url: link.url ?? null,
                   connectionId: link.connectionId ?? null,
+                  ...(link.syncHash ? { syncHash: link.syncHash } : {}),
                 }
               );
             }
@@ -2504,6 +2600,9 @@ export async function materializeCompositeGraph(
         >;
         return { sourceRef: r.sourceRef, targetRef: r.targetRef, type: r.type };
       });
+    // Ops settle one by one, in `relationOps` order.
+    let settledRelations = 0;
+    let relationError: string | undefined;
     relations = await createRelationsFromRefs(
       relationOps,
       refToRealId,
@@ -2511,17 +2610,26 @@ export async function materializeCompositeGraph(
       {
         resolveRelationType: options?.resolveRelationType,
         onError: (err, type, refs) => {
+          relationError = shownReason(err);
           relationsFailed.push({ ...refs, type, reason: errorReason(err) });
           onRelationError?.(err, type);
         },
         relationExists: options?.idempotency?.relationExists,
         ownedRelationId: options?.idempotency?.ownedRelationId,
-        ...(options?.onProgress
-          ? {
-              onSettled: (outcome: MaterializeOpOutcome) =>
-                settle("relations", outcome),
-            }
-          : {}),
+        onSettled: (outcome: MaterializeOpOutcome) => {
+          const reason =
+            outcome === "failed"
+              ? relationError
+              : outcome === "skipped"
+                ? "It would connect a record to itself."
+                : undefined;
+          opNotes.push({
+            opIndex: relationOpIndexes[settledRelations++]!,
+            outcome,
+            ...(reason ? { reason } : {}),
+          });
+          return settle("relations", outcome);
+        },
       }
     );
     if (planMode && relationsFailed.length > 0) {
@@ -2532,9 +2640,12 @@ export async function materializeCompositeGraph(
           r.targetRef === failed.targetRef &&
           r.type === failed.type
       );
+      const failedAt = relationOpIndexes[at] ?? relationOpIndexes[0];
       failPlanStep(
-        relationOpIndexes[at] ?? relationOpIndexes[0],
-        failed.reason
+        failedAt,
+        failed.reason,
+        opNotes.find((n) => n.opIndex === failedAt)?.reason ??
+          "The connection could not be made."
       );
     }
 
@@ -2899,6 +3010,7 @@ export async function materializeCompositeGraph(
             { ref: op.ref, projectRef: op.projectRef },
             "Skipping create_view op: its project was not made (batch continues)"
           );
+          leaveOut(i, "Its project was not created.");
           continue;
         }
         const pinnedProjectId =
@@ -3087,7 +3199,12 @@ export async function materializeCompositeGraph(
         })),
       };
     }
-    throw new CompositePlanApplyError([failure], compensation);
+    const planError = new CompositePlanApplyError([failure], compensation);
+    FAILED_PLAN_BY_ERROR.set(planError, {
+      applied,
+      shown: err instanceof PlanStepAbort ? err.shown : shownReason(err),
+    });
+    throw planError;
   }
 
   // Every remaining operation (config, plan, updates) has settled with the

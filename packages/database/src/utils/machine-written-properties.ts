@@ -98,7 +98,9 @@ export async function ensureMachineWrittenPropertiesReadOnly(
     if (!existing) continue;
 
     const hints = (existing.uiHints ?? {}) as PropertyUIHints;
-    if (hints.readOnly === true) continue;
+    // Set only where the person has not said: an explicit `readOnly: false`
+    // is theirs and stays.
+    if (hints.readOnly !== undefined) continue;
 
     // MERGE — `PropertyDefRepository.update` replaces the whole jsonb column,
     // so spreading the stored hints is what keeps user configuration.

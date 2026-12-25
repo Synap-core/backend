@@ -161,6 +161,7 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { db as pgDb, listHolds, setSessionStatus } from "@synap/database";
 import { updateFocusSession } from "../update-session.js";
+import { gradeCriterionAsOwner } from "../evaluations/evaluate.js";
 
 const migration = (f: string) =>
   readFileSync(
@@ -395,6 +396,41 @@ describe("a check gate's record left behind holds nothing", () => {
     const move = await agentMoves(id, "build", "pr-opened");
     expect(move.status).toBe("updated");
     expect((await sessionOf(id)).current_stage).toBe("pr-opened");
+  });
+
+  it("gone stale while its check gate holds it, the owner's Pass still releases it, run and all (cffc7667)", async () => {
+    h.judge = QUOTA_429;
+    const id = await runAt({ stage: "pr-opened" });
+    await agentMoves(id, "pr-opened", "checks");
+    // The run reaper, on an external agent that went quiet.
+    await q(`update playbook_runs set status = 'stale' where session_id = $1`, [
+      id,
+    ]);
+    await setSessionStatus(pgDb as never, {
+      sessionId: id,
+      from: ["active", "paused"],
+      to: "stale",
+      actor: { kind: "system" },
+      reason: "Its run's external agent went quiet.",
+      defaultHold: { on: "nobody", reason: "Quiet." },
+    });
+    expect((await holdOf(id))?.ref).toBe("check:checks");
+
+    const { resumed } = await gradeCriterionAsOwner({
+      sessionId: id,
+      userId: USER,
+      criterionKey: KEY,
+      verdict: "pass",
+    });
+    expect(resumed).toBe(true);
+    const after = await sessionOf(id);
+    expect(after.status).toBe("active");
+    expect(after.metadata).not.toHaveProperty("checkGate");
+    const { rows } = await q<{ status: string }>(
+      `select status from playbook_runs where session_id = $1`,
+      [id]
+    );
+    expect(rows.map((r) => r.status)).toEqual(["running"]);
   });
 
   it("CONTROL: a session the check gate itself holds (judge out of quota) stays refused", async () => {

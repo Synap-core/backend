@@ -69,12 +69,11 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
-    // Your OWN accounts and secrets (`/accounts`) and the landing every
-    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
-    // run as the signed-in person (their own connections), `secretsVault.*`
-    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
-    // reviewer, so this grants no reach — it only stops a member being 403'd
-    // on connecting their own Gmail from Synap AI's ask.
+    // Your OWN secrets (`/accounts`) and the old connect link
+    // (`/accounts/connect`), now a redirect to "Add a source". `secretsVault.*`
+    // are scoped to `ctx.userId`, and the redirect reads nothing, so this
+    // grants no reach — it only stops a member being 403'd on an old link
+    // before it lands on Sources.
     path === "/accounts" ||
     path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
@@ -221,8 +220,9 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // not drawn for a member. No reach.
   "/members",
   // Marketplace, Catalog only: `marketplace.list` is `readableBy` the
-  // caller. Its Updates and Sources views (pod admin reads) are not drawn
-  // for a member, and a member's install is a request
+  // caller. Its Sources view (pod admin reads) is not drawn for a member; its
+  // Updates view lists a member's own items (`packageUpdates.list` is floored
+  // on what they may write). A member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
   // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
@@ -255,7 +255,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // `connectors.providers` (the caller's own connections), `apps.podApproved`
   // (what every member reads), `apps.list` (the caller's own apps),
   // `presence.factors` (the caller's own). Each is floored on the caller and
-  // the page writes nothing itself (Connect opens `/accounts/connect`, a
+  // the page writes nothing itself (Connect opens `/sources/add`, a
   // passkey `/settings/security/passkeys`, both self-service). No reach.
   "/welcome",
 ]);
@@ -264,8 +264,8 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
  * Member pages one segment under a member list: the page of one catalog
  * package (`/marketplace/<slug>`, its reads are `marketplace.get` /
  * `marketplace.list`, `readableBy` the caller; its install is a request for
- * a member). Never a sibling page the list also holds (`except`): the
- * Marketplace's Updates (`/marketplace/updates`) stays admin.
+ * a member). Never a sibling page the list also holds (`except`):
+ * `/marketplace/updates` is no package, and only sends on to the Marketplace.
  */
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
@@ -277,8 +277,31 @@ const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   { parent: "/sources", except: ["add"] },
 ];
 
+/**
+ * One space's update, for its owner (`/workspaces/<id>/updates/<slug>`): its
+ * read and its write are `packageUpdates.getForSpace` / `applyForSpace`, which
+ * refuse anyone but that space's owner. No reach.
+ */
+const OWN_SPACE_UPDATE = /^\/workspaces\/[^/]+\/updates\/[^/]+$/;
+
+export function isOwnSpaceUpdatePath(path: string): boolean {
+  return OWN_SPACE_UPDATE.test(path);
+}
+
+/**
+ * The update of a package (`/marketplace/updates/<slug>`): `packageUpdates.get`
+ * / `applyUpdate` / `undo` / `detach` answer a member for the items they may
+ * write themselves, and for no other (`whose-update.ts`). No reach.
+ */
+const OWN_ITEMS_UPDATE = /^\/marketplace\/updates\/[^/]+$/;
+
 export function isMemberConsolePath(path: string): boolean {
-  if (MEMBER_CONSOLE_PATHS.has(path)) return true;
+  if (
+    MEMBER_CONSOLE_PATHS.has(path) ||
+    isOwnSpaceUpdatePath(path) ||
+    OWN_ITEMS_UPDATE.test(path)
+  )
+    return true;
   return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
     if (!path.startsWith(`${parent}/`)) return false;
     const rest = path.slice(parent.length + 1);

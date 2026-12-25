@@ -38,12 +38,13 @@ import {
   type StoredInboundDelivery,
 } from "@synap/events";
 
-import { mapDeliveryToFact } from "../delivery-facts/evaluate-delivery-facts.js";
-import { readDeclaredDeliveryFacts } from "../delivery-facts/read-declared-delivery-facts.js";
-import { recordObservation } from "../observations/record-observation.js";
+import {
+  mapDeclaredDelivery,
+  recordMappedFact,
+} from "../delivery-facts/apply-delivery-facts.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { registerGithubWebhookDelivery } from "./github-webhook-delivery.js";
 import { readLandingsOfInstallation } from "./code-host-landing.js";
-import { checkObservationDoor } from "../observations/record-observation-from-automation.js";
 
 /** The body the Control Plane posts (and the row stores), its contract. */
 export const CodeHostDeliveryBodySchema = z.object({
@@ -61,29 +62,25 @@ export async function actOnCodeHostDelivery(
   const body = CodeHostDeliveryBodySchema.safeParse(row.payload);
   if (!body.success) return "the stored delivery is not the code-host contract";
   const { event, action, payload, installationId } = body.data;
-  const declared = await readDeclaredDeliveryFacts(CODE_HOST_EVENTS_SOURCE);
+  const mapping = await mapDeclaredDelivery(CODE_HOST_EVENTS_SOURCE, {
+    event,
+    action,
+    payload,
+  });
   // No declared map is NOT "nothing matched": the delivery stays in
   // `inbound_deliveries`, to be replayed once the package that owns the source
   // is installed (or repaired).
-  if (declared.status !== "declared") {
-    return `${declared.message}: stored only`;
+  if (mapping.status === "missing" || mapping.status === "unreadable") {
+    return `${mapping.message}: stored only`;
   }
-  const mapped = mapDeliveryToFact(declared.map, event, action, payload);
-  if (!mapped) {
-    return `${event}${action ? ` ${action}` : ""} maps to no fact: stored only`;
+  if (mapping.status === "unmapped") return `${mapping.message}: stored only`;
+  if (mapping.status === "refused") {
+    return `${mapping.type} refused: ${mapping.reason}`;
   }
-  const checked = checkObservationDoor({
-    type: mapped.type,
-    subjectId: mapped.subjectRef,
-    subjectType: mapped.subjectType,
-    data: mapped.data,
-    occurredAt: mapped.occurredAt,
-  });
-  if (!checked.ok) return `${mapped.type} refused: ${checked.reason}`;
-  const obs = checked.obs;
+  const obs = mapping.obs;
   const landings = await readLandingsOfInstallation(installationId);
   if (landings.length === 0) {
-    return `${mapped.type}: no space chosen for this GitHub account: stored only`;
+    return `${mapping.type}: no space chosen for this GitHub account: stored only`;
   }
   let landed = 0;
   let skipped = 0;
@@ -100,24 +97,20 @@ export async function actOnCodeHostDelivery(
       }
       throw err;
     }
-    await recordObservation({
-      type: obs.type,
-      subjectRef: obs.subjectId,
-      subjectType: obs.subjectType,
-      data: obs.data,
-      userId: landing.userId,
-      workspaceId: landing.workspaceId,
-      trust: "asserted",
-      ...(obs.occurredAt ? { occurredAt: obs.occurredAt } : {}),
-    });
+    await recordMappedFact(obs, landing);
     landed += 1;
   }
   if (skipped > 0) {
-    return `${mapped.type} landed for ${landed}; ${skipped} skipped (cannot write in the chosen space any more)`;
+    return `${mapping.type} landed for ${landed}; ${skipped} skipped (cannot write in the chosen space any more)`;
   }
 }
 
-/** Registered at boot in every process role (the sweeper's included). */
+/**
+ * Registered at boot in every process role (the sweeper's included). Also
+ * registers the typed act of a source marked GitHub's (the direct webhook,
+ * `github-webhook-delivery.ts`), so both GitHub doors boot together.
+ */
 export function registerCodeHostDeliveryHandler(): void {
+  registerGithubWebhookDelivery();
   registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, actOnCodeHostDelivery);
 }

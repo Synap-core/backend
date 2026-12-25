@@ -115,6 +115,7 @@ import {
   carrySlotKeys,
   declaredSlotKey,
   deriveSlotKeys,
+  isRetiredSlot,
   storedTwins,
 } from "./slot-keys.js";
 import {
@@ -171,6 +172,7 @@ import {
   type BlockedSlotRef,
 } from "./block-guidelines.js";
 import { settleSessionNeedsYou } from "./notify-needs-you.js";
+import { projectRoomAsksNow } from "./room-projector.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -246,7 +248,6 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -776,11 +777,16 @@ export const slotBlocksWireSchema = z
     to: z.string().trim().min(1).max(80).optional(),
   })
   .strict();
+/**
+ * Every door that takes a `blockerKey` parses THIS: a domain name, or the
+ * permission a `permission` slot waits on, in the grant grammar
+ * (`health.read`, `entity.*.update`; its segments may hold `-`).
+ */
 export const slotBlockerKeyWireSchema = z
   .string()
   .regex(
-    /^[a-z][a-z0-9_]{0,63}$/,
-    "a short snake_case name, e.g. not_connected"
+    /^[a-z][a-z0-9_]{0,63}(?:\.(?:\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$/,
+    "a short snake_case name, e.g. not_connected, or a permission, e.g. health.read"
   );
 export const slotClearedByWireSchema = z.union([
   z.object({ answer: z.literal(true) }).strict(),
@@ -851,7 +857,7 @@ export const expectedOutputWireSchema = z.object({
   // `.nullable()` because silence means KEEP (see `SERVER_OWNED_OUTPUT_FIELDS`)
   // and so "clear this pointer" needs an explicit way to say itself.
   ref: outputRefWireSchema.nullable().optional(),
-  // The criterion a criterion slot stands for — stamped by the escalation in
+  // The criterion a criterion slot stands for — stamped in
   // `evaluations/record.ts`, never authored by a client. On the wire for the
   // same round-trip reason as `owedSince`: a naive echo must not lose it.
   criterionKey: z.string().optional(),
@@ -890,6 +896,8 @@ export const expectedOutputWireSchema = z.object({
   // same round-trip reason as `owedSince`.
   askedBy: z.string().optional(),
   askCause: AskCauseSchema.optional(),
+  // How often the ask was revised (`stampAskProvenance`), never authored.
+  askVersion: z.number().int().positive().optional(),
   // The relation type written output → subject on satisfy. DECLARED (a
   // playbook slot's own declaration carried onto the session), never stamped.
   relationToSubject: z.string().max(80).optional(),
@@ -1084,7 +1092,7 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The close door's receipt that the agent kept the ask owed. An agent that
   // could author it would keep its own ask alive past every session's end.
   "keptOwedAt",
-  // Stamped by the escalation that files a criterion slot. SERVER-STAMPED, not
+  // Stamped by the door that files a criterion's grade slot. SERVER-STAMPED, not
   // merely erasure-protected: an agent that could author it would point the
   // scorecard at a criterion it did not fail.
   "criterionKey",
@@ -1119,6 +1127,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // dress its own as the person's decision note.
   "askedBy",
   "askCause",
+  // The ask's revision count (`stampAskProvenance`). An agent that could
+  // author it would rewrite the room's card at will, or freeze it.
+  "askVersion",
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
@@ -1432,9 +1443,29 @@ export function declinedReaskLabels(
     .filter((item): item is OutputItem => {
       if (!item) return false;
       const twin = twinOf(item);
-      return isIdenticalReaskOfDecline(
-        twin as ReaskSlotLite | undefined,
-        { ...twin, ...item } as ReaskSlotLite
+      if (
+        isIdenticalReaskOfDecline(
+          twin as ReaskSlotLite | undefined,
+          { ...twin, ...item } as ReaskSlotLite
+        )
+      ) {
+        return true;
+      }
+      // A refusal that STANDS on a slot since withdrawn: the same words and ask
+      // under a NEW key (no twin) are still the refused ask, never a way round it.
+      const label = normalizeExpectedLabel(item.label);
+      return current.some(
+        (s) =>
+          isRetiredSlot(s) &&
+          normalizeExpectedLabel(s?.label) === label &&
+          isIdenticalReaskOfDecline(
+            s as ReaskSlotLite,
+            {
+              ...s,
+              ...item,
+              retiredAt: undefined,
+            } as ReaskSlotLite
+          )
       );
     })
     .map((item) => item.label);
@@ -1535,7 +1566,7 @@ function withoutStaleRelay(prior: OutputItem, next: OutputItem): OutputItem {
 
 /**
  * The labels whose waiting relay a write dropped — its room question still
- * carries the stamp (`dropPendingRelayStamps`). Pure.
+ * carries the stamp until the room projector mirrors the slot. Pure.
  */
 export function droppedRelayLabels(
   before: readonly OutputItem[],
@@ -1982,6 +2013,43 @@ export function droppedAskWarnings(
 }
 
 /**
+ * A key inside `ask` that no ask mode reads (a `subjectKey` put in the ask
+ * instead of on the outcome, a misspelt field): dropped by the wire parse and never
+ * read, so named back. The wire parse (`AskSchema`) STRIPS such a key, so this
+ * reads the RAW declaration, before the parse. One sentence per slot. Pure.
+ */
+export function unknownAskKeyWarnings(item: {
+  label?: unknown;
+  ask?: unknown;
+}): string[] {
+  const ask = item.ask as { mode?: unknown } | null | undefined;
+  if (!ask || typeof ask !== "object" || typeof item.label !== "string") {
+    return [];
+  }
+  const arm = (
+    AskSchema as unknown as {
+      options?: Array<{ shape: Record<string, { value?: unknown }> }>;
+    }
+  ).options?.find((o) => o.shape?.mode?.value === ask.mode);
+  if (!arm) return [];
+  const unknown = Object.keys(ask).filter((k) => !(k in arm.shape));
+  if (unknown.length === 0) return [];
+  const named = unknown.map((k) => `\`${k}\``).join(", ");
+  const onOutcome = unknown.filter((k) =>
+    (CLIENT_DECLARABLE_OUTPUT_FIELDS as readonly string[]).includes(k)
+  );
+  return [
+    `"${item.label}": ask.${unknown.join(", ask.")} ${
+      unknown.length === 1 ? "is" : "are"
+    } not an ask field and ${unknown.length === 1 ? "was" : "were"} not read (${named}).${
+      onOutcome.length > 0
+        ? ` ${onOutcome.map((k) => `\`${k}\``).join(", ")} belong${onOutcome.length === 1 ? "s" : ""} on the outcome itself, beside \`ask\`.`
+        : ""
+    }`,
+  ];
+}
+
+/**
  * What a `completeOutput` in the patch ACTUALLY did — the report that makes the
  * governance floor below observable to whoever asked.
  *
@@ -2265,6 +2333,8 @@ export function applyOutputMutations(
     let alreadyDone = 0;
     next = next.map((o, i) => {
       if (o.label !== label && keys[i] !== label) return o;
+      // A withdrawn namesake is a record: never claimed done beside the live one.
+      if (o.retiredAt != null) return o;
       if (o.owner === "human") {
         refused += 1;
         return o;
@@ -4480,16 +4550,14 @@ const applySessionUpdate = async (
     });
   }
 
-  // A relay this write made stale (the ask changed, or the slot left the
-  // person) leaves its room question too, so nobody confirms it there.
-  if (mutatesOutputs && existing.channelId) {
-    const stale = droppedRelayLabels(outputsBefore, outputsAfter);
-    if (stale.length > 0) {
-      const { dropPendingRelayStamps } = await import("./session-answer.js");
-      for (const label of stale) {
-        await dropPendingRelayStamps(existing.channelId, label);
-      }
-    }
+  // A card this write made stale (a relay waiting on an ask that changed, the
+  // agent's own question withdrawn) converges before the pointer is settled.
+  if (
+    mutatesOutputs &&
+    (ownAskWithdrawnOwed ||
+      droppedRelayLabels(outputsBefore, outputsAfter).length > 0)
+  ) {
+    await projectRoomAsksNow(sessionId);
   }
 
   // Its record, owed with the withdrawal: delivered now (never throws; the
@@ -4821,14 +4889,6 @@ const applySessionUpdate = async (
     notAsked,
     context: askContext,
     onFile: onFile.filter((f) => f.skipped),
-  });
-
-  // Its question cards in the room (`outputsBefore` empty = nothing posed).
-  await postRoomAskCards({
-    sessionId,
-    before: outputsBefore,
-    after: outputsAfter,
-    agentUserId,
   });
 
   await dispatchNeedsYou(needsYouOwed);

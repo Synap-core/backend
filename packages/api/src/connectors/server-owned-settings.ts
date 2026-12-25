@@ -21,6 +21,12 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   // `WorkspaceRepository.setExposurePolicy`; the repository's generic writers
   // strip it too (`withoutExposurePolicy`, @synap/database).
   "exposurePolicy",
+  // Which template updates the owner was told about. Written ONLY by
+  // `syncSpaceUpdateNotices` (services/package-updates); a client never sees it.
+  "updateNotices",
+  // What an owner and a pod admin each said of one update. Written ONLY by
+  // `update-halves.ts` (services/package-updates).
+  "updateParts",
   // Homes A10 — what the space PRODUCES. ONE writer: the template install /
   // reconcile (`projectTemplateIntent` → `settings.intent`, @synap/database),
   // which writes through the repository, never this door. Clients DO read it
@@ -69,6 +75,12 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   // save WITH it would let an editor record an ignore with no approval:
   // stripped and carried over from the stored row.
   "healthIgnores",
+  // Which outside channels a PERSON said AI posts may go to, and which had
+  // their first post (`services/delivery-settings.ts`). Written ONLY by
+  // `WorkspaceRepository.mergeDelivery` / `claimFirstDeliveryPost`: a settings
+  // save can neither record a person's yes nor erase it.
+  "deliveryTargets",
+  "deliveryFirstPosts",
   // Identity of a SYSTEM space (`pod-admin`): read from the column by the
   // admin-role checks, so a client must never plant or clear it.
   "systemSlug",

@@ -16,13 +16,18 @@
  * through the create body). The filing door is named by `via`, as
  * `workspaces.ensureTemplate` already does.
  */
+import { randomUUID } from "node:crypto";
 import {
+  db,
   getRequestGrant,
+  leaveOutDeletedTypes,
   preflightWorkspaceFromDefinition,
+  withoutAutomationsOn,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { catalogListing } from "./catalog-copy.js";
 import type { z } from "zod";
 import type { PackageApplySchema } from "../../routers/hub-protocol/rest/packages.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -84,20 +89,25 @@ export async function admitTemplateApply(input: {
         reply: verdict.reply,
       };
   }
-  const preflight = await preflightWorkspaceFromDefinition({
-    definition: body as unknown as WorkspaceDefinitionInput,
-    userId,
-    composeTarget: await resolvePreflightComposeTarget({
-      definition: body,
-      userId,
-      targetWorkspaceId: body.targetWorkspaceId,
-    }),
-    dependencyProfiles: await resolveDependencyProfiles(body),
-  });
+  const preflight = await preflightWorkspaceFromDefinition(
+    await preflightInput(userId, body)
+  );
   return preflight.ok
     ? { ok: true }
     : { ok: false, refusal: "preflight", preflight };
 }
+
+/** What the preflight of a body reads: the space or the base it lands on. */
+const preflightInput = async (userId: string, body: PackageApplyBody) => ({
+  definition: body as unknown as WorkspaceDefinitionInput,
+  userId,
+  composeTarget: await resolvePreflightComposeTarget({
+    definition: body,
+    userId,
+    targetWorkspaceId: body.targetWorkspaceId,
+  }),
+  dependencyProfiles: await resolveDependencyProfiles(body),
+});
 
 export type ProposeTemplateApplyResult =
   | { kind: "denied"; reason: string }
@@ -196,6 +206,64 @@ async function installRidesNamedPermissionOnly(
   return !(await grantDeniedKey({ ...write, namedPermission: named }, grant));
 }
 
+/** A body that names a package and says where it goes, with no content. */
+function isCatalogReference(
+  raw: Record<string, unknown>,
+  packageSlug: string | undefined
+): boolean {
+  const meta = raw._meta;
+  return (
+    !!packageSlug &&
+    Object.keys(raw).every((k) => CATALOG_REFERENCE_KEYS.has(k)) &&
+    (meta === undefined ||
+      (typeof meta === "object" &&
+        meta !== null &&
+        Object.keys(meta).every((k) => CATALOG_REFERENCE_META_KEYS.has(k))))
+  );
+}
+
+/**
+ * The same request from a caller `routeNamedInstall` leaves unchanged (a
+ * person's session: the marketplace site's Install). The POD reads the
+ * template, at the level it declares to the catalog, so nobody sends it a
+ * version it is too old for. Only what installs is decided here: who may
+ * install, and what is proposed, stay the door's.
+ *
+ * null = the body carries content, installed as sent. `missing` = the catalog
+ * gives this pod no such template (or another version); `unreadable` = it
+ * lists it, or may, and could not be read. Either way nothing installs: never
+ * an empty space, and never the older copy built into the image.
+ */
+export async function resolveCatalogReference(input: {
+  raw: Record<string, unknown>;
+  body: PackageApplyBody;
+}): Promise<
+  | Extract<NamedInstallRoute, { kind: "catalog" }>
+  | { kind: "missing" | "unreadable"; slug: string }
+  | null
+> {
+  const slug = input.body._meta?.slug?.trim() || undefined;
+  if (!slug || !isCatalogReference(input.raw, slug)) return null;
+  const resolved = await resolveWorkspaceTemplate(slug);
+  if (!resolved || resolved.source === "bundle")
+    return {
+      kind:
+        (await catalogListing(slug)) === "absent" ? "missing" : "unreadable",
+      slug,
+    };
+  const asked = input.body._meta?.version;
+  if (asked !== undefined && asked !== resolved.version)
+    return { kind: "missing", slug };
+  return {
+    kind: "catalog",
+    definition: resolved.packageDefinition as unknown as Record<
+      string,
+      unknown
+    >,
+    version: resolved.version ?? null,
+  };
+}
+
 export async function routeNamedInstall(input: {
   userId: string;
   raw: Record<string, unknown>;
@@ -213,15 +281,8 @@ export async function routeNamedInstall(input: {
   if (!(await installRidesNamedPermissionOnly(body, existingSpace)))
     return { kind: "unchanged" };
 
-  const meta = raw._meta;
-  const isReference =
-    !!packageSlug &&
-    Object.keys(raw).every((k) => CATALOG_REFERENCE_KEYS.has(k)) &&
-    (meta === undefined ||
-      (typeof meta === "object" &&
-        meta !== null &&
-        Object.keys(meta).every((k) => CATALOG_REFERENCE_META_KEYS.has(k))));
-  if (!isReference) return { kind: "review" };
+  if (!packageSlug || !isCatalogReference(raw, packageSlug))
+    return { kind: "review" };
   const resolved = await resolveWorkspaceTemplate(packageSlug);
   if (!resolved) return { kind: "review" };
   const asked = body._meta?.version;
@@ -318,6 +379,19 @@ export async function proposeTemplateApply(input: {
       ? await installedTemplateSpace(packageSlug, userId)
       : null;
   const isUpdate = !!(body.targetWorkspaceId || existingSpace);
+  // Said on the request, so the person reads it before they approve; and what
+  // comes is listed without it.
+  const { notAdded } = await preflightWorkspaceFromDefinition(
+    await preflightInput(userId, body)
+  );
+  const comes = notAdded
+    ? await leaveOutDeletedTypes(db, {
+        definition: body as unknown as WorkspaceDefinitionInput,
+        workspaceId:
+          body.targetWorkspaceId ?? existingSpace?.id ?? randomUUID(),
+        userId,
+      })
+    : undefined;
   const review =
     !input.catalogFixed &&
     (await installRidesNamedPermissionOnly(body, existingSpace));
@@ -361,9 +435,20 @@ export async function proposeTemplateApply(input: {
         ? { updatePreview: input.updatePreview }
         : {}),
       definition: body,
+      ...(notAdded && !existingSpace ? { notAdded } : {}),
       // What approving brings — spaces, kinds, views, what waits on a
       // connection, and layer 2 — so the approval card shows it.
-      contents: await resolvePackageContents(body),
+      contents: await resolvePackageContents(
+        comes
+          ? {
+              ...(comes.definition as unknown as PackageApplyBody),
+              automations: withoutAutomationsOn(
+                body.automations ?? [],
+                comes.types
+              ).kept,
+            }
+          : body
+      ),
       workspaceName: body.workspaceName,
       templateId: body._meta?.slug,
       packageSlug: body._meta?.slug,

@@ -36,7 +36,7 @@ const HEADLINE_TYPES = [
   "proposal.created",
   "session.arm_unmatched",
   "session.blocker_goal_ended",
-  "system.capability_update_available",
+  "space.update_waiting",
   "track.blocker_ended",
   "track.close_proposed",
   "track.commitment_asked",

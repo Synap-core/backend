@@ -143,6 +143,28 @@ describe("a decision is done once what carries it out is seen", () => {
     );
   });
 
+  it("offers Accept on the card only once it is realised", async () => {
+    const ready = await decision("Accept me", "pr:acme/api#10");
+    const waiting = await decision("Still open", "pr:acme/api#11");
+    await merged(USER, 10);
+
+    const { rows } = await listProposedDecisionsPerson({ userId: USER });
+    const card = (id: string) =>
+      signalFromLandedNeed(rows.find((r) => r.id === id)!);
+    expect(card(ready).target).toEqual({ kind: "entity", id: ready });
+    expect(card(ready).action).toEqual({
+      kind: "door",
+      door: "decision:accept",
+      label: "Accept",
+      secondary: ["target:open"],
+    });
+    expect(card(waiting).action).toMatchObject({
+      kind: "door",
+      door: "target:open",
+    });
+    expect(card(waiting).action).not.toHaveProperty("secondary");
+  });
+
   it("keeps its own card while the other decisions fold into one row", async () => {
     const ready = await decision("Ready one", "pr:acme/api#8");
     const waiting = await decision("Not yet", "pr:acme/api#9");

@@ -196,6 +196,7 @@ describe("changedBy: what the import changed, and why", () => {
           profileSlug: "knowledge",
           title: "Keys are split in two halves",
           description: "One half stays with the owner of the wallet.",
+          properties: { topic: "keys" },
           confidence: 0.9,
         },
       ],

@@ -32,10 +32,10 @@
  * `__tripwires__/builtin-verb-intent-reachability.tripwire.test.ts`, so the
  * omission is a recorded decision rather than an oversight.
  *
- * WIRING: call once at pod startup (after the pod-admin/user invariants), passing
- * nothing — it resolves the pod-owner identity itself. It is intentionally
- * NON-FATAL: a fresh, pre-bootstrap pod (no owner yet) is skipped with a log line,
- * exactly like the other startup seeders.
+ * WIRING: called through `seedForOwner` (`services/seed-for-owner.ts`), at pod
+ * startup, as soon as a pod that had no owner has one, and by an install that
+ * comes before either. It resolves the pod-owner identity itself. It is
+ * intentionally NON-FATAL: with no owner yet it is skipped with a log line.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -46,8 +46,10 @@ import {
   isNull,
   inArray,
   capabilities,
+  runOutsideRequestContext,
   skills,
 } from "@synap/database";
+import { runOwnerSeed } from "../owner-seed.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
 import type { CapabilityDefinition } from "@synap/playbooks";
 
@@ -649,7 +651,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. A pack holds at most 30 items to judge (15 for a merge or another heavy action, 30 for add_link); the rest come back in `truncated` with their refs in `cutRefs`, in the order you sent them, so send the strongest first and file the rest in the next pack. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated, cutRefs } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
       parameters: {
         type: "object",
         required: ["items"],
@@ -1886,6 +1888,43 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
 
 /** The builtin verb NAMES this seeder registers — used by the convergence guard. */
 const SYNAP_CORE_SKILL_NAMES = SYNAP_CORE_DEFINITION.skills.map((s) => s.name);
+
+/** Which of `names` are built-in verbs that are not on this pod (yet). */
+async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
+  const builtIn = SYNAP_CORE_SKILL_NAMES.filter((n) => names.includes(n));
+  if (builtIn.length === 0) return [];
+  const rows = await db
+    .select({ name: skills.name })
+    .from(skills)
+    .where(and(isNull(skills.workspaceId), inArray(skills.name, builtIn)));
+  const here = new Set(rows.map((r) => r.name));
+  return builtIn.filter((n) => !here.has(n));
+}
+
+/** Has this pod any built-in verb? None at all = it was never seeded. */
+export async function anyBuiltInVerb(): Promise<boolean> {
+  return (
+    (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length <
+    SYNAP_CORE_SKILL_NAMES.length
+  );
+}
+
+/**
+ * The built-in verbs among `names` this pod does not have. A pod that never
+ * was seeded is, first; on any other a missing one stays missing (it may have
+ * been removed). Empty at once on a pod that has them.
+ */
+export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
+  if ((await absentBuiltInVerbs(names)).length === 0) return [];
+  // The pod's own act, whoever installs: not under the caller's key or agent.
+  await runOutsideRequestContext(runOwnerSeed);
+  return absentBuiltInVerbs(names);
+}
+
+/** Is every built-in verb on this pod? */
+export async function builtInVerbsReady(): Promise<boolean> {
+  return (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length === 0;
+}
 
 /**
  * Ensure the `synap-core` built-in capability exists. Safe to call on every boot.

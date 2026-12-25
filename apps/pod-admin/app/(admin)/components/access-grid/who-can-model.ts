@@ -34,7 +34,12 @@ import {
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
-import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
+import {
+  agentHref,
+  computerHref,
+  navHref,
+  personHref,
+} from "../../../../lib/console-nav";
 import {
   podRoleLevels,
   podRoleName,
@@ -179,7 +184,7 @@ export function holderHref(h: {
     case "app":
       return appHref("key", h.id);
     case "member":
-      return navHref("members", { focus: h.id });
+      return personHref(h.id);
   }
 }
 

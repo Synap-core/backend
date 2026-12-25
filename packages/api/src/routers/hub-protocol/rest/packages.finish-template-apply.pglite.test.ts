@@ -211,6 +211,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInstalledRoutes } from "./installed.js";
 import { registerPackagesRoutes } from "./packages.js";
 import { registerWorkspacesRoutes } from "./workspaces.js";
 import type { HubHono, HubVariables } from "./_shared.js";
@@ -243,6 +244,7 @@ function buildApp(): HubHono {
     await next();
   });
   registerPackagesRoutes(app);
+  registerInstalledRoutes(app);
   registerWorkspacesRoutes(app);
   return app;
 }
@@ -528,6 +530,56 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
       expect((await entry(d, "pk")).version).toBe("h-1");
     } finally {
       h.pending = [];
+    }
+  });
+
+  it("a line kept on a space before is worded for any reader, at both doors that list spaces", async () => {
+    const id = randomUUID();
+    const old = [
+      'Waits for your choice: Playbook "Our plan" comes here from Quiet room',
+      '"Our plan" cannot come from Quiet room: You cannot change it',
+    ];
+    const template = {
+      slug: SLUG,
+      version: "h-1",
+      state: "partial",
+      at: "2026-12-23T10:00:00.000Z",
+      failures: [...old, "Playbook Review: no trigger"],
+    };
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Kept',$2,$3::jsonb)`,
+      [id, OWNER, JSON.stringify({ packageSlug: SLUG, template })]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), id, OWNER]
+    );
+    try {
+      const res = await buildApp().request("/installed?kind=workspace");
+      const listed = (await res.json()) as {
+        installed: Array<Record<string, any>>;
+      };
+      expect(res.status, JSON.stringify(listed)).toBe(200);
+      const doors = [
+        await hubRow(id),
+        listed.installed.find((r) => JSON.stringify(r).includes(id)),
+      ];
+      for (const row of doors) {
+        expect(row!.templateState.failures).toHaveLength(3);
+        // The line beside them is served as it is.
+        expect(row!.templateState.failures[2]).toBe(template.failures[2]);
+        expect(JSON.stringify(row)).not.toMatch(/Quiet room|Our plan/);
+      }
+      const { rows } = await q(
+        `select settings from workspaces where id = $1`,
+        [id]
+      );
+      expect(
+        (rows[0] as { settings: Record<string, any> }).settings.template
+      ).toEqual(template);
+    } finally {
+      await q(`delete from workspace_members where workspace_id = $1`, [id]);
+      await q(`delete from workspaces where id = $1`, [id]);
     }
   });
 });

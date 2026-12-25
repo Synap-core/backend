@@ -4,8 +4,11 @@
  * tool webhooks, older feed pollers). PURE: rows in, cards and filters out,
  * tested at the seam.
  *
- * ONE card per row. Its state is the row's own (derived once, on the server);
- * the card only chooses its word and tone. Cards sort needs-you first.
+ * ONE card per SERVICE (`services[]`, Sources R2a): Google is one row however
+ * many connections it holds; they are on its service page. An address that
+ * names no service is its own row. A card's state is the worst of its
+ * connections (derived once, on the server); the card only chooses its word
+ * and tone. Cards sort needs-you first.
  *
  *   needs_you     its sign-in died, an import waits for a decision, or its
  *                 tool was removed (the one move is to remove it)
@@ -66,31 +69,10 @@ export const toneOfState = (state: CardState): SourceTone => TONE[state];
 /** An intake with no declared type (a generic delivery): shown as "Anything sent". */
 export const RAW_KIND = "raw";
 
-export interface SourceCard {
-  /** Its key: the registry id (its page), or `config:<id>` for a poller. */
-  id: string;
-  /** Where it is stored; the page branches on it. */
-  store: SourceRowInput["store"];
-  /** A loose service id for its mark (`google-mail`, `rss`). */
-  service: string;
-  /** Its ONE name: the service the person knows. */
-  name: string;
-  /** What comes in (intake types), in the provider's order; empty = not known. */
-  kinds: string[];
-  state: CardState;
-  tone: SourceTone;
-  workspaceId: string | null;
-  workspaceName: string | null;
-  /** The caller owns it. */
-  mine: boolean;
-  /** Its newest arrival (ISO); null = nothing has arrived. */
-  lastArrival: string | null;
-  /** Its page; null = it has none yet (a pod-level poller opens its drawer). */
-  href: string | null;
-}
+export type ConnectionKind = "account" | "key" | "webhook" | "feed";
 
-/** A row of `connectors.sources` (the fields the cards read). */
-export interface SourceRowInput {
+/** One way in, as `connectors.sources` → `services[].connections[]` returns it. */
+export interface ConnectionInput {
   id: string;
   store:
     | "connection"
@@ -98,9 +80,14 @@ export interface SourceRowInput {
     | "tool_webhook"
     | "source_config"
     | "code_host";
+  /** Its own exact mark id (`google-calendar`). */
   provider: string;
+  kind: ConnectionKind;
+  /** Its package for a key, the service for an account, the hook's own name. */
   name: string;
+  account: string | null;
   workspaceId: string | null;
+  ownerUserId: string | null;
   intakes: readonly {
     type: string;
     lastArrivalAt: string | null;
@@ -110,58 +97,135 @@ export interface SourceRowInput {
   href: string | null;
 }
 
+/** One entry of `connectors.sources` → `services[]`. */
+export interface ServiceInput {
+  /** The family id (`google`), `capability:<id>` or `address:<id>`. */
+  key: string;
+  kind: "service" | "address";
+  /** The family's mark id, or `generic`. */
+  provider: string;
+  name: string;
+  /** The worst state of its connections (derived once, on the server). */
+  state: CardState;
+  connections: readonly ConnectionInput[];
+}
+
+/** ONE row of the list: a service (or one address), never one of its connections. */
+export interface ServiceCard {
+  key: string;
+  kind: ServiceInput["kind"];
+  /** The family's mark. */
+  service: string;
+  name: string;
+  /** What comes in (intake types, deduped) across its connections. */
+  kinds: string[];
+  /** The worst state of its connections. */
+  state: CardState;
+  tone: SourceTone;
+  connectionCount: number;
+  workspaceIds: string[];
+  /** The space names, for the search only (never drawn on the row). */
+  workspaceNames: string[];
+  /** The caller owns at least one of its connections. */
+  mine: boolean;
+  /** How many different members own its connections (0 = unknown). */
+  owners: number;
+  /** Its newest arrival (ISO); null = nothing has arrived. */
+  lastArrival: string | null;
+  /** Its service page; an address opens its one connection's own page. */
+  href: string;
+}
+
 export type Whose = "mine" | "everyone";
 
-export function buildCards(input: {
-  sources: readonly SourceRowInput[];
+/** The service page of an entry (`key` may hold `:`). */
+export const serviceHref = (key: string) =>
+  `/sources/service/${encodeURIComponent(key)}`;
+
+/**
+ * Where a connection's own detail is: a tool webhook opens the tool's page,
+ * the others their `/sources/<id>` page; null = none.
+ */
+export function connectionDoor(c: ConnectionInput): string | null {
+  return c.store === "tool_webhook" ? objectPage("tool", c.id) : c.href;
+}
+
+export function buildServiceCards(input: {
+  services: readonly ServiceInput[];
   /** The ids the caller owns (the `mine` read): "Everyone" marks them. */
   mineIds: ReadonlySet<string>;
   /** Space names by id. */
   spaceNames: ReadonlyMap<string, string>;
-}): SourceCard[] {
-  const cards = input.sources.map((r): SourceCard => {
-    const poller = r.store === "source_config";
-    const kinds = [...new Set(r.intakes.map((i) => i.type))];
-    const arrivals = r.intakes
+}): ServiceCard[] {
+  const cards = input.services.map((s): ServiceCard => {
+    const intakes = s.connections.flatMap((c) => c.intakes);
+    const arrivals = intakes
       .map((i) => i.lastArrivalAt)
       .filter((a): a is string => !!a)
       .sort();
+    const workspaceIds = [
+      ...new Set(
+        s.connections.map((c) => c.workspaceId).filter((w): w is string => !!w)
+      ),
+    ];
+    const own = s.kind === "address" ? s.connections[0] : undefined;
     return {
-      id: poller ? `config:${r.id}` : r.id,
-      store: r.store,
-      service: r.provider,
-      name: r.name,
-      kinds,
-      state: r.state,
-      tone: TONE[r.state],
-      workspaceId: r.workspaceId,
-      workspaceName: r.workspaceId
-        ? (input.spaceNames.get(r.workspaceId) ?? null)
-        : null,
-      mine: input.mineIds.has(r.id),
+      key: s.key,
+      kind: s.kind,
+      service: s.provider,
+      name: s.name,
+      kinds: [...new Set(intakes.map((i) => i.type))],
+      state: s.state,
+      tone: TONE[s.state],
+      connectionCount: s.connections.length,
+      workspaceIds,
+      workspaceNames: workspaceIds
+        .map((w) => input.spaceNames.get(w))
+        .filter((n): n is string => !!n),
+      mine: s.connections.some((c) => input.mineIds.has(c.id)),
+      owners: new Set(
+        s.connections.map((c) => c.ownerUserId).filter((o): o is string => !!o)
+      ).size,
       lastArrival: arrivals.at(-1) ?? null,
-      // A poller opens its drawer; a tool webhook opens the tool's own page;
-      // the others (a GitHub account included) open their /sources page.
-      href: poller
-        ? null
-        : r.store === "tool_webhook"
-          ? objectPage("tool", r.id)
-          : r.href,
+      href: (own && connectionDoor(own)) || serviceHref(s.key),
     };
   });
   return sortCards(cards);
 }
 
 /** Needs-you first, then by name. */
-export function sortCards(cards: readonly SourceCard[]): SourceCard[] {
-  const rank = (c: SourceCard) => CARD_STATES.indexOf(c.state);
+export function sortCards(cards: readonly ServiceCard[]): ServiceCard[] {
+  const rank = (c: ServiceCard) => CARD_STATES.indexOf(c.state);
   return [...cards].sort(
     (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)
   );
 }
 
-/** A card that asks something of the person (the header's "needs you"). */
-export function needsYou(card: SourceCard): boolean {
+/** Rows drawn before "Show all" (rules/page-grammar: a list is capped). */
+export const LIST_CAP = 12;
+
+export function capCards<T>(cards: readonly T[], showAll: boolean): T[] {
+  return showAll ? [...cards] : cards.slice(0, LIST_CAP);
+}
+
+/**
+ * The quiet mark of a row in the "Everyone's" lens: whose it is. `null` when
+ * the lens is the caller's own (every row is theirs, saying so is noise).
+ */
+export function ownerMark(
+  card: Pick<ServiceCard, "mine" | "owners">,
+  whose: Whose
+):
+  | { key: "card.mine" | "card.notMine" }
+  | { key: "card.members"; n: number }
+  | null {
+  if (whose !== "everyone") return null;
+  if (card.owners > 1) return { key: "card.members", n: card.owners };
+  return { key: card.mine ? "card.mine" : "card.notMine" };
+}
+
+/** A row that asks something of the person (the header's "needs you"). */
+export function needsYou(card: { state: CardState }): boolean {
   return card.state === "needs_you" || card.state === "failing";
 }
 
@@ -176,19 +240,19 @@ const fold = (v: string) =>
   v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export function filterCards(
-  cards: readonly SourceCard[],
+  cards: readonly ServiceCard[],
   f: CardFilters
-): SourceCard[] {
+): ServiceCard[] {
   const words = fold(f.query).split(/\s+/).filter(Boolean);
   return cards.filter((c) => {
     if (f.kind && !c.kinds.includes(f.kind)) return false;
     if (f.state && c.state !== f.state) return false;
-    if (f.space && c.workspaceId !== f.space) return false;
+    if (f.space && !c.workspaceIds.includes(f.space)) return false;
     if (words.length === 0) return true;
     const haystack = fold(
       [
         c.name,
-        c.workspaceName,
+        ...c.workspaceNames,
         ...c.kinds.map((k) =>
           k === RAW_KIND ? "raw" : resolveObjectNounPlural(k)
         ),
@@ -201,20 +265,19 @@ export function filterCards(
 }
 
 /** The values of each filter, from the cards that exist: `[value, count]`. */
-export function filterValues(cards: readonly SourceCard[]): {
+export function filterValues(
+  cards: readonly ServiceCard[],
+  spaceNames: ReadonlyMap<string, string>
+): {
   kinds: [string, number][];
   states: [CardState, number][];
   spaces: [string, string, number][];
 } {
   const kinds = new Map<string, number>();
-  const spaces = new Map<string, { name: string; n: number }>();
+  const spaces = new Map<string, number>();
   for (const c of cards) {
     for (const k of c.kinds) kinds.set(k, (kinds.get(k) ?? 0) + 1);
-    if (c.workspaceId && c.workspaceName) {
-      const s = spaces.get(c.workspaceId) ?? { name: c.workspaceName, n: 0 };
-      s.n += 1;
-      spaces.set(c.workspaceId, s);
-    }
+    for (const w of c.workspaceIds) spaces.set(w, (spaces.get(w) ?? 0) + 1);
   }
   return {
     kinds: [...kinds.entries()].sort(
@@ -225,7 +288,10 @@ export function filterValues(cards: readonly SourceCard[]): {
         [s, cards.filter((c) => c.state === s).length] as [CardState, number]
     ).filter(([, n]) => n > 0),
     spaces: [...spaces.entries()]
-      .map(([id, s]) => [id, s.name, s.n] as [string, string, number])
+      .flatMap(([id, n]) => {
+        const name = spaceNames.get(id);
+        return name ? [[id, name, n] as [string, string, number]] : [];
+      })
       .sort((a, b) => a[1].localeCompare(b[1])),
   };
 }

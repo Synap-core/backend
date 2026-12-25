@@ -101,31 +101,31 @@ export function podAdminUrl(path: string): string | null {
   }
 }
 
-/** An owed provide-a-connection ask the landing answers when it connects. */
-export interface AccountsConnectAsk {
+/** An owed provide-a-connection ask the connect page may answer when it connects. */
+export interface SourcesConnectAsk {
   readonly sessionId: string;
   readonly expectedLabel: string;
   readonly askFingerprint: string;
 }
 
 /**
- * ONE link to the pod-admin Accounts landing for one service
- * (`/accounts/connect?service=<id>`): where the person connects an account
- * themselves, the page every "connect your <service>" ends on. NOT `/connect`
- * (that page mints integration keys) and not `/sources`. The query names are
- * the landing's own (`accountsConnectPath`, pod-admin
- * `app/accounts/connect/_lib/landing-model.ts`): `service`; `session`,
- * `label`, `fp` for an owed ask; `proposal` for an install still to approve;
- * `return` for Back, a same-site path only (anything else is dropped, as the
- * landing would drop it). Null when the pod has no public URL.
+ * ONE link to the pod-admin place where the person connects an account
+ * themselves: the service step of "Add a source"
+ * (`/sources/add?step=service&service=<id>`), the page every "connect your
+ * <service>" ends on (founder, 23 Dec 2026: one Sources page, no second
+ * connect page). NOT `/connect` (that page mints integration keys). The old
+ * `/accounts/connect` still answers, as a redirect to this address. `session`,
+ * `label`, `fp` name an owed ask, `proposal` an install still to approve and
+ * `return` where Back goes (a same-site path only; anything else is dropped).
+ * Null when the pod has no public URL.
  */
-export function accountsConnectUrl(p: {
+export function sourcesConnectUrl(p: {
   service: string;
-  ask?: AccountsConnectAsk | null;
+  ask?: SourcesConnectAsk | null;
   proposalId?: string | null;
   returnTo?: string | null;
 }): string | null {
-  const q = new URLSearchParams({ service: p.service });
+  const q = new URLSearchParams({ step: "service", service: p.service });
   if (p.ask) {
     q.set("session", p.ask.sessionId);
     q.set("label", p.ask.expectedLabel);
@@ -141,7 +141,7 @@ export function accountsConnectUrl(p: {
     ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
   )
     q.set("return", back);
-  return podAdminUrl(`/accounts/connect?${q.toString()}`);
+  return podAdminUrl(`/sources/add?${q.toString()}`);
 }
 
 /**

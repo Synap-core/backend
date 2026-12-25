@@ -124,6 +124,9 @@ import {
  */
 export const DECISION_SET_TARGET_KIND = "decision-set";
 
+/** A package's guides that are off: `target.id` is its slug, what `/review?guides=` reads. */
+export const GUIDE_SET_TARGET_KIND = "guide-set";
+
 /** What a signal points AT — an object-nav address the browser can dispatch. */
 export interface SignalTarget {
   /** An `objectNavTarget` kind: `proposal`, `channel`, `entity`, `automation`… */
@@ -283,6 +286,8 @@ export interface Signal {
   occurredAt: Date;
   /** Object-nav address, or null when the source has no addressable target. */
   target: SignalTarget | null;
+  /** A page of the pod it opens when it is about no object (`/open/…`). */
+  link?: string;
   /** Notification category vocabulary: governance | data | ai | system | inbox. */
   category: string;
   /**
@@ -404,6 +409,12 @@ export interface Signal {
    * and kind.
    */
   paramName?: string;
+  /**
+   * The stored ask version of an `owed-slot` (`ExpectedOutput.askVersion`):
+   * an answer sends it back, so a question revised since is refused
+   * (`ask_revised`). Absent when the slot has none, and on every other kind.
+   */
+  askVersion?: number;
   /**
    * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
    * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
@@ -690,6 +701,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "keptOwedAt",
   "laterUntil",
   "paramName",
+  "askVersion",
   "causeKey",
   "class",
   "lifetimeHours",
@@ -709,6 +721,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "activity",
   "event",
   "notificationType",
+  "link",
   "captureStatus",
   "access",
   "invite",
@@ -867,13 +880,15 @@ function isCard(signal: Signal): signal is NeedsYouCard<Signal> {
 function doorTo(
   door: NeedsYouDoor,
   label: string,
-  secondary?: NeedsYouDoor
+  secondary?: NeedsYouDoor,
+  ref?: string
 ): NeedsYouAction {
   return {
     kind: "door",
     door,
     label,
     ...(secondary ? { secondary: [secondary] } : {}),
+    ...(ref ? { ref } : {}),
   };
 }
 
@@ -886,6 +901,7 @@ const HAND_OFF_LABEL = "Hand to another agent";
  *    so (the registry's own `navigate-object` kind);
  *  - `account`: the account it names, else the connections page;
  *  - `door`: a fixed page;
+ *  - `link`: the page of the pod its own link names (`workspaceUrl`);
  *  - `status`: no fixed page, with why: a status when the row names no object,
  *    else a card on that object like any other.
  */
@@ -894,6 +910,7 @@ export type NotificationDoorRule =
   | "account"
   | { opens: string }
   | { door: NeedsYouDoor }
+  | "link"
   | { status: string };
 
 const NO_PRODUCER = { status: "No producer on the pod; nothing to open." };
@@ -933,7 +950,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_available": UPDATES,
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
-  "system.capability_update_available": { door: "capabilities:updates" },
+  "space.update_waiting": "link",
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",
@@ -966,8 +983,20 @@ function accountKeyOf(row: NotificationSignalInput): string | null {
 function notificationDoor(
   row: NotificationSignalInput,
   sessionId: string | null
-): { target: SignalTarget | null; action: NeedsYouAction | null } {
+): {
+  target: SignalTarget | null;
+  link?: string | null;
+  action: NeedsYouAction | null;
+} {
   const rule = NOTIFICATION_DOOR_RULES[row.type ?? ""] ?? "source";
+  if (rule === "link") {
+    const link = podLinkOf(row.workspaceUrl);
+    return {
+      target: null,
+      link,
+      action: link ? doorTo("link:open", resolveActionLabel("open")) : null,
+    };
+  }
   const named =
     targetFromNotification(row.sourceType, row.sourceId, row.actions) ??
     (typeof rule === "object" && "opens" in rule && row.sourceId
@@ -991,6 +1020,17 @@ function notificationDoor(
     };
   }
   return { target: named, action: targetAction(named) };
+}
+
+/** A link into this pod (`/open/…`), as a path; any other is not opened. */
+export function podLinkOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const { pathname, search } = new URL(url, "https://pod.invalid");
+    return pathname.startsWith("/open/") ? `${pathname}${search}` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The door to the object a row points at; no object, nothing to do. */
@@ -1050,14 +1090,15 @@ function owedSlotAction(signal: Signal, now: Date): NeedsYouAction {
  */
 function notRunningAction(
   code: ReturnType<typeof heldCannotRunCode>,
-  blockFix: { door: NeedsYouDoor; label: string } | undefined
+  blockFix: { door: NeedsYouDoor; label: string; ref?: string } | undefined
 ): NeedsYouAction {
   const fix = (code && blockOfCannotRun(code, "run_refused")?.fix) || blockFix;
   if (!fix) return doorTo("session:hand-off", HAND_OFF_LABEL, "session:cancel");
   return doorTo(
     fix.door,
     fix.label,
-    fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off"
+    fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off",
+    fix.ref
   );
 }
 
@@ -1103,6 +1144,8 @@ export interface NotificationSignalInput {
    * registry row, never a per-type map here.
    */
   actions?: unknown;
+  /** The row's own link (`notifications.workspace_url`): read for a `link` rule. */
+  workspaceUrl?: string | null;
   /**
    * The producer's collapse key (`notifications.group_key`). Read ONLY for a
    * type whose registry `foldBy` is `"groupKey"` ({@link foldNotifications}).
@@ -1346,7 +1389,7 @@ export function signalFromNotification(
   // block, like every other row the session owes — so a session never shows
   // as its card AND a loose notification row (needs-you duplicate cause 1).
   const sessionId = container?.sessionId ?? null;
-  const { target, action } = notificationDoor(row, sessionId);
+  const { target, link, action } = notificationDoor(row, sessionId);
   const signal: Signal = {
     id: `notification:${row.id}`,
     kind: "notification",
@@ -1356,6 +1399,7 @@ export function signalFromNotification(
     target,
     category: row.category,
     ...(row.type ? { notificationType: row.type } : {}),
+    ...(link ? { link } : {}),
     ...(sessionId && container?.sessionTitle
       ? { sessionTitle: container.sessionTitle }
       : {}),
@@ -1510,6 +1554,8 @@ export interface OwedSlotSignalInput {
   laterUntil?: string;
   /** A param slot's param, straight from `listOwedSlots`. */
   paramName?: string;
+  /** The stored ask version, straight from `listOwedSlots`. */
+  askVersion?: number;
   /** The ask's cause, straight from `listOwedSlots`. */
   causeKey?: string;
   /**
@@ -1582,6 +1628,8 @@ export interface OwedSlotSignalInput {
  *                                      (past) wears a "Back" mark (D3).
  *   paramName                       → `paramName` — the param a param slot
  *                                      asks for; the card adapter reads it.
+ *   askVersion                      → `askVersion` — the version the person
+ *                                      is shown; their answer sends it back
  *   causeKey                        → `causeKey` — one cause, one thing
  *   askCount                        → `count` — the asks merged into this
  *                                      card, itself included
@@ -1643,6 +1691,7 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "blocksOpenPr",
@@ -1709,7 +1758,7 @@ function owedInstant(owedSince: string): Date {
  * person sees the moment the draft is accepted (answering one accepts it):
  *   kind, icon, blockedReason, why, claimedDone, criterionKey, ref, ask,
  *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName,
- *   causeKey, askCount →
+ *   askVersion, causeKey, askCount →
  *     one row stands for N asks, and any single ask's reason/pointer/answer
  *     region on it would misdescribe the other N-1. The row is a door to the
  *     session, where every ask renders in full.
@@ -1742,6 +1791,7 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "sessionStatus",
@@ -1920,6 +1970,7 @@ export function signalFromOwedSlot(
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
     ...(row.laterUntil ? { laterUntil: row.laterUntil } : {}),
     ...(row.paramName ? { paramName: row.paramName } : {}),
+    ...(row.askVersion !== undefined ? { askVersion: row.askVersion } : {}),
     ...(causeKey ? { causeKey } : {}),
     ...(row.askedBy && row.askedByName
       ? {
@@ -2062,7 +2113,7 @@ export interface PermissionSessionSignalInput {
     /** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
     cannotRun?: string;
     /** The fix of its newest open block that has one (`readOpenBlocks`). */
-    blockFix?: { door: NeedsYouDoor; label: string };
+    blockFix?: { door: NeedsYouDoor; label: string; ref?: string };
     /** The plain sentence of its newest open block (`blockLine`). */
     blockWhy?: string;
     /** The last line an agent wrote in its room, when nothing else says why. */
@@ -2402,6 +2453,16 @@ export interface AccessRequestsInput {
   landed?: readonly LandedNeedSignalInput[];
   /** AIs held on their old limit the viewer decides (absent = none read). */
   held?: readonly HeldAgentSignalInput[];
+  /** Packages whose guides are off and wait for the viewer's switch (absent = none read). */
+  guides?: readonly GuidesOffSignalInput[];
+}
+
+/** One package that brought guides which are off, as `listGuidesOff` reads it. */
+export interface GuidesOffSignalInput {
+  slug: string;
+  name: string;
+  at: Date;
+  guides: ReadonlyArray<unknown>;
 }
 
 /**
@@ -2418,6 +2479,8 @@ function accessRequestSignal(args: {
   now: Date;
   /** What approving it does (default `connect`; a key request CREATES a key). */
   action?: string;
+  /** The card's own action, when the target and verb do not say it. */
+  does?: NeedsYouAction;
 }): Signal {
   const signal: Signal = {
     id: args.id,
@@ -2445,7 +2508,7 @@ function accessRequestSignal(args: {
   };
   return built(
     signal,
-    accessAction(args.target.kind, args.action ?? "connect")
+    args.does ?? accessAction(args.target.kind, args.action ?? "connect")
   );
 }
 
@@ -2613,7 +2676,8 @@ export function signalFromBrokenConnection(
  * A landed object whose next step is the person's → one row: "Turn on
  * Automation "Weekly digest"", "Decide Decision "Pricing model"". Its door is
  * the object, where that step is taken; it stays while the step does (the
- * read derives it each time), with no lifetime.
+ * read derives it each time), with no lifetime. A decision whose work was seen
+ * done is accepted from the card itself (never auto-accepted: e82f81f4).
  */
 export function signalFromLandedNeed(
   row: LandedNeedSignalInput,
@@ -2628,6 +2692,15 @@ export function signalFromLandedNeed(
     lifetimeHours: null,
     now,
     action: row.action,
+    ...(row.realised
+      ? {
+          does: doorTo(
+            "decision:accept",
+            resolveActionLabel("accept"),
+            "target:open"
+          ),
+        }
+      : {}),
   });
 }
 
@@ -2652,6 +2725,31 @@ export function signalFromHeldAgent(
   });
 }
 
+/**
+ * A package's guides that are off → ONE row: 'Read 3 guides that came with
+ * "Club kit" and choose'. Its door is their list (`/review?guides=`),
+ * where each opens on its page with the switch and "Leave them off" ends the
+ * row. Derived each read, for the people the switch works for; no lifetime.
+ */
+export function signalFromGuidesOff(
+  row: GuidesOffSignalInput,
+  now: Date = new Date()
+): Signal {
+  const n = row.guides.length;
+  return {
+    ...accessRequestSignal({
+      id: `access:guides:${row.slug}`,
+      target: { kind: GUIDE_SET_TARGET_KIND, id: row.slug },
+      access: { subject: "capability", name: row.name, from: "" },
+      occurredAt: row.at,
+      lifetimeHours: null,
+      now,
+      action: "review",
+    }),
+    title: `Read ${n === 1 ? "1 guide" : `${n} guides`} that came with "${row.name}" and choose`,
+  };
+}
+
 /** Every access-request row, issuers, apps, keys, broken connections, landed objects, then held AIs (the union orders them). */
 export function signalsFromAccessRequests(
   input: AccessRequestsInput | undefined,
@@ -2673,6 +2771,7 @@ export function signalsFromAccessRequests(
       .map((r) => signalFromLandedNeed(r, now)),
     ...signalsFromDecisionsToReview(toReview, now),
     ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
+    ...(input.guides ?? []).map((r) => signalFromGuidesOff(r, now)),
   ];
 }
 

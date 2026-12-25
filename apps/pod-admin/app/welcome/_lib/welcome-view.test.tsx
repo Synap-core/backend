@@ -95,7 +95,7 @@ describe("WelcomeView", () => {
     const html = draw(base);
     expect(html).toContain("Finish setting up");
     expect(html).toContain("Step 1 of 4");
-    expect(html).toContain("/accounts/connect?service=google-mail");
+    expect(html).toContain("/sources/add?step=service&amp;service=google-mail");
     expect(html).toContain("return=%2Fwelcome");
     // The connected one is said, not offered again.
     expect(html).not.toContain("service=slack");

@@ -55,6 +55,7 @@ import {
   entities,
   resolveStatusMoveTarget,
   classifyStatusMove,
+  reopensFinished,
   type StatusMoveTarget,
   type UnmodeledProperty,
 } from "@synap/database";
@@ -70,7 +71,10 @@ import {
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
-import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
+import {
+  ownWorkOrganiseForTaskClose,
+  reopensOwnClose,
+} from "../governance/own-organise.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import { moveHoldInputShape } from "../lifecycle/hold-input.js";
 
@@ -146,6 +150,8 @@ export interface UpdateEntitiesResult {
   skipped: Array<{
     id: string;
     reason: string;
+    /** The stable code of a typed refusal (`STATE_WAITS_FOR_UPDATE`). */
+    reasonCode?: string;
     proposalId?: string;
     deferred?: true;
   }>;
@@ -156,6 +162,13 @@ export interface UpdateEntitiesResult {
    * what it wrote OUTSIDE the kind's schema.
    */
   unmodeledProperties?: Array<{ id: string; unmodeled: UnmodeledProperty[] }>;
+}
+
+/** The stable code a door's typed refusal carries on its cause, if any. */
+function reasonCodeOf(err: unknown): { reasonCode?: string } {
+  const code = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
+    ?.reasonCode;
+  return typeof code === "string" ? { reasonCode: code } : {};
 }
 
 /**
@@ -286,7 +299,7 @@ export async function updateEntities(
       if (err instanceof TRPCError && err.code === "FORBIDDEN") {
         result.denied.push({ id: item.id, reason });
       } else {
-        result.skipped.push({ id: item.id, reason });
+        result.skipped.push({ id: item.id, reason, ...reasonCodeOf(err) });
       }
     }
   }
@@ -490,7 +503,21 @@ async function planItems(
               ? "agent"
               : "intelligence"
             : "user",
-          lifecycleMove: move.lifecycleMove,
+          lifecycleMove: {
+            ...move.lifecycleMove,
+            // The status door's own rule: a reopen asks, unless the agent
+            // takes back its own close.
+            outOfTerminal:
+              reopensFinished(move.target.lifecycle, move.from, move.to) &&
+              !(
+                agent &&
+                (await reopensOwnClose({
+                  agentUserId: mover.actor.agentUserId,
+                  sessionId: ctx.sessionId,
+                  target: move.target,
+                }))
+              ),
+          },
           ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
           sessionId: ctx.sessionId ?? undefined,
           data: { id, entityId: id, expectedFrom: move.from, to: move.to },
@@ -673,7 +700,7 @@ async function fileAlone(params: {
     if (err instanceof TRPCError && err.code === "FORBIDDEN") {
       result.denied.push({ id: item.id, reason });
     } else {
-      result.skipped.push({ id: item.id, reason });
+      result.skipped.push({ id: item.id, reason, ...reasonCodeOf(err) });
     }
   }
 }

@@ -29,6 +29,7 @@ import { loadRouteSuggestions } from "../../../services/routing/load-route-sugge
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
 import {
   CAPTURE_PLAN_KEYS,
+  captureInputKeyProblems,
   captureSkillStepProblems,
 } from "../../../services/capture-agent/capture-plan.js";
 import {
@@ -37,6 +38,11 @@ import {
 } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
 import {
+  captureDryRunRefusal,
+  captureDryRunReply,
+} from "../../../services/capture-agent/capture-dry-run-reply.js";
+import {
+  dryRunCaptureGraph,
   submitCaptureGraph,
   CaptureGraphValidationError,
 } from "../../../services/capture-agent/submit-capture-graph.js";
@@ -1668,6 +1674,12 @@ export function registerCaptureRoutes(app: HubHono): void {
    * Entities may CREATE (profileSlug + title/properties) or LINK an existing
    * entity (existingEntityId) so the graph mixes new + known without duplicates.
    * Relations reference entities by their `ref` (resolved to real ids on approve).
+   *
+   * `validate: true` is the dry run `synap_capture` runs: every validator, no
+   * write. Whatever it finds is a 200 with `status: "valid" | "invalid"`. A 400
+   * is only a body this route cannot read: no JSON or nothing to capture, a
+   * step that is not an object, a `validate` that is not a boolean, a malformed
+   * `projectId`, `source` or `rawSource`. Access refusals keep their status.
    */
   app.post("/capture/graph", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -1711,6 +1723,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         title?: string;
       }>;
       summary?: string;
+      /** Dry run: every validator runs, NOTHING is written. */
+      validate?: boolean;
     } | null;
 
     // Every plan step array (`CAPTURE_PLAN_KEYS`, the list `synap_capture`
@@ -1739,6 +1753,11 @@ export function registerCaptureRoutes(app: HubHono): void {
         400
       );
     }
+    // Refused, never read as "false": a caller that asked for a dry run must
+    // not file a real proposal.
+    if (body.validate !== undefined && typeof body.validate !== "boolean") {
+      return c.json({ error: "validate must be true or false" }, 400);
+    }
     if (!Array.isArray(body.entities)) body.entities = [];
     for (const [key, items] of Object.entries(planArrays)) {
       const bad = items.findIndex(
@@ -1747,15 +1766,6 @@ export function registerCaptureRoutes(app: HubHono): void {
       if (bad !== -1) {
         return c.json({ error: `${key}[${bad}] must be an object` }, 400);
       }
-    }
-    // A teaching skill needs its `slug` — the ONE authoring rule
-    // `synap_create_skill` applies — or nothing is filed.
-    const skillProblems = captureSkillStepProblems(planArrays.skills);
-    if (skillProblems.length > 0) {
-      return c.json(
-        { error: skillProblems.join("; "), problems: skillProblems },
-        400
-      );
     }
     if (
       body.source &&
@@ -1789,53 +1799,73 @@ export function registerCaptureRoutes(app: HubHono): void {
     const acting = await resolveActingContext(c, body);
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     const { userId, workspaceId } = acting;
+    const entities = body.entities;
+    const relations = Array.isArray(body.relations) ? body.relations : [];
+    const dryRunScope = {
+      workspaceId: workspaceId ?? null,
+      projectId: body.projectId ?? null,
+      sessionId: body.sessionId ?? null,
+    };
+    // A problem with the call itself: a 400 on a real send, the dry run's own
+    // `invalid` answer when the caller asked for one.
+    const refuseCall = (
+      problems: string[],
+      extra: Record<string, unknown> = {}
+    ) =>
+      body.validate
+        ? c.json({
+            ...captureDryRunRefusal({
+              problems,
+              entityCount: entities.length,
+              relationCount: relations.length,
+            }),
+            scope: dryRunScope,
+            ...extra,
+          })
+        : c.json({ error: problems.join("; "), ...extra }, 400);
+    // A teaching skill needs its `slug` — the ONE authoring rule
+    // `synap_create_skill` applies — and every key sent must be one the
+    // operations builder reads (checked on the RAW items: it drops the rest).
+    const inputProblems = [
+      ...captureSkillStepProblems(planArrays.skills),
+      ...captureInputKeyProblems({ entities, relations, plan: planArrays }),
+    ];
+    if (inputProblems.length > 0)
+      return refuseCall(inputProblems, { problems: inputProblems });
     // Entity ref + profileSlug presence stays door-local (REST requires both
     // together); the ref set built here also feeds the binding check below.
     const refs = new Set<string>();
-    for (const e of body.entities) {
-      if (!e.ref || !e.profileSlug) {
-        return c.json(
-          { error: "each entity needs a `ref` and a `profileSlug`" },
-          400
-        );
-      }
+    for (const e of entities) {
+      if (!e.ref || !e.profileSlug)
+        return refuseCall(["each entity needs a `ref` and a `profileSlug`"]);
       refs.add(e.ref);
     }
-    const relations = Array.isArray(body.relations) ? body.relations : [];
     // SHARED: ref-uniqueness + dangling-relation (fail loud — a dangling ref
     // would silently drop the link at materialization time). Rendered with this
     // door's exact wording + 400 shape.
     const refReport = validateCaptureGraphRefs(body.entities, relations);
     if (refReport) {
-      return c.json(
-        {
-          // Every problem at once; `issues` + `declaredRefs` are additive.
-          error: refReport.issues
-            .map((issue) =>
-              issue.kind === "duplicate-ref"
-                ? `duplicate entity ref: ${issue.ref}`
-                : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
-            )
-            .join("; "),
-          issues: refReport.issues,
-          declaredRefs: refReport.declaredRefs,
-        },
-        400
+      // Every problem at once; `issues` + `declaredRefs` are additive.
+      return refuseCall(
+        refReport.issues.map((issue) =>
+          issue.kind === "duplicate-ref"
+            ? `duplicate entity ref: ${issue.ref}`
+            : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
+        ),
+        { issues: refReport.issues, declaredRefs: refReport.declaredRefs }
       );
     }
     const bindings = Array.isArray(body.bindings) ? body.bindings : [];
     for (const b of bindings) {
       if (!b.externalChannelId || !b.entityRef) {
-        return c.json(
-          { error: "each binding needs `externalChannelId` and `entityRef`" },
-          400
-        );
+        return refuseCall([
+          "each binding needs `externalChannelId` and `entityRef`",
+        ]);
       }
       if (!refs.has(b.entityRef)) {
-        return c.json(
-          { error: `binding references an unknown entity ref: ${b.entityRef}` },
-          400
-        );
+        return refuseCall([
+          `binding references an unknown entity ref: ${b.entityRef}`,
+        ]);
       }
     }
 
@@ -1847,6 +1877,38 @@ export function registerCaptureRoutes(app: HubHono): void {
     const graphAgentUserId = c.get("agentUserId") as string | undefined;
     const graphActor = await resolveActorId(graphAgentUserId, userId);
     if ("error" in graphActor) return c.json({ error: graphActor.error }, 400);
+
+    // ── DRY RUN (`validate: true`) ─────────────────────────────────────────
+    // Before the raw source is staged and before the submit, both writes: the
+    // SAME dry run and the SAME answer as `synap_capture`.
+    if (body.validate) {
+      try {
+        const checked = await dryRunCaptureGraph(db, {
+          userId,
+          workspaceId: workspaceId ?? null,
+          entities,
+          relations,
+          bindingCount: bindings.length,
+          ...(planStepCount > 0
+            ? {
+                plan: planArrays as unknown as NonNullable<
+                  Parameters<typeof dryRunCaptureGraph>[1]["plan"]
+                >,
+              }
+            : {}),
+        });
+        return c.json({
+          ...captureDryRunReply(checked),
+          scope: dryRunScope,
+        });
+      } catch (err) {
+        logger.error({ err, userId }, "POST /capture/graph dry run failed");
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        );
+      }
+    }
 
     // The RAW door (Raycast and every hub-rest-client graph caller): the text /
     // url this graph was made from is staged as a capture source BEFORE the

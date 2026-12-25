@@ -115,6 +115,18 @@ export const MAX_ITEMS_PER_PACK = 30;
 /** Per action group. The rest is counted in `truncated`, never dropped silently. */
 export const MAX_ITEMS_PER_ACTION = 15;
 /**
+ * An action whose item is a light, one-line call (a new link: "A affects B",
+ * with its evidence beside it) may fill the whole judged budget. A merge or a
+ * retired kind is a heavy call and keeps `MAX_ITEMS_PER_ACTION`.
+ */
+const ITEMS_PER_ACTION_OVERRIDE: Partial<Record<CleanupPackAction, number>> = {
+  add_link: MAX_ITEMS_PER_PACK,
+};
+/** How many items of this action one pack may hold. */
+export function maxItemsForAction(action: CleanupPackAction): number {
+  return ITEMS_PER_ACTION_OVERRIDE[action] ?? MAX_ITEMS_PER_ACTION;
+}
+/**
  * `withdraw_ask` items in one pack, outside `MAX_ITEMS_PER_PACK`: one approval
  * retires a backlog of moot questions (founder decision a93a7086, Q8). Asks are
  * not judged one by one the way a merge or a retired kind is: each is a

@@ -18,6 +18,8 @@ export const en = {
   "grid.sub": "Pick a tool, or something your pod follows or receives from.",
   "grid.service": "Showing {service} only.",
   "grid.allTools": "Show all tools",
+  "grid.kind": "Showing tools that bring {kind}.",
+  "grid.emptyKind": "No tool brings {kind} yet.",
   "tile.addAnother": "Add another account",
   "tile.open": "Open",
   "address.adminOnly": "A pod admin adds addresses.",
@@ -40,6 +42,10 @@ export const en = {
   "chip.connected": "Connected",
   "chip.toConnect": "Ready to connect",
   "chip.installable": "In the Marketplace",
+  "chip.notOffered": "Not offered",
+  "tile.setup.admin":
+    "Add {service} to the accounts this pod can connect, then come back.",
+  "tile.setup.member": "Ask a pod admin to add it.",
   "scratch.webhook": "A service that sends to your pod",
   "scratch.webhookWhy": "It posts to a web address Synap gives you.",
   "scratch.feed": "A web page or feed",
@@ -74,6 +80,15 @@ export const en = {
 
   // Step 3, a service.
   "connect.title": "Connect {service}",
+  "connect.needsApproval": "Adding {service} needs your OK first.",
+  "connect.needsApprovalWhy":
+    "Approve it below, fill in what it asks for, and {service} is connected on the same card.",
+  "connect.needsApprovalMember":
+    "A pod admin has to OK adding {service} first. You can connect it here once they do.",
+  "connect.declined":
+    "Adding {service} was declined, so there is nothing to connect.",
+  "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
+  "connect.seeRequest": "See the request",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -134,6 +149,8 @@ export const fr: Catalog<typeof en> = {
     "Choisissez un outil, ou quelque chose que votre pod suit ou dont il reçoit.",
   "grid.service": "Seulement {service}.",
   "grid.allTools": "Afficher tous les outils",
+  "grid.kind": "Outils qui font entrer : {kind}.",
+  "grid.emptyKind": "Aucun outil ne fait encore entrer : {kind}.",
   "tile.addAnother": "Ajouter un autre compte",
   "tile.open": "Ouvrir",
   "address.adminOnly": "Un admin du pod ajoute les adresses.",
@@ -156,6 +173,10 @@ export const fr: Catalog<typeof en> = {
   "chip.connected": "Connecté",
   "chip.toConnect": "Prêt à connecter",
   "chip.installable": "Dans le Marketplace",
+  "chip.notOffered": "Non proposé",
+  "tile.setup.admin":
+    "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez.",
+  "tile.setup.member": "Demandez à un admin du pod de l’ajouter.",
   "scratch.webhook": "Un service qui envoie à votre pod",
   "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
   "scratch.feed": "Une page web ou un flux",
@@ -187,6 +208,16 @@ export const fr: Catalog<typeof en> = {
   "form.unreachable": "Lecture impossible. Vérifiez l’adresse et réessayez.",
 
   "connect.title": "Connecter {service}",
+  "connect.needsApproval": "Ajouter {service} demande votre accord.",
+  "connect.needsApprovalWhy":
+    "Approuvez ci-dessous, renseignez ce qui est demandé, et {service} est connecté sur la même carte.",
+  "connect.needsApprovalMember":
+    "Un admin du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
+  "connect.declined":
+    "L’ajout de {service} a été refusé : il n’y a rien à connecter.",
+  "connect.declinedNext":
+    "Demandez une autre solution à Synap AI, ou à un admin du pod.",
+  "connect.seeRequest": "Voir la demande",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",

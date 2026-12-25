@@ -90,6 +90,7 @@ import { completeKnowledgeProposalProperties } from "../proposals/complete-knowl
 import {
   CAPTURE_PLAN_KEYS,
   hasComposedSteps,
+  planOperationKeyProblems,
   planStepSummaries,
   type CapturePlanProblem,
   type PlanStepSummary,
@@ -276,7 +277,7 @@ export class CaptureGraphValidationError extends Error {
 export interface CapturePlanInput {
   sessions?: Array<Omit<CompositeCreateSessionOp, "op">>;
   documents?: Array<Omit<CompositeCreateDocumentOp, "op">>;
-  /** `evidence` is server-stamped; a caller-supplied one is ignored. */
+  /** `evidence` is server-stamped; the capture doors refuse a caller's. */
   projects?: Array<Omit<CompositeCreateProjectOp, "op" | "evidence">>;
   links?: Array<Omit<CompositeCreateLinkOp, "op">>;
   /** Goals (`create_track`), started before the sessions that join them. */
@@ -916,7 +917,7 @@ export async function preflightCaptureGraphOperations(
   unmodeledProperties: CaptureGraphUnmodeledEntity[];
   modeledFields: CaptureGraphModeledFields;
   unresolvedProfiles: Array<{ label: string; profileSlug: string }>;
-  /** Connected plan: every structure / ownership problem (empty otherwise). */
+  /** Every key nothing applies, and a plan's structure / ownership problems. */
   planProblems: CapturePlanProblem[];
   /** The ops to file — plan `create_project` steps carry the stamped evidence. */
   operations: CompositeProposalOperation[];
@@ -1054,7 +1055,9 @@ export async function preflightCaptureGraphOperations(
     unmodeledProperties,
     modeledFields,
     unresolvedProfiles,
-    planProblems: [],
+    // Entities and relations only: a revised graph still names every key its
+    // approval would drop.
+    planProblems: planOperationKeyProblems(operations),
     operations,
   };
 }
@@ -1207,6 +1210,8 @@ export async function dryRunCaptureGraph(
     entities: CaptureGraphEntity[];
     relations: CaptureGraphRelation[];
     plan?: CapturePlanInput;
+    /** Channel bindings the send carries (Hub REST only): the fence reads it. */
+    bindingCount?: number;
   }
 ): Promise<{
   invalidEntities: CaptureGraphInvalidEntity[];
@@ -1244,7 +1249,7 @@ export async function dryRunCaptureGraph(
     await fenceCaptureGraphOperations(builtOperations, {
       workspaceId:
         input.workspaceId ?? (await fencedCaptureDefaultSpace(input.userId)),
-      bindingCount: 0,
+      bindingCount: input.bindingCount ?? 0,
     });
   } catch (err) {
     if (err instanceof FencedPlanStepError) {
@@ -1713,7 +1718,8 @@ export async function submitCaptureGraph(
   // A key limited to spaces captures only inside its grant, on BOTH terminals
   // (auto-apply and pending): each record and plan step pinned to the graph's
   // space and checked by the gate's rung 0; a skill, automation or playbook,
-  // a new space, project or goal, and any arm not decided yet are refused.
+  // a project or goal, a new space and any arm not decided yet are refused. A
+  // key with no space limit files those its grant holds, but no new space.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,

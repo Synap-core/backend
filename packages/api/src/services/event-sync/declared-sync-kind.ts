@@ -44,6 +44,7 @@ import {
   skipWhenReason,
   writeShape,
   writesChannelRecords,
+  type DeclaredValueTypes,
 } from "./shape-writers.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
@@ -121,7 +122,12 @@ export function mappingVariables(
   ctx: Pick<SyncKindContext, "kindConfig">,
   req: SyncFetchRequest,
   pageMax: number,
-  extra: { pageToken: string | null; source: string | null }
+  extra: {
+    pageToken: string | null;
+    source: string | null;
+    /** An offset-paged read: the number to send (0 on the first page). */
+    offset?: number;
+  }
 ): MappingVariables {
   const sinceMs = req.since ? Date.parse(req.since) : Number.NaN;
   return {
@@ -135,7 +141,26 @@ export function mappingVariables(
     pageSize: Math.max(1, Math.min(req.pageSize, pageMax)),
     pageToken: extra.pageToken,
     source: extra.source,
+    ...(extra.offset !== undefined ? { offset: extra.offset } : {}),
   };
+}
+
+/**
+ * The offset an offset-paged read stored as its page token: a whole number,
+ * else the read FAILS (a token that is not one must never restart the list at
+ * 0 and write the first pages again).
+ */
+function offsetOfToken(token: string | null, verb: string): number {
+  if (token === null) return 0;
+  const offset = /^(0|[1-9]\d{0,14})$/.test(token) ? Number(token) : NaN;
+  if (!Number.isSafeInteger(offset)) {
+    throw new SyncReadError(
+      `${verb} pages by offset but its stored page token is not a whole number: nothing was read`,
+      verb,
+      { errorClass: "validation" }
+    );
+  }
+  return offset;
 }
 
 /** The verb params of one page: `params`, then on a steady run `steadyParams` over them. */
@@ -335,9 +360,12 @@ async function fetchListPage(
     ? decodeSourceCursor(req.pageToken)
     : { calendar: 0, token: req.pageToken };
 
+  const offset =
+    read.pageBy === "offset" ? offsetOfToken(cursor.token, read.verb) : null;
   const vars = mappingVariables(ctx, req, read.pageMax, {
     pageToken: cursor.token,
     source: sources[cursor.calendar] ?? null,
+    ...(offset !== null ? { offset } : {}),
   });
   const result = await readVerbPage(
     ctx,
@@ -346,8 +374,18 @@ async function fetchListPage(
   );
   const items = readCollection(result, read.collection, read.verb);
   const rawNext = result[read.nextPageToken];
+  const more = typeof rawNext === "string" && rawNext.length > 0;
+  // By offset the field only says whether more follows (a provider's `next` is
+  // a whole URL): the token is the offset after this page. An empty page ends
+  // the list, so a `next` that never empties cannot loop.
   const next =
-    typeof rawNext === "string" && rawNext.length > 0 ? rawNext : null;
+    offset !== null
+      ? more && items.length > 0
+        ? String(offset + Number(vars.pageSize))
+        : null
+      : more
+        ? rawNext
+        : null;
 
   if (!bySource) return { items, nextPageToken: next };
   // The cursor names the source as well as its page, byte-compatible with the
@@ -383,11 +421,12 @@ export function intakeOutcome(
   mapping: SyncKindMapping,
   item: unknown,
   provider: string,
-  exclude: readonly IntakeRule[]
+  exclude: readonly IntakeRule[],
+  valueTypes?: DeclaredValueTypes
 ): IntakeOutcome {
   const skipped = intakeSkip(mapping, item, exclude);
   if (skipped) return skipped;
-  const written = writeShape(mapping, item, provider);
+  const written = writeShape(mapping, item, provider, valueTypes);
   if (isShapeSkip(written)) return { outcome: "mapping", skip: written.skip };
   if (
     written.graph.entities.length === 0 &&
@@ -415,7 +454,8 @@ export function mapDeclaredItems(
   mapping: SyncKindMapping,
   items: unknown[],
   provider: string,
-  exclude: readonly IntakeRule[] = []
+  exclude: readonly IntakeRule[] = [],
+  valueTypes?: DeclaredValueTypes
 ): ReturnType<SyncKindHandler["mapItems"]> {
   const graph = emptySyncGraph();
   const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
@@ -424,7 +464,7 @@ export function mapDeclaredItems(
   // keeps the newest of them per reason (`mergeSkipSamples`).
   const skippedItems: SkippedItem[] = [];
   for (const item of items) {
-    const result = intakeOutcome(mapping, item, provider, exclude);
+    const result = intakeOutcome(mapping, item, provider, exclude, valueTypes);
     if (result.outcome === "in") {
       mergeSyncGraph(graph, result.graph);
       continue;

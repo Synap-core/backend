@@ -12,7 +12,6 @@
  */
 
 import {
-  PACKAGE_UPDATE_NEEDS,
   choiceKey,
   type ApplyPackageUpdateInput,
   type PackageFieldState,
@@ -34,7 +33,7 @@ import {
  * and carries no edit of yours is `current`, counted in one reassuring line
  * rather than listed.
  */
-export type UpdateGroup = PackageUpdateNeeds | "approval";
+export type UpdateGroup = PackageUpdateNeeds | "approval" | "elsewhere";
 
 /**
  * Most to least urgent. `approval` (the update waits on proposals a person
@@ -45,7 +44,10 @@ export const UPDATE_GROUPS: readonly UpdateGroup[] = [
   "consent",
   "choice",
   "approval",
-  ...PACKAGE_UPDATE_NEEDS.filter((n) => n !== "consent" && n !== "choice"),
+  "review",
+  // A space no pod admin may write in: its owner accepts, or nobody can.
+  "elsewhere",
+  "nothing",
 ];
 
 // ─── What a space's template is held on ─────────────────────────────────────
@@ -125,9 +127,10 @@ export type UpdateHolds = ReadonlyMap<string, UpdateHold>;
  */
 export function updateGroupOf(
   s: Pick<PackageUpdateSummary, "needs" | "counts"> &
-    Partial<Pick<PackageUpdateSummary, "slug">>,
+    Partial<Pick<PackageUpdateSummary, "slug" | "comparedBy" | "waitsFor">>,
   holds?: UpdateHolds
 ): UpdateGroup | "current" {
+  if (s.waitsFor) return "elsewhere";
   const hold = s.slug ? holds?.get(s.slug) : undefined;
   if (hold?.consent) return "consent";
   if (hold && hold.proposalIds.length > 0 && s.needs !== "consent") {
@@ -191,8 +194,8 @@ export function waitingUpdates(
 }
 
 /**
- * The updates that need nothing from anyone (the batch primary): field
- * updates only. A space or capability update (`comparedBy: "package"`) is
+ * The updates with nothing to choose (the batch primary, one yes for all of
+ * them): field updates only. A space or capability update (`comparedBy: "package"`) is
  * opened and applied on its own page, never in a batch.
  */
 export function updatesNeedingNothing(
@@ -202,7 +205,7 @@ export function updatesNeedingNothing(
   return (
     groupUpdates(list, holds)
       .groups.find((g) => g.group === "review")
-      ?.items.filter((s) => s.comparedBy !== "package") ?? []
+      ?.items.filter((s) => s.comparedBy === "field") ?? []
   );
 }
 
@@ -284,6 +287,7 @@ const GROUP_MARKS: Readonly<Record<UpdateGroup | "current", Mark>> = {
   consent: { tone: "consent", glyph: "records" },
   approval: { tone: "choose", glyph: "approval" },
   review: FIELD_MARKS.updates,
+  elsewhere: { tone: "same", glyph: "alert" },
   nothing: FIELD_MARKS.yours,
   current: FIELD_MARKS.same,
 };
@@ -436,18 +440,20 @@ export function choiceOptions(
   }));
 }
 
-/** Every both-changed field of the plan, keyed `<rowId>:<field>`. */
+/** Can the person answer it: all but what is the same, or only their edit. */
+const isAsked = (f: PackageUpdateField): boolean =>
+  f.state === "both" || f.state === "updates" || !!f.saidNo;
+
+/** Every field of the plan a person may answer, keyed `<rowId>:<field>`. */
 export function choiceFields(
   plan: Pick<PackageUpdatePlan, "rows">
 ): { key: string; rowId: string; field: PackageUpdateField }[] {
   return plan.rows.flatMap((row) =>
-    row.fields
-      .filter((f) => f.state === "both")
-      .map((field) => ({
-        key: choiceKey(row.rowId, field.key),
-        rowId: row.rowId,
-        field,
-      }))
+    row.fields.filter(isAsked).map((field) => ({
+      key: choiceKey(row.rowId, field.key),
+      rowId: row.rowId,
+      field,
+    }))
   );
 }
 
@@ -473,6 +479,13 @@ export function editStart(field: PackageUpdateField): string {
     : valueText(field.desired);
 }
 
+/** The box of a field the catalog alone changed: does it take the catalog's? */
+export const takesCatalog = (
+  field: PackageUpdateField,
+  choice: ChoiceId | undefined
+): boolean =>
+  field.state === "updates" ? choice !== "mine" : choice === "catalog";
+
 /** What a field holds after the update, for the choice made (or none). */
 export function resultOf(
   field: PackageUpdateField,
@@ -481,8 +494,8 @@ export function resultOf(
 ): unknown {
   switch (field.state) {
     case "updates":
-      return field.desired;
     case "yours":
+      return takesCatalog(field, choice) ? field.desired : field.live;
     case "same":
       return field.live;
     case "both":
@@ -544,8 +557,8 @@ export function decisionOf(
       const choice = chosen[key];
       if (field.state === "both" && !choice) missing.push(field.label);
       if (
-        field.state === "yours" ||
-        (field.state === "both" && choice === "mine")
+        choice === "mine" ||
+        (field.state === "yours" && choice !== "catalog")
       ) {
         keeping += 1;
       }
@@ -630,14 +643,51 @@ export function editsOf(
   return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
 }
 
-/** The boxes ticked when the page opens: only what nobody changed. */
-export function initialAccepted(
-  plan: Pick<PackageUpdatePlan, "spaces" | "choices">
+type WithBoxes = Pick<PackageUpdatePlan, "spaces" | "choices">;
+
+/** Every box of the page, over all its spaces. */
+const boxesOf = (plan: WithBoxes) =>
+  [plan, ...(plan.spaces ?? [])].flatMap((s) => s.choices ?? []);
+
+/**
+ * The ticks after the page was read again: theirs stay, and a box that is new
+ * on it opens as it would have on a fresh page.
+ */
+export function ticksAfterReload(
+  ticked: ReadonlySet<string>,
+  before: WithBoxes,
+  now: WithBoxes
 ): ReadonlySet<string> {
+  const known = new Set(boxesOf(before).map((c) => c.id));
+  const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
+  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+}
+
+/** Does it still ask something: a new box, or one their yes did not settle? */
+export const stillAsks = (plan: WithBoxes): boolean =>
+  boxesOf(plan).some((c) => !c.saidNo);
+
+/**
+ * Where an update stands after a yes, by the read that follows every answer.
+ * A pod has no plan for a finished one ("not found"); a plan read again means
+ * it is still open. `unread`: that read failed, which says neither.
+ */
+export type AfterYes = "done" | "open" | "unread";
+
+export function afterYesOf(
+  answeredAt: number,
+  read: { error: unknown; dataUpdatedAt: number }
+): AfterYes {
+  if (read.error)
+    return updateFailureOf(read.error) === "gone" ? "done" : "unread";
+  return read.dataUpdatedAt > answeredAt ? "open" : "unread";
+}
+
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(plan: WithBoxes): ReadonlySet<string> {
   return new Set(
-    [plan, ...(plan.spaces ?? [])]
-      .flatMap((s) => s.choices ?? [])
-      .filter((c) => c.suggested)
+    boxesOf(plan)
+      .filter((c) => c.suggested && !c.saidNo)
       .map((c) => c.id)
   );
 }
@@ -654,7 +704,9 @@ export function applyInput(
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
-  accepted: ReadonlySet<string> = new Set()
+  accepted: ReadonlySet<string> = new Set(),
+  /** The folded boxes ("You said no before") whose fold was opened. */
+  unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
   for (const { key, field } of choiceFields(plan)) {
@@ -684,10 +736,28 @@ export function applyInput(
             .flatMap((s) => s.choices ?? [])
             .map((c) => c.id)
             .filter((id) => accepted.has(id)),
+          shownItems: withBoxes
+            .flatMap((s) => s.choices ?? [])
+            .filter(
+              (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
+            )
+            .map((c) => c.id),
         }
       : {}),
   };
 }
+
+/** The same answer, as the owner of one space gives it: their boxes alone. */
+export const ownerInput = (
+  workspaceId: string,
+  input: ApplyPackageUpdateInput
+) => ({
+  workspaceId,
+  slug: input.slug,
+  expectedVersion: input.expectedVersion,
+  ...(input.acceptItems ? { acceptItems: input.acceptItems } : {}),
+  ...(input.shownItems ? { shownItems: input.shownItems } : {}),
+});
 
 // ─── Failures ────────────────────────────────────────────────────────────────
 
@@ -714,18 +784,23 @@ export function updateFailureOf(error: unknown): UpdateFailure {
 }
 
 /**
- * The pod's own sentence when the catalog's definition of the package does
- * not fit this pod (`reasonCode: INVALID_CATALOG_DEFINITION`): it names the
- * template and each failing field, so the person reads WHY instead of "the
- * update didn't apply" (incident 2026-11-02: Content OS's 5,225-character
- * stage goal). Try again cannot fix it; the catalog must. `null` for every
- * other failure.
+ * What a refused apply shows. `stale`: the page is behind the pod, so it is
+ * read again (with the pod's own sentence when it sent one, else the catalog
+ * moved). `failed`: the pod's sentence when it is one for a person.
  */
-export function catalogDefinitionRefusalOf(error: unknown): string | null {
-  const data = (error as { data?: { reasonCode?: unknown } } | null)?.data;
-  return data?.reasonCode === "INVALID_CATALOG_DEFINITION"
-    ? typedRefusalWhyOf(error)
-    : null;
+export function applyRefusalOf(error: unknown): {
+  kind: "stale" | "failed";
+  why: string | null;
+} {
+  const why = typedRefusalWhyOf(error);
+  const reason = (error as { data?: { reasonCode?: unknown } } | null)?.data
+    ?.reasonCode;
+  if (why)
+    return { kind: reason === "PAGE_OUT_OF_DATE" ? "stale" : "failed", why };
+  return {
+    kind: updateFailureOf(error) === "conflict" ? "stale" : "failed",
+    why: null,
+  };
 }
 
 /**

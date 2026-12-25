@@ -504,3 +504,21 @@ export function sameLevels(
     (k) => (a[k as AccessAreaId] ?? "none") === (b[k as AccessAreaId] ?? "none")
   );
 }
+
+/**
+ * Where the pod says an AI acts (`access.forHolder`'s `where`), in the shape
+ * `chooserStart` takes, for an agent whose keys this viewer's list does not
+ * hold: its role is still given (the pod writes its keys, no list needed),
+ * and Where starts on its spaces, never a wider guess. Its permissions are
+ * not read from this: the role held is `grantRoles.holders`' answer.
+ */
+export function reachAsGrants(
+  spaces: readonly { readonly id: string }[]
+): LiveGrant[] {
+  return [
+    {
+      permissions: [],
+      workspaceIds: spaces.length > 0 ? spaces.map((s) => s.id) : null,
+    },
+  ];
+}

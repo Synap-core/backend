@@ -15,6 +15,7 @@ import {
   resolveSpaceBriefFieldLabel,
 } from "@synap-core/types/vocabulary";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { keptPreview } from "../../services/template-apply/other-space-words.js";
 import { spaceUpdatePreviewRows } from "../../services/package-updates/space-update-preview-rows.js";
 import {
   describeDeclaredRead,
@@ -75,6 +76,8 @@ const PLUMBING_KEYS = new Set([
   "authorshipMode",
   "materialized",
   "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
   "agentUserId",
   "expectedLabel",
   "expectedKey",
@@ -106,6 +109,7 @@ const ENTITY_SHAPE_KEYS = new Set([
   "profileSlug",
   "documentId",
   "properties",
+  "notAdded",
 ]);
 
 export function buildProposalChanges(
@@ -201,7 +205,7 @@ export function buildProposalChanges(
   // (`services/package-updates/space-update-preview.ts`): those rows, not
   // the whole package's definition bag the generic fallback would emit.
   if (data.operation === "template_update" && data.updatePreview) {
-    const rows = spaceUpdatePreviewRows(data.updatePreview);
+    const rows = spaceUpdatePreviewRows(keptPreview(data.updatePreview));
     if (rows) return rows;
   }
 
@@ -289,6 +293,16 @@ export function buildProposalChanges(
       // The live row was read: a key it lacks is a READING ("empty now").
       { read: !!liveProps, value: liveProps?.[key] }
     );
+
+  // A template that would leave something out says it before the yes.
+  if (Array.isArray(data.notAdded) && data.notAdded.length > 0)
+    changes.push({
+      path: "notAdded",
+      label: "Not added",
+      operation,
+      after: data.notAdded,
+      valueType: "array",
+    });
 
   for (const key of ["title", "description", "profileSlug", "documentId"]) {
     if (data[key] !== undefined) {

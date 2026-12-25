@@ -315,6 +315,11 @@ describe("4. the workflow can never pass for CI", () => {
     expect(JOBS.find((j) => j.id === "early-tripwires")?.if).toContain(
       "github.event.action != 'labeled'"
     );
+    // A plain draft push (synchronize) does not run the early tripwires; it
+    // does while the run-tests label is on (the author opted into per-push runs).
+    expect(JOBS.find((j) => j.id === "early-tripwires")?.if).toContain(
+      `(github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, '${RUN_TESTS_LABEL}'))`
+    );
   });
 
   it("read-only, no PR comment, and only the secrets ci.yml's setup passes", () => {

@@ -3,7 +3,8 @@
 /**
  * Marketplace › Updates — every installed package whose catalog version
  * moved, grouped by what the pod says it needs from the person (Collection
- * template): Needs your OK · Needs your choice · Updates on its own · Yours,
+ * template): Needs your OK · Has choices for you · Waiting for your yes · Updates on its
+ * own · Not yours to accept · Yours,
  * and the packages whose catalog could not be read ("Can't check", with why).
  * Each update is a door to its Review page. The one primary applies the
  * updates that need nothing from anyone.
@@ -19,6 +20,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { personError } from "../../../../_lib/person-error";
 import {
   useConsoleLocale,
   useT,
@@ -30,6 +32,7 @@ import {
 import {
   type PackageUpdateSummary,
   type PackageUpdateUnreadable,
+  type SpaceToName,
 } from "./contract";
 import { en, fr } from "./copy";
 import { UpdateMark } from "./update-mark";
@@ -42,8 +45,10 @@ import {
   type UpdateGroup,
   type UpdateHold,
 } from "./updates-model";
+import { PodParts } from "./pod-parts";
 import {
   useApplyPackageUpdate,
+  useNameSpaceTemplate,
   usePackageUpdateList,
   useUpdateHolds,
 } from "./use-package-updates";
@@ -58,11 +63,13 @@ export function packageUpdateHref(slug: string): string {
 /** At most this many names in the "already match" line. */
 const CURRENT_NAMES = 3;
 
-export function UpdatesTab() {
+/** `admin`: false for a person who reads the updates of their own items. */
+export function UpdatesTab({ admin = true }: { admin?: boolean }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const list = usePackageUpdateList();
-  const { holds, failed: holdsFailed } = useUpdateHolds();
+  // What holds a space's template is a pod admin's to read.
+  const { holds, failed: holdsFailed } = useUpdateHolds({ enabled: admin });
 
   if (list.isLoading) {
     return (
@@ -82,6 +89,9 @@ export function UpdatesTab() {
 
   const { groups, current } = groupUpdates(list.data.updates, holds);
   const unreadable = list.data.unreadable;
+  const toName = list.data.spacesToName ?? [];
+  // A pod older than its admin site sends none.
+  const parts = list.data.parts ?? [];
   const checked = formatRelative(list.dataUpdatedAt, Date.now(), { locale });
 
   return (
@@ -93,15 +103,20 @@ export function UpdatesTab() {
       )}
       <BatchApply list={list.data.updates} holds={holds} />
 
-      {groups.length === 0 && unreadable.length === 0 && (
-        <div className="flex items-center gap-2 rounded-lg px-3 py-6 text-[13px] text-foreground/75">
-          <CheckCircle2
-            aria-hidden
-            className="h-4 w-4 shrink-0 text-status-healthy"
-          />
-          {t("list.current", { when: checked })}
-        </div>
-      )}
+      <PodParts parts={parts} />
+
+      {groups.length === 0 &&
+        unreadable.length === 0 &&
+        toName.length === 0 &&
+        parts.length === 0 && (
+          <div className="flex items-center gap-2 rounded-lg px-3 py-6 type-caption text-foreground/75">
+            <CheckCircle2
+              aria-hidden
+              className="h-4 w-4 shrink-0 text-status-healthy"
+            />
+            {t("list.current", { when: checked })}
+          </div>
+        )}
 
       {groups.map(({ group, items }) => (
         <section key={group} aria-labelledby={`updates-${group}`}>
@@ -110,7 +125,7 @@ export function UpdatesTab() {
               id={`updates-${group}`}
               className="text-[14px] font-medium tracking-tight text-foreground"
             >
-              {groupHeading(group)}
+              {groupHeading(t, group)}
             </h2>
             <span className="text-[12px] text-foreground/65">
               <GroupMeta group={group} />
@@ -125,6 +140,29 @@ export function UpdatesTab() {
           </ul>
         </section>
       ))}
+
+      {toName.length > 0 && (
+        <section aria-labelledby="updates-to-name">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2
+              id="updates-to-name"
+              className="type-row-title font-medium tracking-tight text-foreground"
+            >
+              {t("toName.title")}
+            </h2>
+            <span className="type-meta text-foreground/65">
+              {t("toName.meta")}
+            </span>
+          </div>
+          <ul className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10">
+            {toName.map((space) => (
+              <li key={space.workspaceId}>
+                <SpaceToNameRow space={space} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {unreadable.length > 0 && (
         <section aria-labelledby="updates-unreadable">
@@ -147,6 +185,12 @@ export function UpdatesTab() {
             ))}
           </ul>
         </section>
+      )}
+
+      {!!list.data.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: list.data.waitingForOthers })}
+        </p>
       )}
 
       {(groups.length > 0 || unreadable.length > 0) && current.length > 0 && (
@@ -180,6 +224,8 @@ function GroupMeta({ group }: { group: UpdateGroup }) {
       return <>{t("group.approval.meta")}</>;
     case "review":
       return <>{t("group.review.meta")}</>;
+    case "elsewhere":
+      return <>{t("group.elsewhere.meta")}</>;
     case "nothing":
       return <>{t("group.nothing.meta")}</>;
   }
@@ -219,7 +265,10 @@ function UpdateRow({
             {rowSecondary(t, summary)}
           </span>
         </span>
-        <UpdateMark mark={groupMark(group)} label={groupMarkLabel(t, group)} />
+        <UpdateMark
+          mark={groupMark(group)}
+          label={groupMarkLabel(t, group, summary.waitsFor)}
+        />
       </Link>
       {proposalIds.length > 0 && (
         // Each proposal is its own door: approving them is the next step.
@@ -235,6 +284,44 @@ function UpdateRow({
               {t("approval.proposal", { n: i + 1 })}
             </Link>
           ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One space, and one button per template it may come from. */
+function SpaceToNameRow({ space }: { space: SpaceToName }) {
+  const t = useT(CATALOGS);
+  const name = useNameSpaceTemplate();
+  return (
+    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+      <span className="min-w-0 flex-1 basis-40 type-caption font-medium text-foreground">
+        {t("toName.ask", { name: space.name })}
+      </span>
+      <span className="flex flex-wrap gap-2">
+        {space.templates.map((template) => (
+          <Button
+            key={template.slug}
+            size="sm"
+            variant="flat"
+            radius="md"
+            isDisabled={name.isPending}
+            isLoading={name.isPending && name.variables?.slug === template.slug}
+            onPress={() =>
+              name.mutate({
+                workspaceId: space.workspaceId,
+                slug: template.slug,
+              })
+            }
+          >
+            {template.name}
+          </Button>
+        ))}
+      </span>
+      {name.isError && (
+        <p role="alert" className="basis-full type-meta text-status-down">
+          {personError(name.error, t("toName.failed"))}
         </p>
       )}
     </div>

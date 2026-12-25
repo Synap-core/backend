@@ -85,6 +85,14 @@ export const en = {
   "role.description.placeholder": "One line, shown with the role",
   "role.saved": "Saved",
   "role.saveFailed": "Couldn’t save the role",
+  "role.reapply":
+    "{n, plural, one {Also update the agent that holds it} other {Also update the # agents that hold it}}",
+  "role.reapplied":
+    "{n, plural, one {Updated # agent} other {Updated # agents}}",
+  "role.reapply.proposed":
+    "{n, plural, one {# change sent for approval} other {# changes sent for approval}}",
+  "role.reapply.notUpdated": "Not updated: {names}",
+  "role.reapply.failed": "The role is saved, but its agents weren’t updated.",
   "role.atLeastOne": "A role allows at least one thing.",
   "role.levelAria": "{area} for {role}",
   "role.exceptions": "Writes",
@@ -167,6 +175,15 @@ export const fr: Catalog<typeof en> = {
   "role.description.placeholder": "Une ligne, affichée avec le rôle",
   "role.saved": "Enregistré",
   "role.saveFailed": "Impossible d’enregistrer le rôle",
+  "role.reapply":
+    "{n, plural, one {Mettre aussi à jour l’agent qui le détient} other {Mettre aussi à jour les # agents qui le détiennent}}",
+  "role.reapplied":
+    "{n, plural, one {# agent mis à jour} other {# agents mis à jour}}",
+  "role.reapply.proposed":
+    "{n, plural, one {# changement envoyé pour approbation} other {# changements envoyés pour approbation}}",
+  "role.reapply.notUpdated": "Non mis à jour : {names}",
+  "role.reapply.failed":
+    "Le rôle est enregistré, mais ses agents n’ont pas été mis à jour.",
   "role.atLeastOne": "Un rôle permet au moins une chose.",
   "role.levelAria": "{area} pour {role}",
   "role.exceptions": "Écritures",

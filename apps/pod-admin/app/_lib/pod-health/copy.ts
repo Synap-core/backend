@@ -23,6 +23,36 @@ export const en = {
   "tidy.noRecords": "no records",
   "tidy.neverRan": "rule never ran",
   "tidy.action": "Show items",
+  "alert.memory.warning": "Your pod’s memory is running high",
+  "alert.memory.critical": "Your pod is nearly out of memory",
+  "alert.swap.warning": "Your pod’s host is swapping",
+  "alert.swap.critical": "Your pod’s host is swapping heavily",
+  "alert.memoryPressure.warning": "Your pod is waiting on memory",
+  "alert.memoryPressure.critical": "Your pod is stalling for lack of memory",
+  "alert.disk.warning": "Your pod’s disk is filling up",
+  "alert.disk.critical": "Your pod’s disk is nearly full",
+  "alert.postgresConnections.warning":
+    "Your pod’s database is running out of connections",
+  "alert.postgresConnections.critical":
+    "Your pod’s database is nearly out of connections",
+  "alert.search.warning": "Search on your pod is not answering",
+  "alert.search.critical": "Search on your pod is down",
+  "alert.readings.warning": "Your pod’s host stopped reporting its readings",
+  "alert.readings.critical": "Your pod’s host stopped reporting its readings",
+  "alert.backup.warning": "Your pod has not backed up for over a day",
+  "alert.backup.critical": "Your pod’s backups are failing",
+  "alert.job.warning": "A background job on your pod keeps failing",
+  "alert.job.critical": "A background job on your pod keeps failing",
+  "alert.vaultKey.warning":
+    "Your pod keeps webhook signing secrets in plain text",
+  "alert.vaultKey.critical":
+    "Your pod keeps webhook signing secrets in plain text",
+  "alert.extension.warning":
+    "Your pod’s database extension is behind its image",
+  "alert.extension.critical":
+    "Your pod’s database extension is behind its image",
+  "alert.other.warning": "A resource on your pod is running high",
+  "alert.other.critical": "A resource on your pod is critical",
   "resources.short": "The pod is running short of room",
   "resources.unread": "Couldn’t check the pod’s memory and disk.",
   "sync.one": "Sync with {name} is failing",
@@ -80,6 +110,39 @@ export const fr: Catalog<typeof en> = {
   "tidy.noRecords": "aucune fiche",
   "tidy.neverRan": "règle jamais exécutée",
   "tidy.action": "Voir les éléments",
+  "alert.memory.warning": "La mémoire de votre pod est élevée",
+  "alert.memory.critical": "Votre pod n’a presque plus de mémoire",
+  "alert.swap.warning": "L’hôte de votre pod utilise la mémoire d’échange",
+  "alert.swap.critical":
+    "L’hôte de votre pod utilise fortement la mémoire d’échange",
+  "alert.memoryPressure.warning": "Votre pod attend de la mémoire",
+  "alert.memoryPressure.critical": "Votre pod se bloque faute de mémoire",
+  "alert.disk.warning": "Le disque de votre pod se remplit",
+  "alert.disk.critical": "Le disque de votre pod est presque plein",
+  "alert.postgresConnections.warning":
+    "La base de données de votre pod va manquer de connexions",
+  "alert.postgresConnections.critical":
+    "La base de données de votre pod n’a presque plus de connexions",
+  "alert.search.warning": "La recherche de votre pod ne répond pas",
+  "alert.search.critical": "La recherche de votre pod est en panne",
+  "alert.readings.warning": "L’hôte de votre pod n’envoie plus ses mesures",
+  "alert.readings.critical": "L’hôte de votre pod n’envoie plus ses mesures",
+  "alert.backup.warning":
+    "Votre pod n’a pas été sauvegardé depuis plus d’un jour",
+  "alert.backup.critical": "Les sauvegardes de votre pod échouent",
+  "alert.job.warning": "Une tâche de fond de votre pod échoue sans cesse",
+  "alert.job.critical": "Une tâche de fond de votre pod échoue sans cesse",
+  "alert.vaultKey.warning":
+    "Votre pod conserve en clair des secrets de signature de webhooks",
+  "alert.vaultKey.critical":
+    "Votre pod conserve en clair des secrets de signature de webhooks",
+  "alert.extension.warning":
+    "L’extension de la base de données de votre pod est en retard sur son image",
+  "alert.extension.critical":
+    "L’extension de la base de données de votre pod est en retard sur son image",
+  "alert.other.warning": "Une ressource de votre pod est élevée",
+  "alert.other.critical":
+    "Une ressource de votre pod est dans un état critique",
   "resources.short": "Le pod commence à manquer de place",
   "resources.unread": "Impossible de vérifier la mémoire et le disque du pod.",
   "sync.one": "La synchronisation avec {name} échoue",

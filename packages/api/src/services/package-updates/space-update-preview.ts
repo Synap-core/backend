@@ -34,13 +34,10 @@ import {
   eq,
   workspaces,
   nextWorkspaceCapabilities,
-  reconcileWorkspaceFromDefinition,
   templateLinkKey,
   templateLinkWords,
-  type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
-import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import {
@@ -55,18 +52,17 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
-import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
-import {
-  readTemplateItems,
-  templateLayersFor,
-} from "../template-apply/template-items.js";
 import {
   BASE_DEFAULTS_SLUG,
   readBaseDefaultsChanges,
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { layerTwoLines } from "./layer-two-lines.js";
-import { templateWords } from "./space-update-preview-rows.js";
+import { readUpdateEnginePass } from "./update-engine-pass.js";
+import {
+  heldForAdminLines,
+  templateWords,
+} from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -107,6 +103,7 @@ async function automationChanges(
       packageSlug,
       automation: a,
       playbooks,
+      beforeUpdate: true,
     });
     if (verdict === "create") added.push(a.name);
     if (verdict === "theirs") theirs.push(a.name);
@@ -226,6 +223,10 @@ export async function previewSpaceTemplateUpdate(input: {
   targetVersion: string;
   /** The filed body: what layer 2 applies when the catalog resolves nothing. */
   body: Record<string, unknown>;
+  /** Read for the space's owner, who writes in this space alone. */
+  withinSpace?: boolean;
+  /** It is kept, and others read it: no words of another space. */
+  anyReader?: true;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
@@ -234,35 +235,8 @@ export async function previewSpaceTemplateUpdate(input: {
   try {
     if (input.slug === BASE_DEFAULTS_SLUG)
       return { ...head, changes: await baseDefaultsChanges(input) };
-    const layers = await templateLayersFor(input);
-    const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
-    const layerTwo = layers.layerTwo as unknown as {
-      automations?: DeclaredAutomation[];
-      playbooks?: Array<{ name: string } & Record<string, unknown>>;
-    };
-    const items = await readTemplateItems({
-      workspaceId: input.workspaceId,
-      packageSlug: input.slug,
-      definition: layerOne,
-      playbooks: layerTwo.playbooks,
-      capabilities: layers.layerTwo.capabilities,
-      automations: layerTwo.automations,
-      rules: layers.layerTwo.rules,
-      removedItems: layers.layerTwo.removedItems,
-      userId: input.userId,
-    });
-    // As the apply: an item that waits in another template is not made here.
-    const applied = withoutItemsElsewhere(layerTwo, items.moves);
-    const report = await reconcileWorkspaceFromDefinition({
-      validateFlow: unfilteredAiFanoutError,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      definition: withoutItemsElsewhere(layerOne, items.moves),
-      movedViewsChecked: true,
-      installedByPackage: input.slug,
-      accepted: "update",
-      dryRun: true,
-    });
+    const { layers, layerOne, items, applied, report } =
+      await readUpdateEnginePass(input);
     const [ws] = await db
       .select({ settings: workspaces.settings })
       .from(workspaces)
@@ -274,7 +248,8 @@ export async function previewSpaceTemplateUpdate(input: {
       layers.overlay
     );
     const playbooks = await withSureFormerNames(applied.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(applied, {
+    // By the names the space gives the playbooks, as the apply reads them.
+    const live = await withLivePlaybookNames(applied, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -292,7 +267,7 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
-        automations ?? [],
+        live.automations ?? [],
         playbooks
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
@@ -324,14 +299,15 @@ export async function previewSpaceTemplateUpdate(input: {
           await readMovedSchedules({
             workspaceId: input.workspaceId,
             packageSlug: input.slug,
-            automations,
+            automations: live.automations,
             playbooks,
           })
         )
           .filter((m) => !m.edited)
           .map((m) => m.label),
       ],
-      layerTwo: await layerTwoLines(layers.layerTwo, input),
+      notAdded: report.notAdded,
+      layerTwo: await layerTwoLines(live, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,
@@ -339,7 +315,13 @@ export async function previewSpaceTemplateUpdate(input: {
         input.targetVersion
       )),
     };
-    return { ...head, changes };
+    return {
+      ...head,
+      changes,
+      ...(input.withinSpace
+        ? { forAdmin: heldForAdminLines(report.heldForAdmin, layerOne) }
+        : {}),
+    };
   } catch (err) {
     return {
       ...head,

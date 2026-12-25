@@ -217,6 +217,11 @@ export interface ExtractedRecordVerdict {
   urlKey?: string;
   /** Why it is not made. */
   dropReason?: ExtractedRecordDropReason;
+  /**
+   * Not made because a description is all it has: still linked when the pod
+   * already holds the record.
+   */
+  describedOnly?: boolean;
   /** Its body or description copied a section of the source (dropped). */
   copiedSection: boolean;
 }
@@ -707,6 +712,13 @@ const CATCH_ALL_VALUES = new Set([
 const isJudgementKey = (k: string): boolean =>
   /(status|confidence|verdict)$/i.test(k);
 
+/** A text as compared for an alias: case, accents, spacing and final stop aside. */
+const aliasKey = (text: string): string =>
+  fold(text)
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!\u2026]+$/, "");
+
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
 /** Keys of the record itself: a model copy of one is not a field (rule 8). */
@@ -736,6 +748,57 @@ const isExplanationKey = (k: string): boolean =>
  */
 export const STATED_EXPLANATION_SHARE = 0.75;
 
+/** The field that states a claim (rule 8). */
+const isClaimKey = (k: string): boolean => /^(ek_)?claim$/i.test(k);
+
+/**
+ * Number words, English and French, by value. "one", "un" and "une" are left
+ * out: they are mostly articles and pronouns.
+ */
+const NUMBER_WORDS = new Map<string, number>([
+  ...[
+    "two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+    "deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize",
+  ].flatMap((list) =>
+    list.split(" ").map((word, i): [string, number] => [word, i + 2])
+  ),
+  ...Object.entries({
+    thirty: 30,
+    forty: 40,
+    fifty: 50,
+    sixty: 60,
+    seventy: 70,
+    eighty: 80,
+    ninety: 90,
+    hundred: 100,
+    thousand: 1000,
+    million: 1000000,
+    vingt: 20,
+    trente: 30,
+    quarante: 40,
+    cinquante: 50,
+    soixante: 60,
+    cent: 100,
+    mille: 1000,
+  }),
+]);
+
+/** The numbers a text states, in digits or words. Pure. */
+function statedNumbers(text: string): string[] {
+  const digits =
+    text
+      // "1,000" and "1 000" are one number.
+      .replace(/(\d)[ ,\u00a0\u202f](?=\d{3}(?!\d))/g, "$1")
+      .match(/\d+(?:[.,]\d+)?/g) ?? [];
+  return [
+    ...digits.map((d) => d.replace(",", ".")),
+    ...foldedWords(text).flatMap((w) => {
+      const n = NUMBER_WORDS.get(w);
+      return n ? [String(n)] : [];
+    }),
+  ];
+}
+
 /** `noteWords` are folded and singular. Pure. */
 function mostlyStated(value: unknown, noteWords: Set<string>): boolean {
   const words = foldedWords(String(value)).filter(
@@ -762,10 +825,11 @@ const isClassificationKey = (k: string): boolean =>
  * is stated by the excerpt (every word of it is a word of the excerpt); a
  * string that is a catch-all is dropped whatever the field; an empty string
  * is dropped. With `note` (the whole note's text, the kind's fields and the
- * note's declared tags), an option or classification value needs its words in
- * the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
+ * note's declared tags), a claim states no number its passage does not, an
+ * option or classification value needs its words in the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
  * `description` only when the record has a body of its own), a
- * date field a day the note states unambiguously, and tags are only those the
+ * date field a day the note states unambiguously, a knowledge form one the
+ * passage states (as a status), and tags are only those the
  * note declares, in its spelling. Pure.
  */
 export function withoutInvention(
@@ -777,6 +841,8 @@ export function withoutInvention(
     tags?: ReadonlyArray<string>;
     /** The record has a body of its own: a `description` is then extra. */
     hasBody?: boolean;
+    /** What the record already says: its title, body and description. */
+    says?: ReadonlyArray<string | undefined>;
   }
 ): { properties: Record<string, unknown>; dropped: string[] } {
   const stated = new Set(foldedWords(excerpt ?? ""));
@@ -784,6 +850,7 @@ export function withoutInvention(
   const dropped: string[] = [];
   const noteWords = new Set(foldedWords(note?.text ?? "").map(singular));
   const noteDates = new Set(statedDates(note?.text ?? ""));
+  const passageNumbers = new Set(statedNumbers(excerpt ?? ""));
   const saidByNote = (value: unknown): boolean => {
     const words = foldedWords(String(value));
     return words.length > 0 && words.every((w) => noteWords.has(singular(w)));
@@ -800,7 +867,13 @@ export function withoutInvention(
       kept[k] = v;
       continue;
     }
-    if (isJudgementKey(k)) {
+    const field = fieldsBySlug.get(k.toLowerCase());
+    // The knowledge form classifies the record: found anywhere in the note
+    // ("+ FACT" under another heading), it says nothing about this record.
+    if (
+      isJudgementKey(k) ||
+      (k === "knowledgeForm" && field?.options?.length)
+    ) {
       const words = foldedWords(String(v));
       if (words.length === 0 || !words.every((w) => stated.has(w))) {
         dropped.push(k);
@@ -815,7 +888,15 @@ export function withoutInvention(
       dropped.push(k);
       continue;
     }
-    const field = fieldsBySlug.get(k.toLowerCase());
+    // A count or figure the passage does not give is not the note's.
+    if (
+      note &&
+      isClaimKey(k) &&
+      statedNumbers(String(v)).some((n) => !passageNumbers.has(n))
+    ) {
+      dropped.push(k);
+      continue;
+    }
     if (note && /^(ek_)?tags?$/i.test(k)) {
       const claimed = new Set(noteTags({ tags: v }, []).map(tagKey));
       const declared = note.tags ?? [];
@@ -853,6 +934,32 @@ export function withoutInvention(
       }
     }
     kept[k] = v;
+  }
+  // An alias: a field the kind does not declare that only says again what the
+  // record already says ("statement" beside the claim). Declared fields, the
+  // claim among them, always stay.
+  if (note && fieldsBySlug.size > 0) {
+    const isUndeclared = (k: string) =>
+      !fieldsBySlug.has(k.toLowerCase()) && !isBookkeepingKey(k);
+    const said = new Set(
+      [
+        ...(note.says ?? []),
+        ...Object.entries(kept)
+          .filter(([k]) => !isUndeclared(k))
+          .map(([, v]) => v),
+      ]
+        .filter(hasText)
+        .map(aliasKey)
+    );
+    for (const [k, v] of Object.entries(kept)) {
+      if (!isUndeclared(k) || !hasText(v)) continue;
+      const key = aliasKey(v);
+      if (!said.has(key)) said.add(key);
+      else {
+        delete kept[k];
+        dropped.push(k);
+      }
+    }
   }
   return { properties: kept, dropped };
 }
@@ -1792,6 +1899,7 @@ export function reviewExtractedRecord(
     fields: context.kinds?.get(slug)?.fields ?? [],
     tags: context.noteTags ?? [],
     hasBody: Boolean(content),
+    says: [record.title, content, description],
   });
   properties = invention.properties;
   const inventedFields = invention.dropped;
@@ -1861,10 +1969,19 @@ export function reviewExtractedRecord(
       dropReason: "restates-note",
     };
   }
+  // A description is the AI's text, not the note's: alone it makes no record
+  // out of a note.
+  // Not the product rule 4 made of a company: the note names it.
+  const namedProduct =
+    slug !== "note" &&
+    retypedFrom !== undefined &&
+    ORGANISATION_KINDS.has(retypedFrom);
+  const describedOnly =
+    ownDescription && context.sourceTitle !== undefined && !namedProduct;
   const own =
     !strippedCopy &&
     (Boolean(content) ||
-      ownDescription ||
+      (ownDescription && !describedOnly) ||
       ownFields ||
       Boolean(urlKey) ||
       TITLE_IS_CONTENT.has(slug) ||
@@ -1882,15 +1999,11 @@ export function reviewExtractedRecord(
     ...(urlKey ? { urlKey } : {}),
     copiedSection,
   };
-  if (!own) {
-    return {
-      ...base,
-      keep: false,
-      dropReason: copiedSection ? "section-copy" : "no-own-content",
-    };
-  }
-  // 6, atomic note: asked last, so a section copy stays a section copy.
+  // 6, atomic note: asked of a record that would be kept, a description alone
+  // included (it folds into the note, it is not "nothing of its own"), so a
+  // section copy stays a section copy.
   if (
+    (own || (describedOnly && !copiedSection)) &&
     context.sourceTitle !== undefined &&
     restatesAtomicNote({ slug, ...(urlKey ? { urlKey } : {}), source })
   ) {
@@ -1898,6 +2011,14 @@ export function reviewExtractedRecord(
     // and a rewording may say what the note does not.
     const { description: _restated, ...rest } = base;
     return { ...rest, keep: false, dropReason: "restates-note" };
+  }
+  if (!own) {
+    return {
+      ...base,
+      keep: false,
+      dropReason: copiedSection ? "section-copy" : "no-own-content",
+      ...(describedOnly ? { describedOnly } : {}),
+    };
   }
   return { ...base, keep: true };
 }
@@ -2029,6 +2150,15 @@ export function buildKindShapes(
 export const DRAWN_BEFORE_MIN_WORDS = 4;
 /** The share of a record's title words an older record says to be the same. */
 export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
+/**
+ * The share of a passage's content words that ONE line of an older record's
+ * body says to already hold it. An older body often rewords the note ("The 2nd
+ * and 3rd generations are unstable…" for "But the other 2 generations of
+ * particles are unstable…": 10 words of 14), so runs of four words
+ * (`copiedShare`) miss it. Lines of that note the body does not hold reach two
+ * words of three at most.
+ */
+export const DRAWN_BEFORE_PASSAGE_SHARE = 0.7;
 
 /** A record an earlier import drew from the same note (rule 10). */
 export interface DrawnBeforeRecord {
@@ -2046,7 +2176,8 @@ const titleWords = (text: string): string[] =>
 /**
  * The first of `candidates` (oldest first) that the record repeats (rule 10):
  * the same title whatever its kind, its title said by the candidate's title
- * and text, or the same passage of the note. A candidate text that holds most
+ * and text, the same passage of the note, or a passage one line of the
+ * candidate's body already holds in other words. A candidate text that holds most
  * of the note (`noteText`; a stand-in made before rules 2 and 6) says
  * everything the note says, so it is evidence of no one record: it is not
  * read. Pure.
@@ -2065,6 +2196,7 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
 ): T | undefined {
   const key = titleKey(record.title);
   const words = [...new Set(titleWords(record.title))];
+  const passage = [...new Set(contentWords(record.excerpt ?? ""))];
   return candidates.find((c) => {
     if (c.title && titleKey(c.title) === key) return true;
     const texts = [
@@ -2083,9 +2215,20 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
       const found = words.filter((w) => said.has(w)).length;
       if (found / words.length >= DRAWN_BEFORE_TITLE_SHARE) return true;
     }
-    return texts.some(
-      (t) =>
-        (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
-    );
+    if (
+      texts.some(
+        (t) =>
+          (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
+      )
+    )
+      return true;
+    const body = c.body?.content;
+    if (passage.length < DRAWN_BEFORE_MIN_WORDS) return false;
+    if (!body || !texts.includes(body)) return false;
+    return body.split("\n").some((line) => {
+      const said = new Set(contentWords(line));
+      const found = passage.filter((w) => said.has(w)).length;
+      return found / passage.length >= DRAWN_BEFORE_PASSAGE_SHARE;
+    });
   });
 }

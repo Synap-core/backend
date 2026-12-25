@@ -110,6 +110,8 @@ export async function applyDefinitionSeeds(opts: {
   relations?: DefinitionSeedRelation[];
   /** slug → profile id; loaded from the workspace's accessible profiles when absent. */
   profileIds?: Map<string, string>;
+  /** May this one, not found here, be created? Absent: yes. */
+  mayCreate?: (seed: DefinitionSeedEntity) => boolean;
 }): Promise<DefinitionSeedResult> {
   const { database, eventRepo, userId, workspaceId, seeds } = opts;
   const result: DefinitionSeedResult = {
@@ -231,6 +233,10 @@ export async function applyDefinitionSeeds(opts: {
           })
           .where(eq(entities.id, found.id));
       }
+    } else if (opts.mayCreate && !opts.mayCreate(s)) {
+      // Renamed or deleted by a person, or not chosen: neither it nor its edges.
+      for (const k of aliasesFor(s)) deletedRefs.add(k);
+      continue;
     } else {
       const profileId = profileIds.get(s.profileSlug);
       if (!profileId) {

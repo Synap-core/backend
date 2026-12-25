@@ -48,6 +48,20 @@ describe("Needs-you row: its action and its why", () => {
     expect(row.by?.label).toBe("Claude Code");
   });
 
+  it("the primary door keeps what it opens", () => {
+    const row = rowOf(
+      signal({
+        action: {
+          kind: "door",
+          door: "access-request:allow",
+          label: "Allow",
+          ref: "request-1",
+        },
+      })
+    );
+    expect(row.act?.ref).toBe("request-1");
+  });
+
   it("a terminal wait says its why", () => {
     expect(rowOf(signal({ why: "Waiting for your permission" })).reason).toBe(
       "Waiting for your permission"

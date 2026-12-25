@@ -30,7 +30,10 @@
  *     says `gmail`, the pod's row is the broker's key `google-mail`.
  */
 
-import { normalizeServiceId } from "@synap-core/types/service-marks";
+import {
+  isCodeHostProvider,
+  normalizeServiceId,
+} from "@synap-core/types/service-marks";
 import { CONNECT_WAIT_MINUTES } from "../../(admin)/review/_lib/provide-connect";
 
 /** One provider row of `connectors.providers` — only what this reads. */
@@ -198,7 +201,12 @@ export type ProviderConnectView =
   | { kind: "reconnect"; connectionId: string | null }
   | { kind: "waiting"; link: string; blocked: boolean; reconnect: boolean }
   | { kind: "pending_install"; proposalIds: string[] }
-  | { kind: "connected"; connectionId: string | null };
+  | {
+      kind: "connected";
+      connectionId: string | null;
+      /** Where this account is managed (GitHub: its page on Sources, where it is disconnected). */
+      manageHref?: string;
+    };
 
 /**
  * The ONE view of a provider's account. Order matters and each step says why:
@@ -321,22 +329,15 @@ export function disconnectRefusalOf(
   return code === "NOT_FOUND" ? "disconnect.gone" : "disconnect.failed";
 }
 
+export { isCodeHostProvider };
+
 /**
- * GitHub is ONE source, connected through the Control Plane's VERIFIED
- * code-host connection (the person signs in to GitHub, the CP checks the
- * installation is theirs; finding 63c42dc7), never through a broker row the
- * pod chooses: the broker does not offer GitHub on purpose, so a lookup of
- * its rows would read "not offered". Every GitHub provider key the catalog
- * may name (`github`, `github-app`, …) takes this path.
+ * A GitHub installation's account page on Sources, where it is managed and
+ * disconnected: the pod's own row href (`list-sources.ts` `hrefOf`) for the
+ * `code_host:<installationId>` row.
  */
-export function isCodeHostProvider(id: string | null | undefined): boolean {
-  if (!id) return false;
-  const key = id.toLowerCase();
-  return (
-    key === "github" ||
-    key.startsWith("github-") ||
-    normalizeServiceId(id) === "github"
-  );
+export function codeHostAccountHref(installationId: string): string {
+  return `/sources/${encodeURIComponent(`code_host:${installationId}`)}`;
 }
 
 /** `preferences.codeHostConnections`' read, only what this reads. */
@@ -352,8 +353,15 @@ export type CodeHostRead =
 export function codeHostConnectView(read: CodeHostRead): ProviderConnectView {
   if (read.state === "loading") return { kind: "loading" };
   if (read.state === "failed") return { kind: "failed" };
-  return read.connections.length > 0
-    ? { kind: "connected", connectionId: null }
+  const first = read.connections[0];
+  // No Disconnect here: GitHub is disconnected from its ONE place, its
+  // account page on Sources (`/sources/<store>:<id>`, the pod's `hrefOf`).
+  return first
+    ? {
+        kind: "connected",
+        connectionId: null,
+        manageHref: codeHostAccountHref(first.installationId),
+      }
     : { kind: "not_connected" };
 }
 

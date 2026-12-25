@@ -13,6 +13,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { DocumentReleaseError } from "../../../services/document-versions/promote-release.js";
+import { listDocumentVersions } from "../../../services/document-versions/list-versions.js";
 import { proposeDocumentRelease } from "../../../services/document-versions/propose-release.js";
 import { fullUuidError } from "../tool-errors.js";
 import {
@@ -23,6 +24,41 @@ import {
 } from "./shared.js";
 
 export const documentReleaseHandlers = {
+  // The ONE list service pod-admin's history panel reads
+  // (`documents.versions.list`): the same rows, the same read floor, no
+  // second reader.
+  synap_list_document_versions: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const documentId = args.documentId.trim();
+    const badDocument = fullUuidError(toolName, "documentId", documentId);
+    if (badDocument) return badDocument;
+    const cursor = args.cursor?.trim() || null;
+    if (cursor) {
+      const badCursor = fullUuidError(toolName, "cursor", cursor);
+      if (badCursor) return badCursor;
+    }
+    try {
+      return ok(
+        await listDocumentVersions({
+          documentId,
+          userId,
+          kind: args.kind ?? "all",
+          cursor,
+          ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        })
+      );
+    } catch (err) {
+      // The read floor's refusal: a document this key's person cannot read.
+      if (
+        err instanceof TRPCError &&
+        (err.code === "NOT_FOUND" || err.code === "FORBIDDEN")
+      ) {
+        return ok({ status: "refused", code: err.code, error: err.message });
+      }
+      throw err;
+    }
+  },
   synap_propose_release: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, sessionId } =
       ctx;

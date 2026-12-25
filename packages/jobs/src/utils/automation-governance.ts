@@ -128,7 +128,12 @@ export interface AutomationGovernanceOpts {
    * The write MOVES a lifecycle status (work model W14), classified by the
    * `moveStatus` door — feeds the engine's lifecycle rungs.
    */
-  lifecycleMove?: { intoTerminal: boolean; humanOnly: boolean };
+  lifecycleMove?: {
+    intoTerminal: boolean;
+    humanOnly: boolean;
+    /** It takes a done or lost thing back to an open status (`reopensFinished`). */
+    outOfTerminal?: boolean;
+  };
   /**
    * The automation's owner (`createdBy`), the person it runs for: RBAC and the
    * proposal floor.

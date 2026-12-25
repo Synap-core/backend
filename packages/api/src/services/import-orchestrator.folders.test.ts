@@ -286,6 +286,47 @@ describe("the excerpt ask is assembled inside the IS budget", () => {
   );
 });
 
+describe("a record the pod already held is mentioned by the note, not drawn from it", () => {
+  it.each(["analyze", "analyzeLarge"] as const)("%s", async (door) => {
+    // The live run: "Iexec" linked to a company older than the note.
+    const answer = h.deep.getMockImplementation()!;
+    h.deep.mockImplementationOnce(async (...args) => {
+      const out = await answer(...args);
+      out.operations.push(
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "company",
+          title: "Iexec",
+          existingEntityId: "bf2676ea-f05e-4349-80db-c0ba344e323d",
+        },
+        {
+          op: "create_relation",
+          type: "derived_from",
+          sourceRef: "e0",
+          targetRef: "src0",
+        }
+      );
+      return out;
+    });
+    const out = await orchestrator()[door]({
+      source: "obsidian",
+      items: vault,
+      aiStructure: true,
+      previewOnly: true,
+    });
+    const record = creates(out.operations).find((o) => o.title === "Iexec")!;
+    const links = out.operations.filter(
+      (o): o is RelationOp =>
+        o.op === "create_relation" &&
+        (o.sourceRef === record.ref || o.targetRef === record.ref)
+    );
+    expect(links.map((l) => [l.type, l.targetRef])).toEqual([
+      ["mentions", record.ref],
+    ]);
+  });
+});
+
 describe("a folder is path data, a folder note is the parent", () => {
   it("default path: no folder entity, folder on every note, folder note parents", async () => {
     const out = await orchestrator().analyze({

@@ -27,7 +27,7 @@
 import { Button, addToast } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { AccessAreaId, AreaLevel } from "@synap-core/types/grants";
 import { agentHref, computerHref } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -68,6 +68,7 @@ export function AccessPanel({
   onByKind,
   onChange,
   changeLabel,
+  changeOnPage,
   title,
   lead,
   everyArea = false,
@@ -88,6 +89,11 @@ export function AccessPanel({
   onChange?: () => void;
   /** The Change button's words when the page names the act ("Change role"). */
   changeLabel?: string;
+  /**
+   * Read-only here: the holder's access is changed on its own page, and
+   * Change is that door (`name` is whose page, when not the holder's).
+   */
+  changeOnPage?: { href: string; name: string };
   /** The card's title when the page names it otherwise (an agent's "Role"). */
   title?: string;
   /**
@@ -118,14 +124,26 @@ export function AccessPanel({
   const refusalsShown = (refused.data?.length ?? 0) > 0;
   const action =
     reading && reading.changeDoor === "editor" && reading.mayChange ? (
-      <Button
-        size={refusalsShown ? "sm" : "md"}
-        radius="md"
-        variant="flat"
-        onPress={() => (onChange ? onChange() : setEditing(true))}
-      >
-        {changeLabel ?? t("access.panel.change")}
-      </Button>
+      changeOnPage ? (
+        <Button
+          as={Link}
+          href={changeOnPage.href}
+          size="sm"
+          radius="md"
+          variant="flat"
+        >
+          {t("access.changeOnPage", { name: changeOnPage.name })}
+        </Button>
+      ) : (
+        <Button
+          size={refusalsShown ? "sm" : "md"}
+          radius="md"
+          variant="flat"
+          onPress={() => (onChange ? onChange() : setEditing(true))}
+        >
+          {changeLabel ?? t("access.panel.change")}
+        </Button>
+      )
     ) : reading?.changeDoor === "app-page" && appPageHref ? (
       <Button as={Link} href={appPageHref} size="sm" radius="md" variant="flat">
         {t("access.panel.app.open", { app: reading.holder.name })}
@@ -312,9 +330,24 @@ function CappedDoor({
 function AreaRow({ row, alarm }: { row: PanelRow; alarm: boolean }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
+  // A door that names an area (`?area=`, "Change on …'s page") lands on its
+  // row: scrolled to and marked.
+  const landOn = useCallback(
+    (li: HTMLLIElement | null) => {
+      if (
+        !li ||
+        new URLSearchParams(window.location.search).get("area") !== row.area
+      )
+        return;
+      li.scrollIntoView?.({ block: "center" });
+      li.dataset.asked = "";
+    },
+    [row.area]
+  );
   return (
     <li
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
+      ref={landOn}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 data-[asked]:bg-primary/10"
       data-area={row.area}
       data-level={row.level}
     >

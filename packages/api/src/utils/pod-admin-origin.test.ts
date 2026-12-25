@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   accessRequestReviewUrl,
-  accountsConnectUrl,
+  sourcesConnectUrl,
   agentApprovalPageUrl,
   isPodAdminOrigin,
   toPodAdminOrigin,
@@ -131,27 +131,27 @@ describe("accessRequestReviewUrl", () => {
   });
 });
 
-describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", () => {
+describe("sourcesConnectUrl (the Sources step an AI's connect ask links)", () => {
   const ADMIN = "https://admin.alice.pod.synap.live";
   beforeEach(() => {
     process.env.PUBLIC_URL = "https://alice.pod.synap.live";
   });
 
-  it("is /accounts/connect?service=<id> in the pod's console: not /connect, not /sources", () => {
-    expect(accountsConnectUrl({ service: "gmail" })).toBe(
-      `${ADMIN}/accounts/connect?service=gmail`
+  it("is /sources/add?step=service&service=<id> in the pod's console: not /connect, not /accounts/connect", () => {
+    expect(sourcesConnectUrl({ service: "gmail" })).toBe(
+      `${ADMIN}/sources/add?step=service&service=gmail`
     );
   });
 
   it("encodes the service id", () => {
-    expect(accountsConnectUrl({ service: "a b&c" })).toBe(
-      `${ADMIN}/accounts/connect?service=a+b%26c`
+    expect(sourcesConnectUrl({ service: "a b&c" })).toBe(
+      `${ADMIN}/sources/add?step=service&service=a+b%26c`
     );
   });
 
-  it("carries the owed ask, an install proposal and Back, in the landing's own names", () => {
+  it("carries the owed ask, an install proposal and Back, in the connect page's own names", () => {
     const url = new URL(
-      accountsConnectUrl({
+      sourcesConnectUrl({
         service: "gmail",
         ask: {
           sessionId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
@@ -162,8 +162,9 @@ describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", 
         returnTo: "/sessions/s-1?tab=room",
       })!
     );
-    expect(url.origin + url.pathname).toBe(`${ADMIN}/accounts/connect`);
+    expect(url.origin + url.pathname).toBe(`${ADMIN}/sources/add`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
+      step: "service",
       service: "gmail",
       session: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
       label: "Gmail",
@@ -176,14 +177,14 @@ describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", 
   it.each(["https://evil.example/x", "//evil.example", "/\\evil", "relative"])(
     "drops a Back that is not a same-site path (%s)",
     (returnTo) => {
-      expect(accountsConnectUrl({ service: "gmail", returnTo })).toBe(
-        `${ADMIN}/accounts/connect?service=gmail`
+      expect(sourcesConnectUrl({ service: "gmail", returnTo })).toBe(
+        `${ADMIN}/sources/add?step=service&service=gmail`
       );
     }
   );
 
   it("is null when the pod has no public URL", () => {
     delete process.env.PUBLIC_URL;
-    expect(accountsConnectUrl({ service: "gmail" })).toBeNull();
+    expect(sourcesConnectUrl({ service: "gmail" })).toBeNull();
   });
 });

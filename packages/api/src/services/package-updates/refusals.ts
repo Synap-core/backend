@@ -12,6 +12,11 @@
  *                                    (agree to data changes, change a view).
  *   CHOICES_NEEDED              400  a field both sides changed needs a
  *                                    choice (`choices`), which pod admin asks.
+ *   PAGE_OUT_OF_DATE            412  what it offers changed since the page
+ *                                    was opened: reload it.
+ *   CANNOT_OPEN            403, 409  a ticked skill cannot be opened further,
+ *                                    or a ticked item cannot come from its
+ *                                    space; the sentence says why. Untick it.
  *
  * The code rides on the error AND on its `cause`: tRPC's formatter forwards
  * `cause.reasonCode` (init-trpc.ts), and the Hub door reads it with
@@ -27,17 +32,23 @@ import {
   type ZodIssueLike,
 } from "../../utils/zod-field-errors.js";
 
+/** What applying every update at once answers to anyone else. */
+export const POD_WIDE_UPDATES_ARE_ADMINS =
+  "Only a pod admin may apply updates for the whole pod.";
+
 export const PACKAGE_UPDATE_REFUSALS = [
   "INVALID_CATALOG_DEFINITION",
   "NEEDS_PERSON",
   "CHOICES_NEEDED",
+  "PAGE_OUT_OF_DATE",
+  "CANNOT_OPEN",
 ] as const;
 export type PackageUpdateRefusal = (typeof PACKAGE_UPDATE_REFUSALS)[number];
 
 type RefusalError = TRPCError & { reasonCode: PackageUpdateRefusal };
 
 export function packageUpdateRefusal(
-  code: "BAD_REQUEST" | "FORBIDDEN",
+  code: "BAD_REQUEST" | "FORBIDDEN" | "CONFLICT" | "PRECONDITION_FAILED",
   reasonCode: PackageUpdateRefusal,
   message: string,
   /** Extra fields for the cause (zod `issues` + `name` for field errors). */

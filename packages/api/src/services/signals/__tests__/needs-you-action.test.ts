@@ -56,6 +56,19 @@ describe("a session nobody runs", () => {
     });
   });
 
+  it("a fix that names what it opens keeps the ref on the primary door", () => {
+    const fix = {
+      door: "access-request:allow" as const,
+      label: "Allow",
+      ref: "request-1",
+    };
+    expect(actionOf(nobody({ blockFix: fix }))).toEqual({
+      kind: "door",
+      ...fix,
+      secondary: ["session:hand-off"],
+    });
+  });
+
   it("no known reason: hand off, or cancel", () => {
     expect(actionOf(nobody())).toEqual({
       kind: "door",

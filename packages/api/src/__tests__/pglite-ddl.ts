@@ -102,7 +102,8 @@ const OWING_TABLES: readonly PgTable[] = [
  * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`), a
  * proposal's review (`transitionProposal` owes `proposal.approved` /
  * `.rejected` in its move's statement, E-β2), a notification
- * (`NotificationService.create` owes `notification.created`). A fixture that
+ * (`NotificationService.create` owes `notification.created`), an access
+ * request's decision (`access_request.decided`). A fixture that
  * stands one of them up gets `event_outbox` with it, so the write does not
  * fail on a missing outbox (and roll back).
  */
@@ -112,6 +113,8 @@ const EVENT_OWING_TABLES: readonly PgTable[] = [
   schema.focusSessions,
   schema.proposals,
   schema.notifications,
+  // A person's decision on it owes `access_request.decided`.
+  schema.accessRequests,
 ];
 
 /**
@@ -256,9 +259,35 @@ export function eventOutboxDedupeIndexDdl(): string {
   return m[0];
 }
 
+const SESSION_BLOCKS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0572_session_blocks.sql"
+);
+
+/**
+ * The migration's `uq_session_blocks_open` statement: the block door's dedup
+ * IS that index (`ON CONFLICT DO NOTHING`). Throws when the migration no
+ * longer has it.
+ */
+export function sessionBlocksOpenIndexDdl(): string {
+  const sql = readFileSync(SESSION_BLOCKS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "uq_session_blocks_open"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${SESSION_BLOCKS_MIGRATION} has no uq_session_blocks_open index statement.`
+    );
+  }
+  return m[0];
+}
+
 /** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
+  if (table === schema.sessionBlocks) {
+    return `${ddl}\n${sessionBlocksOpenIndexDdl()}`;
+  }
   if (table === schema.eventOutbox) {
     return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
   }

@@ -50,19 +50,23 @@ function blockKeyOf(block: SessionBlock, agentUserId: string | null): string {
     "code" in block.why
       ? block.why.code
       : createHash("sha1").update(block.why.reason).digest("hex");
-  return `${block.what}:${why}:${agentUserId ?? "-"}`;
+  const ref = block.fix?.ref ? `:${block.fix.ref}` : "";
+  return `${block.what}:${why}:${agentUserId ?? "-"}${ref}`;
 }
 
 /**
  * Open a block on a session and owe its fact. Returns null when nothing was
  * opened: the same block is open already, or there is no such session.
+ * `onePerWhat`: the session holds one open block of this `what`, whatever its
+ * words (they may differ from one reading to the next).
  */
-export async function oweSessionBlocked(
+export async function openSessionBlock(
   tx: BlockTx,
   p: {
     sessionId: string;
     block: SessionBlock;
     agentUserId: string | null;
+    onePerWhat?: boolean;
     at?: Date;
   }
 ): Promise<OwedEvent | null> {
@@ -85,7 +89,9 @@ export async function oweSessionBlocked(
     .insert(sessionBlocks)
     .values({
       sessionId: p.sessionId,
-      blockKey: blockKeyOf(p.block, p.agentUserId),
+      blockKey: p.onePerWhat
+        ? p.block.what
+        : blockKeyOf(p.block, p.agentUserId),
       what: p.block.what,
       why,
       fix: p.block.fix,
@@ -133,22 +139,23 @@ export async function oweSessionBlocked(
  *
  * With a `sessionId`, an empty `match` lifts every open block of the session.
  * Without one (a door's fix reaches every session blocked on it), `match` must
- * name codes or whats; `ownerId` narrows it to one person's sessions, which a
- * person's own grant must (it fixes nothing for anyone else).
+ * name codes, whats or fix refs; `ownerId` narrows it to one person's
+ * sessions, which a person's own grant must (it fixes nothing for anyone else).
  */
 export async function liftSessionBlocks(
   tx: BlockTx,
   p: {
     sessionId?: string;
     ownerId?: string;
-    match: { codes?: CannotRunCode[]; what?: BlockedWhat[] };
+    match: { codes?: CannotRunCode[]; what?: BlockedWhat[]; refs?: string[] };
     cause: BlockLiftCause;
     at?: Date;
   }
 ): Promise<OwedEvent[]> {
-  const { codes, what } = p.match;
-  if (codes?.length === 0 || what?.length === 0) return [];
-  if (!p.sessionId && !codes && !what) {
+  const { codes, what, refs } = p.match;
+  if (codes?.length === 0 || what?.length === 0 || refs?.length === 0)
+    return [];
+  if (!p.sessionId && !codes && !what && !refs) {
     throw new Error("liftSessionBlocks: no session and no match");
   }
   const at = p.at ?? new Date();
@@ -171,7 +178,10 @@ export async function liftSessionBlocks(
         codes
           ? inArray(drizzleSql<string>`${sessionBlocks.why} ->> 'code'`, codes)
           : undefined,
-        what ? inArray(sessionBlocks.what, what) : undefined
+        what ? inArray(sessionBlocks.what, what) : undefined,
+        refs
+          ? inArray(drizzleSql<string>`${sessionBlocks.fix} ->> 'ref'`, refs)
+          : undefined
       )
     )
     .returning({
@@ -256,7 +266,34 @@ export async function readOpenBlocks(
     )
     .orderBy(desc(sessionBlocks.openedAt))
     .limit(OPEN_BLOCKS_READ_MAX);
-  return rows.map((r) => ({
+  return rows.map(openBlockOf);
+}
+
+/**
+ * The open blocks of these kinds on any session, oldest first, at most
+ * {@link OPEN_BLOCKS_READ_MAX}: the sweep's read, never a person's.
+ */
+export async function readOpenBlocksOfWhats(
+  what: readonly BlockedWhat[],
+  database: typeof db = db
+): Promise<OpenSessionBlock[]> {
+  if (what.length === 0) return [];
+  const rows = await database
+    .select()
+    .from(sessionBlocks)
+    .where(
+      and(
+        inArray(sessionBlocks.what, [...what]),
+        isNull(sessionBlocks.liftedAt)
+      )
+    )
+    .orderBy(sessionBlocks.openedAt)
+    .limit(OPEN_BLOCKS_READ_MAX);
+  return rows.map(openBlockOf);
+}
+
+function openBlockOf(r: typeof sessionBlocks.$inferSelect): OpenSessionBlock {
+  return {
     id: r.id,
     sessionId: r.sessionId,
     agentUserId: r.agentUserId,
@@ -265,5 +302,5 @@ export async function readOpenBlocks(
     why: r.why as SessionBlock["why"],
     fix: r.fix as SessionBlock["fix"],
     liftedBy: r.liftedBy as BlockLifter,
-  }));
+  };
 }

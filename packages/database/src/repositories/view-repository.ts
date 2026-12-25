@@ -59,6 +59,14 @@ export interface UpdateViewInput {
   metadata?: Record<string, unknown>;
 }
 
+export class ViewNotFoundError extends Error {
+  override name = "ViewNotFoundError";
+}
+/** A board of records whose types are not here: it would show nothing. */
+export class ViewShowsNothingError extends Error {
+  override name = "ViewShowsNothingError";
+}
+
 export class ViewRepository extends BaseRepository<
   View,
   CreateViewInput,
@@ -85,7 +93,9 @@ export class ViewRepository extends BaseRepository<
       category === "structured" &&
       (!data.scopeProfileIds || data.scopeProfileIds.length === 0)
     ) {
-      throw new Error("scopeProfileIds is required for structured views");
+      throw new ViewShowsNothingError(
+        "scopeProfileIds is required for structured views"
+      );
     }
 
     const [view] = await this.db
@@ -181,7 +191,7 @@ export class ViewRepository extends BaseRepository<
       .returning();
 
     if (!view) {
-      throw new Error("View not found");
+      throw new ViewNotFoundError("View not found");
     }
 
     // Emit completed event
@@ -191,17 +201,24 @@ export class ViewRepository extends BaseRepository<
   }
 
   /**
-   * Delete a view
-   * Emits: views.delete.completed
+   * Deletes the view `id` owned by `ownerUserId` (emits
+   * `views.delete.completed`). `actorUserId` (default: the owner) is who the
+   * event names: a caller the router already allowed to delete someone else's
+   * row (a project admin, for its board) passes itself.
    */
-  async delete(id: string, userId: string, echo?: EchoReceipt): Promise<void> {
+  async delete(
+    id: string,
+    ownerUserId: string,
+    actorUserId: string = ownerUserId,
+    echo?: EchoReceipt
+  ): Promise<void> {
     const result = await this.db
       .delete(views)
-      .where(and(eq(views.id, id), eq(views.userId, userId)))
+      .where(and(eq(views.id, id), eq(views.userId, ownerUserId)))
       .returning({ id: views.id, workspaceId: views.workspaceId });
 
     if (result.length === 0) {
-      throw new Error("View not found");
+      throw new ViewNotFoundError("View not found");
     }
 
     // Emit completed event. Must carry workspaceId — the realtime bridge
@@ -209,7 +226,7 @@ export class ViewRepository extends BaseRepository<
     await this.emitCompleted(
       "delete",
       { id, workspaceId: result[0]!.workspaceId },
-      userId,
+      actorUserId,
       echo
     );
   }

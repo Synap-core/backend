@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterConnectHref,
+  connectStepView,
+  installProposalOf,
+  readConnectParams,
   backHref,
   capRows,
   createRefusalOf,
@@ -9,6 +13,7 @@ import {
   gridTools,
   INTAKE_FILTERS,
   offerDoor,
+  offerSetupNote,
   offerOpenDoor,
   sameServiceFamily,
   offersView,
@@ -145,7 +150,8 @@ describe("the grid on one service's tools (?service=)", () => {
       gridTools(tools, { intake: null, query: "", service: null })
     ).toHaveLength(3);
     expect(sameServiceFamily("google", "google-mail")).toBe(true);
-    expect(sameServiceFamily("google", "Gmail")).toBe(false);
+    expect(sameServiceFamily("google", "Gmail")).toBe(true);
+    expect(sameServiceFamily("gmail", "google-mail")).toBe(true);
     expect(sameServiceFamily("slack", "Slack")).toBe(true);
     expect(sameServiceFamily("google", "slack")).toBe(false);
   });
@@ -395,6 +401,31 @@ describe("the door of each offer", () => {
       source: "acme",
       slug: "imap",
     });
+  });
+});
+
+describe("a tool the pod cannot connect yet (not_offered)", () => {
+  const spotify = offer({
+    key: "spotify",
+    providerId: "spotify",
+    state: "not_offered",
+    connect: "broker",
+  });
+
+  it("an admin is told what to do, a member that a pod admin does it", () => {
+    expect(offerSetupNote(spotify, true)).toBe("admin");
+    expect(offerSetupNote(spotify, false)).toBe("member");
+  });
+
+  it("has no connect step, unlike the same tool installed", () => {
+    expect(offerDoor(spotify, null)).toEqual({
+      kind: "open",
+      href: "/sources",
+    });
+    expect(offerDoor({ ...spotify, state: "installed" }, null).kind).toBe(
+      "step"
+    );
+    expect(offerSetupNote({ ...spotify, state: "installed" }, true)).toBeNull();
   });
 });
 
@@ -898,5 +929,176 @@ describe("the first sync, as the done step says it", () => {
     expect(backHref(readFlow(q("step=synced&service=cfg-1"), admin))).toBe(
       "/sources"
     );
+  });
+});
+
+// ─── The connect step's link (ported from the retired /accounts landing) ──
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const PROPOSAL = "22222222-2222-4222-8222-222222222222";
+
+describe("readConnectParams", () => {
+  it("session + label + fp name the whole owed slot to answer", () => {
+    const p = readConnectParams(
+      q(`session=${SESSION}&label=Mail&fp=abc123&return=%2Fsources`)
+    );
+    expect(p.ask).toEqual({
+      sessionId: SESSION,
+      expectedLabel: "Mail",
+      askFingerprint: "abc123",
+    });
+  });
+
+  it("the older `ask` name still reads as the session", () => {
+    expect(
+      readConnectParams(q(`ask=${SESSION}&label=Mail&fp=abc123`)).ask?.sessionId
+    ).toBe(SESSION);
+  });
+
+  it("a session alone, or a part missing, answers nothing", () => {
+    expect(readConnectParams(q(`session=${SESSION}`)).ask).toBeNull();
+    expect(
+      readConnectParams(q(`session=${SESSION}&label=Mail`)).ask
+    ).toBeNull();
+    expect(readConnectParams(q("label=Mail&fp=abc")).ask).toBeNull();
+  });
+
+  it("proposal is read only when it is an id", () => {
+    expect(readConnectParams(q(`proposal=${PROPOSAL}`)).proposalId).toBe(
+      PROPOSAL
+    );
+    expect(readConnectParams(q("proposal=not-an-id")).proposalId).toBeNull();
+  });
+
+  it("return keeps a path this console serves", () => {
+    expect(readConnectParams(q("return=%2Fsources")).returnTo).toBe("/sources");
+    expect(readConnectParams(q("return=%2Fwelcome")).returnTo).toBe("/welcome");
+  });
+
+  it("return drops an absolute, protocol-relative or unserved address", () => {
+    for (const bad of [
+      "https://evil.example/x",
+      "//evil.example",
+      "/\\evil.example",
+      "javascript:alert(1)",
+      "/chat/1",
+    ]) {
+      expect(
+        readConnectParams(q(`return=${encodeURIComponent(bad)}`)).returnTo
+      ).toBeNull();
+    }
+  });
+});
+
+describe("afterConnectHref", () => {
+  it("goes back where the person came from when the link says so", () => {
+    expect(afterConnectHref({ intent: null }, "slack", "/welcome")).toBe(
+      "/welcome"
+    );
+  });
+  it("else to the done step of that service", () => {
+    expect(afterConnectHref({ intent: null }, "slack", null)).toBe(
+      flowHref({ step: "done", service: "slack", intent: null })
+    );
+  });
+});
+
+describe("connectStepView", () => {
+  const connectView = { kind: "connect" } as never;
+  it("an undecided install shows its approval card", () => {
+    expect(
+      connectStepView({
+        proposalId: PROPOSAL,
+        install: { state: "read", status: "pending" },
+        connect: connectView,
+      })
+    ).toEqual({ kind: "approve", proposalId: PROPOSAL });
+  });
+  it("a proposal still being read or failed shows the card too, never the connect", () => {
+    for (const install of [
+      { state: "loading" },
+      { state: "failed" },
+    ] as const) {
+      expect(
+        connectStepView({ proposalId: PROPOSAL, install, connect: connectView })
+          .kind
+      ).toBe("approve");
+    }
+  });
+  it("an approved install moves on to connect; a declined one says so", () => {
+    expect(
+      connectStepView({
+        proposalId: PROPOSAL,
+        install: { state: "read", status: "approved" },
+        connect: connectView,
+      }).kind
+    ).toBe("connect");
+    expect(
+      connectStepView({
+        proposalId: PROPOSAL,
+        install: { state: "read", status: "rejected" },
+        connect: connectView,
+      })
+    ).toEqual({ kind: "declined", proposalId: PROPOSAL });
+  });
+  it("the account's own waiting install shows its card with no link param", () => {
+    expect(
+      connectStepView({
+        proposalId: null,
+        install: { state: "none" },
+        connect: { kind: "pending_install", proposalIds: [PROPOSAL] } as never,
+      })
+    ).toEqual({ kind: "approve", proposalId: PROPOSAL });
+  });
+  it("installProposalOf: link first, then the row, then the one seen", () => {
+    const row = { kind: "pending_install", proposalIds: ["row"] } as never;
+    expect(
+      installProposalOf({ proposalId: "link", connect: row, seen: "s" })
+    ).toBe("link");
+    expect(
+      installProposalOf({ proposalId: null, connect: row, seen: "s" })
+    ).toBe("row");
+    expect(
+      installProposalOf({ proposalId: null, connect: null, seen: "s" })
+    ).toBe("s");
+  });
+});
+
+describe("one record kind (?intake=record.<kind>)", () => {
+  const tools = [
+    offer({ key: "tunes", intakes: ["record"], recordKinds: ["playlist"] }),
+    offer({ key: "books", intakes: ["record"], recordKinds: ["book"] }),
+    offer({ key: "slack", intakes: ["message"], recordKinds: [] }),
+  ];
+  it("keeps the whole key, from the link and through the steps", () => {
+    const flow = readFlow(q("intake=record.playlist"), admin);
+    expect(flow.intent).toBe("record.playlist");
+    const door = offerDoor(
+      offer({
+        key: "tunes",
+        state: "installed",
+        connect: "broker",
+        providerId: "tunes",
+      }),
+      flow.intent
+    );
+    const href = "href" in door ? door.href : "";
+    expect(href).toContain("intent=record.playlist");
+    expect(readFlow(q(href.split("?")[1]!), admin).intent).toBe(
+      "record.playlist"
+    );
+  });
+  it("drops a key that names no kind", () => {
+    expect(readFlow(q("intake=record."), admin).intent).toBeNull();
+  });
+  it("shows only the tools that bring the kind", () => {
+    expect(
+      gridTools(tools, { intake: "record.playlist", query: "" }).map(
+        (o) => o.key
+      )
+    ).toEqual(["tunes"]);
+  });
+  it("opens the Sources list on the type, which is all it filters by", () => {
+    expect(sourcesOfIntake("record.playlist")).toBe("/sources?kind=record");
   });
 });

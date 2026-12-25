@@ -454,6 +454,45 @@ describe("synap_ask_person, on PGlite", () => {
     });
   });
 
+  it("a question whose words belong only to a WITHDRAWN slot is a new live card, never folded into the record (finding 45163b76)", async () => {
+    const key = "key:k1|conv:claude-code:withdrawn-1";
+    const home = await seedSession({ clientKey: key, title: "Tokens" });
+    const withdrawn = {
+      key: "rotate-the-token",
+      kind: "ask",
+      label: "Rotate the token?",
+      owner: "human",
+      blockedReason: "decision",
+      why: "Old reason",
+      ask: { mode: "confirm" },
+      askedBy: AGENT,
+      retiredAt: "2026-12-01T00:00:00.000Z",
+      retiredReason: "withdrawn",
+    };
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [home, JSON.stringify([withdrawn])]
+    );
+    const out = await askPerson(key, {
+      question: "Rotate the token?",
+      ask: { mode: "confirm" },
+      why: "Needed again",
+    });
+    expect(out).toMatchObject({ status: "asked", sessionId: home });
+    const slots = await slotsOf(home);
+    expect(slots).toHaveLength(2);
+    expect(slots.find((o) => o.key === "rotate-the-token")?.retiredAt).toBe(
+      "2026-12-01T00:00:00.000Z"
+    );
+    const fresh = slots.find((o) => o.key !== "rotate-the-token");
+    expect(fresh).toMatchObject({
+      label: "Rotate the token?",
+      owner: "human",
+      why: "Needed again",
+    });
+    expect(fresh?.retiredAt).toBeUndefined();
+  });
+
   it("refuses an ended session it names, and a malformed ask — nothing filed", async () => {
     const ended = await seedSession({
       clientKey: "key:k1|conv:claude-code:ended",

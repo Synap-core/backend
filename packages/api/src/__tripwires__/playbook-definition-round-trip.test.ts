@@ -87,6 +87,8 @@ import { CreatePlaybookBodySchema } from "../routers/hub-protocol/rest/playbooks
 import { createPlaybookDoor } from "../routers/hub-protocol/playbook-doors.js";
 import { playbookRowToPackagePlaybook } from "../services/workspace-to-package-definition.js";
 import { createInputSchema } from "../routers/playbooks.js";
+import { foldPlaybookTools } from "../schemas/playbook-definition.js";
+import { projectPlaybookDefinition } from "../services/playbooks/playbook-market-source.js";
 import { parseToolArgs } from "../routers/mcp/define-tool.js";
 import { buildHandlers } from "../routers/mcp/handlers/build.js";
 import type { LoopDefinition } from "@synap/playbooks";
@@ -372,14 +374,30 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
   );
 
   withTemplate(
-    "synap_capture plan lane: a playbooks[] step keeps scope + stages to its caller",
+    "synap_capture plan lane: a playbooks[] step lands the definition the package install lands",
     async () => {
       const { validatePlanOperations } =
         await import("../services/capture-agent/capture-plan.js");
       const { materializeCompositeGraph } =
         await import("../utils/materialize-composite.js");
-      const gp = grantProcess((await grantsPackage()).playbooks);
-      const op = { ...gp, op: "create_playbook" as const, ref: "grant" };
+      const gp = grantProcess(
+        PackageApplySchema.parse(await grantsPackage()).playbooks
+      );
+      // `grants` is the PACKAGE form's tool list; a plan step names `tools`:
+      // folded by the ONE fold the package install runs, never re-listed.
+      const { grants, ...definition } = gp;
+      expect((grants as string[]).length).toBeGreaterThan(0);
+      const { tools, stages } = foldPlaybookTools(
+        gp as Parameters<typeof foldPlaybookTools>[0]
+      );
+      expect(tools).toEqual(expect.arrayContaining(grants as string[]));
+      const op = {
+        ...definition,
+        tools,
+        stages,
+        op: "create_playbook" as const,
+        ref: "grant",
+      };
       expect(
         validatePlanOperations([op] as never, { workspaceId: WS }),
         "plan lane validation"
@@ -396,7 +414,18 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
         { playbookCaller: { create } as never }
       );
       expect(create).toHaveBeenCalledTimes(1);
-      expectMethod(create.mock.calls[0]![0], "plan lane caller");
+      const planned = create.mock.calls[0]![0];
+      expectMethod(planned, "plan lane caller");
+
+      await applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: USER,
+        body: { playbooks: [gp], _meta: { slug: "grants", version: "h-1" } },
+      } as never);
+      // Both read through the projection of the managed definition fields.
+      expect(projectPlaybookDefinition(planned)).toEqual(
+        projectPlaybookDefinition(lastCreate())
+      );
     }
   );
 

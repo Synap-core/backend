@@ -327,6 +327,33 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
     });
   });
 
+  it("(2b) a type passed over and the view that goes with it are both in the reply", async () => {
+    const made = h.materialize!;
+    h.materialize = async () => {
+      const r = (await made()) as { created: object };
+      return {
+        ...r,
+        created: {
+          ...r.created,
+          reconciled: {
+            passedOver: ['Type "Quote": something here already has this name'],
+            notAdded: ['View "Quotes": it shows "Quote", which is not here'],
+          },
+        },
+      };
+    };
+    const { status, body } = await apply({ actionPlacements: [] });
+    h.materialize = made;
+    expect(status, JSON.stringify(body)).toBe(201);
+    expect(JSON.stringify(body)).toContain('Not added: Type \\"Quote\\"');
+    expect(JSON.stringify(body)).toContain('Not added: View \\"Quotes\\"');
+    // It landed: back to the version the next tests start from.
+    await q(
+      `update workspaces set settings = (settings - 'template') || '{"packageVersion":"h-v1"}'::jsonb where id = $1`,
+      [WS]
+    );
+  });
+
   it("(3) a placement naming a playbook that exists nowhere is a typed 422, not a 500", async () => {
     const { status, body } = await apply({
       actionPlacements: [PLACE("Nurture a lead")],

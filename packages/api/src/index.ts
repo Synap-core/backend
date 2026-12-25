@@ -86,8 +86,8 @@ export { mediaTranscribeApp } from "./routers/media-transcribe.js";
 export { captureProgressStreamApp } from "./routers/capture-progress-stream.js";
 export { openaiCompatApp } from "./routers/external/openai-compat.js";
 export { apiKeysRouter } from "./routers/api-keys.js";
-export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
-export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
+export { seedForOwner } from "./services/seed-for-owner.js";
+export { resolvePodOwnerUserId } from "./services/capabilities/pod-owner.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
 export {
   backfillManagedPodSynapAiReach,
@@ -101,10 +101,7 @@ export {
   CORE_MCP_RENDERERS,
 } from "./services/cells/ensure-core-renderers.js";
 export { backfillCapabilityEmits } from "./services/capabilities/backfill-capability-emits.js";
-export {
-  ensureCaptureAgent,
-  getCaptureAgentUserId,
-} from "./services/capture-agent/ensure-capture-agent.js";
+export { getCaptureAgentUserId } from "./services/capture-agent/ensure-capture-agent.js";
 export {
   ensureSessionNarrativeRule,
   ensureDocumentRefresherRule,
@@ -129,10 +126,8 @@ export {
   type CapabilityReconcileEntry,
   type CapabilityUpdateHold,
 } from "./services/capabilities/reconcile-capabilities-to-templates.js";
-export {
-  notifyCapabilityUpdatesAvailable,
-  CAPABILITY_UPDATE_GROUP_KEY,
-} from "./services/capabilities/notify-capability-updates.js";
+// What waits for a space's owner: told once per version, closed when settled.
+export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
 export {
   syncRendererBundleUpdates,
@@ -699,6 +694,7 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
+export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -719,6 +715,8 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
 export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
+export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
+export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
@@ -747,6 +745,10 @@ export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
 export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
+// Exported for @synap/database's `registerProposalSessionBinder` slot.
+export { bindProposalToStandingSession } from "./services/proposals/proposal-session-binder.js";
+// The boot backfill of pending proposals filed before they bound a session.
+export { bindLegacyPendingProposals } from "./services/proposals/bind-legacy-pending-proposals.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review
@@ -842,9 +844,10 @@ export {
   noteBaseDefaultsAtStart,
   reconcileBaseDefaults,
 } from "./services/template-apply/base-defaults.js";
+export { installedForStart } from "./services/template-apply/installed-template.js";
+export { dateOldNos } from "./services/template-apply/template-items.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
-export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

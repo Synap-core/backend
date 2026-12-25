@@ -316,6 +316,9 @@ describe("GitHub: the verified code-host connection, never 'not offered'", () =>
     const html = render({ provider: "github" });
     expect(html).toContain('data-provider-connect="connected"');
     expect(text(html)).toContain("Your GitHub account is connected.");
+    // Disconnect lives on the account page on Sources: this links there.
+    expect(html).toContain('href="/sources/code_host%3A42"');
+    expect(text(html)).toContain("Manage your GitHub account");
   });
 
   it("a failed read is a failed read, not 'not offered' nor 'not connected'", () => {
@@ -335,9 +338,20 @@ describe("GitHub: the verified code-host connection, never 'not offered'", () =>
     const press = h.buttons.get("Connect GitHub");
     expect(press, "the Connect button was rendered").toBeTypeOf("function");
     const assign = vi.fn();
-    vi.stubGlobal("window", { location: { assign }, open: vi.fn() });
+    vi.stubGlobal("window", {
+      location: {
+        assign,
+        pathname: "/marketplace/capability/github",
+        search: "?tab=connect",
+      },
+      open: vi.fn(),
+    });
     press!();
     expect(h.codeHost.startCalls).toBe(1);
+    // It names the page it was opened from, so the person comes back to it.
+    expect(h.codeHost.startInput).toEqual({
+      returnTo: "/marketplace/capability/github?tab=connect",
+    });
     expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/x");
     expect(h.state.sessionCalls).toEqual([]);
   });

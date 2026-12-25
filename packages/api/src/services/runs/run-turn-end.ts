@@ -99,6 +99,8 @@ import {
   setSessionStatus,
 } from "@synap/database";
 import type { PlaybookRun } from "@synap/database/schema";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
+import type { SessionBlock } from "@synap-core/types/blocked";
 import type {
   ExpectedOutput,
   SlotAnswerValue,
@@ -134,6 +136,7 @@ import type { RunToolProfile } from "@synap/intelligence-client";
 import { aiWaitOf } from "../../utils/ai-failure.js";
 import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
 import { applyRunCapture } from "./apply-run-capture.js";
+import { openSessionBlock } from "../focus-sessions/session-blocks.js";
 import {
   refusedRunWords,
   runRefusedPermissions,
@@ -1151,6 +1154,8 @@ export interface AiTurnHold {
   kind: string;
   /** Who ends the wait. */
   wait: "payer" | "service";
+  /** The session's block while it waits: a payer's has a door, a service's none. */
+  block: SessionBlock;
 }
 
 /**
@@ -1240,6 +1245,19 @@ export function aiTurnHold(p: {
     noticeKey: `${refusal.kind}:${retryAt ? retryAt.toISOString() : HOLD_AI_MOVES}`,
     kind: refusal.kind,
     wait,
+    block: {
+      what: "ai_unavailable",
+      why: { reason: copy?.title ?? "AI is not available." },
+      fix:
+        wait === "payer"
+          ? {
+              door: "target:open",
+              label: copy?.cta ?? "Open credits",
+              ref: "credits",
+            }
+          : null,
+      liftedBy: wait === "payer" ? "payer" : "operator",
+    },
   };
 }
 
@@ -1294,17 +1312,30 @@ async function holdRunOnAi(p: {
   });
   if (!plan) return null;
   let paused = false;
+  const owed: OwedEvent[] = [];
   try {
-    const { rows } = await setSessionStatus(db, {
-      sessionId: p.session.id,
-      from: "active",
-      to: "paused",
-      actor: { kind: "system", userId: p.session.userId },
-      reason: plan.hold.reason ?? "AI is not available.",
-      hold: plan.hold,
-      set: { updatedAt: new Date() },
+    // The pause and the session's block commit together.
+    await db.transaction(async (tx) => {
+      const { rows } = await setSessionStatus(tx, {
+        sessionId: p.session.id,
+        from: "active",
+        to: "paused",
+        actor: { kind: "system", userId: p.session.userId },
+        reason: plan.hold.reason ?? "AI is not available.",
+        hold: plan.hold,
+        set: { updatedAt: new Date() },
+      });
+      paused = rows.length > 0;
+      if (!paused) return;
+      const blocked = await openSessionBlock(tx, {
+        sessionId: p.session.id,
+        block: plan.block,
+        agentUserId: null,
+        onePerWhat: true,
+      });
+      if (blocked) owed.push(blocked);
     });
-    paused = rows.length > 0;
+    if (owed.length > 0) await dispatchOwed(owed);
   } catch (err) {
     logger.error(
       { err, ...log },

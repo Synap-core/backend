@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
@@ -405,17 +406,41 @@ export const preferencesRouter = router({
    * The Control Plane's confirm page sends them back to pod admin through
    * the pod host's `/admin/code-host`. Person-only.
    */
-  connectCodeHost: protectedProcedure.mutation(async ({ ctx }) => {
-    assertSignedInPerson(
-      ctx,
-      "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
-    );
-    try {
-      return await startCodeHostConnect({ podUserId: ctx.userId });
-    } catch (err) {
-      throw codeHostTrpcError(err);
-    }
-  }),
+  connectCodeHost: protectedProcedure
+    .input(
+      z
+        .object({
+          /** The pod admin page to come back to; `/sources` when absent. */
+          returnTo: z.string().max(256).optional(),
+        })
+        .optional()
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
+      );
+      // A page that is not an allow-listed pod admin path is refused, never
+      // silently swapped: the caller built a wrong link.
+      const returnTo =
+        input?.returnTo === undefined
+          ? undefined
+          : safeCodeHostReturnTo(input.returnTo);
+      if (returnTo === null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "returnTo must be a page of pod admin (one leading /).",
+        });
+      }
+      try {
+        return await startCodeHostConnect({
+          podUserId: ctx.userId,
+          ...(returnTo ? { returnTo } : {}),
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+    }),
 
   /** Remove the person's GitHub connection (one installation, or all). Person-only. */
   disconnectCodeHost: protectedProcedure

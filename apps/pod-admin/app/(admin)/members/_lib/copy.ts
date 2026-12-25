@@ -3,7 +3,7 @@
  * group's first row, founder 10–11 Dec 2026, so French says "Équipe" on the
  * group and "Personnes" here), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. The lists,
- * drawer and invite form below keep their English words for now. DRAFT
+ * invite form keeps its English words for now. DRAFT
  * French ("vous"), awaiting the founder's review.
  *
  * "Change the owner", the pod roles and Make / Remove admin (founder,
@@ -16,7 +16,6 @@ export const en = {
   description:
     "The people who can sign in, what they can do, and the invitations still open.",
   add: "Add people",
-  "badge.member": "Member",
   "owner.change": "Change the owner",
   "owner.dialog.title": "Change the owner",
   "owner.dialog.lead": "They will own this pod. You will stay as an admin.",
@@ -48,6 +47,52 @@ export const en = {
     "{name} loses access to this space now. They stay on the pod, their keys keep working elsewhere and nothing they made is deleted.",
   "seat.confirm": "Remove",
   "seat.removed": "Removed from the space.",
+  "list.title": "Members by role",
+  "list.title.all": "People",
+  "list.hint.pod": "Grouped by their role on the pod",
+  "list.hint.space": "Grouped by their role in this space",
+  "list.in": "{email} · in {n, plural, one {# space} other {# spaces}}",
+  "list.rolesFailed": "Couldn’t read pod roles.",
+  "person.loading": "Loading this person",
+  "person.ownerOfPod": "Owner of the pod",
+  "person.role.change.aria": "Permissions for the {role} role",
+  "person.tab.spaces": "Spaces",
+  "person.tab.may": "May do",
+  "person.tab.activity": "Activity",
+  "person.spaces.title": "Spaces",
+  "person.spaces.add": "Add to spaces",
+  "person.spaces.none": "Not in any space you can see.",
+  "person.spaces.role": "Role in {space}",
+  "person.spaces.saved": "Role changed.",
+  "person.spaces.proposed": "Waiting for approval.",
+  "person.may.title": "What they can do",
+  "person.may.ai.title": "Their AI acts within this",
+  "person.may.ai.none": "No AI of theirs on this pod.",
+  "person.may.ai.failed": "Couldn’t read their AI.",
+  "person.activity.empty": "Nothing recorded from them yet.",
+  "person.activity.failed": "Couldn’t read their activity.",
+  "person.spaces.open": "Open {space}",
+  "person.more": "More actions for {name}",
+  "person.reset": "Reset password",
+  "person.reset.sent": "Reset sent to {email}.",
+  "person.revoke": "Revoke all keys",
+  "person.revoke.self": "You can’t revoke your own keys here.",
+  "person.revoke.title": "Revoke every key {email} holds?",
+  "person.revoke.body":
+    "Every active API key this person created stops working immediately: scripts, CLIs and apps that use them will fail.",
+  "person.revoke.keeps":
+    "They keep their account, their sign-in and their spaces, and can create new keys afterwards. Agents they connected hold their own keys: disconnect those from Agents.",
+  "person.revoke.done":
+    "{n, plural, one {# key revoked.} other {# keys revoked.}}",
+  "person.remove": "Remove from pod",
+  "person.remove.self": "You can’t remove yourself.",
+  "person.remove.title": "Remove {email}?",
+  "person.remove.body":
+    "This removes them from every space and deletes their pod account. This cannot be undone.",
+  "person.remove.keeps":
+    "They can be invited again with the same email, and the data they created stays on the pod.",
+  "person.remove.confirm": "Remove user",
+  "person.remove.done": "{email} has been removed from the pod.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -55,7 +100,6 @@ export const fr: Catalog<typeof en> = {
   description:
     "Les personnes qui peuvent se connecter, ce qu’elles peuvent faire, et les invitations en cours.",
   add: "Ajouter des personnes",
-  "badge.member": "Membre",
   "owner.change": "Changer de propriétaire",
   "owner.dialog.title": "Changer de propriétaire",
   "owner.dialog.lead":
@@ -90,4 +134,50 @@ export const fr: Catalog<typeof en> = {
     "{name} perd dès maintenant l’accès à cet espace. Cette personne reste sur le pod, ses clés continuent de fonctionner ailleurs et rien de ce qu’elle a créé n’est supprimé.",
   "seat.confirm": "Retirer",
   "seat.removed": "Retiré de l’espace.",
+  "list.title": "Membres par rôle",
+  "list.title.all": "Personnes",
+  "list.hint.pod": "Groupés selon leur rôle sur le pod",
+  "list.hint.space": "Groupés selon leur rôle dans cet espace",
+  "list.in": "{email} · dans {n, plural, one {# espace} other {# espaces}}",
+  "list.rolesFailed": "Impossible de lire les rôles du pod.",
+  "person.loading": "Chargement de cette personne",
+  "person.ownerOfPod": "Propriétaire du pod",
+  "person.role.change.aria": "Permissions du rôle {role}",
+  "person.tab.spaces": "Espaces",
+  "person.tab.may": "Peut faire",
+  "person.tab.activity": "Activité",
+  "person.spaces.title": "Espaces",
+  "person.spaces.add": "Ajouter à des espaces",
+  "person.spaces.none": "Dans aucun espace que vous voyez.",
+  "person.spaces.role": "Rôle dans {space}",
+  "person.spaces.saved": "Rôle modifié.",
+  "person.spaces.proposed": "En attente d’approbation.",
+  "person.may.title": "Ce que cette personne peut faire",
+  "person.may.ai.title": "Son IA agit dans ce cadre",
+  "person.may.ai.none": "Aucune IA à elle sur ce pod.",
+  "person.may.ai.failed": "Impossible de lire son IA.",
+  "person.activity.empty": "Rien d’enregistré de sa part pour l’instant.",
+  "person.activity.failed": "Impossible de lire son activité.",
+  "person.spaces.open": "Ouvrir {space}",
+  "person.more": "Autres actions pour {name}",
+  "person.reset": "Réinitialiser le mot de passe",
+  "person.reset.sent": "Réinitialisation envoyée à {email}.",
+  "person.revoke": "Révoquer toutes les clés",
+  "person.revoke.self": "Vous ne pouvez pas révoquer vos propres clés ici.",
+  "person.revoke.title": "Révoquer toutes les clés de {email} ?",
+  "person.revoke.body":
+    "Toutes les clés d’API actives créées par cette personne cessent aussitôt de fonctionner : les scripts, CLI et apps qui les utilisent échoueront.",
+  "person.revoke.keeps":
+    "Elle garde son compte, sa connexion et ses espaces, et peut créer de nouvelles clés ensuite. Les agents qu’elle a connectés ont leurs propres clés : déconnectez-les depuis Agents.",
+  "person.revoke.done":
+    "{n, plural, one {# clé révoquée.} other {# clés révoquées.}}",
+  "person.remove": "Retirer du pod",
+  "person.remove.self": "Vous ne pouvez pas vous retirer vous-même.",
+  "person.remove.title": "Retirer {email} ?",
+  "person.remove.body":
+    "Cette personne est retirée de tous les espaces et son compte sur le pod est supprimé. C’est irréversible.",
+  "person.remove.keeps":
+    "Elle peut être invitée à nouveau avec la même adresse, et les données qu’elle a créées restent sur le pod.",
+  "person.remove.confirm": "Retirer la personne",
+  "person.remove.done": "{email} a été retiré du pod.",
 };

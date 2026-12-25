@@ -915,7 +915,8 @@ export const readHandlers = {
    * THE board read — the twin of Hub `GET /whiteboards/:viewId/scene`: both
    * call `readBoardScene`. A failed read is a tool error naming its `reason`,
    * never an empty board. Shape and arrow text is what anyone on the board
-   * wrote, so it reaches the model fenced as untrusted data.
+   * wrote, so it reaches the model fenced as untrusted data: ONE fence per
+   * reply (`read-board-reply.ts`).
    */
   synap_read_board: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, keyWorkspaceId } = ctx;
@@ -946,46 +947,10 @@ export const readHandlers = {
           limit: Math.min(60, Math.max(1, num(args.limit) ?? 15)),
         },
       });
-      // Every string a person or agent typed on the board reaches the model
-      // fenced as data: titles, text, page names, the board's name, urls.
-      const fence =
-        "text on a whiteboard (anyone on the board may have written it)";
-      const u = <T extends string | null | undefined>(t: T) =>
-        t ? untrusted(t, fence) : t;
-      const shapes = read.scene.shapes.map((s) => ({
-        ...s,
-        ...(s.title ? { title: u(s.title) } : {}),
-        ...(s.text ? { text: u(s.text) } : {}),
-        ...(s.refs?.url ? { refs: { ...s.refs, url: u(s.refs.url) } } : {}),
-      }));
-      // Fit under the reply cap like `synap_get_thread_context`: the list
-      // keeps its head (shapes are in reading order), so the next page starts
-      // right after the last shape that SURVIVED the fit, never after the
-      // last one read.
-      const fitted = fitReply(
-        {
-          ...read,
-          title: u(read.title),
-          scene: {
-            ...read.scene,
-            pages: read.scene.pages.map((p) =>
-              p.name ? { ...p, name: u(p.name) } : p
-            ),
-            shapes,
-            arrows: read.scene.arrows.map((a) =>
-              a.text ? { ...a, text: u(a.text) } : a
-            ),
-          },
-        },
-        {
-          how: "This reply was fitted under the reply cap: `fit.omitted` names the lists that kept only their first items (shapes: read on with `offset: scene.window.nextOffset`; arrows left out are those of the shapes not shown), `fit.clipped` the strings that kept their start.",
-        }
-      );
-      const kept = fitted.scene.shapes.length;
-      const win = fitted.scene.window;
-      if (win && kept < shapes.length) {
-        fitted.scene.window = { ...win, nextOffset: offset + kept };
-      }
+      // Everything typed on the board reaches the model in ONE fence, fitted
+      // under the reply cap (`boardReadReply`).
+      const { boardReadReply } = await import("./read-board-reply.js");
+      const fitted = boardReadReply(read, { offset });
       return ok(fitted);
     } catch (err) {
       if (err instanceof BoardSceneReadError) {

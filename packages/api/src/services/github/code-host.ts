@@ -174,7 +174,11 @@ async function callCodeHost<T>(
  * Start connecting GitHub for the person: the URL they open (top-level).
  * The CALLER must already be the signed-in person.
  */
-export async function startCodeHostConnect(p: { podUserId: string }) {
+export async function startCodeHostConnect(p: {
+  podUserId: string;
+  /** A pod admin page to come back to (already allow-listed by the caller). */
+  returnTo?: string;
+}) {
   return callCodeHost(
     {
       method: "POST",
@@ -182,7 +186,11 @@ export async function startCodeHostConnect(p: { podUserId: string }) {
       body: {
         podUserId: p.podUserId,
         provider: "github",
-        returnPath: CODE_HOST_RETURN_PATH,
+        // The CP returns to the pod host's bounce, which sends the browser on
+        // to `returnTo` (re-checked there).
+        returnPath: p.returnTo
+          ? `${CODE_HOST_RETURN_PATH}?returnTo=${encodeURIComponent(p.returnTo)}`
+          : CODE_HOST_RETURN_PATH,
       },
     },
     connectAnswerSchema

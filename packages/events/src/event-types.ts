@@ -1223,6 +1223,22 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // Owed in the decision's own write (`access-requests/requests.ts`); its
+  // reactor (`access-block.ts`) lifts the sessions that wait on the request.
+  ACCESS_REQUEST_DECIDED: {
+    type: "access_request.decided.completed",
+    label: "Access request decided",
+    domain: "Access",
+    description: "A person allowed or dismissed an access request.",
+    subject: { type: "access_request", id: "the request" },
+    payload: P.AccessRequestDecidedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: true,
+  },
+
   // ── Tracks (goals) ───────────────────────────────────────────────────────
   TRACK_CREATED: {
     type: "track.create.completed",

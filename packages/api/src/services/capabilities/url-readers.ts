@@ -139,6 +139,7 @@ const READ_FAILURE_OF: Record<FailureErrorClass, UrlReadFailureClass> = {
   missing_field: "refused",
   validation: "refused",
   conflict: "refused",
+  space_choice: "refused",
   unknown: "unknown",
 };
 

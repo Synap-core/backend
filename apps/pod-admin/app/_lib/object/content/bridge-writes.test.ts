@@ -332,6 +332,29 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     expect(result).toEqual({ status: "approved", data: { result: "applied" } });
   });
 
+  it.each([2, 1])(
+    "answer-ask and a relayed confirm carry the card's askVersion (%i) to the door",
+    async (askVersion) => {
+      const { client, calls } = recording({ ok: true });
+      await writeForFrame(
+        client,
+        act({ input: { slot: "budget-2", text: "Yes", askVersion } })
+      );
+      await writeForFrame(
+        client,
+        req("act", {
+          action: "settle-relayed-answer",
+          subjectId: SESSION,
+          fingerprint: "room",
+          input: { slot: "budget-2", verdict: "confirm", askVersion },
+        })
+      );
+      expect(
+        calls.map((c) => (c[1] as { askVersion?: number }).askVersion)
+      ).toEqual([askVersion, askVersion]);
+    }
+  );
+
   it("a typed answer rides as value; the door parses it", async () => {
     const { client, calls } = recording({ ok: true });
     await writeForFrame(

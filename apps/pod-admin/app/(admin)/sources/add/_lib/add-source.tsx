@@ -46,10 +46,16 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  INTAKE_TYPES,
+  recordKindOfIntakeKey,
+} from "@synap-core/types/capability-intents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNounPlural,
+  sentenceCasePlural,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import {
   useConsoleLocale,
@@ -81,9 +87,22 @@ import {
   ProviderConnectSection,
   useProviderConnect,
 } from "../../../../_lib/connect/provider-connect";
+import {
+  ProposalReviewBody,
+  reviewStatus,
+  useProposalReview,
+} from "../../../../proposal/[id]/ProposalReviewCard";
+import { requestReadFailure } from "../../../../proposal/[id]/request-read-failure";
+import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
+import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
+  afterConnectHref,
+  connectStepView,
+  installProposalOf,
+  readConnectParams,
+  type InstallRead,
   backHref,
   capRows,
   createRefusalOf,
@@ -94,6 +113,7 @@ import {
   keyParamOf,
   offerDoor,
   offerOpenDoor,
+  offerSetupNote,
   offersView,
   onlySpace,
   readFlow,
@@ -224,6 +244,23 @@ function useIntakeNames(): Record<string, string> {
   );
 }
 
+/**
+ * A kind's name as its profile says it (plural first). `null` with no kind or
+ * while the read is in flight; a failed read or an unlisted kind goes through
+ * the vocabulary door.
+ */
+function useKindName(kind: string | undefined): string | null {
+  const q = trpc.profiles.list.useQuery(undefined, {
+    enabled: !!kind,
+    retry: false,
+    staleTime: 30_000,
+  });
+  if (!kind || q.isLoading) return null;
+  const row = q.data?.profiles.find((p) => p.slug === kind);
+  if (row?.plural) return sentenceCasePlural(row.plural);
+  return row?.displayName ?? resolveObjectNounPlural(kind);
+}
+
 /** The services this pod can connect (`connectors.providers`), one read. */
 function useServices() {
   const q = trpc.connectors.providers.useQuery(undefined, {
@@ -303,10 +340,34 @@ function useOfferStatus(): (
     if (offer.state === "installable") {
       return { kind: "unknown", label: t("chip.installable") };
     }
+    if (offer.state === "not_offered") {
+      return { kind: "unknown", label: t("chip.notOffered") };
+    }
     return offer.connect === "none"
       ? undefined
       : { kind: "unknown", label: t("chip.toConnect") };
   };
+}
+
+/** A tile: pressable, except one the pod cannot connect yet (no button). */
+function TileFrame({
+  notOffered,
+  onPress,
+  children,
+}: {
+  notOffered: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  return notOffered ? (
+    <div className={`${TILE_CLASS} cursor-default hover:bg-transparent`}>
+      {children}
+    </div>
+  ) : (
+    <button type="button" className={TILE_CLASS} onClick={onPress}>
+      {children}
+    </button>
+  );
 }
 
 const TILE_CLASS =
@@ -324,8 +385,13 @@ function GridStep({ flow }: { flow: FlowState }) {
   const names = useIntakeNames();
   const isAdmin = useConsoleRole() === "admin";
   const search = useDebouncedQuery();
+  // One record kind: the pod answers with its bringers only.
+  const recordKind = flow.intent
+    ? recordKindOfIntakeKey(flow.intent)
+    : undefined;
+  const kindName = useKindName(recordKind);
   const read = trpc.connectors.intakeOffers.useQuery(
-    {},
+    recordKind ? { intake: flow.intent! } : {},
     { retry: false, staleTime: 30_000 }
   );
   useEffect(() => {
@@ -372,18 +438,32 @@ function GridStep({ flow }: { flow: FlowState }) {
             />
           }
           filters={
-            <FilterChip
-              label={t("grid.chips")}
-              allLabel={t("grid.chips")}
-              param="intent"
-              value={flow.intent}
-              options={INTAKE_FILTERS.map((k) => ({
-                id: k,
-                label: names[k] ?? resolveObjectNounPlural(k),
-              }))}
-            />
+            recordKind ? null : (
+              <FilterChip
+                label={t("grid.chips")}
+                allLabel={t("grid.chips")}
+                param="intent"
+                value={flow.intent}
+                options={INTAKE_FILTERS.map((k) => ({
+                  id: k,
+                  label: names[k] ?? resolveObjectNounPlural(k),
+                }))}
+              />
+            )
           }
         />
+        {recordKind && kindName && (
+          <p className="type-meta text-foreground/70" data-grid-kind="">
+            {t("grid.kind", { kind: kindName })}{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() => router.replace(flowHref({ step: "grid" }))}
+            >
+              {t("grid.allTools")}
+            </button>
+          </p>
+        )}
         {flow.service && (
           <p className="type-meta text-foreground/70" data-grid-service="">
             {t("grid.service", { service: resolveServiceName(flow.service) })}{" "}
@@ -408,7 +488,11 @@ function GridStep({ flow }: { flow: FlowState }) {
         )}
         {view.state === "empty" && (
           <>
-            <p className="type-caption text-foreground/70">{t("grid.empty")}</p>
+            <p className="type-caption text-foreground/70">
+              {recordKind && kindName
+                ? t("grid.emptyKind", { kind: kindName })
+                : t("grid.empty")}
+            </p>
             <div>
               <Button
                 size="sm"
@@ -449,16 +533,16 @@ function GridStep({ flow }: { flow: FlowState }) {
                 {shown.map((offer) => {
                   const status = statusOf(offer);
                   const openDoor = offerOpenDoor(offer, flow.intent);
+                  const setup = offerSetupNote(offer, isAdmin);
                   return (
                     <li
                       key={offer.key}
                       data-add-offer={offer.key}
                       data-offer-state={offer.state}
                     >
-                      <button
-                        type="button"
-                        className={TILE_CLASS}
-                        onClick={() => follow(offerDoor(offer, flow.intent))}
+                      <TileFrame
+                        notOffered={setup !== null}
+                        onPress={() => follow(offerDoor(offer, flow.intent))}
                       >
                         <ServiceMark
                           service={offer.providerId ?? offer.key}
@@ -489,7 +573,17 @@ function GridStep({ flow }: { flow: FlowState }) {
                             {t("tile.addAnother")}
                           </span>
                         )}
-                      </button>
+                        {setup && (
+                          <span
+                            data-offer-setup={setup}
+                            className="type-meta text-foreground/70"
+                          >
+                            {setup === "admin"
+                              ? t("tile.setup.admin", { service: offer.name })
+                              : t("tile.setup.member")}
+                          </span>
+                        )}
+                      </TileFrame>
                       {openDoor && (
                         <button
                           type="button"
@@ -996,27 +1090,153 @@ function ScratchFormStep({
 
 // ─── Step 3: a service ──────────────────────────────────────────────
 
-function ConnectStep({ flow, service }: { flow: FlowState; service: string }) {
+/** The install proposal, read only when the step follows one. */
+function useInstallRead(proposalId: string | null): InstallRead {
+  const q = trpc.proposals.get.useQuery(
+    { proposalId: proposalId ?? "" },
+    { enabled: proposalId !== null, retry: false }
+  );
+  if (!proposalId) return { state: "none" };
+  if (q.error) return { state: "failed" };
+  if (!q.data) return { state: "loading" };
+  return { state: "read", status: reviewStatus(q.data) };
+}
+
+/**
+ * The install proposal's own review, inline: the same body as its page.
+ * Approving moves the step on (the proposal read is refetched by the body's
+ * own invalidation).
+ */
+function InstallReview({ proposalId }: { proposalId: string }) {
+  const { query, sourceExits, sourceState, workspaceName } =
+    useProposalReview(proposalId);
+  const utils = trpc.useUtils();
+  const p = query.data;
+  if (query.isLoading) {
+    return (
+      <div aria-busy="true" className="flex flex-col gap-2">
+        <span className="h-5 w-64 animate-pulse rounded bg-foreground/[0.08]" />
+        <span className="h-24 w-full animate-pulse rounded-lg bg-foreground/[0.06]" />
+      </div>
+    );
+  }
+  const failure = requestReadFailure(query.error, !!p);
+  if (failure || !p) {
+    return (
+      <RequestUnreadable
+        failure={failure}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
+  return (
+    <ProposalReviewBody
+      proposal={p}
+      sourceExits={sourceExits}
+      sourceState={sourceState}
+      workspaceName={workspaceName}
+      barClassName={DECISION_BAR_PIN}
+      onDecided={() => {
+        void utils.proposals.get.invalidate({ proposalId });
+        void utils.connectors.providers.invalidate();
+      }}
+    />
+  );
+}
+
+export function ConnectStep({
+  flow,
+  service,
+}: {
+  flow: FlowState;
+  service: string;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
+  const search = useSearchParams();
   const isAdmin = useConsoleRole() === "admin";
   const { entries } = useServices();
   const name =
     entries.find((e) => e.id === service)?.name ?? resolveServiceName(service);
+  // What the link carries: an owed ask the connection answers, an install to
+  // approve, a page to go back to (a path this console serves).
+  const link = readConnectParams(search);
   // Replace, not push: Back from the next step must not land on a step that
   // moves on again by itself.
   const next = () =>
-    router.replace(flowHref({ step: "done", service, intent: flow.intent }));
-  const connect = useProviderConnect(service, { onChange: next });
+    router.replace(afterConnectHref(flow, service, link.returnTo));
+  const connect = useProviderConnect(service, {
+    onChange: next,
+    answerFor: link.ask,
+  });
   const connected = connect?.view.kind === "connected";
   useEffect(() => {
     if (connected) next();
-    // `next` only reads the router and the service id.
+    // `next` only reads the router and the link.
   }, [connected]);
+  // The install followed: the link's, else the one the account's row names
+  // while it waits, remembered once seen (a decided install is no longer
+  // named by the row, and a declined one must still read declined).
+  const [seen, setSeen] = useState<string | null>(null);
+  const proposalId = installProposalOf({
+    proposalId: link.proposalId,
+    connect: connect?.view ?? null,
+    seen,
+  });
+  useEffect(() => {
+    if (proposalId && proposalId !== seen && !link.proposalId) {
+      setSeen(proposalId);
+    }
+  }, [proposalId, seen, link.proposalId]);
+  const install = useInstallRead(proposalId);
+  const view = connectStepView({
+    proposalId,
+    install,
+    connect: connect?.view ?? null,
+  });
   return (
     <>
       <StepHead step="service" title={t("connect.title", { service: name })} />
-      {connect && (
+      {view.kind === "approve" && (
+        <>
+          {isAdmin ? (
+            <>
+              <p className="type-body text-foreground">
+                {t("connect.needsApproval", { service: name })}
+              </p>
+              <p className="type-meta text-foreground/65">
+                {t("connect.needsApprovalWhy", { service: name })}
+              </p>
+            </>
+          ) : (
+            <p
+              className="type-body text-foreground"
+              data-connect-member-wait=""
+            >
+              {t("connect.needsApprovalMember", { service: name })}
+            </p>
+          )}
+          <InstallReview proposalId={view.proposalId} />
+        </>
+      )}
+      {view.kind === "declined" && (
+        <>
+          <p className="type-body text-foreground">
+            {t("connect.declined", { service: name })}
+          </p>
+          <p className="type-meta text-foreground/65">
+            {t("connect.declinedNext")}
+          </p>
+          <a
+            href={`/proposal/${encodeURIComponent(view.proposalId)}?details=1`}
+            className="self-start type-meta font-medium text-primary underline underline-offset-2"
+          >
+            {t("connect.seeRequest")}
+          </a>
+        </>
+      )}
+      {view.kind === "connect" && connect && (
         <ProviderConnectSection
           connect={connect}
           withAction

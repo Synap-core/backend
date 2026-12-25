@@ -168,7 +168,11 @@ import {
   readRequestRunFence,
   runnerMachineSql,
 } from "./run-fence.js";
-import { liftSessionBlocks, oweSessionBlocked } from "./session-blocks.js";
+import {
+  liftSessionBlocks,
+  openSessionBlock,
+  readOpenBlocks,
+} from "./session-blocks.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -320,7 +324,7 @@ async function settleRunBlocks(
   const code = runReasonCode(p.run);
   const block = code ? blockOfCannotRun(code, "run_refused") : null;
   if (!block) return [];
-  const owed = await oweSessionBlocked(tx, {
+  const owed = await openSessionBlock(tx, {
     sessionId: p.sessionId,
     block,
     agentUserId: p.agentUserId,
@@ -410,7 +414,7 @@ export async function recordRunPassReason(
       }
       const block = blockOfCannotRun(p.code, "run_refused");
       const opened = block
-        ? await oweSessionBlocked(tx, {
+        ? await openSessionBlock(tx, {
             sessionId: p.sessionId,
             block,
             agentUserId: p.agentUserId ?? null,
@@ -426,6 +430,36 @@ export async function recordRunPassReason(
       "run pass reason not recorded (non-fatal)"
     );
     return 0;
+  }
+}
+
+/**
+ * The agent a session waited on has a run on it now: its "never started" block
+ * is lifted at once (the sweep, `session-block-sweep.ts`, is the backstop).
+ * Never throws.
+ */
+async function liftNeverStarted(
+  sessionId: string,
+  agentUserId: string
+): Promise<void> {
+  try {
+    const waited = (await readOpenBlocks([sessionId])).some(
+      (b) => b.what === "never_started" && b.agentUserId === agentUserId
+    );
+    if (!waited) return;
+    const owed = await db.transaction((tx) =>
+      liftSessionBlocks(tx, {
+        sessionId,
+        match: { what: ["never_started"] },
+        cause: "run_started",
+      })
+    );
+    if (owed.length > 0) await dispatchOwed(owed);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "session runner: the never-started block was not lifted (the sweep will)"
+    );
   }
 }
 
@@ -652,6 +686,7 @@ export async function stampSessionRunner(p: {
     // The row may have moved (a revived `ended`): the next report is news.
     if (written.length > 0) {
       lastReported.delete(`${clientKey}\u0000${proc?.key ?? ""}`);
+      if (agentUserId) await liftNeverStarted(p.sessionId, agentUserId);
     }
     // An agent waiting on the session's answers is working it: its claim on
     // the run handed to it. A replaced run (0510) claims nothing.

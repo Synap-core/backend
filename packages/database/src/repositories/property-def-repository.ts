@@ -4,6 +4,11 @@
  * Handles CRUD operations for property definitions.
  */
 
+import { SYSTEM_CHOICES_GIVEN_KEY } from "../utils/system-def-merge.js";
+import {
+  SYSTEM_STATES_GIVEN_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
+} from "../utils/system-needs.js";
 import { eq, and, isNull, inArray, or } from "drizzle-orm";
 import {
   propertyDefs,
@@ -255,7 +260,27 @@ export class PropertyDefRepository {
     if (input.valueType !== undefined) updateData.valueType = input.valueType;
     if (input.constraints !== undefined)
       updateData.constraints = input.constraints;
-    if (input.uiHints !== undefined) updateData.uiHints = input.uiHints;
+    if (input.uiHints !== undefined) {
+      // The records a start keeps on a built-in field (what it gave, what it
+      // logged) are the server's: a save that omits them keeps them, or the
+      // next start could no longer tell a person's edit from its own.
+      const [stored] = await this.db
+        .select({ uiHints: propertyDefs.uiHints })
+        .from(propertyDefs)
+        .where(eq(propertyDefs.id, id))
+        .limit(1);
+      let hints = input.uiHints as Record<string, unknown>;
+      for (const key of [
+        SYSTEM_CHOICES_GIVEN_KEY,
+        SYSTEM_STATES_GIVEN_KEY,
+        SYSTEM_STATES_LOGGED_KEY,
+      ]) {
+        const kept = (stored?.uiHints as Record<string, unknown> | null)?.[key];
+        if (kept !== undefined && !(key in hints))
+          hints = { ...hints, [key]: kept };
+      }
+      updateData.uiHints = hints as typeof updateData.uiHints;
+    }
     if (input.targetProfileId !== undefined)
       updateData.targetProfileId = input.targetProfileId;
     if (input.relationDefId !== undefined)

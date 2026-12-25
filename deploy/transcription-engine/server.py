@@ -6,6 +6,7 @@
       200 { text, language?, durationMs, model }   durationMs = the clip's length
       400 { code: "invalid_request" }         no file, or a language Whisper lacks
       413 { code: "audio_too_large", maxBytes }
+      413 { code: "audio_too_long", maxSeconds }  longer than MAX_AUDIO_SECONDS
       415 { code: "unsupported_audio_type" }  not decodable, or no sound track
       500 { code: "engine_failed" }
       503 { code: "busy" }                    one clip at a time, no queue
@@ -18,7 +19,9 @@ no published port). It stores nothing, and never logs what was said.
 Standard library only, so test_server.py runs with no install.
 """
 
+import gc
 import io
+import itertools
 import json
 import os
 import re
@@ -38,14 +41,93 @@ MODELS_DIR = "/models"
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_AUDIO_BYTES + 1024 * 1024  # plus the multipart envelope
 SAMPLE_RATE = 16000
+# The longest clip decoded. A 25 MB low-bitrate Opus clip can last hours, and
+# its samples (16 kHz, 4 bytes each) would not fit the container's memory.
+# No product limit exists on dictation length: 30 minutes, overridable.
+MAX_AUDIO_SECONDS = int(os.environ.get("MAX_AUDIO_SECONDS") or 30 * 60)
 
 
 class UnsupportedAudio(Exception):
     """The bytes hold no sound we can decode."""
 
 
+class AudioTooLong(Exception):
+    """The clip lasts longer than the engine will decode."""
+
+
 class ClientGone(Exception):
     """The caller hung up: nobody will read the answer."""
+
+
+def _ignore_invalid_frames(av, frames):
+    # Mirrors faster-whisper 1.2.1 audio.py: a damaged frame is skipped.
+    iterator = iter(frames)
+    while True:
+        try:
+            yield next(iterator)
+        except StopIteration:
+            break
+        except av.error.InvalidDataError:
+            continue
+
+
+def _group_frames(av, frames, num_samples):
+    # Mirrors faster-whisper 1.2.1 audio.py: regroup through a FIFO, with the
+    # timestamps cleared (the resampler's timestamp check trips on some clips).
+    fifo = av.audio.fifo.AudioFifo()
+    for frame in frames:
+        frame.pts = None
+        fifo.write(frame)
+        if fifo.samples >= num_samples:
+            yield fifo.read()
+    if fifo.samples > 0:
+        yield fifo.read()
+
+
+def _resample_frames(frames, resampler):
+    # Mirrors faster-whisper 1.2.1 audio.py. None flushes the resampler.
+    for frame in itertools.chain(frames, [None]):
+        yield from resampler.resample(frame)
+
+
+def decode_bounded(audio, max_seconds, av):
+    """The clip as 16 kHz mono 16-bit samples (bytes), never more than
+    `max_seconds` of them in memory.
+
+    The decode is faster-whisper 1.2.1's `decode_audio` (faster_whisper/audio.py:
+    decode(audio=0), invalid frames skipped, FIFO regrouping, resampler freed
+    then gc.collect()) plus a bound. Refuses by the header's duration BEFORE
+    decoding; but the header may lie or be missing, so the decode itself stops
+    (AudioTooLong) once the resampled output exceeds `max_seconds`. `av` is
+    PyAV (a parameter so test_server.py can pass a fake).
+    """
+    max_samples = int(max_seconds * SAMPLE_RATE)
+    resampler = av.audio.resampler.AudioResampler(
+        format="s16", layout="mono", rate=SAMPLE_RATE
+    )
+    chunks, samples = [], 0
+    try:
+        with av.open(
+            io.BytesIO(audio), mode="r", metadata_errors="ignore"
+        ) as container:
+            container.streams.audio[0]  # IndexError: no sound track
+            header = container.duration  # microseconds, or None
+            if header is not None and header > max_seconds * 1_000_000:
+                raise AudioTooLong(f"header says {header / 1_000_000:.0f} s")
+            frames = container.decode(audio=0)
+            frames = _ignore_invalid_frames(av, frames)
+            frames = _group_frames(av, frames, 500000)
+            for frame in _resample_frames(frames, resampler):
+                data = frame.to_ndarray().tobytes()
+                samples += len(data) // 2
+                if samples > max_samples:
+                    raise AudioTooLong(f"more than {max_seconds} s of sound")
+                chunks.append(data)
+    finally:
+        # Some resampler objects are not freed without it (faster-whisper #390).
+        del resampler
+        gc.collect()
+    return b"".join(chunks)
 
 
 def choose_language(detected, probability):
@@ -68,11 +150,12 @@ class WhisperEngine:
     def transcribe(self, audio, language, client_gone):
         import av
         import numpy as np
-        from faster_whisper.audio import decode_audio
         from faster_whisper.vad import collect_chunks, get_speech_timestamps
 
         try:
-            samples = decode_audio(io.BytesIO(audio), sampling_rate=SAMPLE_RATE)
+            raw = decode_bounded(audio, MAX_AUDIO_SECONDS, av)
+            samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            del raw
         except (av.error.FFmpegError, IndexError) as err:  # IndexError: no sound track
             raise UnsupportedAudio(str(err)) from err
         if len(samples) == 0:
@@ -206,6 +289,12 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = 200, self.server.engine.transcribe(
                 audio, language, self.client_gone
             )
+        except AudioTooLong:
+            status, payload = 413, {
+                "code": "audio_too_long",
+                "error": f"Audio lasts more than {MAX_AUDIO_SECONDS} seconds",
+                "maxSeconds": MAX_AUDIO_SECONDS,
+            }
         except UnsupportedAudio as err:
             status, payload = 415, {"code": "unsupported_audio_type", "error": str(err)}
         except ClientGone:

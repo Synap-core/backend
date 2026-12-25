@@ -26,6 +26,7 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0372 = read("0372_inbound_deliveries_and_observation_keys.sql");
 const M0500 = read("0500_inbound_deliveries_source.sql");
+const M0577 = read("0577_inbound_source_service.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const SUB = "11111111-1111-4111-8111-111111111111";
@@ -40,6 +41,7 @@ beforeAll(async () => {
   await pg.exec(M0372);
   await pg.exec(M0500);
   await pg.exec(M0500);
+  await pg.exec(M0577);
   db = drizzle(pg);
 }, 60_000);
 afterAll(async () => pg?.close());

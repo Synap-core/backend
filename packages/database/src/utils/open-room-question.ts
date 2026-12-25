@@ -14,8 +14,9 @@
  * same W2-calm rule an owed slot already gets.
  *
  * "Open" = a persisted agent message whose `metadata.roomPost.kind` is
- * `'question'` with no `answer` stamp (the answer door stamps it) and no
- * `closed` stamp (its session ended, or its agent withdrew it), not deleted.
+ * `'question'` with no `answer` stamp, no `closed` stamp (its session ended, or
+ * its agent withdrew it) and no terminal `state` (the room projector writes it
+ * from the slot), not deleted.
  */
 
 import {
@@ -51,6 +52,7 @@ export function openRoomQuestionConditions(m: MessagesTable = messages): SQL[] {
     // answer loop no longer reads a reply as its answer, and the reapers no
     // longer hold its session for it.
     drizzleSql`NOT ((${m.metadata}->${ROOM_POST_META_KEY}) ? 'closed')`,
+    drizzleSql`NOT ((${m.metadata}->${ROOM_POST_META_KEY}) ? 'state')`,
   ];
 }
 
@@ -64,52 +66,81 @@ export function isNotSlotCopy(m: MessagesTable = messages): SQL {
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** Which open agent questions of one room. */
+export interface OpenRoomQuestionFilter {
+  channelId: string;
+  messageIds?: readonly string[];
+  askedBy?: string;
+  slotLabel?: string;
+  /** Only questions about no slot. A slot's card is the room projector's. */
+  slotless?: boolean;
+}
+
+/** The filter as clauses over {@link openRoomQuestionConditions}; null = nothing can match. */
+function openRoomQuestionWhere(p: OpenRoomQuestionFilter): SQL | null {
+  if (p.messageIds && p.messageIds.length === 0) return null;
+  const slotLabel =
+    p.slotLabel !== undefined ? p.slotLabel.trim().toLowerCase() : undefined;
+  if (slotLabel === "") return null;
+  return and(
+    eq(messages.channelId, p.channelId),
+    ...(p.messageIds ? [inArray(messages.id, [...p.messageIds])] : []),
+    ...(p.askedBy ? [eq(messages.routedTeammateId, p.askedBy)] : []),
+    ...(slotLabel !== undefined
+      ? [
+          drizzleSql`lower(btrim(${messages.metadata}->${ROOM_POST_META_KEY}->>'slotLabel')) = ${slotLabel}`,
+        ]
+      : []),
+    ...(p.slotless
+      ? [
+          drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'slotLabel')`,
+          drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'slotKey')`,
+        ]
+      : []),
+    ...openRoomQuestionConditions()
+  )!;
+}
+
+/** The ids of the open agent questions the filter names. Reads only. */
+export async function openRoomQuestionIds(
+  executor: typeof db | DbTx,
+  p: OpenRoomQuestionFilter
+): Promise<string[]> {
+  const where = openRoomQuestionWhere(p);
+  if (!where) return [];
+  const rows = await executor
+    .select({ id: messages.id })
+    .from(messages)
+    .where(where);
+  return rows.map((r) => r.id);
+}
+
 /**
- * Stamp `roomPost.closed` on the OPEN agent questions of one room — the ONE
- * writer of that stamp (a session that ends, an agent that withdraws). One
- * UPDATE through the predicate above, so a question is closed at most once
- * and never after it was answered: an answer that got there first wins, the
- * order `questionDisposition` (`@synap-core/types/ask`) reads.
+ * Stamp `roomPost.closed` on the OPEN agent questions of one room, for the
+ * closes no slot records: a question about no slot (`slotless`), and an agent's
+ * own word on a question it asked (`messageIds`, at a close). Every other close
+ * of a slot's card is read off the slot by the room projector. One UPDATE
+ * through the predicate above, so a question is closed at most once and never
+ * after it was answered: an answer that got there first wins, the order
+ * `questionDisposition` (`@synap-core/types/ask`) reads.
  *
- * `messageIds` narrows it to those questions; `askedBy` to the questions that
- * agent asked (`routed_teammate_id`, stamped by the post door); `slotLabel` to
- * the questions filed on that slot (`roomPost.slotLabel`, trimmed and
- * case-folded like `normalizeExpectedLabel`). Returns the ids
- * it closed; empty = nothing named was still open. Hash-safe:
- * `computeMessageHash` covers (id, content) only.
+ * `askedBy` is the agent that asked (`routed_teammate_id`, stamped by the post
+ * door); `slotLabel` matches `roomPost.slotLabel`, trimmed and case-folded like
+ * `normalizeExpectedLabel`. Returns the ids it closed; empty = nothing named
+ * was still open. Hash-safe: `computeMessageHash` covers (id, content) only.
  */
 export async function closeOpenRoomQuestions(
   executor: typeof db | DbTx,
-  p: {
-    channelId: string;
-    messageIds?: readonly string[];
-    askedBy?: string;
-    slotLabel?: string;
-    closed: QuestionClosed;
-  }
+  p: OpenRoomQuestionFilter & { closed: QuestionClosed }
 ): Promise<string[]> {
-  if (p.messageIds && p.messageIds.length === 0) return [];
-  const slotLabel =
-    p.slotLabel !== undefined ? p.slotLabel.trim().toLowerCase() : undefined;
-  if (slotLabel === "") return [];
+  const where = openRoomQuestionWhere(p);
+  if (!where) return [];
   const rows = await executor
     .update(messages)
     .set({
       metadata: drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},closed}`}::text[], ${JSON.stringify(p.closed)}::jsonb, true)`,
     })
-    .where(
-      and(
-        eq(messages.channelId, p.channelId),
-        ...(p.messageIds ? [inArray(messages.id, [...p.messageIds])] : []),
-        ...(p.askedBy ? [eq(messages.routedTeammateId, p.askedBy)] : []),
-        ...(slotLabel !== undefined
-          ? [
-              drizzleSql`lower(btrim(${messages.metadata}->${ROOM_POST_META_KEY}->>'slotLabel')) = ${slotLabel}`,
-            ]
-          : []),
-        ...openRoomQuestionConditions()
-      )
-    )
+    .where(where)
     .returning({ id: messages.id });
   return rows.map((r) => r.id);
 }

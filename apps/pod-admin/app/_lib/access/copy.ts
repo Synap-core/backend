@@ -45,6 +45,9 @@ export const en = {
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Change",
   "access.panel.changeRole": "Change role",
+  // The door to an agent's or a computer's page, where its access is set.
+  "access.changeOnPage": "Change on {name}’s page",
+  "access.synapAi.may": "Synap AI may do:",
   "access.panel.where.everywhere": "Everywhere",
   "access.panel.where.spaces": "in {spaces}",
   "access.panel.where.more":
@@ -195,6 +198,8 @@ export const fr: Catalog<typeof en> = {
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Modifier",
   "access.panel.changeRole": "Changer de rôle",
+  "access.changeOnPage": "Modifier sur la page de {name}",
+  "access.synapAi.may": "Synap AI peut faire :",
   "access.panel.where.everywhere": "Partout",
   "access.panel.where.spaces": "dans {spaces}",
   "access.panel.where.more":

@@ -104,6 +104,7 @@ import {
   GRANT_PRESETS,
 } from "@synap-core/types/grants";
 import { accessRouter } from "./access.js";
+import { grantRolesRouter } from "./grant-roles.js";
 import { listGrantRoleHolders } from "../services/grant-role-holders.js";
 import { registerAgentExecutors } from "./proposals/executors/agent.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
@@ -1078,5 +1079,104 @@ describe("honest holders: the role each holder really holds", () => {
     // Access that equals no role names none.
     const w = await world();
     expect(await roleOf("computer", w.mac)).toBeNull();
+  });
+});
+
+// D2 (founder, 22 Dec 2026): "Also update the N agents that hold it". Holds is
+// decided against the role BEFORE the edit; the write is the role door's.
+describe("grantRoles.reapply: a role edit reaches the agents that hold it", () => {
+  const roles = () =>
+    grantRolesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: ADMIN,
+      session: { identity: { id: ADMIN } },
+    } as never);
+  const BEFORE = ["document.read", "entity.*.read"];
+  const AFTER = ["document.read", "entity.*.read", "view.read"];
+  const edit = (id: string) =>
+    roles().update({
+      id,
+      name: `Role ${id.slice(0, 8)}`,
+      grant: { permissions: AFTER },
+    });
+  const give = (agent: string, roleId: string, where?: string[]) =>
+    as(OWNER).change({
+      holder: { kind: "agent", id: agent },
+      change: { kind: "role", roleId, ...(where ? { where } : {}) },
+    });
+  const perms = async (keyId: string) =>
+    [...(await liveRows(keyId))[0]!.permissions].sort();
+
+  // Rules out: counting holders after the write (every one reads customised,
+  // `holds: 0`), sweeping a customised agent into the new role, and a
+  // reapply that loses lineage or the agent's own spaces.
+  it("writes the agents that held it, keeps their lineage and spaces, leaves a customised one", async () => {
+    const role = await savedRole(BEFORE, null);
+    const holder = await soloAgent();
+    const custom = await soloAgent();
+    const ops = randomUUID();
+    await give(holder.agent, role, [ops]);
+    await give(custom.agent, role);
+    await as(OWNER).change({
+      holder: { kind: "agent", id: custom.agent },
+      change: { kind: "areas", levels: { content: "none" } },
+    });
+    const customised = await perms(custom.live);
+
+    const saved = await edit(role);
+    expect(saved.holders).toEqual({ holds: 1, customised: 1, narrowed: 0 });
+    // The edit alone changes no agent.
+    expect(await perms(holder.live)).toEqual(BEFORE);
+
+    const res = await roles().reapply({
+      id: role,
+      previous: { permissions: BEFORE },
+    });
+    expect(res).toEqual({ updated: 1, proposed: 0, failed: [] });
+    for (const key of [holder.live, holder.off]) {
+      const [row] = await liveRows(key);
+      expect([...row!.permissions].sort()).toEqual(AFTER);
+      expect(row!.role_id).toBe(role);
+      expect(row!.workspace_ids).toEqual([ops]);
+    }
+    expect(await perms(custom.live)).toEqual(customised);
+  });
+
+  // Rules out: a second write path that skips the governance check of an AI
+  // still held by its capabilities.
+  it("an agent held by its capabilities is proposed, nothing written", async () => {
+    const role = await savedRole(BEFORE, null);
+    const a = await soloAgent();
+    await h.client!.query(
+      `update grants set role_id = $2, permissions = $3 where api_key_id in ($1, $4)`,
+      [a.live, role, `{${BEFORE.join(",")}}`, a.off]
+    );
+    await edit(role);
+    h.perm = { granted: false, proposalId: "prop-reapply" };
+
+    const res = await roles().reapply({
+      id: role,
+      previous: { permissions: BEFORE },
+    });
+    expect(res).toEqual({ updated: 0, proposed: 1, failed: [] });
+    expect(await perms(a.live)).toEqual(BEFORE);
+  });
+
+  it("a role no agent holds writes nothing", async () => {
+    const role = await savedRole(BEFORE, null);
+    expect((await edit(role)).holders).toEqual({
+      holds: 0,
+      customised: 0,
+      narrowed: 0,
+    });
+    h.filed = [];
+    const res = await roles().reapply({
+      id: role,
+      previous: { permissions: BEFORE },
+    });
+    expect(res).toEqual({ updated: 0, proposed: 0, failed: [] });
+    expect(h.filed).toEqual([]);
+    expect(h.applied).toEqual([]);
   });
 });

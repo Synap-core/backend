@@ -1,6 +1,7 @@
 /**
- * capture-plan — the PURE half of a connected plan: ref integrity, edge shape,
- * cycle refusal and apply order. No DB.
+ * capture-plan — the PURE half of a connected plan: the fields each operation
+ * may carry, ref integrity, edge shape, cycle refusal and apply order. No DB
+ * read.
  *
  * A plan is a composite graph that also carries `create_session` /
  * `create_document` / `create_project` / `create_link` ops (see
@@ -22,16 +23,22 @@ import {
   isLikelyUUID,
   isPlanOperation,
   isUpdateOperation,
-  type UPDATE_OPERATION_KINDS,
+  UPDATE_OPERATION_KINDS,
   updateOperationTargetId,
   PLAN_LINK_TYPES,
   type CompositeProposalOperation,
+  type CompositeWorkspaceRelationDef,
   type PlanLinkType,
 } from "@synap-core/types/proposals";
 import {
   normalizeSessionTitle,
   SESSION_TITLE_MAX,
 } from "@synap-core/types/focus-sessions";
+import { suggestClosest } from "@synap/database";
+import type {
+  CaptureGraphEntity,
+  CaptureGraphRelation,
+} from "../../routers/hub-protocol/rest/_capture-graph-dedup.js";
 import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 import { decisionRecordView } from "@synap-core/types/ask";
 import {
@@ -104,21 +111,582 @@ export const CAPTURE_PLAN_KEYS = [
   "updates",
 ] as const;
 
-/** What a `create_workspace` step carries and the apply reads (`CompositeCreateWorkspaceOp`). */
-export const WORKSPACE_STEP_KEYS: ReadonlySet<string> = new Set([
-  "op",
-  "ref",
-  "name",
-  "description",
-  "relationDefs",
-]);
-const RELATION_DEF_KEYS: ReadonlySet<string> = new Set([
-  "slug",
-  "displayName",
-  "inverseLabel",
-  "description",
-  "isDirectional",
-]);
+// ── THE KEY TABLE: every field each operation may carry ────────────────────
+// No operation accepts a field and silently drops it. One entry per op kind,
+// bound to the op's own type in BOTH directions at compile time (`satisfies`):
+// a field added to an op interface, or a new op kind, stops the build here
+// until somebody says who may send it.
+
+type OpKind = CompositeProposalOperation["op"];
+type OpOf<K extends OpKind> = Extract<CompositeProposalOperation, { op: K }>;
+
+/**
+ * Who may send a field:
+ *   - `caller`: anyone, and the apply reads it;
+ *   - `server`: only the pod writes it. STORED operations carry it (an import,
+ *     a stamped verdict), so `validatePlanOperations` accepts it; the capture
+ *     doors refuse it on a caller's raw input (`captureInputKeyProblems`);
+ *   - `refused`: typed, but nothing applies it (`KEY_REASONS` says why).
+ */
+type KeyRule = "caller" | "server" | "refused";
+
+const PLAN_OP_KEYS = {
+  create_entity: {
+    op: "caller",
+    ref: "caller",
+    profileSlug: "caller",
+    title: "caller",
+    description: "caller",
+    content: "caller",
+    properties: "caller",
+    existingEntityId: "caller",
+    facets: "caller",
+    projectId: "caller",
+    projectRef: "caller",
+    targetWorkspaceId: "caller",
+    bodyAsDocument: "server",
+    externalLinks: "server",
+  },
+  create_relation: {
+    op: "caller",
+    type: "caller",
+    sourceRef: "caller",
+    targetRef: "caller",
+    metadata: "refused",
+  },
+  create_skill: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    slug: "caller",
+    body: "caller",
+    scope: "caller",
+    agentTypes: "caller",
+  },
+  create_automation: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    description: "caller",
+    triggerType: "caller",
+    flowDefinition: "caller",
+    enabled: "caller",
+    workspaceRef: "caller",
+    workspaceId: "caller",
+    triggerConfig: "caller",
+    metadata: "caller",
+    state: "caller",
+  },
+  create_rule: {
+    op: "caller",
+    ref: "caller",
+    intent: "caller",
+    scope: "caller",
+    factRef: "caller",
+    behaviourRefs: "caller",
+  },
+  // The rest of the playbook definition: `UNTYPED_OP_KEYS`.
+  create_playbook: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    description: "caller",
+    goalTemplate: "caller",
+    subjectProfile: "caller",
+    subjectProfileRef: "caller",
+    workspaceRef: "caller",
+    workspaceId: "caller",
+    status: "caller",
+  },
+  create_workspace: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    description: "caller",
+    relationDefs: "caller",
+  },
+  define_kind: {
+    op: "caller",
+    ref: "caller",
+    slug: "caller",
+    displayName: "caller",
+    description: "caller",
+    icon: "caller",
+    entityScope: "caller",
+    fields: "caller",
+    workspaceRef: "caller",
+    workspaceId: "caller",
+  },
+  declare_lifecycle: {
+    op: "caller",
+    ref: "caller",
+    kindRef: "caller",
+    profileId: "caller",
+    property: "caller",
+    options: "caller",
+    initialStatus: "caller",
+  },
+  create_view: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    viewType: "caller",
+    workspaceId: "caller",
+    workspaceRef: "caller",
+    scopeProfileSlugs: "caller",
+    entityRefs: "caller",
+    containerRef: "caller",
+    config: "caller",
+    filters: "caller",
+    projectRef: "caller",
+    projectId: "caller",
+    stableKey: "server",
+  },
+  create_session: {
+    op: "caller",
+    ref: "caller",
+    title: "caller",
+    goal: "caller",
+    parentRef: "caller",
+    parentSessionId: "caller",
+    blockedByRefs: "caller",
+    blockedBySessionIds: "caller",
+    startNow: "caller",
+    plannedFor: "caller",
+    dueBy: "caller",
+    subjectRef: "caller",
+    subjectEntityId: "caller",
+    projectRef: "caller",
+    projectId: "caller",
+    trackRef: "caller",
+    trackId: "caller",
+    expectedOutputs: "caller",
+    criteria: "caller",
+  },
+  create_document: {
+    op: "caller",
+    ref: "caller",
+    title: "caller",
+    content: "caller",
+    entityRef: "caller",
+    entityId: "caller",
+    sessionRef: "caller",
+    sessionId: "caller",
+    expectedLabel: "caller",
+  },
+  create_project: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    description: "caller",
+    subjectRef: "caller",
+    subjectEntityId: "caller",
+    evidenceRefs: "caller",
+    evidenceEntityIds: "caller",
+    evidence: "server",
+    resilient: "server",
+    existingProjectId: "server",
+  },
+  create_link: {
+    op: "caller",
+    type: "caller",
+    fromRef: "caller",
+    fromSessionId: "caller",
+    toRef: "caller",
+    toSessionId: "caller",
+    toEntityRef: "caller",
+    toEntityId: "caller",
+    toTrackRef: "caller",
+    toTrackId: "caller",
+    option: "caller",
+  },
+  create_track: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    projectRef: "caller",
+    projectId: "caller",
+    direction: "caller",
+    kpi: "caller",
+    criteria: "caller",
+    workKind: "caller",
+    endState: "caller",
+    parentRef: "caller",
+    parentGoalId: "caller",
+    blockedByRefs: "caller",
+    blockedByTrackIds: "caller",
+  },
+  update_session: {
+    op: "caller",
+    ref: "caller",
+    sessionId: "caller",
+    patch: "caller",
+  },
+  remove_link: {
+    op: "caller",
+    type: "caller",
+    fromSessionId: "caller",
+    toSessionId: "caller",
+    toEntityId: "caller",
+    toTrackId: "caller",
+  },
+  create_cell: {
+    op: "caller",
+    ref: "caller",
+    name: "caller",
+    rendererSource: "caller",
+    description: "caller",
+    workspaceId: "caller",
+    workspaceRef: "caller",
+    contentKind: "caller",
+  },
+  bind_renderer: {
+    op: "caller",
+    ref: "caller",
+    target: "caller",
+    slot: "caller",
+    scope: "caller",
+    workspaceId: "caller",
+    workspaceRef: "caller",
+    cellRef: "caller",
+    cellKey: "caller",
+  },
+  update_skill: {
+    op: "caller",
+    ref: "caller",
+    skillId: "caller",
+    patch: "caller",
+  },
+  update_automation: {
+    op: "caller",
+    ref: "caller",
+    automationId: "caller",
+    patch: "caller",
+  },
+  update_rule: {
+    op: "caller",
+    ref: "caller",
+    ruleId: "caller",
+    patch: "caller",
+  },
+  update_playbook: {
+    op: "caller",
+    ref: "caller",
+    playbookId: "caller",
+    patch: "caller",
+  },
+  update_view: {
+    op: "caller",
+    ref: "caller",
+    viewId: "caller",
+    patch: "caller",
+  },
+  update_entity: {
+    op: "caller",
+    ref: "caller",
+    entityId: "caller",
+    patch: "caller",
+  },
+} as const satisfies {
+  readonly [K in OpKind]: { readonly [F in keyof OpOf<K>]-?: KeyRule };
+};
+
+/**
+ * Fields an operation carries that its interface does not name:
+ *   - a playbook step is the WHOLE definition (`playbookDefinitionSchema`),
+ *     plus the create door's own `contextSkill`, passed through unchanged;
+ *   - an import keeps each record's original path as `sourceRef`
+ *     (`import-items.ts`), provenance on the stored operation.
+ */
+const UNTYPED_OP_KEYS: Partial<Record<OpKind, Record<string, KeyRule>>> = {
+  create_playbook: {
+    ...Object.fromEntries(
+      Object.keys(playbookDefinitionSchema.shape).map((key) => [
+        key,
+        "caller" as const,
+      ])
+    ),
+    contextSkill: "caller",
+  },
+  create_entity: { sourceRef: "server" },
+};
+
+/**
+ * The fields each update's `patch` may change. `update_entity.patch.body`
+ * rides only a re-import; its own refusal is in `validatePlanOperations`.
+ */
+type PatchOpKind = Extract<
+  CompositeProposalOperation,
+  { patch: unknown }
+>["op"];
+const PLAN_PATCH_KEYS = {
+  update_session: { title: "caller", goal: "caller", status: "caller" },
+  update_skill: { name: "caller", description: "caller", body: "caller" },
+  update_automation: { name: "caller", description: "caller" },
+  update_rule: { intent: "caller" },
+  update_playbook: {
+    name: "caller",
+    description: "caller",
+    goalTemplate: "caller",
+  },
+  update_view: { name: "caller", description: "caller", config: "caller" },
+  update_entity: {
+    title: "caller",
+    description: "caller",
+    properties: "caller",
+    body: "server",
+  },
+} as const satisfies {
+  readonly [K in PatchOpKind]: OpOf<K> extends { patch: infer P }
+    ? { readonly [F in keyof P]-?: KeyRule }
+    : never;
+};
+
+/** One relation type of a `create_workspace` step's `relationDefs`. */
+const RELATION_DEF_KEYS = {
+  slug: "caller",
+  displayName: "caller",
+  inverseLabel: "caller",
+  description: "caller",
+  isDirectional: "caller",
+} as const satisfies {
+  readonly [F in keyof CompositeWorkspaceRelationDef]-?: KeyRule;
+};
+
+/**
+ * What the capture doors read of a raw `entities[]` / `relations[]` item. The
+ * operations builder rebuilds these two field by field, so any other key is
+ * gone before `validatePlanOperations` runs: they are checked on the raw input.
+ */
+const CAPTURE_ENTITY_KEYS = {
+  ref: "caller",
+  profileSlug: "caller",
+  title: "caller",
+  description: "caller",
+  content: "caller",
+  properties: "caller",
+  existingEntityId: "caller",
+  distinctFrom: "caller",
+  projectRef: "caller",
+  targetWorkspaceId: "caller",
+  facets: "caller",
+} as const satisfies {
+  readonly [F in keyof CaptureGraphEntity]-?: KeyRule;
+};
+const CAPTURE_RELATION_KEYS = {
+  sourceRef: "caller",
+  targetRef: "caller",
+  type: "caller",
+} as const satisfies {
+  readonly [F in keyof CaptureGraphRelation]-?: KeyRule;
+};
+
+const SPACE_OF_THE_CAPTURE =
+  "it goes in the capture's own space. Leave it out, and send the call's `workspaceId`";
+const RELATION_METADATA_REASON =
+  "a relation in a capture stores no `metadata`: nothing applies it, so it would be lost. Leave it out, and put the detail on one of the two entities";
+
+/** Why a field an author plausibly sends is refused, and what to do instead. */
+const KEY_REASONS: Partial<Record<OpKind, Record<string, string>>> = {
+  create_relation: { metadata: RELATION_METADATA_REASON },
+  create_skill: {
+    workspaceRef: `a skill step takes no \`workspaceRef\`: ${SPACE_OF_THE_CAPTURE}`,
+    workspaceId: `a skill step takes no \`workspaceId\`: ${SPACE_OF_THE_CAPTURE}`,
+  },
+  create_rule: {
+    workspaceRef:
+      "a rule step takes no `workspaceRef`: a rule cannot be placed in a space this plan makes. Leave it out, and name an existing space in `scope.workspaceId`",
+    workspaceId:
+      "a rule step takes no `workspaceId`: name the space in `scope.workspaceId`",
+  },
+  create_playbook: {
+    grants: "a playbook step takes no `grants`: name its tools in `tools`",
+  },
+  create_workspace: {
+    kinds:
+      "a create_workspace step has no `kinds` (it would be dropped on approval): send them in `kinds[]`, each with a `workspaceRef`",
+  },
+  // A plan files its sessions into the goal, and each names the goal's
+  // criteria itself once it exists.
+  create_session: {
+    goalCriterionKeys:
+      "a planned session cannot name its goal's criteria (goalCriterionKeys): leave it out, and name them with update_session once the session exists",
+  },
+};
+const ENTITY_KEY_REASONS: Record<string, string> = {
+  projectId:
+    "an entity takes no `projectId` here: send the call's `projectId`, or `projectRef` naming a `projects[]` step",
+  updateExisting:
+    "this lane creates or links, it never patches: use synap_update_entity (PATCH /entities/:id)",
+};
+
+const ruleOf = (
+  keys: Readonly<Record<string, KeyRule>>,
+  key: string
+): KeyRule | undefined => (Object.hasOwn(keys, key) ? keys[key] : undefined);
+
+const callerKeys = (keys: Readonly<Record<string, KeyRule>>): string[] =>
+  Object.keys(keys).filter((key) => key !== "op" && keys[key] === "caller");
+
+function opKeys(kind: OpKind): Readonly<Record<string, KeyRule>> {
+  return { ...PLAN_OP_KEYS[kind], ...UNTYPED_OP_KEYS[kind] };
+}
+
+/** Every key a `create_workspace` step may carry (its row of the key table). */
+export const WORKSPACE_STEP_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(PLAN_OP_KEYS.create_workspace)
+);
+
+/** One sentence per key of `value` that nothing would apply. */
+function unknownKeyMessages(
+  value: object,
+  keys: Readonly<Record<string, KeyRule>>,
+  what: string,
+  reasons: Record<string, string> = {}
+): string[] {
+  const valid = callerKeys(keys);
+  return Object.entries(value).flatMap(([key, sent]) => {
+    const rule = ruleOf(keys, key);
+    if (sent === undefined || rule === "caller" || rule === "server") return [];
+    if (Object.hasOwn(reasons, key)) return [reasons[key]!];
+    const closest = suggestClosest(key, valid);
+    return [
+      `${what} has no \`${key}\` (it would be dropped on approval).${
+        closest ? ` Did you mean \`${closest}\`?` : ""
+      } It takes ${valid.map((k) => `\`${k}\``).join(", ")}`,
+    ];
+  });
+}
+
+/** One operation's own fields: a key its row of the table does not hold. */
+function operationKeyMessages(op: CompositeProposalOperation): string[] {
+  if (!Object.hasOwn(PLAN_OP_KEYS, op.op))
+    return [`"${String(op.op)}" is not an operation: nothing would apply it`];
+  return unknownKeyMessages(
+    op,
+    opKeys(op.op),
+    `a ${op.op} step`,
+    KEY_REASONS[op.op]
+  );
+}
+
+/**
+ * The key check alone, for a batch with no step `validatePlanOperations` has
+ * to look at (entities and relations only).
+ *
+ * Runs at submit, at the dry run and at a REVISION of a stored proposal's
+ * operations (`mergeProposalRevision` → `validateCompositeOperations`), never
+ * at apply. So a proposal stored with a key refused today can still be
+ * approved as it is, but its operations cannot be revised until the reviser
+ * takes that key out (the refusal names it). A summary-only revision is not
+ * checked.
+ */
+export function planOperationKeyProblems(
+  operations: CompositeProposalOperation[]
+): CapturePlanProblem[] {
+  return operations.flatMap((op, opIndex) => {
+    const ref = (op as { ref?: unknown }).ref;
+    return operationKeyMessages(op).map((message) => ({
+      opIndex,
+      ...(typeof ref === "string" && ref ? { ref } : {}),
+      op: op.op,
+      message,
+    }));
+  });
+}
+
+/** The operation(s) each step array of a capture call carries. */
+const PLAN_LANE_OPS = {
+  sessions: "create_session",
+  documents: "create_document",
+  projects: "create_project",
+  tracks: "create_track",
+  edits: ["update_session", "remove_link"],
+  links: "create_link",
+  skills: "create_skill",
+  automations: "create_automation",
+  rules: "create_rule",
+  playbooks: "create_playbook",
+  views: "create_view",
+  cells: "create_cell",
+  renderers: "bind_renderer",
+  workspaces: "create_workspace",
+  kinds: "define_kind",
+  lifecycles: "declare_lifecycle",
+  updates: UPDATE_OPERATION_KINDS,
+} as const satisfies Record<
+  (typeof CAPTURE_PLAN_KEYS)[number],
+  OpKind | readonly OpKind[]
+>;
+
+/**
+ * What only the RAW input of a capture door can show, for both doors (MCP
+ * `synap_capture`, Hub REST `POST /capture/graph`):
+ *   - a key on `entities[]` / `relations[]` the operations builder drops;
+ *   - a field only the pod sets, sent by a caller. The pod's own producers
+ *     call `submitCaptureGraph` directly and are not checked here;
+ *   - an `op` its step array does not carry (an unknown `edits[]` op was
+ *     filtered out in silence).
+ * A plan step's unknown keys reach `validatePlanOperations`, which names them.
+ */
+export function captureInputKeyProblems(input: {
+  entities: readonly unknown[];
+  relations: readonly unknown[];
+  plan: Partial<Record<(typeof CAPTURE_PLAN_KEYS)[number], readonly unknown[]>>;
+}): string[] {
+  const isItem = (item: unknown): item is Record<string, unknown> =>
+    !!item && typeof item === "object" && !Array.isArray(item);
+  const named = (lane: string, i: number, item: Record<string, unknown>) =>
+    `${lane}[${i}]${typeof item.ref === "string" && item.ref ? ` "${item.ref}"` : ""}`;
+  const problems: string[] = [];
+
+  for (const [lane, items, keys, what, reasons] of [
+    [
+      "entities",
+      input.entities,
+      CAPTURE_ENTITY_KEYS,
+      "an entity",
+      ENTITY_KEY_REASONS,
+    ],
+    [
+      "relations",
+      input.relations,
+      CAPTURE_RELATION_KEYS,
+      "a relation",
+      KEY_REASONS.create_relation,
+    ],
+  ] as const) {
+    items.forEach((item, i) => {
+      if (!isItem(item)) return;
+      for (const message of unknownKeyMessages(item, keys, what, reasons))
+        problems.push(`${named(lane, i, item)}: ${message}`);
+    });
+  }
+
+  for (const lane of CAPTURE_PLAN_KEYS) {
+    const ops = [PLAN_LANE_OPS[lane]].flat() as OpKind[];
+    (input.plan[lane] ?? []).forEach((item, i) => {
+      if (!isItem(item)) return;
+      // A lane of one operation implies it; the others name it on each item.
+      const op = item.op ?? (ops.length === 1 ? ops[0] : undefined);
+      if (!ops.includes(op as OpKind)) {
+        problems.push(
+          `${named(lane, i, item)}: \`op\` must be ${ops.map((o) => `"${o}"`).join(" or ")}`
+        );
+        return;
+      }
+      const keys = opKeys(op as OpKind);
+      for (const [key, sent] of Object.entries(item)) {
+        if (sent !== undefined && ruleOf(keys, key) === "server")
+          problems.push(
+            `${named(lane, i, item)}: \`${key}\` is set by the pod, never by a caller. Leave it out`
+          );
+      }
+    });
+  }
+  return problems;
+}
+
 /** The `relation_defs` slug rule (`relationDefs.create`). */
 const RELATION_SLUG = /^[a-z][a-z0-9_]*$/;
 
@@ -556,6 +1124,7 @@ export function validatePlanOperations(
   );
 
   operations.forEach((op, i) => {
+    for (const message of operationKeyMessages(op)) push(i, message);
     switch (op.op) {
       case "create_entity":
         notBoth(i, "projectRef", op.projectRef, "projectId", op.projectId);
@@ -647,14 +1216,6 @@ export function validatePlanOperations(
           !Array.isArray(op.expectedOutputs)
         ) {
           push(i, "expectedOutputs must be an array");
-        }
-        // Said, never dropped in silence: a plan files its sessions into the
-        // goal, and each names the goal's criteria itself once it exists.
-        if ("goalCriterionKeys" in op) {
-          push(
-            i,
-            "a planned session cannot name its goal's criteria (goalCriterionKeys): leave it out, and name them with update_session once the session exists"
-          );
         }
         // Criteria are the session's definition of done, PROPOSED here for the
         // person to validate. Shape only at this layer — the create door runs
@@ -750,12 +1311,11 @@ export function validatePlanOperations(
           push(i, "a step update needs a `patch` object");
           return;
         }
-        const allowed = ["title", "goal", "status"];
         const keys = Object.keys(patch);
         if (keys.length === 0)
           push(i, "a step update needs at least one of title, goal, status");
         for (const key of keys) {
-          if (!allowed.includes(key))
+          if (!ruleOf(PLAN_PATCH_KEYS.update_session, key))
             push(
               i,
               `a step update changes title, goal or status only — not "${key}" (blockers: create_link / remove_link)`
@@ -1280,22 +1840,6 @@ export function validatePlanOperations(
           push(i, "a space step needs a `ref`");
         if (typeof op.name !== "string" || !op.name.trim())
           push(i, "a space step needs a `name`");
-        // The apply reads only these keys. Any other key (`purpose`,
-        // `persona`, `kinds`…) would be dropped on approval with the plan
-        // reading "valid": refuse it here, by name, instead.
-        for (const key of Object.keys(op)) {
-          if (!WORKSPACE_STEP_KEYS.has(key)) {
-            push(
-              i,
-              `a space step has no \`${key}\` (it would be dropped on approval); a space takes ${[
-                ...WORKSPACE_STEP_KEYS,
-              ]
-                .filter((k) => k !== "op")
-                .map((k) => `\`${k}\``)
-                .join(", ")}. Kinds go in \`kinds[]\` with a \`workspaceRef\``
-            );
-          }
-        }
         if (op.description !== undefined && typeof op.description !== "string")
           push(i, "a space's `description` is text");
         if (op.relationDefs !== undefined) {
@@ -1332,7 +1876,7 @@ export function validatePlanOperations(
               )
                 push(i, `${at}.isDirectional is true or false`);
               for (const key of Object.keys(d)) {
-                if (!RELATION_DEF_KEYS.has(key))
+                if (!ruleOf(RELATION_DEF_KEYS, key))
                   push(
                     i,
                     `${at} has no \`${key}\` (it would be dropped on approval)`
@@ -1401,6 +1945,12 @@ export function validatePlanOperations(
           push(i, "an update step needs a `patch` object");
           return;
         }
+        for (const message of unknownKeyMessages(
+          patch,
+          PLAN_PATCH_KEYS[op.op],
+          `the patch of a ${op.op} step`
+        ))
+          push(i, message);
         if (op.op === "update_rule") {
           if (typeof op.patch.intent !== "string" || !op.patch.intent.trim())
             push(i, "a rule update needs `patch.intent` (the rule in words)");

@@ -83,8 +83,10 @@ import {
 import { createEntityData } from "./entity.js";
 import {
   CAPTURE_PLAN_KEYS,
+  captureInputKeyProblems,
   captureSkillStepProblems,
 } from "../../../services/capture-agent/capture-plan.js";
+import { captureDryRunReply } from "../../../services/capture-agent/capture-dry-run-reply.js";
 import { findLinkByMatches } from "../../../services/capture-agent/capture-table-links.js";
 import {
   expandCaptureTable,
@@ -435,7 +437,18 @@ const captureHandler = async (
     // human sentence (all problems joined); `problems`, `issues` and
     // `declaredRefs` are additive.
     const dryRun = args.validate === true;
-    const problems: string[] = [...capturePlanShapeProblems];
+    const problems: string[] = [
+      ...capturePlanShapeProblems,
+      // On the RAW items: the operations builder keeps only the fields it
+      // knows. `updateExisting` has its own refusal below.
+      ...captureInputKeyProblems({
+        entities: (args.entities ?? []).map(
+          ({ updateExisting: _refusedBelow, ...item }) => item
+        ),
+        relations: args.relations ?? [],
+        plan: capturePlanRaw,
+      }),
+    ];
     graphEntities.forEach((e, i) => {
       // Named the way the CALLER knows it: its own `ref`, else its position
       // and title — never the auto-assigned `e0` it never sent (8215c66a).
@@ -786,66 +799,18 @@ const captureHandler = async (
         relations: shapedRelations,
         ...(capturePlanStepCount > 0 ? { plan: capturePlan } : {}),
       });
-      const invalidEntities = [
-        ...checked.invalidEntities,
-        ...checked.unresolvedProfiles.map((u) => ({
-          label: u.label,
-          profileSlug: u.profileSlug,
-          errors: [
-            `no profile "${u.profileSlug}" resolves for this lens — discover slugs with synap_list_profiles`,
-          ],
-        })),
-      ];
-      const { relationsFailed, planProblems, planSteps, fenceRefusal } =
-        checked;
-      const clean =
-        relationsFailed.length === 0 &&
-        invalidEntities.length === 0 &&
-        planProblems.length === 0 &&
-        !fenceRefusal;
       return ok({
-        status: clean ? "valid" : "invalid",
-        dryRun: true,
+        ...captureDryRunReply(checked),
         scope: graphScope,
-        message: clean
-          ? "Validated — NOTHING was written. Re-send the same call without `validate` to write it."
-          : "NOT written — fix every problem below, then re-send without `validate`.",
-        entityCount: checked.entityCount,
-        relationCount: checked.relationCount,
         ...tableReply,
         // What the review card will be titled when the caller sent no summary.
         ...(tableSummary && !args.summary ? { summary: tableSummary } : {}),
-        ...(relationsFailed.length ? { relationsFailed } : {}),
-        ...(invalidEntities.length ? { invalidEntities } : {}),
         // Advisory: a title the rubric flags still writes, so it never makes
         // the dry run `invalid` — it is here to be fixed before sending.
         ...(titleLint.length ? { titleLint } : {}),
-        // Connected plan: every structural / ownership problem, and the steps
-        // as they would be filed (a project step's evidence verdict included).
-        ...(planProblems.length ? { planProblems } : {}),
-        ...(planSteps ? { planSteps } : {}),
-        // The key's fence refused the whole graph, as filing would.
-        ...(fenceRefusal ? { fenceRefusal } : {}),
-        // Advisory, never part of `clean`: these keys WOULD be stored, verbatim
-        // and unread. Named so a misspelled key is fixed before it lands.
-        ...(checked.unmodeledProperties.length
-          ? {
-              unmodeledProperties: checked.unmodeledProperties,
-              unmodeledHint:
-                "These property keys are not modelled by their profile: they would be stored verbatim and nothing reads them. Rename each to its `didYouMean` where one is given, or to a key from `modeledFields`. A `movedTo` key is already stored under that field.",
-            }
-          : {}),
-        // What each kind in the graph DOES model (key, type, options, limits,
-        // required, lifecycle), so a limit or an enum is seen before the write.
-        modeledFields: checked.modeledFields,
         ...(crossKindLinks.length
           ? { links: { proposed: crossKindLinks } }
           : {}),
-        notChecked: [
-          "identity dedup against EXISTING entities: a match links instead of creating, so its properties would not be validated at write time",
-          "workspace re-routing of a lens-less graph: slugs and profiles were checked against the lens you sent (pod-wide base layer when none), a routed workspace may accept more",
-          "governance: whether the write auto-applies or is proposed",
-        ],
       });
     }
 
@@ -1119,7 +1084,11 @@ const captureHandler = async (
     });
     if (graphResult instanceof FencedPlanStepError)
       return toolError(
-        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} ${
+          graphResult.limitedToSpaces
+            ? "Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others."
+            : "Drop that step, or ask the person to allow it for this key."
+        }`
       );
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did

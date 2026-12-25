@@ -323,6 +323,43 @@ async function applyMigration(
   }
 }
 
+// Equal to `utils/builtin-shape.ts` (pinned by `builtin-shape.test.ts`); kept in
+// THIS file for the same reason as the guard above: it ships alone.
+const BUILTIN_SHAPE_SETTINGS_KEY = "builtinShape";
+const SHAPE_PROOF_MIGRATIONS: readonly string[] = [
+  "0571_session_evaluations_criterion.sql",
+];
+
+/**
+ * Store, ONCE, which proof migrations the pod had not applied before this run.
+ * Never overwritten (a later run would see them applied and prove nothing), and
+ * best effort: with nothing stored, a field stays away rather than arriving.
+ */
+async function recordShapeProof(proofBefore: string[]): Promise<void> {
+  try {
+    const payload = JSON.stringify({ proofBefore });
+    const rows =
+      await sql`SELECT id FROM pod_settings ORDER BY created_at LIMIT 1`;
+    if (rows.length === 0) {
+      await sql.unsafe(
+        `INSERT INTO pod_settings (settings) VALUES (jsonb_build_object('${BUILTIN_SHAPE_SETTINGS_KEY}', $1::jsonb))`,
+        [payload]
+      );
+    } else {
+      await sql.unsafe(
+        `UPDATE pod_settings SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{${BUILTIN_SHAPE_SETTINGS_KEY}}', $1::jsonb, true), updated_at = now()
+         WHERE id = $2 AND NOT (coalesce(settings, '{}'::jsonb) ? '${BUILTIN_SHAPE_SETTINGS_KEY}')`,
+        [payload, rows[0]!.id]
+      );
+    }
+  } catch (err) {
+    console.warn(
+      "⚠️  Could not store the built-in shape proof (non-fatal):",
+      err
+    );
+  }
+}
+
 async function runMigrations() {
   try {
     // Ensure extensions (best-effort — may need superuser)
@@ -389,6 +426,10 @@ async function runMigrations() {
       allFiles
     );
     console.log(`📊 Already applied: ${applied.size}\n`);
+    // What this pod had NOT applied before this run: the proof a built-in field
+    // is new to it (`builtin-shape.ts`). Taken now, stored after the run.
+    const proofBefore = SHAPE_PROOF_MIGRATIONS.filter((m) => !applied.has(m));
+    const existingPod = applied.size > 0;
 
     console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
     console.log(
@@ -407,6 +448,8 @@ async function runMigrations() {
       console.log(`✅ Applied ${pending.length} migration(s)`);
       console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
     }
+
+    if (existingPod) await recordShapeProof(proofBefore);
 
     // Print tables for confirmation
     const tables = await sql`

@@ -100,9 +100,11 @@ describe("ensureSystemLifecycles", () => {
   });
 
   // Founder D1 (21 Dec 2026, plan aad5dabc S5): accepting or rejecting a
-  // decision is the person's call. A pod that already holds the decision
-  // def (bare keys, no humanOnly) converges on the next boot, no migration.
-  it("makes a decision's accepted and rejected person-only on a pod's existing def; superseded stays open to agents", async () => {
+  // decision is the person's call. Since 24 Dec 2026 an ABSENT part is never
+  // proof of an older version: a pod that holds the decision def with no record
+  // of what Synap gave keeps it as it is; one whose record shows the approval
+  // marks were never given takes them.
+  it("approval marks: a def with no record keeps what it has; a record that never gave them takes them", async () => {
     const [decision] = await db
       .insert(schema.profiles)
       .values({ slug: "decision", displayName: "Decision", scope: "system" })
@@ -120,22 +122,33 @@ describe("ensureSystemLifecycles", () => {
     await db
       .insert(schema.profileProperties)
       .values({ profileId: decision.id, propertyDefId: def.id });
+    const move = async (to: string) => {
+      const lc = await new ProfileResolutionService(db).getEffectiveLifecycle(
+        decision.id
+      );
+      return classifyLifecycleMove(lc!, to)?.humanOnly;
+    };
 
-    const pass = await ensureSystemLifecycles(db);
-    expect(pass.optionsUpdated).toContain("decision");
-
-    const lc = await new ProfileResolutionService(db).getEffectiveLifecycle(
-      decision.id
-    );
-    expect(lc?.propertySlug).toBe("decisionStatus");
-    const move = (to: string) => classifyLifecycleMove(lc!, to)?.humanOnly;
-    expect(move("accepted")).toBe(true);
-    expect(move("rejected")).toBe(true);
-    expect(move("superseded")).toBe(false);
-    expect(move("proposed")).toBe(false);
-
+    // No record: not known, so the marks do not arrive (a person may have
+    // cleared them), and a second pass changes nothing.
+    await ensureSystemLifecycles(db);
+    expect(await move("accepted")).toBe(false);
+    expect(await move("rejected")).toBe(false);
     const again = await ensureSystemLifecycles(db);
     expect(again.optionsUpdated).not.toContain("decision");
+
+    // A record that shows the marks were never given: they arrive.
+    await db
+      .update(schema.propertyDefs)
+      .set({
+        uiHints: { systemStatesGiven: { "proposed.category": "open" } },
+      })
+      .where(eq(schema.propertyDefs.id, def.id));
+    await ensureSystemLifecycles(db);
+    expect(await move("accepted")).toBe(true);
+    expect(await move("rejected")).toBe(true);
+    expect(await move("superseded")).toBe(false);
+    expect(await move("proposed")).toBe(false);
   });
 });
 

@@ -249,6 +249,22 @@ describe("each door proxies the Control Plane, pod-signed, for the signed-in per
     expect(calls[0]!.headers.get("authorization")).toBe("Bearer pod-signed");
   });
 
+  it("connect: a returnTo rides on the returnPath the Control Plane is given", async () => {
+    cpAnswers(200, {
+      provider: "github",
+      authorizeUrl: "https://github.com/login/oauth/authorize?state=s",
+      expiresAt: "2026-12-20T10:10:00.000Z",
+    });
+    await person().connectCodeHost({
+      returnTo: "/marketplace/capability/x?a=1",
+    });
+    expect(calls[0]!.body).toEqual({
+      podUserId: OWNER,
+      provider: "github",
+      returnPath: `${CODE_HOST_RETURN_PATH}?returnTo=${encodeURIComponent("/marketplace/capability/x?a=1")}`,
+    });
+  });
+
   it("connect: an authorize URL that is not https never reaches the browser", async () => {
     cpAnswers(200, {
       authorizeUrl: "javascript:alert(1)",

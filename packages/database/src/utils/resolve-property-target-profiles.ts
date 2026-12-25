@@ -81,8 +81,41 @@ export interface ResolvePropertyTargetsOptions {
   profileMap: Record<string, string>;
   profileRepo: ProfileRepository;
   propDefRepo: PropertyDefRepository;
+  /**
+   * May this pass write the target? Asked for each field that is here, with the
+   * type it points to now: none, the template's (`"same"`) or `"other"`, and
+   * whether the field is on the type itself (not this space's own).
+   */
+  decide?: (
+    entry: PropertyTargetEntry,
+    now: "none" | "same" | "other",
+    onType: boolean
+  ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
+}
+
+/**
+ * A type's own field: this space's overlay first, then the base, the order both
+ * doors use when they decide whether a field already exists.
+ *
+ * `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`) when its
+ * profile-scoped lookup misses. Writing onto a global def would change that slug
+ * for EVERY type on the pod, and a spurious global hit on the overlay lookup
+ * would mask the type's real base def: refused on BOTH lookups.
+ */
+export async function ownPropertyDef(
+  propDefRepo: Pick<PropertyDefRepository, "getBySlug">,
+  slug: string,
+  profileId: string,
+  workspaceId: string
+): Promise<PropertyDef | null> {
+  const own = (def: PropertyDef | null) =>
+    def && def.profileId === profileId ? def : null;
+  return (
+    own(await propDefRepo.getBySlug(slug, profileId, workspaceId)) ??
+    own(await propDefRepo.getBySlug(slug, profileId, null))
+  );
 }
 
 export async function resolvePropertyTargetProfiles(
@@ -140,16 +173,6 @@ export async function resolvePropertyTargetProfiles(
       continue;
     }
 
-    // Overlay first, then base — the same lens order both doors use when they
-    // decide whether a property already exists.
-    //
-    // `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`) when its
-    // profile-scoped lookup misses. Writing a target onto a global def would
-    // constrain that slug for EVERY profile on the pod, and letting a spurious
-    // global hit satisfy the overlay lookup would also mask the profile's real
-    // base def. Reject the fallback on BOTH lookups, not just the winner.
-    const ownDef = (def: PropertyDef | null): PropertyDef | null =>
-      def && def.profileId === ownerProfileId ? def : null;
     // Guarded like the write below, and for the same reason: this pass ENRICHES
     // defs that already exist and already work. An unguarded read let a
     // transient pool timeout reject out of the caller — and in the create door
@@ -158,11 +181,12 @@ export async function resolvePropertyTargetProfiles(
     // step, at the one step documented as unable to fail a provision.
     let live: PropertyDef | null;
     try {
-      live =
-        ownDef(
-          await propDefRepo.getBySlug(entry.slug, ownerProfileId, workspaceId)
-        ) ??
-        ownDef(await propDefRepo.getBySlug(entry.slug, ownerProfileId, null));
+      live = await ownPropertyDef(
+        propDefRepo,
+        entry.slug,
+        ownerProfileId,
+        workspaceId
+      );
     } catch {
       report.unresolved.push({ ...entry, reason: "read-failed" });
       continue;
@@ -175,9 +199,19 @@ export async function resolvePropertyTargetProfiles(
       report.unresolved.push({ ...entry, reason: "property-not-entity-id" });
       continue;
     }
+    const may =
+      opts.decide?.(
+        entry,
+        !live.targetProfileId
+          ? "none"
+          : live.targetProfileId === targetProfileId
+            ? "same"
+            : "other",
+        live.workspaceId == null
+      ) ?? true;
     // Already pointed somewhere (this pass on an earlier boot, the legacy
     // seeder, or an operator edit) — never overwrite, never thrash.
-    if (live.targetProfileId) continue;
+    if (live.targetProfileId || !may) continue;
 
     if (opts.dryRun) {
       report.set.push(entry);

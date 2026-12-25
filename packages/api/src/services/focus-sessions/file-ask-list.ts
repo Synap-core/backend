@@ -64,8 +64,6 @@ export const FILE_ASK_DOORS = [
   "decision_reactor",
   /** A criterion's grade, declared up front. */
   "criterion_grade",
-  /** A criterion's grade, escalated after its own checks failed. */
-  "criterion_escalation",
   /** Pod care's card (a disk filling up). */
   "pod_care",
   /** The agent-template self-heal's card. */
@@ -474,15 +472,16 @@ export function mergedIntoAccessRequestBeforeFiling(
 }
 
 /**
- * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true for
- * an unattended run (Allow runs the automation's latest refused run again) and
+ * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true
+ * whether a refusal or the question itself filed the request, for an
+ * unattended run (Allow runs the automation's latest REFUSED run again) and
  * for an interactive session (nothing wakes it on Allow: it is told to go on).
  */
 export function mergedIntoAccessRequestMessage(q: {
   label: string;
   requestId: string;
 }): string {
-  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}) for what this session was refused, and that request is their one card for it. Allowing it widens this same key. If this is an automation's run, Allow runs the automation again; an interactive session is not woken, so do not wait on it: go on with other work, and try the refused call again later. Do not ask again.`;
+  return `"${q.label}" was not handed to the person: your key's open access request (${q.requestId}) asks for what it needs, and that request is their one card for it. Allowing it widens this same key. Only an automation whose run was refused one of its permissions runs again on Allow; nothing else is woken, so do not wait on it: go on with other work, and try the call again later. Do not ask again.`;
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */

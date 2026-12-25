@@ -14,8 +14,8 @@ import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { trpc } from "../../../../lib/trpc";
-import { intelligenceHref } from "../../../../lib/console-nav";
-import { formatRelative, shortId, readableError } from "../../../../lib/format";
+import { agentAccessHref } from "../../../../lib/console-nav";
+import { formatRelative, readableError } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { DetailDrawer } from "../../components/detail-drawer";
@@ -32,6 +32,9 @@ import {
 import { KeyPermissionsModal } from "./key-permissions-modal";
 import { AccessPanel } from "../../../_lib/access/access-panel";
 import { ResourceRowError } from "../../components/resource-row";
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { KEYS_CATALOGS } from "./copy";
 
 export function KeyDrawer({
   apiKey,
@@ -44,6 +47,7 @@ export function KeyDrawer({
     { keyId: apiKey?.id ?? "" },
     { enabled: apiKey !== null, staleTime: 30_000 }
   );
+  const t = useT(KEYS_CATALOGS);
   if (!apiKey) return null;
   const status = keyStatus(apiKey);
   const holderPage = keyHref(apiKey);
@@ -54,9 +58,7 @@ export function KeyDrawer({
       isOpen
       onClose={onClose}
       title={apiKey.keyName}
-      subtitle={`${categoryLabel(categorize(apiKey))} · ${
-        apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id)
-      }`}
+      subtitle={categoryLabel(categorize(apiKey))}
       headerRight={<StatusPill {...status} />}
       footer={
         holderPage ? (
@@ -116,7 +118,6 @@ export function KeyDrawer({
               {detail.data.grants.map((g) => (
                 <GrantCard key={g.id} grant={g} />
               ))}
-              <SynapAiKeyNote keyId={apiKey.id} />
             </KeyAccess>
 
             <Section
@@ -176,6 +177,12 @@ export function KeyDrawer({
             </Section>
           </>
         ) : null}
+
+        {apiKey.keyPrefix ? (
+          <AdvancedPanel
+            ids={[{ label: t("detail.prefix"), value: apiKey.keyPrefix }]}
+          />
+        ) : null}
       </div>
     </DetailDrawer>
   );
@@ -187,6 +194,7 @@ export function KeyDrawer({
  * `access.forHolder`), an app's key pointing to its app's page; the exact
  * grants stay under it (the last rung, the real object), and "By kind…" in
  * the dialog opens the key editor's rows (`KeyPermissionsModal`).
+ * An agent's key is read-only here: an AI has one limit, changed on its page.
  */
 function KeyAccess({
   apiKey,
@@ -196,13 +204,23 @@ function KeyAccess({
   children: ReactNode;
 }) {
   const [byKind, setByKind] = useState(false);
+  // The list row says who holds it: no read of our own.
+  const agentHome =
+    apiKey.holder?.kind === "agent" && apiKey.userId
+      ? {
+          href: agentAccessHref(apiKey.userId),
+          // An unnamed agent (Synap AI) is known by its key's name.
+          name: holderName(apiKey) ?? apiKey.keyName,
+        }
+      : undefined;
   return (
     <>
       <AccessPanel
         holder={{ kind: "key", id: apiKey.id }}
         variant="flat"
         appPageHref={holderHref(apiKey) ?? undefined}
-        onByKind={() => setByKind(true)}
+        onByKind={agentHome ? undefined : () => setByKind(true)}
+        changeOnPage={agentHome}
       >
         <div className="flex flex-col gap-2">{children}</div>
       </AccessPanel>
@@ -218,43 +236,14 @@ function KeyAccess({
   );
 }
 
-/**
- * The signed-in person's Synap AI key (`synapAi.status.keyId`) is set from
- * its own place, Intelligence › Your AI, where its state and what it runs on
- * sit beside it (founder, 28 Nov 2026). Any other key draws nothing; a failed
- * read draws nothing either, since the editor below still works.
- */
-function SynapAiKeyNote({ keyId }: { keyId: string }) {
-  const status = trpc.synapAi.status.useQuery(undefined, {
-    staleTime: 30_000,
-  });
-  if (status.data?.keyId !== keyId) return null;
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <p className="text-[12px] text-foreground/75">
-        This is your Synap AI&apos;s key. Choose what it may read on its own
-        tab, beside what it runs on.
-      </p>
-      <Button
-        as={Link}
-        href={intelligenceHref("your-ai")}
-        size="sm"
-        variant="flat"
-        endContent={<ArrowUpRight className="h-3.5 w-3.5" />}
-      >
-        Open Your AI
-      </Button>
-    </div>
-  );
-}
-
 type Grant =
   inferRouterOutputs<AppRouter>["apiKeys"]["adminKeyDetail"]["grants"][number];
 
 function GrantCard({ grant }: { grant: Grant }) {
+  const t = useT(KEYS_CATALOGS);
   const pins = [
     grant.workspaces
-      ? `Spaces: ${grant.workspaces.map((w) => w.name ?? shortId(w.id)).join(", ")}`
+      ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
       : "Every space",
     grant.projectIds ? `${grant.projectIds.length} project(s)` : null,
     grant.entityIds ? `${grant.entityIds.length} object(s)` : null,
@@ -265,7 +254,7 @@ function GrantCard({ grant }: { grant: Grant }) {
         {grant.label && (
           <span className="font-medium text-foreground">{grant.label}</span>
         )}
-        <span>For {grant.onBehalfOf.name ?? shortId(grant.onBehalfOf.id)}</span>
+        <span>For {grant.onBehalfOf.name ?? t("detail.someone")}</span>
         <span>·</span>
         <span>{pins.join(" · ")}</span>
         <span>·</span>

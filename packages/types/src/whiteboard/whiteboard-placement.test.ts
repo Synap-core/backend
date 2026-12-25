@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BOARD_PLACEMENT_META_KEYS,
   BOARD_SHAPE_TYPES,
+  PLACED_ASSET_ID_PREFIX,
   PLACED_SHAPE_ID_PREFIX,
   PlaceOnBoardRequestSchema,
   boardPlacementContext,
@@ -88,6 +89,8 @@ describe("frozen persisted names", () => {
       cell: "cell",
       sticky: "sticky",
       artboard: "artboard",
+      // synap-app `BoardCardShapeUtil.type` (S2a): new, frozen from here on.
+      boardCard: "boardCard",
       synapFrame: "synap-frame",
     });
     expect(BOARD_PLACEMENT_META_KEYS).toEqual({
@@ -99,6 +102,7 @@ describe("frozen persisted names", () => {
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
     expect(PLACED_SHAPE_ID_PREFIX).toBe("shape:synap-placed-");
+    expect(PLACED_ASSET_ID_PREFIX).toBe("asset:synap-placed-");
   });
 });
 
@@ -766,5 +770,130 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       const built = placeInto(recs, "art");
       expect(built.touch).toEqual([]);
     });
+  });
+});
+
+describe("image and document pieces become shapes the board draws (report 42c47956, #4)", () => {
+  const SVG = "data:image/svg+xml;base64,PHN2Zy8+";
+  const built = () =>
+    buildPlacementRecords({
+      resources: [
+        {
+          kind: "image",
+          src: SVG,
+          mimeType: "image/svg+xml",
+          w: 1280,
+          h: 640,
+          name: "Diagram",
+          fileSize: 2048,
+        },
+        { kind: "document", documentId: "d-1", title: "Brief" },
+      ],
+      placementKey: "pieces",
+      context: boardPlacementContext(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+
+  it("an SVG image is tldraw 2.4.6's image shape over its asset record, the asset first", () => {
+    const { records, shapeIds } = built();
+    const assetAt = records.findIndex((r) => r.typeName === "asset");
+    const imageAt = records.findIndex(
+      (r) => r.typeName === "shape" && r.type === "image"
+    );
+    expect(assetAt).toBeGreaterThan(-1);
+    expect(assetAt).toBeLessThan(imageAt);
+    const asset = records[assetAt]!;
+    const image = records[imageAt]!;
+    // `TLBaseAsset`: id `asset:…`, typeName, type, props, meta.
+    expect(Object.keys(asset).sort()).toEqual(
+      ["id", "typeName", "type", "props", "meta"].sort()
+    );
+    expect(asset.id.startsWith("asset:synap-placed-")).toBe(true);
+    expect(asset.type).toBe("image");
+    // `imageAssetValidator` props, key for key (fileSize is optional).
+    expect(asset.props).toEqual({
+      name: "Diagram",
+      src: SVG,
+      w: 1280,
+      h: 640,
+      mimeType: "image/svg+xml",
+      isAnimated: false,
+      fileSize: 2048,
+    });
+    expect(asset.meta).toEqual({});
+    // `imageShapeProps`, key for key, pointing at the asset.
+    expectTldrawShapeEnvelope(image);
+    expect(image.props).toEqual({
+      w: 640,
+      h: 320,
+      playing: true,
+      url: "",
+      assetId: asset.id,
+      crop: null,
+      flipX: false,
+      flipY: false,
+    });
+    expect(image.meta).toMatchObject({ pending: true });
+    expect(shapeIds).toContain(image.id);
+    expect(shapeIds).not.toContain(asset.id);
+  });
+
+  it("a document is a cell shape of the `document` cell, inline, naming its document", () => {
+    const { records } = built();
+    const cell = records.find(
+      (r) => r.type === BOARD_SHAPE_TYPES.cell && r.typeName === "shape"
+    )!;
+    expectTldrawShapeEnvelope(cell);
+    expect(cell.props).toMatchObject({
+      cellInstanceId: "",
+      cellKey: "document",
+      title: "Brief",
+    });
+    expect(
+      JSON.parse(String((cell.props as Record<string, unknown>).cellProps))
+    ).toEqual({
+      documentId: "d-1",
+    });
+  });
+
+  it("a board piece is S2a's boardCard shape naming the other board", () => {
+    const { records } = buildPlacementRecords({
+      resources: [{ kind: "board", viewId: "v-2", title: "Roadmap" }],
+      placementKey: "board-card",
+      context: boardPlacementContext(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = records.find((r) => r.typeName === "shape")!;
+    expectTldrawShapeEnvelope(card);
+    expect(card.type).toBe("boardCard");
+    // synap-app `BoardCardShape` props, key for key.
+    expect(card.props).toEqual({
+      w: 280,
+      h: 120,
+      viewId: "v-2",
+      title: "Roadmap",
+    });
+  });
+
+  it("an image piece names exactly one source", () => {
+    const base = { kind: "image" as const };
+    const parse = (r: Record<string, unknown>) =>
+      PlaceOnBoardRequestSchema.safeParse({ resources: [r] }).success;
+    expect(
+      parse({ ...base, fileId: "00000000-0000-4000-8000-000000000001" })
+    ).toBe(true);
+    expect(parse({ ...base, svg: "<svg/>" })).toBe(true);
+    expect(parse(base)).toBe(false);
+    expect(
+      parse({
+        ...base,
+        svg: "<svg/>",
+        fileId: "00000000-0000-4000-8000-000000000001",
+      })
+    ).toBe(false);
   });
 });

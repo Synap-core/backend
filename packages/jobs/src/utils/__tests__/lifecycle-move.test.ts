@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   apply: vi.fn(),
   gate: vi.fn(),
   emit: vi.fn(),
+  current: "todo",
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -27,14 +28,14 @@ vi.mock("@synap/database", async (importOriginal) => ({
       workspaceId: "w1",
       facetId: null,
       role: null,
-      current: "todo",
+      current: h.current,
       lifecycle: {
         propertySlug: "status",
         propertyDefId: "d1",
         declaredOnProfileId: "p1",
         unclassified: [],
         options: [
-          { key: "todo", category: "open" },
+          { key: "todo", label: "To do", category: "open" },
           { key: "in-progress", category: "active" },
           { key: "done", category: "done" },
         ],
@@ -56,6 +57,7 @@ beforeEach(() => {
   h.apply.mockReset();
   h.gate.mockReset();
   h.emit.mockReset();
+  h.current = "todo";
 });
 
 describe("moveStatusFromAutomation input normaliser", () => {
@@ -81,6 +83,24 @@ describe("moveStatusFromAutomation input normaliser", () => {
     const r = await moveStatusFromAutomation({ ...MOVE, to: "doing" });
     expect(r).toMatchObject({ status: "refused", code: "UNKNOWN_OPTION" });
     expect(h.gate).not.toHaveBeenCalled();
+    expect(h.apply).not.toHaveBeenCalled();
+  });
+
+  it("a move out of done tells the gate it reopens, in plain words", async () => {
+    h.current = "done";
+    h.gate.mockResolvedValue({ proposed: true, proposalId: "p1" });
+
+    const r = await moveStatusFromAutomation({ ...MOVE, to: "todo" });
+
+    expect(r).toEqual({ status: "proposed", proposalId: "p1" });
+    expect(h.gate.mock.calls[0][0]).toMatchObject({
+      lifecycleMove: {
+        intoTerminal: false,
+        humanOnly: false,
+        outOfTerminal: true,
+      },
+      policyReason: "Reopens it: done → To do.",
+    });
     expect(h.apply).not.toHaveBeenCalled();
   });
 });

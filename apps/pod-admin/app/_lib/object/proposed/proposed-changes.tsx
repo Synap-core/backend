@@ -520,11 +520,15 @@ function NamedRequest({
   if (decidedAs === "history") return <>{children}</>;
   return (
     <>
-      <ObjectRequest
-        proposalId={proposalId}
-        onDecided={changes.decided}
-        decided={decidedAs}
-      />
+      {/* Its own line, 8px clear of the object under it: a board drawn
+          right below it never touches it (whiteboard report, problem 13). */}
+      <div className="mb-2" data-testid="object-request-line">
+        <ObjectRequest
+          proposalId={proposalId}
+          onDecided={changes.decided}
+          decided={decidedAs}
+        />
+      </div>
       {children}
     </>
   );

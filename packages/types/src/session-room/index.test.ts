@@ -73,7 +73,7 @@ describe("isOpenQuestion", () => {
 });
 
 describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
-  const rows: Array<[string, RoomSlot, boolean]> = [
+  const rows: Array<[string, RoomSlot & { outputKey?: string }, boolean]> = [
     ["owed", open(), true],
     ["retired, empty stamp", open({ retiredAt: "" }), false],
     ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" }), false],
@@ -102,7 +102,13 @@ describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
       }),
       true,
     ],
-    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" }), true],
+    // A grade addressed to the person names the output it checks.
+    [
+      "a criterion's grade slot",
+      { ...open({ ...DECIDED, kind: "criterion" }), outputKey: "brief" },
+      true,
+    ],
+    ["a failed check's old slot", open({ kind: "criterion" }), false],
     [
       "a form answer",
       open({ ...DECIDED, answer: { askSnapshot: { mode: "form" } } }),
@@ -190,6 +196,28 @@ describe("roomTimeline", () => {
       anchorMessageId: null,
       at: slot.owedSince,
     });
+  });
+
+  it("after a rename the card is found by slotKey, and by label when it has no key", () => {
+    const slot = open({ key: "billing", label: "Payment account" });
+    const at = "2026-11-17T14:00:00Z";
+    const anchorOf = (roomPost: RoomMessageLike["roomPost"]) =>
+      roomTimeline([msg("q", at, { roomPost })], [slot]).find(
+        (i) => i.kind === "question"
+      );
+    expect(
+      anchorOf({
+        kind: "question",
+        slotLabel: "Stripe account",
+        slotKey: "billing",
+      })
+    ).toMatchObject({ anchorMessageId: "q" });
+    expect(anchorOf({ kind: "question", slotLabel: slot.label })).toMatchObject(
+      { anchorMessageId: "q" }
+    );
+    expect(
+      anchorOf({ kind: "question", slotLabel: slot.label, slotKey: "other" })
+    ).toMatchObject({ anchorMessageId: null });
   });
 
   it("asked twice: the NEWEST question message anchors it, the older stays a message", () => {

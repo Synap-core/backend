@@ -61,7 +61,10 @@ import {
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { MessageAuthorType } from "../schema/messages.js";
-import { owedSlotPredicateIn } from "./owed-slot-predicate.js";
+import {
+  checkTheAgentKeepsClause,
+  owedSlotPredicateIn,
+} from "./owed-slot-predicate.js";
 import { awaitedGatePendingIn } from "./awaited-gate-wait.js";
 
 function literals(values: readonly string[]): SQL {
@@ -599,8 +602,8 @@ function commitmentSql(): SQL {
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
  * PARKED slot (A4 check 3, `parkedAt`) is in no list; on a
- * stopped session only an ask that ends with it is Stopped
- * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
+ * stopped or working session only an ask that ends with it is Stopped /
+ * Working ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
  * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
  * on a quiet one goes on to the age arm.
  */
@@ -640,7 +643,7 @@ export function needsYouSlotClassSql(
       WHEN coalesce(${col(s, "status")} IN (${ENDED_STATUSES}), false)
         AND NOT coalesce(${blocksOpenPr}, false)
         THEN 'review_later'
-      WHEN ${session} = 'working' THEN 'working'
+      WHEN ${session} = 'working' AND ${SLOT_ENDS_WITH_SESSION_SQL} THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}
         AND NOT ${commitmentSql()}
         AND NOT coalesce(${blocksOpenPr}, false)
@@ -667,6 +670,7 @@ export function foldedHiddenSql(outputs: SQL): SQL {
           AND o->'answer' IS NULL
           AND coalesce(o->>'retiredAt', '') = ''
           AND o->>'status' IS DISTINCT FROM 'done'
+          AND NOT ${drizzleSql.raw(checkTheAgentKeepsClause("o"))}
           AND o IS DISTINCT FROM slot
           AND (o->>'key' = slot->'foldedInto'->>'key'
             OR (o->'foldedInto'->>'key' = slot->'foldedInto'->>'key'

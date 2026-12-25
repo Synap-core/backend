@@ -16,7 +16,9 @@
  * call is only answered when one is set, so a test that never sets them
  * sees a call that never returns): `sessionAnswer` (the pod hands a sign-in
  * link), `sessionRefusal` / `disconnectRefusal` (the pod refuses, with its
- * own English and a code).
+ * own English and a code). `connectionsFor` is
+ * `connectors.connectionsFor`' answer (the shared connection row; undefined =
+ * still reading).
  */
 
 export interface ConnectorsDoubleState {
@@ -27,6 +29,7 @@ export interface ConnectorsDoubleState {
   sessionAnswer?: { connectLink: string };
   sessionRefusal?: DoubleRefusal;
   disconnectRefusal?: DoubleRefusal;
+  connectionsFor?: unknown;
 }
 
 /** A tRPC refusal as a page's `onError` receives it. */
@@ -81,6 +84,18 @@ export function connectorsTrpcDouble(
         isPending: false,
       }),
     },
+    connectionsFor: {
+      useQuery: () => {
+        const answer = read().connectionsFor;
+        return {
+          data: answer,
+          isLoading: answer === undefined,
+          isError: false,
+          error: null,
+          refetch: async () => ({ data: answer, error: null }),
+        };
+      },
+    },
     disconnect: {
       useMutation: () => ({
         mutate: (input: unknown, opts?: MutateOpts<{ success: true }>) => {
@@ -105,6 +120,8 @@ export interface CodeHostDoubleState {
   connections?: unknown[];
   failed?: boolean;
   startCalls: number;
+  /** The input of the last connect call (`{ returnTo }`). */
+  startInput?: unknown;
   startAnswer?: { authorizeUrl: string };
   startRefusal?: DoubleRefusal & {
     data: { code: string; reasonCode?: string };
@@ -143,11 +160,12 @@ export function codeHostTrpcDouble(
     connectCodeHost: {
       useMutation: () => ({
         mutate: (
-          _input: unknown,
+          input: unknown,
           opts?: MutateOpts<{ authorizeUrl: string }>
         ) => {
           const state = read();
           state.startCalls += 1;
+          state.startInput = input;
           if (state.startRefusal) opts?.onError?.(state.startRefusal);
           else if (state.startAnswer) opts?.onSuccess?.(state.startAnswer);
         },

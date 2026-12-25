@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   /** What the layer-1 reconcile reports (dry run or not). */
   report: null as null | Record<string, unknown>,
   reconciles: [] as Array<{ dryRun: boolean; workspaceId: string }>,
+  locks: [] as string[],
 }));
 
 function emptyReport(workspaceId: string, dryRun: boolean) {
@@ -121,8 +122,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       views: { wouldOrphan: [] },
     }),
     pendingTemplateDataChanges: async () => [],
-    withAdvisoryLock: async (_k1: string, _k2: string, fn: () => unknown) =>
-      fn(),
+    withAdvisoryLock: async (k1: string, k2: string, fn: () => unknown) => {
+      h.locks.push(`${k1}:${k2}`);
+      return fn();
+    },
   };
 });
 vi.mock("../../../services/capabilities/resolve-workspace-template.js", () => ({
@@ -204,6 +207,7 @@ vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { UPDATE_LOCK } from "../../../services/package-updates/update-halves.js";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { packageUpdateHandlers } from "./package-updates.js";
@@ -620,6 +624,83 @@ describe("an agent updates an installed space through synap_apply_package_update
     ).toEqual(['Cell "Pipeline map"']);
   });
 
+  it("what is as the template says has no line: a tool, a cell, a button of a renamed playbook", async () => {
+    const slug = "builder-unchanged";
+    const cell = { key: "map", name: "Pipeline map", code: "code" };
+    h.templates.set(
+      slug,
+      template(slug, "h-v2", {
+        playbooks: [EXISTING],
+        capabilities: [
+          { definition: { key: "voice", name: "Voice", skills: [] } },
+        ],
+        cells: [cell],
+        actionPlacements: [
+          {
+            profileSlug: "deal",
+            surface: "entity-detail",
+            kind: "playbook",
+            ref: EXISTING.name,
+            label: "Evaluate",
+          },
+        ],
+      })
+    );
+    const ws = await installedSpace(slug);
+    const { rows } = await q<{ id: string }>(
+      `update playbooks set name = 'My review', metadata = $2::jsonb where workspace_id = $1 returning id`,
+      [
+        ws,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: slug,
+            packageVersion: "h-v1",
+            installedAt: "x",
+            baseline: { name: EXISTING.name },
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into capabilities (id, name, template_key, metadata) values ($1,'Voice','voice','{}'::jsonb)`,
+      [randomUUID()]
+    );
+    await q(
+      `insert into widget_definitions (id, workspace_id, type_key, name, renderer_source) values ($1,$2,$3,'Pipeline map','code')`,
+      [randomUUID(), ws, `cell:${slug}:map`]
+    );
+    await q(
+      `update workspaces set settings = settings || $2::jsonb where id = $1`,
+      [
+        ws,
+        JSON.stringify({
+          actionPlacements: [
+            {
+              profileSlug: "deal",
+              surface: "entity-detail",
+              kind: "playbook",
+              ref: rows[0]!.id,
+              label: "Evaluate",
+            },
+          ],
+        }),
+      ]
+    );
+    const shown = spaceUpdatePreviewRows(
+      await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId: ws,
+        slug,
+        installedVersion: "h-v1",
+        targetVersion: "h-v2",
+        body: {},
+      })
+    )!;
+    expect(
+      shown.filter((r) => r.path.startsWith("updatePreview.layerTwo"))
+    ).toEqual([]);
+  });
+
   it("a second call while the first waits on the person files nothing", async () => {
     const slug = "builder-twice";
     h.templates.set(slug, template(slug, "h-v2", { playbooks: [EXISTING] }));
@@ -722,8 +803,11 @@ describe("the person approves the agent's update", () => {
     const out = await reply(callTool({ slug }));
     const [id] = out.proposalIds as string[];
 
+    h.locks = [];
     const result = (await approve(id!)) as unknown as Record<string, unknown>;
 
+    // Never beside a person who accepts the same update on pod admin.
+    expect(h.locks[0]).toBe(`${UPDATE_LOCK}:${slug}`);
     expect(result).toMatchObject({ success: true, primaryId: ws });
     expect(await playbookNames(ws)).toEqual([
       "Design to implementation",

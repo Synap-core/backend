@@ -12,6 +12,7 @@ import {
   PRESENTATION_FROM_CATALOG_KEY,
   setProfilePresentation,
   withCatalogPresentationStamp,
+  SYSTEM_FIELDS_GIVEN_KEY,
 } from "../profile-repository.js";
 
 const client = new PGlite();
@@ -100,5 +101,14 @@ describe("withCatalogPresentationStamp", () => {
       icon: "y",
     });
     expect(withCatalogPresentationStamp({ x: 1 }, undefined)).toBeUndefined();
+  });
+
+  it("keeps the record of the fields a start gave when a settings save omits it", () => {
+    expect(
+      withCatalogPresentationStamp(
+        { [SYSTEM_FIELDS_GIVEN_KEY]: ["title", "summary"] },
+        { icon: "y" }
+      )
+    ).toEqual({ icon: "y", [SYSTEM_FIELDS_GIVEN_KEY]: ["title", "summary"] });
   });
 });

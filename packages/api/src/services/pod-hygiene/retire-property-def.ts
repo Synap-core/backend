@@ -59,8 +59,13 @@ import {
   ProposalStatus,
   ProfileRepository,
   insertPendingProposal,
+  neededSystemFields,
 } from "@synap/database";
-import { entityPropertyIndex } from "@synap/database/schema";
+import {
+  entityPropertyIndex,
+  profiles,
+  ProfileScope,
+} from "@synap/database/schema";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import { assertProfileSchemaWrite } from "../../utils/profile-schema-write-access.js";
@@ -155,6 +160,10 @@ export function decidePropertyDefRetirement(
     : { verdict: "refused", reasons };
 }
 
+/** The plain sentence a person gets when they try to delete a needed field. */
+export const SYSTEM_NEEDS_FIELD_REASON =
+  "Synap needs this field; you can rename it or leave it off your views.";
+
 const countOf = () => drizzleSql<number>`cast(count(*) as integer)`;
 
 export async function inspectPropertyDefRetirement(defId: string): Promise<{
@@ -218,10 +227,29 @@ export async function inspectPropertyDefRetirement(defId: string): Promise<{
     facetValues: Number(fac[0]?.n ?? 0),
     profileLinks: Number(links?.n ?? 0),
   };
+  // A field Synap's own code needs on a built-in type is never deleted: the
+  // person may rename its label or leave it off their views.
+  const systemKinds = await db
+    .select({ slug: profiles.slug })
+    .from(profileProperties)
+    .innerJoin(profiles, eq(profiles.id, profileProperties.profileId))
+    .where(
+      and(
+        eq(profileProperties.propertyDefId, def.id),
+        eq(profiles.scope, ProfileScope.SYSTEM)
+      )
+    );
+  const neededBy = systemKinds
+    .map((k) => k.slug)
+    .filter((kind) => neededSystemFields(kind).has(def.slug));
+  const decision: PropertyDefRetireDecision =
+    neededBy.length > 0
+      ? { verdict: "refused", reasons: [SYSTEM_NEEDS_FIELD_REASON] }
+      : decidePropertyDefRetirement(dependents);
   return {
     def: def as RetirePropertyDefRow,
     dependents,
-    decision: decidePropertyDefRetirement(dependents),
+    decision,
   };
 }
 

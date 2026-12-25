@@ -25,15 +25,23 @@ import {
   inArray,
   isNull,
   ne,
+  or,
   sql as drizzleSql,
 } from "drizzle-orm";
 import { eventRepository } from "../repositories/event-repository.js";
-import { ProfileRepository } from "../repositories/profile-repository.js";
+import {
+  ProfileRepository,
+  markProfile,
+} from "../repositories/profile-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { playbooks } from "../schema/playbooks.js";
 import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
 import { views } from "../schema/views.js";
-import { workspaces } from "../schema/workspaces.js";
+import {
+  workspaces,
+  type WorkspaceLayoutConfig,
+  type WorkspaceSettings,
+} from "../schema/workspaces.js";
 import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
@@ -48,6 +56,7 @@ import {
   unreadFormerNames,
   type TemplateNameChange,
 } from "./template-item-name.js";
+import { nextDeclined } from "./template-given.js";
 import { readTemplateState, writeTemplateState } from "./template-state.js";
 import { holdNoticesUntilCommit } from "./request-write-context.js";
 import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
@@ -99,6 +108,40 @@ export interface TemplateNames {
   unkeyed: Array<{ rowId: string; key: string }>;
   /** Items whose former names were not all read (`unreadFormerNames`). */
   unread: string | null;
+}
+
+/**
+ * The space's menu and opening board after a board is renamed. Both name the
+ * board: they keep showing it. A menu label the person wrote stays. The same
+ * object when nothing moves. Pure.
+ */
+export function layoutAfterRename(
+  layout: WorkspaceLayoutConfig | undefined,
+  view: { id: string; from: string; to: string },
+  /** Another board has the old name: the opening board may mean that one. */
+  shared = false
+): WorkspaceLayoutConfig | undefined {
+  if (!layout) return layout;
+  let moved = false;
+  const sidebarItems = layout.sidebarItems?.map((item) => {
+    if (item.kind !== "view") return item;
+    if (item.viewId ? item.viewId !== view.id : item.viewName !== view.from)
+      return item;
+    if (item.viewName !== view.from && item.label !== view.from) return item;
+    moved = true;
+    return {
+      ...item,
+      ...(item.viewName === view.from ? { viewName: view.to } : {}),
+      ...(item.label === view.from ? { label: view.to } : {}),
+    };
+  });
+  const opens = !shared && layout.defaultView === view.from;
+  if (!moved && !opens) return layout;
+  return {
+    ...layout,
+    ...(sidebarItems ? { sidebarItems } : {}),
+    ...(opens ? { defaultView: view.to } : {}),
+  };
 }
 
 export const templateNameId = (
@@ -177,6 +220,7 @@ export async function readTemplateNames(
     more: {
       taken?: () => Promise<boolean>;
       otherSpaces?: () => Promise<number>;
+      sameName?: () => Promise<boolean>;
     } = {}
   ) => {
     if (!row?.owned) return;
@@ -202,6 +246,8 @@ export async function readTemplateNames(
           : "offered";
     const otherSpaces =
       outcome === "offered" ? ((await more.otherSpaces?.()) ?? 0) : 0;
+    const sameName =
+      outcome === "offered" && ((await more.sameName?.()) ?? false);
     out.changes.push({
       id,
       rowId: row.id,
@@ -215,9 +261,11 @@ export async function readTemplateNames(
         row.made &&
         row.stamp !== null &&
         !declined.has(id) &&
-        otherSpaces === 0,
+        otherSpaces === 0 &&
+        !sameName,
       ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
       ...(otherSpaces > 0 ? { otherSpaces } : {}),
+      ...(sameName ? { sameName } : {}),
     });
   };
 
@@ -270,6 +318,42 @@ export async function readTemplateNames(
           ne(profiles.scope, ProfileScope.SYSTEM)
         )
       );
+    const usedHere = db
+      .select({ id: spaceAccess.objectId })
+      .from(spaceAccess)
+      .where(
+        and(
+          eq(spaceAccess.objectType, "profile"),
+          eq(spaceAccess.workspaceId, space.id)
+        )
+      );
+    /** Another type of this space has that name, and keeps it. */
+    const sameName = async (rowId: string, to: string): Promise<boolean> => {
+      const others: Array<typeof profiles.$inferSelect> = await db
+        .select()
+        .from(profiles)
+        .where(
+          and(
+            eq(profiles.isActive, true),
+            ne(profiles.id, rowId),
+            drizzleSql`lower(trim(${profiles.displayName})) = lower(trim(${to}))`,
+            or(
+              eq(profiles.workspaceId, space.id),
+              eq(profiles.scope, ProfileScope.SYSTEM),
+              inArray(profiles.id, usedHere)
+            )
+          )
+        );
+      return others.some((o) => {
+        // One this template renames too leaves the name free.
+        const declared = kinds.find((k) => k.slug === o.slug);
+        return !(
+          declared &&
+          templateNameKey(declared.name) !== templateNameKey(to) &&
+          str(bag(o.uiHints)[KIND_NAME_STAMP_KEY]) === o.displayName
+        );
+      });
+    };
     for (const kind of kinds) {
       const row = rows.find(
         (r: typeof profiles.$inferSelect) =>
@@ -293,6 +377,7 @@ export async function readTemplateNames(
         kind.name,
         kind.formerNames,
         {
+          sameName: () => sameName(row.id, kind.name),
           otherSpaces: async () => {
             const [shared] = await db
               .select({ n: count() })
@@ -408,6 +493,14 @@ export async function readTemplateNames(
       }),
       false
     );
+    const layout = (space.settings as WorkspaceSettings | null)?.layout;
+    for (const c of out.changes)
+      if (
+        c.what === "view" &&
+        layoutAfterRename(layout, { id: c.rowId, from: c.from, to: c.to }) !==
+          layout
+      )
+        c.menuFollows = true;
   }
 
   const playbookItems = named(template.playbooks);
@@ -496,19 +589,14 @@ async function lockedName(
 }
 
 /** Record on a row that `name` is the template's. The row is locked. */
-async function writeStamp(
-  tx: Executor,
-  s: TemplateNameStamp,
-  row: { uiHints?: unknown }
-): Promise<void> {
+async function writeStamp(tx: Executor, s: TemplateNameStamp): Promise<void> {
   if (s.what === "space") {
     await writeTemplateState(tx, s.rowId, { nameFromTemplate: s.name });
     return;
   }
   if (s.what === "kind") {
-    await new ProfileRepository(tx).update(s.rowId, {
-      uiHints: { ...bag(row.uiHints), [KIND_NAME_STAMP_KEY]: s.name },
-    });
+    // The mark only: the type was not modified, and its date does not move.
+    await markProfile(tx, s.rowId, { [KIND_NAME_STAMP_KEY]: s.name });
     return;
   }
   if (s.what === "view") {
@@ -553,6 +641,36 @@ export async function applyTemplateNames<T = undefined>(
       db as { transaction: <R>(fn: (tx: Executor) => Promise<R>) => Promise<R> }
     ).transaction(async (tx) => {
       const wrote: TemplateNameChange[] = [];
+      // A renamed board moves its space's menu too: the spaces are locked
+      // first, by every update in one order.
+      const rowIds = (what: TemplateNameChange["what"]) =>
+        changes.filter((c) => c.what === what).map((c) => c.rowId);
+      const spaces: Array<{ id: string; settings: unknown }> =
+        rowIds("view").length > 0
+          ? await tx
+              .select({ id: workspaces.id, settings: workspaces.settings })
+              .from(workspaces)
+              .where(
+                or(
+                  inArray(workspaces.id, rowIds("space")),
+                  inArray(
+                    workspaces.id,
+                    tx
+                      .select({ id: views.workspaceId })
+                      .from(views)
+                      .where(inArray(views.id, rowIds("view")))
+                  )
+                )
+              )
+              .orderBy(asc(workspaces.id))
+              .for("update")
+          : [];
+      const layouts = new Map(
+        spaces.map((s) => [
+          s.id,
+          (s.settings as WorkspaceSettings | null)?.layout,
+        ])
+      );
       // One order for every update, so two at once wait instead of deadlocking.
       for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
         const row = await lockedName(tx, c.what, c.rowId);
@@ -571,17 +689,44 @@ export async function applyTemplateNames<T = undefined>(
         } else if (c.what === "view") {
           // By id alone: whoever made the view, the update is the space's
           // (`ViewRepository.update` writes only its creator's).
-          await tx
+          const [view] = await tx
             .update(views)
             .set({ name: c.to, updatedAt: new Date() })
-            .where(eq(views.id, c.rowId));
+            .where(eq(views.id, c.rowId))
+            .returning({ spaceId: views.workspaceId });
+          const twin = await tx
+            .select({ id: views.id })
+            .from(views)
+            .where(
+              and(
+                eq(views.workspaceId, view.spaceId),
+                eq(views.name, c.from),
+                // A Home often has the name of the board it shows.
+                ne(views.type, "bento")
+              )
+            )
+            .limit(1);
+          const layout = layouts.get(view.spaceId);
+          const next = layoutAfterRename(
+            layout,
+            { id: c.rowId, from: c.from, to: c.to },
+            twin.length > 0
+          );
+          if (next && next !== layout) {
+            layouts.set(view.spaceId, next);
+            await new WorkspaceRepository(tx, eventRepository).mergeSettings(
+              view.spaceId,
+              { layout: next },
+              opts.userId
+            );
+          }
         } else {
           await tx
             .update(playbooks)
             .set({ name: c.to, updatedAt: new Date() })
             .where(eq(playbooks.id, c.rowId));
         }
-        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to }, row);
+        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to });
         wrote.push(c);
       }
       const owed = await opts.owe?.(tx, wrote);
@@ -599,16 +744,21 @@ export async function applyTemplateNames<T = undefined>(
 export async function rememberDeclinedItems(
   db: Executor,
   workspaceId: string,
-  choices: { offered: readonly string[]; ticked: ReadonlySet<string> }
+  choices: {
+    /** Each with what the template says of it (`saysPrint`). */
+    offered: ReadonlyArray<{ id: string; says: string }>;
+    ticked: ReadonlySet<string>;
+  }
 ): Promise<void> {
   if (choices.offered.length === 0) return;
   await writeTemplateState(db, workspaceId, (current) => {
     if (!current) return null;
-    const next = new Set(current.declinedItems ?? []);
-    for (const id of choices.offered)
-      if (choices.ticked.has(id)) next.delete(id);
-      else next.add(id);
-    return { declinedItems: next.size > 0 ? [...next] : null };
+    const next = nextDeclined(
+      current.declinedItems ?? [],
+      choices.offered,
+      choices.ticked
+    );
+    return { declinedItems: next.length > 0 ? next : null };
   });
 }
 
@@ -621,7 +771,7 @@ export async function stampTemplateNames(
     await db.transaction(async (tx: Executor) => {
       const row = await lockedName(tx, s.what, s.rowId);
       // Renamed since it was read: the name is no longer the template's.
-      if (row?.name === s.name) await writeStamp(tx, s, row);
+      if (row?.name === s.name) await writeStamp(tx, s);
     });
   for (const { rowId, key } of names.unkeyed)
     await db

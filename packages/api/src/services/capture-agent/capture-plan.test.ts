@@ -9,8 +9,14 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import {
+  COMPOSITE_OPERATION_KINDS,
+  UPDATE_OPERATION_KINDS,
+  type CompositeProposalOperation,
+} from "@synap-core/types/proposals";
+import {
+  captureInputKeyProblems,
+  planOperationKeyProblems,
   planSessionEdges,
   sessionOpsRootFirst,
   validatePlanOperations,
@@ -625,5 +631,156 @@ describe("validatePlanOperations — list view types", () => {
     const out = messages([list("hologram")]);
     expect(out.join("\n")).toMatch(/viewType "hologram" is not valid/);
     expect(out.join("\n")).toMatch(/graph, timeline/);
+  });
+});
+
+/**
+ * No operation accepts a field and silently drops it. The op kinds come from
+ * the union's own list, so a new kind is driven here without being added.
+ */
+describe("every operation refuses a key nothing applies", () => {
+  // These operations are addressed by their endpoints, not by a `ref`, so a
+  // `ref` on them is itself a refused key. A wrong entry here fails the
+  // "not blamed" assertion below, so the set cannot drift unseen.
+  const NO_REF = new Set(["create_relation", "create_link", "remove_link"]);
+  const step = (op: string, extra: Record<string, unknown>) =>
+    ({
+      op,
+      ...(NO_REF.has(op) ? {} : { ref: "x" }),
+      ...extra,
+    }) as unknown as CompositeProposalOperation;
+
+  it("drives the whole union (non-vacuous)", () => {
+    expect(COMPOSITE_OPERATION_KINDS.length).toBeGreaterThanOrEqual(25);
+  });
+
+  it.each([...COMPOSITE_OPERATION_KINDS])("%s", (op) => {
+    const out = messages([step(op, { bogusField: 1 })]);
+    expect(
+      out.filter((m) => m.includes("`bogusField`")),
+      out.join("\n")
+    ).toHaveLength(1);
+    // The same step without it is not blamed for a key it did not send.
+    expect(messages([step(op, {})]).join("\n")).not.toMatch(/has no `/);
+  });
+
+  it.each([...UPDATE_OPERATION_KINDS, "update_session"])(
+    "%s: a key of its `patch`",
+    (op) => {
+      const out = messages([step(op, { patch: { bogusField: 1 } })]);
+      expect(out.join("\n")).toMatch(/bogusField/);
+    }
+  );
+
+  it("names the closest valid key", () => {
+    expect(
+      messages([step("create_session", { goal: "g", dueby: "2027-03" })])
+    ).toEqual([expect.stringContaining("Did you mean `dueBy`?")]);
+  });
+
+  it("refuses an operation it does not know", () => {
+    expect(planOperationKeyProblems([step("update_banana", {})])).toEqual([
+      expect.objectContaining({
+        opIndex: 0,
+        ref: "x",
+        message: expect.stringContaining('"update_banana" is not an operation'),
+      }),
+    ]);
+  });
+
+  it("says why a typed or plausible field is refused", () => {
+    const why = (op: string, extra: Record<string, unknown>) =>
+      planOperationKeyProblems([step(op, extra)])
+        .map((p) => p.message)
+        .join("\n");
+    expect(why("create_relation", { metadata: { since: 2020 } })).toMatch(
+      /stores no `metadata`/
+    );
+    expect(why("create_skill", { workspaceRef: "ws" })).toMatch(
+      /takes no `workspaceRef`.*workspaceId/
+    );
+    expect(why("create_rule", { workspaceRef: "ws" })).toMatch(
+      /takes no `workspaceRef`.*scope\.workspaceId/
+    );
+  });
+
+  it("keeps a playbook's whole definition, its context skill included", () => {
+    expect(
+      planOperationKeyProblems([
+        step("create_playbook", {
+          stages: [],
+          expectedOutputs: [],
+          activators: [],
+          criteria: [],
+          runner: null,
+          contextSkill: { body: "How" },
+        }),
+      ])
+    ).toEqual([]);
+  });
+});
+
+describe("a field only the pod sets", () => {
+  // [lane, op, field, value]: stored operations carry each of these.
+  const SERVER_FIELDS = [
+    ["entities", "create_entity", "externalLinks", []],
+    ["entities", "create_entity", "bodyAsDocument", true],
+    ["entities", "create_entity", "sourceRef", "vault/a.md"],
+    ["projects", "create_project", "evidence", { counted: 9 }],
+    ["projects", "create_project", "resilient", true],
+    ["views", "create_view", "stableKey", "k"],
+  ] as const;
+  const door = (lane: string, item: Record<string, unknown>) =>
+    captureInputKeyProblems({
+      entities: lane === "entities" ? [item] : [],
+      relations: [],
+      plan: lane === "entities" ? {} : { [lane]: [item] },
+    });
+
+  it.each(SERVER_FIELDS)(
+    "%s: a stored %s keeps `%s`, a caller's is refused",
+    (lane, op, field, value) => {
+      expect(
+        planOperationKeyProblems([{ op, ref: "x", [field]: value } as never])
+      ).toEqual([]);
+      expect(door(lane, { ref: "x", [field]: value })).toEqual([
+        expect.stringContaining(`\`${field}\``),
+      ]);
+      expect(door(lane, { ref: "x" })).toEqual([]);
+    }
+  );
+});
+
+describe("captureInputKeyProblems: what only the raw input shows", () => {
+  it("names an entity's and a relation's unknown key, which the builder drops", () => {
+    const out = captureInputKeyProblems({
+      entities: [{ ref: "a", profileSlug: "note", propertys: {} }],
+      relations: [
+        { sourceRef: "a", targetRef: "a", type: "t", metadata: { x: 1 } },
+      ],
+      plan: {},
+    });
+    expect(out).toEqual([
+      expect.stringMatching(
+        /^entities\[0\] "a": .*`propertys`.*Did you mean `properties`/
+      ),
+      expect.stringMatching(/^relations\[0\]: .*`metadata`/),
+    ]);
+  });
+
+  it("refuses an op its step array does not carry, instead of filtering it out", () => {
+    const out = captureInputKeyProblems({
+      entities: [],
+      relations: [],
+      plan: {
+        edits: [{ op: "delete_session", sessionId: UUID }],
+        sessions: [{ op: "create_track", ref: "s", goal: "g" }],
+        updates: [{ ref: "u" }],
+      },
+    });
+    expect(out).toHaveLength(3);
+    expect(out.join("\n")).toMatch(
+      /edits\[0\]: `op` must be "update_session" or "remove_link"/
+    );
   });
 });

@@ -23,7 +23,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -43,7 +43,8 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatDate,
   formatRelative,
@@ -93,6 +94,7 @@ import {
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { cardStateOfPhase } from "./source-list-model";
 import { SourceRulesPanel } from "./source-rules-panel";
@@ -117,7 +119,17 @@ type Outcome = (typeof OUTCOMES)[number];
 type Side =
   { type: "rest" } | { type: "rules" } | { type: "trail"; row: FeedRowInput };
 
-export function SourcePage({ connectionId }: { connectionId: string }) {
+export function SourcePage({
+  connectionId,
+  serviceCrumb = null,
+  extras,
+}: {
+  connectionId: string;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb?: Crumb | null;
+}) {
   const t = useT(SOURCE_CATALOGS);
   const status = trpc.connectors.syncStatus.useQuery(undefined, {
     staleTime: 30_000,
@@ -125,14 +137,15 @@ export function SourcePage({ connectionId }: { connectionId: string }) {
   });
   useReauthOnUnauthorized(status.error);
   const crumbs = (title: string) => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
+    ...(serviceCrumb ? [serviceCrumb] : []),
     { label: title },
   ];
 
   if (status.isLoading) {
     return (
       <PageShell width="wide">
-        <PageSkeleton rows={4} label={navLabel("sources")} />
+        <PageSkeleton rows={4} label={navWord("sources")} />
       </PageShell>
     );
   }
@@ -181,7 +194,14 @@ export function SourcePage({ connectionId }: { connectionId: string }) {
       </PageShell>
     );
   }
-  return <SourceBody connectionId={connectionId} rows={rows} crumbs={crumbs} />;
+  return (
+    <SourceBody
+      connectionId={connectionId}
+      rows={rows}
+      crumbs={crumbs}
+      extras={extras}
+    />
+  );
 }
 
 /**
@@ -223,7 +243,9 @@ function SourceBody({
   connectionId,
   rows,
   crumbs,
+  extras,
 }: {
+  extras?: ReactNode;
   connectionId: string;
   rows: SyncRowInput[];
   crumbs: (title: string) => { label: string; href?: string }[];
@@ -503,6 +525,7 @@ function SourceBody({
             spaceName={spaceName}
           />
         )}
+        {extras}
       </ObjectPage>
     </PageShell>
   );
@@ -559,6 +582,8 @@ export function failureSentence(
       return t("failure.reconnect", { service });
     case "permission":
       return t("failure.permission");
+    case "choose_space":
+      return t("failure.choose_space");
     case "temporary":
       return t("failure.temporary");
     case "our_bug":
@@ -579,6 +604,8 @@ export function remedyShort(
       return t("remedy.provider_setup", { service });
     case "permission":
       return t("remedy.permission");
+    case "choose_space":
+      return t("remedy.choose_space");
     case "rate_limit":
       return t("remedy.rate_limit", { service });
     case "temporary":

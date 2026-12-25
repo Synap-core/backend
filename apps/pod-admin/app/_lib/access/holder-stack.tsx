@@ -7,8 +7,11 @@
  * person's Synap AI), a person their initials, the same
  * marks the provenance chips draw (`provenance-chips.tsx`), so an agent or a
  * person looks the same here as everywhere else. Each name is the mark's
- * tooltip; the whole stack is named for assistive tech by the caller.
+ * tooltip; the whole stack is named for assistive tech by the caller. A mark
+ * with an `href` is a door to its holder's page, above a card's own link.
  */
+
+import Link from "next/link";
 
 import { AgentMark, PersonAvatar } from "../object/provenance-chips";
 
@@ -18,6 +21,8 @@ export interface StackHolder {
   readonly kind: "agent" | "person";
   /** A person's own Synap AI: drawn as the AI tile. */
   readonly ai?: boolean;
+  /** Their page. */
+  readonly href?: string;
 }
 
 /** The holders drawn, and how many more there are. */
@@ -40,23 +45,40 @@ export function HolderStack({
 }) {
   if (holders.length === 0) return null;
   const { shown, more } = stackOf(holders, max);
+  // An image's children are not reachable: with doors in it, it is a group.
+  const doors = shown.some((h) => h.href);
   return (
     // Side by side, never overlapped: an initials tile half under its
     // neighbour is unreadable (review W3, must 1).
     <span
-      role="img"
+      role={doors ? "group" : "img"}
       aria-label={label}
       className="inline-flex items-center gap-0.5"
     >
-      {shown.map((h) => (
-        <span key={h.id} title={h.name} className="inline-flex">
-          {h.kind === "agent" ? (
+      {shown.map((h) => {
+        const mark =
+          h.kind === "agent" ? (
             <AgentMark name={h.name} ai={h.ai === true} />
           ) : (
             <PersonAvatar name={h.name} />
-          )}
-        </span>
-      ))}
+          );
+        return h.href ? (
+          <Link
+            key={h.id}
+            href={h.href}
+            title={h.name}
+            aria-label={h.name}
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {mark}
+          </Link>
+        ) : (
+          <span key={h.id} title={h.name} className="inline-flex">
+            {mark}
+          </span>
+        );
+      })}
       {more > 0 ? (
         <span
           aria-hidden

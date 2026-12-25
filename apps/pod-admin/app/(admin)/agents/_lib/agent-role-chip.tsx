@@ -40,9 +40,12 @@ export function useAgentRoles(): AgentRolesRead | null {
 
 export function AgentRoleChip({
   face,
+  href: door,
   className = "inline-flex",
 }: {
   face: AgentRoleFace;
+  /** Where it opens instead of the role's page (a row about one agent's access). */
+  href?: string;
   /** Its display (a list row hides it on a phone: `hidden sm:inline-flex`). */
   className?: string;
 }) {
@@ -54,13 +57,14 @@ export function AgentRoleChip({
       ? heldRoleLabel(tr, face.held, face.role)
       : tr("role.origin.custom");
   const href =
-    face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles");
+    door ??
+    (face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles"));
   return (
     <DoorChip
       href={href}
       Icon={LockKeyhole}
       label={word}
-      ariaLabel={t("role.open", { role: word })}
+      ariaLabel={door ? undefined : t("role.open", { role: word })}
       className={className}
     />
   );

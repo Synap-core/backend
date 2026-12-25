@@ -17,7 +17,7 @@ import { publisherExit } from "../../../lib/open-in";
 import { HostName } from "../../_lib/host-name";
 import { ServiceMark } from "../../_lib/object/service-mark";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
-import { accountsConnectPath } from "../../accounts/connect/_lib/landing-model";
+import { sourcesConnectPath } from "../../accounts/connect/_lib/landing-model";
 import { WELCOME_CATALOGS } from "./copy";
 import { KeepYourAccess } from "../../_lib/keep-access/KeepYourAccess";
 import { ConnectAgentGrid } from "../../_lib/connect-agent/ConnectAgentGrid";
@@ -310,7 +310,7 @@ function AccountsBody({
                 aria-label={t("accounts.connect.named", {
                   name: o.name || resolveServiceName(o.providerId),
                 })}
-                href={accountsConnectPath({
+                href={sourcesConnectPath({
                   service: o.providerId,
                   returnTo: "/welcome",
                 })}
