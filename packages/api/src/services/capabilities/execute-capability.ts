@@ -1244,7 +1244,7 @@ export async function executeCapability(input: {
       readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
     });
     return (
-      (await requestFiledInstead(skillRow, once)) ??
+      (await notDoneAnswer(skillRow, once, input.agentUserId)) ??
       attachConnectBlock(once, skillRow, userId, {
         workspaceId,
         verbId: verbId ?? null,
@@ -1289,8 +1289,8 @@ export async function executeCapability(input: {
     });
   }
 
-  const askedInstead = await requestFiledInstead(skillRow, ran);
-  if (askedInstead) return askedInstead;
+  const notDone = await notDoneAnswer(skillRow, ran, input.agentUserId);
+  if (notDone) return notDone;
 
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
   // INLINE with no correlationId / event / recall — invisible to the runs feed
@@ -1382,17 +1382,24 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
 }
 
 /**
- * A run this door let through whose verb was still asked for further down (a
- * self-gated send, a provider call its own gate reviews): nothing went out, so
- * the answer is the request with its link, never "applied". The same for a
- * second call with the same idempotency key, which replays the stored answer.
+ * A run this door let through that did not go out: its verb was still asked
+ * for further down (a self-gated send, a provider call its own gate reviews),
+ * or an assistant's send was refused by the send door. The answer is the
+ * request with its link, or the refusal, never "applied". The same for a second
+ * call with the same idempotency key, which replays the stored answer.
  */
-async function requestFiledInstead(
+async function notDoneAnswer(
   skillRow: ResolvedSkillRow,
-  ran: { kind: string; result?: unknown }
+  ran: { kind: string; result?: unknown },
+  agentUserId: string | null | undefined
 ): Promise<ExecuteCapabilityResult | null> {
   if (ran.kind !== "run") return null;
-  if (isSelfGatedBuiltin(skillRow)) return filedRequest(ran.result);
+  if (isSelfGatedBuiltin(skillRow)) {
+    return (
+      filedRequest(ran.result) ??
+      (agentUserId ? refusedBySelfGate(ran.result) : null)
+    );
+  }
   if (!capabilityVerbHasExternalEffect(skillRow)) return null;
   const filed = filedRequest(ran.result);
   if (filed?.kind !== "proposed" || !isUuid(filed.proposalId)) return null;
@@ -1412,6 +1419,33 @@ async function requestFiledInstead(
     );
     return null;
   }
+}
+
+/**
+ * A self-gated verb's own refusal, on the ONE failure channel with the class
+ * the verb gave it. One it left unclassed is the key's grant (`permission`):
+ * enabling the capability would not lift it, so it carries no enable-link.
+ */
+function refusedBySelfGate(
+  result: unknown
+): Extract<ExecuteCapabilityResult, { kind: "error" }> | null {
+  const r = (result ?? {}) as {
+    success?: unknown;
+    error?: unknown;
+    errorClass?: unknown;
+  };
+  if (r.success !== false) return null;
+  return {
+    kind: "error",
+    errorClass:
+      typeof r.errorClass === "string" && isFailureErrorClass(r.errorClass)
+        ? r.errorClass
+        : "permission",
+    message:
+      typeof r.error === "string"
+        ? r.error
+        : "Nothing was done, and the reason was not given.",
+  };
 }
 
 /** The request a verb's own gate filed, as this door's answer. */
@@ -1491,23 +1525,8 @@ async function runSelfGatedBuiltin(
       message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
-  // The verb's own refusal, on the ONE failure channel with the class the verb
-  // gave it. One it left unclassed is the key's grant (`permission`): enabling
-  // the capability would not lift it, so it carries no enable-link.
-  if (result.success === false) {
-    return {
-      kind: "error",
-      errorClass:
-        typeof result.errorClass === "string" &&
-        isFailureErrorClass(result.errorClass)
-          ? result.errorClass
-          : "permission",
-      message:
-        typeof result.error === "string"
-          ? result.error
-          : "Nothing was done, and the reason was not given.",
-    };
-  }
+  const refused = refusedBySelfGate(ran.result);
+  if (refused) return refused;
   logger.error(
     { skillId: skillRow.id, verb: skillRow.name },
     "self-gated builtin did not file its own proposal under mustPropose"
