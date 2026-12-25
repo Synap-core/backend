@@ -416,7 +416,7 @@ async function alsoStartable(p: {
   agentUserId?: string | null;
   offered: readonly string[];
 }) {
-  const { readStartables, startableRow, STARTABLE_WORK_LISTED } =
+  const { readStartables, startableLine, startableRow } =
     await import("../../../services/playbooks/startable.js");
   let found: Awaited<ReturnType<typeof readStartables>>;
   try {
@@ -431,24 +431,41 @@ async function alsoStartable(p: {
   const goals = rest(found.goals);
   const work = rest(found.work);
   if (goals.length + work.length === 0) return undefined;
+  // One line a playbook, "id name: what it is for": there can be a hundred,
+  // and the reply is capped whole. Over the budget the "for" goes first, so
+  // every NAME is still offered; then the last names, counted.
+  const lines = (cap: number) =>
+    work.map((w) => {
+      const line = cap > 0 ? startableLine(w.description, cap) : undefined;
+      return `${w.id} ${w.name}${line ? `: ${line}` : ""}`;
+    });
+  const fits = (rows: string[]) =>
+    JSON.stringify(rows).length <= ALSO_WORK_BUDGET;
+  let listed = lines(ALSO_WORK_LINE_CAP);
+  if (!fits(listed)) listed = lines(0);
+  while (!fits(listed)) listed.pop();
   return {
     howTo:
-      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. `work` they asked for: start it now, synap_start_session with templateId, and subjectEntityId when it is about one record. A goal: after their yes, synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.",
-    goals: goals.map((g) => ({
+      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. `work` they asked for: start it now, synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: after their yes, synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.",
+    goals: goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
       ...startableRow(g),
       ...paramsOf(g.params),
     })),
-    work: work
-      .slice(0, STARTABLE_WORK_LISTED)
-      .map((w) => startableRow(w, ALSO_WORK_LINE_CAP)),
-    ...(work.length > STARTABLE_WORK_LISTED
-      ? { moreWork: work.length - STARTABLE_WORK_LISTED }
+    work: listed,
+    ...(goals.length > ALSO_GOALS_LISTED
+      ? { moreGoals: goals.length - ALSO_GOALS_LISTED }
+      : {}),
+    ...(work.length > listed.length
+      ? { moreWork: work.length - listed.length }
       : {}),
   };
 }
 
-/** The "what it is for" of a listed playbook: there can be a hundred. */
+/** The "what it is for" of a listed playbook, in characters. */
 const ALSO_WORK_LINE_CAP = 60;
+/** The listed playbooks together, in characters (`REPLY_CAP_CHARS` is the reply's). */
+const ALSO_WORK_BUDGET = 8_000;
+const ALSO_GOALS_LISTED = 24;
 
 /** A goal template's questions, by name: what `params` answers. */
 function paramsOf(params: unknown): { params?: Record<string, string> } {

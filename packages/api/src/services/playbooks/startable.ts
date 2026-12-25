@@ -36,8 +36,6 @@ import {
 export const STARTABLE_LINE_CAP = 110;
 /** Goal templates named in a briefing; `more` counts the rest. */
 export const STARTABLE_GOALS_LISTED = 24;
-/** Playbooks listed beside a match; `more` counts the rest. */
-export const STARTABLE_WORK_LISTED = 100;
 
 export interface StartableRow {
   id: string;
