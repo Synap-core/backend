@@ -216,6 +216,36 @@ const as = async (userId: string) =>
 const change = { title: "Invoice 12b", properties: { amount: 250 } };
 const CHANGED = { ...AS_MADE, title: "Invoice 12b", amount: "250" };
 
+const database = async () =>
+  (await h.init()) as typeof import("@synap/database").db;
+type Proposal = typeof proposals.$inferSelect;
+const proposalOf = async (id: string): Promise<Proposal> => {
+  const db = await database();
+  const [row] = await db.select().from(proposals).where(eq(proposals.id, id));
+  return row!;
+};
+/** `userId` says yes, through the dispatch both approve doors use. */
+const approve = async (proposal: Proposal, userId: string) => {
+  const db = await database();
+  return dispatchProposalApproval(
+    {
+      proposal,
+      payload: proposal.data,
+      userId,
+      input: { proposalId: proposal.id },
+      ctx: { db, authenticated: true, userId },
+      deps: {
+        db,
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+        stampProjectMembership: async () => undefined,
+        resolveMessagingAccountForPlatform: async () => null,
+      },
+    } as never,
+    async () => undefined
+  );
+};
+
 describe("a record in a shared space", () => {
   it.each([
     ["its owner", OWNER],
@@ -286,29 +316,42 @@ describe("a record in a shared space", () => {
     expect(out.status).toBe("proposed");
     expect(await rowOf(id)).toEqual(AS_MADE);
 
-    const db = (await h.init()) as typeof import("@synap/database").db;
-    const [proposal] = await db
-      .select()
-      .from(proposals)
-      .where(eq(proposals.id, out.proposalId!));
-    await dispatchProposalApproval(
-      {
-        proposal,
-        payload: proposal!.data,
-        userId: EDITOR,
-        input: { proposalId: proposal!.id },
-        ctx: { db, authenticated: true, userId: EDITOR },
-        deps: {
-          db,
-          emitProposalReviewed: () => undefined,
-          reportProposalOutcome: () => undefined,
-          stampProjectMembership: async () => undefined,
-          resolveMessagingAccountForPlatform: async () => null,
-        },
-      } as never,
-      async () => undefined
-    );
+    await approve(await proposalOf(out.proposalId!), EDITOR);
     expect(await rowOf(id)).toEqual(CHANGED);
+  });
+
+  it("a request that attaches somebody else's file changes nothing when it cannot attach it", async () => {
+    const id = await invoice(MONEY);
+    await q(`update entities set user_id = $1 where id = $2`, [VIEWER, id]);
+    const file = randomUUID();
+    await q(`insert into documents (id, user_id, title) values ($1, $2, 'f')`, [
+      file,
+      VIEWER,
+    ]);
+    const out = (await (await as(VIEWER)).update({ id, ...change })) as {
+      proposalId?: string;
+    };
+    const filed = await proposalOf(out.proposalId!);
+    const envelope = filed.data as { data: Record<string, unknown> };
+    await expect(
+      approve(
+        {
+          ...filed,
+          data: {
+            ...envelope,
+            data: {
+              ...envelope.data,
+              sourceFile: { documentId: file, storageKey: "k" },
+            },
+          },
+        } as Proposal,
+        OWNER
+      )
+    ).rejects.toThrow(/attaches a file/);
+    expect(await rowOf(id)).toEqual({ ...AS_MADE, user_id: VIEWER });
+    // Without a file, the same yes goes through.
+    await approve(filed, OWNER);
+    expect(await rowOf(id)).toEqual({ ...CHANGED, user_id: VIEWER });
   });
 
   it("an editor still only asks to delete it", async () => {
@@ -325,6 +368,13 @@ describe("a record in a shared space", () => {
     await expect(
       repository.update(id, change, EDITOR, undefined, { spaceId: MONEY })
     ).rejects.toThrow("Entity not found");
+    // Nor once it was deleted, whoever asks.
+    const gone = await invoice(MONEY);
+    await q(`update entities set deleted_at = now() where id = $1`, [gone]);
+    for (const user of [EDITOR, OWNER])
+      await expect(
+        repository.update(gone, change, user, undefined, { spaceId: MONEY })
+      ).rejects.toThrow("Entity not found");
     // And without a decision, a colleague's record is never found.
     await expect(
       repository.update(await invoice(MONEY), change, EDITOR)
@@ -364,5 +414,29 @@ describe("a pod-wide record stays its owner's", () => {
       ),
     });
     expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
+  });
+
+  it("an agent's change to it is always filed, never granted and then refused", async () => {
+    const id = await invoice(null);
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
+       values ($1, $2, $3, $4, 'belongs_to_project')`,
+      [randomUUID(), OWNER, id, PROJECT]
+    );
+    const caller = await as(EDITOR);
+    const out = (await runWithActingAgent(AGENT, () =>
+      caller.update({ id, ...change, agentUserId: AGENT, source: "agent" })
+    )) as { status: string; proposalId?: string };
+    expect(out.status).toBe("proposed");
+    expect((await proposalOf(out.proposalId!)).status).toBe("pending");
+    expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
+
+    // The editor's yes is not the owner's; the owner's makes the change.
+    await expect(
+      approve(await proposalOf(out.proposalId!), EDITOR)
+    ).rejects.toThrow(/Only the person this record belongs to/);
+    expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
+    await approve(await proposalOf(out.proposalId!), OWNER);
+    expect(await rowOf(id)).toEqual({ ...CHANGED, workspace_id: null });
   });
 });

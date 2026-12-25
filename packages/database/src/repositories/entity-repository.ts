@@ -435,12 +435,13 @@ export async function validateEntityCreateProperties(
 }
 
 /**
- * A write the door has decided: the governance gate granted it to this caller
- * in `spaceId`. It admits a record another member owns only while the record
- * is in that space, so one moved out meanwhile is not written.
+ * A write the door has decided on a live record: the governance gate granted
+ * it to this caller in `spaceId`. It admits a record another member owns only
+ * while the record is in that space, so one moved out or deleted meanwhile is
+ * not written. `null`: a pod-wide record, its owner's alone.
  */
 export interface EntityWriteDecision {
-  spaceId: string;
+  spaceId: string | null;
 }
 
 export class EntityRepository extends BaseRepository<
@@ -805,7 +806,8 @@ export class EntityRepository extends BaseRepository<
     // Its owner's record, or one still in the space the caller decided for.
     const writable = and(
       eq(entities.id, id),
-      decided
+      decided ? isNull(entities.deletedAt) : undefined,
+      decided?.spaceId
         ? or(
             eq(entities.userId, userId),
             eq(entities.workspaceId, decided.spaceId)

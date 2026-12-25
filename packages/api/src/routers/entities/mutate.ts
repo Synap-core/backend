@@ -439,8 +439,8 @@ export const mutateProcs = {
       // gate below asks the caller's role there. A pod-wide record has no space
       // to ask, and moving a record out to pod-wide takes it from the space's
       // people: both stay its owner's, said here in words, before anything is
-      // written (its status has its own door). An AI's write is judged after
-      // the gate, which may file it for the owner to decide.
+      // written (its status has its own door). An AI's write is always filed
+      // (`forcePropose` below): the owner decides it.
       const ownersOnly =
         existing.userId !== ctx.userId &&
         (existing.workspaceId === null || input.global === true) &&
@@ -646,6 +646,7 @@ export const mutateProcs = {
         aiHomesRecord ||
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
+        ownersOnly ||
         input.forcePropose === true;
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -729,8 +730,6 @@ export const mutateProcs = {
           ...moveFactsNotice,
         };
       }
-
-      if (ownersOnly) throw ownerOnlyError();
 
       // 3. Materialize — inline DB write (auto-approved)
       const database = await getDb();
@@ -881,7 +880,7 @@ export const mutateProcs = {
           ctx.userId,
           fact,
           // Granted above in the record's own space (`permWorkspaceId`).
-          existing.workspaceId ? { spaceId: existing.workspaceId } : undefined
+          { spaceId: existing.workspaceId }
         );
 
         // 3a. The home (finding a70f910f), checked above: a pod-wide row

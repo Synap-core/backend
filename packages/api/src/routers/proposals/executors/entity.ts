@@ -73,6 +73,7 @@ import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
   attachSourceBlob,
+  mayAttachSourceBlob,
   stagedSourceBlobFrom,
 } from "../../../utils/store-entity-source-blob.js";
 import {
@@ -179,6 +180,25 @@ export async function applyApprovedEntityPatch(args: {
     }
   }
 
+  // The file is attached after the patch and only for its own person: asked
+  // first, so an approval never writes the fields and drops the file.
+  const stagedFile = stagedSourceBlobFrom(innerData);
+  if (
+    stagedFile &&
+    !(await mayAttachSourceBlob({
+      database: db,
+      userId,
+      entityId,
+      staged: stagedFile,
+    }))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This request attaches a file: only the person the file and the record belong to can approve it. Nothing was changed.",
+    });
+  }
+
   // APPLY-time before-state for undo: read right before the write, with
   // the after-state taken from the write's own result (below), so the
   // stamp records what this approval actually changed — not the
@@ -232,7 +252,6 @@ export async function applyApprovedEntityPatch(args: {
   // retrieval join and Typesense enrichment all key off. Without this the
   // approval wrote five properties and the file stayed invisible.
   // Best-effort: the entity update is already committed.
-  const stagedFile = stagedSourceBlobFrom(innerData);
   if (stagedFile) {
     try {
       await attachSourceBlob({
