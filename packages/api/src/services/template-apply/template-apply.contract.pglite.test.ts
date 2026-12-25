@@ -2494,6 +2494,36 @@ describe("a template sent again never goes back to the catalog's version", () =>
       expect((await theSpace(slug)).state).toEqual(state);
     });
 
+    it("a space switched to it whose first setup failed: not there, although it was finished with its former template", async () => {
+      const former = "needed-switch-former";
+      const slug = "needed-switch";
+      publish({ slug: former, version: "f-1", playbooks: ["Former way"] });
+      await catalogTrpc().installFromCatalog({ slug: former });
+      const { id, state } = await theSpace(former);
+      expect(state).toMatchObject({ state: "active", version: "f-1" });
+      await published(slug);
+      h.failResync = true;
+      try {
+        await podAdoptApp().request("/pod/adopt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workspaceId: id, templateSlug: slug }),
+        });
+      } finally {
+        h.failResync = false;
+      }
+      expect((await theSpace(slug)).state).toMatchObject({
+        slug,
+        state: "failed",
+        version: null,
+      });
+      await requiring(slug);
+      const after = await theSpace(slug);
+      expect(after.id).toBe(id);
+      expect(after.state).toMatchObject({ state: "active", version: "old-1" });
+      expect(await playbooksIn(id)).toContain("Old way");
+    });
+
     it("unfinished, with a catalog that may be behind it: left as it is, said, and the install goes on", async () => {
       const slug = "needed-unfinished";
       const id = await stopped(slug);

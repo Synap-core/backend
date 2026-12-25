@@ -316,6 +316,24 @@ describe("readTemplateState — legacy derivation", () => {
   );
 });
 
+describe("a version is the version of its template", () => {
+  const at = (slug: string | null): TemplateState => ({
+    slug,
+    version: "h-1",
+    state: "active",
+    at: "t0",
+  });
+  it.each([
+    ["another template", "crm", { slug: "sales" }, null],
+    ["a first template", null, { slug: "sales" }, null],
+    ["the same one", "crm", { slug: "crm" }, "h-1"],
+    ["no word of it", "crm", { state: "failed" as const }, "h-1"],
+    ["another, with its own", "crm", { slug: "sales", version: "h-9" }, "h-9"],
+  ])("a space that takes %s", (_name, slug, patch, version) => {
+    expect(mergeTemplateState(at(slug), patch, "t1").version).toBe(version);
+  });
+});
+
 describe("mergeTemplateState + legacyMirror", () => {
   const failed: TemplateState = {
     slug: "crm",
