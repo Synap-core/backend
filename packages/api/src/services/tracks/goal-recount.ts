@@ -185,8 +185,8 @@ async function countNow(g: OneSpaceGrade): Promise<Counted> {
 /** What a person decided about this check on the goal, or `null`. */
 function decisionOn(goalCriteria: unknown, key: string) {
   return (
-    readGoalCriteria(goalCriteria).find((c) => c.key === key)?.acceptance ??
-    null
+    readGoalCriteria(goalCriteria).find((c) => c.key === `${key}:none`)
+      ?.acceptance ?? null
   );
 }
 
