@@ -60,6 +60,7 @@ import {
   type Reads,
 } from "../../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../../_lib/__shots__/shot-harness";
+import { en as rowEn } from "../../components/copy";
 import { ConsoleRoleProvider } from "../../components/side-nav-role";
 import ToolsPage from "../page";
 import { en } from "./copy";
@@ -154,7 +155,7 @@ describe("Tools › Removed", () => {
   it("a failed read says so, never none", async () => {
     await draw("failed", base().failed("capabilities.removedBuiltIns"), [
       en["removed.failed"],
-      "Retry",
+      rowEn.retry,
     ]);
   });
 });

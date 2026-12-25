@@ -177,8 +177,12 @@ const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
     doors: ["tRPC applicationConnections.approveRequest"],
   },
   "capabilities.ts": {
-    inputs: 2,
-    doors: ["tRPC capabilities.enableMany", "tRPC capabilities.setToolEnabled"],
+    inputs: 3,
+    doors: [
+      "tRPC capabilities.enableMany",
+      "tRPC capabilities.setToolEnabled",
+      "action capabilities.putBackBuiltIn",
+    ],
   },
   "hub-protocol/rest/skills-crud.ts": {
     inputs: 1,
