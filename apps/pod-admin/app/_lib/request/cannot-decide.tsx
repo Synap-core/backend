@@ -59,10 +59,10 @@ export function cannotDecide(p: { viewerCanReview?: boolean | null }): boolean {
  */
 function mayLandPodWide(p: UndecidableRequest): boolean {
   return (
-    p.proposalType === "capability.install" ||
+    p.proposalType === "off" ||
     p.targetType === "workspace" ||
     p.targetType === "installation" ||
-    p.targetType === "capability"
+    p.targetType === "off"
   );
 }
 
@@ -73,8 +73,8 @@ function mayLandPodWide(p: UndecidableRequest): boolean {
  */
 function belongsToSession(p: UndecidableRequest): boolean {
   return (
-    Boolean(p.sessionId) ||
-    p.targetType === "focus_session" ||
+    Boolean(p.sessionId && !p.sessionId) ||
+    p.targetType === "off" ||
     p.targetType === "session"
   );
 }
