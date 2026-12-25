@@ -62,6 +62,14 @@ const SAID_MAX = 90;
 const START_RULE =
   "They clearly asked for that work: start it now. They asked a question or only mentioned something: name what fits and wait. A goal, or work that runs by itself: after their yes.";
 
+/**
+ * A record that exists is never offered as a start: in three trial runs an AI
+ * opened a sale on the project's only open deal, which was not the goal's
+ * offer, because the call carried its id (25 Dec 2026).
+ */
+const CHECK_BELONGS =
+  "`records` exist in the project; nobody said they are part of this goal. Check that each fits it before you start on it, and leave out one that does not; if none fits, say so and go on.";
+
 export interface GoalStepCall {
   tool: "synap_start_session";
   arguments: Record<string, unknown>;
@@ -72,8 +80,8 @@ export interface GoalNextSteps {
   next: string;
   /** What starts it; a value in `<…>` is the caller's to fill. */
   call?: GoalStepCall;
-  /** The records after the one in `call`: each takes its own session. */
-  thenRecords?: string[];
+  /** What exists in the project for it, not said to be this goal's. */
+  records?: string[];
   /** The next check's other playbooks: change these in `call`. */
   orElse?: string[];
   /** The caller's own open sessions in this goal, and who each waits for. */
@@ -171,11 +179,10 @@ interface Movers {
 const recordSaid = (r: GoalRecord): string =>
   `${cut(r.title, 40)} (${r.id}${r.ended ? `, ${r.ended}` : ""})`;
 
-/** The record a start names: the goal's own, else the next one, else its kind. */
+/** The record a start names: the goal's own, else its kind for the caller to fill. */
 function subjectOf(s: Startable): string | null {
   return (
     s.playbook.subjectId ??
-    s.records?.free[0]?.id ??
     (s.playbook.record ? `<id of one ${s.playbook.record.kind}>` : null)
   );
 }
@@ -576,16 +583,17 @@ async function stepsOf(
     };
   }
   const { free = [], left = 0, done = 0, underWay = 0 } = first.records ?? {};
-  const [record, ...more] = free.filter((r, i) => !r.ended || i === 0);
-  const many = left > RECORDS_ASK_ABOVE;
-  const shown = many
+  // The goal's own record is in the call; any other is only listed.
+  const exist = first.playbook.subjectId
     ? []
-    : more.slice(0, opts.nextOnly ? RECORDS_NEXT : RECORDS_GOAL);
-  const thenRecords = [
-    ...shown.map(recordSaid),
-    ...(!many && more.length > shown.length
-      ? [`${more.length - shown.length} more`]
-      : []),
+    : free.filter((r, i) => !r.ended || i === 0);
+  const listed = exist.slice(0, opts.nextOnly ? RECORDS_NEXT : RECORDS_GOAL);
+  const unlisted =
+    Math.max(exist.length, listed.length > 0 ? left : 0) - listed.length;
+  const many = left > RECORDS_ASK_ABOVE;
+  const records = [
+    ...listed.map(recordSaid),
+    ...(unlisted > 0 ? [`${unlisted} more`] : []),
   ];
   const total = done + underWay + left;
   const count =
@@ -605,11 +613,12 @@ async function stepsOf(
   const how =
     first.row.executor === "generate"
       ? "It runs by itself."
-      : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${thenRecords.length > 0 ? " Then one session for each of `thenRecords`; do not do them by hand." : ""}`;
+      : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${records.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
+  const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
-    next: `${head} the playbook "${first.playbook.name}"${guess}${record ? ` on ${cut(record.title, 40)}${record.ended ? ` (${record.ended})` : ""}` : ""}.${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
+    next: `${head} the playbook "${first.playbook.name}"${guess}.${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
     call: callOf(goal.id, lead.c.key, first),
-    ...(thenRecords.length > 0 ? { thenRecords } : {}),
+    ...(records.length > 0 ? { records } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),
     ...rest,
   };
@@ -622,9 +631,7 @@ export function goalNextLine(steps: GoalNextSteps): string {
     ...(steps.call
       ? [`Call ${steps.call.tool} ${JSON.stringify(steps.call.arguments)}.`]
       : []),
-    ...(steps.thenRecords
-      ? [`thenRecords: ${steps.thenRecords.join("; ")}.`]
-      : []),
+    ...(steps.records ? [`records: ${steps.records.join("; ")}.`] : []),
     ...(steps.orElse ? [`orElse: ${steps.orElse.join("; ")}.`] : []),
   ].join(" ");
 }

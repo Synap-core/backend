@@ -447,21 +447,23 @@ describe("a session in a goal", () => {
       });
 
     const first = await after(await run(tom!, "closed"));
-    expect(first?.next).toContain('the playbook "Qualify a lead" on Mira');
+    expect(first?.next).toContain('the playbook "Qualify a lead"');
+    // What exists is listed to be checked, never handed over as the start.
+    expect(first?.next).toContain("Check that each fits it");
     expect(first?.call?.arguments).toMatchObject({
       templateId: qualify,
-      subjectEntityId: mira,
-      params: { lead: mira, tone: "<Tone>" },
+      subjectEntityId: "<id of one lead>",
+      params: { lead: "<id of one lead>", tone: "<Tone>" },
     });
     expect(first?.next).toContain("1 of 3 done.");
-    expect(first?.thenRecords).toEqual([`Hugo (${hugo})`]);
+    expect(first?.records).toEqual([`Mira (${mira})`, `Hugo (${hugo})`]);
     expect(JSON.stringify(first)).not.toContain("Gone");
 
     // Mira's session waits for a person: Hugo is still next, not "taken".
     const waiting = await run(mira!, "active");
     const { nextSteps } = await read(id);
     expect(nextSteps?.next).toContain("leads-match");
-    expect(nextSteps?.call?.arguments.subjectEntityId).toBe(hugo);
+    expect(nextSteps?.records).toEqual([`Hugo (${hugo})`]);
 
     // The run still open is named, with who it waits for.
     expect(nextSteps?.openSessions).toHaveLength(1);
@@ -541,9 +543,19 @@ describe("a session in a goal", () => {
     );
     expect(nextSteps?.call?.arguments).toMatchObject({
       templateId: qualify,
-      subjectEntityId: own.ids[1],
+      subjectEntityId: "<id of one lead>",
     });
+    expect(nextSteps?.records).toEqual([`Tom (${own.ids[1]})`]);
     expect(JSON.stringify(nextSteps)).not.toContain(win);
+  });
+
+  it("an open deal of the project is not the goal's start", async () => {
+    const own = await project([{ kind: "deal", title: "Three bathrooms" }]);
+    const id = await goal({ projectId: own.id, criteria: [CHECKS[1]!] });
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.records).toEqual([`Three bathrooms (${own.ids[0]})`]);
+    expect(JSON.stringify(nextSteps?.call)).not.toContain(own.ids[0]);
+    expect(nextSteps?.next).toContain("leave out one that does not");
   });
 
   it("a large set is the person's to size: counted, not listed", async () => {
@@ -567,8 +579,10 @@ describe("a session in a goal", () => {
     });
     expect(steps?.next).toContain("1 of 12 done.");
     expect(steps?.next).toContain("Do only as many as the person said");
-    expect(steps?.thenRecords).toBeUndefined();
-    expect(steps?.call?.arguments.subjectEntityId).toBe(own.ids[1]);
+    // Six named, five more: never all of them.
+    expect(steps?.records).toHaveLength(7);
+    expect(steps?.records?.[6]).toBe("5 more");
+    expect(steps?.call?.arguments.subjectEntityId).toBe("<id of one lead>");
   });
 
   it("following a playbook on a record is told the next one in its start reply", async () => {
