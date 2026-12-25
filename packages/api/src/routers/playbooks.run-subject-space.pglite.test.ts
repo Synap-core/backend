@@ -25,6 +25,11 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** What the playbook's owner was told. */
+    told: [] as Array<{
+      userId: string;
+      data: { title: string; body: string };
+    }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -104,6 +109,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: async () => null }),
 }));
 
+import { registerNotificationCreator } from "@synap/jobs/utils/notification-creator.js";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
 import {
@@ -202,6 +208,10 @@ beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
+  registerNotificationCreator((async (n: (typeof h.told)[number]) => {
+    h.told.push(n);
+    return randomUUID();
+  }) as never);
   registerPlaybookReadinessGate((async () => ({ ready: true })) as never);
   await q(
     `insert into users (id, email, name, user_type) values ($1,'a@x.test','Me','human'), ($2,'b@x.test','Colleague','human'), ($3,'c@x.test','Stranger','human')`,
@@ -226,6 +236,7 @@ beforeAll(async () => {
 }, 180_000);
 
 beforeEach(async () => {
+  h.told.length = 0;
   for (const t of [
     "focus_sessions",
     "playbook_runs",
@@ -332,13 +343,25 @@ describe("onboard a client, wherever the client is kept", () => {
 });
 
 describe("what stays refused, and nothing starts", () => {
-  it("kept in a space a colleague of ours is not in: both say why", async () => {
+  it("kept in a space a colleague of ours is not in: both say why, and no request without the client is filed", async () => {
     await join(WORK, COLLEAGUE);
     const client = await thing(SALES);
     const why =
       /"Dupin" is kept in a space that not everybody in this space can read/;
     await expect(start(client)).rejects.toThrow(why);
-    await expect(activator(client)).rejects.toThrow(why);
+    expect(await activator(client)).toMatchObject({
+      status: "skipped",
+      reason: "subject_not_usable",
+    });
+    expect(h.told).toMatchObject([
+      {
+        userId: ME,
+        data: {
+          title: '"Onboard a client" was not started',
+          body: expect.stringMatching(why),
+        },
+      },
+    ]);
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
   });
@@ -347,8 +370,10 @@ describe("what stays refused, and nothing starts", () => {
     const client = await thing(THEIRS, { owner: STRANGER });
     await expect(start(client)).rejects.toThrow(/can’t be used in this space/);
     await expect(start(client)).rejects.not.toThrow(/Dupin/);
-    await activator(client).catch(() => undefined);
-    expect((await filed()).filter((r) => r.subjectId)).toEqual([]);
+    expect(await activator(client)).toMatchObject({ status: "skipped" });
+    expect(h.told).toHaveLength(1);
+    expect(JSON.stringify(h.told)).not.toContain("Dupin");
+    expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
   });
 
