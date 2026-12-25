@@ -91,7 +91,11 @@ import {
   loadRoomMaterial,
   MATERIAL_MAX,
 } from "./judge-material.js";
-import { keepHeldGrades, type HeldGradeNotice } from "../held-grade.js";
+import {
+  keepHeldGrades,
+  releaseHeldGrade,
+  type HeldGradeNotice,
+} from "../held-grade.js";
 import {
   SESSION_FACTS_VERB,
   isSessionFactCheck,
@@ -852,6 +856,7 @@ export async function gradeCriterionAsOwner(params: {
     rationale: params.rationale ?? null,
   });
   if (out.status !== "recorded") return { out, resumed: false };
+  await releaseHeldGrade(params.sessionId, params.criterionKey);
   const resumed = await resumeCheckGateIfMet({
     sessionId: params.sessionId,
     userId: params.userId,

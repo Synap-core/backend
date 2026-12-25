@@ -336,6 +336,8 @@ export const en = {
   "act.reply.readFailed": "Its question couldn’t be read.",
   "act.reply.noRoom":
     "The AI asked you a question, but its conversation couldn’t be found.",
+  "criterion.held.ai": "Could not be graded: AI unavailable",
+  "criterion.held.no_service": "Could not be graded: no AI service",
   "act.grade.ask": "Grade this check yourself:",
   "act.grade.pass": "Pass",
   "act.grade.fail": "Fail",
@@ -686,6 +688,8 @@ export const fr: Catalog<typeof en> = {
   "act.reply.readFailed": "Impossible de lire sa question.",
   "act.reply.noRoom":
     "L’IA vous a posé une question, mais sa conversation est introuvable.",
+  "criterion.held.ai": "Évaluation impossible : IA indisponible",
+  "criterion.held.no_service": "Évaluation impossible : aucun service d’IA",
   "act.grade.ask": "Évaluez ce contrôle vous-même :",
   "act.grade.pass": "Réussi",
   "act.grade.fail": "Échoué",

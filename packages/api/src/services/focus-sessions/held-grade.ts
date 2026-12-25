@@ -114,22 +114,23 @@ export async function keepHeldGrades(
   ].filter((k) => !graded.has(k));
   try {
     if (keys.length === 0) {
-      await db
-        .update(focusSessions)
-        .set({
-          metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) - ${HELD_GRADE_METADATA_KEY}::text`,
-        })
-        .where(eq(focusSessions.id, session.id));
+      await letGo(session.id);
       return undefined;
     }
-    if (missed.length === 0)
-      return before ? noticeOf({ ...before, keys }) : undefined;
+    if (before && missed.length === 0) {
+      const rest = { ...before, keys };
+      if (keys.length < before.keys.length) await store(session.id, rest);
+      return noticeOf(rest);
+    }
     const classes = missed.map((r) => r.failureClass!);
     const noService = classes.includes("no_service");
-    // A person or an agent asked again: the count of days starts anew only
-    // once the pod itself had given up.
-    const since =
-      before && !gaveUp(before, now) ? before.since : now.toISOString();
+    // The count starts anew once the pod had given up, or after a gap longer
+    // than any retry: it was waiting for credits, not trying.
+    const trying =
+      before &&
+      !gaveUp(before, now) &&
+      now.getTime() - Date.parse(before.at) < 2 * NO_SERVICE_LOOK_MS;
+    const since = trying ? before.since : now.toISOString();
     const held: HeldGrade = {
       keys,
       reason: describeAiFailure(classes[0]!, { advice: false }).message,
@@ -137,12 +138,7 @@ export async function keepHeldGrades(
       since,
       at: now.toISOString(),
     };
-    await db
-      .update(focusSessions)
-      .set({
-        metadata: mergeSessionMetadata({ [HELD_GRADE_METADATA_KEY]: held }),
-      })
-      .where(eq(focusSessions.id, session.id));
+    await store(session.id, held);
     await waitForGrade(session, classes, noService, now);
     return noticeOf(held);
   } catch (err) {
@@ -154,9 +150,58 @@ export async function keepHeldGrades(
   }
 }
 
+async function store(sessionId: string, held: HeldGrade): Promise<void> {
+  await db
+    .update(focusSessions)
+    .set({
+      metadata: mergeSessionMetadata({ [HELD_GRADE_METADATA_KEY]: held }),
+    })
+    .where(eq(focusSessions.id, sessionId));
+}
+
+/** The person graded this one: it waits for no judge. The grade stands either way. */
+export async function releaseHeldGrade(
+  sessionId: string,
+  criterionKey: string
+): Promise<void> {
+  try {
+    const [row] = await db
+      .select({
+        id: focusSessions.id,
+        userId: focusSessions.userId,
+        workspaceId: focusSessions.workspaceId,
+        metadata: focusSessions.metadata,
+      })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .limit(1);
+    if (row && readHeldGrade(row.metadata)?.keys.includes(criterionKey)) {
+      await keepHeldGrades(row, [{ key: criterionKey, status: "recorded" }]);
+    }
+  } catch (err) {
+    logger.warn({ err, sessionId }, "a held grade was not released");
+  }
+}
+
+/** Nothing waits for the judge any more: the record goes. */
+async function letGo(sessionId: string): Promise<void> {
+  await db
+    .update(focusSessions)
+    .set({
+      metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) - ${HELD_GRADE_METADATA_KEY}::text`,
+    })
+    .where(eq(focusSessions.id, sessionId));
+}
+
+/**
+ * Has the pod tried long enough? Counted from the first failed try to the
+ * last, so weeks spent waiting for credits, when nobody is asked, are not
+ * tries. With no service there are no tries: the days themselves count.
+ */
 const gaveUp = (held: HeldGrade, now: Date): boolean =>
-  now.getTime() - Date.parse(held.since) >
-  (held.noService ? NO_SERVICE_GIVE_UP_MS : GIVE_UP_AFTER_MS);
+  held.noService
+    ? now.getTime() - Date.parse(held.since) > NO_SERVICE_GIVE_UP_MS
+    : Date.parse(held.at) - Date.parse(held.since) > GIVE_UP_AFTER_MS;
 
 /** One Wait per session, whatever its date: the one waiting serves them all. */
 async function waitForGrade(
@@ -212,24 +257,20 @@ export const regradeChecksWaitEffect: WaitEffectOutside = {
   // A grade moves no status by itself: it is not a link of a chain.
   moves: false,
   async run({ wait, now }) {
-    const read = async () => {
-      const [row] = await db
-        .select({
-          status: focusSessions.status,
-          workspaceId: focusSessions.workspaceId,
-          metadata: focusSessions.metadata,
-        })
-        .from(focusSessions)
-        .where(
-          and(
-            eq(focusSessions.id, wait.subjectId),
-            eq(focusSessions.userId, wait.userId)
-          )
+    const [session] = await db
+      .select({
+        status: focusSessions.status,
+        workspaceId: focusSessions.workspaceId,
+        metadata: focusSessions.metadata,
+      })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, wait.subjectId),
+          eq(focusSessions.userId, wait.userId)
         )
-        .limit(1);
-      return row;
-    };
-    const session = await read();
+      )
+      .limit(1);
     const held = readHeldGrade(session?.metadata);
     if (!session || !held) return { status: "lost", outcomeCode: "graded" };
     // Work that was called off is not graded.
@@ -247,14 +288,21 @@ export const regradeChecksWaitEffect: WaitEffectOutside = {
       }
     }
     const { evaluateSession } = await import("./evaluations/evaluate.js");
-    await evaluateSession({
+    const out = await evaluateSession({
       sessionId: wait.subjectId,
       userId: wait.userId,
       kinds: ["judge"],
       criterionKeys: held.keys,
     });
-    return readHeldGrade((await read())?.metadata)
-      ? { status: "again", afterSeconds: HELD_GRADE_RETRY_MS / 1000 }
-      : { status: "applied" };
+    if (
+      out.status === "evaluated" &&
+      out.results.some((r) => r.status === "skipped" && r.failureClass)
+    ) {
+      return { status: "again", afterSeconds: HELD_GRADE_RETRY_MS / 1000 };
+    }
+    // Graded now, or not the judge's any more (the person graded it, a gate's
+    // own check did, the criterion was withdrawn).
+    await letGo(wait.subjectId);
+    return { status: "applied" };
   },
 };

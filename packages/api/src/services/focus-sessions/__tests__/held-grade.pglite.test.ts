@@ -94,7 +94,10 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { readHeldGrade } from "@synap-core/types/focus-sessions";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
-import { evaluateSession } from "../evaluations/evaluate.js";
+import {
+  evaluateSession,
+  gradeCriterionAsOwner,
+} from "../evaluations/evaluate.js";
 import { loadOpenRequiredWork } from "../close-not-done.js";
 import {
   GIVE_UP_AFTER_MS,
@@ -296,6 +299,31 @@ describe("it is graded again", () => {
     expect(asked).toBe(0);
   });
 
+  it("the person's own grade ends it, with no call", async () => {
+    const id = await session();
+    await grade(id);
+    await gradeCriterionAsOwner({
+      sessionId: id,
+      userId: USER,
+      criterionKey: "audit",
+      verdict: "fail",
+    });
+    expect(await held(id)).toBeNull();
+    asked = 0;
+    expect(await due(id, HELD_GRADE_RETRY_MS + 1000)).toBe("superseded");
+    expect(asked).toBe(0);
+  });
+
+  it("a criterion withdrawn meanwhile ends it, with no call", async () => {
+    const id = await session();
+    await grade(id);
+    await q(`update focus_sessions set criteria = '[]' where id = $1`, [id]);
+    asked = 0;
+    expect(await due(id, HELD_GRADE_RETRY_MS + 1000)).toBe("fired");
+    expect(asked).toBe(0);
+    expect(await held(id)).toBeNull();
+  });
+
   it("empty credits wait for the AI to be back, not for a date", async () => {
     const id = await session();
     h.judge = NO_CREDITS;
@@ -303,11 +331,24 @@ describe("it is graded again", () => {
     expect((await waitsOf(id))[0]!.until_ref).toBe("ai:available");
   });
 
+  it("weeks of waiting for credits are not tries: it is still graded", async () => {
+    const id = await session();
+    await grade(id);
+    h.judge = VERDICT("pass");
+    expect(await due(id, 3 * GIVE_UP_AFTER_MS)).toBe("fired");
+    expect(await grades(id)).toEqual([{ verdict: "pass" }]);
+  });
+
   it("an outage that never ends is given up, and stays said", async () => {
     const id = await session();
     await grade(id);
+    const first = new Date(Date.now() - GIVE_UP_AFTER_MS - 60_000);
+    await q(
+      `update focus_sessions set metadata = jsonb_set(metadata, '{heldGrade,since}', to_jsonb($2::text)) where id = $1`,
+      [id, first.toISOString()]
+    );
     asked = 0;
-    expect(await due(id, GIVE_UP_AFTER_MS + 60_000)).toBe("superseded");
+    expect(await due(id, HELD_GRADE_RETRY_MS + 1000)).toBe("superseded");
     expect((await waitsOf(id))[0]!.outcome_code).toBe("gave_up");
     expect(asked).toBe(0);
     expect(await held(id)).not.toBeNull();

@@ -987,6 +987,24 @@ describe("A criterion's grade — once, in the rail", () => {
     }
   });
 
+  it("a check the AI could not grade offers the owner's own grade, with no ask filed", () => {
+    seen.signals = [owedHere];
+    render(<CriterionGrade sessionId={SESSION_ID} criterionKey="audit" held />);
+    expect(buttons.map((b) => b.children)).toEqual([
+      "Pass",
+      "Fail",
+      "Add a note",
+    ]);
+    calls.length = 0;
+    buttons.find((b) => b.children === "Pass")!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.grade",
+        { sessionId: SESSION_ID, criterionKey: "audit", verdict: "pass" },
+      ],
+    ]);
+  });
+
   it("draws nothing for a criterion with no grade waiting on the person", () => {
     seen.signals = [owedHere, criterionSlot, criterionSlotOpenAsk];
     expect(

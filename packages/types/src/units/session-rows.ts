@@ -12,6 +12,7 @@ import {
   isDeliverableDelivered,
   type DeliverableFacts,
 } from "./deliverable.js";
+import { readHeldGrade } from "../focus-sessions/held-grade.js";
 import { deriveSlotKeys } from "./outcome.js";
 
 /**
@@ -77,6 +78,8 @@ export interface CriterionRow {
   /** The CURRENT verdict (the pod picks it: a person's wins); null = not checked yet. */
   verdict: CriterionVerdict;
   required: boolean;
+  /** Its AI judge could not run (`readHeldGrade`): never read as "not checked". */
+  held?: "ai" | "no_service";
 }
 
 /** Criteria + the current evaluation per criterion → one row each. */
@@ -89,13 +92,19 @@ export function criterionRows(
   evaluations: ReadonlyArray<{
     criterionKey: string;
     verdict: "pass" | "fail" | "unmeasured";
-  }>
+  }>,
+  /** The session's metadata: which checks wait for the AI. */
+  metadata?: unknown
 ): CriterionRow[] {
+  const waits = readHeldGrade(metadata);
   const byKey = new Map(evaluations.map((e) => [e.criterionKey, e.verdict]));
   return criteria.map((c) => ({
     key: c.key,
     statement: c.statement,
     verdict: byKey.get(c.key) ?? null,
     required: c.required !== false,
+    ...(waits?.keys.includes(c.key) && !byKey.has(c.key)
+      ? { held: waits.noService ? ("no_service" as const) : ("ai" as const) }
+      : {}),
   }));
 }

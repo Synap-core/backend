@@ -343,9 +343,12 @@ export function NeedsYouSection({
 export function CriterionGrade({
   sessionId,
   criterionKey,
+  held = false,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** Its AI judge could not run: the owner may grade it with no ask filed. */
+  held?: boolean;
 }) {
   const signals = useSessionSignals(sessionId);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
@@ -354,6 +357,15 @@ export function CriterionGrade({
   const row = signalId
     ? sessionAskRows(read).find((r) => r.key === signalId)
     : undefined;
+  // Only once the read says no ask of it waits: one set of buttons, never two.
+  if (!row && held && signals.data)
+    return (
+      <CriterionVerdict
+        sessionId={sessionId}
+        criterionKey={criterionKey}
+        onSettled={() => {}}
+      />
+    );
   if (!row || row.detail?.kind !== "ask") return null;
   // Answered here: gone until a read newer than the answer says otherwise.
   if (answeredAt !== null && answeredAt >= signals.dataUpdatedAt) return null;

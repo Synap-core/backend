@@ -417,7 +417,11 @@ export function SessionBody({
   const evaluation = session.continuation.evaluation;
   const criteria =
     evaluation.status === "ok"
-      ? criterionRows(evaluation.criteria, evaluation.evaluations)
+      ? criterionRows(
+          evaluation.criteria,
+          evaluation.evaluations,
+          session.metadata
+        )
       : [];
   // The criteria the rail grades: those it shows before "Show all". Any
   // further one keeps its grade in Needs you, so no grade is hidden.
@@ -1492,7 +1496,9 @@ function CriteriaSection({
           const mark = r.verdict
             ? VERDICT_MARK[r.verdict]
             : { icon: CircleDashed, tone: "text-foreground/45" };
-          const word = resolveStatusLabel(r.verdict ?? "pending");
+          const word = r.held
+            ? objectViewsT()(`criterion.held.${r.held}`)
+            : resolveStatusLabel(r.verdict ?? "pending");
           return (
             <>
               <RowMark icon={mark.icon} tone={mark.tone} />
@@ -1509,7 +1515,11 @@ function CriteriaSection({
                   </span>
                 </p>
                 {gradeIn && graded.has(r.key) && r.verdict !== "pass" && (
-                  <CriterionGrade sessionId={gradeIn} criterionKey={r.key} />
+                  <CriterionGrade
+                    sessionId={gradeIn}
+                    criterionKey={r.key}
+                    held={r.held !== undefined}
+                  />
                 )}
               </div>
             </>
