@@ -74,6 +74,13 @@ export const MESSAGE_WAKE_META_KEY = "messageWake";
 export const HOLDER_WAKE_META_KEY = "holderWake";
 
 /**
+ * The answers the slot's agent already has (`session-wake-waits.ts`
+ * `recordAnswerReached`): `{ [slot name]: answeredAt }`. Server-owned: a
+ * forged one would keep a blocked run from being woken on the answer.
+ */
+export const ANSWER_REACHED_META_KEY = "answerReached";
+
+/**
  * The `focus_sessions.metadata` keys ONLY the server writes, because the
  * server decides on them: an intent that answers an ask by itself, the reads
  * revoked at close, the propose-only governance of a playbook run, the client
@@ -117,6 +124,7 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   START_STANDING_META_KEY,
   MESSAGE_WAKE_META_KEY,
   HOLDER_WAKE_META_KEY,
+  ANSWER_REACHED_META_KEY,
   "run",
   DEV_LOOP_METADATA_KEY,
   CHECK_GATE_METADATA_KEY,
