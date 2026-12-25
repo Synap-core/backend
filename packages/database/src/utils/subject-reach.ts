@@ -30,11 +30,11 @@ export type SubjectReach =
   /** Another space's own, or the person cannot read it. */
   | "elsewhere";
 
-/** The people of a space: its members and its owner. */
+/** The people of a space: who holds a member row, and them with its owner. */
 async function peopleOf(
   database: Pick<typeof Db, "select">,
   workspaceId: string
-): Promise<Set<string>> {
+): Promise<{ members: Set<string>; all: Set<string> }> {
   const [members, owners] = await Promise.all([
     // An agent holds no seat: it acts through its person's.
     database
@@ -52,7 +52,9 @@ async function peopleOf(
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId)),
   ]);
-  return new Set([...members, ...owners].flatMap((r) => (r.id ? [r.id] : [])));
+  const ids = (rows: Array<{ id: string | null }>) =>
+    new Set(rows.flatMap((r) => (r.id ? [r.id] : [])));
+  return { members: ids(members), all: ids([...members, ...owners]) };
 }
 
 export async function subjectReachInSpace(
@@ -75,7 +77,7 @@ export async function subjectReachInSpace(
     return "usable";
   if (!workspaceId || !entity.workspaceId) return "elsewhere";
 
-  const here = await peopleOf(database, workspaceId);
+  const { members, all: here } = await peopleOf(database, workspaceId);
 
   const wears = (where: Parameters<typeof and>[0]) =>
     database
@@ -92,7 +94,7 @@ export async function subjectReachInSpace(
   // A role stamped here: every member reads its wearer (`facetLensMemberWhere`:
   // by a member row, so an owner without one does not).
   if (
-    members.some((m) => m.id === userId) &&
+    members.has(userId) &&
     (await wears(eq(entityFacets.workspaceId, workspaceId))).length > 0
   )
     return "usable";
@@ -139,7 +141,8 @@ export async function spacesReadByAllOf(
   workspaceId: string,
   userId: string
 ): Promise<string[]> {
-  const people = new Set([userId, ...(await peopleOf(database, workspaceId))]);
+  const { all } = await peopleOf(database, workspaceId);
+  const people = new Set([userId, ...all]);
   const rows = await database
     .select({ id: workspaces.id })
     .from(workspaces)
