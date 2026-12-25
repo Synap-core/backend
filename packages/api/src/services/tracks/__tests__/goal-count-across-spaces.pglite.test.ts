@@ -418,14 +418,14 @@ describe("goals graded while a check counted one space are counted again, once",
     expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
     const grades = await gradesOf(w.sessionId);
     expect(grades.map((g) => g.verdict)).toEqual(["pass", "fail"]);
-    expect(grades[1]!.rationale).toContain(
-      "Counted again across the whole project"
-    );
+    const day = new Date().toISOString().slice(0, 10);
+    const said = `Measured again on ${day} across the whole project: counted 1; the bar is at most 0. Before, in one space only: 0.`;
+    expect(grades[1]!.rationale).toBe(said);
     const told = h.notices.filter((n) => n.type === "track.recounted");
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({ userId: OWNER, sourceId: w.trackId });
-    expect((told[0]!.data as { criteria: string }).criteria).toContain(
-      "No invoice is overdue"
+    expect((told[0]!.data as { lines: string }).lines).toBe(
+      `“No invoice is overdue”: ${said}`
     );
     expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
     expect(await gradesOf(w.sessionId)).toHaveLength(2);
@@ -457,21 +457,31 @@ describe("goals graded while a check counted one space are counted again, once",
     expect(h.notices.filter((n) => n.type === "track.recounted")).toEqual([]);
   });
 
-  it("a goal already ended is told, never reopened", async () => {
-    const w = await work((t) => [noneOverdue(t)], {
-      status: "closed",
-      runStatus: "closed",
-    });
+  it("a goal already reached is told once, with both numbers: not reopened, its grades untouched", async () => {
+    const reached = { status: "completed", runStatus: "closed" };
+    const w = await work((t) => [noneOverdue(t)], reached);
     await record(w.projectId, B, "overdue");
     await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
-    await recountGoalChecks();
+    // CONTROL: one reached rightly is not told, and not counted every hour.
+    const right = await work((t) => [noneOverdue(t)], reached);
+    await oldGrade(right, noneOverdue(right.trackId), "pass", 60);
+    expect(await recountGoalChecks()).toEqual({ recounted: 2, corrected: 1 });
+    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "pass",
+    ]);
     const { rows } = await q<{ status: string }>(
       `select status from project_tracks where id = $1`,
       [w.trackId]
     );
-    expect(rows[0]!.status).toBe("closed");
-    const [told] = h.notices.filter((n) => n.type === "track.recounted");
-    expect((told!.data as { next: string }).next).toContain("stays ended");
+    expect(rows[0]!.status).toBe("completed");
+    const told = h.notices.filter((n) => n.type === "track.recounted");
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ userId: OWNER, sourceId: w.trackId });
+    const data = told[0]!.data as { next: string; lines: string };
+    expect(data.next).toContain("stays reached");
+    expect(data.lines).toContain("counted 1;");
+    expect(data.lines).toContain("Before, in one space only: 0.");
   });
 
   it("a person's grade is left alone", async () => {

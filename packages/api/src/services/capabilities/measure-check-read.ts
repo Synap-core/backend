@@ -54,6 +54,9 @@ function defined<T extends Record<string, unknown>>(input: T): T {
   ) as T;
 }
 
+/** The read ran and no number can be trusted from it: never a failed read. */
+export class NotMeasurable extends Error {}
+
 /** The answer of one measure op, read as `userId` in `workspaceId`. */
 async function readOp(
   op: MeasureOp,
@@ -157,7 +160,7 @@ export async function runMeasureCheck(
     workspaceId: ctx.workspaceId,
   });
   const measured = measureValue(spec.op, answer, params);
-  if ("reason" in measured) throw new Error(measured.reason);
+  if ("reason" in measured) throw new NotMeasurable(measured.reason);
   const trackId = str(params.trackId);
   if (
     trackId &&
@@ -168,8 +171,8 @@ export async function runMeasureCheck(
     const { goalHoldsUnread } = await import("../lifecycle/board-lens.js");
     const profileSlug = str(params.profileSlug)!;
     if (await goalHoldsUnread({ profileSlug, trackId }, ctx)) {
-      throw new Error(
-        `"${spec.op}" could not count everything: this project holds "${profileSlug}" records that the owner of this run may not read.`
+      throw new NotMeasurable(
+        `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
       );
     }
   }

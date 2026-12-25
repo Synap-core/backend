@@ -67,6 +67,7 @@ import { executeCapability } from "../../capabilities/execute-capability.js";
 import {
   MEASURE_CHECK_VERB,
   describeMeasure,
+  describeRecount,
   isMeasureDetail,
 } from "../../capabilities/measure-check.js";
 import {
@@ -251,6 +252,25 @@ export function capabilityVerdict(
     verdict: "unmeasured",
     rationale: `The check could not run (${result.kind}): ${why}`,
   };
+}
+
+/** What a recount says: the number now beside the last one counted. */
+function recountRationale(
+  rows: readonly SessionEvaluationRow[],
+  key: string,
+  evidence: Record<string, unknown> | undefined,
+  why: string
+): string {
+  const before = rows
+    .filter((r) => r.criterionKey === key)
+    .map((r) => (r.evidence as { result?: unknown } | null)?.result)
+    .filter(isMeasureDetail)
+    .at(-1);
+  const now = evidence?.result;
+  return describeRecount(
+    before?.value ?? null,
+    isMeasureDetail(now) ? now : { reason: why }
+  );
 }
 
 /**
@@ -487,7 +507,7 @@ export async function evaluateSession(
       await record(c, verdict, {
         evaluatorId: verbId,
         rationale: params.recount
-          ? `Counted again across the whole project. ${rationale}`
+          ? recountRationale(rows, c.key, evidence, rationale)
           : rationale,
         ...(evidence ? { evidence } : {}),
       });
