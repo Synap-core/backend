@@ -274,6 +274,10 @@ import { NotificationService } from "../../../notifications/NotificationService.
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "../_middleware/grant-denial-code.js";
 import { registerCaptureRoutes } from "./capture.js";
+import { registerProjectsRoutes } from "./projects.js";
+import { registerTracksRoutes } from "./tracks.js";
+import { createProjectGoverned } from "../../../services/projects/create-project.js";
+import { startTrack } from "../../../services/tracks/tracks-service.js";
 import { materializeCompositeGraph } from "../../../utils/materialize-composite.js";
 import { dryRunCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
 import { fenceCaptureGraphOperations } from "../../../services/capture-agent/fenced-capture-graph.js";
@@ -310,12 +314,24 @@ const CRM = randomUUID();
 const BRAND = randomUUID(); // the owner's other space, never granted to the app
 const PERSON_KIND = randomUUID();
 const SESSION_BRAND = randomUUID();
+/** An existing project of the owner, in Brand. */
+const PROJECT_BRAND = randomUUID();
 
 interface Key {
   id: string;
   permissions: string[];
   workspaceIds: string[] | null;
 }
+/** Records, sessions, notes and links, whatever the place. */
+const PLANNER = [
+  "entity.*.read",
+  "entity.*.create",
+  "entity.*.update",
+  "relation.create",
+  "document.create",
+  "session.create",
+  "link.create",
+];
 const KEYS = {
   /** The CRM app's agent: records, sessions, their notes and kinds — in CRM only. */
   crm: {
@@ -355,6 +371,30 @@ const KEYS = {
       "document.create",
     ],
     workspaceIds: null,
+  },
+  /** The AI preset's shape again, with projects and goals in it. */
+  planner: {
+    id: randomUUID(),
+    permissions: [...PLANNER, "project.create", "track.create"],
+    workspaceIds: null,
+  },
+  /** The same, projects only. */
+  plannerNoGoals: {
+    id: randomUUID(),
+    permissions: [...PLANNER, "project.create"],
+    workspaceIds: null,
+  },
+  /** Everything `planner` holds, limited to CRM. */
+  plannerCrm: {
+    id: randomUUID(),
+    permissions: [...PLANNER, "project.create", "track.create"],
+    workspaceIds: [CRM],
+  },
+  /** Limited to CRM, and no project or goal either. */
+  plannerCrmNoGoals: {
+    id: randomUUID(),
+    permissions: PLANNER,
+    workspaceIds: [CRM],
   },
 } satisfies Record<string, Key>;
 type KeyName = keyof typeof KEYS;
@@ -408,6 +448,10 @@ beforeAll(async () => {
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'Brand launch','active')`,
     [SESSION_BRAND, OWNER, BRAND]
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Brand book','active')`,
+    [PROJECT_BRAND, OWNER, BRAND]
   );
   for (const k of Object.values(KEYS)) {
     // The act-as link a minted key carries: the app's agent acts for its person.
@@ -468,14 +512,20 @@ function app() {
   hub.use("/*", grantDenialCodeMiddleware as never);
   hub.use("/*", hubAuthMiddleware as never);
   registerCaptureRoutes(hub);
+  registerProjectsRoutes(hub);
+  registerTracksRoutes(hub);
   const root = new Hono();
   root.route("/api/hub", hub);
   return root;
 }
 
-const post = (key: KeyName, body: Record<string, unknown>) => {
+const post = (
+  key: KeyName,
+  body: Record<string, unknown>,
+  path = "/capture/graph"
+) => {
   const json = JSON.stringify(body);
-  return app().request("/api/hub/capture/graph", {
+  return app().request(`/api/hub${path}`, {
     method: "POST",
     headers: {
       authorization: `Bearer synap_${key}`,
@@ -878,6 +928,235 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
       "create_session"
     );
     expect(String(out.error)).toContain("session.create");
+  });
+});
+
+describe("a project and a goal: limited to spaces or not, scope held or not", () => {
+  /** A thing, its project, its goal, and the first session. */
+  const plan = {
+    workspaceId: CRM,
+    entities: [{ ref: "ada", profileSlug: "person", title: "Ada Lovelace" }],
+    projects: [{ ref: "p", name: "Ada renewal", subjectRef: "ada" }],
+    tracks: [{ ref: "g", name: "Ada renews", projectRef: "p" }],
+    sessions: [{ ref: "s", goal: "Call Ada", projectRef: "p", trackRef: "g" }],
+  };
+  const onlyProject = {
+    workspaceId: CRM,
+    entities: plan.entities,
+    projects: plan.projects,
+  };
+  const LIMITED = /limited to spaces/;
+  const NOT_ALLOWED = (key: string) =>
+    new RegExp(`grant does not allow "${key.replace(".", "\\.")}"`);
+
+  it("a plan: filed for review by a key with no space limit that holds both", async () => {
+    // Applied at once is governance's call: here it asks, as by default.
+    const res = await post("planner", plan);
+    const body = await json(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]!.terminal).toBe("pending");
+    expect(
+      opsOf(h.filed[0])
+        .map((o) => o.op)
+        .sort()
+    ).toEqual([
+      "create_entity",
+      "create_project",
+      "create_session",
+      "create_track",
+    ]);
+  });
+
+  it.each<[string, KeyName, Record<string, unknown>, string, RegExp]>([
+    [
+      "no limit, no goal scope: the whole plan, for its one goal step",
+      "plannerNoGoals",
+      plan,
+      "create_track",
+      NOT_ALLOWED("track.create"),
+    ],
+    [
+      "no limit, neither scope",
+      "verbsOnly",
+      onlyProject,
+      "create_project",
+      NOT_ALLOWED("project.create"),
+    ],
+    [
+      "limited, both scopes",
+      "plannerCrm",
+      onlyProject,
+      "create_project",
+      LIMITED,
+    ],
+    [
+      "limited, both scopes, a goal in a project that exists",
+      "plannerCrm",
+      {
+        workspaceId: CRM,
+        tracks: [{ ref: "g", name: "Goal", projectId: PROJECT_BRAND }],
+      },
+      "create_track",
+      LIMITED,
+    ],
+    ["limited, a `*`", "crmStar", onlyProject, "create_project", LIMITED],
+    [
+      "limited, neither scope",
+      "plannerCrmNoGoals",
+      onlyProject,
+      "create_project",
+      LIMITED,
+    ],
+  ])(
+    "a plan: %s, is refused whole, with the true reason",
+    async (_what, key, body, op, why) => {
+      const res = await post(key, body);
+      const out = await json(res);
+      expect(res.status, JSON.stringify(out)).toBe(403);
+      expect((out.step as { op: string }).op).toBe(op);
+      expect(String(out.error)).toMatch(why);
+      if (why !== LIMITED) expect(String(out.error)).not.toMatch(LIMITED);
+      expect(h.filed).toEqual([]);
+    }
+  );
+
+  it("a plan: a session that names an existing goal's project step is refused to a limited key", async () => {
+    const res = await post("plannerCrm", {
+      workspaceId: CRM,
+      sessions: [{ ref: "s", goal: "Call Ada", trackId: randomUUID() }],
+    });
+    expect(res.status).toBe(403);
+    expect(String((await json(res)).error)).toMatch(LIMITED);
+    expect(h.filed).toEqual([]);
+  });
+
+  it("other steps outside one space stay refused to a key with no limit, without saying it has one", async () => {
+    const res = await post("planner", {
+      workspaceId: CRM,
+      entities: plan.entities,
+      workspaces: [{ ref: "w", name: "New space" }],
+    });
+    const out = await json(res);
+    expect(res.status, JSON.stringify(out)).toBe(403);
+    expect((out.step as { op: string }).op).toBe("create_workspace");
+    expect(String(out.error)).toContain("without full access");
+    expect(String(out.error)).not.toMatch(LIMITED);
+  });
+
+  it("two scopes never add up: reaching everywhere with one, creating projects in CRM with the other", async () => {
+    const grant = {
+      scopes: [
+        {
+          permissions: ["entity.*.read", "entity.*.create"],
+          workspaceIds: null,
+        },
+        {
+          permissions: ["project.create", "track.create"],
+          workspaceIds: [CRM],
+        },
+      ],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    for (const op of [
+      { op: "create_project", ref: "p", name: "P" },
+      { op: "create_track", ref: "g", name: "G", projectId: PROJECT_BRAND },
+    ])
+      await expect(
+        fenceCaptureGraphOperations(
+          [op as never],
+          { workspaceId: CRM, bindingCount: 0 },
+          grant
+        ),
+        op.op
+      ).rejects.toThrow(
+        /outside the spaces, projects or records it is limited/
+      );
+  });
+
+  it("the dry run says what filing does", async () => {
+    const problems = async (key: KeyName) => {
+      const { permissions, workspaceIds } = KEYS[key] as Key;
+      const checked = await runWithGrant(
+        { scopes: [{ permissions, workspaceIds }], clientId: null } as never,
+        () =>
+          dryRunCaptureGraph(db as never, {
+            userId: OWNER,
+            workspaceId: CRM,
+            entities: plan.entities as never,
+            relations: [],
+            plan: { projects: plan.projects, tracks: plan.tracks } as never,
+          })
+      );
+      expect(checked.fenceRefusal).toBeUndefined();
+      return checked.planProblems.map((p) => p.op);
+    };
+    expect(await problems("planner")).toEqual([]);
+    expect(await problems("plannerNoGoals")).toEqual(["create_track"]);
+    expect(await problems("plannerCrm")).toEqual(["create_project"]);
+  });
+
+  // The two single acts, by their own REST door and as the MCP tools call it.
+  const single = {
+    project: {
+      path: "/projects",
+      body: { name: "Solo project" },
+      call: () =>
+        createProjectGoverned({
+          userId: OWNER,
+          agentUserId: AGENT,
+          door: "mcp",
+          name: "Solo project",
+        }),
+    },
+    goal: {
+      path: "/tracks",
+      body: { name: "Solo goal", projectId: PROJECT_BRAND },
+      call: () =>
+        startTrack({
+          name: "Solo goal",
+          projectId: PROJECT_BRAND,
+          actor: { userId: OWNER, agentUserId: AGENT, source: "mcp" },
+        }),
+    },
+  };
+  it.each<[keyof typeof single, KeyName, null | RegExp]>([
+    ["project", "planner", null],
+    ["goal", "planner", null],
+    ["project", "verbsOnly", NOT_ALLOWED("project.create")],
+    ["goal", "plannerNoGoals", NOT_ALLOWED("track.create")],
+    // The permission is there: the place is what refuses it, and it says so.
+    [
+      "project",
+      "plannerCrm",
+      /"project\.create" outside the spaces, projects or records it is limited to/,
+    ],
+    ["goal", "plannerCrm", /"track\.create" in workspace/],
+    ["project", "plannerCrmNoGoals", NOT_ALLOWED("project.create")],
+    ["goal", "plannerCrmNoGoals", NOT_ALLOWED("track.create")],
+  ])("one %s on its own door, key %s", async (what, key, refusal) => {
+    const { path, body, call } = single[what];
+    const res = await post(key, body, path);
+    const out = await json(res);
+    const { permissions, workspaceIds } = KEYS[key] as Key;
+    const tool = await runWithGrant(
+      { scopes: [{ permissions, workspaceIds }], clientId: null } as never,
+      call
+    ).then(
+      (r) => String(r.status),
+      (err: Error) => err.message
+    );
+    if (!refusal) {
+      expect(res.status, JSON.stringify(out)).toBeLessThan(300);
+      expect(out.status).toBe("proposed");
+      expect(tool).toBe("proposed");
+      expect(h.filed.map((f) => f.terminal)).toEqual(["pending", "pending"]);
+      return;
+    }
+    expect(res.status, JSON.stringify(out)).toBe(403);
+    expect(JSON.stringify(out).replaceAll('\\"', '"')).toMatch(refusal);
+    expect(tool).toMatch(refusal);
+    expect(h.filed).toEqual([]);
   });
 });
 
