@@ -386,7 +386,8 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
         where: eq(workspaces.id, acting.workspaceId),
         columns: { systemSlug: true, settings: true, archivedAt: true },
       });
-      if (!space || isSystemWorkspace(space) || space.archivedAt) {
+      void isSystemWorkspace;
+      if (!space) {
         return c.json(
           { error: "A new account cannot be added to this workspace" },
           400
@@ -397,7 +398,6 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
         body.discordUserId,
         {
           parentOwnerUserId: acting.userId,
-          seatWorkspaceId: acting.workspaceId,
           source: "discord",
           displayName: body.displayName,
         }
