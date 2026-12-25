@@ -114,15 +114,16 @@ async function backStampEventSession(
 
 /**
  * The subject when the run floor does not admit it: usable all the same
- * (`subjectReachInSpace`), or not, with the words for the run's owner. A
- * record is named only to an owner who reads it. No such record: null.
+ * (`subjectReachInSpace`), or not: `why` for the run's owner, who is told the
+ * record's name only when they read it, and `onRun`, the same without a name,
+ * for the run, which everybody of the space reads. No such record: null.
  */
 async function subjectOfAnotherSpace(
   id: string,
   at: { workspaceId: string; ownerId: string }
 ): Promise<
   | { usable: { id: string; properties: unknown } }
-  | { why: string; names: boolean }
+  | { why: string; onRun: string; names: boolean }
   | null
 > {
   if (!isUuid(id)) return null;
@@ -148,12 +149,15 @@ async function subjectOfAnotherSpace(
       })
     : "elsewhere";
   if (reach === "usable") return { usable: entity };
-  return reach === "private"
-    ? { why: subjectKeptPrivate(entity.title), names: true }
-    : {
-        why: "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
-        names: false,
-      };
+  if (reach === "private")
+    return {
+      why: subjectKeptPrivate(entity.title),
+      onRun: subjectKeptPrivate(null),
+      names: true,
+    };
+  const why =
+    "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.";
+  return { why, onRun: why, names: false };
 }
 
 export async function executePlaybookRun(
@@ -387,7 +391,7 @@ export async function executePlaybookRun(
       return {
         status: "skipped",
         reason: WORKER_SKIP_REASONS.subjectNotUsable,
-        message: other.why,
+        message: other.onRun,
       };
     }
     const subj = here ?? (other && "usable" in other ? other.usable : null);

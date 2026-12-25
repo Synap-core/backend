@@ -83,9 +83,10 @@ export async function subjectReachInSpace(
         )
       )
       .limit(1);
-  // A role stamped here: every member reads its wearer (`facetLensMemberWhere`).
+  // A role stamped here: every member reads its wearer (`facetLensMemberWhere`:
+  // by a member row, so an owner without one does not).
   if (
-    here.has(userId) &&
+    members.some((m) => m.id === userId) &&
     (await wears(eq(entityFacets.workspaceId, workspaceId))).length > 0
   )
     return "usable";

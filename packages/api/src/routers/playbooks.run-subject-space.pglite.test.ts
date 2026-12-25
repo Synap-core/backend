@@ -461,10 +461,14 @@ describe("what stays refused, and nothing starts", () => {
     const why =
       /"Dupin" is kept in a space that not everybody in this space can read/;
     await expect(start(client)).rejects.toThrow(why);
-    expect(await activator(client)).toMatchObject({
+    // Kept on the run, which our colleague reads: the reason, never the name.
+    const step = await activator(client);
+    expect(step).toMatchObject({
       status: "skipped",
       reason: "subject_not_usable",
+      message: expect.stringMatching(/not everybody in this space can read/),
     });
+    expect(JSON.stringify(step)).not.toContain("Dupin");
     expect(h.told).toMatchObject([
       {
         userId: ME,
@@ -487,6 +491,21 @@ describe("what stays refused, and nothing starts", () => {
     expect(JSON.stringify(h.told)).not.toContain("Dupin");
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
+  });
+
+  it("one its owner reads by no right, though it wears a role here: the space's owner holds no member row", async () => {
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [WORK, ME]
+    );
+    const client = await thing(THEIRS, { owner: STRANGER, roleIn: WORK });
+    expect((await rightsOn(client)).reads).not.toContain("me");
+    expect(await activator(client)).toMatchObject({
+      status: "skipped",
+      reason: "subject_not_usable",
+    });
+    expect(JSON.stringify(h.told)).not.toContain("Dupin");
+    expect(await filed()).toEqual([]);
   });
 
   it("a thing of the other space's own kind", async () => {
