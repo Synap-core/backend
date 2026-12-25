@@ -145,7 +145,14 @@ function draw(row: unknown, actions: ConnectionAction[]) {
   h.rows.current = [row];
   act(() => {
     root = createRoot(host);
-    root.render(<SourcePage connectionId={h.ID} actions={actions} />);
+    root.render(
+      <SourcePage
+        connectionIds={[h.ID]}
+        disconnectId="brk-1"
+        noSync={null}
+        actions={actions}
+      />
+    );
   });
 }
 const header = () =>

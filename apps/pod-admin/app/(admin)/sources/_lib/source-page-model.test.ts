@@ -74,7 +74,7 @@ const automated: IntakeRuleInput = {
 describe("sourceState", () => {
   it("keeps only this connection's rows", () => {
     const rows = [row(), row({ connectionId: "c-2" }), row({ kind: "event" })];
-    expect(connectionRows(rows, "c-1")).toHaveLength(2);
+    expect(connectionRows(rows, ["c-1"])).toHaveLength(2);
   });
 
   it("groups the caller's rows by connection, leaving out a row with none", () => {

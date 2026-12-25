@@ -171,9 +171,11 @@ export function sourceFailure(row: SyncRowInput): SourceFailureView {
 /** This connection's rows, in the provider's kind order. */
 export function connectionRows<T extends SyncRowInput>(
   rows: readonly T[],
-  connectionId: string
+  connectionIds: readonly string[]
 ): T[] {
-  return rows.filter((r) => r.connectionId === connectionId);
+  return rows.filter(
+    (r) => !!r.connectionId && connectionIds.includes(r.connectionId)
+  );
 }
 
 /** One of the caller's source connections, with its rows (one per kind). */
