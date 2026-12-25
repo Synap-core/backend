@@ -717,7 +717,7 @@ const aliasKey = (text: string): string =>
   fold(text)
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[.!\u2026]+$/, "");
+    .replace(/(?<![.!\u2026])[.!\u2026]+$/, "");
 
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
