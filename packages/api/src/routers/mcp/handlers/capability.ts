@@ -778,9 +778,6 @@ export const capabilityHandlers = {
         // told the agent WHAT kind of failure it was and nothing about where to
         // fix it, which is the same dead end the deny path had.
         ...(outcome.enable ? { enable: outcome.enable } : {}),
-        ...(outcome.enableProposal
-          ? { enableProposal: outcome.enableProposal }
-          : {}),
       });
     }
     return ok(outcome);

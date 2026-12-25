@@ -65,16 +65,6 @@ export const en = {
     "LinkedIn gave no id for the profile on file. Check the LinkedIn URL on this person’s record, then approve the message.",
   "proposals.cannotApplyYet.no_account":
     "No account is connected to send this from, so it was not sent. It is kept here to approve later. Accounts are connected in Sources.",
-  "proposals.cannotApplyYet.choose_account":
-    "It does not say which of your connected accounts to send this from. Say which one, and the request is made again for that account.",
-  "proposals.cannotApplyYet.choose_address":
-    "The email address to write to is not settled. Check it on this person’s record, then ask for the message again.",
-  "proposals.cannotApplyYet.no_send_right":
-    "The connected mailbox was not allowed to send mail. Allow it in Sources, then approve the message.",
-  "proposals.cannotApplyYet.no_sender":
-    "The pod cannot read the address of the connected mailbox, so it cannot say where this goes out from. Connect it again in Sources and allow seeing the address.",
-  "proposals.cannotApplyYet.no_subject":
-    "The connected mailbox cannot send a first email with its subject. Connect your Google account in Sources, then approve the message.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -252,16 +242,6 @@ export const fr: Catalog<typeof en> = {
     "LinkedIn n’a donné aucun identifiant pour le profil enregistré. Vérifiez l’URL LinkedIn sur la fiche de cette personne, puis approuvez le message.",
   "proposals.cannotApplyYet.no_account":
     "Aucun compte n’est connecté pour envoyer ce message : il n’est pas parti. Il est gardé ici pour être approuvé plus tard. Les comptes se connectent dans Sources.",
-  "proposals.cannotApplyYet.choose_account":
-    "Le message ne dit pas depuis lequel de vos comptes connectés l’envoyer. Dites lequel, et la demande sera refaite pour ce compte.",
-  "proposals.cannotApplyYet.choose_address":
-    "L’adresse e-mail à utiliser n’est pas claire. Vérifiez-la sur la fiche de cette personne, puis redemandez le message.",
-  "proposals.cannotApplyYet.no_send_right":
-    "La boîte connectée n’a pas l’autorisation d’envoyer des e-mails. Autorisez-la dans Sources, puis approuvez le message.",
-  "proposals.cannotApplyYet.no_sender":
-    "Le pod ne peut pas lire l’adresse de la boîte connectée et ne peut donc pas dire d’où part ce message. Reconnectez-la dans Sources en autorisant la lecture de l’adresse.",
-  "proposals.cannotApplyYet.no_subject":
-    "La boîte connectée ne peut pas envoyer un premier e-mail avec son objet. Connectez votre compte Google dans Sources, puis approuvez le message.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":

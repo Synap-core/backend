@@ -381,7 +381,6 @@ export async function resolveMessagingAccountForPlatform(
     where: (fields, { and, eq }) =>
       and(
         eq(fields.userId, userId),
-        eq(fields.status, "connected"),
         // The column is 'provider' (e.g. 'linkedin', 'gmail'); we resolve from
         // the proposal's `data.platform` which matches the same value.
         named

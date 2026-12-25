@@ -279,8 +279,7 @@ export async function resolveSendAccount(
       .where(
         and(
           eq(messagingAccounts.userId, channel.userId),
-          eq(messagingAccounts.externalId, wanted),
-          eq(messagingAccounts.status, "connected")
+          eq(messagingAccounts.externalId, wanted)
         )
       )
       .limit(1);
@@ -302,16 +301,13 @@ export async function resolveSendAccount(
   return rows.length === 1 ? rows[0]!.externalId : null;
 }
 
-/** The names of the owner's connected accounts on the channel's tool. */
-export async function connectedAccountNames(
+/** Has the channel's owner any connected account on its tool? */
+export async function hasConnectedAccount(
   channel: SendChannel
-): Promise<string[]> {
-  if (!channel.externalSource) return [];
-  const rows = await db
-    .select({
-      name: messagingAccounts.displayName,
-      externalId: messagingAccounts.externalId,
-    })
+): Promise<boolean> {
+  if (!channel.externalSource) return false;
+  const [row] = await db
+    .select({ id: messagingAccounts.id })
     .from(messagingAccounts)
     .where(
       and(
@@ -320,8 +316,8 @@ export async function connectedAccountNames(
         eq(messagingAccounts.status, "connected")
       )
     )
-    .limit(5);
-  return rows.map((r) => r.name || r.externalId);
+    .limit(1);
+  return !!row;
 }
 
 /** The property a person's id on a tool lives in: `linkedin` → `linkedinProviderId`. */
@@ -433,7 +429,7 @@ export type ChannelSendPlan =
  */
 export async function readChannelReach(args: {
   channel: SendChannel;
-  connector: Pick<MessagingConnector, "getProfile">;
+  connector: MessagingConnector;
   accountId: string;
   now?: Date;
 }): Promise<{ ok: true; attendee: string } | ChannelSendRefusal> {
@@ -529,7 +525,7 @@ export async function readChannelReach(args: {
  */
 export async function planChannelSend(args: {
   channel: SendChannel;
-  connector: Pick<MessagingConnector, "startChat" | "getProfile">;
+  connector: MessagingConnector;
   accountId: string;
 }): Promise<ChannelSendPlan> {
   const { channel, connector } = args;
