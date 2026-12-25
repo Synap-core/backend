@@ -394,11 +394,18 @@ export interface ReimportSummary {
   deletedInPod: number;
   /** Imported before under this root, absent from this run: never deleted. */
   missing: number;
+  /**
+   * Records an earlier run drew out of a file this run read again, neither
+   * linked nor drawn again: never deleted.
+   */
+  noLongerDrawn: number;
   rows: {
     changed: ReimportChangedRow[];
     moved: ReimportMovedRow[];
     deletedInPod: ReimportRow[];
     missing: ReimportRow[];
+    /** `path`: the file the record was drawn from. */
+    noLongerDrawn: ReimportRow[];
   };
 }
 
@@ -805,11 +812,13 @@ export function planReimport(args: {
       moved: movedRows.length,
       deletedInPod: deletedRows.length,
       missing: missing.length,
+      noLongerDrawn: 0,
       rows: {
         changed: changedRows.slice(0, REIMPORT_LIST_CAP),
         moved: movedRows.slice(0, REIMPORT_LIST_CAP),
         deletedInPod: deletedRows.slice(0, REIMPORT_LIST_CAP),
         missing: missing.slice(0, REIMPORT_LIST_CAP),
+        noLongerDrawn: [],
       },
     },
   };
@@ -1045,6 +1054,52 @@ export function settleAgainstPod(
 }
 
 /**
+ * The records the pod holds as drawn from a note this run read again
+ * (`fileByNoteRef`: note ref → its file) that no row of the run links: not
+ * matched as drawn before, not matched by name. A report only, each record
+ * once. `operations` are the settled ones.
+ */
+export function recordsNoLongerDrawn(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  drawnBefore: MatchedRecordEdges["drawnBefore"],
+  fileByNoteRef: ReadonlyMap<string, string>
+): ReimportRow[] {
+  const idOf = podIdsByRef(operations);
+  const seen = new Set(
+    operations.flatMap((op) =>
+      op.op === "create_entity" && op.existingEntityId
+        ? [op.existingEntityId]
+        : []
+    )
+  );
+  const rows: ReimportRow[] = [];
+  for (const [ref, path] of fileByNoteRef) {
+    const noteId = idOf(ref);
+    if (!noteId) continue;
+    for (const record of drawnBefore.get(noteId) ?? []) {
+      if (seen.has(record.id)) continue;
+      seen.add(record.id);
+      rows.push({ path, entityId: record.id, title: record.title });
+    }
+  }
+  return rows;
+}
+
+export function withNoLongerDrawn(
+  summary: ReimportSummary,
+  records: readonly ReimportRow[]
+): ReimportSummary {
+  return {
+    ...summary,
+    noLongerDrawn: records.length,
+    rows: {
+      ...summary.rows,
+      noLongerDrawn: records.slice(0, REIMPORT_LIST_CAP),
+    },
+  };
+}
+
+/**
  * A record the pod already held is not drawn from this run's note: the note
  * `mentions` it, never `derived_from` the other way. Run after every step that
  * links a row to an older record; `edges` are the pod's own around the matched
@@ -1243,6 +1298,9 @@ export function describeReimport(summary: ReimportSummary): string {
       : "",
     summary.missing > 0
       ? `${summary.missing} no longer in the folder (kept)`
+      : "",
+    summary.noLongerDrawn > 0
+      ? `${plural(summary.noLongerDrawn, "earlier record", "earlier records")} no longer drawn (kept)`
       : "",
   ].filter(Boolean);
   return parts.join(", ");

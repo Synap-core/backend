@@ -225,6 +225,8 @@ export interface DeepStructureStats {
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
   stats: DeepStructureStats;
+  /** Note refs (`src<i>`) imported without an answer from the model. */
+  unansweredNoteRefs?: string[];
   /**
    * The IS run facts across every answered structure call, folded by
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
@@ -770,6 +772,7 @@ export async function deepStructureImportItems(
   let itemsFailed = 0;
   const notStructured: string[] = [];
   const emptySkipped: string[] = [];
+  const unansweredNoteRefs: string[] = [];
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
@@ -823,6 +826,7 @@ export async function deepStructureImportItems(
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
       notStructured.push(itemName(items[i]));
+      unansweredNoteRefs.push(`src${i}`);
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -1347,6 +1351,7 @@ export async function deepStructureImportItems(
     operations,
     structureMeta,
     recordSourceFileByRef,
+    unansweredNoteRefs,
     stats: {
       itemsProcessed,
       itemsFailed,
