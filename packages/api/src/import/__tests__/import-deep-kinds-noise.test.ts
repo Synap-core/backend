@@ -234,6 +234,7 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
       "no-own-content": 0,
       "over-note-cap": 18,
       "restates-note": 0,
+      "section-limit": 0,
     });
     expect(drawn).toHaveLength(33);
     // The richest are kept: every idea with a field or a link.

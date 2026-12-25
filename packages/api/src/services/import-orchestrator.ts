@@ -82,6 +82,7 @@ import {
   deepStructureImportItems,
   makeGraphResolver,
   variantTitleKey,
+  type ImportFoldedRecord,
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
@@ -2410,7 +2411,9 @@ export class ImportOrchestrator {
       "no-own-content": 0,
       "over-note-cap": 0,
       "restates-note": 0,
+      "section-limit": 0,
     };
+    const extractedFolded: ImportFoldedRecord[] = [];
     let sectionCopiesRemoved = 0;
     let extractedWithoutExcerpt = 0;
     let extractedExcerptRejected = 0;
@@ -2510,6 +2513,7 @@ export class ImportOrchestrator {
         degradedByProfile[t] = (degradedByProfile[t] ?? 0) + n;
       for (const [r, n] of Object.entries(deep.stats.extractedDropped))
         extractedDropped[r as keyof typeof extractedDropped] += n;
+      extractedFolded.push(...(deep.stats.extractedFolded ?? []));
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
       extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
       extractedExcerptRejected += deep.stats.extractedExcerptRejected ?? 0;
@@ -2706,6 +2710,7 @@ export class ImportOrchestrator {
       degradedToNote,
       degradedByProfile,
       extractedDropped,
+      extractedFolded,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,

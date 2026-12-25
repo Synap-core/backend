@@ -160,7 +160,7 @@ describe("a fragment never becomes a long note's description", () => {
       knowledge("a", paymaster, "Paymaster needed for bundled transactions"),
       knowledge("b", landing, "Landing page not finished"),
     ]);
-    expect(out.stats.extractedDropped["restates-note"]).toBe(1);
+    expect(out.stats.extractedDropped["section-limit"]).toBe(1);
     expect(out.note.description).toBeUndefined();
   });
 

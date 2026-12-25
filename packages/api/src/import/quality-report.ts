@@ -258,6 +258,14 @@ function isCreate(
   return op.op === "create_entity";
 }
 
+/** Why a record was folded into its note, in the review's words (`extractedFolded`). */
+const FOLD_REASON_LABELS: Record<string, string> = {
+  "restates-note": "it restates the note",
+  "section-limit":
+    "another record of its section was kept, or its section is too short",
+  "over-note-cap": "past the note's record limit",
+};
+
 /**
  * Build a quality report from a proposed import graph.
  */
@@ -577,6 +585,32 @@ export function buildImportQualityReport(
       severity: "warn",
       message: `${restatements} record(s) restated their file's note and were folded into it.`,
       metric: restatements,
+    });
+  }
+  // Every record folded into its note, named with why: a fold that is only
+  // counted hides what a note did not give (round 27: a need and its options
+  // were lost in "34 record(s) restated their file's note").
+  const folded = Array.isArray(stats.extractedFolded)
+    ? stats.extractedFolded.filter(
+        (f): f is { title: string; file: string; reason: string } =>
+          typeof f === "object" &&
+          f !== null &&
+          typeof (f as { title?: unknown }).title === "string" &&
+          typeof (f as { file?: unknown }).file === "string" &&
+          typeof (f as { reason?: unknown }).reason === "string"
+      )
+    : [];
+  if (folded.length > 0) {
+    findings.push({
+      id: "folded-records",
+      severity: "info",
+      message: `${folded.length} record(s) drawn out of notes were folded into their note: ${listed(
+        folded.map(
+          (f) =>
+            `"${f.title}" (${f.file}: ${FOLD_REASON_LABELS[f.reason] ?? f.reason})`
+        )
+      )}.`,
+      metric: folded.length,
     });
   }
 
