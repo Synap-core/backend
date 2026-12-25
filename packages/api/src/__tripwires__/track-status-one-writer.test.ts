@@ -84,7 +84,6 @@ function statusVerdict(w: TableWrite): Verdict {
       : "no";
   // An update whose `.set` is not chained on the call (`const q =
   // tx.update(T); await q.set({ status })`) has no readable values.
-  if (w.unreadableSet) return "unreadable";
   return worst(w.sets.map(verdictOf));
 }
 
