@@ -46,6 +46,10 @@ import {
 } from "./market-source.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
 import {
+  provideShippedSystemSkills,
+  type ShippedSystemSkill,
+} from "./shipped-system-skills.js";
+import {
   loadSkillPackagesFromDisk,
   type SkillPackage,
 } from "../../routers/hub-protocol/rest/skills.js";
@@ -263,11 +267,7 @@ async function keepEdited(
 }
 
 /** What the software ships now for one of Synap's own skills: its "catalog". */
-export function shippedSystemSkill(slug: string): {
-  version: string;
-  name: string;
-  words: Record<string, unknown>;
-} | null {
+function readShipped(slug: string): ShippedSystemSkill | null {
   for (const pkg of loadSkillPackagesFromDisk() ?? [])
     for (const file of pkg.files) {
       const stem = file.path.replace(/\.md$/, "");
@@ -281,6 +281,8 @@ export function shippedSystemSkill(slug: string): {
     }
   return null;
 }
+
+provideShippedSystemSkills(readShipped);
 
 /**
  * Seed/heal the baseline instruction skills as pod-wide `skills` rows. Safe to call on
