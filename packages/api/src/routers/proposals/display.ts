@@ -1768,8 +1768,10 @@ export async function enrichProposalsForDisplay(
         }
       : undefined;
     // A deletion is named by what its approval removes, as it is now, never
-    // by the name stored on the request (which may be another record's).
+    // by the name stored on the request (which may be another record's). A row
+    // withheld above (its record is not the viewer's to read) gets no name.
     const deletedName =
+      rows[idx] !== inputRows[idx] ||
       !(isDeleteProposal(row, request) || isDeletion(row)) ||
       !deletesItsTarget(row)
         ? undefined
