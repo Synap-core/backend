@@ -505,17 +505,22 @@ export function ungradedAtClose(
   };
 }
 
-/** {@link ungradedAtClose} in words: `closed`, or before it (the refusal). */
+/**
+ * {@link ungradedAtClose} in words. `page`: where the closed session is seen;
+ * `null` before the close (the refusal). Closed, the person is told the grades
+ * are on their way: an AI said "three checks stay unmeasured" while two were
+ * being graded, and one passed 8 seconds later (25 Dec 2026).
+ */
 export function ungradedLine(
   work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">,
-  closed: boolean
+  page: string | null
 ): string | null {
   const { byPod, byNobody } = ungradedAtClose(work);
   const parts = [
     ...(byPod.length > 0
       ? [
-          closed
-            ? `The pod grades these now, once: ${byPod.join(", ")}. A fail stays on the record, and nobody works on it unless the session is reopened.`
+          page !== null
+            ? `The pod grades these now, once: ${byPod.join(", ")}. Tell the person that ${byPod.length === 1 ? "this check is" : `these ${byPod.length} checks are`} being graded right now and that the result will be on the session's page, ${page}; never call ${byPod.length === 1 ? "it" : "them"} open or unmeasured. A fail stays on the record, and nobody works on it unless the session is reopened.`
             : `Closed anyway, the pod grades these once: ${byPod.join(", ")}. A fail then stays on the record: grade them now if you want to act on it.`,
         ]
       : []),
@@ -601,7 +606,7 @@ export function notDoneAtCloseError(
     "or close again with `reason` saying why it is done anyway (MCP synap_complete_session, or Hub POST /focus-sessions/:id/complete): the reason is posted in the session room"
   );
   const waiting = describeWaiting(work.waiting);
-  const ungraded = ungradedLine(work, false);
+  const ungraded = ungradedLine(work, null);
   return Object.assign(
     new Error(
       `Not closed: the session still owes required work — ${parts.join(" — ")}. ` +

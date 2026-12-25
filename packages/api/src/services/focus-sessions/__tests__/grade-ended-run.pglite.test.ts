@@ -445,6 +445,12 @@ describe("a session an agent closes itself", () => {
     expect(JSON.stringify(out)).toContain(
       "The pod grades these now, once: pairs-only."
     );
+    // The person hears that a grade is on its way, and where it will be.
+    expect(JSON.stringify(out)).toContain(
+      "this check is being graded right now"
+    );
+    expect(JSON.stringify(out)).toContain(`/open/${id}`);
+    expect(JSON.stringify(out)).toContain("never call it open or unmeasured");
     expect(await work()).toEqual([id]);
     expect(await grades(id)).toEqual([
       { criterion_key: "pairs-only", verdict: "pass" },
