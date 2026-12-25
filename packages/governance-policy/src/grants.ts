@@ -20,4 +20,5 @@ export {
   assertPermissions,
   DEFAULT_KEY_TTL_DAYS,
   resolveKeyExpiry,
+  NO_SPACE_ID,
 } from "@synap-core/types/grants";

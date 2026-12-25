@@ -37,6 +37,7 @@ import {
   KEY_USES,
   MAX_GRANT_PERMISSIONS,
   meetScope,
+  NO_SPACE_ID,
   parsePlace,
   PlaceError,
   pinningWithin,
@@ -66,6 +67,13 @@ export const GrantInputSchema = z.object({
     .array(z.string().uuid())
     .min(1, "Name at least one space, or leave spaces out for every space.")
     .max(64)
+    // The pod place's reserved id (decision 097415a5) is an app's alone,
+    // written by the app consent (`GrantRepository.attachMany` checks it);
+    // a person's or an AI's key never names it.
+    .refine((ids) => !ids.includes(NO_SPACE_ID), {
+      message:
+        "That is no space: a key of a person or an AI names real spaces.",
+    })
     .optional(),
   projectIds: z
     .array(z.string().uuid())
@@ -260,11 +268,13 @@ export interface OwnGrantPart {
   permissions: string[];
   /**
    * `pod`: reads everywhere in the pod (an app's pod-wide reads, decision
-   * e1b59d38 "B"); `spaces`: only in `spaces` (none = nowhere); `anywhere`:
-   * not limited to spaces (a person's or an AI's own key).
+   * e1b59d38 "B"); `podPlace`: writes at the pod place, the rows in no space
+   * (an app's, decision 097415a5); `spaces`: only in `spaces` (none =
+   * nowhere); `anywhere`: not limited to spaces (a person's or an AI's own
+   * key).
    */
-  place: "pod" | "spaces" | "anywhere";
-  /** The spaces of a `spaces` part, named; empty for `pod` and `anywhere`. */
+  place: "pod" | "podPlace" | "spaces" | "anywhere";
+  /** The spaces of a `spaces` part, named; empty for every other place. */
   spaces: Array<{ id: string; name: string | null }>;
   /** Further limits within the place, or null for none. */
   projectIds: string[] | null;
@@ -310,6 +320,7 @@ export function describeOwnGrant(
     try {
       const parsed = parsePlace(scope, holder);
       if (parsed.kind === "pod") place = "pod";
+      else if (parsed.kind === "podPlace") place = "podPlace";
       else if (parsed.kind === "unbounded") place = "anywhere";
       else if (parsed.kind === "spaces") spaceIds = parsed.ids;
       // A project place names no space: `spaces` with none, its projects in

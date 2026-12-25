@@ -36,7 +36,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { documents, entities } from "@synap/database/schema";
+import { documents, entities, views } from "@synap/database/schema";
 import { grantOfScope, runWithGrant } from "@synap/database";
 import type { GrantScope } from "@synap/governance-policy/grants";
 import { AccessContext, scopedDb } from "./index.js";
@@ -339,5 +339,51 @@ describe("the shared channel and session helpers honour the grant", () => {
     expect(
       await ids(proposals, proposals.id, w, { permissions: ["entity.read"] })
     ).toEqual([]);
+  });
+});
+
+// The POD PLACE (decision 097415a5): a scope pinned to `[NO_SPACE_ID]` reads
+// the rows in NO space and nothing else; a scope pinned to spaces never reads
+// a row in no space; the reserved id beside a space reads nothing. Views have
+// no space reach beyond their own column, so the clause is all there is.
+// (The control, the reserved id read as a space id: `IN (nil)`, no row.)
+describe("the pod place in the read clause", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  const IN_A = randomUUID();
+  const IN_B = randomUUID();
+  const IN_POD = randomUUID();
+  const mine = new Set([IN_A, IN_B, IN_POD]);
+
+  beforeAll(async () => {
+    await q(
+      `insert into views (id, name, type, user_id, workspace_id, updated_at) values
+         ($1, 'a', 'table', $4, $5, now()), ($2, 'b', 'table', $4, $6, now()), ($3, 'pod', 'table', $4, null, now())`,
+      [IN_A, IN_B, IN_POD, ALICE, WA, WB]
+    );
+  });
+
+  const read = async (workspaceIds: string[]) => {
+    const clause = grantReadClause(views, {
+      permissions: ["view.read"],
+      workspaceIds,
+    });
+    const rows = (await (h.db as any)
+      .select({ id: views.id })
+      .from(views)
+      .where(clause)) as Array<{ id: string }>;
+    return rows.map((r) => r.id).filter((id) => mine.has(id));
+  };
+
+  it("a space-pinned scope never reads a row in no space", async () => {
+    expect(await read([WA])).toEqual([IN_A]);
+    expect((await read([WA, WB])).sort()).toEqual([IN_A, IN_B].sort());
+  });
+
+  it("the pod place reads only the rows in no space", async () => {
+    expect(await read([NIL])).toEqual([IN_POD]);
+  });
+
+  it("the reserved id beside a space reads nothing", async () => {
+    expect(await read([WA, NIL])).toEqual([]);
   });
 });

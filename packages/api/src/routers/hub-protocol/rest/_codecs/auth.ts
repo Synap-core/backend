@@ -98,9 +98,9 @@ export const OwnGrantSchema = z
       z.object({
         permissions: z.array(z.string()),
         place: z
-          .enum(["pod", "spaces", "anywhere"])
+          .enum(["pod", "podPlace", "spaces", "anywhere"])
           .describe(
-            "`pod`: reads everywhere in the pod (an app's pod-wide reads); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
+            "`pod`: reads everywhere in the pod (an app's pod-wide reads); `podPlace`: writes at the pod place, the rows in no space (an app's); `spaces`: only in `spaces` (none = nowhere); `anywhere`: not limited to spaces."
           ),
         spaces: z.array(
           z.object({ id: z.string(), name: z.string().nullable() })

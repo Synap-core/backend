@@ -20,3 +20,18 @@ describe("GrantInputSchema.permissions", () => {
     ).toBe(false);
   });
 });
+
+describe("GrantInputSchema.workspaceIds: the pod place is an app's alone (decision 097415a5)", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  it("a person's or an AI's key never names the pod place's reserved id", () => {
+    const space = "7f1c2a4e-5b6d-4e8f-9a0b-1c2d3e4f5a6b";
+    const ok = (workspaceIds: string[]) =>
+      GrantInputSchema.safeParse({
+        permissions: ["entity.person.create"],
+        workspaceIds,
+      }).success;
+    expect(ok([space])).toBe(true);
+    expect(ok([NIL])).toBe(false);
+    expect(ok([space, NIL])).toBe(false);
+  });
+});

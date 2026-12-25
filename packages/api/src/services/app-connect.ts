@@ -101,6 +101,8 @@ import { isAgentCaller } from "./library/agent-door.js";
 import { assertPresencePass, type PresencePass } from "./presence/pass.js";
 import { AccessContext } from "../access/context.js";
 import { projectVisibleWhere } from "../access/project-visibility.js";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
+import { isPodOwner } from "../utils/workspace-role.js";
 import {
   addPermissionsToAccess,
   appAccessBeyond,
@@ -122,8 +124,12 @@ import {
   EVERYWHERE_IN_POD,
   grantScopesForAccess,
   liftApprovedRequests,
+  NO_SPACE_ID,
+  NO_SPACE_PLACE,
   pairsOfRequests,
   pairsWithin,
+  podPlaceWritesOf,
+  isPodPlaceWritePermission,
   expandAppAccess,
   parseAppAccess,
   parseRequestPlace,
@@ -220,7 +226,8 @@ export async function serializeAppsForAdmin(rows: readonly AppWithGrants[]) {
       ...row.grants.flatMap((g) => g.workspaceIds ?? []),
       ...(row.pendingRequest?.requests ?? []).map((r) => r.workspaceId),
       ...(row.app.approvedRequests ?? []).map((r) => r.workspaceId),
-    ].filter((id): id is string => id !== null);
+      // The pod place's reserved id is no space (decision 097415a5).
+    ].filter((id): id is string => id !== null && id !== NO_SPACE_ID);
   const spaceIds = [...new Set(rows.flatMap(spaceIdsOf))];
   const spaces =
     spaceIds.length > 0
@@ -513,9 +520,16 @@ async function writesBeyondOwner<T extends AppApprovedRequest>(
   const may = await spacesOwnerMayWriteIn(ownerUserId, [
     ...new Set(writes.flatMap((r) => (r.workspaceId ? [r.workspaceId] : []))),
   ]);
-  // A write is never given pod-wide: one with no space is always beyond.
-  return writes.filter(
-    (r) => r.workspaceId === null || !may.has(r.workspaceId)
+  // A write at the POD PLACE (decision 097415a5) is within the owner's own
+  // pod: theirs to give only when they OWN the pod, and only a write on its
+  // list. Read once, only when a pair names it.
+  const podPlace = (r: T) => r.scope === "podPlace" && r.workspaceId === null;
+  const ownsPod = writes.some(podPlace) && (await isPodOwner(ownerUserId));
+  // Any other write is never given pod-wide: one with no space is beyond.
+  return writes.filter((r) =>
+    podPlace(r)
+      ? !ownsPod || !isPodPlaceWritePermission(r.permission)
+      : r.workspaceId === null || !may.has(r.workspaceId)
   );
 }
 
@@ -537,11 +551,14 @@ export async function ownerGrantableNow(
     )
   );
   return approved.filter((r) =>
-    r.workspaceId === null
-      ? // A pod-wide read reads only what the person reads (grant ∩ floor).
-        isPodWideReadPermission(r.permission)
-      : readable.has(r.workspaceId) &&
+    r.scope === "podPlace" && r.workspaceId === null
+      ? // A pod-place write: the owner still owns the pod (`writesBeyondOwner`).
         !beyond.has(`${r.workspaceId} ${r.permission}`)
+      : r.workspaceId === null
+        ? // A pod-wide read reads only what the person reads (grant ∩ floor).
+          isPodWideReadPermission(r.permission)
+        : readable.has(r.workspaceId) &&
+          !beyond.has(`${r.workspaceId} ${r.permission}`)
   );
 }
 
@@ -572,6 +589,12 @@ export async function assertOwnerMayGrant(
  * (`isPodWideReadPermission`, decision e1b59d38 "B"): every write stays
  * pinned to a space. Run wherever an approval is checked (consent, the
  * `app/connect` executor, through `assertOwnerMayGrant`).
+ *
+ * A write at the POD PLACE (`scope: "podPlace"`, decision 097415a5) is a
+ * pair with no space too, and is refused here on purpose: this round only
+ * the consent's v2 access gives it (`connectOAuthAppAccess`, its executor
+ * checks the ceiling, never this), never the pairs of an `app/connect`
+ * request (`requestAccess`, `POST /apps/:id/connect`).
  */
 export function assertPodWideReadsOnly(
   requests: readonly AppApprovedRequest[]
@@ -966,6 +989,7 @@ export function grantsForPairs(
 ): GrantInput[] {
   const byWorkspace = new Map<string, Set<string>>();
   const podWide = new Set<string>();
+  const podPlace = new Set<string>();
   for (const r of approved) {
     let place: Place;
     try {
@@ -983,6 +1007,9 @@ export function grantsForPairs(
       }
       case "pod":
         podWide.add(r.permission);
+        break;
+      case "podPlace":
+        podPlace.add(r.permission);
         break;
       case "unbounded":
         // A write with no space: an app never holds one (dropped).
@@ -1003,6 +1030,10 @@ export function grantsForPairs(
   // writes nothing, so no write is ever checked against it.
   if (podWide.size > 0) {
     grants.push({ permissions: [...podWide] });
+  }
+  // ONE scope for the writes at the pod place (decision 097415a5), alone.
+  if (podPlace.size > 0) {
+    grants.push({ permissions: [...podPlace], workspaceIds: [NO_SPACE_ID] });
   }
   return grants;
 }
@@ -3182,6 +3213,13 @@ export interface AccessAskedItem {
   kindGroup: OAuthAppKindGroup | null;
   /** May it hold in All spaces (declared pod-wide AND a pod-wide read)? */
   allSpaces: boolean;
+  /**
+   * May it hold at the POD PLACE too (decision 097415a5): declared there by
+   * the app (`synap_requests[].podPlace`), a pod-place write, and the person
+   * owns the pod. Absent when not (an app that declares no pod place gets
+   * exactly the offer it got before).
+   */
+  podPlace?: true;
   /** Can the person give it anywhere? false: the "can't give" fold. */
   offerable: boolean;
 }
@@ -3192,6 +3230,11 @@ export interface AccessAsked {
   permissions: readonly string[];
   /** Of those, the ones it declared pod-wide (`synap_requests[].scope = "pod"`). */
   podWide: readonly string[];
+  /**
+   * Of those, the writes it declared at the pod place too
+   * (`synap_requests[].podPlace`, decision 097415a5). Absent = none.
+   */
+  podPlace?: readonly string[];
   reasons?: Readonly<Record<string, string>>;
   kindGroups?: readonly unknown[];
   /** `synap_templates`: the pre-tick of the write places. */
@@ -3217,6 +3260,15 @@ export interface AccessPlacesOffer {
     projects: NamedProject[];
     /** Write spaces made from a declared template: the pre-tick ([] = none). */
     suggestedSpaceIds: string[];
+    /**
+     * The POD PLACE row, "Your pod (outside any space)" (decision 097415a5):
+     * the asked writes the person may give there (declared there by the app,
+     * each a pod-place write, the person the pod's owner), first in the
+     * "changes things in" picker, UNTICKED by default. Sent back as
+     * `access.write.podPlace`. Absent when there is none to give (an app that
+     * declares no pod place, a person who is not the pod's owner).
+     */
+    podPlace?: string[];
   };
 }
 
@@ -3286,10 +3338,24 @@ export async function appAccessOffer(
   const allSpacesReads = permissions.filter(
     (p) => isReadPermission(p) && podWide.has(p) && isPodWideReadPermission(p)
   );
+  // The pod place (decision 097415a5): the writes declared there that are on
+  // its list, given only by the pod's owner (read only when one is declared).
+  const declaredPodPlace = new Set(asked.podPlace ?? []);
+  const podPlaceAsked = permissions.filter(
+    (p) =>
+      !isReadPermission(p) &&
+      declaredPodPlace.has(p) &&
+      isPodPlaceWritePermission(p)
+  );
+  const podPlaceWrites =
+    podPlaceAsked.length > 0 && (await isPodOwner(ownerUserId))
+      ? podPlaceAsked
+      : [];
   const groups = kindGroupIndex(asked.kindGroups ?? []);
   const items: AccessAskedItem[] = permissions.map((permission) => {
     const read = isReadPermission(permission);
     const allSpaces = allSpacesReads.includes(permission);
+    const podPlace = podPlaceWrites.includes(permission);
     return {
       permission,
       tier: read ? "read" : "write",
@@ -3299,9 +3365,10 @@ export async function appAccessOffer(
           : null,
       kindGroup: groups.get(permission) ?? null,
       allSpaces,
+      ...(podPlace ? { podPlace: true as const } : {}),
       offerable: read
         ? allSpaces || readSpaces.length > 0 || readProjects.length > 0
-        : writeSpaces.length > 0 || writeProjects.length > 0,
+        : podPlace || writeSpaces.length > 0 || writeProjects.length > 0,
     };
   });
   const reads = items.filter((i) => i.tier === "read");
@@ -3320,11 +3387,13 @@ export async function appAccessOffer(
         suggestedSpaceIds: writeSpaces
           .filter((s) => s.templateSlug && templates.includes(s.templateSlug))
           .map((s) => s.id),
+        ...(podPlaceWrites.length > 0 ? { podPlace: podPlaceWrites } : {}),
       },
     },
     ceiling: {
       permissions,
       allSpacesReads,
+      ...(podPlaceWrites.length > 0 ? { podPlaceWrites } : {}),
       pinnedReadSpaces: declaredReadSpaceIds,
       read: {
         spaces: readSpaces.map((s) => s.id),
@@ -3478,6 +3547,9 @@ function nameAppAccessWith(
     write: {
       spaces: access.write.spaces.map(names.space),
       projects: access.write.projects.map(names.project),
+      ...(podPlaceWritesOf(access).length > 0
+        ? { podPlace: [...podPlaceWritesOf(access)] }
+        : {}),
     },
   };
 }
@@ -3552,6 +3624,8 @@ async function describeBeyond(
           ? `changes in ${where} (you cannot edit there)`
           : `reading in ${where} (you cannot see it)`;
       }
+      case "not-pod-place":
+        return `${b.permission} in your pod, outside any space (the app did not ask for it there, or only the pod's owner may give it)`;
       default:
         return "something it did not ask for";
     }
@@ -3648,6 +3722,15 @@ function reconsentViewWith(
             name: names.project(p.where.id).name,
           },
         };
+      case "podPlace":
+        return {
+          permission: p.permission,
+          place: {
+            kind: "podPlace",
+            id: null,
+            name: resolvePlaceLabel(NO_SPACE_PLACE),
+          },
+        };
       default:
         return {
           permission: p.permission,
@@ -3702,6 +3785,7 @@ export async function askedOfConnection(app: {
       (p) => synapApp || !grantsDecision(p)
     ),
     podWide: client.requestedPodWide ?? [],
+    podPlace: client.requestedPodPlace ?? [],
     reasons: client.requestedReasons ?? {},
     kindGroups: client.requestedKindGroups ?? [],
     templates: client.requestedTemplates ?? [],
@@ -3717,6 +3801,11 @@ export interface FrozenAsked {
    * frozen before they were kept has none: no pinned read is approved.
    */
   templates: string[];
+  /**
+   * The writes it declared at the pod place (decision 097415a5). A proposal
+   * frozen before they were kept has none: no pod-place write is approved.
+   */
+  podPlace: string[];
 }
 
 /** Read a frozen `askedAccess` back, or null when it is not one. */
@@ -3730,8 +3819,9 @@ export function readFrozenAsked(raw: unknown): FrozenAsked | null {
   const permissions = list(r.permissions);
   const podWide = list(r.podWide);
   const templates = r.templates === undefined ? [] : list(r.templates);
-  return permissions && podWide && templates
-    ? { permissions, podWide, templates }
+  const podPlace = r.podPlace === undefined ? [] : list(r.podPlace);
+  return permissions && podWide && templates && podPlace
+    ? { permissions, podWide, templates, podPlace }
     : null;
 }
 
@@ -3817,6 +3907,7 @@ export async function connectOAuthAppAccess(args: {
     permissions: [...offer.ceiling.permissions],
     podWide: [...args.asked.podWide],
     templates: [...(args.asked.templates ?? [])],
+    podPlace: [...(args.asked.podPlace ?? [])],
   };
   // The old pairs ride along for every reader of a request (cards, timeline),
   // named; the v2 access is what the executor stores.

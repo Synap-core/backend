@@ -31,6 +31,7 @@ import {
   parseRequestPlace,
   pinnedReadsOf,
   placeSpaceIds,
+  podPlaceWritesOf,
   scopesWithinBound,
   summarizeGrant,
   type AppAccess,
@@ -43,7 +44,7 @@ import {
 } from "@synap/governance-policy/grants";
 
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
-import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isPodAdmin, isPodOwner } from "../../utils/workspace-role.js";
 import { readPodAppPolicy, trustHolds } from "../../services/pod-app-policy.js";
 import { isSynapApp, oauthKeyInstanceId } from "./config.js";
 import type { AppGrantRequest, StoredClient } from "./store.js";
@@ -225,14 +226,23 @@ export function intersectAppGrant(
   a: readonly AppGrantRequest[],
   b: readonly AppGrantRequest[]
 ): AppGrantRequest[] {
-  const inB = new Set(b.map((r) => `${r.workspaceId} ${r.permission}`));
+  // The pod place's pairs (`scope: "podPlace"`) are keyed apart from a
+  // pod-wide read's (both have no space), and keep their scope: without it a
+  // pair with no space that is a write is no place an app may hold.
+  const key = (r: AppGrantRequest) =>
+    `${r.scope === "podPlace" ? "podPlace" : r.workspaceId} ${r.permission}`;
+  const inB = new Set(b.map(key));
   const seen = new Set<string>();
   const out: AppGrantRequest[] = [];
   for (const r of a) {
-    const k = `${r.workspaceId} ${r.permission}`;
+    const k = key(r);
     if (!inB.has(k) || seen.has(k)) continue;
     seen.add(k);
-    out.push({ permission: r.permission, workspaceId: r.workspaceId });
+    out.push(
+      r.scope === "podPlace"
+        ? { permission: r.permission, workspaceId: null, scope: "podPlace" }
+        : { permission: r.permission, workspaceId: r.workspaceId }
+    );
   }
   return out;
 }
@@ -284,6 +294,12 @@ export async function appSignInReach(
   const { ownerGrantableNow } = await import("../../services/app-connect.js");
   const grantable = await ownerGrantableNow(app.ownerUserId, approved);
   const reach = new Set(await getUserWorkspaceIds(personUserId));
+  // The pod place is given only to the pod's owner (read once, only when a
+  // pair asks for it).
+  const personOwnsPod =
+    personUserId === app.ownerUserId &&
+    grantable.some((r) => r.scope === "podPlace") &&
+    (await isPodOwner(personUserId));
   return intersectAppGrant(
     approved,
     grantable.filter((r) => {
@@ -295,6 +311,10 @@ export async function appSignInReach(
           return personUserId === app.ownerUserId;
         case "spaces":
           return place.ids.every((id) => reach.has(id));
+        case "podPlace":
+          // The pod place (decision 097415a5) is the pod OWNER's own: their
+          // rows in no space, never handed to another member signing in.
+          return personUserId === app.ownerUserId && personOwnsPod;
         case "unbounded":
           return false; // an app never holds one
         case "projects":
@@ -406,6 +426,16 @@ export async function appSignInGrant(
       ? both(owner.readProjects, owner.readProjects, person.readProjects)
       : [];
   const pinned = pinnedReadsOf(a);
+  // The pod place (decision 097415a5): the pod OWNER's own rows in no space,
+  // so it holds only for the connection's own person who owns the pod NOW
+  // (read only when the access holds it); never another member signing in.
+  const podPlace = podPlaceWritesOf(a).filter(
+    (p) => !decides || !grantsDecision(p)
+  );
+  const ownsPod =
+    podPlace.length > 0 &&
+    personUserId === app.ownerUserId &&
+    (await isPodOwner(personUserId));
   const access = normalizeAppAccess({
     version: 2,
     permissions,
@@ -434,6 +464,7 @@ export async function appSignInGrant(
         owner.writeProjects,
         person.readProjects
       ),
+      ...(ownsPod ? { podPlace } : {}),
     },
   });
   return {

@@ -183,6 +183,8 @@ const LOOKALIKE = `https://content-studio.synap.live.evil.com${DOC}`;
 /** A Synap app that asks to read decisions everywhere (decision e1b59d38 B). */
 const DEVPLANE = `https://devplane.synap.live${DOC}`;
 const DECISIONS = "entity.decision.read";
+/** A Synap app that asks to create people at the POD PLACE too (097415a5). */
+const CHAT = `https://chat.synap.live${DOC}`;
 /** The cached document's hash (`oauth_clients.metadata_sha256`), v1. */
 const docSha = (clientId: string, version = 1) =>
   createHash("sha256").update(`${clientId}#${version}`).digest("hex");
@@ -215,6 +217,7 @@ const DECLARED: Record<string, string[]> = {
   [UNVERIFIED]: [READ, CREATE, APPROVE, PLAYBOOK_READ, PLAYBOOK_RUN],
   [LOOKALIKE]: [READ, CREATE, APPROVE],
   [DEVPLANE]: [READ, CREATE, DECISIONS],
+  [CHAT]: [READ, CREATE],
 };
 
 /** OWNER ticks Content OS + Ecosystem; Finance (theirs too) is left out. */
@@ -1072,6 +1075,145 @@ describe("a pod-wide read: asked in the document, ticked once, held with no spac
     expect(await livePairs(row.id)).toEqual([
       "Content OS:entity.person.create",
       "Content OS:entity.person.read",
+    ]);
+  });
+});
+
+// ─── the pod place (decision 097415a5) ──────────────────────────────────────
+
+describe("the pod place: a write the app declared there, given by the pod's owner", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  beforeAll(async () => {
+    // Its document declares people's CREATE at the pod place too
+    // (`synap_requests[].podPlace: true`, 0582).
+    await q(
+      `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes,
+         requested_permissions, requested_templates, requested_pod_place, metadata_fetched_at, metadata_expires_at, created_at)
+       values ($1, 'cimd', 'Chat', $2, '{}', $3, '{}', $4, now(), now() + interval '1 hour', now())`,
+      [CHAT, [callbackOf(CHAT)], DECLARED[CHAT], [CREATE]]
+    );
+  });
+
+  /** Reads and writes in Content OS; CREATE also at the pod place when asked. */
+  const accessOf = (podPlace: string[]) => ({
+    version: 2 as const,
+    permissions: [READ, CREATE],
+    read: { spaces: [CONTENT], projects: [] },
+    write: {
+      spaces: [CONTENT],
+      projects: [],
+      ...(podPlace.length > 0 ? { podPlace } : {}),
+    },
+  });
+
+  /** The full consent (v2 `access`) + the code exchange: the /token answer. */
+  async function connectWith(
+    person: string,
+    access: ReturnType<typeof accessOf>
+  ) {
+    const { redirectTo } = await decideOAuthAuthorization(
+      { ...params(CHAT), approve: true, access },
+      person,
+      { authenticated: true, userId: person } as never
+    );
+    const code = new URL(redirectTo).searchParams.get("code")!;
+    const res = await tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      client_id: CHAT,
+      redirect_uri: callbackOf(CHAT),
+      code_verifier: VERIFIER,
+    });
+    expect(res.status).toBe(200);
+    return res.body;
+  }
+
+  /** Every live scope of a key: its permissions and its space list. */
+  const liveScopes = async (keyId: string) =>
+    (
+      await q<{ permissions: string[]; workspace_ids: string[] | null }>(
+        `select permissions, workspace_ids from grants where api_key_id = $1 and revoked_at is null`,
+        [keyId]
+      )
+    ).rows
+      .map((g) => ({
+        permissions: [...g.permissions].sort(),
+        workspaceIds: g.workspace_ids,
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  const EXPECTED = [
+    { permissions: [CREATE, READ].sort(), workspaceIds: [CONTENT] },
+    { permissions: [CREATE], workspaceIds: [NIL] },
+  ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  it("the consent offers it to the pod's owner only; an app that declares none is offered as before", async () => {
+    const owner = await getOAuthConsentContext(params(CHAT), OWNER);
+    expect(owner.app?.access?.places.write.podPlace).toEqual([CREATE]);
+    const asked = owner.app?.access?.asked.permissions ?? [];
+    expect(asked.find((i) => i.permission === CREATE)?.podPlace).toBe(true);
+    expect(asked.find((i) => i.permission === READ)).not.toHaveProperty(
+      "podPlace"
+    );
+    // MEMBER is not the pod's owner: no pod place on their screen.
+    const member = await getOAuthConsentContext(params(CHAT), MEMBER);
+    expect(JSON.stringify(member.app?.access)).not.toContain("podPlace");
+    // An app whose document declares no pod place: no trace of it.
+    const old = await getOAuthConsentContext(params(VERIFIED), OWNER);
+    expect(JSON.stringify(old.app?.access)).not.toContain("podPlace");
+  });
+
+  let first: any;
+  it("minted: exactly what was ticked, the pod place in a scope of its own", async () => {
+    first = await connectWith(OWNER, accessOf([CREATE]));
+    const row = await keyRow(first.access_token);
+    expect(await liveScopes(row.id)).toEqual(EXPECTED);
+    expect(first.synap_grant).toContainEqual(
+      expect.objectContaining({
+        permission: CREATE,
+        workspaceId: null,
+        scope: "podPlace",
+        place: { kind: "podPlace" },
+      })
+    );
+    // Read on every request through the reach rule: the pod place stays.
+    const status = await apiKeyService.getApiKeyStatus(first.access_token);
+    const id = await resolveKeyIdentity((status as any).record);
+    expect(
+      id.grant?.scopes
+        .filter((s) => s.workspaceIds?.includes(NIL))
+        .map((s) => [...s.permissions])
+    ).toEqual([[CREATE]]);
+    // Writes stay where they were given: Finance never was.
+    const finance = await write(first.access_token, FINANCE);
+    expect(finance.decision).toMatchObject({ denied: true });
+    expect(finance.decision.reason).toMatch(/grant does not allow/);
+  });
+
+  it("a refresh keeps it", async () => {
+    const next = await refresh(first.refresh_token, CHAT);
+    expect(next.status).toBe(200);
+    const row = await keyRow(next.body.access_token);
+    expect(await liveScopes(row.id)).toEqual(EXPECTED);
+  });
+
+  it("a member who is not the pod's owner never gets it", async () => {
+    // Refused on the consent: not on offer to them.
+    await expect(connectWith(MEMBER, accessOf([CREATE]))).rejects.toThrow(
+      /Not on offer/
+    );
+    // Given without it, then stored with it behind the consent's back: the
+    // mint (on a refresh) still leaves it out.
+    const pair = await connectWith(MEMBER, accessOf([]));
+    await q(
+      `update apps set approved_access = $1::jsonb where owner_user_id = $2 and oauth_client_id = $3 and revoked_at is null`,
+      [JSON.stringify(accessOf([CREATE])), MEMBER, CHAT]
+    );
+    const next = await refresh(pair.refresh_token, CHAT);
+    expect(next.status).toBe(200);
+    const row = await keyRow(next.body.access_token);
+    expect(await liveScopes(row.id)).toEqual([
+      { permissions: [CREATE, READ].sort(), workspaceIds: [CONTENT] },
     ]);
   });
 });

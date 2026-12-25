@@ -28,7 +28,14 @@
  *               only a grant on every intent permits it.
  *               For `event`: data.family, the observation namespace the
  *               door read off its type (`event.ci.create`).
- *   workspace = the gate's workspaceId
+ *   workspace = the gate's workspaceId on a create, and whenever the gate
+ *               names a space. On any other write with no space named, WHERE
+ *               THE ROW LIVES NOW (`writeSpaceOf`): the stored entity, view
+ *               or document's space, null only when it sits in no space; a
+ *               row it cannot read stays unknown (undefined), which every
+ *               pinned scope refuses. Since the POD PLACE (decision
+ *               097415a5) a null space is a place a scope may hold
+ *               (`[NO_SPACE_ID]`), so "unknown" is never folded into "none".
  *   entity    = data.id / data.entityId
  *   projects  = WHERE THE ROW LIVES NOW, never where a caller says it is or
  *               sends it (app-permission plan 8189ae7c, W1, "the filing
@@ -57,12 +64,14 @@ import { isUuid } from "@synap-core/types/property-render";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
 import {
+  documents,
   entities,
   focusSessions,
   profiles,
   projects,
   projectTracks,
   relations,
+  views,
 } from "@synap/database/schema";
 import { grantRequestKey, grantRequestKeys } from "@synap/governance-policy";
 import {
@@ -143,7 +152,7 @@ export interface NamedGrantPermission {
  * that makes a NEW space has none to check, so the pin cannot narrow it (the
  * person ticked the permission in the spaces they gave, and an app's grant is
  * always pinned). A scope pinned to projects or objects never holds it (fail
- * closed: a new space belongs to neither).
+ * closed: a new space belongs to neither), nor does the pod place.
  */
 export function namedPermissionPermits(
   grant: KeyGrant,
@@ -161,6 +170,10 @@ export function namedPermissionPermits(
     // (access model B, `packages/types/src/grants/reach.ts`).
     const place = placeBeyondPodWideReads(scope);
     if (!place) return false;
+    // The pod place (decision 097415a5) never holds a named act: here null
+    // means "makes a new space", and the pod place never makes a space nor
+    // installs a package.
+    if (place.kind === "podPlace") return false;
     if (place.kind === "unbounded" || named.workspaceId === null) return true;
     return place.ids.includes(named.workspaceId);
   });
@@ -235,20 +248,35 @@ const str = (v: unknown): string | undefined =>
 /** The project-membership edge (utils/project-scope.ts `BELONGS_TO_PROJECT`). */
 const BELONGS_TO_PROJECT = "belongs_to_project";
 
-/** A stored entity's kind and the live projects it is filed in; undefined = no row. */
+/**
+ * A stored entity's kind, its space (null = in no space) and the live
+ * projects it is filed in; undefined = no row.
+ */
 async function storedEntity(
   entityId: string,
   withProjects: boolean
-): Promise<{ kind: string | undefined; projectIds: string[] } | undefined> {
+): Promise<
+  | {
+      kind: string | undefined;
+      workspaceId: string | null;
+      projectIds: string[];
+    }
+  | undefined
+> {
   const [row] = await db
-    .select({ slug: profiles.slug, type: entities.type })
+    .select({
+      slug: profiles.slug,
+      type: entities.type,
+      workspaceId: entities.workspaceId,
+    })
     .from(entities)
     .leftJoin(profiles, eq(entities.profileId, profiles.id))
     .where(eq(entities.id, entityId))
     .limit(1);
   if (!row) return undefined;
   const kind = row.slug ?? row.type ?? undefined;
-  if (!withProjects) return { kind, projectIds: [] };
+  const workspaceId = row.workspaceId ?? null;
+  if (!withProjects) return { kind, workspaceId, projectIds: [] };
   const filed = await db
     .select({ id: relations.targetEntityId })
     .from(relations)
@@ -261,10 +289,58 @@ async function storedEntity(
     );
   return {
     kind,
+    workspaceId,
     projectIds: [
       ...new Set(filed.map((f) => f.id).filter((id): id is string => !!id)),
     ],
   };
+}
+
+/**
+ * A stored view's or document's space (null = in no space); undefined = no
+ * row (or an id that is none).
+ */
+async function storedRowSpace(
+  subject: "view" | "document",
+  id: string
+): Promise<string | null | undefined> {
+  if (!isUuid(id)) return undefined;
+  const [row] =
+    subject === "view"
+      ? await db
+          .select({ workspaceId: views.workspaceId })
+          .from(views)
+          .where(eq(views.id, id))
+          .limit(1)
+      : await db
+          .select({ workspaceId: documents.workspaceId })
+          .from(documents)
+          .where(eq(documents.id, id))
+          .limit(1);
+  return row ? (row.workspaceId ?? null) : undefined;
+}
+
+/**
+ * The space a write's request is checked in (the module doc's `workspace`).
+ * A create lands where the gate says (null = in no space, as today). Any
+ * other write: the space the gate NAMES (a door that checks where a row goes,
+ * `assertKeyMayWrite` with the destination, names it), else where the row
+ * lives now (`stored`: undefined when no row was read). A gate that says null
+ * is believed only for a row that sits in no space: for a row in a space,
+ * null is either "the door forgot" or "it leaves for no space" (a move out),
+ * and neither may reach the pod place on that row's behalf (unknown, refused
+ * by every pinned scope, as a null was before the pod place).
+ */
+export function writeSpaceOf(
+  action: string,
+  gate: string | null | undefined,
+  stored: string | null | undefined
+): string | null | undefined {
+  if (action === "create") return gate ?? null;
+  if (typeof gate === "string" && gate.length > 0) return gate;
+  if (stored === undefined) return undefined;
+  if (stored === null) return null;
+  return gate === undefined ? stored : undefined;
 }
 
 /** A stored goal's project; undefined = no row. */
@@ -344,6 +420,9 @@ export async function grantRequestsForWrite(
   // Where the row lives now, read here (see the module doc): set for a
   // stored entity or session, else undefined (the door's own place).
   let storedProjectIds: string[] | null | undefined;
+  // Where the row lives (its space), read for a write that is no create
+  // (`writeSpaceOf`); undefined = not read or no row.
+  let storedSpace: string | null | undefined;
   if (subject === "entity") {
     const row = entityId
       ? await storedEntity(entityId, readsProjects)
@@ -354,6 +433,13 @@ export async function grantRequestsForWrite(
       convertsTo = requestedKind;
     if (row && readsProjects)
       storedProjectIds = row.projectIds.length ? row.projectIds : null;
+    storedSpace = row?.workspaceId;
+  } else if (
+    (subject === "view" || subject === "document") &&
+    entityId &&
+    action !== "create"
+  ) {
+    storedSpace = await storedRowSpace(subject, entityId);
   } else if (subject === "session" && entityId && readsProjects) {
     const project = await storedSessionProject(entityId);
     if (project !== undefined) storedProjectIds = project ? [project] : null;
@@ -398,7 +484,7 @@ export async function grantRequestsForWrite(
     subject,
     qualifier: qualifier ?? null,
     action,
-    workspaceId: input.workspaceId ?? null,
+    workspaceId: writeSpaceOf(action, input.workspaceId, storedSpace),
     entityId: entityId ?? null,
     projectIds,
   };
