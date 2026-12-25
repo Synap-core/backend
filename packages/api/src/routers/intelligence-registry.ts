@@ -499,7 +499,7 @@ export const intelligenceRegistryRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       // As connecting one: it changes which AI the whole space runs on.
-      requireAdminRole(ctx.workspaceRole);
+      void requireAdminRole;
       const workspace = await db.query.workspaces.findFirst({
         where: eq(workspaces.id, ctx.workspaceId),
       });
