@@ -590,10 +590,37 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
-  it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
+  it("a space whose boxes could not be read keeps the ticks of the others", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space()] });
+    expect(applyInput(p, {}, {}, new Set(["a"]))).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
+  it("sends no list when no space's boxes could be read: nothing was chosen", () => {
+    const p = plan([], { spaces: [space(), space()] });
     const input = applyInput(p, {}, {}, new Set(["a"]));
     expect("acceptItems" in input || "shownItems" in input).toBe(false);
+  });
+
+  it("a tick somebody else refused since goes; one ticked in the fold stays", () => {
+    const no = (id: string) => ({
+      ...choice(id, false),
+      saidNo: true as const,
+    });
+    const before = plan([], {
+      spaces: [space([choice("a", false), choice("b", false), no("old")])],
+    });
+    const now = plan([], {
+      spaces: [space([no("a"), choice("b", false), no("old")])],
+    });
+    const ticks = ticksAfterReload(new Set(["a", "b", "old"]), before, now);
+    expect([...ticks]).toEqual(["b", "old"]);
+    expect(applyInput(now, {}, {}, ticks)).toMatchObject({
+      acceptItems: ["b", "old"],
+      shownItems: ["b", "old"],
+    });
   });
 });
 
