@@ -1906,8 +1906,11 @@ export async function applyMarketInstall(
         // body the CALLER sent (RC4) is versioned by the hash of what it sent
         // (`applyTemplate`).
         ...(input.definition
-          ? { sentDefinition: input.definition }
-          : { catalogVersion: entry?.version ?? input.version ?? undefined }),
+          ? { sentDefinition: input.definition, applySentBody: true }
+          : {
+              catalogVersion: entry?.version ?? input.version ?? undefined,
+              fromCatalog: true,
+            }),
         identity: {
           packageSlug: pslug,
           ...(input.definition && input.version

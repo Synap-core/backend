@@ -30,6 +30,12 @@ import {
   planItemMoves,
   withoutItemsElsewhere,
 } from "./template-apply/template-item-moves.js";
+import {
+  catalogVersionNow,
+  mayBeOlder,
+  olderCatalogRefusal,
+  recordGiven,
+} from "./template-apply/given-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -38,6 +44,7 @@ import {
   eventRepository,
   readTemplateState,
   isPackOff,
+  isTemplateApplyUnfinished,
   upsertPack,
   withPack,
   hasTemplateRecord,
@@ -157,6 +164,8 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: boolean;
   /** See `ReconcileOptions.withinSpace`. */
   withinSpace?: boolean;
 }
@@ -246,6 +255,25 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // Finishing one from a catalog that may be behind what it was given: said,
+    // and nothing written. Updating a finished one stays the person's choice.
+    const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
+    const finished = stampIdentity
+      ? !!baseState?.version && !isTemplateApplyUnfinished(baseState)
+      : !!entry?.version && !entry.started && !entry.notAdded;
+    const offered = input.overlay?.version;
+    if (
+      input.fromCatalog &&
+      overlaySlug &&
+      !(finished && offered) &&
+      mayBeOlder({
+        slug: overlaySlug,
+        state: baseState,
+        recordedVersion: stampIdentity ? baseState?.version : entry?.version,
+        offered,
+      })
+    )
+      throw olderCatalogRefusal(overlaySlug);
     // A view that still sits in another template waits for the person there.
     const { moves } = await planItemMoves({
       workspaceId: composeTargetWorkspaceId,
@@ -281,6 +309,13 @@ export async function composeOntoBaseWorkspace(
         },
         { userId }
       );
+    if (overlaySlug && offered)
+      await recordGiven(composeTargetWorkspaceId, overlaySlug, {
+        version: offered,
+        catalog: input.fromCatalog
+          ? offered
+          : await catalogVersionNow(overlaySlug),
+      });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

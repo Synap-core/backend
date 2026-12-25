@@ -146,6 +146,7 @@ export async function reconcileInstalledPacks(opts: {
           slug,
           resolved,
           recordedVersion: entry.version,
+          state,
         })
       ) {
         out.push(unresolvedOverlay(slug, opts.catalog));

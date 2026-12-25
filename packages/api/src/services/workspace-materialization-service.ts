@@ -190,6 +190,8 @@ export interface MaterializeWorkspaceCoreInput {
    * present.
    */
   packageVersion?: string;
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: boolean;
   workspaceType?: "personal" | "agent" | "project" | "operational";
   createdBy?: "user" | "provisioning" | "plugin";
 }
@@ -284,6 +286,7 @@ export async function materializeWorkspaceCore(
         slug: input.packageSlug ?? selfSlug,
         version: input.packageVersion,
       },
+      fromCatalog: input.fromCatalog,
       ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     return {
@@ -312,6 +315,7 @@ export async function materializeWorkspaceCore(
       userId,
       definition,
       overlay: { slug: packSlug, version: input.packageVersion },
+      fromCatalog: input.fromCatalog,
     });
     return {
       status: "composed",
@@ -337,6 +341,7 @@ export async function materializeWorkspaceCore(
     templateName: input.templateName,
     packageSlug: input.packageSlug,
     packageVersion: input.packageVersion,
+    fromCatalog: input.fromCatalog,
     workspaceType: input.workspaceType,
     createdBy: input.createdBy,
     catalogSource,

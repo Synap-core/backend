@@ -1960,6 +1960,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    fromCatalog: true,
     itemChoicesMade: input.itemChoicesMade,
     withinSpace: input.withinSpace,
     identity: {

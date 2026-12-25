@@ -331,6 +331,8 @@ import {
   readSpaceTemplateItems,
 } from "./template-items.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
+import { catalogVersionNow } from "./given-version.js";
+import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { db as testDb } from "@synap/database";
 import { router } from "../../trpc.js";
 import { definitionEngineProcedures } from "../../routers/workspaces/definition-engine.js";
@@ -2277,5 +2279,186 @@ describe("a template installed fresh takes over items another one holds", () => 
       state: "active",
       version: "h-new",
     });
+  });
+});
+
+// ── A space ahead of the catalog this pod knows ────────────────────────────
+//
+// A new template file was sent twice. The first send built the space and its
+// layer 2 did not finish; the second one found the space, and applied the
+// PUBLISHED version instead of the file: the old playbooks came back.
+
+describe("a template sent again never goes back to the catalog's version", () => {
+  const send = (def: Record<string, unknown>) =>
+    hubApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(def),
+    });
+  /** In the catalog this pod knows: its row, and what it resolves to. */
+  async function published(slug: string, version = "old-1") {
+    publish({ slug, version, playbooks: ["Old way"] });
+    await q(`delete from cp_catalog_cache where slug = $1`, [slug]);
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version) values ($1,'template',$2,$2,$3)`,
+      [officialCatalogUrl(), slug, version]
+    );
+  }
+  const sent = (slug: string) =>
+    body({ slug, version: "new", playbooks: ["New way"] });
+  /** Sent once, over an older catalog, and its layer 2 stopped. */
+  async function stopped(slug: string) {
+    await published(slug);
+    h.failLayerTwo = true;
+    try {
+      expect((await send(sent(slug))).status).toBe(201);
+    } finally {
+      h.failLayerTwo = false;
+    }
+    const at = await theSpace(slug);
+    expect(at.state).toMatchObject({ state: "failed", failedLayer: 2 });
+    expect(await playbooksIn(at.id)).toEqual([]);
+    return at.id;
+  }
+
+  it.each([
+    ["with a version", (slug: string) => sent(slug)],
+    ["without one", (slug: string) => ({ ...sent(slug), _meta: { slug } })],
+  ])("the retry applies the file that was sent, %s", async (name, file) => {
+    const slug = `ahead-retry-${name.replace(/ /g, "-")}`;
+    const id = await stopped(slug);
+    expect((await send(file(slug))).status).toBe(201);
+    const after = await theSpace(slug);
+    expect(after.id).toBe(id);
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    expect(after.state).toMatchObject({
+      state: "active",
+      version: appliedPackageVersion(sent(slug)),
+    });
+  });
+
+  it("an update sent before this pod's catalog has it lands, and a third send changes nothing", async () => {
+    const slug = "ahead-update";
+    await published(slug);
+    await catalogTrpc().installFromCatalog({ slug });
+    const { id, state } = await theSpace(slug);
+    expect(state?.version).toBe("old-1");
+    expect((await send(sent(slug))).status).toBe(201);
+    expect(await playbooksIn(id)).toContain("New way");
+    const version = appliedPackageVersion(sent(slug));
+    expect((await theSpace(slug)).state).toMatchObject({
+      state: "active",
+      version,
+    });
+    const third = (await (await send(sent(slug))).json()) as any;
+    expect(third.workspace.outcome).toBe("unchanged");
+  });
+
+  it("the preview says what the send will do, not what the catalog holds", async () => {
+    const slug = "ahead-preview";
+    await published(slug);
+    await catalogTrpc().installFromCatalog({ slug });
+    const res = await hubApp().request("/packages/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sent(slug)),
+    });
+    expect(((await res.json()) as any).apply.action).toMatchObject({
+      kind: "resync",
+      reason: "stale",
+    });
+  });
+
+  it("finishing it from the catalog is refused while the catalog has nothing newer, and writes nothing", async () => {
+    const slug = "ahead-finish";
+    const id = await stopped(slug);
+    const before = (await theSpace(slug)).state;
+    h.resynced.length = 0;
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("Nothing was written"),
+    });
+    // Nor from the copy built into the image, which has no version.
+    h.catalog.set(slug, {
+      source: "bundle",
+      dependencies: [],
+      packageDefinition: body({ slug, version: "", playbooks: ["Old way"] }),
+      workspaceDefinition: body({ slug, version: "", playbooks: ["Old way"] }),
+    });
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.resynced).toEqual([]);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await theSpace(slug)).state).toEqual(before);
+
+    // Published since: newer than what the space was given.
+    publish({ slug, version: "newer-3", playbooks: ["Newest way"] });
+    await catalogTrpc().installFromCatalog({ slug, workspaceId: id });
+    expect(await playbooksIn(id)).toEqual(["Newest way"]);
+    expect((await theSpace(slug)).state).toMatchObject({
+      state: "active",
+      version: "newer-3",
+    });
+  });
+
+  it("an extension sent over an older catalog is not finished from it either", async () => {
+    const base = "ahead-pack-base";
+    await catalogTrpc().installFromCatalog(
+      (publish({ slug: base, version: "b-1", playbooks: [] }), { slug: base })
+    );
+    const { id } = await theSpace(base);
+    const slug = "ahead-pack";
+    await published(slug);
+    h.failLayerTwo = true;
+    try {
+      await send({ ...sent(slug), targetWorkspaceId: id });
+    } finally {
+      h.failLayerTwo = false;
+    }
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toThrow(/Nothing was written/);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await send({ ...sent(slug), targetWorkspaceId: id })).status).toBe(
+      201
+    );
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+  });
+
+  it.each([
+    ["the catalog has not moved: the approved file", "old-1", "New way"],
+    ["the catalog moved since: its version", "older-0", "Old way"],
+  ])("an approval, %s", async (name, then, expected) => {
+    const slug = `ahead-approve-${then}`;
+    // A space that holds the template from before this version was published.
+    await published(slug, "older-0");
+    await applyTemplate({
+      definition: body({ slug, version: "x", playbooks: [] }) as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      identity: { packageSlug: slug, packageVersion: "x", proposalId: slug },
+    });
+    const { id } = await theSpace(slug);
+    await published(slug);
+    expect(await catalogVersionNow(slug), name).toBe("old-1");
+    const definition = sent(slug);
+    await approve(
+      "workspace/create",
+      {
+        name: slug,
+        definition,
+        packageSlug: slug,
+        packageVersion: "new",
+        proposalId: slug,
+        createdBy: "provisioning",
+        source: "packages.apply",
+        catalogVersionThen: then,
+      },
+      null
+    );
+    expect(await playbooksIn(id)).toEqual([expected]);
   });
 });

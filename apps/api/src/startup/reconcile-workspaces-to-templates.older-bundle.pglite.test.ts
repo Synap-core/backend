@@ -338,6 +338,30 @@ describe("a pod the catalog has served", () => {
     expect(await broughtTo(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
   });
+
+  it.each([
+    ["offers what it offered then: left as it is", "h-new", [], ["crm"]],
+    ["has moved since: applied", "h-before", ["Catalog view"], []],
+  ])(
+    "a space given a version the catalog did not have, when the catalog %s",
+    async (_name, catalogThen, brought, left) => {
+      await listed("crm", "Catalog view");
+      const id = await spaceWith("crm", {
+        template: {
+          slug: "crm",
+          version: "h-sent",
+          state: "active",
+          at: "t0",
+          given: { crm: { version: "h-sent", catalog: catalogThen } },
+        },
+      });
+
+      await reconcileWorkspacesToTemplates();
+
+      expect(await broughtTo(id)).toEqual(brought);
+      expect(said(id)).toEqual(left);
+    }
+  );
 });
 
 /**

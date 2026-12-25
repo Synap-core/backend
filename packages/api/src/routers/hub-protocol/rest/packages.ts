@@ -727,12 +727,9 @@ export function registerPackagesRoutes(app: HubHono): void {
     const apply = await previewTemplateApply({
       userId,
       packageSlug,
-      // The version `/apply` would stamp: the hash of what was sent, never
+      // The version `/apply` converges to: the hash of what was sent, never
       // the caller's label (`appliedPackageVersion`, the same rule).
-      packageVersion:
-        body._meta?.version !== undefined
-          ? appliedPackageVersion(raw)
-          : undefined,
+      packageVersion: appliedPackageVersion(raw),
       proposalId: packageSlug,
       workspaceName: body.workspaceName,
       ...(composeTarget
@@ -1012,6 +1009,10 @@ export function registerPackagesRoutes(app: HubHono): void {
         alwaysRunLayerTwo: true,
         // Hashed over the RAW body: zod would strip fields the CP hashed.
         sentDefinition: raw,
+        // A `catalog` route's body is the catalog's own; any other was sent.
+        ...(namedRoute.kind === "catalog"
+          ? { fromCatalog: true }
+          : { applySentBody: true }),
         identity: {
           packageSlug: body._meta?.slug,
           packageVersion: body._meta?.version,

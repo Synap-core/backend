@@ -160,6 +160,13 @@ export interface TemplateState {
    */
   heldForDataChanges?: string[];
   heldForDataChangesUnreadable?: true;
+  /**
+   * Per template (the space's own, each extension), by slug: the version last
+   * given to this space, and the one the catalog offered at that moment
+   * (`null` = none; absent = it could not be read). That catalog version is
+   * never newer than what was given, so a start or a retry leaves it.
+   */
+  given?: Record<string, { version: string; catalog?: string | null }>;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }

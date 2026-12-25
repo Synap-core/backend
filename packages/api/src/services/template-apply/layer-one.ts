@@ -52,6 +52,12 @@ import {
   type TemplateApplyAction,
 } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import {
+  catalogVersionNow,
+  mayBeOlder,
+  olderCatalogRefusal,
+  recordGiven,
+} from "./given-version.js";
 
 const logger = createLogger({ module: "template-apply/layer-one" });
 
@@ -82,6 +88,16 @@ export interface LayerOneInput {
    * the pod's anonymous cache never sees) — then it re-syncs `definition`.
    */
   packageVersion?: string;
+  /**
+   * The caller sent `definition` to be applied, and this is its version: it is
+   * what a space that exists is re-synced to, whatever the catalog holds.
+   */
+  sentVersion?: string;
+  /**
+   * `definition` was read from the catalog (or, when it gave none, from the
+   * copy built into the image): a space given something newer is left as it is.
+   */
+  fromCatalog?: boolean;
   workspaceType?: "personal" | "agent" | "project" | "operational";
   linkedAgentId?: string;
   /** Audit field — who/what triggered this creation. */
@@ -298,6 +314,8 @@ export async function applyLayerOne(
     templateName,
     packageSlug,
     packageVersion,
+    sentVersion,
+    fromCatalog,
     workspaceType,
     linkedAgentId,
     createdBy = "user",
@@ -345,6 +363,32 @@ export async function applyLayerOne(
     }
   };
 
+  // What this space is given, beside what the catalog offers now.
+  const keepGiven = async (
+    workspaceId: string,
+    version: string | undefined,
+    offered?: string
+  ): Promise<void> => {
+    if (!packageSlug || !version) return;
+    await recordGiven(workspaceId, packageSlug, {
+      version,
+      catalog: fromCatalog
+        ? version
+        : (offered ?? (await catalogVersionNow(packageSlug))),
+    });
+  };
+  const ownVersion = sentVersion ?? packageVersion;
+
+  const findTarget = () =>
+    resolveTarget({
+      userId,
+      proposalId,
+      packageSlug,
+      workspaceName:
+        workspaceName ??
+        (definition as { workspaceName?: string }).workspaceName,
+    });
+
   return withWorkspaceProposalIdLock(userId, proposalId, async () => {
     let adopting = false;
     const target = adoptWorkspaceId
@@ -352,14 +396,7 @@ export async function applyLayerOne(
           adopting = t.adopting;
           return t.target;
         })
-      : await resolveTarget({
-          userId,
-          proposalId,
-          packageSlug,
-          workspaceName:
-            workspaceName ??
-            (definition as { workspaceName?: string }).workspaceName,
-        });
+      : await findTarget();
 
     if (
       input.withinSpace &&
@@ -394,8 +431,15 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+      }).catch(async (err: unknown) => {
+        // A build that stopped half way left a space: its retry must know what
+        // it was given too.
+        const left = await findTarget().catch(() => null);
+        if (left?.found) await keepGiven(left.workspaceId, ownVersion);
+        throw err;
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await keepGiven(result.workspaceId, ownVersion);
       await applyDeclaredStartPage({
         workspaceId: result.workspaceId,
         startPage: result.startPage,
@@ -438,12 +482,26 @@ export async function applyLayerOne(
     // applied (incident 2026-10-27: an approved CRM update ran layer 2 off the
     // 0.11 bundle, its playbooks never converged, and the stamp moved anyway).
     // With a version of its own, the caller's body is the one applied.
+    // A body SENT to be applied is applied, the second time too: the catalog
+    // this pod knows may be behind it (a retry right after a publish put the
+    // old playbooks back). So is one sent again when what the catalog offers
+    // may be older than what the space was given.
     const fresh = await resolveFresh(packageSlug);
+    const older =
+      !!packageSlug &&
+      mayBeOlder({
+        slug: packageSlug,
+        state: target.state,
+        recordedVersion: target.state?.version ?? target.state?.pendingVersion,
+        offered: fresh?.version ?? (fromCatalog ? packageVersion : undefined),
+      });
     const resolved =
-      fresh?.version !== undefined || packageVersion === undefined
-        ? fresh
-        : null;
-    const version = resolved?.version ?? packageVersion;
+      sentVersion !== undefined || (older && !fromCatalog)
+        ? null
+        : fresh?.version !== undefined || packageVersion === undefined
+          ? fresh
+          : null;
+    const version = resolved?.version ?? ownVersion;
     const action = planTemplateApply({
       target: { state: target.state },
       version,
@@ -465,6 +523,17 @@ export async function applyLayerOne(
 
     if (action.kind === "unchanged")
       return { workspaceId, created: false, outcome: "unchanged", action };
+
+    // Finishing or retrying from a catalog that may be behind the space: said,
+    // and nothing written. ("stale" is a finished space whose person asked for
+    // the catalog's version: that stays their choice.)
+    if (
+      older &&
+      fromCatalog &&
+      !adopting &&
+      !(action.kind === "resync" && action.reason === "stale")
+    )
+      throw olderCatalogRefusal(packageSlug!);
 
     if (action.kind === "resume-layer1") {
       if (input.withinSpace)
@@ -491,6 +560,7 @@ export async function applyLayerOne(
         onProgress,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
       });
+      await keepGiven(workspaceId, ownVersion, fresh?.version);
       await recordBirth(result.workspaceId, result.leftOut);
       await applyDeclaredStartPage({
         workspaceId: result.workspaceId,
@@ -521,6 +591,7 @@ export async function applyLayerOne(
     // also leaves "failed", which the finisher never overwrites; a layer 2 that
     // throws again re-marks it.
     await reopenFailedLayerTwo(workspaceId, userId, version);
+    await keepGiven(workspaceId, version, fresh?.version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
     const firstInstall =

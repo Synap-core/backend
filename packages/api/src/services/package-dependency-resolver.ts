@@ -1129,6 +1129,7 @@ async function ensureWorkspaceDependencyPresent(
         // Record the transitive overlay (e.g. grants on Operations) in the base's
         // `installedPacks`, so boot re-syncs its layers + playbooks.
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
       return record(presentButOff(err));
@@ -1175,6 +1176,7 @@ async function ensureWorkspaceDependencyPresent(
         userId,
         definition,
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
       return record(presentButOff(err));
@@ -1218,6 +1220,7 @@ async function ensureWorkspaceDependencyPresent(
     packageSlug: slug,
     // The catalog body is what layer one builds: its version names it.
     packageVersion: resolvedTemplate.version,
+    fromCatalog: true,
     templateId: slug,
     createdBy: "provisioning",
   });
