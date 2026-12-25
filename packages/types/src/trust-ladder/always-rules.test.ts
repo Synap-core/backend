@@ -51,16 +51,25 @@ describe("deriveAlwaysRuleOptions — the two levels", () => {
     expect(o.refused).toBeNull();
   });
 
-  it("a reopening may be allowed for good, and the offer says how wide that is", () => {
-    const o = deriveAlwaysRuleOptions({
-      ...UPDATE,
-      eventKey: "entity.transition",
-      governanceReason: "REOPENS_FINISHED",
-    });
-    expect(o.approve.map((x) => x.level)).toEqual(["agent", "pod"]);
-    expect(o.stillAsks).toBe(
-      "This covers every status move it may make, finishing and reopening included."
-    );
+  it("a reopening may be allowed for good; the offer says how wide, and never that publishing still asks", () => {
+    // A kind's done status may be "Published": a yes to its moves covers it.
+    const says = {
+      en: "This covers every status move it may make, finishing and reopening included.",
+      fr: "Cela couvre tout changement de statut qui lui est permis, y compris terminer et rouvrir.",
+    } as const;
+    for (const locale of ["en", "fr"] as const) {
+      const o = deriveAlwaysRuleOptions(
+        {
+          ...UPDATE,
+          eventKey: "entity.transition",
+          profileSlug: "post",
+          governanceReason: "REOPENS_FINISHED",
+        },
+        { locale }
+      );
+      expect(o.approve.map((x) => x.level)).toEqual(["agent", "pod"]);
+      expect(o.stillAsks).toBe(says[locale]);
+    }
   });
 
   it("the AI level is the trust ladder's narrowest grant, never a space", () => {
