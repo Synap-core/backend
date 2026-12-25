@@ -76,6 +76,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
+// The sign-in proof's mode, from the env: `enforce` only where a test says so.
+vi.mock("../../../services/presence/mode.js", async () =>
+  (
+    await import("../../../services/presence/__tests__/mode-double.js")
+  ).presenceModeDouble()
+);
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
@@ -145,10 +151,11 @@ async function request(
   kind: string,
   targetId: string,
   data: Record<string, unknown>,
-  over: { space?: string | null; createdBy?: string } = {}
+  over: { space?: string | null; agent?: string } = {}
 ): Promise<string> {
   const [targetType, proposalType] = kind.split("/") as [string, string];
   const id = randomUUID();
+  const agent = over.agent ?? AGENT;
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
      values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8::jsonb, '[]'::jsonb, now(), now())`,
@@ -158,13 +165,13 @@ async function request(
       targetType,
       targetId,
       over.space === undefined ? W : over.space,
-      over.createdBy ?? AGENT,
-      AGENT,
+      agent,
+      agent,
       JSON.stringify({
         targetType,
         targetId,
         changeType: proposalType,
-        sourceId: AGENT,
+        sourceId: agent,
         source: "agent",
         targetName: SECRET,
         summary: `Change ${SECRET}`,
@@ -373,7 +380,7 @@ describe("the record's owner, with no seat in the request's space", () => {
     });
     await as(KEEPER).approve({ proposalId: id });
     const { rows } = await q<Record<string, unknown>>(
-      `select p.status, p.reviewed_by, p.data->>'decidedAs' as "as", e.description
+      `select p.status, p.reviewed_by, p.data->>'decidedAs' as "as", e.preview
          from proposals p, entities e where p.id = $1 and e.id = $2`,
       [id, company]
     );
@@ -381,7 +388,7 @@ describe("the record's owner, with no seat in the request's space", () => {
       status: "approved",
       reviewed_by: KEEPER,
       as: "record-owner",
-      description: ASKED,
+      preview: ASKED,
     });
   });
 
@@ -411,6 +418,13 @@ describe("the record's owner, with no seat in the request's space", () => {
     await as(KEEPER).reject({ proposalId: no });
     expect(await statusOf(no)).toBe("rejected");
     const remove = await request("entity/delete", company, { id: company });
+    // The owner is asked to prove it is them, as anybody deciding a delete is.
+    vi.stubEnv("SYNAP_PRESENCE_PROOF", "enforce");
+    await expect(as(KEEPER).approve({ proposalId: remove })).rejects.toThrow(
+      "Confirm it is you"
+    );
+    expect(await statusOf(remove)).toBe("pending");
+    vi.stubEnv("SYNAP_PRESENCE_PROOF", "report");
     await as(KEEPER).approve({ proposalId: remove });
     expect(await statusOf(remove)).toBe("approved");
   });
@@ -499,15 +513,13 @@ describe("a pod admin", () => {
 describe("a long queue", () => {
   const SOLO = randomUUID();
   const S = randomUUID();
+  // SOLO's own agent files this queue.
+  const HELPER = randomUUID();
+  const here = { space: S, agent: HELPER };
   const files: Array<(i: number) => Promise<string>> = [
     async () => {
       const id = await record(SOLO);
-      return request(
-        "entity/update",
-        id,
-        { id, description: ASKED },
-        { space: S }
-      );
+      return request("entity/update", id, { id, description: ASKED }, here);
     },
     async () => {
       const id = await record(SOLO, { space: S });
@@ -515,35 +527,30 @@ describe("a long queue", () => {
         "facet/attach",
         id,
         { entityId: id, entityTitle: SECRET, profileSlug: "supplier" },
-        { space: S }
+        here
       );
     },
     async (i) =>
-      request(
-        "entity/create",
-        randomUUID(),
-        { title: `New ${i}` },
-        { space: S }
-      ),
+      request("entity/create", randomUUID(), { title: `New ${i}` }, here),
     async () =>
       request(
         "relation/create",
         randomUUID(),
         {
           sourceEntityId: await record(SOLO),
-          targetEntityId: await record(AGENT),
+          targetEntityId: await record(HELPER),
           type: "related_to",
         },
-        { space: S }
+        here
       ),
     async () => {
       const id = await record(SOLO);
-      return request("entity/delete", id, { id }, { space: null });
+      return request("entity/delete", id, { id }, { ...here, space: null });
     },
     // The record went after the request was filed for them.
     async () => {
       const gone = randomUUID();
-      return request("entity/update", gone, { id: gone }, { space: S });
+      return request("entity/update", gone, { id: gone }, here);
     },
   ];
   const everyPage = async () => {
@@ -587,10 +594,10 @@ describe("a long queue", () => {
       `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
       [SOLO]
     );
-    await q(`update users set created_by_user_id = $2 where id = $1`, [
-      AGENT,
-      SOLO,
-    ]);
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'helper@example.test', 'agent', $2)`,
+      [HELPER, SOLO]
+    );
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, 'S', $2, '{}'::jsonb)`,
       [S, SOLO]
@@ -623,4 +630,16 @@ describe("a long queue", () => {
     expect(after).toHaveLength(300);
     expect(JSON.stringify(after)).not.toContain("a record you cannot open");
   }, 120_000);
+
+  it("what their agent asked about somebody else's private record is not shown to them", async () => {
+    const id = await request(
+      "entity/update",
+      await record(KEEPER),
+      { description: ASKED },
+      here
+    );
+    const row = (await listed(SOLO)).find((r) => r.id === id)!;
+    expect(row.viewerCanReviewReason).toBe("record-only");
+    expect(JSON.stringify(row)).not.toContain("Quillfeather");
+  });
 });
