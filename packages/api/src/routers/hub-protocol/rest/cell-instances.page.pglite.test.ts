@@ -175,11 +175,12 @@ describe("a cell made through the Hub", () => {
       }
   });
 
-  it("is made at once where the person allows it, on a page they have", async () => {
+  // The switch a new pod starts with; without it no rule skips the question.
+  it("is made at once where the pod lets agents work inside it, on a page the person has", async () => {
     await q(
-      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, created_by, created_at)
-       values ($1,'agent',$2,'pod','action','cell.create','auto',$3,now())`,
-      [randomUUID(), AGENT, EDITOR]
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by, created_at)
+       values ($1,'any','pod','action','@internal','auto',$2,now())`,
+      [randomUUID(), `user:${COLLEAGUE}`]
     );
     try {
       const out = await ask(SHARED, AGENT);
