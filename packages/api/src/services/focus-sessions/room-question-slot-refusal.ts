@@ -6,9 +6,16 @@
  * new slot: see that file's docblock.
  */
 
+import type { RoomPostSlotRef } from "../messaging/room-post-kind.js";
+
 /** What a question's `slotLabel` names, checked BEFORE the post lands. */
 export type RoomQuestionSlotCheck =
-  | { status: "ok" }
+  /**
+   * `slotNames`: the label and key of the declared slot the question names —
+   * what its open card may be filed under (the post door edits that card).
+   * `slotRef`: that slot's key and ask version, stamped on the card.
+   */
+  | { status: "ok"; slotNames?: string[]; slotRef?: RoomPostSlotRef }
   /** Not the caller's session: the filing reports `not_found`, as before. */
   | { status: "not_owner" }
   | { status: "no_session" }

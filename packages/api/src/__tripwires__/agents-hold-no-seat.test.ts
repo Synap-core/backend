@@ -90,7 +90,6 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/services/signal/index.ts": 1,
   "api/src/services/template-apply/resolve-target.ts": 4,
   "api/src/services/workspace-creation-service.ts": 1,
-  "api/src/services/workspace-materialization-service.ts": 1,
   "api/src/trpc.ts": 1,
   "api/src/utils/resolve-chat-target.ts": 1,
   "api/src/utils/workspace-membership.ts": 1,

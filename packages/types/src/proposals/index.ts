@@ -549,6 +549,8 @@ export interface ProposalReviewGraph {
     /** In-graph entity ref (`entities[].ref`) the project is about. */
     subjectRef?: string;
     subjectEntityId?: string;
+    /** The pod project approval reuses; absent when it creates one. */
+    existingProjectId?: string;
     /** The pod's evidence verdict — `belowAgentFloor` is the reviewer marker. */
     evidence?: PlanProjectEvidence;
   }>;
@@ -1108,6 +1110,13 @@ export interface CompositeCreateEntityOp {
     externalId: string;
     url?: string | null;
     connectionId?: string | null;
+    /**
+     * What the source wrote into this record, as digests the declared-record
+     * refresh reads (`entity_external_links.sync_hash`): stamped on the link
+     * when the approval creates it, so a later source change can tell the
+     * source's own values from a person's edit.
+     */
+    syncHash?: string | null;
   }>;
 }
 
@@ -1596,6 +1605,11 @@ export interface CompositeCreateProjectOp {
    * not a plan (`isPlanOperation`).
    */
   resilient?: true;
+  /**
+   * Server-stamped on an import's project: the pod project of this name, which
+   * approval REUSES. Readers say "reuse", never "create".
+   */
+  existingProjectId?: string;
 }
 
 /**

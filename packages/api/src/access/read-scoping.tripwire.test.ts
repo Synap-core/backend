@@ -84,6 +84,12 @@ const SCOPING_HELPERS = [
   // floored read as unfloored. All seven view doors are separately pinned to
   // call it by `views.podwide-access.test.ts`.
   "assertViewAccess",
+  // THE view read predicate (utils/view-visibility.ts): a space view through
+  // `workspaceLensWhere` (listed below), a pod-personal view to its owner, an
+  // exposed view to its project's members. `views.list`, the board resolver
+  // and the board state door read through it; its own guard is
+  // services/whiteboards/scoped-board.pglite.test.ts.
+  "viewReadableWhere",
   "workspaceLensWhere",
   // THE pipeline lens conditions (`services/lifecycle/status-groups.ts`): a
   // kind's = `entityLensWhere` / `entityReadVisibleWhere` (+ project narrow),

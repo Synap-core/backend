@@ -321,9 +321,9 @@ function pctOf(
  *    actionable arm and above the calm ones.
  * 2. Something you can act on now outranks something you can only wait for,
  *    so a pending decision beats a blocker.
- * 3. An agent MEASURED at work (`agentAtWork`) outranks the asks it left,
- *    never a gate or a parked run (decision E2, 2026-10-27): its asks wait
- *    "until you can".
+ * 3. An agent MEASURED at work (`agentAtWork`) outranks the proposals it
+ *    left, never a gate, a parked run or a person deliverable owed from you
+ *    (decision E2, 2026-10-27): its proposals wait "until you can".
  */
 // Answers "whose turn is it"; `STATUS_TONE` answers "where in the lifecycle".
 // Two questions, two tables: never merge or twin them.
@@ -370,16 +370,11 @@ export function resolveUnitState(input: UnitStateInput): UnitStateView {
       rail: determinate(0),
     };
   }
-  // An agent MEASURED at work outranks the asks it left (decision E2,
-  // 2026-10-27): an owed ask or a pending proposal on a session an agent is
-  // working reads "asks you when you can", not "waiting on you"
-  // (`classifyOwedAsk`'s `working` fold, `@synap-core/types/needs-you`).
-  // Derived from live state, never from the lifecycle reading `running`
-  // (an older pod's "open" is not an agent at work). Only the two blocking
-  // arms above outrank it.
-  if (input.agentAtWork) {
-    return working();
-  }
+  // `owedFromYou` is the needs-you HEADLINE count: a person deliverable the
+  // rule keeps out of Working reaches the card here, so the card cannot read
+  // "working" on a session the rule lists as yours (`classifyOwedAsk`,
+  // `@synap-core/types/needs-you`). An agent-question ask is folded by the
+  // rule before it counts, so it never arrives here as owed.
   if ((input.owedFromYou ?? 0) > 0) {
     return {
       state: "needs_you",
@@ -387,6 +382,14 @@ export function resolveUnitState(input: UnitStateInput): UnitStateView {
       glyph: "person",
       rail: determinate(0),
     };
+  }
+  // An agent MEASURED at work outranks the proposals it left (decision E2,
+  // 2026-10-27): a pending proposal on a session an agent is working reads
+  // "asks you when you can", not "waiting on you". Derived from live state,
+  // never from the lifecycle reading `running` (an older pod's "open" is not
+  // an agent at work). Only the blocking arms above outrank it.
+  if (input.agentAtWork) {
+    return working();
   }
   if ((input.pendingDecisions ?? 0) > 0) {
     return {

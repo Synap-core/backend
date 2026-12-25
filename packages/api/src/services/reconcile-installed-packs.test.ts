@@ -29,6 +29,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     ),
   };
 });
+// Its own suite: installed-template.pglite.test.ts.
+vi.mock("./template-apply/installed-template.js", () => ({
+  installedForStart: async () => ({}),
+}));
 vi.mock(
   "./playbooks/reconcile-installed-playbooks.js",
   async (importOriginal) => ({

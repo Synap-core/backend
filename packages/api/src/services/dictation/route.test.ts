@@ -27,6 +27,7 @@ vi.mock("../../utils/intelligence-routing.js", () => ({
 }));
 
 import { transcribeSpeech } from "./route.js";
+import { SPEECH_WAIT_MS } from "./speech-queue.js";
 
 const POD = "service:transcription";
 const CLIP = {
@@ -196,6 +197,76 @@ describe("the pod's engine failing", () => {
     });
     await expect(run({ signal: cancel.signal })).rejects.toThrow();
     expect(h.cloud).not.toHaveBeenCalled();
+  });
+});
+
+describe("the line in front of the pod's engine", () => {
+  /** An engine whose clip answers are held open until released, in order. */
+  function slowEngine() {
+    const release: Array<() => void> = [];
+    podEngine(
+      () => new Promise<Response>((r) => release.push(() => r(heard())))
+    );
+    return release;
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it("a second dictation waits for the first instead of failing as busy", async () => {
+    const release = slowEngine();
+    const a = run();
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(1));
+    const b = run();
+    await settle();
+    expect(clipsToPod()).toHaveLength(1); // one at a time: b is in line
+    release[0]!();
+    expect(await a).toMatchObject({ engineId: POD });
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(2));
+    release[1]!();
+    expect(await b).toMatchObject({ engineId: POD });
+    expect(h.cloud).not.toHaveBeenCalled();
+  });
+
+  it("the default lane is instant: a dictation passes a waiting pack", async () => {
+    const release = slowEngine();
+    const running = transcribeSpeech({ userId: "u1" }, CLIP, { lane: "pack" });
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(1));
+    const done: string[] = [];
+    const pack = transcribeSpeech({ userId: "u1" }, CLIP, {
+      lane: "pack",
+    }).then(() => done.push("pack"));
+    await settle();
+    const dictation = run().then(() => done.push("dictation"));
+    await settle();
+    release[0]!();
+    await running;
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(2));
+    release[1]!();
+    await dictation;
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(3));
+    release[2]!();
+    await pack;
+    expect(done).toEqual(["dictation", "pack"]);
+  });
+
+  it("a clip that waits past its bound answers busy, and falls back as before", async () => {
+    const release = slowEngine();
+    const first = run();
+    await vi.waitFor(() => expect(clipsToPod()).toHaveLength(1));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      settings([], false);
+      const waiting = run();
+      await vi.advanceTimersByTimeAsync(SPEECH_WAIT_MS.instant);
+      expect(await waiting).toMatchObject({ ok: false, code: "engine_busy" });
+      settings([]); // cloud allowed: the cloud takes it
+      const viaCloud = run();
+      await vi.advanceTimersByTimeAsync(SPEECH_WAIT_MS.instant);
+      expect(await viaCloud).toMatchObject({ engineId: "provider:groq" });
+    } finally {
+      vi.useRealTimers();
+      release[0]!(); // the running clip ends: the slot is free for the next test
+      await first;
+    }
   });
 });
 

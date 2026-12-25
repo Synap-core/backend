@@ -27,6 +27,7 @@ import {
   listAccessRequests,
 } from "../services/access-requests/requests.js";
 import { rerunBlockedAutomations } from "../services/access-requests/rerun-blocked.js";
+import { closeQuestionsAllowedBy } from "../services/access-requests/question-permission.js";
 import { viewerLocale } from "../services/access-reading.js";
 import { AreaLevelsSchema, assertSignedIn } from "./access-shared.js";
 
@@ -82,6 +83,9 @@ export const accessRequestsRouter = router({
             requestId: input.id,
             trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
           });
+          // The questions of this key that waited on it close, each with a
+          // receipt and a line in its room (`closeAsk`, the one slot door).
+          await closeQuestionsAllowedBy(input.id);
         },
       });
     }),

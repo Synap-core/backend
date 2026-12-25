@@ -69,6 +69,7 @@ const FORGED: Record<string, unknown> = {
   retiredAt: "2020-01-01T00:00:00.000Z",
   retiredReason: "session_cancelled",
   // An agent keeping its own ask alive past every session's end.
+  askVersion: 7,
   keptOwedAt: "2020-01-01T00:00:00.000Z",
   // An agent putting its own ask off in the person's list (only the person's Later sets it).
   laterUntil: "2020-01-01T00:00:00.000Z",
@@ -236,9 +237,11 @@ describe("a declared slot carries no receipt it did not earn", () => {
         "../routers/proposals/executors/focus-session.ts",
         // Keyed at birth (`stampSlotKeys`, A2) and filed through the question
         // door (`fileAskList`, A3) around the floor — the floor itself is what
-        // this asserts, so the wrappers are allowed, not required.
+        // this asserts, so the wrappers are allowed, not required. The door's
+        // "already there" list may be the track's param slots (they are the
+        // track's, never stamped as the proposing agent's asks).
         [
-          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*\[\],\s*)?sanitizeDeclaredOutputs\(/,
+          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*(?:\[\]|trackParamSlots),\s*)?sanitizeDeclaredOutputs\(/,
         ],
       ],
     ];

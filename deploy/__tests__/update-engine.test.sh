@@ -1327,6 +1327,31 @@ printf '{"schema":1,"release":"%s","requestedBy":"pod-agent","requestedAt":"2026
 PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
 [ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last request)" = req-noop ] && [ "$(last to)" = "$R1" ] \
   && ok "noopreq: a request for the release the pod runs is recorded noop with its request id" || { bad "noopreq: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# A lab's open preview holds AUTOMATIC updates (founder, 24 Dec 2026): an
+# order the control plane marked automatic is answered noop (its request id,
+# nothing installed); a person's order, an expired preview or a pod that is not
+# a lab installs as before. The timer half is below, after the nightly helpers.
+preview_at() { mkdir -p "$DEPLOY/state"; printf '{"previous":"x","image":"ghcr.io/synap-core/pod-admin-preview:pr-1-abc1234","at":"%s"}\n' "$1" > "$DEPLOY/state/lab-preview.json"; }
+ago() { date -u -d "@$(( $(date -u +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
+req_r2() { mkdir -p "$DEPLOY/state/requests"; printf '{"schema":1,"release":"%s","requestedBy":"%s","requestedAt":"2026-12-24T00:00:00Z","id":"%s"%s}\n' "$R2" "$1" "$2" "$3" > "$DEPLOY/state/requests/update.json"; }
+hold_case() { # <name> <lab 0|1> <preview age s> <requestedBy> <extra json> — leaves rc
+  setup "$1" r1; publish "$R2" 0012_new.sql; echo '{"bundle":"fake"}' > "$TMP/rel/$R2/release.json.sigstore.json"
+  [ "$2" = 1 ] && echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"
+  preview_at "$(ago "$3")"; req_r2 "$4" "req-$1" "$5"
+  PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?; }
+hold_case prevhold 1 600 pod-agent ',"automatic":true'
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last request)" = req-prevhold ] && [ "$(cur_id)" = "$R1" ] \
+  && [ "$(last reason)" = "a lab preview is open: this automatic update waits" ] && [ -f "$DEPLOY/state/lab-preview.json" ] && ! grep -q "^pull " "$FAKE/log" \
+  && ok "preview: a lab's open preview holds an automatic order (noop with its request id, nothing pulled, preview kept)" || { bad "prevhold: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+hold_case prevperson 1 600 "pod admin (person)" ''
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ ! -f "$DEPLOY/state/lab-preview.json" ] \
+  && ok "preview: a person's Update now installs through an open preview (and the release removes it)" || { bad "prevperson: rc=$rc current=$(cur_id)"; show; }
+hold_case prevold 1 46800 pod-agent ',"automatic":true'
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] \
+  && ok "preview: a preview opened 13 h ago no longer holds an automatic order" || { bad "prevold: rc=$rc current=$(cur_id)"; show; }
+hold_case prevnotlab 0 600 pod-agent ',"automatic":true'
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] \
+  && ok "preview: a pod that is not a lab ignores a preview file" || { bad "prevnotlab: rc=$rc current=$(cur_id)"; show; }
 setup policy r1
 mkdir -p "$DEPLOY/state"; echo '{"auto": true, "window": "25:00-26:00"}' > "$DEPLOY/state/update-policy.json"
 run_update --unattended; rc=$?
@@ -1486,6 +1511,20 @@ unattended; rc=$?
 [ "$rc" = 0 ] && fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
   && [ "$(last status)" = noop ] && [ "$(last to)" = "$R1" ] && [ "$(last reason)" = "already on release $R1" ] \
   && ok "podsetting: the operator's channel stable wins over the pod's fast (exit 0, recorded noop on $R1)" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# The timer half of the preview hold: the nightly run waits while a lab's
+# preview is open (nothing fetched); the same pod with no preview updates.
+setup prevtimer r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"; echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+preview_at "$(ago 600)"
+unattended; rc=$?
+[ "$rc" = 0 ] && ! fetched_any && [ "$(cur_id)" = "$R1" ] && grep -q "a lab preview is open" "$S/out" \
+  && ok "preview: the nightly run waits while a lab's preview is open (nothing fetched)" || { bad "prevtimer: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+rm -f "$DEPLOY/state/lab-preview.json"
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && [ "$(cur_id)" = "$R2" ] \
+  && ok "preview: with the preview reset, the same nightly run updates" || { bad "prevtimer reset: rc=$rc current=$(cur_id)"; show; }
 
 # The operator's `pinned`: before the resolver `jq -r .pinned` = true took the
 # boolean AND the string "true"; both still stop the nightly run (fail

@@ -285,12 +285,12 @@ export function classifyDispatchFailure(args: {
 
 /**
  * Teach-in-response affordance for the no-credential/no-connection error
- * family below: the connect link for the service (pod admin's one landing,
- * `/accounts/connect?service=`), or the place to start when the pod has no
+ * family below: the connect link for the service (pod admin's one Sources page,
+ * `/sources/add?step=service&service=`), or the place to start when the pod has no
  * public URL.
  */
 function connectAffordance(service?: string): string {
-  const link = service ? accountsConnectUrl({ service }) : null;
+  const link = service ? sourcesConnectUrl({ service }) : null;
   return link
     ? ` Ask the user to connect it here: ${link}`
     : " Ask the user to connect it in Sources › Add a source.";
@@ -301,7 +301,7 @@ function connectAffordance(service?: string): string {
 // leaf module below (see its docstring for why it's split out).
 export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
-import { accountsConnectUrl } from "../utils/pod-admin-origin.js";
+import { sourcesConnectUrl } from "../utils/pod-admin-origin.js";
 import {
   doNotContactRefusal,
   readRecipientDoNotContact,

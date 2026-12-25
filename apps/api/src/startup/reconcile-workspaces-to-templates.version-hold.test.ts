@@ -86,6 +86,7 @@ vi.mock("@synap/database", async () => ({
 }));
 
 vi.mock("@synap/api", () => ({
+  dateOldNos: async () => 0,
   resolveWorkspaceTemplate: async () => ({
     version: "2.0.0",
     source: "bundle",
@@ -114,6 +115,8 @@ vi.mock("@synap/api", () => ({
   noteBaseDefaultsAtStart: async () => "current",
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   finishBootConvergence: h.finishBootConvergence,
 }));
 
