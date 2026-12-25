@@ -3,7 +3,10 @@ import type { SendGuidanceStamp } from "../../../services/playbooks/playbook-gui
 import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import { sendExternalMessage } from "../../../connectors/external-dispatch.js";
+import {
+  sendExternalMessage,
+  type AiDelivery,
+} from "../../../connectors/external-dispatch.js";
 import { getMessagingConnector } from "../../../connectors/index.js";
 import { assertApprovalTargetResolves } from "../../../services/capabilities/execute-capability.js";
 import {
@@ -293,6 +296,13 @@ export function registerMessagingExecutors(): void {
             alreadyApproved: true,
             // The session it was asked in: a worker's send ceiling counts by it.
             sessionId: proposal.sessionId ?? null,
+            // An AI post of a space (`delivery-router.ts`).
+            ...(data.delivery && typeof data.delivery === "object"
+              ? {
+                  delivery: data.delivery as AiDelivery,
+                  workspaceId: proposal.workspaceId ?? null,
+                }
+              : {}),
           });
           if (!sent) {
             logger.warn(
