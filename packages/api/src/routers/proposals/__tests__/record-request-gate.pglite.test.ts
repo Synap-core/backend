@@ -637,6 +637,19 @@ describe("a long queue", () => {
       const id = await record(SOLO);
       return request("entity/delete", id, { id }, { ...here, space: null });
     },
+    // A capture: its target is an id that never was a record.
+    async (i) => {
+      const id = await request("entity/capture.graph", randomUUID(), {}, here);
+      await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify({
+          operations: [
+            { op: "create_entity", profileSlug: "note", title: `Note ${i}` },
+          ],
+        }),
+      ]);
+      return id;
+    },
     // The record went after the request was filed for them.
     async () => {
       const gone = randomUUID();
@@ -665,7 +678,8 @@ describe("a long queue", () => {
       const id = await files[i % files.length]!(i);
       await q(
         `update proposals set subject_user_id = $2, created_at = now() - ($3 || ' minutes')::interval where id = $1`,
-        [id, SOLO, String(i + 1)]
+        // Only the last kind needs to be theirs to stay readable.
+        [id, i % files.length === files.length - 1 ? SOLO : null, String(i + 1)]
       );
     }
   };

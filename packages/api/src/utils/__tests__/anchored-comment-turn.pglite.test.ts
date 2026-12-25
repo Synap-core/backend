@@ -88,11 +88,11 @@ beforeAll(async () => {
 });
 
 describe("planAnchoredCommentTurn", () => {
-  it("a line of a request about a record the commenter may not read is not quoted", async () => {
+  it("a line about a record the commenter may not read is quoted without its name; the others stay", async () => {
     const channelId = randomUUID();
     const sessionId = await session({ intake: { door: "capture" } }, channelId);
     const proposalId = await proposal({ sessionId });
-    const ask = (userId: string) =>
+    const ask = (userId: string, opRef: string) =>
       planAnchoredCommentTurn({
         userId,
         anchor: {
@@ -109,12 +109,35 @@ describe("planAnchoredCommentTurn", () => {
       "insert into entities (id, user_id, type, title) values ($1, $2, 'company', 'Kept')",
       [record, owner]
     );
-    await h.client!.query(
-      `update proposals set target_type = 'capture', target_id = $2 where id = $1`,
-      [proposalId, record]
+    // Line t2 IS that record; line t3 is a new one of the request's own.
+    const change = (data: object, type: [string, string]) =>
+      h.client!.query(
+        `update proposals set target_type = $2, proposal_type = $3, target_id = $4, data = $5::jsonb where id = $1`,
+        [proposalId, ...type, record, JSON.stringify(data)]
+      );
+    await change(
+      {
+        operations: [
+          {
+            op: "create_entity",
+            ref: "t2",
+            profileSlug: "company",
+            existingEntityId: record,
+            title: "An older name",
+            properties: { turnover: 12 },
+          },
+          { op: "create_entity", ref: "t3", title: "Crossfade at 1:04" },
+        ],
+      },
+      ["entity", "capture.graph"]
     );
-    expect((await ask(AUTHOR)).context.op).toBeNull();
-    expect((await ask(owner)).context.op?.title).toBe("Crossfade at 1:04");
+    const op = async (userId: string, opRef: string) =>
+      (await ask(userId, opRef)).context.op;
+    const hidden = await op(AUTHOR, "t2");
+    expect(hidden?.title).toBe("a record you cannot open");
+    expect(JSON.stringify(hidden)).not.toMatch(/older name|turnover|Kept/);
+    expect((await op(AUTHOR, "t3"))?.title).toBe("Crossfade at 1:04");
+    expect((await op(owner, "t2"))?.title).toBe("An older name");
   });
 
   it("an anchored comment on an intake run triggers, with the op resolved and the proposal's agent", async () => {

@@ -88,8 +88,25 @@ const UUID_SQL =
 /** Field values: they point at other records by id and copy nothing of them. */
 const POINTS_ONLY = new Set(["properties"]);
 
-/** The target types whose `target_id` IS a record (a role's is its wearer). */
-const RECORD_TARGETS = new Set(["entity", "facet", "entity_facet"]);
+/**
+ * The requests whose `target_id` IS a record that was there when they were
+ * filed (a role's is its wearer). Named one by one: a capture, an import, a
+ * plan or a pack is an "entity" request too, and its target is a made-up id
+ * that never was a record, so its absence says nothing.
+ */
+const CHANGES_A_RECORD: Readonly<Record<string, ReadonlySet<string>>> = {
+  entity: new Set([
+    "update",
+    "delete",
+    "transition",
+    "merge",
+    "restore",
+    "purge",
+    "renderer.set",
+  ]),
+  facet: new Set(["attach", "update", "detach"]),
+  entity_facet: new Set(["attach", "update", "detach"]),
+};
 
 /** Every id a request names, outside field values. */
 export function recordIdsNamed(row: RecordRequestRow): Set<string> {
@@ -113,12 +130,7 @@ export function recordIdsNamed(row: RecordRequestRow): Set<string> {
 
 /** Does the request change a record that must already exist? */
 function changesARecord(row: RecordRequestRow): boolean {
-  return (
-    RECORD_TARGETS.has(row.targetType) &&
-    !(
-      row.targetType === "entity" && (row.proposalType ?? "create") === "create"
-    )
-  );
+  return CHANGES_A_RECORD[row.targetType]?.has(row.proposalType ?? "") ?? false;
 }
 
 /** A request that makes things: naming a record in it is usually only pointing at it. */
