@@ -1198,7 +1198,9 @@ function addsThroughAccess(access: AppAccess | null | undefined): boolean {
  * The asked pairs whose place the connection does not hold (W3d): a short
  * ask adds permissions where its tier already holds, so an ask for another
  * place is the full consent's. A first write's place is the person's pick
- * (Q4), never refused here.
+ * (Q4), never refused here. A write with no space (the POD PLACE, decision
+ * 097415a5) is never held by a short ask: a short ask never adds to the pod
+ * place (`addPermissionsToAccess`), only the full consent does.
  */
 function askPlacesNotHeld(
   access: AppAccess,
@@ -1211,6 +1213,7 @@ function askPlacesNotHeld(
           access.read.spaces === "all" ||
           (p.workspaceId !== null && access.read.spaces.includes(p.workspaceId))
         );
+      if (p.workspaceId === null) return true;
       if (!hasWritePlace(access)) return false;
       return !(
         p.workspaceId !== null && access.write.spaces.includes(p.workspaceId)
@@ -1284,6 +1287,7 @@ function accessAskedOf(
   return {
     permissions,
     podWide: client.requestedPodWide ?? [],
+    podPlace: client.requestedPodPlace ?? [],
     reasons: client.requestedReasons ?? {},
     kindGroups: client.requestedKindGroups ?? [],
     templates: client.requestedTemplates ?? [],
