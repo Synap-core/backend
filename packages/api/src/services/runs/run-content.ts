@@ -48,6 +48,7 @@ import {
   RUN_REASON_CODES,
   runErrorShown,
 } from "@synap/jobs/utils/run-error-shown.js";
+import { NOT_LISTED_KEY } from "@synap/jobs/utils/not-listed.js";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { scopedDb, type AccessContext } from "../../access/index.js";
@@ -86,6 +87,31 @@ function ownerError(text: string): string {
   return line.length > OWNER_ERROR_MAX
     ? `${line.slice(0, OWNER_ERROR_MAX - 1)}…`
     : line;
+}
+
+/** To the owner of the rule: what one of its lists did not look at. */
+export const notListedWords = (n: number | null): string =>
+  n === null
+    ? "More of these may be kept in spaces this step does not look in: they could not be counted."
+    : `${n} more of these, which you can open, ${n === 1 ? "is" : "are"} kept in spaces this step does not look in.`;
+
+/**
+ * A step's inputs without the reserved key, and what it says, for the rule's
+ * owner alone: the number tells of records others may not see.
+ */
+function notListedOf(
+  inputs: Step["resolvedInputs"],
+  toOwner: boolean
+): { inputs: Step["resolvedInputs"]; said: { notListed?: string } } {
+  if (!inputs || !Object.hasOwn(object(inputs), NOT_LISTED_KEY))
+    return { inputs, said: {} };
+  const { [NOT_LISTED_KEY]: n, ...rest } = object(inputs);
+  return {
+    inputs: rest,
+    said: toOwner
+      ? { notListed: notListedWords(typeof n === "number" ? n : null) }
+      : {},
+  };
 }
 
 /** Content longer than this, in all, is not looked through: it is not shown. */
@@ -430,6 +456,9 @@ async function shown(
         return CONTENT_NOT_SHOWN;
     }
   };
+  const toOwner =
+    verdict.owner === "reads why" ||
+    verdict.owner === "may quote what they cannot read";
   const outcome =
     verdict.start && steps.every((s) => verdict.steps.get(s.id) === true);
   return {
@@ -445,16 +474,20 @@ async function shown(
             errorMessage: why(run.errorMessage),
           }),
     },
-    steps: steps.map((s) =>
-      verdict.steps.get(s.id)
-        ? s
+    steps: steps.map((s) => {
+      const { inputs, said } = notListedOf(s.resolvedInputs, toOwner);
+      return verdict.steps.get(s.id)
+        ? {
+            ...s,
+            resolvedInputs: said.notListed ? { ...inputs, ...said } : inputs,
+          }
         : {
             ...s,
-            resolvedInputs: { note: CONTENT_NOT_SHOWN },
+            resolvedInputs: { note: CONTENT_NOT_SHOWN, ...said },
             output: hiddenAnswer(s.output),
             errorMessage: why(s.errorMessage),
-          }
-    ),
+          };
+    }),
   };
 }
 
