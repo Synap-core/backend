@@ -759,7 +759,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "machines.addAgent": { action: "add", objectKind: "agent" },
   "installations.request": { action: "install", objectKind: "installation" },
-  "capabilities.putBackBuiltIn": { action: "restore", objectKind: "skill" },
+  "capabilities.putBackBuiltIn": { action: "put_back", objectKind: "skill" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },
   "agentUsers.create": { action: "create", objectKind: "agent" },
   "agentUsers.update": { action: "update", objectKind: "agent" },

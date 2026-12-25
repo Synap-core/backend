@@ -237,6 +237,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.archive.past": "Archivé",
   "action.restore.imperative": "Restaurer",
   "action.restore.past": "Restauré",
+  "action.put_back.imperative": "Remettre",
+  "action.put_back.past": "Remis",
   "action.run.imperative": "Exécuter",
   "action.run.past": "Exécuté",
   "action.propose.imperative": "Proposer",

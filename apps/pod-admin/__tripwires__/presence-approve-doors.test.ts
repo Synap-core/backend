@@ -361,6 +361,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action machines.addAgent",
         // A tool installed or changed on a computer (founder, 6 Dec 2026).
         "action installations.request",
+        // A removed built-in tool made again, on (Tools › Removed).
+        "action capabilities.putBackBuiltIn",
       ].sort()
     );
   });
