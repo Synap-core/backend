@@ -24,6 +24,9 @@
  *            sized from their measured cost. Root config and the test runner
  *            run the full suite (affected.mjs ROOT_FULL). API e2e only when
  *            the API surface changed (affected.mjs API_SURFACE).
+ *            Into a base with the merge queue (QUEUED_BASES) the graph is
+ *            followed one import step only, the NEAR tier (affected.mjs): the
+ *            queue runs every test file before the PR lands.
  *   main     every push runs everything, in the full mode on the committed
  *            MAIN_SHARDS plan (8 shards, scripts/ci/shard-plan-8.json;
  *            test-ratchet-shards.mjs); nobody waits on it but a release.
@@ -519,8 +522,9 @@ export function reusableRun(checkRuns) {
  * `siblingTests(path)` lists test files beside a changed source file.
  * `tier(files, { queue })` is scripts/ci/affected.mjs selectTier over this
  * checkout's graph, planned (withPlan; `queue: true` = queueFull, planned in
- * up to QUEUE_MAX_SHARDS), or null when the graph could not be read (then the
- * full suite runs).
+ * up to QUEUE_MAX_SHARDS; `near: true` = the near tier, a pull request into
+ * QUEUED_BASES), or null when the graph could not be read (then the full suite
+ * runs).
  * `queue` is a merge-queue entry's evidence ({ pr, headSha, suitesPassed,
  * reuse: { runId, testedCommit, testedScope, testedTree, queueTree } |
  * null }), or null.
@@ -528,6 +532,14 @@ export function reusableRun(checkRuns) {
 // Bases a pull request may land on through the ruleset. Any other base is a
 // stack: nothing checks it before it reaches main as one big PR (#372).
 const LANDING_BASES = ["main", "develop"];
+
+/**
+ * The bases whose ruleset lands a PR through the merge queue, where every test
+ * file runs on the combined tree. Only a PR into one of them runs the near
+ * tier (affected.mjs, "THE NEAR TIER"); any other base, or an unknown one,
+ * runs everything the change reaches. `[]` turns the near tier off.
+ */
+export const QUEUED_BASES = ["main"];
 
 export function decide({
   event,
@@ -613,7 +625,13 @@ export function decide({
   const pick = () => {
     if (docsOnly) return { scope: "none", tests: [], e2e: false, why: [] };
     // Docs-only paths read by no test (DOCS_ONLY) never widen the tier.
-    const t = tier ? tier(files.filter((f) => !isDocsOnly(f))) : null;
+    const near = event === "pull_request" && QUEUED_BASES.includes(baseRef);
+    const t = tier
+      ? tier(
+          files.filter((f) => !isDocsOnly(f)),
+          { near }
+        )
+      : null;
     return (
       t ?? {
         scope: "full",
@@ -1187,7 +1205,7 @@ function tierOfCheckout(baseSha, headSha) {
     const baseBaseline = baselineAt(baseSha);
     const sides = sidesOf(baseSha, headSha);
     const added = addedFiles(baseSha, headSha).filter((f) => TEST_FILE.test(f));
-    return (files, { queue = false } = {}) => {
+    return (files, { queue = false, near = false } = {}) => {
       const t = selectTier(
         withSiblingPinReaders(files, {
           root,
@@ -1198,6 +1216,7 @@ function tierOfCheckout(baseSha, headSha) {
         {
           baseBaseline,
           collectionInert: collectionInert(files, sides),
+          near,
         }
       );
       return withPlan(queue ? queueFull(t) : t, {

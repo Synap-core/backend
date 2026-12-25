@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   BASELINE,
   COMMITTED_PLAN,
+  NEAR_HOPS,
   ROOT_FULL,
   SUITE_NEUTRAL,
   TEST_FILE,
@@ -41,8 +42,9 @@ import {
 // @ts-expect-error — plain ESM script, no declarations
 import { isTripwire } from "./tripwire-discovery.mjs";
 // @ts-expect-error — plain ESM script, no declarations
-import { TEST_FILE as GRAPH_TEST_FILE } from "./ci/import-graph.mjs";
+import { TEST_FILE as GRAPH_TEST_FILE, reach } from "./ci/import-graph.mjs";
 import {
+  QUEUED_BASES,
   QUEUE_MAX_SHARDS,
   QUEUE_REUSE_CHECKS,
   TESTED_SCOPE_STEP,
@@ -94,8 +96,8 @@ const everyTest = (graph.imports.files as string[]).filter((f) =>
 // copy of them; a queue entry asks with `{ queue: true }` (tierOfCheckout).
 const tierAt =
   (budgetSeconds?: number) =>
-  (files: string[], { queue = false } = {}) => {
-    const t = selectTier(files, graph);
+  (files: string[], { queue = false, near = false } = {}) => {
+    const t = selectTier(files, graph, { near });
     return withPlan(queue ? queueFull(t) : t, {
       everyTest,
       suiteDirs: SUITES,
@@ -973,6 +975,115 @@ describe("ci-changes: the PR tier on the real graph", () => {
 // and matched. Rows rule out "the cheap pass drops a reader" (a string, a
 // path segment), "a name in a comment or a longer name is a read", and "a
 // file is read once per sibling" (the cost that ran past 5 s on CI).
+// THE NEAR TIER (25 Dec 2026): a PR into a base with the merge queue follows
+// the graph one import step; the queue runs every test file before it lands.
+// Rows rule out "the queue is narrowed too", "a base without a queue lands on
+// a near run" and "the near tier drops a tripwire, a changed test, a direct
+// importer or a full-suite path".
+describe("ci-changes: the near tier of a pull request into main", () => {
+  const SRC = "packages/governance-policy/src/index.ts";
+  const DIRECT =
+    "packages/api/src/routers/proposals/__tests__/execute-executors.test.ts";
+  const near = (files: string[]) => pr(files, { baseRef: "main" });
+
+  it("runs a strict part of the reach: every tripwire, the direct importers, the changed tests", () => {
+    const changedTest = "packages/types/src/vocabulary/goal-words.test.ts";
+    const d = near([SRC, changedTest]);
+    const all = pr([SRC, changedTest]);
+    expect([d.scope, d.suites, d.hold]).toEqual(["selected", true, ""]);
+    for (const f of [DIRECT, changedTest, ...graph.tripwires])
+      expect(tests(d), f).toContain(f);
+    const reached = new Set(tests(all));
+    expect(tests(d).filter((f) => !reached.has(f))).toEqual([]);
+    expect(nonTripwire(tests(d)).length).toBeLessThan(
+      nonTripwire(tests(all)).length / 2
+    );
+    expect(selectionProblems(d.selection, graph.tripwires)).toEqual([]);
+    expect(d.reason).toContain("the merge queue runs every test file");
+  });
+
+  it("changes neither API e2e nor what forces the full suite", () => {
+    for (const f of ["packages/api/src/routers/proposals.ts", SRC, MIGRATION]) {
+      expect(near([f]).e2e, f).toBe(pr([f]).e2e);
+      expect(near([f]).scope, f).toBe(pr([f]).scope);
+    }
+    expect(near([MIGRATION]).scope).toBe("full");
+  });
+
+  it("only a base with the merge queue: develop and an unknown base run the whole reach", () => {
+    expect(QUEUED_BASES).toEqual(["main"]);
+    for (const baseRef of ["develop", undefined])
+      expect(tests(pr([SRC], { baseRef })), String(baseRef)).toEqual(
+        tests(pr([SRC]))
+      );
+  });
+
+  it("a queue entry is never near: its tier is asked without it", () => {
+    const asked: object[] = [];
+    const spy = (files: string[], opts = {}) => {
+      asked.push(opts);
+      return tier(files, opts);
+    };
+    const queued = (files: string[]) =>
+      decide({
+        event: "merge_group",
+        baseRef: "main",
+        files,
+        siblingTests: none,
+        tier: spy,
+      });
+    const d = queued([SRC]);
+    expect(d.scope).toBe("full");
+    expect(tests(d)).toEqual(expect.arrayContaining(allSuiteTests));
+    // The pod-admin exception keeps its whole reach.
+    const POD_ADMIN = "apps/pod-admin/app/(admin)/review/_lib/review-rows.ts";
+    expect(tests(queued([POD_ADMIN]))).toEqual(tests(pr([POD_ADMIN])));
+    expect(asked.length).toBeGreaterThan(1);
+    expect(asked.some((o) => (o as { near?: boolean }).near)).toBe(false);
+  });
+
+  it("a hop is one import step, from the change and from what reads it", () => {
+    expect(NEAR_HOPS).toBe(1);
+    const g = {
+      fileSet: new Set([
+        "a.ts",
+        "b.ts",
+        "b.test.ts",
+        "a.test.ts",
+        "r.ts",
+        "r.test.ts",
+      ]),
+      imports: new Map([
+        ["b.ts", new Set(["a.ts"])],
+        ["a.test.ts", new Set(["a.ts"])],
+        ["b.test.ts", new Set(["b.ts"])],
+        ["r.test.ts", new Set(["r.ts"])],
+      ]),
+      reads: new Map([["r.ts", new Set(["a.ts"])]]),
+      readDirs: new Map(),
+      missing: new Map(),
+      wholePkg: new Map(),
+    };
+    expect(reach(["a.ts"], g, { hops: 1 }).tests).toEqual([
+      "a.test.ts",
+      "r.test.ts",
+    ]);
+    expect(reach(["a.ts"], g).tests).toEqual([
+      "a.test.ts",
+      "b.test.ts",
+      "r.test.ts",
+    ]);
+  });
+
+  it("CI's tier (tierOfCheckout) passes it to the selection", () => {
+    const src = readFileSync(join(REPO, "scripts/ci-changes.mjs"), "utf8");
+    const body = src.slice(src.indexOf("function tierOfCheckout("));
+    expect(body.slice(0, body.indexOf("\n}\n"))).toMatch(
+      /collectionInert: collectionInert\(files, sides\),\s*near,/
+    );
+  });
+});
+
 describe("ci-changes: the sibling reader scan", () => {
   it("finds the readers of each sibling, reading each file once", () => {
     const files: Record<string, string> = {
