@@ -31,6 +31,7 @@ import {
   insertPlaybookRun,
   runHolder,
   starterHolder,
+  profiles,
 } from "@synap/database";
 import {
   checkPermissionOrPropose,
@@ -130,12 +131,13 @@ import {
 } from "./find-open-session-twin.js";
 import {
   missingParamsRefusal,
+  missingRecordRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
   unfilledPlaceholderRefusal,
   unfilledPlaceholders,
 } from "./param-slots.js";
-import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { startAnswers } from "../playbooks/fill-run-params.js";
 import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
 import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
@@ -720,6 +722,16 @@ export type CreateFocusSessionResult =
       goalCriteria?: string;
     };
 
+/** Is this slug a role a record wears, not a kind of its own? */
+async function isRoleSlug(slug: string): Promise<boolean> {
+  const [role] = await db
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(and(eq(profiles.slug, slug), eq(profiles.profileKind, "role")))
+    .limit(1);
+  return !!role;
+}
+
 export async function createFocusSession(
   params: CreateFocusSessionParams
 ): Promise<CreateFocusSessionResult> {
@@ -1295,8 +1307,12 @@ export async function createFocusSession(
   }
 
   // What the subject answers is never asked, of an agent or of a person.
-  const playbookFill = playbook
-    ? await fillRunParams({
+  const recordKind =
+    (playbook?.subjectProfile as { profileSlug?: string } | null | undefined)
+      ?.profileSlug ?? null;
+  const answers = playbook
+    ? await startAnswers({
+        recordKind,
         declared: readPlaybookParams(playbook.params),
         supplied: params.params,
         subjectId: subjectEntityId,
@@ -1305,6 +1321,7 @@ export async function createFocusSession(
         database: db,
       })
     : null;
+  const playbookFill = answers?.fill ?? null;
 
   // E3 (founder, 2026-10-27): a required param of the playbook an AGENT
   // started this session from, left unanswered, goes back to that agent before
@@ -1313,15 +1330,22 @@ export async function createFocusSession(
   // not the agent's to supply (they are the person's answers on their own
   // goal, and `startStageSession` takes none), so they still owe.
   if (agentUserId && playbook) {
-    const { missingRequired } = validatePlaybookParams(
-      readPlaybookParams(playbook.params),
-      playbookFill?.values
-    );
-    if (missingRequired.length > 0) {
-      throw Object.assign(
-        new Error(missingParamsRefusal(missingRequired, playbook.name)),
-        { code: "BAD_REQUEST" }
-      );
+    const { missing = [], ofRecord = [] } = answers ?? {};
+    if (missing.length > 0) {
+      const words =
+        recordKind && ofRecord.length > 0
+          ? missingRecordRefusal(
+              {
+                kind: recordKind,
+                role: await isRoleSlug(recordKind),
+                projectId,
+                label: ofRecord[0]!.label ?? recordKind,
+              },
+              missing.filter((p) => !ofRecord.includes(p)),
+              playbook.name
+            )
+          : missingParamsRefusal(missing, playbook.name);
+      throw Object.assign(new Error(words), { code: "BAD_REQUEST" });
     }
     // A goal or title that still reads `{input}` is a run that starts on a
     // placeholder: refused too, naming the input (the missing-value rule above
