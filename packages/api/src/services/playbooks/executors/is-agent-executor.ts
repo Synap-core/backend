@@ -24,6 +24,7 @@ import { resolveActiveAgentBySlug } from "../../agent-identity-service.js";
 import type { Executor, RunContext, RunResult } from "@synap/playbooks";
 import {
   loadRunMethodParts,
+  loadStartStanding,
   renderPlaybookMethod,
   runIdOf,
 } from "../playbook-method.js";
@@ -112,6 +113,9 @@ export class IsAgentExecutor implements Executor {
       learned,
       body: trial ? `${base}\n\n${TRIAL_KICKOFF_NOTE}` : base,
       stage,
+      standing: await loadStartStanding(ctx.sessionId, (obj, msg) =>
+        logger.warn(obj, `is-agent: ${msg}`)
+      ),
     });
 
     // Post the resolved goal as a USER message — the persisted kickoff message

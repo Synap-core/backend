@@ -77,11 +77,7 @@ import {
 } from "../../observations/record-observation.js";
 import { runDevLoopObservation } from "../../dev-loop/run-observation.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
-import {
-  escalateFailingCriteria,
-  fileCriterionSlot,
-  recordSessionEvaluation,
-} from "../evaluations/record.js";
+import { recordSessionEvaluation } from "../evaluations/record.js";
 import { sessionCriterionSchema } from "../../../schemas/session-criteria.js";
 import {
   linksUniqueEdgeDdl,
@@ -292,7 +288,6 @@ const evaluate = (id: string, evidence?: Record<string, { passed: boolean }>) =>
     sessionId: id,
     userId: USER,
     agentUserId: AGENT,
-    escalate: true,
     ...(evidence ? { evidence } : {}),
   });
 
@@ -309,7 +304,21 @@ async function linkChild(id: string): Promise<string> {
   return child;
 }
 
-/** Two red gates graded at `evaluate_session`: the tries are spent, a card is filed. */
+/** A card as the pod filed it on a spent criterion before decision 472bad3b. */
+const oldCard = (id: string) =>
+  setOutputs(id, [
+    {
+      key: "check-proof",
+      kind: "criterion",
+      label: "Check: proof",
+      criterionKey: "proof",
+      owner: "human",
+      status: "pending",
+      blockedReason: "decision",
+    },
+  ]);
+
+/** Two red gates graded at `evaluate_session`: the tries are spent; its old card. */
 async function spentOnRed(criteria = [factCheck({ fact: "gate" })]) {
   const id = await seed(criteria);
   await openPr(5, id, sha("a"));
@@ -317,9 +326,9 @@ async function spentOnRed(criteria = [factCheck({ fact: "gate" })]) {
   await evaluate(id);
   await evaluate(id);
   expect(await grades(id)).toEqual(["fail", "fail"]);
-  const [card] = await cards(id);
-  expect(card).toMatchObject({ owner: "human", criterionKey: "proof" });
-  expect(card!.retiredAt).toBeUndefined();
+  // Evaluating files no card any more: this one is from before.
+  expect(await cards(id)).toEqual([]);
+  await oldCard(id);
   return id;
 }
 
@@ -370,25 +379,6 @@ describe("a pod-recorded fact after the two tries", () => {
     await evaluate(spent);
     await post("ci.finished", job(spent, "lane", "success", sha("c")));
     expect(await grades(spent)).toEqual(["fail", "fail"]);
-  });
-
-  it("a pass that lands while the card is being filed leaves no card", async () => {
-    const criterion = factCheck({ fact: "gate" });
-    const id = await seed([criterion]);
-    await openPr(5, id, sha("a"));
-    await post("ci.finished", job(id, "lane", "failure", sha("a")));
-    const plain = { sessionId: id, userId: USER, agentUserId: AGENT };
-    await evaluateSession(plain);
-    await evaluateSession(plain);
-    // `evaluate_session` read "fail, fail" here; the fact then lands.
-    await pushed(5, sha("b"));
-    await post("ci.finished", job(id, "lane", "success", sha("b")));
-    expect(await grades(id)).toEqual(["fail", "fail", "pass"]);
-    expect(await fileCriterionSlot(id, criterion as never, "why")).toBe(false);
-    expect(await cards(id)).toEqual([]);
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual([]);
   });
 
   it("one red job on the commit holds it, whatever else is green there", async () => {
@@ -534,8 +524,6 @@ describe("what an agent types never passes the bound", () => {
     );
     await evaluate(id);
     expect(await grades(id)).toEqual(["fail", "fail"]);
-    const [card] = (await cards(id)).filter((c) => c.criterionKey === "proof");
-    expect(card!.retiredAt).toBeUndefined();
   });
 
   it("an outcome pointing at a foreign pull request lets a fresh gate pass nothing", async () => {
@@ -605,7 +593,7 @@ describe("what an agent types never passes the bound", () => {
     ]);
     await evaluate(id, { gate: { passed: false } });
     await evaluate(id, { gate: { passed: false } });
-    expect(await cards(id)).toHaveLength(1);
+    expect(await cards(id)).toEqual([]);
     await evaluate(id, { gate: { passed: true } });
     for (const evaluatorKind of ["evidence", "capability"] as const) {
       expect(
@@ -621,7 +609,6 @@ describe("what an agent types never passes the bound", () => {
       ).toMatchObject({ status: "attempts_exhausted" });
     }
     expect(await grades(id)).toEqual(["fail", "fail"]);
-    expect((await cards(id))[0]!.retiredAt).toBeUndefined();
   });
 
   it("a spent criterion re-declared as an easier fact stays spent", async () => {

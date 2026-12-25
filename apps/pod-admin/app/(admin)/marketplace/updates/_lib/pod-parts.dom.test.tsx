@@ -161,6 +161,8 @@ describe("a pod admin's half", () => {
     await press("Show all 9");
     expect(boxes()).toHaveLength(9);
     expect(box.textContent).not.toContain("Show all");
+    // The button is gone: the keyboard goes on at the first box it opened.
+    expect(document.activeElement).toBe(boxes()[4]);
     act(() => boxes()[8]!.click());
     await press("Accept");
     expect(h.sent).toEqual([
@@ -177,6 +179,19 @@ describe("a pod admin's half", () => {
     show([{ ...MANY, choices: MANY.choices.slice(0, 4) }]);
     expect(boxes()).toHaveLength(4);
     expect(box.textContent).not.toContain("Show all");
+  });
+
+  it("a tick refused by somebody else since is not sent from the closed fold", async () => {
+    show([PART]);
+    act(() => boxes()[0]!.click());
+    const [first, second] = PART.choices;
+    show([
+      { ...PART, choices: [{ ...first!, saidNo: true as const }, second!] },
+    ]);
+    await press("Accept");
+    expect(h.sent).toEqual([
+      { id: "part-1", answer: "yes", acceptItems: [], shownItems: ["c2"] },
+    ]);
   });
 
   it("a part that changed starts again, unticked", () => {
@@ -213,7 +228,7 @@ describe("a pod admin's half", () => {
     it("they are folded and not counted, and left folded they are not sent as shown", async () => {
       show([REFUSED]);
       expect(fold().open).toBe(false);
-      expect(fold().textContent).toContain("You said no before (2)");
+      expect(fold().textContent).toContain("Said no before (2)");
       expect(box.textContent).toContain("Show all 5");
       await press("Leave them out");
       expect(h.sent).toEqual([

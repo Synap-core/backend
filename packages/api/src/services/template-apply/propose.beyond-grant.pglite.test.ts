@@ -45,7 +45,15 @@
  * Faked (their own suites pin them): layer-1 reconcile and preflight, layer 2
  * (`applyPackagePostWorkspace`), the catalog resolve, delivery side effects.
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi,
+} from "vitest";
 
 // The acting person owns the pod: a template install is a pod admin's
 // (finding e5d12f7d). Under test here is the apply, not who may run it.
@@ -205,10 +213,14 @@ import {
 } from "../../routers/proposals/execution-registry.js";
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
 import { refuseAgentProposalApprover } from "../../routers/proposals/review-authority.js";
+import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
+import { appliedPackageVersion } from "../applied-package-version.js";
+import { isOutdatedCatalogCopy } from "./catalog-copy.js";
 import {
   expandCatalogReference,
   PACKAGE_INSTALL_PERMISSION,
   proposeTemplateApply,
+  resolveCatalogReference,
   routeNamedInstall,
   type PackageApplyBody,
 } from "./propose.js";
@@ -398,6 +410,83 @@ describe("a template update beyond the key's grant is filed for the person's app
   });
 });
 
+describe("an old page's copy of a template never replaces a newer one", () => {
+  const SPACE_2 = randomUUID();
+  const HELD = "garden";
+  const copy = (text: string, over: Record<string, unknown> = {}) => {
+    const definition = { workspaceName: "Garden", description: text, ...over };
+    return {
+      ...definition,
+      _meta: { slug: HELD, version: appliedPackageVersion(definition) },
+    } as Record<string, unknown>;
+  };
+  const versionOf = (raw: Record<string, unknown>) =>
+    (raw._meta as { version: string }).version;
+  const old = copy("one");
+  const newest = copy("two");
+  const outdated = (raw: Record<string, unknown>) =>
+    isOutdatedCatalogCopy({ userId: OWNER, raw });
+  const catalogSays = (answer: () => Response) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => answer())
+    );
+  const givesNow = (version: string) =>
+    catalogSays(() => Response.json({ package: { slug: HELD, version } }));
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, provisioning_status, settings) values ($1,'Garden',$2,$3,'ready',$4::jsonb)`,
+      [
+        SPACE_2,
+        OWNER,
+        HELD,
+        JSON.stringify({
+          packageSlug: HELD,
+          packageVersion: versionOf(newest),
+        }),
+      ]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), SPACE_2, OWNER]
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is refused over the version the catalog gives now, and over one in between", async () => {
+    givesNow(versionOf(newest));
+    expect(await outdated(old)).toBe(true);
+    givesNow("h-newer-still");
+    expect(await outdated(old)).toBe(true);
+  });
+
+  it("what the catalog gives now installs: an update, or a pod kept on the former version", async () => {
+    const update = copy("three");
+    givesNow(versionOf(update));
+    expect(await outdated(update)).toBe(false);
+    givesNow(versionOf(old));
+    expect(await outdated(old)).toBe(false);
+    expect(await outdated(newest)).toBe(false);
+  });
+
+  it("what is not known is not refused", async () => {
+    givesNow(versionOf(newest));
+    // An edited template is not the version it says.
+    expect(await outdated({ ...old, workspaceName: "Mine" })).toBe(false);
+    // Onto a chosen space, and a template no space holds.
+    expect(await outdated({ ...old, targetWorkspaceId: SPACE_2 })).toBe(false);
+    expect(
+      await outdated({
+        ...old,
+        _meta: { slug: "held-nowhere", version: versionOf(old) },
+      })
+    ).toBe(false);
+    catalogSays(() => new Response("down", { status: 503 }));
+    expect(await outdated(old)).toBe(false);
+  });
+});
+
 describe("an app holding package.install may install a package (Add to my pod)", () => {
   const APP_AGENT = randomUUID();
   const PACK = "creator-pack";
@@ -543,6 +632,95 @@ describe("an app holding package.install may install a package (Add to my pod)",
       () => route(reference())
     );
     expect(r).toEqual({ kind: "unchanged" });
+  });
+
+  it("a person's own request by name reads the catalog's definition, never an empty space", async () => {
+    const ask = (raw: Record<string, unknown>) =>
+      resolveCatalogReference({
+        raw,
+        body: raw as unknown as PackageApplyBody,
+      });
+    expect(await ask(reference())).toEqual({
+      kind: "catalog",
+      definition: body(PACK),
+      version: PACK_VERSION,
+    });
+    // Content is installed as sent.
+    expect(await ask(body(PACK) as unknown as Record<string, unknown>)).toBe(
+      null
+    );
+    // No row in the pod's copy proves nothing: the catalog itself is asked,
+    // and only its own 404 says "no such template".
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("no", { status: 404 }))
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "missing",
+      slug: "not-in-any-catalog",
+    });
+    expect(await ask(reference("creator-pack-1"))).toMatchObject({
+      kind: "missing",
+    });
+    // An empty copy and a catalog that is down or errs: never "not found".
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 503 }))
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "unreadable",
+      slug: "not-in-any-catalog",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network");
+      })
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "unreadable",
+      slug: "not-in-any-catalog",
+    });
+    // A template the catalog does give is not absent, whatever the copy says.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ package: { slug: "fresh" } }))
+    );
+    expect(await ask({ _meta: { slug: "fresh" } })).toEqual({
+      kind: "unreadable",
+      slug: "fresh",
+    });
+    // A retired row is absent without asking.
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version, retired_at) values ($1,'template','gone','x','h-1', now())`,
+      [officialCatalogUrl()]
+    );
+    expect(await ask({ _meta: { slug: "gone" } })).toEqual({
+      kind: "missing",
+      slug: "gone",
+    });
+    // A template the catalog lists and that could not be fetched is not absent.
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version) values ($1,'template','listed-only','x','h-1')`,
+      [officialCatalogUrl()]
+    );
+    expect(await ask({ _meta: { slug: "listed-only" } })).toEqual({
+      kind: "unreadable",
+      slug: "listed-only",
+    });
+    // The copy built into the image may be older than what the catalog gives.
+    const listed = h.catalog.get(PACK)!;
+    h.catalog.set(PACK, { ...listed, source: "bundle" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("no", { status: 404 }))
+    );
+    try {
+      expect(await ask(reference())).toMatchObject({ kind: "missing" });
+    } finally {
+      h.catalog.set(PACK, listed);
+      vi.unstubAllGlobals();
+    }
   });
 
   it("the space pin still holds for an update of a space it does not name", async () => {

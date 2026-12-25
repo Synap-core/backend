@@ -39,8 +39,6 @@ import {
   entityExternalLinks,
   entities,
   capabilities as capabilitiesTable,
-  notifications,
-  NotificationStatus,
   openRunSession,
   resolveIdentity,
   signalsFromExplicit,
@@ -119,7 +117,6 @@ import {
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { POD_WIDE_UPDATES_ARE_ADMINS } from "../services/package-updates/refusals.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
-import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
 import {
   addCredentialWithKeyUse,
   listCredentials,
@@ -1090,23 +1087,13 @@ export const capabilitiesRouter = router({
         applyNotifyPolicy: true,
       });
 
-      // Clear the "updates available" bell item ONLY when nothing is left to
-      // apply — `report.updatesAvailable` is what STILL needs a human after this
-      // pass (e.g. param-requiring templates the reconcile can't apply, or a
-      // subset apply that left other drift). Dismissing unconditionally would
-      // hide remaining updates until the next redeploy (pods restart rarely).
-      if (report.updatesAvailable.length === 0) {
-        await db
-          .update(notifications)
-          .set({ status: NotificationStatus.DISMISSED })
-          .where(
-            and(
-              eq(notifications.userId, userId),
-              eq(notifications.groupKey, CAPABILITY_UPDATE_GROUP_KEY),
-              eq(notifications.status, NotificationStatus.UNREAD)
-            )
-          );
-      }
+      const { recordCapabilitiesApplied } =
+        await import("../services/package-updates/receipts.js");
+      await recordCapabilitiesApplied(userId, report.applied);
+      // The line on Home counts what still waits.
+      const { syncSpaceUpdateNotices } =
+        await import("../services/package-updates/space-update-notices.js");
+      await syncSpaceUpdateNotices();
 
       return report;
     }),

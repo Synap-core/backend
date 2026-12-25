@@ -148,8 +148,8 @@ describe("lifecycle move governance", () => {
   // Finding 2d84febb: a session BIRTH (a session started into a playbook's
   // first stage) on a thing already done or lost reopened it with no
   // proposal. A birth that reopens always proposes, whatever the rule; a
-  // reopen that is not a birth, and a birth that reopens nothing, keep 2.86.
-  it("a session BIRTH move out of done/lost always proposes, and nothing else does", () => {
+  // birth that reopens nothing keeps 2.86.
+  it("a session BIRTH move out of done/lost always proposes, whatever the rule", () => {
     const birthReopen = {
       intoTerminal: false,
       humanOnly: false,
@@ -177,14 +177,48 @@ describe("lifecycle move governance", () => {
         lifecycleMove: { ...birthReopen, outOfTerminal: false },
       })
     ).toEqual({ verdict: "execute" });
-    // a reopen that is not a birth (an agent's own move, a stage advance)
-    // executes as before
+  });
+
+  // Taking a finished thing back asks like finishing it: before 25 Dec 2026 a
+  // reopen outside a birth fell through to 2.86, written for moves between
+  // open, active and paused, and executed.
+  it("a reopen outside a birth proposes; only a rule naming the write lifts it", () => {
+    const reopen = {
+      ...base,
+      lifecycleMove: {
+        intoTerminal: false,
+        humanOnly: false,
+        outOfTerminal: true,
+      },
+    };
+    const asks = {
+      verdict: "propose",
+      reason: PROPOSE_REASON.REOPENS_FINISHED,
+      reasonCode: "REOPENS_FINISHED",
+    };
+    expect(decideAgentPolicy(reopen)).toEqual(asks);
+    expect(
+      decideAgentPolicy({ ...reopen, isAgentOwnedWorkspace: true })
+    ).toEqual(asks);
     expect(
       decideAgentPolicy({
-        ...base,
-        lifecycleMove: { ...birthReopen, atSessionBirth: undefined },
+        ...reopen,
+        governanceRuleVerdict: "auto",
+        governanceRuleId: "rule-reversible-class",
+        governanceRuleNamesWrite: false,
       })
-    ).toEqual({ verdict: "execute" });
+    ).toEqual(asks);
+    expect(
+      decideAgentPolicy({
+        ...reopen,
+        governanceRuleVerdict: "auto",
+        governanceRuleId: "rule-explicit-transition",
+        governanceRuleNamesWrite: true,
+      })
+    ).toEqual({
+      verdict: "execute",
+      governanceRuleId: "rule-explicit-transition",
+    });
   });
 
   // Finding 6dada149: a decision is born `accepted` (done), so the born-status

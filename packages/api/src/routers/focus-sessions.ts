@@ -2159,9 +2159,6 @@ export const focusSessionsRouter = router({
         sessionId: input.sessionId,
         userId: requireUserId(ctx.userId),
         evidence: input.evidence,
-        // The person evaluating their own session: a criterion the agent
-        // could not pass is theirs to grade now (E3).
-        escalate: true,
       });
       if (result.status === "not_found") {
         throw new TRPCError({
@@ -2174,8 +2171,8 @@ export const focusSessionsRouter = router({
 
   /**
    * The OWNER's verdict on one criterion — final, and it overrides every
-   * evidence / capability / judge row. Discharges the criterion's escalation
-   * slot when one was filed, and resumes a check-gated pause it clears.
+   * evidence / capability / judge row. Discharges the criterion's grade slot
+   * when it has one, and resumes a check-gated pause it clears.
    */
   grade: protectedProcedure
     .input(

@@ -87,7 +87,7 @@ describe("openRequiredWork", () => {
     ]);
   });
 
-  it("an `unmeasured` row is not a pass; outside `agentMovable` it waits", () => {
+  it("an `unmeasured` row is not a pass; with its checks spent it is still the agent's (472bad3b)", () => {
     const mine = openRequiredWork({
       criteria: [criterion],
       latest: [{ criterionKey: "tests-pass", verdict: "unmeasured" }],
@@ -103,10 +103,41 @@ describe("openRequiredWork", () => {
       agentMovable: new Set(),
       expectedOutputs: [],
     });
-    expect(spent.criteria).toEqual([]);
-    expect(spent.waiting.criteria).toEqual([
-      { key: "tests-pass", statement: "Tests pass", waitingOn: "escalated" },
+    expect(spent.criteria).toEqual([
+      {
+        key: "tests-pass",
+        statement: "Tests pass",
+        verdict: "fail",
+        checksSpent: true,
+      },
     ]);
+    expect(spent.waiting.criteria).toEqual([]);
+    const message = notDoneAtCloseError(spent).message;
+    expect(message).toContain("automatic checks spent");
+    expect(message).toContain("`reason`");
+    // Another check is refused, so it is not a way out.
+    expect(message).not.toContain("synap_evaluate_session");
+  });
+
+  it("a failed check's old card is not something the person owes", () => {
+    const card = {
+      key: "check-tests-pass",
+      kind: "criterion",
+      label: "Check: Tests pass",
+      criterionKey: "tests-pass",
+      owner: "human",
+      status: "pending",
+    };
+    const work = (slot: Record<string, unknown>) =>
+      openRequiredWork({
+        criteria: [],
+        latest: [],
+        agentMovable: new Set(),
+        expectedOutputs: [slot],
+      });
+    expect(hasOpenRequiredWork(work(card))).toBe(false);
+    // A grade addressed to them still is.
+    expect(work({ ...card, outputKey: "tests" }).owedByPerson).toHaveLength(1);
   });
 
   it("malformed slots never throw", () => {

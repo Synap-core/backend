@@ -342,6 +342,76 @@ describe('the tick "can be used in every space"', () => {
     expect(await refused("send_mail", BOB)).toContain("a space you don't own");
   });
 
+  describe("a skill shared with a space asks for the right on that space", () => {
+    const share = (skill: string, space: string) =>
+      q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('skill',$1,$2) on conflict do nothing`,
+        [skill, space]
+      );
+    const bobOwnsSecond = () =>
+      q(
+        `update workspace_members set role = 'owner' where user_id = $1 and workspace_id = $2`,
+        [BOB, SECOND]
+      );
+    const isOpen = async (id: string) =>
+      (
+        await q<{ scope: string }>(`select scope from skills where id = $1`, [
+          id,
+        ])
+      )[0]!.scope === "pod";
+    const offered = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId }))
+        .choices!.filter((c) => c.id.endsWith(":scope:pod"))
+        .map((c) => (c.id.includes(READ) ? "read" : "send"));
+
+    it("also once another skill of its capability is open to all", async () => {
+      await update([await box("send_mail")]);
+      // It has no space of its own now, only the share with Ann's.
+      await bobOwnsSecond();
+      expect(await offered(BOB)).toEqual([]);
+      await expect(update([await box("read_mail")], BOB)).rejects.toThrow(
+        "a space you don't own"
+      );
+      expect(await isOpen(READ)).toBe(false);
+      expect(await sees(BOB, SECOND, READ)).toBe(false);
+
+      expect(await offered(ANN)).toEqual(["read"]);
+      await update([await box("read_mail")]);
+      expect(await isOpen(READ)).toBe(true);
+    });
+
+    it("on every one of them, not on one", async () => {
+      await update([await box("send_mail")]);
+      await bobOwnsSecond();
+      await share(READ, SECOND);
+      await expect(update([await box("read_mail")], BOB)).rejects.toThrow(
+        "a space you don't own"
+      );
+      await q(`delete from space_access where workspace_id = $1`, [HOME]);
+      expect(await offered(BOB)).toEqual(["read"]);
+      await update([await box("read_mail")], BOB);
+      expect(await isOpen(READ)).toBe(true);
+    });
+
+    it("for one still in its own space too, and nothing of the pair is opened", async () => {
+      await share(READ, SECOND);
+      await q(
+        `update workspace_members set role = 'editor' where user_id = $1 and workspace_id = $2`,
+        [ANN, SECOND]
+      );
+      expect(await offered(ANN)).toEqual(["send"]);
+      await expect(
+        update([await box("send_mail"), await box("read_mail")])
+      ).rejects.toThrow("a space you don't own");
+      expect(h.reconciled).toBe(0);
+      expect(await homes()).toEqual(ALL(HOME));
+      // The other one is hers alone to open.
+      await update([await box("send_mail")]);
+      expect(await isOpen(SEND)).toBe(true);
+      expect(await isOpen(READ)).toBe(false);
+    });
+  });
+
   it("another person's own skill is never opened for them", async () => {
     await q(`update skills set scope = 'user', user_id = $1 where id = $2`, [
       BOB,

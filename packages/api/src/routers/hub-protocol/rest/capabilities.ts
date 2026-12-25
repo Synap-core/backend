@@ -542,6 +542,13 @@ async function containerIdsDeclaringIntent(
   return out;
 }
 
+/** An operator's pass changes what waits: the line on Home follows at once. */
+async function sayWhatStillWaits(): Promise<void> {
+  const { syncSpaceUpdateNotices } =
+    await import("../../../services/package-updates/space-update-notices.js");
+  await syncSpaceUpdateNotices();
+}
+
 export function registerCapabilitiesRoutes(app: HubHono): void {
   registerOpenApi(app, {
     method: "get",
@@ -1124,7 +1131,14 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
         return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: parsed.data.dryRun,
+        personAsked: true,
       });
+      if (!report.dryRun) {
+        const { recordCapabilitiesApplied } =
+          await import("../../../services/package-updates/receipts.js");
+        await recordCapabilitiesApplied(acting.userId, report.applied);
+        await sayWhatStillWaits();
+      }
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "capabilities reconcile failed");
@@ -1218,6 +1232,7 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
         ids: parsed.data.ids,
         receipt: { source: "person", userId: acting.userId },
       });
+      if (!parsed.data.dryRun) await sayWhatStillWaits();
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "configs reconcile failed");
