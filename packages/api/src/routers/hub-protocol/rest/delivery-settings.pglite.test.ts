@@ -338,6 +338,37 @@ describe("who sets where a space's posts go", () => {
   });
 });
 
+describe("a space's provider routing", () => {
+  const ROUTING = { mode: "local" as const, syncToSynap: true };
+  const setRouting = (who?: Who) =>
+    call("PATCH", `/workspaces/${SPACE}/eve-provider-routing`, ROUTING, who);
+
+  it("a person's own change applies; nothing else is touched", async () => {
+    expect((await setRouting()).status).toBe(200);
+    expect(await settings()).toMatchObject({
+      theme: "dark",
+      eveProviderRouting: ROUTING,
+    });
+  });
+
+  it("an agent's change is a request, applied only by the yes", async () => {
+    expect((await setRouting({ agent: true, grant: FULL })).status).toBe(202);
+    expect((await settings()).eveProviderRouting).toBeUndefined();
+    const [row, ...rest] = await requests("set_provider_routing");
+    expect(rest).toEqual([]);
+    await approve(row!);
+    expect(await settings()).toMatchObject({
+      theme: "dark",
+      eveProviderRouting: ROUTING,
+    });
+  });
+
+  it("an agent on the default AI key changes nothing", async () => {
+    await setRouting({ agent: true, grant: DEFAULT_AI });
+    expect((await settings()).eveProviderRouting).toBeUndefined();
+  });
+});
+
 describe("an AI post that leaves the pod", () => {
   const targetWithoutRecord = () =>
     q(`update workspaces set settings = settings || $1::jsonb`, [
