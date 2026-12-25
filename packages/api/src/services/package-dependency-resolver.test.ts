@@ -519,6 +519,7 @@ describe("resolvePackageDependencies", () => {
         definition: { slug: "grants" },
         // W3a: the transitive overlay is recorded in the base's installedPacks.
         overlay: { slug: "grants", version: undefined },
+        fromCatalog: true,
       });
 
       // The ONLY workspace created is the BASE (operations) — never grants.
@@ -1169,6 +1170,7 @@ describe("resolvePackageDependencies", () => {
         userId: USER,
         definition: { slug: "enterprise-os" },
         overlay: { slug: "enterprise-os", version: undefined },
+        fromCatalog: true,
       });
       // Its playbooks are seeded into the primary domain.
       expect(mockApplyPostWorkspace).toHaveBeenCalledWith(
