@@ -91,6 +91,8 @@ const EFFECT_TARGET: Record<
   write_closing_report: null,
   wake_session_news: null,
   run_goal_loop: null,
+  // A goal's checks counted again: a grade, no status.
+  count_goal: null,
   // Files a proposal in a session; it moves no status.
   bind_session: null,
   // The room's cards; no status.

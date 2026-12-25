@@ -816,6 +816,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/session-recall-worker.js");
         const { registerEndedRunGrader } =
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
+        const { registerGoalCounter } =
+          await import("@synap/jobs/workers/goal-count-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerSessionBlockSweeper } =
@@ -1073,6 +1075,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
         registerEndedRunGrader((d) => api.gradeEndedRun(d));
+        registerGoalCounter((trackId) => api.recheckGoal(trackId));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());

@@ -601,6 +601,9 @@ export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
 // An ended playbook run is graded once (`builtin:ended-run-is-graded`): the
 // runner for @synap/jobs' `registerEndedRunGrader` slot.
 export { gradeEndedRun } from "./services/focus-sessions/grade-ended-run.js";
+// A goal counted again after an approval: the runner for @synap/jobs'
+// `registerGoalCounter` slot.
+export { recheckGoal } from "./services/tracks/goal-recheck.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";

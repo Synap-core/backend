@@ -237,6 +237,15 @@ export function describeMeasure(d: MeasureDetail): string {
   return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
 }
 
+/** A check that was right and is not any more, in the goal's words. */
+export function describeTurned(
+  now: MeasureDetail | { reason: string }
+): string {
+  return "reason" in now
+    ? `not measured any more. ${now.reason}`
+    : `now ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.`;
+}
+
 /**
  * A goal's check counted again, in a person's words: the day, both numbers and
  * the bar; or why it could not be counted. `day` is the person's calendar day.
@@ -252,21 +261,13 @@ export function describeRecount(
     : `Measured again on ${day} across the whole project: counted ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.${was}`;
 }
 
-/**
- * A check a person accepted on a count that was wrong: both numbers, and that
- * their yes stands. `byReader`: who reads this is who accepted it.
- */
-export function describeKept(p: {
-  statement: string;
-  before: number;
-  now: MeasureDetail;
-  day: string;
-  byReader: boolean;
-}): string {
-  const who = p.byReader
-    ? `You accepted “${p.statement}”.`
-    : `“${p.statement}” was accepted.`;
-  return `${who} Counted again on ${p.day}: ${p.now.value}, not ${p.before}. It stays as ${p.byReader ? "you" : "they"} decided.`;
+/** Both numbers of a check a person accepted on a count that was wrong. */
+export function describeKept(
+  before: number,
+  now: MeasureDetail,
+  day: string
+): string {
+  return `Counted again on ${day}: ${now.value}, not ${before}.`;
 }
 
 /** A `detail` a measure returned (the evaluator reads a verb's result). */
