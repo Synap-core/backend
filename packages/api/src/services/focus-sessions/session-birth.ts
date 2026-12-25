@@ -11,12 +11,12 @@
  *    applies (`stage-slots.ts`).
  * 2. {@link writeSessionBirthSubjectMove}: that first stage's `subjectStatus`
  *    is written on the subject, by the advance's own governed writer
- *    (finding e100ddf6, backend#862; a reopen of a done/lost thing proposes,
- *    backend#886). Run AFTER the row is committed: a subject write that fails
+ *    (finding e100ddf6, backend#862), never backwards: a finished thing, or
+ *    one further along its path, stays and the reply says so. Run AFTER the row is committed: a subject write that fails
  *    is reported, and never fails a session that already exists.
  */
 import { createLogger } from "@synap-core/core";
-import { firstStageKey } from "@synap/database";
+import { db, eq, firstStageKey, focusSessions } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { stageSlotsToAdd } from "./stage-slots.js";
 // Types only, statically: the writer is loaded where it runs (below). A static
@@ -63,7 +63,7 @@ export async function writeSessionBirthSubjectMove(input: {
   try {
     const { writeBirthStageSubjectStatus, reportedSubjectMove } =
       await import("./stage-subject-status.js");
-    return reportedSubjectMove(
+    const move = reportedSubjectMove(
       await writeBirthStageSubjectStatus({
         session: {
           id: session.id,
@@ -76,6 +76,21 @@ export async function writeSessionBirthSubjectMove(input: {
         agentUserId: input.agentUserId,
       })
     );
+    // Kept on the session, so a run the pod works itself hears it too: its
+    // kickoff renders it (`loadStartStanding`), no reply reaches it.
+    if (move?.status === "skipped" && move.say) {
+      const { START_STANDING_META_KEY, mergeSessionMetadata } =
+        await import("./session-metadata.js");
+      await db
+        .update(focusSessions)
+        .set({
+          metadata: mergeSessionMetadata({
+            [START_STANDING_META_KEY]: move.say,
+          }),
+        })
+        .where(eq(focusSessions.id, session.id));
+    }
+    return move;
   } catch (err) {
     logger.warn(
       { err, sessionId: session.id },
