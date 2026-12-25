@@ -396,6 +396,35 @@ export function sessionDocumentReadableWhere(
 }
 
 /**
+ * The same rule, the other way round: `documentIdColumn` IS the report of a
+ * session `reader` may read. It WIDENS a by-id document read, so the report's
+ * own link and its session give one answer: kept without a space, or in one the
+ * reader is not in, it opened in the session and was "not found" at its link.
+ * By id only (each row costs a probe): never a list's rule.
+ */
+export function sessionReportReadableWhere(
+  documentIdColumn: AnyColumn | SQL,
+  reader: SessionReader
+): SQL {
+  return exists(
+    qb
+      .select({ one: sql`1` })
+      .from(artifacts)
+      .innerJoin(focusSessions, eq(focusSessions.id, artifacts.sessionId))
+      .where(
+        and(
+          eq(artifacts.refId, sql`${documentIdColumn}::text`),
+          eq(artifacts.kind, "document"),
+          sql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
+          isNotNull(artifacts.refId),
+          isNotNull(artifacts.sessionId),
+          readableWhere(reader, rosterSeatOnSessionRow)
+        )
+      )
+  );
+}
+
+/**
  * `session_evaluations` rows are exactly as readable as the session they grade.
  */
 export function sessionEvaluationReadableWhere(reader: SessionReader): SQL {

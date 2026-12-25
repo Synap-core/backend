@@ -1,0 +1,380 @@
+/**
+ * A document an AI writes in a session is stored in the space of that session
+ * and read by that space's rule (founder, 25 Dec 2026, decision 05edbb30). The
+ * REAL hub create door and the REAL document read (`loadReadableDocument`) on
+ * PGlite, as the owner, a participant, a colleague, a viewer and an outsider.
+ *
+ * Rules out: a colleague who cannot open it; an outsider who can; a guessed
+ * session sharing it; an open space publishing work about a private record; a
+ * refusal where the AI may not write; the session's report opening in its
+ * session and "not found" at its link, or opening for anybody else.
+ *
+ * Stubbed: the governance gate (its own tests), storage, audit, side effects.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  blobs: new Map<string, string>(),
+  gate: { granted: true } as Record<string, unknown>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: {
+      append: async () => ({ id: randomUUID() }),
+      emitCompleted: async () => undefined,
+    },
+  };
+});
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+  },
+}));
+vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: vi.fn(async () => h.gate),
+}));
+vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
+  const { t } =
+    await vi.importActual<typeof import("../../trpc.js")>("../../trpc.js");
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    scopedProcedure: () => t.procedure,
+  };
+});
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: vi.fn(async () => undefined),
+}));
+vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: vi.fn(async () => false),
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+}));
+
+import {
+  runWithActingAgent,
+  runWithDerivedSession,
+  runWithNamedSession,
+} from "@synap/database";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { documentsRouter } from "../../routers/hub-protocol/documents.js";
+import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import {
+  findSessionDocumentId,
+  getOrCreateSessionDocument,
+  loadReadableSession,
+} from "../session-document/session-document.js";
+
+const [OWNER, PARTICIPANT, COLLEAGUE, VIEWER, OUTSIDER, AGENT, THEIR_AGENT] =
+  Array.from({ length: 7 }, () => randomUUID()) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+const CLIENTS = randomUUID(); // members only
+const MONEY = randomUUID(); // members only, the owner alone
+const OPEN = randomUUID(); // everyone on the pod reads it
+const READ_ONLY = randomUUID(); // the owner only reads there
+const KIND = randomUUID();
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params).then((r) => r.rows);
+
+async function session(
+  workspaceId: string | null,
+  over: { subject?: string; with?: string } = {}
+): Promise<string> {
+  const id = randomUUID();
+  const room = randomUUID();
+  await q(
+    `insert into channels (id, user_id, workspace_id, title, channel_type, status, context_object_type, context_object_id)
+     values ($1,$2,$3,'Room','ai_thread','active','focus_session',$4)`,
+    [room, OWNER, workspaceId, id]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, workspace_id, title, goal, status, channel_id, subject_entity_id)
+     values ($1,$2,$3,'Work','Work','active',$4,$5)`,
+    [id, OWNER, workspaceId, room, over.subject ?? null]
+  );
+  if (over.with)
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), room, over.with]
+    );
+  return id;
+}
+
+async function record(workspaceId: string | null, home: string | null = null) {
+  const id = randomUUID();
+  await q(
+    `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, properties, system_data)
+     values ($1,$2,$3,$4,$5,'person','Tom','{}'::jsonb,'{}'::jsonb)`,
+    [id, OWNER, workspaceId, home, KIND]
+  );
+  return id;
+}
+
+/** The AI writes a document through the hub door, in this session. */
+async function write(
+  sessionId: string | null,
+  over: Record<string, unknown> = {},
+  agentUserId: string | null = AGENT
+) {
+  const caller = documentsRouter.createCaller({
+    userId: OWNER,
+    scopes: [],
+    sessionId,
+    ...(agentUserId ? { agentUserId } : {}),
+  } as never);
+  const out = (await caller.createDocument({
+    userId: OWNER,
+    title: "Note",
+    content: "Text",
+    ...(agentUserId ? { agentUserId } : {}),
+    ...over,
+  } as never)) as { documentId: string; storedIn?: string };
+  const [row] = await q<{ workspace_id: string | null }>(
+    `select workspace_id from documents where id = $1`,
+    [out.documentId]
+  );
+  return { ...out, space: row?.workspace_id };
+}
+
+const opens = (userId: string, documentId: string) =>
+  loadReadableDocument(userId, documentId).then(
+    () => true,
+    (err: { code?: string }) => {
+      if (err.code !== "NOT_FOUND") throw err;
+      return false;
+    }
+  );
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const id of [OWNER, PARTICIPANT, COLLEAGUE, VIEWER, OUTSIDER]) {
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@example.test`,
+    ]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,$3)`,
+      [randomUUID(), id, id === OWNER ? "owner" : "member"]
+    );
+  }
+  for (const [id, by] of [
+    [AGENT, OWNER],
+    [THEIR_AGENT, PARTICIPANT],
+  ])
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [id, `${id}@example.test`, by]
+    );
+  for (const [id, name, owner, visibility] of [
+    [CLIENTS, "Clients", OWNER, "members"],
+    [MONEY, "Money", OWNER, "members"],
+    [OPEN, "Strategy", OWNER, "pod_visible"],
+    [READ_ONLY, "Archive", COLLEAGUE, "members"],
+  ])
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
+      [id, name, owner, JSON.stringify({ workspaceVisibility: visibility })]
+    );
+  for (const [ws, user, role] of [
+    [CLIENTS, OWNER, "owner"],
+    [CLIENTS, PARTICIPANT, "editor"],
+    [CLIENTS, COLLEAGUE, "editor"],
+    [CLIENTS, VIEWER, "viewer"],
+    [MONEY, OWNER, "owner"],
+    [OPEN, OWNER, "owner"],
+    [READ_ONLY, COLLEAGUE, "owner"],
+    [READ_ONLY, OWNER, "viewer"],
+  ])
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), ws, user, role]
+    );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope) values ($1,'person','Person','kind','system','pod')`,
+    [KIND]
+  );
+}, 120_000);
+
+beforeEach(() => {
+  h.gate = { granted: true };
+});
+
+describe("a document an AI writes in a session", () => {
+  it("is stored in the session's space: its people open it, nobody else, and the reply says so", async () => {
+    const doc = await write(await session(CLIENTS, { with: PARTICIPANT }));
+    expect(doc.space).toBe(CLIENTS);
+    expect(doc.storedIn).toBe(
+      "Stored in Clients: everyone in that space can read it."
+    );
+    for (const who of [OWNER, PARTICIPANT, COLLEAGUE, VIEWER])
+      expect(await opens(who, doc.documentId)).toBe(true);
+    expect(await opens(OUTSIDER, doc.documentId)).toBe(false);
+  });
+
+  it("null keeps it for the person alone; a named space wins", async () => {
+    const id = await session(CLIENTS);
+    const alone = await write(id, { workspaceId: null });
+    expect(alone.space).toBeNull();
+    expect(await opens(COLLEAGUE, alone.documentId)).toBe(false);
+    expect((await write(id, { workspaceId: MONEY })).space).toBe(MONEY);
+  });
+
+  it("the session's space comes before the caller's focus, which serves when there is none", async () => {
+    const focus = { focusWorkspaceId: MONEY };
+    expect((await write(await session(CLIENTS), focus)).space).toBe(CLIENTS);
+    expect((await write(await session(null), focus)).space).toBe(MONEY);
+    const none = await write(await session(null));
+    expect(none.space).toBeNull();
+    expect(none.storedIn).toMatch(/^Kept for you alone: .*in no space/);
+  });
+
+  it("a guessed session never shares it; a named one and a run's own do", async () => {
+    const id = await session(CLIENTS);
+    const guessed = await runWithDerivedSession(id, () => write(id));
+    expect(guessed.space).toBeNull();
+    const receipt = await runWithDerivedSession(id, () => write(id), {
+      projectId: null,
+    });
+    expect(receipt.space).toBeNull();
+    expect((await runWithNamedSession(id, () => write(id))).space).toBe(
+      CLIENTS
+    );
+    const run = await runWithDerivedSession(
+      id,
+      () => write(id),
+      undefined,
+      true
+    );
+    expect(run.space).toBe(CLIENTS);
+  });
+
+  it("somebody else's session gives nothing", async () => {
+    const id = await session(CLIENTS);
+    await q(`update focus_sessions set user_id = $1 where id = $2`, [
+      COLLEAGUE,
+      id,
+    ]);
+    expect((await write(id)).space).toBeNull();
+  });
+
+  it("where the person may not write: stored as before, no error, and said", async () => {
+    const doc = await write(await session(READ_ONLY));
+    expect(doc.space).toBeNull();
+    expect(doc.storedIn).toMatch(
+      /^Kept for you alone: you may not write in Archive/
+    );
+  });
+
+  it("in an open space the reply says everyone on the pod, and so it is", async () => {
+    const doc = await write(await session(OPEN));
+    expect(doc.space).toBe(OPEN);
+    expect(doc.storedIn).toMatch(/Strategy: everyone on this pod can read it/);
+    expect(await opens(OUTSIDER, doc.documentId)).toBe(true);
+  });
+
+  it("in an open space, about a record fewer people read: never open", async () => {
+    const inMoney = await write(
+      await session(OPEN, { subject: await record(MONEY) })
+    );
+    expect(inMoney.space).toBe(MONEY);
+    expect(inMoney.storedIn).toMatch(/^Stored in Money: .*Not in Strategy/);
+
+    for (const home of [null, OPEN]) {
+      const doc = await write(
+        await session(OPEN, { subject: await record(null, home) })
+      );
+      expect(doc.space).toBeNull();
+      expect(doc.storedIn).toMatch(
+        /^Kept for you alone: it is about Tom, and everyone on this pod reads Strategy\. To share it/
+      );
+      expect(await opens(OUTSIDER, doc.documentId)).toBe(false);
+    }
+    expect(
+      (await write(await session(OPEN, { subject: await record(OPEN) }))).space
+    ).toBe(OPEN);
+  });
+
+  it("waiting for a yes: the reply says where it goes and why it waits", async () => {
+    h.gate = { proposalId: randomUUID(), proposalType: "create" };
+    const out = await write(await session(CLIENTS));
+    expect(out.storedIn).toMatch(
+      /^Once approved, stored in Clients: .*It waits for a yes/
+    );
+  });
+
+  it("a person's own document is as before", async () => {
+    const own = await write(await session(CLIENTS), {}, null);
+    expect(own.space).toBeNull();
+    expect(own.storedIn).toBeUndefined();
+  });
+});
+
+describe("a session's own report", () => {
+  for (const [where, workspaceId] of [
+    ["in no space", null],
+    ["in the space", CLIENTS],
+  ] as const) {
+    it(`${where}: its link opens for exactly those who read the session`, async () => {
+      const id = await session(workspaceId, { with: PARTICIPANT });
+      await getOrCreateSessionDocument(await loadReadableSession(id, OWNER));
+      const report = (await findSessionDocumentId(id))!;
+      expect(report).toBeTruthy();
+      for (const who of [OWNER, PARTICIPANT, COLLEAGUE, VIEWER, OUTSIDER]) {
+        const readsSession = await loadReadableSession(id, who, {
+          roster: true,
+        }).then(
+          () => true,
+          () => false
+        );
+        expect(readsSession, who).toBe([OWNER, PARTICIPANT].includes(who));
+        expect(await opens(who, report), who).toBe(readsSession);
+      }
+    });
+  }
+
+  it("in no space: the participant's own AI does not open it, as it does not open the session", async () => {
+    const id = await session(null, { with: PARTICIPANT });
+    await getOrCreateSessionDocument(await loadReadableSession(id, OWNER));
+    const report = (await findSessionDocumentId(id))!;
+    expect(
+      await runWithActingAgent(THEIR_AGENT, () => opens(PARTICIPANT, report))
+    ).toBe(false);
+  });
+});
