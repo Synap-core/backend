@@ -104,7 +104,7 @@ import {
   describeAnswerRefusal,
   relaySessionAnswer,
 } from "../session-answer.js";
-import { sessionUnblockNotifyReactor } from "../../../notifications/session-unblock-reactor.js";
+import { hearUnblock } from "../../../__tests__/hear-unblock.js";
 import { personCheckLine } from "../person-check.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -283,22 +283,19 @@ describe("a question that names the person's check", () => {
       )
     ).rows[0]!.expected_outputs;
   const answered = (sessionId: string) =>
-    sessionUnblockNotifyReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "slot_answered",
-        subjectId: sessionId,
-        userId: OWNER,
-        data: {
-          sessionId,
-          unblocksTarget: { criterion: "lead-decision-chosen" },
-          askedBy: ASKER,
-          value: { type: "chip", chip: options[0] },
-          answeredAt: new Date().toISOString(),
-        },
-      } as never,
-      {} as never
-    );
+    hearUnblock({
+      subjectType: "focus_session",
+      action: "slot_answered",
+      subjectId: sessionId,
+      userId: OWNER,
+      data: {
+        sessionId,
+        unblocksTarget: { criterion: "lead-decision-chosen" },
+        askedBy: ASKER,
+        value: { type: "chip", chip: options[0] },
+        answeredAt: new Date().toISOString(),
+      },
+    } as never);
 
   it("brings its card once: Pass grades it; until then nothing holds the close", async () => {
     // A card a failed check left before decision 472bad3b gives way to it.
