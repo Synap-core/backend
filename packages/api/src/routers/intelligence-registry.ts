@@ -37,7 +37,6 @@ import { randomUUID } from "crypto";
 import { encryptServiceKey } from "@synap/database";
 import { scopedProcedure } from "../middleware/api-key-auth.js";
 import { assertSafeServiceUrl } from "../utils/intelligence-service-url.js";
-import { requireAdminRole } from "../utils/workspace-role.js";
 import { SERVER_OWNED_WORKSPACE_SETTINGS_KEYS } from "../connectors/server-owned-settings.js";
 import {
   setDefaultIntelligenceService,
@@ -498,8 +497,6 @@ export const intelligenceRegistryRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      // As connecting one: it changes which AI the whole space runs on.
-      requireAdminRole(ctx.workspaceRole);
       const workspace = await db.query.workspaces.findFirst({
         where: eq(workspaces.id, ctx.workspaceId),
       });

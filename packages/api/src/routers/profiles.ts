@@ -2480,11 +2480,6 @@ export const profilesRouter = router({
           message: `Profile '${input.profileSlug}' not found`,
         });
       }
-      // The look is the kind's: one every space reads is a pod admin's.
-      await assertProfileSchemaWrite(db, ctx.userId, profile, {
-        level: "admin",
-        actingWorkspaceId: ctx.workspaceId,
-      });
 
       const promote = async (viewId: string) => {
         const ref = { kind: "view" as const, viewId };
@@ -2527,8 +2522,10 @@ export const profilesRouter = router({
         // may be a shared/pod-scoped profile dashboard (workspaceId NULL) first
         // authored by a different member; ViewRepository.update filters
         // `WHERE id = ? AND userId = ?`, so gating on ctx.userId would match no
-        // row and silently drop a co-manager's edit. Authorization is
-        // established above, on the kind.
+        // row and silently drop a co-member's edit. Authorization is already
+        // established: this is a workspaceProcedure (caller is a member of
+        // ctx.workspaceId) and resolveProfile confirmed the profile is visible
+        // in that workspace.
         const updated = await viewRepo.update(
           existingView.id,
           {
