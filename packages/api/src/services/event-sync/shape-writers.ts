@@ -21,7 +21,8 @@ import {
   readText,
   DECLARED_RECORD_LIMITS,
   convertDeclaredValue,
-  readFirstValue,
+  isScaledSource,
+  readPropertyValue,
   type ContactMapping,
   type DeclaredValueType,
   type CorrespondentsMapping,
@@ -573,10 +574,11 @@ export function writeDeclaredRecordShape(
   if (ruled) return ruled;
 
   const properties: Record<string, unknown> = {};
-  for (const [slug, path] of Object.entries(r.properties)) {
+  for (const [slug, source] of Object.entries(r.properties)) {
     const value = convertDeclaredValue(
-      readFirstValue(item, path),
-      valueTypes?.get(slug) ?? "string"
+      readPropertyValue(item, source),
+      // A scaled value is a number; the other forms are text until typed.
+      valueTypes?.get(slug) ?? (isScaledSource(source) ? "number" : "string")
     );
     if (value !== undefined) {
       properties[slug] =

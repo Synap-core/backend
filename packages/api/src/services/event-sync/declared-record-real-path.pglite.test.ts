@@ -481,3 +481,172 @@ describe("a declared record's later source change lands, on the real writers", (
     });
   });
 });
+
+// ── A list longer than itemLimit, paged by offset ──────────────────────────────
+
+describe("a list paged by offset, longer than the item limit (450 records, itemLimit 200)", () => {
+  const TOTAL = 450;
+  const t0 = Date.parse("2026-01-01T00:00:00Z");
+  const library = Array.from({ length: TOTAL }, (_, i) => ({
+    id: `t${i}`,
+    name: `Song ${i}`,
+    artist: "Ana",
+    plays: i,
+    added_at: new Date(t0 + i * 60_000).toISOString(),
+  }));
+
+  /** Offsets each upstream read asked for, in order, per run. */
+  let offsets: number[] = [];
+
+  const offsetMapping = (extraParams: Record<string, string> = {}) => ({
+    ...MAPPING,
+    read: {
+      verb: "acme_list_tracks",
+      collection: "items",
+      nextPageToken: "next",
+      pageBy: "offset",
+      pageMax: 50,
+      params: { limit: "{pageSize}", offset: "{offset}", ...extraParams },
+    },
+  });
+
+  /** A provider that pages by limit/offset, `next` a whole URL; it filters on `since` when sent. */
+  function provider() {
+    offsets = [];
+    h.executeCapability.mockImplementation(
+      async ({ parameters }: { parameters: Record<string, unknown> }) => {
+        const offset = Number(parameters.offset ?? 0);
+        const limit = Number(parameters.limit);
+        offsets.push(offset);
+        const since =
+          typeof parameters.since === "string"
+            ? Date.parse(parameters.since)
+            : null;
+        const list =
+          since === null
+            ? library
+            : library.filter((r) => Date.parse(r.added_at) > since);
+        return {
+          kind: "run",
+          skillId: "s",
+          ackState: "applied",
+          result: {
+            items: list.slice(offset, offset + limit),
+            total: list.length,
+            next:
+              offset + limit < list.length
+                ? `https://api.example/v1/tracks?offset=${offset + limit}`
+                : null,
+          },
+        };
+      }
+    );
+  }
+
+  const count = async () =>
+    Number(
+      (
+        await q<{ n: string }>(
+          `select count(*) as n from entities where type = 'track' and deleted_at is null`
+        )
+      )[0]!.n
+    );
+
+  const names = async () =>
+    (
+      await q<{ title: string }>(
+        `select title from entities where type = 'track' and deleted_at is null order by title`
+      )
+    ).map((r) => r.title);
+
+  /** What the pod holds, row by row, as a run could have written it. */
+  const snapshot = () =>
+    q(
+      `select e.id, e.title, e.properties, e.updated_at, l.sync_hash, l.last_synced_at
+         from entities e join entity_external_links l on l.entity_id = e.id
+        where e.type = 'track' and e.deleted_at is null order by e.id`
+    );
+
+  /** One steady run under the connection's auto rule; the offsets it asked for. */
+  async function autoRun() {
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    offsets = [];
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.state[KEY], JSON.stringify(h.state[KEY])).toMatchObject({
+      phase: "synced",
+    });
+    return {
+      offsets: [...offsets],
+      token: (h.state[KEY]!.pageToken as string | null | undefined) ?? null,
+    };
+  }
+
+  /** Steady runs until the stored token clears. */
+  async function untilTokenClears(max = 10) {
+    const runs: Array<{ offsets: number[]; token: string | null }> = [];
+    do {
+      runs.push(await autoRun());
+    } while (runs.at(-1)!.token !== null && runs.length < max);
+    return runs;
+  }
+
+  it("no since in the read: the first import brings 200, later steady runs bring the rest with nobody asking, then a walk writes nothing", async () => {
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: offsetMapping() } } };
+    provider();
+    await firstRunApproved();
+    // The first import stopped at the limit: 200 of 450, nothing kept to resume.
+    expect(await count()).toBe(200);
+    expect(h.state[KEY]!.firstImportTruncated).toMatchObject({
+      itemLimit: 200,
+    });
+    expect(h.state[KEY]!.pageToken ?? null).toBeNull();
+
+    const runs = await untilTokenClears();
+    // What each run asked for: the first re-walks 0..199 (already there), the
+    // next continue from the checkpointed offset.
+    expect(runs.map((r) => [r.offsets[0], r.offsets.at(-1), r.token])).toEqual([
+      [0, 150, "200"],
+      [200, 350, "400"],
+      [400, 400, null],
+    ]);
+    expect(await count()).toBe(TOTAL);
+    // Every record exactly once: one title, one link, per source id.
+    expect(await names()).toEqual(library.map((r) => r.name).sort());
+    const links = await q<{ n: string; d: string }>(
+      `select count(*) as n, count(distinct external_id) as d from entity_external_links where provider = 'acme-music'`
+    );
+    expect(Number(links[0]!.n)).toBe(TOTAL);
+    expect(Number(links[0]!.d)).toBe(TOTAL);
+
+    // A whole further walk (the cleared token starts again at 0): nothing written.
+    const before = await snapshot();
+    const second = await untilTokenClears();
+    expect(second.map((r) => r.token)).toEqual(["200", "400", null]);
+    expect(await count()).toBe(TOTAL);
+    expect(await snapshot()).toEqual(before);
+  }, 240_000);
+
+  it("with {since} in the read: later runs only ask for what changed, so the rest of the list never arrives", async () => {
+    h.sync = {
+      enabled: true,
+      kinds: { [KEY]: { mapping: offsetMapping({ since: "{since}" }) } },
+    };
+    provider();
+    await firstRunApproved();
+    expect(await count()).toBe(200);
+
+    const runs = await untilTokenClears();
+    // One run, no token: the provider, asked for records since the cursor,
+    // answers none, so the walk ends and the cursor moves on.
+    expect(runs.map((r) => r.token)).toEqual([null]);
+    expect(await count()).toBe(200);
+    await autoRun();
+    await autoRun();
+    expect(await count()).toBe(200);
+  }, 240_000);
+});

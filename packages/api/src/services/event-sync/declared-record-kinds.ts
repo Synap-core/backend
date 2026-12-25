@@ -60,6 +60,7 @@ import {
 } from "./sync-kind-registry.js";
 import {
   isDeclaredValueType,
+  isScaledSource,
   readKindMapping,
   type DeclaredRecordMapping,
   type DeclaredValueType,
@@ -271,11 +272,18 @@ function checkKind(
     );
   }
   const valueTypes = new Map<string, DeclaredValueType>();
-  for (const slug of Object.keys(mapping.record.properties)) {
+  for (const [slug, source] of Object.entries(mapping.record.properties)) {
     const type = byslug.get(slug);
     if (!isDeclaredValueType(type)) {
       throw new SyncReadError(
         `The property "${slug}" of the kind "${kind}" is a ${String(type)}: a source fills text, numbers, booleans and dates only`,
+        mapping.read.verb,
+        { errorClass: "validation" }
+      );
+    }
+    if (isScaledSource(source) && type !== "number") {
+      throw new SyncReadError(
+        `The property "${slug}" of the kind "${kind}" is a ${type}: a scaled value fills a number only`,
         mapping.read.verb,
         { errorClass: "validation" }
       );
