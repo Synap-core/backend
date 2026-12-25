@@ -76,7 +76,10 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: vi.fn(async () => false),
 }));
 
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import { registerCellInstancesRoutes } from "./cell-instances.js";
 
@@ -115,6 +118,8 @@ const requests = () => q(`select id from proposals`);
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // What a link's ON CONFLICT names: a request is filed in a session.
+  await h.client!.exec(linksUniqueEdgeDdl());
   for (const [id, type, by] of [
     [EDITOR, "human", null],
     [COLLEAGUE, "human", null],
