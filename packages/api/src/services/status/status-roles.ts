@@ -28,6 +28,8 @@ export interface ThingRoleRow {
   workspaceId: string | null;
   status: string | null;
   statusCategory: string | null;
+  /** The role's own fields on this thing. */
+  properties: Record<string, unknown> | null;
 }
 
 /** Each thing's visible live roles, oldest attach first. THROWS. */
@@ -52,6 +54,7 @@ export async function readThingRoles(
       workspaceId: entityFacets.workspaceId,
       status: entityFacets.status,
       statusCategory: entityFacets.statusCategory,
+      properties: entityFacets.properties,
     })
     .from(entityFacets)
     .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))

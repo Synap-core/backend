@@ -87,8 +87,10 @@ import {
   buildJudgeMaterial,
   isClippedMaterial,
   LEGACY_IS_MATERIAL_MAX,
+  loadCancelledSteps,
   loadProducedMaterial,
   loadRoomMaterial,
+  loadSubjectRecord,
   MATERIAL_MAX,
 } from "./judge-material.js";
 import {
@@ -499,10 +501,16 @@ export async function evaluateSession(
       // The room is read too (evidence is often posted there), as the owner:
       // a room they cannot read, or a failed read, is stated in the material,
       // not fatal to the judge.
-      const [produced, room] = await Promise.all([
+      const [subject, made, room, cancelledSteps] = await Promise.all([
+        loadSubjectRecord({
+          subjectEntityId: session.subjectEntityId,
+          userId,
+        }),
         loadProducedMaterial({ sessionId, userId }),
         loadRoomMaterial({ channelId: session.channelId, userId }),
+        loadCancelledSteps({ sessionId, userId }),
       ]);
+      const produced = subject ? [subject, ...made] : made;
       // Earlier verdicts of EVERY criterion graded now are withheld from
       // every call, so a split into several calls never shows one criterion
       // another's prior verdict on itself.
@@ -522,7 +530,8 @@ export async function evaluateSession(
                 statement: focus.statement,
                 ...(focus.check.hint ? { hint: focus.check.hint } : {}),
               }
-            : undefined
+            : undefined,
+          cancelledSteps
         );
       // ONE call over one shared material while everything fits. Once
       // something must be cut, each criterion gets material chosen for it

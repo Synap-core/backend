@@ -15,6 +15,12 @@
  * is an outcome whose ref is a link or a kind the judge does not read.
  * `buildJudgeMaterial` packs it under a byte budget.
  *
+ * `loadSubjectRecord` adds the RECORD the session worked on, as it stands now:
+ * its fields, and each role's status and fields. A run that decides a lead
+ * writes on the lead, not in a document, and the judge answered "the lead is
+ * not in the material" (25 Dec 2026). What the agent SAYS when it closes over
+ * open work is shown under its own heading, as a claim: the record counts more.
+ *
  * A produced item whose content could not be read says so in the material
  * ("[content could not be read: …]") — never an empty body the judge would
  * read as "nothing there".
@@ -59,17 +65,20 @@ import {
   db,
   documents,
   entities,
+  focusSessions,
+  links,
   messages,
   MessageAuthorType,
   and,
+  eq,
   inArray,
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isUuid } from "@synap-core/types/property-render";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
-import type { focusSessions } from "@synap/database";
 import { listSessionOutputs } from "../session-outputs.js";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
+import { readThingRoles } from "../../status/status-roles.js";
 import { rankByTerms } from "../../../utils/term-match.js";
 import {
   clip,
@@ -106,6 +115,9 @@ export const EVIDENCE_DETAIL_MAX = 600;
 /** What the posted evidence keeps at most, all keys together. */
 export const EVIDENCE_MAX = 4_000;
 const EVIDENCE_HEADING = "POSTED EVIDENCE:";
+/** The reasons an agent gave: claims, never read as facts beside the facts. */
+export const AGENT_SAYS_HEADING =
+  "WHAT THE AGENT SAYS (its own claim, NOT proof: where a record below says otherwise, the record is right; a claim no record supports shows nothing):";
 /** How many of the room's latest messages the judge reads. */
 export const ROOM_MESSAGES_N = 20;
 /**
@@ -407,6 +419,98 @@ export async function loadProducedMaterial(params: {
     }
   }
   return [...out, ...unreadRefs];
+}
+
+/**
+ * The record the session worked on, as it stands now, read as its owner; `null`
+ * when it worked on none. First among the produced items: it is the fact the
+ * agent's own words are held against.
+ */
+export async function loadSubjectRecord(params: {
+  subjectEntityId: string | null;
+  userId: string;
+}): Promise<ProducedMaterial | null> {
+  const { subjectEntityId: id, userId } = params;
+  if (!id) return null;
+  const kind = "record this session worked on, as it stands now";
+  const [entity] = await db
+    .select({ title: entities.title, properties: entities.properties })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.id, [id]),
+        hydrationScopeWhere("entity", entities, userId)
+      )
+    )
+    .limit(1);
+  if (!entity) return { kind, title: id, text: "", notShown: NOT_READABLE };
+  const roles = (await readThingRoles(userId, [id])).get(id) ?? [];
+  const fields = (properties: unknown) =>
+    properties && Object.keys(properties as object).length
+      ? ` ${JSON.stringify(properties)}`
+      : "";
+  return {
+    kind,
+    title: entity.title ?? id,
+    text: [
+      ...roles.map(
+        (r) =>
+          `ROLE ${r.slug}, status ${r.status ?? "none"}:${fields(r.properties)}`
+      ),
+      `PROPERTIES:${fields(entity.properties)}`,
+    ].join("\n"),
+  };
+}
+
+/** How many cancelled steps, and how much of each reason, the judge reads. */
+const CANCELLED_STEPS_N = 10;
+const CANCEL_REASON_MAX = 400;
+
+/** A step (child session) that was cancelled, with the reason given for it. */
+export interface CancelledStep {
+  title: string;
+  reason: string;
+}
+
+/** The session's cancelled steps that were given a reason. THROWS. */
+export async function loadCancelledSteps(params: {
+  sessionId: string;
+  userId: string;
+}): Promise<CancelledStep[]> {
+  const rows = await db
+    .select({ title: focusSessions.title, metadata: focusSessions.metadata })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.userId, params.userId),
+        eq(focusSessions.status, "cancelled"),
+        inArray(
+          focusSessions.id,
+          db
+            .select({ id: links.fromId })
+            .from(links)
+            .where(
+              and(
+                eq(links.fromType, "session"),
+                eq(links.toType, "session"),
+                eq(links.toId, params.sessionId),
+                eq(links.linkType, "spawned_from")
+              )
+            )
+        )
+      )
+    )
+    .orderBy(focusSessions.createdAt, focusSessions.id);
+  return rows
+    .flatMap((r) => {
+      const run = (r.metadata as { run?: { cancel?: { reason?: unknown } } })
+        ?.run;
+      const reason = run?.cancel?.reason;
+      return typeof reason === "string" && reason.trim()
+        ? [{ title: r.title ?? "a step", reason: reason.trim() }]
+        : [];
+    })
+    .slice(-CANCELLED_STEPS_N);
 }
 
 /**
@@ -737,7 +841,8 @@ export function buildJudgeMaterial(
   room: RoomMaterial = { status: "ok", messages: [] },
   max: number = MATERIAL_MAX,
   judgedKeys: ReadonlySet<string> = new Set(),
-  focus?: JudgeFocus
+  focus?: JudgeFocus,
+  cancelledSteps: readonly CancelledStep[] = []
 ): string {
   const outputs = Array.isArray(session.expectedOutputs)
     ? (session.expectedOutputs as Array<{ label?: string; status?: string }>)
@@ -746,8 +851,24 @@ export function buildJudgeMaterial(
   const outputsPart = outputs.length
     ? `OUTPUTS:\n${outputs.map((o) => `- ${o.label ?? "?"} [${o.status ?? "pending"}]`).join("\n")}`
     : "";
-  const reportPart = session.verificationReport
-    ? `REPORT: ${clip(JSON.stringify(session.verificationReport), REPORT_MAX)}`
+  const { closedNotDone, ...report } = (session.verificationReport ??
+    {}) as Record<string, unknown> & { closedNotDone?: { reason?: unknown } };
+  const reason = closedNotDone?.reason;
+  // The agent's words, never read as a fact beside the facts.
+  const says = [
+    ...(typeof reason === "string" && reason.trim()
+      ? [`- closing with work open: ${reason.trim()}`]
+      : []),
+    ...cancelledSteps.map(
+      (s) =>
+        `- step "${s.title}" was cancelled: ${clip(s.reason, CANCEL_REASON_MAX)}`
+    ),
+  ];
+  const saysPart = says.length
+    ? `${AGENT_SAYS_HEADING}\n${says.join("\n")}`
+    : "";
+  const reportPart = Object.keys(report).length
+    ? `REPORT: ${clip(JSON.stringify(report), REPORT_MAX)}`
     : "";
   // Posted evidence is CONTENT, budgeted like the rest (finding d294ec18: an
   // unbudgeted evidence head pushed the produced documents and the room out).
@@ -809,11 +930,11 @@ export function buildJudgeMaterial(
   // The head's own facts. They are kept whole while they and the content fit;
   // only then are they cut, to their fair share of HEAD_SHARE of the budget,
   // so a long goal can no longer push the produced work and the room out.
-  const headParts = [goalPart, outputsPart, reportPart, earlier];
+  const headParts = [goalPart, outputsPart, saysPart, reportPart, earlier];
   // Everything but the head's facts and the content's text: headings, item
   // headers, line breaks, and the "\n\n" between the body's parts (`assemble`
   // joins BODY_PARTS of them).
-  const BODY_PARTS = 7;
+  const BODY_PARTS = 8;
   const overhead =
     (produced.length ? producedHeading.length : 0) +
     headers.reduce((n, h) => n + h.length + 1, 0) +
@@ -837,7 +958,7 @@ export function buildJudgeMaterial(
             headParts.map((p) => p.length),
             headRoom
           );
-    const [goal, outputsLine, report, prior] = headParts.map((p, i) =>
+    const [goal, outputsLine, claims, reported, prior] = headParts.map((p, i) =>
       clip(p, headShares[i]!)
     );
     const headCut = headWant > headRoom;
@@ -883,7 +1004,8 @@ export function buildJudgeMaterial(
         goal,
         outputsLine,
         evidencePart,
-        report,
+        claims,
+        reported,
         producedPart,
         roomPart,
         prior,

@@ -32,6 +32,8 @@ const h = vi.hoisted(() => {
     judgeCalls: 0,
     /** The criterion keys of each judge call. */
     asked: [] as string[][],
+    /** What the judge was last given to read. */
+    material: "",
     /** Per-criterion verdicts; a key not named fails. */
     verdicts: {} as Record<string, string>,
     capabilityRuns: 0,
@@ -132,6 +134,9 @@ import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { recordSessionSpawn } from "@synap/database";
+import { goalCriteriaFailedTwice } from "@synap-core/types/units";
+import { AGENT_SAYS_HEADING } from "../evaluations/judge-material.js";
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
@@ -296,6 +301,7 @@ beforeEach(async () => {
   h.judgeCalls = 0;
   h.judge = ANSWER;
   h.asked.length = 0;
+  h.material = "";
   h.verdicts = {};
   h.capabilityRuns = 0;
   h.evaluate = null;
@@ -309,7 +315,9 @@ beforeEach(async () => {
       h.judgeCalls++;
       const body = JSON.parse(String(init?.body)) as {
         criteria: Array<{ key: string }>;
+        material: string;
       };
+      h.material = body.material;
       const keys = body.criteria.map((c) => c.key);
       h.asked.push(keys);
       return h.judge(keys);
@@ -542,6 +550,146 @@ describe("a session an agent closes itself", () => {
       )
     ).rows;
     expect(row!.metadata.heldGrade?.keys).toEqual(["pairs-only"]);
+  });
+});
+
+describe("a dropped lead: what the judge reads at an agent's close", () => {
+  const LEAD = randomUUID();
+  const PERSON = randomUUID();
+  const SAYS =
+    "Dropped: they sell to schools, the offer is for clinics. Nothing to pursue.";
+  const lead = async (
+    title: string,
+    status: string,
+    fields: Record<string, unknown>
+  ) => {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, profile_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'person', $4, '{}'::jsonb, '{}'::jsonb)`,
+      [id, USER, PERSON, title]
+    );
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, status, properties, metadata)
+       values ($1, $2, $3, $4, $5, $6::jsonb, '{}'::jsonb)`,
+      [randomUUID(), id, LEAD, USER, status, JSON.stringify(fields)]
+    );
+    return id;
+  };
+  /** One lead qualified by an agent, closed with `SAYS`, graded by the job. */
+  const qualified = async (leadId: string) => {
+    const id = await run(
+      "completed",
+      { kind: "agent", claimed: true },
+      {},
+      {
+        criteria: [
+          { ...judgeCriterion("leads-match"), fromGoal: true, required: true },
+        ],
+      }
+    );
+    await q(`update focus_sessions set subject_entity_id = $2 where id = $1`, [
+      id,
+      leadId,
+    ]);
+    await completeFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: randomUUID(),
+      notDoneReason: SAYS,
+    });
+    await gradeEndedRun({ sessionId: id, agentClose: true });
+    return id;
+  };
+  /** The record as the judge is shown it: everything under its heading. */
+  const recordShown = () =>
+    h.material.split("### record this session worked on")[1] ?? "";
+
+  beforeAll(async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+       values ($1, 'person', 'Person', 'kind', 'system', 'pod', true, '{}'::jsonb, null),
+              ($2, 'lead', 'Lead', 'role', 'system', 'pod', true, '{}'::jsonb, null)`,
+      [PERSON, LEAD]
+    );
+  });
+  beforeEach(() => {
+    // Decides from the record alone, as the material tells the real one to.
+    h.judge = (keys) => {
+      const ok = /ROLE lead, status dropped:.*"dropReason":"\S/.test(
+        recordShown()
+      );
+      for (const k of keys) h.verdicts[k] = ok ? "pass" : "fail";
+      return ANSWER(keys);
+    };
+  });
+
+  it("a claim the record contradicts does not pass, and is shown as a claim", async () => {
+    const id = await qualified(await lead("Ana", "new", {}));
+    const claim = h.material.indexOf(SAYS);
+    expect(claim).toBeGreaterThan(h.material.indexOf(AGENT_SAYS_HEADING));
+    // Said once, under its own heading: not in the report, not in the record.
+    expect(h.material.split(SAYS)).toHaveLength(2);
+    expect(recordShown()).toContain("ROLE lead, status new:");
+    expect(await grades(id)).toEqual([
+      { criterion_key: "leads-match", verdict: "fail" },
+    ]);
+  });
+
+  it("two rightly dropped leads pass, so a goal that starts its own runs goes on", async () => {
+    const runs = [];
+    for (const name of ["Ben", "Cleo"]) {
+      const id = await qualified(
+        await lead(name, "dropped", { dropReason: "Sells to schools" })
+      );
+      const { rows } = await q<{ criterion_key: string; verdict: string }>(
+        `select criterion_key, verdict from session_evaluations where session_id = $1`,
+        [id]
+      );
+      runs.push({
+        sessionId: id,
+        criterionKeys: ["leads-match"],
+        evaluations: rows.map((r) => ({
+          criterionKey: r.criterion_key,
+          verdict: r.verdict as "pass" | "fail",
+          evaluatorKind: "judge" as const,
+          createdAt: new Date(),
+        })),
+      });
+    }
+    expect(runs.map((r) => r.evaluations.map((e) => e.verdict))).toEqual([
+      ["pass"],
+      ["pass"],
+    ]);
+    expect(
+      goalCriteriaFailedTwice([{ key: "leads-match", required: true }], runs)
+    ).toEqual([]);
+  });
+
+  it("a cancelled step's reason is a claim too; another session's is not shown", async () => {
+    const id = await run("completed");
+    const step = async (parent: string, title: string, reason: string) => {
+      const child = await run("completed", POD, {
+        run: { cancel: { reason } },
+      });
+      await q(
+        `update focus_sessions set status = 'cancelled', title = $2 where id = $1`,
+        [child, title]
+      );
+      await recordSessionSpawn({
+        childSessionId: child,
+        parentSessionId: parent,
+        userId: USER,
+      });
+    };
+    await step(id, "Write to Ana", "She left the company.");
+    await step(await run("completed"), "Elsewhere", "Not this session's.");
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [id]);
+    await gradeEndedRun({ sessionId: id });
+    expect(h.material).toContain(
+      `${AGENT_SAYS_HEADING}\n- step "Write to Ana" was cancelled: She left the company.`
+    );
+    expect(h.material).not.toContain("Not this session's.");
   });
 });
 
