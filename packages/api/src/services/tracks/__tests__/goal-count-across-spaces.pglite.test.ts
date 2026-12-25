@@ -136,9 +136,14 @@ vi.mock("@synap/events", async (importOriginal) => {
 });
 
 import {
+  ProposalStatus,
   buildStoredConstraints,
+  db,
+  eq,
   grantOfScope,
+  proposals,
   runWithGrant,
+  transitionProposal,
 } from "@synap/database";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { todayInTimeZone } from "@synap-core/types/time";
@@ -371,15 +376,17 @@ async function oldGrade(
 }
 
 /** Every fact owed and not yet delivered, as the outbox does it. */
-async function deliver() {
+async function deliver(type = "track.update.completed"): Promise<string[]> {
   const { rows } = await q<{ id: string }>(
     `insert into events (id, timestamp, type, subject_type, subject_id, user_id, workspace_id, data)
-     select o.id, o.created_at, o.type, o.payload->>'subjectType', o.payload->>'subjectId', o.user_id, o.workspace_id, o.payload->'data'
+     select o.id, date_trunc('milliseconds', o.created_at), o.type, o.payload->>'subjectType', o.payload->>'subjectId', o.user_id, o.workspace_id, o.payload->'data'
      from event_outbox o
-     where o.type = 'track.update.completed' and not exists (select 1 from events e where e.id = o.id)
-     returning id`
+     where o.type = $1 and not exists (select 1 from events e where e.id = o.id)
+     returning id`,
+    [type]
   );
   for (const { id } of rows) await handleReactions({ eventId: id });
+  return rows.map((r) => r.id);
 }
 
 /** One hourly tick, and what it owed delivered. */
@@ -1255,22 +1262,26 @@ describe("an open goal's counts are measured again, and only a change is written
       );
     });
 
-    /** The approval's fact, delivered twice; the jobs it queued. */
+    /**
+     * A person approves, through the one door of a proposal's status: it owes
+     * the fact. Delivered twice; the jobs it queued.
+     */
     async function approve(sessionId: string | null) {
-      const [proposal, event] = [randomUUID(), randomUUID()];
+      const proposal = randomUUID();
       await q(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, session_id)
-         values ($1, $2, 'entity', $3, 'update', '{}'::jsonb, 'approved', $4)`,
+         values ($1, $2, 'entity', $3, 'update', '{}'::jsonb, 'pending', $4)`,
         [proposal, B, randomUUID(), sessionId]
       );
-      await q(
-        `insert into events (id, timestamp, type, subject_type, subject_id, user_id, workspace_id, data)
-         values ($1, now(), 'proposal.approved.completed', 'proposal', $2, $3, $4, '{}'::jsonb)`,
-        [event, proposal, OWNER, B]
-      );
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        where: eq(proposals.id, proposal),
+        set: { reviewedBy: OWNER },
+      });
       const before = h.sent.length;
-      await handleReactions({ eventId: event });
-      await handleReactions({ eventId: event });
+      const facts = await deliver("proposal.approved.completed");
+      expect(facts).toHaveLength(1);
+      await handleReactions({ eventId: facts[0]! });
       return h.sent.slice(before).filter((s) => s.queue === GOAL_COUNT_QUEUE);
     }
     /** pg-boss works this job; `waiting` are the others still in line. */
@@ -1368,6 +1379,9 @@ describe("an open goal's counts are measured again, and only a change is written
         noGoal.sessionId,
       ])
         expect(await approve(sessionId)).toEqual([]);
+      // The same approval in a goal that is open and counts does queue one.
+      const open = await work((t) => [atLeastPaid(t, 1)]);
+      expect((await approve(open.sessionId)).length).toBeGreaterThan(0);
     });
   });
 
