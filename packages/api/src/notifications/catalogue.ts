@@ -114,6 +114,10 @@ export const PRODUCERLESS_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   "agent.task_complete",
   "agent.insight",
   "pod.update_available",
+
+  // ── 25 Dec 2026: a failed check is never handed to the person (decision
+  // 472bad3b). The row stays for the notifications already written.
+  "session.criterion_escalated",
 ]);
 
 // ---------------------------------------------------------------------------

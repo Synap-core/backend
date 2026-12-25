@@ -3038,6 +3038,7 @@ function askFromSnapshot(
   if (snapshot.mode === "choose" && snapshot.options?.length) {
     return {
       mode: "choose",
+      ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       options: snapshot.options.map((o) => ({ ...o })),
       ...lookedAt,
     };

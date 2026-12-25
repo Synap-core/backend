@@ -174,6 +174,7 @@ import {
 import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 import type { IntentRequestRecord } from "./intent-actions.js";
 import type { HeldSend } from "../channels/held-sends.js";
+import { isFailureErrorClass } from "@synap-core/types/failures";
 import { describeIntentRun } from "./intent-input.js";
 import { resolveEntityVerbRunSubject } from "./capability-run-subject.js";
 import {
@@ -1226,24 +1227,26 @@ export async function executeCapability(input: {
     capabilityVerbHasExternalEffect(skillRow) ||
     input.idempotencyKey != null
   ) {
-    return attachConnectBlock(
-      await runDirectWriteVerbOnce({
-        skillRow,
-        parameters,
-        verbId: verbId ?? null,
-        userId,
-        workspaceId,
-        connectionSelector: input.connectionSelector ?? null,
-        agentUserId: input.agentUserId ?? null,
-        idempotencyKey: input.idempotencyKey,
-        sessionId: input.sessionId ?? null,
-        observability: input.observability ?? "full",
-        automationRun: input.automationRun ?? null,
-        readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
-      }),
+    const once = await runDirectWriteVerbOnce({
       skillRow,
+      parameters,
+      verbId: verbId ?? null,
       userId,
-      { workspaceId, verbId: verbId ?? null }
+      workspaceId,
+      connectionSelector: input.connectionSelector ?? null,
+      agentUserId: input.agentUserId ?? null,
+      idempotencyKey: input.idempotencyKey,
+      sessionId: input.sessionId ?? null,
+      observability: input.observability ?? "full",
+      automationRun: input.automationRun ?? null,
+      readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
+    });
+    return (
+      notDoneAnswer(skillRow, once, input.agentUserId) ??
+      attachConnectBlock(once, skillRow, userId, {
+        workspaceId,
+        verbId: verbId ?? null,
+      })
     );
   }
 
@@ -1283,6 +1286,9 @@ export async function executeCapability(input: {
       verbId: verbId ?? null,
     });
   }
+
+  const notDone = notDoneAnswer(skillRow, ran, input.agentUserId);
+  if (notDone) return notDone;
 
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
   // INLINE with no correlationId / event / recall — invisible to the runs feed
@@ -1374,6 +1380,73 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
 }
 
 /**
+ * A run this door let through that did not go out: its verb was still asked
+ * for further down (a self-gated send, a provider call its own gate reviews),
+ * or an assistant's send was refused by the send door. The answer is the
+ * request with its link, or the refusal, never "applied". The same for a second
+ * call with the same idempotency key, which replays the stored answer.
+ */
+function notDoneAnswer(
+  skillRow: Parameters<typeof isSelfGatedBuiltin>[0] &
+    Parameters<typeof capabilityVerbHasExternalEffect>[0],
+  ran: { kind: string; result?: unknown },
+  agentUserId: string | null | undefined
+): ExecuteCapabilityResult | null {
+  if (ran.kind !== "run") return null;
+  const selfGated = isSelfGatedBuiltin(skillRow);
+  const filed =
+    selfGated || capabilityVerbHasExternalEffect(skillRow)
+      ? filedRequest(ran.result)
+      : null;
+  if (filed) return filed;
+  return selfGated && agentUserId ? refusedBySelfGate(ran.result) : null;
+}
+
+/**
+ * A self-gated verb's own refusal, on the ONE failure channel with the class
+ * the verb gave it. One it left unclassed is the key's grant (`permission`):
+ * enabling the capability would not lift it, so it carries no enable-link.
+ */
+function refusedBySelfGate(
+  result: unknown
+): Extract<ExecuteCapabilityResult, { kind: "error" }> | null {
+  const r = (result ?? {}) as {
+    success?: unknown;
+    error?: unknown;
+    errorClass?: unknown;
+  };
+  if (r.success !== false) return null;
+  return {
+    kind: "error",
+    errorClass:
+      typeof r.errorClass === "string" && isFailureErrorClass(r.errorClass)
+        ? r.errorClass
+        : "permission",
+    message:
+      typeof r.error === "string"
+        ? r.error
+        : "Nothing was done, and the reason was not given.",
+  };
+}
+
+/** The request a verb's own gate filed, as this door's answer. */
+function filedRequest(result: unknown): ExecuteCapabilityResult | null {
+  const proposalId = (result as { proposalId?: unknown } | null)?.proposalId;
+  if (!isProposedEnvelope(result) || typeof proposalId !== "string") {
+    return null;
+  }
+  return {
+    kind: "proposed",
+    proposalId,
+    reviewUrl: openLink(proposalId),
+    ackState: "proposed",
+    // The verb's own answer rides along: an agent filing a cleanup pack
+    // reads what was filed, refused and suppressed from it.
+    result,
+  };
+}
+
+/**
  * Run a self-gated builtin past an outer `propose`: its result must be the
  * proposal its own gate filed. A refusal (the key's grant) is a deny; a
  * handler that did not propose is reported as an error, never as a run.
@@ -1388,22 +1461,14 @@ async function runSelfGatedBuiltin(
   const result = (ran.result ?? {}) as {
     proposalId?: unknown;
     error?: unknown;
+    errorClass?: unknown;
     success?: unknown;
     status?: unknown;
     reasons?: unknown;
     mergeProposalId?: unknown;
   };
-  if (isProposedEnvelope(ran.result) && typeof result.proposalId === "string") {
-    return {
-      kind: "proposed",
-      proposalId: result.proposalId,
-      reviewUrl: openLink(result.proposalId),
-      ackState: "proposed",
-      // The verb's own answer rides along: an agent filing a cleanup pack
-      // reads what was filed, refused and suppressed from it.
-      result: ran.result,
-    };
-  }
+  const proposed = filedRequest(ran.result);
+  if (proposed) return proposed;
   // A retire door answers with the review that already waits for the same
   // thing: that review is the answer, not a second one.
   if (
@@ -1441,19 +1506,8 @@ async function runSelfGatedBuiltin(
       message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
-  // The verb's own refusal (the key's grant does not reach this send). It is a
-  // failed run on the ONE failure channel, classed `permission`: enabling the
-  // capability would not lift it, so it carries no enable-link.
-  if (result.success === false) {
-    return {
-      kind: "error",
-      errorClass: "permission",
-      message:
-        typeof result.error === "string"
-          ? result.error
-          : "Nothing was sent: the send was refused.",
-    };
-  }
+  const refused = refusedBySelfGate(ran.result);
+  if (refused) return refused;
   logger.error(
     { skillId: skillRow.id, verb: skillRow.name },
     "self-gated builtin did not file its own proposal under mustPropose"

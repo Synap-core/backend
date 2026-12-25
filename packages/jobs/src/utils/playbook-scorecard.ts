@@ -19,8 +19,8 @@
  *   - an OVERRIDE is a human row whose verdict differs from the latest pass/fail
  *     NON-human row BEFORE it — a person correcting the judge. A human who
  *     merely fills in an `unmeasured`, or agrees, is not an override;
- *   - an ESCALATION is an owed `criterion` slot on the session (what the retry
- *     bound files after two non-human attempts);
+ *   - an ESCALATION is a `criterion` slot on the session: a check the person
+ *     grades (and, before 25 Dec 2026, one the AI failed twice);
  *   - REOPENED = the session emitted the close event and then either closed
  *     again or is open now.
  *   - a criterion copied from the session's GOAL (`fromGoal`) is not the

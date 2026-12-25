@@ -28,6 +28,8 @@ import {
   applyStatusMove,
   canonicalLifecycleOptionKey,
   classifyStatusMove,
+  reopensFinished,
+  reopensSentence,
   resolveStatusMoveTarget,
   type ApplyStatusMoveResult,
   type ResolveTargetResult,
@@ -169,7 +171,9 @@ export type PlannedAutomationStatusMove =
       status: "move";
       target: Extract<ResolveTargetResult, { ok: true }>["target"];
       to: string;
-      lifecycleMove: NonNullable<ReturnType<typeof classifyStatusMove>>;
+      lifecycleMove: NonNullable<ReturnType<typeof classifyStatusMove>> & {
+        outOfTerminal?: boolean;
+      };
     };
 
 export async function planStatusMoveFromAutomation(input: {
@@ -217,7 +221,17 @@ export async function planStatusMoveFromAutomation(input: {
   if (target.current === to) {
     return { status: "unchanged", current: to };
   }
-  return { status: "move", target, to, lifecycleMove };
+  return {
+    status: "move",
+    target,
+    to,
+    lifecycleMove: {
+      ...lifecycleMove,
+      ...(reopensFinished(target.lifecycle, target.current, to)
+        ? { outOfTerminal: true }
+        : {}),
+    },
+  };
 }
 
 export async function moveStatusFromAutomation(input: {
@@ -271,10 +285,9 @@ export async function moveStatusFromAutomation(input: {
     ...(input.reason
       ? { reasoning: input.reason }
       : {
-          policyReason: automationMovesSentence(
-            target.lifecycle.propertySlug,
-            to
-          ),
+          policyReason: lifecycleMove.outOfTerminal
+            ? reopensSentence(target.lifecycle, target.current, to)
+            : automationMovesSentence(target.lifecycle.propertySlug, to),
         }),
     subjectProfileSlug: target.entityType ?? undefined,
     automationRunId: ctx?.automationRunId,

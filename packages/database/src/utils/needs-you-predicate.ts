@@ -61,7 +61,10 @@ import {
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { MessageAuthorType } from "../schema/messages.js";
-import { owedSlotPredicateIn } from "./owed-slot-predicate.js";
+import {
+  checkTheAgentKeepsClause,
+  owedSlotPredicateIn,
+} from "./owed-slot-predicate.js";
 import { awaitedGatePendingIn } from "./awaited-gate-wait.js";
 
 function literals(values: readonly string[]): SQL {
@@ -667,6 +670,7 @@ export function foldedHiddenSql(outputs: SQL): SQL {
           AND o->'answer' IS NULL
           AND coalesce(o->>'retiredAt', '') = ''
           AND o->>'status' IS DISTINCT FROM 'done'
+          AND NOT ${drizzleSql.raw(checkTheAgentKeepsClause("o"))}
           AND o IS DISTINCT FROM slot
           AND (o->>'key' = slot->'foldedInto'->>'key'
             OR (o->'foldedInto'->>'key' = slot->'foldedInto'->>'key'
