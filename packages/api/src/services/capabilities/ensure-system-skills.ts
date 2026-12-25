@@ -188,7 +188,7 @@ async function wordsSynapWrote(
 ): Promise<Record<string, unknown>> {
   if (row.metadata?.contentHash === shipped.metadata.contentHash)
     return wordsOf(shipped);
-  const [first] = await db
+  const kept = await db
     .select({
       name: skillVersions.name,
       description: skillVersions.description,
@@ -201,10 +201,23 @@ async function wordsSynapWrote(
         drizzleSql`${skillVersions.metadata} ->> 'contentHash' = ${String(row.metadata?.contentHash)}`
       )
     )
-    .orderBy(asc(skillVersions.revision))
-    .limit(1);
-  // The history may start after the edit: then nobody knows the old words.
-  return first && !deepEqual(first, wordsOf(row)) ? first : {};
+    .orderBy(asc(skillVersions.revision));
+  // An edit keeps the hash of the text it replaced, and the history may start
+  // after one: only words that hash to it are Synap's. Else nobody knows them,
+  // and the person's own are never taken for Synap's.
+  const { teachesTools, skillGroup, alwaysOn } = row;
+  return (
+    kept.find(
+      (v) =>
+        rowHash({
+          body: v.body ?? "",
+          teachesTools: teachesTools ?? [],
+          skillGroup,
+          alwaysOn,
+          description: v.description ?? "",
+        }) === row.metadata?.contentHash
+    ) ?? {}
+  );
 }
 
 /** Leave their words, link it to what Synap ships, refresh the rest. */

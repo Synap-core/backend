@@ -77,6 +77,8 @@ interface Wait {
   notNow: readonly string[];
   /** Its owner accepted: only the pod's part is left. */
   ownerDone: boolean;
+  /** Beside spaces: the admins who may answer it. */
+  answerers?: readonly string[];
 }
 
 interface Told {
@@ -137,7 +139,7 @@ async function noticesFor(
       )
     );
     const base = open(defaults);
-    const beside = open(others);
+    const beside = open(others.filter((w) => w.answerers?.includes(userId)));
     const lines = adminLines(
       countSpaces(theirs),
       countSpaces(nobody),
@@ -334,7 +336,7 @@ const besideKey = (p: Pick<InstalledPackage, "kind" | "slug">) =>
  */
 async function waitingBeside(): Promise<Wait[]> {
   const { packagesWaiting } = await import("./plan.js");
-  const waits = await packagesWaiting();
+  const waits = await packagesWaiting(await resolvePodAdminUserIds());
   if (waits.length === 0) return [];
   const [pod] = await db
     .select({ id: workspaces.id })
@@ -365,7 +367,9 @@ async function waitingUpdates(): Promise<Wait[]> {
   );
 }
 
-async function withTold(waits: readonly InstalledPackage[]): Promise<Wait[]> {
+async function withTold(
+  waits: ReadonlyArray<InstalledPackage & { answerers?: readonly string[] }>
+): Promise<Wait[]> {
   const ids = [...new Set(waits.flatMap((p) => p.workspaceIds))];
   if (ids.length === 0) return [];
   const spaces = new Map(
@@ -404,6 +408,7 @@ async function withTold(waits: readonly InstalledPackage[]): Promise<Wait[]> {
           ownerDone:
             space.parts[p.slug]?.version === version &&
             !!space.parts[p.slug]?.owner,
+          ...(p.answerers ? { answerers: p.answerers } : {}),
         };
       })
   );

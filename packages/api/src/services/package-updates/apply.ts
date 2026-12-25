@@ -205,7 +205,8 @@ export async function applyPackageUpdate(
   }
   // The rows this door applies field by field (view, skill, automation,
   // agent template) change no records.
-  const planned = await planPackageRows(input.slug);
+  // Only what they may write: every write below is one its door lets through.
+  const planned = await planPackageRows(input.slug, ctx.userId as string);
   refuseUngovernedAgentWrite(
     ctx,
     input.slug,
@@ -223,16 +224,35 @@ export async function applyPackageUpdate(
   const writes = buildRowWrites(input.slug, planned, input.choices);
   const proposalIds: string[] = [];
   const landed: PackageUpdateChange[] = [];
+  const head = planned[0]!.resolved;
+  const record = () =>
+    recordPackageUpdateReceipt({
+      slug: head.source.packageSlug,
+      kind: head.adapter.catalogKind,
+      name: head.catalogName,
+      fromVersion: head.source.packageVersion,
+      toVersion: head.catalogVersion,
+      userId: ctx.userId as string,
+      changes: landed,
+      source: "person",
+    });
   for (const w of writes) {
     if (!w.needed) continue;
     const { resolved } = w.planned;
-    const outcome: WriteOutcome = await writeStandaloneRow({
-      kind: resolved.adapter.kind,
-      ctx,
-      id: resolved.row.id as string,
-      merged: w.merged,
-      metadata: w.metadata,
-    });
+    let outcome: WriteOutcome;
+    try {
+      outcome = await writeStandaloneRow({
+        kind: resolved.adapter.kind,
+        ctx,
+        id: resolved.row.id as string,
+        merged: w.merged,
+        metadata: w.metadata,
+      });
+    } catch (err) {
+      // What landed before it is in History, with its Undo.
+      if (landed.length > 0) await record();
+      throw err;
+    }
     if (outcome.status === "proposed") {
       if (outcome.proposalId) proposalIds.push(outcome.proposalId);
     } else {
@@ -240,17 +260,7 @@ export async function applyPackageUpdate(
     }
   }
 
-  const head = planned[0]!.resolved;
-  const receipt = await recordPackageUpdateReceipt({
-    slug: head.source.packageSlug,
-    kind: head.adapter.catalogKind,
-    name: head.catalogName,
-    fromVersion: head.source.packageVersion,
-    toVersion: head.catalogVersion,
-    userId: ctx.userId as string,
-    changes: landed,
-    source: "person",
-  });
+  const receipt = await record();
   if (proposalIds.length > 0) return { status: "proposed", proposalIds };
   return { status: "applied", receipt };
 }

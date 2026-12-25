@@ -736,6 +736,40 @@ export async function reconcileCapabilitiesToTemplates(
         catalogDrift.drifted.length > 0 ||
         toolMergeDrift.drifted.length > 0;
 
+      // The pod's own pass brings nobody a new version. What this pod now
+      // reads better of the version it already has is not one.
+      const newVersion =
+        !storedContentHash || cachedDef.contentHash !== storedContentHash;
+      const waitsForAYes =
+        newVersion && !opts.personAsked && !opts.applyNotifyPolicy;
+      // What is written on the container itself, beside its parts: its
+      // settings, what it fills, its computer blocks.
+      const declared = declaredContainerMetadata(cachedDef);
+      const settingsDrift = Object.keys(declared).some(
+        (k) => k !== "computer" && !deepEqual(metadata[k], declared[k])
+      );
+
+      if (!hasDrift && waitsForAYes && (computerDrift || settingsDrift)) {
+        // Its key is no change: kept, so the update can be offered by it.
+        if (backfilled && !dryRun)
+          await stampContainerMetadata(
+            container.id,
+            metadata,
+            templateKey,
+            undefined
+          );
+        report.updatesAvailable.push({
+          containerId: container.id,
+          name: container.name,
+          templateKey,
+          reason: `drifted=[${[
+            ...(computerDrift ? ["computerBlocks"] : []),
+            ...(settingsDrift ? ["settings"] : []),
+          ].join(",")}]`,
+        });
+        continue;
+      }
+
       if (!hasDrift) {
         // Nothing to converge, but a legacy container may still be missing
         // provenance (backfilled key) or a template-declared `metadata` key —
@@ -764,19 +798,21 @@ export async function reconcileCapabilitiesToTemplates(
             metadata,
             templateKey,
             stampedHash,
-            declaredContainerMetadata(cachedDef)
+            declared
           );
         }
         if (heldStarters.length > 0) {
           report.updatesAvailable.push(heldEntry);
           continue;
         }
-        if (computerDrift) {
+        // A person's yes to its settings is an update like any other.
+        const settingsLanded = settingsDrift && newVersion;
+        if (computerDrift || settingsLanded) {
           report.applied.push({
             containerId: container.id,
             name: container.name,
             templateKey,
-            reason: `${dryRun ? "would reconcile" : "reconciled"}: computerBlocks`,
+            reason: `${dryRun ? "would reconcile" : "reconciled"}: ${computerDrift ? "computerBlocks" : "settings"}`,
           });
           continue;
         }
@@ -861,13 +897,17 @@ export async function reconcileCapabilitiesToTemplates(
         }
       }
 
-      // The pod's own pass brings nobody a new version. What this pod now
-      // reads better of the version it already has is not one.
-      const newVersion =
-        !storedContentHash || cachedDef.contentHash !== storedContentHash;
-      const waits =
-        updatePolicy === "notify" || (newVersion && !opts.personAsked);
-      if (waits && !opts.applyNotifyPolicy) {
+      if (
+        waitsForAYes ||
+        (updatePolicy === "notify" && !opts.applyNotifyPolicy)
+      ) {
+        if (backfilled && !dryRun)
+          await stampContainerMetadata(
+            container.id,
+            metadata,
+            templateKey,
+            undefined
+          );
         report.updatesAvailable.push({
           containerId: container.id,
           name: container.name,
