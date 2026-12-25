@@ -3,8 +3,7 @@
  * approved request. The REAL doors, on PGlite, as an editor, a viewer and the
  * editor's agent.
  *
- * Held here: who may write in the space, on whose session, about what they can
- * see; and that what works today still does.
+ * Held here: recording and reporting follow who takes part in the session.
  *
  * Stubbed: storage (in memory), side effects.
  */
@@ -12,31 +11,61 @@ import { createHash, randomUUID } from "node:crypto";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-  blobs: new Map<string, string>(),
-}));
-
-vi.mock("@synap/database", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const schema = await import("@synap/database/schema");
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
-  return {
-    ...actual,
-    db,
-    getDb: async () => db,
-    eventRepository: {
-      append: async () => ({ id: randomUUID() }),
-      emitCompleted: async () => undefined,
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    blobs: new Map<string, string>(),
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: a transaction body runs on the same handle
+        // (atomicity is not under test).
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    // Filing a request reads and writes inside @synap/database, which imports
+    // `db` from its client module: the same PGlite.
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
     },
   };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db, eventRepository };
 });
 vi.mock("@synap/storage", () => ({
   storage: {
@@ -60,6 +89,9 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  // The after-commit delivery of an owed fact is not run.
+  dispatchOwed: async () => 0,
+  getBoss: () => ({ send: async () => null }),
 }));
 
 import {
@@ -70,7 +102,11 @@ import {
   runWithActingAgent,
   runWithGrant,
 } from "@synap/database";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  channelMembersUniqueDdl,
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { artifactsRouter } from "../../../routers/artifacts.js";
 import { registerArtifactsRoutes } from "../../../routers/hub-protocol/rest/artifacts.js";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
@@ -225,7 +261,11 @@ const approve = (row: Row) =>
     );
 
 beforeAll(async () => {
+  await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // What the doors' ON CONFLICT names.
+  await h.client!.exec(linksUniqueEdgeDdl());
+  await h.client!.exec(channelMembersUniqueDdl());
   for (const [id, type, by] of [
     [EDITOR, "human", null],
     [VIEWER, "human", null],
@@ -258,7 +298,7 @@ beforeEach(async () => {
 });
 
 describe("recording an output", () => {
-  it("needs the right to write in the space", async () => {
+  it("an editor records in the space, a viewer does not", async () => {
     const refId = await document(COLLEAGUE, SPACE);
     expect(await ledger(VIEWER, { kind: "document", refId })).toBe("FORBIDDEN");
     expect(
@@ -272,7 +312,7 @@ describe("recording an output", () => {
     expect(await ledger(EDITOR, { kind: "document", refId })).toBe("recorded");
   });
 
-  it("on somebody else's session: not found, nothing recorded, at every door", async () => {
+  it("a session of other people: not found", async () => {
     const refId = await document(EDITOR, SPACE);
     for (const sessionId of [
       await session(COLLEAGUE),
@@ -282,14 +322,13 @@ describe("recording an output", () => {
       const row: Row = { kind: "document", refId, sessionId };
       expect(await ledger(EDITOR, row)).toBe("NOT_FOUND");
       expect(await hub(row)).toBe(404);
-      // Naming that agent in the request does not make it theirs.
       expect(await hub({ ...row, agentUserId: THEIR_AGENT })).toBe(404);
       expect(await approve(row)).toBe("NOT_FOUND");
     }
     expect(await rows()).toEqual([]);
   });
 
-  it("about an object the person cannot see: not found, nothing recorded, at every door", async () => {
+  it("an object that is not there for the person: not found", async () => {
     const row: Row = {
       kind: "document",
       refId: await document(COLLEAGUE, null),
@@ -300,7 +339,7 @@ describe("recording an output", () => {
     expect(await rows()).toEqual([]);
   });
 
-  it("on their own session or their agent's: recorded, at every door", async () => {
+  it("their own session, or their agent's: recorded", async () => {
     const refId = await document(EDITOR, SPACE);
     for (const owner of [EDITOR, AGENT]) {
       await q(`delete from artifacts`);
@@ -339,7 +378,7 @@ describe("attaching an output to a session", () => {
       sessionId,
     ]);
 
-  it("a seat in the space alone: not found, nothing recorded", async () => {
+  it("somebody who takes no part: not found", async () => {
     const refId = await document(EDITOR, SPACE);
     for (const over of [{}, { seat: VIEWER }, { agent: THEIR_AGENT }]) {
       const id = await session(COLLEAGUE, over);
@@ -349,7 +388,7 @@ describe("attaching an output to a session", () => {
     }
   });
 
-  it("a person seated in its room attaches when they may write in the space", async () => {
+  it("a person seated in its room, who writes in the space", async () => {
     const refId = await document(COLLEAGUE, SPACE);
     const id = await session(COLLEAGUE, { seat: EDITOR });
     expect(await attach(id, refId, EDITOR)).toBe(200);
@@ -361,7 +400,7 @@ describe("attaching an output to a session", () => {
     expect(await outputsOf(reads)).toEqual([]);
   });
 
-  it("the chair is the person's own: their agent or a limited key does not use it", async () => {
+  it("a seat in the room is the person's own", async () => {
     const refId = await document(COLLEAGUE, SPACE);
     const id = await session(COLLEAGUE, { seat: EDITOR });
     const row: Row = { kind: "document", refId, sessionId: id };
@@ -383,14 +422,14 @@ describe("attaching an output to a session", () => {
     expect(await attach(id, refId, EDITOR)).toBe(200);
   });
 
-  it("what they attach, they see: an object only the owner sees is not found", async () => {
+  it("the object is visible to the owner and to who attaches it", async () => {
     const id = await session(COLLEAGUE, { seat: EDITOR });
     expect(await attach(id, await document(COLLEAGUE, null), EDITOR)).toBe(404);
     expect(await attach(id, await document(EDITOR, null), EDITOR)).toBe(404);
     expect(await outputsOf(id)).toEqual([]);
   });
 
-  it("an agent the session was handed to attaches, by its key and never by a name it sends", async () => {
+  it("an agent the session was handed to, by its key", async () => {
     const refId = await document(COLLEAGUE, SPACE);
     const id = await session(COLLEAGUE, { agent: AGENT });
     expect(await attach(id, refId, EDITOR)).toBe(404);
@@ -451,7 +490,7 @@ describe("attaching an output to a session", () => {
   });
 });
 
-describe("the other doors onto somebody's session", () => {
+describe("what a turn used, how a run ended, the room", () => {
   const send = async (
     path: string,
     body: unknown,
@@ -492,7 +531,7 @@ describe("the other doors onto somebody's session", () => {
       [id]
     );
 
-  it("a seat in the space alone: not found, nothing recorded, no room made", async () => {
+  it("somebody who takes no part: not found", async () => {
     const id = await roomless(COLLEAGUE);
     for (const who of [EDITOR, VIEWER]) {
       expect((await send(`/focus-sessions/${id}/used`, used, who)).status).toBe(
@@ -531,7 +570,7 @@ describe("the other doors onto somebody's session", () => {
     }
   });
 
-  it("the AI service reports on a turn it ran for somebody else, a viewer too", async () => {
+  it("the AI service reports on the turns it runs", async () => {
     const id = await session(COLLEAGUE, { seat: VIEWER });
     expect(
       (await send(`/focus-sessions/${id}/used`, used, VIEWER, AI_SERVICE))
@@ -547,7 +586,7 @@ describe("the other doors onto somebody's session", () => {
     ).toEqual({ status: 200, body: { status: "no-running-run" } });
   });
 
-  it("the person's chair is not their agent's nor a limited key's, at all four doors", async () => {
+  it("a seat in the room is the person's own", async () => {
     const id = await session(COLLEAGUE, { seat: EDITOR });
     const refId = await document(COLLEAGUE, SPACE);
     const doors: [string, unknown][] = [
@@ -575,7 +614,7 @@ describe("the other doors onto somebody's session", () => {
       ).toBe(200);
   });
 
-  it("a room somebody else asks for is the owner's, and does not seat the one who asked", async () => {
+  it("the room belongs to the session's person", async () => {
     const id = await roomless(COLLEAGUE);
     await q(`update focus_sessions set agent_ids = $1 where id = $2`, [
       [AGENT],
@@ -595,7 +634,7 @@ describe("the other doors onto somebody's session", () => {
     ]);
   });
 
-  it("a viewer writes no output row through the Hub's ledger", async () => {
+  it("a viewer records nothing in the ledger", async () => {
     const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
     app.use("*", async (c, next) => {
       c.set("userId", VIEWER);
