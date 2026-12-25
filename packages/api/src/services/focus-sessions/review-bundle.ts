@@ -68,7 +68,7 @@ import { readSessionRoom, type PacketRoomMessage } from "./room-messages.js";
 import { readSessionOutcomesSection } from "./session-outputs.js";
 import { loadSessionRunners } from "./session-runners.js";
 import { findClaimedSlotIndex } from "./slot-keys.js";
-import { requestsNotNamedTo } from "../proposals/record-gate.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const logger = createLogger({ module: "review-bundle" });
 
@@ -268,15 +268,10 @@ export async function readOutputProposals(
               top.map((c) => c.id)
             )
           );
-  // One about a record this reader may not read stays unnamed.
-  const unnamed = await requestsNotNamedTo(
-    names.map((n) => n.id),
-    userId
-  );
   const nameOf = new Map(
-    names.map((n) => [
+    (await leaveUnreadableRequestsUnnamed(names, { userId })).map((n) => [
       n.id,
-      unnamed.has(n.id) ? null : (extractProposalName(n.nameData) ?? null),
+      extractProposalName(n.nameData) ?? null,
     ])
   );
   return {

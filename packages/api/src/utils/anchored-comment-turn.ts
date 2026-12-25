@@ -42,7 +42,7 @@ import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { askFingerprint } from "@synap-core/types/ask";
 import { findSlotIndex } from "../services/focus-sessions/slot-keys.js";
 import type { MessageAnchor, SessionSlotAnchor } from "./message-anchor.js";
-import { requestsNotNamedTo } from "../services/proposals/record-gate.js";
+import { leaveUnreadableRequestsUnnamed } from "../services/proposals/record-gate.js";
 
 type Database = typeof defaultDb;
 
@@ -237,14 +237,16 @@ export async function planAnchoredCommentTurn(params: {
     : null;
   const op =
     proposal && anchor.opRef ? findOp(proposal.data, anchor.opRef) : null;
+  // What the commenter may read of it.
+  const [shown] =
+    op && proposal && anchor.proposalId
+      ? await leaveUnreadableRequestsUnnamed(
+          [{ id: anchor.proposalId, data: proposal.data }],
+          { userId: params.userId }
+        )
+      : [];
   const quoted =
-    op &&
-    anchor.proposalId &&
-    !(await requestsNotNamedTo([anchor.proposalId], params.userId)).has(
-      anchor.proposalId
-    )
-      ? op
-      : null;
+    shown && anchor.opRef ? findOp(shown.data, anchor.opRef) : null;
 
   const resolution: AnchorResolution = !anchor.proposalId
     ? "no_proposal"

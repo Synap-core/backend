@@ -20,7 +20,7 @@ const SHOWS_WORDS = [
   /proposals\.data\}\s*->>\s*'(?:_summary|summary|targetName|title|reasoning)'/,
 ];
 const ASKS =
-  /\b(?:redactUnreadableSessionTargets|leaveUnreadableRequestsUnnamed|requestsNotNamedTo)\(/;
+  /\b(?:redactUnreadableSessionTargets|leaveUnreadableRequestsUnnamed)\(/;
 
 /** Files that read the words and show them to nobody, each with why. */
 const EXEMPT: Record<string, string> = {

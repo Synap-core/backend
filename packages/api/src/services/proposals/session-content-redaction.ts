@@ -58,6 +58,11 @@ import { db, and, inArray, drizzleSql } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
+import {
+  UNOPENABLE_RECORD,
+  withoutHiddenRecords,
+} from "./record-references.js";
+import type { HiddenRecords } from "./record-gate.js";
 import { HELD_WRITES_PROPOSAL_TYPE } from "../../utils/held-writes-pack.js";
 import {
   sessionDecidableWhere,
@@ -71,7 +76,6 @@ const SESSION_TARGET_TYPES = new Set(["focus_session", "session"]);
 const DOCUMENT_TARGET_TYPE = "document";
 
 /** A request about a record its reader may not open: neutral words only. */
-const UNOPENABLE_RECORD = "a record you cannot open";
 export const RECORD_REQUEST_WAITS =
   "A request about a record you cannot open waits for its owner, or for somebody who may open it.";
 const RECORD_REQUEST_DECIDED = "A request about a record you cannot open.";
@@ -361,7 +365,8 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   if (
     hidden.size === 0 &&
     hiddenDocumentRows.size === 0 &&
-    records.withheld.size === 0
+    records.withheld.size === 0 &&
+    records.partly.size === 0
   )
     return rows;
   const redact = (row: R, kind: WithheldKind): R => ({
@@ -380,6 +385,21 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       ? { rejectionReason: null }
       : {}),
   });
+  // It creates things and points at a record the reader may not open: that
+  // record alone is left unnamed.
+  const withoutNaming = (row: R, what: HiddenRecords): R => ({
+    ...row,
+    data: withoutHiddenRecords(row.data, what),
+    ...("comments" in row
+      ? { comments: withoutHiddenRecords(row.comments, what) }
+      : {}),
+    ...("rejectionReason" in row
+      ? { rejectionReason: withoutHiddenRecords(row.rejectionReason, what) }
+      : {}),
+    ...("revisionHistory" in row
+      ? { revisionHistory: redactHistory(row.revisionHistory) }
+      : {}),
+  });
   return rows.map((row) =>
     row.targetId && hidden.has(row.targetId)
       ? redact(row, "session")
@@ -387,6 +407,8 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
         ? redact(row, "document")
         : records.withheld.has(row)
           ? redact(row, "record")
-          : row
+          : records.partly.has(row)
+            ? withoutNaming(row, records.partly.get(row)!)
+            : row
   );
 }

@@ -39,7 +39,11 @@ vi.mock("../../../services/proposals/record-gate.js", async (original) => {
     ...actual,
     recordGate: (...args: Parameters<typeof actual.recordGate>) =>
       h.gateOff
-        ? Promise.resolve({ withheld: new Set(), undecidable: new Set() })
+        ? Promise.resolve({
+            withheld: new Set(),
+            undecidable: new Set(),
+            partly: new Map(),
+          })
         : actual.recordGate(...args),
     recordOwnerDecidesWhere: (userId: string) =>
       h.gateOff ? none : actual.recordOwnerDecidesWhere(userId),
@@ -110,7 +114,7 @@ vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
-import { requestsNotNamedTo } from "../../../services/proposals/record-gate.js";
+import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -182,6 +186,19 @@ async function request(
   );
   return id;
 }
+
+/** Which of `ids` a name-only list leaves unnamed for `userId`. */
+const requestsNotNamedTo = async (ids: string[], userId: string) =>
+  new Set(
+    (
+      await leaveUnreadableRequestsUnnamed(
+        ids.map((id) => ({ id, summary: SECRET })),
+        { userId }
+      )
+    )
+      .filter((r) => r.summary !== SECRET)
+      .map((r) => r.id)
+  );
 
 const update = (id: string) =>
   request("entity/update", id, { id, description: ASKED });
@@ -323,6 +340,79 @@ describe("somebody who may not read the record", () => {
     );
     expect(await requestsNotNamedTo([id, pointsOnly], KEEPER)).toEqual(
       new Set()
+    );
+  });
+
+  it("an import that links to it keeps everything else, and can be decided", async () => {
+    const company = await record(KEEPER);
+    const links = Array.from({ length: 21 }, (_, i) => ({
+      op: "create_entity",
+      ref: `l${i}`,
+      profileSlug: "bookmark",
+      title: `Link number ${i}`,
+      properties: { url: `https://example.test/${i}` },
+    }));
+    const file = async (existing: Record<string, unknown>) => {
+      const id = await request("entity/import.graph", randomUUID(), {});
+      await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify({
+          targetName: "21 links",
+          summary: `21 links, one about ${SECRET}`,
+          reasoning: "From the browser",
+          operations: [
+            ...links,
+            {
+              op: "create_entity",
+              ref: "c1",
+              profileSlug: "company",
+              existingEntityId: company,
+              title: "An older name",
+              ...existing,
+            },
+            {
+              op: "create_relation",
+              type: "about",
+              sourceRef: "l0",
+              targetRef: "c1",
+            },
+          ],
+        }),
+      ]);
+      return id;
+    };
+    const points = await file({});
+    const seen = await as(EDITOR).get({ proposalId: points });
+    const text = JSON.stringify(seen);
+    for (const link of links) expect(text).toContain(link.title);
+    expect(text).toContain("https://example.test/20");
+    expect(text).toContain("21 links, one about a record you cannot open");
+    expect(text).not.toContain("Quillfeather");
+    expect(text).not.toContain("An older name");
+    expect(seen.viewerCanReview).toBe(true);
+    const row = (await listed(EDITOR, W)).find((r) => r.id === points)!;
+    expect(row.viewerCanReview).toBe(true);
+    expect(JSON.stringify(row)).not.toContain("Quillfeather");
+    // A list of names: the same words, from the ids alone.
+    const [named] = await leaveUnreadableRequestsUnnamed(
+      [{ id: points, summary: `21 links, one about ${SECRET}` }],
+      { userId: EDITOR }
+    );
+    expect(named!.summary).toBe("21 links, one about a record you cannot open");
+    // Whoever may read the record reads it whole.
+    const [whole] = await leaveUnreadableRequestsUnnamed(
+      [{ id: points, summary: SECRET }],
+      { userId: KEEPER }
+    );
+    expect(whole!.summary).toBe(SECRET);
+
+    // One that puts a role on the record CHANGES it: shown, not theirs to decide.
+    const changes = await file({ facets: [{ profileSlug: "supplier" }] });
+    const other = await as(EDITOR).get({ proposalId: changes });
+    expect(JSON.stringify(other)).toContain("Link number 20");
+    expect(other.viewerCanReviewReason).toBe("record-only");
+    await expect(as(EDITOR).approve({ proposalId: changes })).rejects.toThrow(
+      "a record you cannot open"
     );
   });
 

@@ -474,7 +474,7 @@ export async function readWaitingOnSourcesFor<K>(
     { listBlockingSlots },
     { proposalOnThingsIn },
     { readHeld },
-    { requestsNotNamedTo },
+    { leaveUnreadableRequestsUnnamed },
   ] = await Promise.all([
     import("../links/dependency-links.js"),
     import("../../routers/proposals/scope-conditions.js"),
@@ -621,14 +621,12 @@ export async function readWaitingOnSourcesFor<K>(
   })
     ? readPodOwnerAiAvailability().then((v) => v.availability?.kind ?? null)
     : Promise.resolve(null);
-  const [readable, aiKind, unnamed] = await Promise.all([
+  const [readable, aiKind, named] = await Promise.all([
     readableRead,
     aiRead,
-    requestsNotNamedTo(
-      pending.map((p) => p.id),
-      userId
-    ),
+    leaveUnreadableRequestsUnnamed(pending, { userId }),
   ]);
+  const wordsOf = new Map(named.map((p) => [p.id, p.data]));
 
   const holdOf = new Map(holds.map((h) => [holdKey(h), h]));
   const out = new Map<K, WaitingOnSource[]>();
@@ -689,9 +687,7 @@ export async function readWaitingOnSourcesFor<K>(
           label: buildObjectActionTitle({
             action: p.proposalType,
             objectKind: p.targetType,
-            objectName: unnamed.has(p.id)
-              ? null
-              : (extractProposalName(p.data) ?? null),
+            objectName: extractProposalName(wordsOf.get(p.id)) ?? null,
             mood: "imperative",
           }),
         },

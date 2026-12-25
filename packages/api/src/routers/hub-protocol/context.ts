@@ -18,7 +18,6 @@ import { entities, documents, channels } from "@synap/database/schema";
 import { inArray, eq, and } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
-import { requestsNotNamedTo } from "../../services/proposals/record-gate.js";
 import {
   renderProposalForPrompt,
   type ProposalPromptContext,
@@ -193,12 +192,10 @@ export const contextRouter = router({
           await assertProposalVisibleTo(thread.contextObjectId, threadUserId, {
             db,
           });
-          // An AI answering this person is told no more than they may read.
-          linkedProposal = (
-            await requestsNotNamedTo([thread.contextObjectId], threadUserId)
-          ).has(thread.contextObjectId)
-            ? null
-            : await renderProposalForPrompt(thread.contextObjectId);
+          linkedProposal = await renderProposalForPrompt(
+            thread.contextObjectId,
+            { readerUserId: threadUserId }
+          );
         } catch {
           linkedProposal = null;
         }

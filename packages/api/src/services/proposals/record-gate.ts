@@ -17,6 +17,11 @@
  * is covered the day it is added. The one part left out is `properties`: a
  * field that points at another record holds its id, never its content.
  *
+ * A request that CREATES things and only points at a record (an import that
+ * links to it) is not withheld: that record alone is left unnamed
+ * (`record-references.ts`). One that would change the record waits, like any
+ * other request about it.
+ *
  * A record that no longer exists cannot be shown to be readable, so what a
  * request copied from it is withheld, except from the people whose own history
  * it is: who decided the request, and who it was made by or for (a person,
@@ -58,6 +63,11 @@ import {
   homeSpaceInSpacesMemberWhere,
   roleInSpacesWhere,
 } from "../../utils/project-scope.js";
+import {
+  operationsOf,
+  setChangesOneOf,
+  withoutHiddenRecords,
+} from "./record-references.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 
 /** What this module reads of a request row. */
@@ -67,6 +77,8 @@ export interface RecordRequestRow {
   targetId: string | null;
   proposalType?: string | null;
   data: unknown;
+  /** Whether it creates things, for a row whose `data` is only its ids. */
+  isSet?: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,7 +121,25 @@ function changesARecord(row: RecordRequestRow): boolean {
   );
 }
 
+/** A request that makes things: naming a record in it is usually only pointing at it. */
+function creates(row: RecordRequestRow): boolean {
+  return (
+    row.isSet ??
+    (operationsOf(row.data) !== null ||
+      (row.targetType === "entity" &&
+        (row.proposalType ?? "create") === "create"))
+  );
+}
+
+/** The records a reader may not be told about, for a row they may otherwise read. */
+export interface HiddenRecords {
+  ids: ReadonlySet<string>;
+  titles: readonly string[];
+}
+
 export interface RecordGate<R> {
+  /** Rows shown and decided, whose named records are left out (`record-references.ts`). */
+  partly: Map<R, HiddenRecords>;
   /** Rows whose content the reader may not see. */
   withheld: Set<R>;
   /** Rows the reader may not decide: they name a record that exists and that they may not read. */
@@ -184,12 +214,17 @@ async function gateBy<R extends RecordRequestRow>(
   const gone = new Set<R>();
   const withheld = new Set<R>();
   const undecidable = new Set<R>();
+  const partly = new Map<R, HiddenRecords>();
   const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
   const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
-  if (ids.length === 0) return { withheld, undecidable, gone };
+  if (ids.length === 0) return { withheld, undecidable, partly, gone };
   const [existing, readable] = await Promise.all([
     db
-      .select({ id: entities.id, deletedAt: entities.deletedAt })
+      .select({
+        id: entities.id,
+        title: entities.title,
+        deletedAt: entities.deletedAt,
+      })
       .from(entities)
       .where(inArray(entities.id, ids)),
     db
@@ -200,11 +235,24 @@ async function gateBy<R extends RecordRequestRow>(
   const exists = new Set(existing.map((r) => r.id));
   const live = new Set(existing.filter((r) => !r.deletedAt).map((r) => r.id));
   const mayRead = new Set(readable.map((r) => r.id));
+  const titleOf = new Map(existing.map((r) => [r.id, r.title]));
   for (const [row, rowIds] of named) {
     const unread = [...rowIds].filter(
       (id) => exists.has(id) && !mayRead.has(id)
     );
-    if (unread.length > 0) {
+    // The one record it made (or would make) is the request itself.
+    const isItsOwn =
+      !row.isSet &&
+      operationsOf(row.data) === null &&
+      unread.includes(row.targetId?.toLowerCase() ?? "");
+    if (unread.length > 0 && creates(row) && !isItsOwn) {
+      const ids = new Set(unread);
+      partly.set(row, {
+        ids,
+        titles: unread.flatMap((id) => titleOf.get(id) ?? []),
+      });
+      if (setChangesOneOf(row.data, ids)) undecidable.add(row);
+    } else if (unread.length > 0) {
       undecidable.add(row);
       withheld.add(row);
       if (!unread.some((id) => live.has(id))) gone.add(row);
@@ -218,26 +266,7 @@ async function gateBy<R extends RecordRequestRow>(
       gone.add(row);
     }
   }
-  return { withheld, undecidable, gone };
-}
-
-/**
- * What an AI is given of a request, or a list shows of one: nothing, when the
- * person it answers may not read a record it names.
- *
- * For a list that shows only a request's NAME or one-line summary and never
- * loads its payload: which of these requests must it leave unnamed for
- * `userId`? The same verdict, on the payload's ids alone.
- */
-export async function requestsNotNamedTo(
-  proposalIds: readonly string[],
-  userId: string
-): Promise<Set<string>> {
-  return new Set(
-    [
-      ...(await recordGate(await namedIdRows(proposalIds), userId)).withheld,
-    ].map((r) => r.id)
-  );
+  return { withheld, undecidable, partly, gone };
 }
 
 async function namedIdRows(proposalIds: readonly string[]) {
@@ -249,45 +278,63 @@ async function namedIdRows(proposalIds: readonly string[]) {
       targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       data: namedIdsSql(),
+      isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
+        or (${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'create'))`,
     })
     .from(proposals)
     .where(inArray(proposals.id, [...proposalIds]));
 }
 
-/** The words of a request a list row may carry, each emptied when withheld. */
+/** The words of a request a row may carry, each emptied when withheld. */
 const EMPTIED = {
   data: {},
+  nameData: {},
+  operations: null,
   summary: null,
   rejectionReason: null,
   comments: null,
 } as const;
 
 /**
- * A list's request rows with the words left out of those the reader may not
- * be told about. `reader` is a person, or a SPACE for a text that is stored
- * and read by everybody in it (a closing report): a record counts there when
- * the space itself reads it, never because one of its people does.
+ * Request rows with the words left out that the reader may not be told: all of
+ * them for a request about a record they may not read, only that record's for
+ * one that points at it. For a list that shows a name or a one-line summary,
+ * and for what an AI is given. The records are read from the stored request
+ * by its id, so a row carries only what it shows.
+ *
+ * `reader` is a person, or a SPACE for a text that is stored and read by
+ * everybody in it (a closing report): a record counts there when the space
+ * itself reads it, never because one of its people does.
  */
 export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
   rows: readonly R[],
   reader: { userId: string } | { spaceId: string }
 ): Promise<R[]> {
   const named = await namedIdRows(rows.map((r) => r.id));
-  const { withheld } =
+  const { withheld, partly } =
     "userId" in reader
       ? await recordGate(named, reader.userId)
       : await gateBy(named, readBySpaceWhere(reader.spaceId));
   const hidden = new Set([...withheld].map((r) => r.id));
-  return rows.map((row) =>
-    hidden.has(row.id)
-      ? ({
-          ...row,
-          ...Object.fromEntries(
-            Object.entries(EMPTIED).filter(([key]) => key in row)
-          ),
-        } as R)
-      : row
-  );
+  const partlyHidden = new Map([...partly].map(([r, what]) => [r.id, what]));
+  return rows.map((row) => {
+    const records = partlyHidden.get(row.id);
+    if (!records && !hidden.has(row.id)) return row;
+    const carried = Object.entries(row).filter(([key]) => key in EMPTIED);
+    return {
+      ...row,
+      ...Object.fromEntries(
+        carried.map(([key, value]) => [
+          key,
+          !records
+            ? EMPTIED[key as keyof typeof EMPTIED]
+            : key === "operations"
+              ? withoutHiddenRecords({ operations: value }, records).operations
+              : withoutHiddenRecords(value, records),
+        ])
+      ),
+    };
+  });
 }
 
 /** The records a space reads as a space: kept in it, or reaching it by a role or as its home. */
