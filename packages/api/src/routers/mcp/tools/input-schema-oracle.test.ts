@@ -99,6 +99,9 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const GOAL_IN_A_NEW_PROJECT =
+  "a goal starts in a project that does not exist yet (`newProject`): both are filed as one plan, reviewed once, so projectId is required only without it; after the manifest was frozen";
+
 const HAND_BACK =
   "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
 
@@ -166,6 +169,9 @@ const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
+  "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
+  "synap_start_track.required": GOAL_IN_A_NEW_PROJECT,
   "synap_wait_for_answer.properties.events.description": RULES_CHANGED,
   "synap_wait_for_answer.properties.events.items.enum": RULES_CHANGED,
   "synap_orient.properties.standingVersion": STANDING_VERSION,

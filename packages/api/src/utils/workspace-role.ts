@@ -5,6 +5,7 @@
  * mutations on `tools` and `skills` reuse the EXACT same gate (don't duplicate):
  *   - `getWorkspaceRole(userId, workspaceId)` → the caller's role in a workspace.
  *   - `requireAdminRole(role)` → throw unless owner|admin.
+ *   - `requireWriteRole(role)` → throw for a viewer.
  *   - `requirePodAdmin(userId)` → throw unless owner|admin of the `pod-admin`
  *     system workspace (the gate for pod-wide / null-workspace rows).
  */
@@ -13,7 +14,10 @@ import {
   POD_ADMIN_ROLES,
   POD_ADMIN_SYSTEM_SLUG,
 } from "@synap-core/types/console";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import {
+  isSpaceManageRole,
+  isSpaceWriteRole,
+} from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -38,6 +42,19 @@ export function requireAdminRole(role: string | undefined | null) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only workspace owners and admins can perform this action.",
+    });
+  }
+}
+
+/**
+ * Require a role that writes. For a door whose procedure proved only the seat
+ * (`workspaceProcedure`): a viewer has one too.
+ */
+export function requireWriteRole(role: string | undefined | null) {
+  if (!isSpaceWriteRole(role)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You can read this space, not change it. Nothing was changed.",
     });
   }
 }

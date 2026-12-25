@@ -64,6 +64,7 @@ import {
   type ToolItem,
   type ToolsView,
 } from "./tools-model";
+import { RemovedTools } from "./removed-tools";
 import { useAllSkills } from "./use-all-skills";
 import { useMarketplaceModal } from "../../marketplace/_lib/marketplace-modal";
 import { opensBesideOnClick } from "../../../_lib/beside/beside-door";
@@ -289,6 +290,8 @@ export function ToolsList() {
           {t("skills.capped", { n: skills.shown })}
         </p>
       )}
+
+      {settled && <RemovedTools />}
     </div>
   );
 }

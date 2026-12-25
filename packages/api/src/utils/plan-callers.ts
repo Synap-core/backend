@@ -305,13 +305,28 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
       create: async (input) => {
         const { startTrack } =
           await import("../services/tracks/tracks-service.js");
+        // Unreadable is refused, never started as a goal written by hand.
+        const { readGoalOrigin } =
+          await import("../services/tracks/goal-template.js");
+        const goalOrigin = readGoalOrigin(input.goalOrigin);
+        if (input.goalOrigin && !goalOrigin)
+          throw new Error(
+            `goal "${input.name}" names a template that cannot be read`
+          );
         const out = await startTrack({
           projectId: input.projectId,
           name: input.name,
+          ...(goalOrigin
+            ? { goalOrigin, id: input.id, params: input.params }
+            : {}),
           ...(input.direction ? { direction: input.direction } : {}),
           ...(input.kpi ? { kpi: input.kpi } : {}),
           ...(input.criteria ? { criteria: input.criteria } : {}),
           ...(input.workKind ? { workKind: input.workKind } : {}),
+          ...(input.uncertainty ? { uncertainty: input.uncertainty } : {}),
+          ...(input.dropConditions
+            ? { dropConditions: input.dropConditions }
+            : {}),
           ...(input.endState ? { endState: input.endState } : {}),
           ...(input.parentGoalId ? { parentGoalId: input.parentGoalId } : {}),
           // The plan's owner starts it, as a person: the approval (or a

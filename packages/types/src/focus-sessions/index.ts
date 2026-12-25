@@ -1,4 +1,5 @@
 export * from "./check-gate.js";
+export * from "./held-grade.js";
 export * from "./criterion-slot.js";
 export * from "./param-slot.js";
 export * from "./statuses.js";

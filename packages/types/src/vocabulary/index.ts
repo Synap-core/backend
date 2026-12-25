@@ -91,6 +91,7 @@ import type { PlanStepOutcome } from "../proposals/index.js";
  * nouns (kinds), verbs (actions) and statuses alike.
  */
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
+import { TOOL_LABEL_ROWS, TOOL_VERB_ROWS } from "./tool-label-rows.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
 export * from "./object-tones.js";
@@ -304,6 +305,8 @@ const ACTION_VERB_ROWS = {
   delete: { imperative: "Delete", past: "Deleted" },
   archive: { imperative: "Archive", past: "Archived" },
   restore: { imperative: "Restore", past: "Restored" },
+  // A removed built-in tool, made again by a pod admin.
+  put_back: { imperative: "Put back", past: "Put back" },
   run: { imperative: "Run", past: "Ran" },
   // A propose-mode rule's THEN: it files a proposal instead of acting. Without
   // the row the past mood humanized to "Propose" ("Rule X propose …").
@@ -5183,6 +5186,8 @@ export const vocabularyEn = buildVocabularyEn({
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
   agentRunsOn: AGENT_RUNS_ON_LABELS,
   importStatuses: IMPORT_STATUS_ROWS,
+  toolLabels: TOOL_LABEL_ROWS,
+  toolVerbs: TOOL_VERB_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

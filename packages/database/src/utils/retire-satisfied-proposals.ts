@@ -12,7 +12,7 @@
  *
  *   - `status_move`: a thing moved, BY ANY ACTOR (a person, an agent, an
  *     automation, a hold resume, a reaction, a webhook). Called by the one
- *     transition reactor (`@synap/api` `retire-satisfied-reactor.ts`), which
+ *     transition reactor (`@synap/api` `retire-moot-effect.ts`), which
  *     sees every move of every writer. A pending agent `entity/transition`
  *     on that thing (same facet) whose `expectedFrom` is no longer the status
  *     is ended `lifecycle_move`. That one test covers both rules of D1:
