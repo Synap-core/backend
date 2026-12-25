@@ -56,7 +56,6 @@ import {
   listableEntityWhere,
   holdEchoes,
   getRequestGrant,
-  isApprovedAct,
   type EchoReceipt,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -1834,17 +1833,7 @@ export const viewsRouter = router({
       if (!view) {
         throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
       }
-      // The change somebody who may decide it approved: that yes is the consent,
-      // to this view's row whoever holds it (`runApprovedAct`).
-      const approved =
-        !!view.workspaceId &&
-        isApprovedAct({
-          subjectType: "view",
-          action: "update",
-          targetId: view.id,
-          workspaceId: view.workspaceId,
-        });
-      if (!approved) await assertViewAccess(view, ctx.userId, "write");
+      await assertViewAccess(view, ctx.userId, "write");
 
       let droppedFilters: DroppedViewFilter[] = [];
       if (input.query?.filters) {
@@ -1939,9 +1928,8 @@ export const viewsRouter = router({
               ? { ...metadata, ...input.metadata }
               : undefined,
           },
-          approved ? view.userId : ctx.userId,
-          fact,
-          ctx.userId
+          ctx.userId,
+          fact
         );
         const owedFact = await oweEvent(tx, {
           ...owedOf(fact),

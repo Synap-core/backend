@@ -49,10 +49,6 @@ export const APPROVED_WRITE_FAILED_SENTENCE =
 export const APPROVED_REQUEST_INCOMPLETE_SENTENCE =
   "This was approved, but nothing was changed: the request does not hold everything it needs. Ask whoever sent it to send it again.";
 
-/** The person's sentence for a change approved while the pod was updated. */
-export const APPROVED_BEFORE_UPDATE_SENTENCE =
-  "This was approved while the pod was being updated, and nothing was changed. Approve it again.";
-
 /** The person's sentence for a request this worker has no way to apply. */
 export const APPROVED_REQUEST_UNKNOWN_SENTENCE =
   "This was approved, but nothing was changed: this pod does not know how to make this change.";

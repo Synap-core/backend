@@ -15,8 +15,6 @@ import { requiredPermissionFor } from "@synap/governance-policy";
 
 /** The acts on a record: approving one replays its door as the approver. */
 const RECORD_TARGETS = ["entity", "facet", "relation"];
-/** The other acts approved the same way, as `subject/action`. */
-const MORE_ACTS = ["view/update"];
 /** These two replay no door: their executors ask their own rule. */
 const OWN_RULE = ["merge", "purge"];
 
@@ -84,10 +82,7 @@ export async function runApprovedAct<T>(
   if (
     !action ||
     !proposal.workspaceId ||
-    !(
-      RECORD_TARGETS.includes(proposal.targetType) ||
-      MORE_ACTS.includes(`${proposal.targetType}/${action}`)
-    ) ||
+    !RECORD_TARGETS.includes(proposal.targetType) ||
     OWN_RULE.includes(action)
   )
     return run();
