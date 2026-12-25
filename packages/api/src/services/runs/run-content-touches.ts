@@ -88,7 +88,11 @@ const all = (...parts: Records[]): Records =>
 // ── Steps ───────────────────────────────────────────────────────────────────
 
 /**
- * - `given`: only what the run gave it: what started it and the steps before.
+ * - `given`: it computes from what the run gave it: what started it and the
+ *   steps before.
+ * - `acts`: it writes or starts something from what it was given, and answers
+ *   with ids and its own words. Its ERROR is a door's: it can quote a record
+ *   the step never named, so it is undeclared.
  * - `reads`: records it names one by one; `records` finds them in its answer.
  * - `body`: a loop: each step of its body, judged as its own kind.
  * - `undeclared`: anything else: an AI's words, an outside system's answer,
@@ -96,6 +100,7 @@ const all = (...parts: Records[]): Records =>
  */
 export type StepTouches =
   | "given"
+  | "acts"
   | "body"
   | "undeclared"
   | { records: (output: Record<string, unknown>) => Records };
@@ -113,9 +118,7 @@ export const STEP_TOUCHES: Record<
   select: "given",
   delay: "given",
   claim: "given",
-  // Starts or files something from what it was given; the ids it answers with
-  // are looked up like every id.
-  playbook_run: "given",
+  playbook_run: "acts",
   query: { records: (o) => each(o.entities, entities) },
   entity_read: { records: (o) => each([o.entity], entities) },
   related_entities: {
@@ -171,30 +174,36 @@ export const STEP_TOUCHES: Record<
 /** An `output` step, by what it does. */
 export const OUTPUT_TOUCHES: Record<
   OutputNodeDef["data"]["outputType"],
-  "given" | "undeclared"
+  "acts" | "undeclared"
 > = {
-  notification: "given",
-  record_observation: "given",
-  entity_create: "given",
-  entity_update: "given",
-  facet_attach: "given",
-  facet_update: "given",
-  facet_detach: "given",
-  relation_create: "given",
+  notification: "acts",
+  record_observation: "acts",
+  entity_create: "acts",
+  entity_update: "acts",
+  facet_attach: "acts",
+  facet_update: "acts",
+  facet_detach: "acts",
+  relation_create: "acts",
   // It keeps the address and the status, never the answer.
-  webhook: "given",
-  channel_message: "given",
-  session_update: "given",
-  complete_outcome: "given",
-  post_evidence: "given",
-  reevaluate_criterion: "given",
-  set_state: "given",
+  webhook: "acts",
+  channel_message: "acts",
+  session_update: "acts",
+  complete_outcome: "acts",
+  post_evidence: "acts",
+  reevaluate_criterion: "acts",
+  set_state: "acts",
   // It looks for records a text names, and says what it found of each.
   move_named: "undeclared",
 };
 
-/** The automation's saved state: what EARLIER runs left, in no step of this one. */
-const SAVED_STATE = /automation\s*\.\s*state/;
+/**
+ * The automation's own part of the context: its saved state is what EARLIER
+ * runs left, in no step of this one. Every way the path grammar reaches it
+ * (`context-path.ts`: `automation.x`, `automation["x"]`, the whole object), in
+ * braces or bare; `automation.id` alone is safe.
+ */
+const SAVED_STATE =
+  /(?<![\w$.-])automation(?:\.(?!id(?![\w$.[-]))[\w$-]|\[)|\{\{\s*automation\s*\}\}|"\s*automation\s*"(?!\s*:)/;
 
 /** What the step `node` can touch, from the flow the run executed. */
 export function touchesOf(node: unknown): StepTouches {
@@ -210,28 +219,35 @@ export function touchesOf(node: unknown): StepTouches {
     : "undeclared";
 }
 
-/** The records `output` is made of, or null when `node` cannot be told. */
+/** Nothing stored. A number or a boolean is an answer. */
+export const isNothing = (v: unknown): boolean =>
+  v === null ||
+  v === undefined ||
+  v === "" ||
+  (typeof v === "object" && Object.keys(v).length === 0);
+
+/** The records an answer is made of, or null when it cannot be told. */
 export function recordsOfStep(
   node: unknown,
-  output: unknown,
+  { output, error }: { output: unknown; error: unknown },
   nodeById: ReadonlyMap<string, unknown>
 ): Records {
   const touches = touchesOf(node);
   if (touches === "undeclared") return null;
   if (touches === "given") return [];
+  if (!isNothing(error) && !RUN_REASON_CODES.has(error as string)) return null;
+  if (touches === "acts" || isNothing(output)) return [];
   const o = object(output);
-  // It stopped before it had anything: its error is about what it was given.
-  if (Object.keys(o).length === 0) return [];
   if (touches !== "body") return touches.records(o);
   if (!Array.isArray(o.results)) return null;
   return all(
     ...o.results.map((r): Records => {
-      const { nodeId, output: answer } = object(r);
+      const { nodeId, output: answer, error: failed } = object(r);
       const child = nodeById.get(String(nodeId));
       // A loop in a loop does not run; never follow one.
       return touchesOf(child) === "body"
         ? null
-        : recordsOfStep(child, answer, nodeById);
+        : recordsOfStep(child, { output: answer, error: failed }, nodeById);
     })
   );
 }
