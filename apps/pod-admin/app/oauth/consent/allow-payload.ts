@@ -30,7 +30,7 @@ export interface AccessInput {
     /** Under All spaces: reads held only in the app's declared spaces. */
     pinned?: { permissions: string[]; spaces: string[] };
   };
-  write: { spaces: string[]; projects: string[] };
+  write: { spaces: string[]; projects: string[]; podPlace?: string[] };
 }
 
 export interface AllowPayload {
@@ -50,7 +50,11 @@ export function accessInput(a: {
       spaces: readonly string[];
     };
   };
-  write: { spaces: readonly string[]; projects: readonly string[] };
+  write: {
+    spaces: readonly string[];
+    projects: readonly string[];
+    podPlace?: readonly string[];
+  };
 }): AccessInput {
   const pinned = a.read.spaces === "all" ? a.read.pinned : undefined;
   return {
@@ -68,7 +72,14 @@ export function accessInput(a: {
           }
         : {}),
     },
-    write: { spaces: [...a.write.spaces], projects: [...a.write.projects] },
+    write: {
+      spaces: [...a.write.spaces],
+      projects: [...a.write.projects],
+      // Only when it holds some: an access without the pod place posts as before.
+      ...(a.write.podPlace && a.write.podPlace.length > 0
+        ? { podPlace: [...a.write.podPlace] }
+        : {}),
+    },
   };
 }
 
