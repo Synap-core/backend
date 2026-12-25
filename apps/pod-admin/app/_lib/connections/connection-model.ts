@@ -47,6 +47,21 @@ export function controlsOf(
   };
 }
 
+/** What each move DOES on a page (its existing write door); a move with none is not drawn. */
+export type ConnectionHandlers = Partial<
+  Record<Exclude<ConnectionAction, "reconnect">, (() => void) | undefined>
+>;
+
+/** The moves the ⋯ will draw: offered by the server AND doable on this page. */
+export function menuItemsOf(
+  controls: ConnectionControls,
+  handlers: ConnectionHandlers
+) {
+  return controls.menu.filter(
+    (m) => m.action !== "reconnect" && !!handlers[m.action]
+  );
+}
+
 export type UsedByRead =
   | {
       status: "ok";

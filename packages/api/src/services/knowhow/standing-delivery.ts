@@ -242,29 +242,73 @@ export async function stampStandingServed(input: {
   }
 }
 
-/** What the pod has sent one agent: the latest time, and every version held. */
+/**
+ * The channel of a `synap_standing` call, from the client's own name
+ * (`X-Synap-Client`): the bridge reads it beside each prompt, a worker at each
+ * run; anyone else asked for it.
+ */
+export function standingChannelOf(
+  clientName: string | undefined
+): AgentStandingChannel {
+  if (clientName?.startsWith("synap-bridge/")) return "prompt";
+  if (clientName?.startsWith("synap-worker/")) return "run";
+  return "on-request";
+}
+
+/** How an agent that connects gets the words, as Know-how says it. */
+export type ReachSentBy = "session-start" | "prompt" | "run";
+
+/** What the pod has sent one agent, on the most frequent way it has. */
 export interface StandingSent {
+  sentBy: ReachSentBy;
   lastSentAt: Date | null;
   sentVersions: string[];
 }
 
-/** The served stamps of one agent, over every channel. */
+/**
+ * The served stamps of one agent, read on its most frequent way: `prompt`,
+ * else `run`, else the start of work (every other channel together). The time
+ * and versions are that way's alone. A frequent way counts only while it is
+ * current: once another channel sent different words after it, the bridge or
+ * worker is taken as gone and the start of work speaks. Never stamped: the
+ * start of work.
+ */
 export async function readStandingSent(
   agentUserId: string
 ): Promise<StandingSent> {
   const rows = await db
     .select({
+      channel: agentStandingServed.channel,
       version: agentStandingServed.version,
       servedAt: agentStandingServed.servedAt,
     })
     .from(agentStandingServed)
     .where(eq(agentStandingServed.agentUserId, agentUserId));
+  const current = (c: "prompt" | "run") => {
+    const own = rows.find((r) => r.channel === c);
+    return (
+      !!own &&
+      !rows.some(
+        (r) =>
+          r.channel !== c &&
+          r.servedAt > own.servedAt &&
+          r.version !== own.version
+      )
+    );
+  };
+  const sentBy: ReachSentBy =
+    (["prompt", "run"] as const).find(current) ?? "session-start";
+  const used =
+    sentBy === "session-start"
+      ? rows
+      : rows.filter((r) => r.channel === sentBy);
   return {
-    lastSentAt: rows.reduce<Date | null>(
+    sentBy,
+    lastSentAt: used.reduce<Date | null>(
       (last, r) => (last && last >= r.servedAt ? last : r.servedAt),
       null
     ),
-    sentVersions: rows.map((r) => r.version),
+    sentVersions: used.map((r) => r.version),
   };
 }
 

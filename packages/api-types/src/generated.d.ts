@@ -862,6 +862,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		presentation: z.ZodOptional<z.ZodEnum<{
 			recommendation: "recommendation";
 		}>>;
+		prompt: z.ZodOptional<z.ZodString>;
 		reversible: z.ZodOptional<z.ZodBoolean>;
 		risk: z.ZodOptional<z.ZodEnum<{
 			high: "high";
@@ -30233,6 +30234,11 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
+export interface MakePageResult {
+	pageId: string;
+	/** "created" = a new page; "regenerated" = a new version of the page made before. */
+	outcome: "created" | "regenerated";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -34893,6 +34899,22 @@ export type ReactionDo =
  | {
 	effect: "settle_merged_asks";
 }
+/** Queue the ONE grading of an ended run the pod ran. */
+ | {
+	effect: "grade_ended_run";
+}
+/** Write the closing report into the session's document. */
+ | {
+	effect: "write_closing_report";
+}
+/** Bind the wake Waits a run's end or a close owes (`createWait`). */
+ | {
+	effect: "wake_session_news";
+}
+/** The goal the session was filed into looks again (propose, never start). */
+ | {
+	effect: "run_goal_loop";
+}
 /**
  * A proposal filed with no session while its person had no Pod care yet
  * (`data.sessionBindPending`): open that session and bind the row to it,
@@ -34953,7 +34975,9 @@ export interface ReactionDeclaration {
 	 * for the system finishing a structure something DECLARED (a playbook's
 	 * lanes), never for a rule reacting: the cap stops rules from looping, and
 	 * such a rule's loop must be bounded by the structure itself. The same
-	 * exemption as the stage-child settle (#2004, `moves: false`).
+	 * exemption as the stage-child settle (#2004, `moves: false`). Also for
+	 * an ACT that replaced a reactor which heard every close whatever its
+	 * depth (W1 S3): it moves no status, so it cannot extend a chain.
 	 */
 	underChainGuard?: false;
 	/**
@@ -38194,6 +38218,8 @@ export interface PersonalityUsage {
  *   - `personality` — loaded in full because the turn's personality names it.
  */
 export type TurnTier = "catalog" | "core" | "personality" | "rule" | "space" | "system";
+/** How an agent that connects gets the words, as Know-how says it. */
+export type ReachSentBy = "prompt" | "run" | "session-start";
 /** Where a skill or rule comes from. */
 export type ReachFrom = {
 	kind: "pod";
@@ -38204,8 +38230,6 @@ export type ReachFrom = {
 	kind: "person";
 	userId: string;
 };
-/** How standing rules get to an agent that connects (W3 adds `prompt`). */
-export type ReachSentBy = "session-start";
 /** How an agent receives know-how. */
 export type ReachDelivery = "connects" | "turn";
 export interface ReachItem {
@@ -38246,7 +38270,8 @@ export interface ReachItem {
 	draft?: true;
 	/**
 	 * An agent that connects: the pod sends it this rule's words, and when.
-	 * `session-start`: in the replies it gets when it starts work (K2 W1).
+	 * `session-start`: in the replies it gets when it starts work (K2 W1);
+	 * `prompt`: beside every prompt (the bridge); `run`: at each worker run.
 	 * A record of sending, never of a model following them.
 	 */
 	sentBy?: ReachSentBy;
@@ -38286,6 +38311,8 @@ interface AgentReach$1 {
 		name: string;
 		slug: string;
 	} | null;
+	/** An agent that connects: how standing rules get to it (see `ReachItem`). */
+	sentBy?: ReachSentBy;
 	/** An agent that connects: when standing rules were last sent to it (ISO). */
 	lastSentAt?: string;
 	skills: ReachItem[];
@@ -39284,6 +39311,8 @@ export interface IntakeOffer {
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
+	/** The profile slugs it brings as records (`record.<kind>` declarations). */
+	recordKinds: string[];
 	/**
 	 * The caller's connection (its page), when the broker names it: the
 	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
@@ -41827,7 +41856,13 @@ export type StageSubjectStatusOutcome = {
 	value: string;
 	via?: "status_door";
 } | {
-	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_not_found";
+	/** The stage whose status that is, when the process has one. */
+	fitsStage?: string;
+	/** A move held ({@link subjectMoveHold}): the subject's status now. */
+	now?: string;
+	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found" | "subject_status_unknown";
+	/** The same, in words for the agent and the person. */
+	say?: string;
 	status: "skipped";
 } | {
 	/** The compare-and-set found another status: a person's move won. */
@@ -56233,6 +56268,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		makePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+				look: "page" | "report" | "slides";
+			};
+			meta: object;
+			output: MakePageResult;
+		}>;
+		pageSource: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				changed?: undefined;
+				madeFrom: null;
+				source?: undefined;
+			} | {
+				changed: boolean;
+				madeFrom: {
+					documentId: string;
+					look: "page" | "report" | "slides";
+					revision: number;
+				};
+				source: {
+					id: string;
+					revision: number;
+					title: string;
+				} | null;
+			};
+		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				documentId: string;
@@ -58734,6 +58800,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						value?: string | undefined;
 					}[];
 					presentation?: "recommendation" | undefined;
+					prompt?: string | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					show?: {
@@ -59407,6 +59474,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -60894,6 +60962,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -61303,6 +61372,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -61542,6 +61612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69525,6 +69596,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -69771,6 +69843,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -70010,6 +70083,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -71075,6 +71149,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -71322,6 +71397,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -71561,6 +71637,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -83886,6 +83963,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									value?: string | undefined;
 								}[];
 								presentation?: "recommendation" | undefined;
+								prompt?: string | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								show?: {
@@ -84133,6 +84211,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										value?: string | undefined;
 									}[];
 									presentation?: "recommendation" | undefined;
+									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
@@ -84372,6 +84451,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										value?: string | undefined;
 									}[];
 									presentation?: "recommendation" | undefined;
+									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {

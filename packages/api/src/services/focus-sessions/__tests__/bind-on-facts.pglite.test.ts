@@ -176,6 +176,10 @@ const CHORE_PROFILE = randomUUID();
 const CHORE = randomUUID(); // active, runs on a chore-kind, requires text `chore`
 const BUG_PROFILE = randomUUID();
 const BUG = randomUUID(); // active, runs on a bug-kind, requires entity `bug`
+// A kind with a declared path: draft, sent, paid (done).
+const INVOICE_PROFILE = randomUUID();
+const INVOICE_STATUS = randomUUID();
+const BILL = randomUUID(); // active, runs on an invoice; one stage is "paid"
 const RELEASE = randomUUID(); // active, no subject, requires choice `channel`
 
 async function insertPlaybook(
@@ -292,12 +296,42 @@ beforeAll(async () => {
     [GRANT_PROFILE, "grant-kind"],
     [CHORE_PROFILE, "chore-kind"],
     [BUG_PROFILE, "bug-kind"],
+    [INVOICE_PROFILE, "invoice"],
   ] as const) {
     await q(
       `insert into profiles (id, slug, display_name, scope, created_at, updated_at) values ($1, $2, $2, 'system', now(), now())`,
       [id, slug]
     );
   }
+  await q(
+    `insert into property_defs (id, slug, value_type, constraints, created_at, updated_at) values ($1, 'status', 'enum', $2::jsonb, now(), now())`,
+    [
+      INVOICE_STATUS,
+      JSON.stringify({
+        enumOptions: [
+          { key: "draft", label: "Draft", category: "open" },
+          { key: "sent", label: "Sent", category: "active" },
+          { key: "paid", label: "Paid", category: "done" },
+        ],
+      }),
+    ]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+    [INVOICE_PROFILE, INVOICE_STATUS]
+  );
+  await insertPlaybook(
+    BILL,
+    "Bill a client",
+    "active",
+    { profileSlug: "invoice" },
+    null,
+    [
+      { key: "prepare", name: "Prepare", subjectStatus: "draft" },
+      { key: "send", name: "Send", onApproved: "sent" },
+      { key: "paid", name: "Paid", subjectStatus: "paid" },
+    ]
+  );
   await insertPlaybook(FIX, "Fix a bug", "active", { profileSlug: "issue" });
   await insertPlaybook(DRAFT_FOR_TASK, "Do a task", "draft", {
     profileSlug: "task",
@@ -399,6 +433,27 @@ describe("at start: a fact binds through the follow door", () => {
     expect(res.binding!.length).toBeLessThanOrEqual(BINDING_LINE_MAX);
     // The words were never going to bind; the ranked block is dropped.
     expect(res.playbooks).toBeUndefined();
+  });
+
+  it("a FINISHED subject binds nothing, though a stage carries its status; an open one beside it binds", async () => {
+    const invoice = async (status: string) => {
+      const id = await entityOf(INVOICE_PROFILE);
+      await q(
+        `update entities set status = $2, properties = $3::jsonb where id = $1`,
+        [id, status, JSON.stringify({ status })]
+      );
+      return id;
+    };
+    const paid = await start({ subjectEntityId: await invoice("paid") });
+    expect((await rowOf(paid.session.id)).playbook_id).toBeNull();
+    expect((await rowOf(paid.session.id)).metadata.boundBy).toBeUndefined();
+    expect(paid.binding).toBeUndefined();
+    expect(await runsOf(paid.session.id)).toEqual([]);
+
+    const sent = await start({ subjectEntityId: await invoice("sent") });
+    const row = await rowOf(sent.session.id);
+    expect(row.playbook_id).toBe(BILL);
+    expect(row.metadata.boundBy).toMatchObject({ rung: "subject" });
   });
 
   it("a DRAFT playbook for the subject's kind binds nothing: the start is as before", async () => {

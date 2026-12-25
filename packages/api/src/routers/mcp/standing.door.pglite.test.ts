@@ -159,7 +159,11 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
-import { runWithGrant, type KeyGrant } from "@synap/database";
+import {
+  runWithClientName,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
@@ -181,10 +185,10 @@ const SPACE_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SPACE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const SESSION = "5e55e55e-5e55-4e55-8e55-5e55e55e5e55";
 
-const MIGRATION = resolve(
-  __dirname,
-  "../../../../database/migrations/0564_agent_standing_served.sql"
-);
+const MIGRATIONS = [
+  "0564_agent_standing_served.sql",
+  "0583_agent_standing_channels.sql",
+].map((f) => resolve(__dirname, "../../../../database/migrations", f));
 
 type Seed = {
   name: string;
@@ -237,9 +241,10 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(pgliteTableDdl(table));
   }
-  // The served stamp's table from its own migration (primary key, channel
+  // The served stamp's table from its own migrations (primary key, channel
   // check and foreign key included): the upsert needs the key.
-  await h.client!.exec(readFileSync(MIGRATION, "utf8"));
+  for (const file of MIGRATIONS)
+    await h.client!.exec(readFileSync(file, "utf8"));
   for (const id of [PERSON, OTHER, RUNS, OUTSIDE, CODEX])
     await h.client!.query(`insert into users (id) values ($1)`, [id]);
   for (const ws of [SPACE_A, SPACE_B])
@@ -485,6 +490,26 @@ describe("the reply carries the standing rules", () => {
     expect(await standingTool({ sessionId: "not-a-session" })).toMatchObject({
       error: "Focus session not-a-session not found.",
     });
+  });
+});
+
+describe("the channel says how the client gets them", () => {
+  it.each([
+    ["synap-bridge/0.7.0", "prompt"],
+    ["synap-worker/1.14.0", "run"],
+    ["synap-cli/1.14.0", "on-request"],
+    [undefined, "on-request"],
+  ])("synap_standing from %s is stamped %s", async (client, channel) => {
+    const out = await runWithClientName(client, () => standingTool({}));
+    expect(out.standing!.status).toBe("served");
+    expect((await stamps()).map((r) => r.channel)).toEqual([channel]);
+  });
+
+  it("orient keeps its own channel, whoever calls it", async () => {
+    await runWithClientName("synap-bridge/0.7.0", () =>
+      call("synap_orient", {})
+    );
+    expect((await stamps()).map((r) => r.channel)).toEqual(["orient"]);
   });
 });
 

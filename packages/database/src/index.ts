@@ -568,6 +568,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
