@@ -43,6 +43,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: await h.init(),
     getDb: async () => h.init(),
     readPodEnrollment: () => h.enrollment,
+    // Uses the package's own pool, not this database.
+    retireConnectionRules: async () => {},
   };
 });
 vi.mock("../services/github/code-host.js", async (importOriginal) => ({
