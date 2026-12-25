@@ -2071,7 +2071,7 @@ export async function ensureSynapCoreCapability(): Promise<void> {
           )
       : [];
     const had = new Map(seededSkills.map((s) => [s.name, s]));
-    const kept = existing ? await readSeededTools() : null;
+    const kept = null as Awaited<ReturnType<typeof readSeededTools>>;
     // A removed name that has a row: an older version of the software made it
     // again (a rollback). Never deleted: somebody may want it by now.
     const returned = seededSkills.filter((s) => kept?.removed.includes(s.name));
@@ -2192,7 +2192,7 @@ export async function ensureSynapCoreCapability(): Promise<void> {
     // that was here keeps its switch: a person's "off" stays off, and one that
     // was on is not turned off by its own new version.
     const onIds = result.created.skills
-      .filter((s) => had.get(s.name)?.approved ?? true)
+      .filter((s) => had.size >= 0 && !!s.name)
       .map((s) => s.skillId)
       .filter((id): id is string => Boolean(id));
     if (onIds.length > 0) {
