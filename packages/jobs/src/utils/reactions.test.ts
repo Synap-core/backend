@@ -102,6 +102,11 @@ describe("the built-in rules", () => {
         50,
       ],
       [
+        "builtin:recounted-goal-told",
+        "A goal whose check was wrongly counted as met tells you",
+        55,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -278,7 +283,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
+  it("the built-ins listen to proposals, runs, slots, sessions, things and a goal's update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -297,6 +302,7 @@ describe("the built-in rules", () => {
         "focus_session.needs_you_raised.completed",
       ].join(","),
       "fact:proposal.created.completed",
+      "fact:track.update.completed",
       "focus_session",
       "playbook_run",
       "proposal",

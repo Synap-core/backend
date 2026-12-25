@@ -8,7 +8,9 @@
  * lifecycle, `recordSessionEvaluation`, `recountGoalChecks`.
  * Stubbed: `executeCapability` (its own suites prove it) hands the arguments
  * and the run's space to the real verb and turns a throw into its `error`
- * outcome, as it does; notifications are captured; event delivery.
+ * outcome, as it does; the notification door (captured); the outbox's
+ * delivery, played by `deliver` below: the owed fact's row, then the REAL
+ * reactions job (`handleReactions`) with the real built-in rule and words.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -24,8 +26,8 @@ const h = vi.hoisted(() => {
     notices: [] as Array<Record<string, unknown>>,
     /** The database is away: every board read fails. */
     readsFail: false,
-    /** The notice does not land. */
-    noticesFail: false,
+    /** The fact cannot be owed. */
+    oweFails: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -88,18 +90,24 @@ vi.mock("../../lifecycle/board.js", async (importOriginal) => {
 vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: {
     create: async (n: Record<string, unknown>) => {
-      if (h.noticesFail) return undefined;
       h.notices.push(n);
       return { id: randomUUID() };
     },
   },
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-  dispatchOwed: async () => 0,
-  oweAndDispatch: async () => null,
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...real,
+    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
+    oweAndDispatch: async () => null,
+    oweEvent: async (...args: Parameters<typeof real.oweEvent>) => {
+      if (h.oweFails) throw new Error("the outbox is away");
+      return real.oweEvent(...args);
+    },
+  };
+});
 
 import { buildStoredConstraints } from "@synap/database";
 import {
@@ -109,6 +117,10 @@ import {
 import { lifecycleRouter } from "../../../routers/lifecycle.js";
 import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
 import { recountGoalChecks } from "../goal-recount.js";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { notifyReactionEffect } from "../../reactions/notify-effect.js";
+import { registerGoalRecountedNotice } from "../../../notifications/goal-recount-notice.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -287,7 +299,28 @@ async function oldGrade(
   );
 }
 
+/** Every fact owed and not yet delivered, as the outbox does it. */
+async function deliver() {
+  const { rows } = await q<{ id: string }>(
+    `insert into events (id, timestamp, type, subject_type, subject_id, user_id, workspace_id, data)
+     select o.id, o.created_at, o.type, o.payload->>'subjectType', o.payload->>'subjectId', o.user_id, o.workspace_id, o.payload->'data'
+     from event_outbox o
+     where o.type = 'track.update.completed' and not exists (select 1 from events e where e.id = o.id)
+     returning id`
+  );
+  for (const { id } of rows) await handleReactions({ eventId: id });
+}
+
+/** One hourly tick, and what it owed delivered. */
+async function sweep() {
+  const out = await recountGoalChecks();
+  await deliver();
+  return out;
+}
+
 beforeAll(async () => {
+  registerReactionEffect(notifyReactionEffect);
+  registerGoalRecountedNotice();
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
@@ -325,7 +358,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.notices = [];
   h.readsFail = false;
-  h.noticesFail = false;
+  h.oweFails = false;
   // Each case's goals are its own: the recount reads every goal of the pod.
   await q(`delete from session_evaluations`);
 });
@@ -433,7 +466,7 @@ describe("goals graded while a check counted one space are counted again, once",
     const w = await work((t) => [noneOverdue(t)]);
     await record(w.projectId, B, "overdue");
     await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
-    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
     const grades = await gradesOf(w.sessionId);
     expect(grades.map((g) => g.verdict)).toEqual(["pass", "fail"]);
     const day = new Date().toISOString().slice(0, 10);
@@ -445,7 +478,7 @@ describe("goals graded while a check counted one space are counted again, once",
     expect((told[0]!.data as { lines: string }).lines).toBe(
       `“No invoice is overdue”: ${said}`
     );
-    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
     expect(await gradesOf(w.sessionId)).toHaveLength(2);
   });
 
@@ -469,7 +502,7 @@ describe("goals graded while a check counted one space are counted again, once",
       ).rows[0]!.expected_outputs;
     expect(await slots()).toHaveLength(1);
     h.notices = [];
-    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 0 });
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 0 });
     expect((await gradesOf(w.sessionId)).at(-1)!.verdict).toBe("pass");
     expect((await slots())[0]!.retiredAt).toBeTruthy();
     expect(h.notices.filter((n) => n.type === "track.recounted")).toEqual([]);
@@ -483,8 +516,8 @@ describe("goals graded while a check counted one space are counted again, once",
     // CONTROL: one reached rightly is not told, and not counted every hour.
     const right = await work((t) => [noneOverdue(t)], reached);
     await oldGrade(right, noneOverdue(right.trackId), "pass", 60);
-    expect(await recountGoalChecks()).toEqual({ recounted: 2, corrected: 1 });
-    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await sweep()).toEqual({ recounted: 2, corrected: 1 });
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
     expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
       "pass",
     ]);
@@ -512,13 +545,13 @@ describe("goals graded while a check counted one space are counted again, once",
       await record(w.projectId, B, "overdue");
       await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
       h.readsFail = true;
-      expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+      expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
       expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
         "pass",
       ]);
       expect(h.notices).toEqual([]);
       h.readsFail = false;
-      expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+      expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
       expect(h.notices).toHaveLength(1);
     }
   );
@@ -527,27 +560,59 @@ describe("goals graded while a check counted one space are counted again, once",
     const w = await work((t) => [noneOverdue(t)]);
     await record(w.projectId, C, "overdue");
     await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
-    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
     const last = (await gradesOf(w.sessionId)).at(-1)!;
     expect(last.verdict).toBe("unmeasured");
     expect(last.rationale).toContain("not measured");
-    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
   });
 
-  it("a reached goal whose notice did not land is told at the next tick", async () => {
+  it("the mark and the notice are one write: when it fails, both wait for the next tick", async () => {
     const w = await work((t) => [noneOverdue(t)], {
       status: "completed",
       runStatus: "closed",
     });
     await record(w.projectId, B, "overdue");
     await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
-    h.noticesFail = true;
-    await recountGoalChecks();
-    h.noticesFail = false;
-    await recountGoalChecks();
+    const marked = async () =>
+      (
+        await q<{ metadata: { recounted?: unknown } }>(
+          `select metadata from project_tracks where id = $1`,
+          [w.trackId]
+        )
+      ).rows[0]!.metadata.recounted;
+    h.oweFails = true;
+    await sweep();
+    expect(await marked()).toBeUndefined();
+    expect(h.notices).toEqual([]);
+    h.oweFails = false;
+    await sweep();
+    expect(await marked()).toBeDefined();
     expect(h.notices).toHaveLength(1);
-    await recountGoalChecks();
+    await sweep();
     expect(h.notices).toHaveLength(1);
+  });
+
+  it("the notice goes to the goal's owner seat, and says the goal's status as it is when sent", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await q(
+      `insert into track_participants (id, track_id, principal_kind, principal_id, role)
+       values (gen_random_uuid(), $1, 'person', $2, 'owner')`,
+      [w.trackId, WIDE]
+    );
+    await recountGoalChecks();
+    // Closed between the count and the notice.
+    await q(`update project_tracks set status = 'completed' where id = $1`, [
+      w.trackId,
+    ]);
+    await deliver();
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]).toMatchObject({ userId: WIDE });
+    expect((h.notices[0]!.data as { next: string }).next).toContain(
+      "stays reached"
+    );
   });
 
   it("a person's grade is left alone", async () => {
@@ -559,7 +624,7 @@ describe("goals graded while a check counted one space are counted again, once",
        values (gen_random_uuid(), $1, $2, 'overdue', 2, 'pass', 'human', $2, '{}'::jsonb, now())`,
       [w.sessionId, OWNER]
     );
-    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
     expect(await gradesOf(w.sessionId)).toHaveLength(2);
   });
 });

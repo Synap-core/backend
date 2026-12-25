@@ -624,9 +624,11 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     /**
      * A goal's counted check read as met while it was not: it had counted one
      * space, not the whole project. The pod counted again and the check no
-     * longer passes; `lines` hold the day and both numbers. Producer: `recountGoalChecks`
-     * (`services/tracks/goal-recount.ts`), once per goal. A goal already ended
-     * is NOT reopened: reopening it is the owner's act. `sourceId` is the goal.
+     * longer passes; `lines` hold the day and both numbers. The built-in
+     * rule `builtin:recounted-goal-told` sends it, on the fact the recount
+     * owes (`services/tracks/goal-recount.ts`); its words are
+     * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
+     * reopening it is the owner's act. `sourceId` is the goal.
      */
     type: "track.recounted",
     category: "data",
@@ -635,6 +637,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     priority: "high",
     titleTemplate: "{{trackName}}: a check was wrongly counted as met",
     bodyTemplate: "{{lines}} {{next}}",
+    // The rule's job may retry a move: one notice per fact.
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
     defaultChannels: ["in_app"],
     ttl: 0,
     actions: [
