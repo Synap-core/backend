@@ -1076,6 +1076,18 @@ export async function applyPackagePostWorkspace(
         listed: false,
       });
     };
+    // A new pod's own tools may not be there yet: seeded here if they can be,
+    // else what runs one waits, and the pod adds it by itself.
+    const { missingBuiltInVerbs } =
+      await import("./capabilities/ensure-synap-core.js");
+    const { WAITS_FOR_TOOLS, recordWaitingForTools } =
+      await import("./template-apply/waiting-automations.js");
+    const noTool = new Set(
+      await missingBuiltInVerbs(
+        body.automations.flatMap((a) => flowVerbIds(a.flowDefinition))
+      )
+    );
+    const waiting: typeof body.automations = [];
     // The package this apply installs (`_meta.slug`; an added source's is
     // `<source>/<slug>`), stamped on every automation it creates or reuses as
     // `metadata.installedByPackage` — what lets that same package re-install
@@ -1109,6 +1121,20 @@ export async function applyPackagePostWorkspace(
             status: "kept",
             ...(verdict === "runs-theirs" ? { message: RUNS_THEIRS } : {}),
             ...(existing ? { id: existing.id } : {}),
+          });
+          continue;
+        }
+        if (
+          !existing &&
+          workspaceId &&
+          installedByPackage &&
+          flowVerbIds(a.flowDefinition).some((v) => noTool.has(v))
+        ) {
+          waiting.push(definition);
+          autos.push({
+            name: a.name,
+            status: "error",
+            message: WAITS_FOR_TOOLS,
           });
           continue;
         }
@@ -1242,6 +1268,12 @@ export async function applyPackagePostWorkspace(
     // pattern used by createCapabilityFromDefinition and market.install.
     result.automations = autos;
     if (workspaceId && installedByPackage) {
+      await recordWaitingForTools(workspaceId, installedByPackage, {
+        userId,
+        agentUserId,
+        automations: waiting,
+        actionPlacements: body.actionPlacements,
+      });
       const { db } = await import("@synap/database");
       const landed = new Set(
         autos

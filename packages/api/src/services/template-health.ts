@@ -508,14 +508,21 @@ function failedApplySentence(slug: string | null): string {
  * lines as several people may read them.
  */
 export function templateStateWire(state: TemplateState | null):
-  | (Omit<TemplateState, "error" | "packs" | "given"> & {
+  | (Omit<TemplateState, "error" | "packs" | "given" | "waitingForTools"> & {
       packs?: Array<ReturnType<typeof packWire>>;
     })
   | null {
   if (!state) return null;
-  const { error: _rawCause, given: _given, packs, ...wire } = state;
+  const {
+    error: _rawCause,
+    given: _given,
+    waitingForTools: _waiting,
+    packs,
+    ...wire
+  } = state;
   void _rawCause;
   void _given;
+  void _waiting;
   return {
     ...wire,
     ...(wire.failures ? { failures: wire.failures.map(keptLine) } : {}),

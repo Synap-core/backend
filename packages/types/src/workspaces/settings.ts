@@ -107,6 +107,16 @@ export interface TemplatePackNotAddedItem {
   setup?: true;
 }
 
+/** What an apply left out until the pod's built-in tools exist. */
+export interface TemplateWaitingForTools {
+  /** Who installed it, and the agent that acted: it is added as them. */
+  userId: string;
+  agentUserId?: string;
+  automations: Array<Record<string, unknown>>;
+  /** The buttons that start one of them. */
+  actionPlacements?: Array<Record<string, unknown>>;
+}
+
 export interface TemplateState {
   /**
    * The template identity (also the `package_slug` column). `null` for a space
@@ -167,6 +177,12 @@ export interface TemplateState {
    * never newer than what was given, so a start or a retry leaves it.
    */
   given?: Record<string, { version: string; catalog?: string | null }>;
+  /**
+   * Per template, by slug: what an install left out because the pod's own
+   * built-in tools were not there yet (a new pod, before they are seeded).
+   * The pod adds it by itself once they are, and clears it.
+   */
+  waitingForTools?: Record<string, TemplateWaitingForTools>;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }
