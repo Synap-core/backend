@@ -211,7 +211,13 @@ export function touchesOf(node: unknown): StepTouches {
   const { type, data } = object(node);
   if (typeof type !== "string" || !Object.hasOwn(STEP_TOUCHES, type))
     return "undeclared";
-  if (SAVED_STATE.test(JSON.stringify(data ?? {}))) return "undeclared";
+  // A tab or a line break is written `\\t` / `\\n` in the text: read as the space
+  // the template reader takes it for.
+  const text = JSON.stringify(data ?? {}).replace(
+    /\\(?:[bfnrt]|u[0-9a-f]{4})/gi,
+    " "
+  );
+  if (SAVED_STATE.test(text)) return "undeclared";
   const declared = STEP_TOUCHES[type as AutomationNode["type"]];
   if (declared !== "by_output") return declared;
   const does = object(data).outputType;
@@ -298,6 +304,9 @@ export const EVENT_TOUCHES: Readonly<
 export const UNDECLARED_EVENTS: ReadonlySet<string> = new Set([
   "access_request",
   "apiKey",
+  // Facts a development or CI tool reports: a subject the pod does not hold.
+  "ci",
+  "dev",
   "capture",
   "command",
   "external_webhook",

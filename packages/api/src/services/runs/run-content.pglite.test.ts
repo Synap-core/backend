@@ -442,6 +442,8 @@ describe("a step", () => {
     ],
     ...[
       "{{automation.state.last}}",
+      "{{\tautomation.state.last}}",
+      "{{\nautomation.state.last }}",
       '{{automation["state"].last}}',
       "{{automation['state'].last}}",
       "{{automation}}",
