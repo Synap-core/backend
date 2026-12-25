@@ -191,7 +191,10 @@ export async function unfitForRecord(p: {
   try {
     faces = await readRecordFaces(p.userId, [p.entityId]);
   } catch (err) {
-    logger.warn({ err }, "a record's state NOT read: no playbook is offered");
+    logger.warn(
+      { err, entityId: p.entityId },
+      "a record's state NOT read: no playbook is offered"
+    );
     faces = [];
   }
   return new Set(
