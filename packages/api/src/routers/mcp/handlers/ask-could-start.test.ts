@@ -79,7 +79,10 @@ describe("askCouldStart", () => {
 
   it("nothing found: the goal templates by name", async () => {
     const said = await ask("promener des chiens");
-    expect(said).toMatchObject({ goals: ["Sign the first clients"] });
+    expect(said).toMatchObject({
+      goals: ["Sign the first clients"],
+      work: ["Qualify a lead"],
+    });
     expect(said).not.toHaveProperty("fits");
   });
 

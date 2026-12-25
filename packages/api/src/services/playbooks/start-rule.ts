@@ -7,7 +7,7 @@ export const START_RULE =
 
 /** What to do when nothing listed fits: a goal is still a goal. */
 export const NONE_FITS =
-  "None fits: say so. Something to reach, or to keep true from now on, is still a goal: write it by hand and start it after their yes, synap_start_track with projectId (or newProject), name, endState and 2 to 5 criteria.";
+  "None fits: say so. Something to reach, or to keep true from now on ('make sure…', 'each time…'), is still a goal, before you look for tools or an automation: write it by hand and start it after their yes, synap_start_track with projectId (or newProject), name, endState and 2 to 5 criteria. An automation then serves that goal; it never stands in for it.";
 
 /** A list that could not be read: never the same as "none fits". */
 export const STARTABLES_UNREAD = {

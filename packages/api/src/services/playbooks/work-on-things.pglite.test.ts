@@ -47,6 +47,7 @@ import {
   profiles,
   projectMembers,
   projects,
+  relations,
   spaceAccess,
   users,
   workspaceMembers,
@@ -63,6 +64,8 @@ const REC = {
   contacted: randomUUID(),
   won: randomUUID(),
   plain: randomUUID(),
+  touch: randomUUID(),
+  loose: randomUUID(),
 };
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -126,6 +129,7 @@ beforeAll(async () => {
     entities,
     entityFacets,
     profiles,
+    relations,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
@@ -169,6 +173,21 @@ beforeAll(async () => {
         ]
       );
   }
+  // Two messages: one sent to the lead in outreach, one to nobody.
+  for (const id of [REC.touch, REC.loose])
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, $3, 'message', 'm', '{}'::jsonb)`,
+      [id, ME, WS.mine]
+    );
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, created_at) values ($1, $2, $3, $4, $5, 'sent_to', now())`,
+    [randomUUID(), ME, WS.mine, REC.touch, REC.contacted]
+  );
+  // Runs by itself on every message: never offered.
+  await playbook("Read the reply", {
+    profileSlug: "message",
+    activators: [{ on: "created", mode: "run" }],
+  });
   const lead = { profileSlug: "lead" };
   await playbook("Qualify a lead", lead, [
     { key: "a", name: "Research", subjectStatus: "researching" },
@@ -236,6 +255,35 @@ describe("workOnThings", () => {
   it("nothing for a finished lead, or a company that is no lead", async () => {
     expect(await work([REC.won])).toBeUndefined();
     expect(await work([REC.plain])).toBeUndefined();
+  });
+
+  it("a record with nothing to start: the playbook of the record one relation away, with ITS id", async () => {
+    const found = await work([REC.touch, REC.loose]);
+    expect(found?.playbooks[0]).toMatchObject({
+      name: "Follow up",
+      subjects: [REC.contacted],
+      start: { args: { subjectEntityId: REC.contacted } },
+    });
+    expect(found?.linked).toBeTruthy();
+    expect(found?.playbooks.map((p) => p.name)).not.toContain("Read the reply");
+    // No relation, no step. And a record with its own playbook takes none.
+    expect(await work([REC.loose])).toBeUndefined();
+    expect((await work([REC.contacted]))?.linked).toBeUndefined();
+  });
+
+  it("another person's relation or record is never stepped to", async () => {
+    await q(`update relations set user_id = $1, workspace_id = $2`, [
+      OTHER,
+      WS.theirs,
+    ]);
+    try {
+      expect(await work([REC.touch])).toBeUndefined();
+    } finally {
+      await q(`update relations set user_id = $1, workspace_id = $2`, [
+        ME,
+        WS.mine,
+      ]);
+    }
   });
 
   it("the reply after a write says so", async () => {

@@ -14,18 +14,25 @@
  *     status, or start after it; one that names no status fits any open
  *     record. A finished record is offered only the playbook that names that
  *     finished status.
+ *   - someone starts it: one that only runs by itself is not offered.
+ * When nothing fits the records themselves, the records ONE relation away are
+ * asked the same (a message is sent to a person, who is a lead in outreach).
  *
  * Read through the floors of the doors that call it: the playbooks a key may
- * use (`readStartables`), and ids the caller has just been shown.
+ * use (`readStartables`), the records and relations they may see.
  */
 import {
+  and,
   db,
-  entities,
+  desc,
   inArray,
+  isNull,
   loadFacetRowsBatch,
+  or,
   ProfileResolutionService,
-  profiles,
 } from "@synap/database";
+import { entities, profiles, relations } from "@synap/database/schema";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import type { Playbook } from "@synap/database/schema";
 import {
   readPlaybookParams,
@@ -112,6 +119,8 @@ export interface WorkRow {
 
 export interface WorkOnThings {
   note: string;
+  /** Said when the playbooks work on records ONE relation away. */
+  linked?: string;
   playbooks: WorkRow[];
 }
 
@@ -120,6 +129,142 @@ const NOTE_WRITTEN =
   "A playbook works on what you just wrote. If the person asked for more than the record itself, start it instead of going on by hand.";
 
 const logger = createLogger({ module: "work-on-things" });
+
+/** One record as one kind or role it is, with that one's own fields. */
+interface Face {
+  id: string;
+  slug: string;
+  properties: Record<string, unknown>;
+  status: string | null;
+}
+
+interface Pooled {
+  playbook: Playbook;
+  slug: string;
+  filter: unknown;
+}
+
+interface Found {
+  playbook: Playbook;
+  slug: string;
+  fit: number;
+  best: Array<{ id: string; status: string | null }>;
+}
+
+/** The playbooks of `pool` that fit these records, each with the ones it fits best. */
+async function fitting(
+  userId: string,
+  ids: readonly string[],
+  pool: readonly Pooled[]
+): Promise<Found[]> {
+  const access = scopedDb(AccessContext.agent({ userId }));
+  const rows = await db
+    .select({
+      id: entities.id,
+      slug: entities.type,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.id, [...ids]),
+        isNull(entities.deletedAt),
+        access.predicate(entities)
+      )
+    );
+  if (rows.length === 0) return [];
+  const facets = await loadFacetRowsBatch(
+    db,
+    rows.map((r) => r.id),
+    {
+      userId,
+      allowedWorkspaceIds: spacesWithinRequestGrant(
+        await getUserMemberWorkspaceIds(userId)
+      ),
+    }
+  );
+  const faces: Face[] = rows.flatMap((row) => [
+    {
+      id: row.id,
+      slug: row.slug,
+      properties: (row.properties ?? {}) as Record<string, unknown>,
+      status: null,
+    },
+    ...(facets.get(row.id) ?? []).map((f) => ({
+      id: row.id,
+      slug: f.slug,
+      properties: f.properties,
+      status: f.status,
+    })),
+  ]);
+  const slugs = new Set(faces.map((f) => f.slug));
+  const made = pool.filter((c) => slugs.has(c.slug));
+  if (made.length === 0) return [];
+
+  const kinds = await db
+    .select({ id: profiles.id, slug: profiles.slug })
+    .from(profiles)
+    .where(inArray(profiles.slug, [...new Set(made.map((c) => c.slug))]));
+  const lifecycles = await new ProfileResolutionService(
+    db
+  ).getEffectiveLifecycles(kinds.map((k) => k.id));
+  const lifecycleOf = (slug: string) =>
+    kinds
+      .filter((k) => k.slug === slug)
+      .map((k) => lifecycles.get(k.id))
+      .find((l) => l !== undefined);
+
+  return made.flatMap(({ playbook, slug, filter }) => {
+    const lifecycle = lifecycleOf(slug);
+    const fits = faces.flatMap((face) => {
+      if (face.slug !== slug) return [];
+      if (evaluateSubjectFilter(filter, face.properties) === "fail") return [];
+      const value = lifecycle && face.properties[lifecycle.propertySlug];
+      const status = typeof value === "string" ? value : face.status;
+      const fit = playbookFitsState(playbook, status, lifecycle);
+      return fit > 0 ? [{ id: face.id, status, fit }] : [];
+    });
+    if (fits.length === 0) return [];
+    const fit = Math.max(...fits.map((f) => f.fit));
+    return [{ playbook, slug, fit, best: fits.filter((f) => f.fit === fit) }];
+  });
+}
+
+/**
+ * Does a person (or an agent for them) start it, or does it only run by
+ * itself? One whose every activator is in `run` mode is the pod's own work:
+ * named, it answers nobody's "do this".
+ */
+function startedByHand(p: Playbook): boolean {
+  const { activators } = readPlaybookProcess(p.subjectProfile);
+  return activators.length === 0 || activators.some((a) => a.mode !== "run");
+}
+
+/** The records ONE relation away, newest first, that this caller may see. */
+async function linkedRecords(
+  userId: string,
+  ids: readonly string[]
+): Promise<string[]> {
+  const rows = await db
+    .select({ from: relations.sourceEntityId, to: relations.targetEntityId })
+    .from(relations)
+    .where(
+      and(
+        or(
+          inArray(relations.sourceEntityId, [...ids]),
+          inArray(relations.targetEntityId, [...ids])
+        ),
+        scopedDb(AccessContext.agent({ userId })).predicate(relations)
+      )
+    )
+    .orderBy(desc(relations.createdAt), desc(relations.id))
+    .limit(THINGS_READ * 2);
+  const read = new Set(ids);
+  const near = rows
+    .flatMap((r) => [r.from, r.to])
+    .filter((id): id is string => typeof id === "string" && !read.has(id));
+  return [...new Set(near)].slice(0, THINGS_READ);
+}
 
 /**
  * `undefined` = none fits, or this key reads no playbooks. A failed read is
@@ -147,70 +292,18 @@ export async function workOnThings(p: {
     });
     if (pool.length === 0) return undefined;
 
-    const [rows, facets] = await Promise.all([
-      db
-        .select({
-          id: entities.id,
-          slug: entities.type,
-          properties: entities.properties,
-        })
-        .from(entities)
-        .where(inArray(entities.id, ids)),
-      loadFacetRowsBatch(db, ids, {
-        userId: p.userId,
-        allowedWorkspaceIds: spacesWithinRequestGrant(
-          await getUserMemberWorkspaceIds(p.userId)
-        ),
-      }),
-    ]);
-    // Each record as every kind and role it is, with that one's own fields.
-    const faces = rows.flatMap((row) => [
-      {
-        id: row.id,
-        slug: row.slug,
-        properties: (row.properties ?? {}) as Record<string, unknown>,
-        status: null as string | null,
-      },
-      ...(facets.get(row.id) ?? []).map((f) => ({
-        id: row.id,
-        slug: f.slug,
-        properties: f.properties,
-        status: f.status,
-      })),
-    ]);
-    const slugs = new Set(faces.map((f) => f.slug));
-    const made = pool.filter((c) => slugs.has(c.slug));
-    if (made.length === 0) return undefined;
-
-    const kinds = await db
-      .select({ id: profiles.id, slug: profiles.slug })
-      .from(profiles)
-      .where(inArray(profiles.slug, [...new Set(made.map((c) => c.slug))]));
-    const lifecycles = await new ProfileResolutionService(
-      db
-    ).getEffectiveLifecycles(kinds.map((k) => k.id));
-    const lifecycleOf = (slug: string) =>
-      kinds
-        .filter((k) => k.slug === slug)
-        .map((k) => lifecycles.get(k.id))
-        .find((l) => l !== undefined);
-
-    const found = made.flatMap(({ playbook, slug, filter }) => {
-      const lifecycle = lifecycleOf(slug);
-      const fitting = faces.flatMap((face) => {
-        if (face.slug !== slug) return [];
-        if (evaluateSubjectFilter(filter, face.properties) === "fail")
-          return [];
-        const value = lifecycle && face.properties[lifecycle.propertySlug];
-        const status = typeof value === "string" ? value : face.status;
-        const fit = playbookFitsState(playbook, status, lifecycle);
-        return fit > 0 ? [{ id: face.id, status, fit }] : [];
-      });
-      if (fitting.length === 0) return [];
-      const fit = Math.max(...fitting.map((f) => f.fit));
-      const best = fitting.filter((f) => f.fit === fit);
-      return [{ playbook, slug, fit, best }];
-    });
+    const own = (await fitting(p.userId, ids, pool)).filter((f) =>
+      startedByHand(f.playbook)
+    );
+    // Nothing to start on these records themselves: a sent message has no
+    // playbook of its own, the lead it went to has. ONE relation, no further.
+    const linked =
+      own.length > 0
+        ? []
+        : (
+            await fitting(p.userId, await linkedRecords(p.userId, ids), pool)
+          ).filter((f) => startedByHand(f.playbook));
+    const found = own.length > 0 ? own : linked;
     if (found.length === 0) return undefined;
     found.sort(
       (a, b) =>
@@ -221,6 +314,12 @@ export async function workOnThings(p: {
     );
     return {
       note: p.written ? NOTE_WRITTEN : NOTE_READ,
+      ...(linked.length > 0
+        ? {
+            linked:
+              "These work on the records linked to the ones you have: `subjects` are the linked records' ids.",
+          }
+        : {}),
       playbooks: found.slice(0, WORK_LISTED).map((f) => {
         const line = startableLine(f.playbook.description, 80);
         const needs = readPlaybookParams(f.playbook.params).filter(
