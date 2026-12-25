@@ -7,8 +7,8 @@
  * Two halves:
  *   - one space's life, here: installed, edited, started, updated, updated
  *     again. Real: `applyTemplate`, the start's proof and re-sync, the page's
- *     choices, on PGlite. Stubbed: the catalog, the dependency lookup, the
- *     data-change ledger, the job queue, the event delivery;
+ *     choices, on PGlite. Stubbed: the catalog, the setup of a capability, the
+ *     dependency lookup, the data-change ledger, the job queue, the event delivery;
  *   - what other suites already prove (`PROVEN_ELSEWHERE`): each is named, and
  *     removing, renaming or skipping one is red here. They run in the same
  *     full suite, so one that fails is red there.
@@ -34,6 +34,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** The capabilities an apply set up or rewrote, by key. */
+    setUp: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -91,6 +93,21 @@ vi.mock(
       composeRequested: false,
       composeTargetWorkspaceId: undefined,
     }),
+  })
+);
+vi.mock(
+  "../services/capabilities/create-from-definition.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    loadCapabilityTemplate: async (key: string) => ({
+      key,
+      name: key,
+      skills: [{ name: `${key}_send` }],
+    }),
+    createCapabilityFromDefinition: async (def: { key: string }) => {
+      h.setUp.push(def.key);
+      return { capabilityKey: def.key, created: {}, proposals: [] };
+    },
   })
 );
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
@@ -480,9 +497,11 @@ describe("level 2: neither a start nor an accepted update loses an edit", () => 
       "property_defs",
       "space_access",
       "profiles",
+      "capabilities",
       "workspaces",
     ])
       await q(`delete from ${table}`);
+    h.setUp.length = 0;
   });
 
   it("is the level this pod declares", () => {
@@ -564,6 +583,23 @@ describe("level 2: neither a start nor an accepted update loses an edit", () => 
       "stage",
       "why-bought",
     ]);
+  }, 120_000);
+
+  it("a yes to the space does not rewrite a capability that is installed", async () => {
+    const naming = (t: Template): Template =>
+      ({ ...t, capabilities: [{ templateKey: "mail" }] }) as Template;
+    await accept(naming(V1));
+    expect(h.setUp).toEqual(["mail"]);
+    await q(
+      `insert into capabilities (id, name, template_key, created_by, metadata) values ($1, 'mail', 'mail', $2, '{"templateKey":"mail"}'::jsonb)`,
+      [randomUUID(), OWNER]
+    );
+    h.setUp.length = 0;
+    await accept(naming(V2));
+    expect(
+      (await look((await q(`select id from workspaces`))[0]!.id)).views
+    ).toContain("Won deals");
+    expect(h.setUp).toEqual([]);
   }, 120_000);
 });
 
@@ -653,7 +689,17 @@ const PROVEN_ELSEWHERE: Array<
   [
     "an installed capability, its skills and their approval",
     "packages/api/src/services/package-apply-post-workspace.installed-capability.pglite.test.ts",
-    ["%s, with a new version of its own: said before, and left as it is"],
+    [
+      "%s, with a new version of its own: said before, and left as it is",
+      "%s, at the catalog's version: left too",
+    ],
+  ],
+  [
+    "a skill they edited, and their approval of it",
+    "packages/api/src/services/capabilities/create-from-definition.reapply-keeps-approval.pglite.test.ts",
+    [
+      "a person edited a skill and accepts the space's update: its code and its approval are unchanged",
+    ],
   ],
 ];
 
