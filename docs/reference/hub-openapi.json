@@ -1027,6 +1027,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -7807,6 +7808,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -8684,6 +8686,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -21775,6 +21778,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -22872,6 +22879,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -24366,6 +24377,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -27896,6 +27911,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -28993,6 +29012,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -30487,6 +30510,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -37414,6 +37441,10 @@
                                         "type": "string",
                                         "enum": ["choose"]
                                       },
+                                      "prompt": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
                                       "options": {
                                         "type": "array",
                                         "items": {
@@ -38788,6 +38819,10 @@
                                     "mode": {
                                       "type": "string",
                                       "enum": ["choose"]
+                                    },
+                                    "prompt": {
+                                      "type": "string",
+                                      "maxLength": 500
                                     },
                                     "options": {
                                       "type": "array",
@@ -50183,6 +50218,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -52862,6 +52901,10 @@
                                 "mode": {
                                   "type": "string",
                                   "enum": ["choose"]
+                                },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
                                 },
                                 "options": {
                                   "type": "array",
@@ -55149,6 +55192,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -57829,6 +57876,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -59515,6 +59566,7 @@
                         "type": "object",
                         "properties": {
                           "mode": { "type": "string", "enum": ["choose"] },
+                          "prompt": { "type": "string", "maxLength": 500 },
                           "options": {
                             "type": "array",
                             "items": {
@@ -61269,7 +61321,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "Wait (bounded long-poll) for the session owner's next answer",
-        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
+        "description": "Returns as soon as an answer newer than `since` exists (`status: 'answered'`, the same page shape as GET /answers), or after `timeoutSeconds` (default 50, max 90) with `status: 'timeout'` and `nextSince` to wait on again. Without `since`, only UNREAD answers: slot answers not yet picked up, and room answers newer than the call. An agent key's read stamps the slot answer's `answerPickedUpAt` receipt (`stamp=false`: a peek that never does). With `events` (a comma list of answer, proposal_decided, stage_moved, owner_message, session_message, pr_merged, pr_closed, checks_finished, status_moved, hold_set, blocker_ended, signal_raised, session_woken, rules_changed, or `all`) it is the session CHANGE FEED: `status: 'changed'` with typed `events[]` and `state` (pass `state.currentStage` back as `knownStage`). Every event carries `wake` (boolean): the pod's one rule for whether it should start the reading agent's next turn (an answer, the owner's words, a decided proposal, a merged or closed PR, finished checks, an ended blocker, a signal, a pause the pod resumed); never for what the reading agent caused itself (an answer it relayed, a proposal it decided). A worker run that was replaced (it names its run with `X-Synap-Session` + `X-Synap-Process`; the run fence, 0510) is answered at once `{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

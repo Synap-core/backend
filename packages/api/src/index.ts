@@ -598,17 +598,15 @@ export { recordAppliedApprovalFailure } from "./services/proposals/record-applie
 // Session recall runner — apps/api fills the @synap/jobs `registerSessionRecallRunner`
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
-// An ended playbook run is graded once: the reactor on its close, and the
+// An ended playbook run is graded once (`builtin:ended-run-is-graded`): the
 // runner for @synap/jobs' `registerEndedRunGrader` slot.
-export {
-  gradeEndedRun,
-  registerEndedRunGradeReactor,
-} from "./services/focus-sessions/grade-ended-run.js";
+export { gradeEndedRun } from "./services/focus-sessions/grade-ended-run.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
-// The goal loop (W4): a run closing in a goal, or the goal moving / its loop
-// switched on, makes the goal look for its next run (goal-loop-reactor.ts);
+// The goal loop (W4): the goal moving / its loop switched on makes the goal
+// look for its next run (goal-loop-reactor.ts; a run's close is a built-in
+// rule now);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
@@ -628,9 +626,6 @@ export {
   closeProposalWaitEffect,
   coverMootWaits,
 } from "./services/proposals/close-moot-proposal.js";
-// Its producers for news (a lane's run ended or closed, a blocked run's
-// answer): the reactor that binds those wake Waits, registered at boot.
-export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
 // A decision's timeout as a Wait's effect (W5c), registered at boot.
 export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
@@ -694,7 +689,10 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
-export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
+export {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -707,14 +705,10 @@ export {
   type StatusWatcherResult,
 } from "./services/status/watcher.js";
 export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
-// And the closing report: on the same close event the session document gains
-// its structured Outcome / Definition of done / Produced / Decisions sections.
-export { registerClosingReportReactor } from "./services/session-document/closing-report-reactor.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
-export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
 export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
 export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
