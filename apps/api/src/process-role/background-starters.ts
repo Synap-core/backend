@@ -894,6 +894,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const { registerServiceHealthNotifier } =
           await import("@synap/jobs/workers/intelligence-health-check.js");
         const api = await import("@synap/api");
+        // Every pending proposal belongs to a session: one filed with none is
+        // bound to its person's standing Pod care session.
+        const { registerProposalSessionBinder } =
+          await import("@synap/database");
+        registerProposalSessionBinder(api.bindProposalToStandingSession);
         registerCapabilityExecutor((input) => api.executeCapability(input));
         // ONE need resolver (0426): an automation `capability` node that names
         // a need runs the verb of the provider its space bound to it.

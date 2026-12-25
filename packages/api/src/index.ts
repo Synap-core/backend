@@ -752,6 +752,8 @@ export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
 export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
+// Exported for @synap/database's `registerProposalSessionBinder` slot.
+export { bindProposalToStandingSession } from "./services/proposals/proposal-session-binder.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review

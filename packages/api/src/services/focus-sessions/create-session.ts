@@ -44,6 +44,7 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
+import { findStandingSession } from "./standing-sessions.js";
 import { createLogger } from "@synap-core/core";
 import {
   getAgentFocusProjectId,
@@ -477,6 +478,18 @@ export interface CreateFocusSessionParams {
    * lock alone does not serialize them). Ignored without `trackId`.
    */
   oneOpenPerStage?: boolean;
+  /**
+   * ONE open session per (user, clientKey): inside the insert transaction, take
+   * an advisory lock, re-read the open session carrying that key and return it
+   * as `deduped` instead of inserting (the Pod care session,
+   * `standing-sessions.ts`). Ignored without `clientKey`.
+   */
+  oneOpenPerClientKey?: boolean;
+  /**
+   * INTERNAL ONLY — `metadata.standing` (server-owned), stamped at birth: the
+   * session stays open and no sweep ends it. No public door declares it.
+   */
+  standing?: "pod-care";
   /**
    * Binary acceptance criteria — the definition of done (`focus_sessions.
    * criteria`, Lane B's contract). Validated with the shared write schema; at
@@ -1523,6 +1536,17 @@ export async function createFocusSession(
       );
       if (open) return { deduped: open, session: undefined };
     }
+    if (params.oneOpenPerClientKey && clientKey) {
+      await tx.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${`client-key-session|${userId}|${clientKey}`}))`
+      );
+      const open = await findStandingSession(
+        userId,
+        clientKey,
+        tx as unknown as typeof db
+      );
+      if (open) return { deduped: open, session: undefined };
+    }
     if (lockTwins) {
       // The key is shared with the approve executor (`sessionTwinLockKey`),
       // so a direct create and an approval of the same work serialize.
@@ -1734,6 +1758,7 @@ export async function createFocusSession(
           // The role the agents it starts handed to wear (`handedRole`).
           ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
+          ...(params.standing ? { standing: params.standing } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
           ...(title ? titleSourcePatch(agentUserId ? "agent" : "human") : {}),

@@ -494,6 +494,9 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // access. A reviser that could clear it would re-arm that placement on its own
   // pending proposal; one that could plant it would strip a real project.
   "sessionSource",
+  // Why the insert door bound the session: the door's record, never a change.
+  "sessionBoundBy",
+  "sessionBindPending",
   // `asked` — the frozen copy of what an `app/connect` / `agent/connect`
   // request asked for, written at filing. Both executors refuse an approval
   // wider than it, so a revise that could rewrite it could widen the access
@@ -684,6 +687,10 @@ const PROTECTED_FIELD_REASON: Record<
     "it is stamped by the connection-sync door and decides automation fan-out and sync governance, not reviewable content",
   sessionSource:
     "it records that the proposal's session was guessed, and decides whether approval places the write into that session's project, not reviewable content",
+  sessionBoundBy:
+    "it records why the pod bound the proposal to its session (the binder's cause), not reviewable content",
+  sessionBindPending:
+    "it marks a proposal the pod has yet to bind to its session, not reviewable content",
   asked:
     "it is what the access request originally asked for; a revise may narrow the requests, never rewrite what was asked",
   keyId:

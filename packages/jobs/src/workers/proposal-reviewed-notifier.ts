@@ -5,7 +5,8 @@
  * to its session's room, so the session's record holds it, and to the channel
  * where the proposal originated (`threadId`, else its source message's
  * channel) when that is another one, so agents waiting there for approval can
- * continue their work. One line per channel.
+ * continue their work. One line per channel. The standing Pod care session's
+ * room gets none: there the proposal's card is the record.
  */
 
 import type PgBoss from "pg-boss";
@@ -135,18 +136,25 @@ export async function handleProposalReviewedNotify(
     }
 
     let roomId: string | null = null;
+    let podCareRoomId: string | null = null;
 
     if (proposal.sessionId) {
       const [session] = await db
-        .select({ channelId: focusSessions.channelId })
+        .select({
+          channelId: focusSessions.channelId,
+          metadata: focusSessions.metadata,
+        })
         .from(focusSessions)
         .where(eq(focusSessions.id, proposal.sessionId))
         .limit(1);
-      roomId = session?.channelId ?? null;
+      const standing = (session?.metadata as { standing?: unknown } | null)
+        ?.standing;
+      if (standing === "pod-care") podCareRoomId = session?.channelId ?? null;
+      else roomId = session?.channelId ?? null;
     }
 
     const channelIds = [...new Set([originId, roomId])].filter(
-      (id): id is string => !!id
+      (id): id is string => !!id && id !== podCareRoomId
     );
 
     if (channelIds.length === 0) {
