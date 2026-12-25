@@ -48,10 +48,6 @@ import {
   sayNotNow,
   skipOwnSpaceUpdate,
 } from "../services/package-updates/owner-update.js";
-import {
-  getCatalogChoice,
-  takeCatalogVersion,
-} from "../services/package-updates/catalog-choice.js";
 import { answerAdminPart } from "../services/package-updates/admin-part.js";
 import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
@@ -87,25 +83,6 @@ export const packageUpdatesRouter = router({
   getForSpace: protectedProcedure
     .input(spacePackageUpdateInputSchema)
     .query(({ ctx, input }) => getOwnSpaceUpdatePlan(ctx, input)),
-
-  /**
-   * One space differs from the catalog and may be newer: what choosing the
-   * catalog's version would change. Nothing offers it as an update. For
-   * whoever may accept this space's updates: a pod admin, or its owner.
-   */
-  getCatalogChoice: protectedProcedure
-    .input(spacePackageUpdateInputSchema)
-    .query(({ ctx, input }) => getCatalogChoice(ctx, input)),
-
-  /** The person chose it, for that space alone. */
-  takeCatalogVersion: protectedProcedure
-    .use(requireFreshAuthentication)
-    .input(
-      applySpacePackageUpdateInputSchema.extend({
-        acceptDataChanges: z.array(z.string()).optional(),
-      })
-    )
-    .mutation(({ ctx, input }) => takeCatalogVersion(ctx, input)),
 
   /** Its owner accepts it: that space alone is written. */
   applyForSpace: protectedProcedure

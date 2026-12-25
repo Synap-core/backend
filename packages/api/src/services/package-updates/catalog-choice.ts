@@ -8,6 +8,8 @@
  * Who: whoever may accept this space's ordinary updates, by the same two
  * checks: a pod admin who may write in it, or its owner, whose yes leaves what
  * every space reads to a pod admin. Never an agent.
+ *
+ * No procedure serves it yet: both come with the page that shows the choice.
  */
 import { TRPCError } from "@trpc/server";
 import type {
