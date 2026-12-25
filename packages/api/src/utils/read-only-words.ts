@@ -59,7 +59,7 @@ export async function readOnlyStatusReason(
     return facet ? readOnlyRoleReason(facet, userId) : null;
   }
   const [row] = await db
-    .select({ id: entities.id })
+    .select({ id: entities.id, workspaceId: entities.workspaceId })
     .from(entities)
     .where(
       and(
@@ -69,5 +69,8 @@ export async function readOnlyStatusReason(
       )
     )
     .limit(1);
-  return row ? "You can read this record but not change its status." : null;
+  if (!row) return null;
+  return row.workspaceId
+    ? "You can read this record but not change its status. Ask somebody who can edit in its space."
+    : "You can read this record but not change its status. Ask the person it belongs to.";
 }

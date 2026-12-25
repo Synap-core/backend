@@ -17,7 +17,6 @@ import {
   and,
   isNull,
   isNotNull,
-  or,
   getDb,
   getWorkspaceMembership,
   getRequestGrant,
@@ -63,9 +62,13 @@ import {
   ownerAsk,
   ownerDecidesError,
   personNameOf,
-  reachedWhereTheyEdit,
+  recordAtDoorWhere,
   type OwnerAsk,
 } from "../../utils/record-write-rule.js";
+import {
+  correctionSpace,
+  wornRoleSpace,
+} from "../../utils/shared-role-change.js";
 import {
   isReachFieldPatch,
   reachFieldGrantSpace,
@@ -286,13 +289,7 @@ export const mutateProcs = {
         where: and(
           eq(entities.id, input.id),
           isNull(entities.deletedAt),
-          // An opt-out is noted wherever they reach the person and may edit.
-          isDoNotContactSetWrite(input)
-            ? or(
-                entityWriteVisibleWhere(ctx.userId),
-                reachedWhereTheyEdit(ctx.userId)
-              )
-            : entityWriteVisibleWhere(ctx.userId)
+          recordAtDoorWhere(ctx.userId)
         ),
         columns: {
           id: true,
@@ -516,8 +513,19 @@ export const mutateProcs = {
               }),
         };
       }
+      // Whoever may change a role this person or company wears corrects their
+      // name and fields too, judged in the space that gives the right.
+      const correctsIn =
+        ownersOnly && !notesOptOut
+          ? await correctionSpace(
+              existing,
+              input,
+              ctx.userId,
+              ctx.workspaceId ?? null
+            )
+          : null;
       let ask: OwnerAsk | null = null;
-      if (ownersOnly && !notesOptOut) {
+      if (ownersOnly && !notesOptOut && !correctsIn) {
         ask = isAiWriteRequest(input)
           ? await ownerAsk(existing, ctx.userId, {
               kind: "change",
@@ -749,7 +757,10 @@ export const mutateProcs = {
         userId: ctx.userId,
         agentUserId: input.agentUserId,
         workspaceId:
-          ask?.spaceId ?? reachSpace ?? (notesOptOut ? null : permWorkspaceId),
+          ask?.spaceId ??
+          correctsIn ??
+          reachSpace ??
+          (notesOptOut ? null : permWorkspaceId),
         // The key's grant is checked on the row's own workspace: a pod-wide
         // entity is pod-scope, never the caller's lens (S7); a reach-field
         // patch in the space whose role reaches it (above).
@@ -894,13 +905,15 @@ export const mutateProcs = {
       // (or none) named that lens, so its space's timeline missed it, and an
       // owner-only record's facts showed to the lens's members. Its trigger
       // hop still routes on the lens (`routeWorkspaceId` below).
-      const factWorkspaceId = entityFactWorkspaceId({
-        workspaceId: existing.workspaceId,
-        homeWorkspaceId:
-          input.homeWorkspaceId !== undefined
-            ? input.homeWorkspaceId
-            : existing.homeWorkspaceId,
-      });
+      // A correction of a record filed for no space shows where it was made.
+      const factWorkspaceId =
+        entityFactWorkspaceId({
+          workspaceId: existing.workspaceId,
+          homeWorkspaceId:
+            input.homeWorkspaceId !== undefined
+              ? input.homeWorkspaceId
+              : existing.homeWorkspaceId,
+        }) ?? correctsIn;
       const fact = entityFactReceipt({
         workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
@@ -939,6 +952,12 @@ export const mutateProcs = {
         result: { written, writtenHome, owedUpdate },
         afterCommit: updatedEcho,
       } = await commitEntityWrite(database, async (tx, events) => {
+        // The right ends with the role: taken off since, nothing is written.
+        if (
+          correctsIn &&
+          !(await wornRoleSpace(input.id, ctx.userId, correctsIn, tx))
+        )
+          throw changedMeanwhileError();
         const row = await new EntityRepository(
           tx as unknown as typeof database,
           events
@@ -959,7 +978,9 @@ export const mutateProcs = {
           // Granted above in the record's own space (`permWorkspaceId`).
           {
             spaceId: existing.workspaceId,
-            ...(own || notesOptOut ? { ofOwner: existing.userId } : {}),
+            ...(own || notesOptOut || correctsIn
+              ? { ofOwner: existing.userId }
+              : {}),
           }
         );
 
@@ -1252,7 +1273,7 @@ export const mutateProcs = {
         where: and(
           eq(entities.id, input.id),
           isNull(entities.deletedAt),
-          entityWriteVisibleWhere(ctx.userId)
+          recordAtDoorWhere(ctx.userId)
         ),
         columns: {
           id: true,
@@ -1722,7 +1743,7 @@ export const mutateProcs = {
             where: and(
               eq(entities.id, entityId),
               isNull(entities.deletedAt),
-              entityWriteVisibleWhere(ctx.userId)
+              recordAtDoorWhere(ctx.userId)
             ),
             columns: {
               id: true,

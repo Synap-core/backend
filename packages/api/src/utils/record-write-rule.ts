@@ -40,6 +40,7 @@ import {
 } from "@synap-core/types/workspaces";
 import { AccessContext } from "../access/context.js";
 import { scopedDb } from "../access/scoped-db.js";
+import { entityWriteVisibleWhere } from "../routers/entities/helpers.js";
 import { PROJECT_WRITE_ROLES } from "./project-board.js";
 import { BELONGS_TO_PROJECT, roleInSpacesWhere } from "./project-scope.js";
 import { isPodAdmin } from "./workspace-role.js";
@@ -242,7 +243,7 @@ const editedSpaces = (userId: string) =>
     );
 
 /** Records `userId` reads because a space they edit in uses them. */
-export function reachedWhereTheyEdit(userId: string) {
+function reachedWhereTheyEdit(userId: string) {
   return and(
     scopedDb(AccessContext.operator({ userId })).predicate(entities),
     or(
@@ -250,6 +251,18 @@ export function reachedWhereTheyEdit(userId: string) {
       inArray(entities.homeWorkspaceId, editedSpaces(userId)),
       roleInSpacesWhere(entities.workspaceId, entities.id, editedSpaces(userId))
     )
+  );
+}
+
+/**
+ * What a door that answers in words loads by: what `userId` may target for a
+ * write, and what they read. The rules then say why a reader may not, instead
+ * of "not found" about a record they have open.
+ */
+export function recordAtDoorWhere(userId: string) {
+  return or(
+    entityWriteVisibleWhere(userId),
+    scopedDb(AccessContext.operator({ userId })).predicate(entities)
   );
 }
 

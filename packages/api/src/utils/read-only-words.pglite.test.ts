@@ -275,7 +275,8 @@ describe("the status door, which a playbook step goes through", () => {
     expect(await move(COLLEAGUE, false)).toEqual({
       status: "refused",
       code: "READ_ONLY",
-      reason: "You can read this record but not change its status.",
+      reason:
+        "You can read this record but not change its status. Ask the person it belongs to.",
     });
     expect(await rows()).toEqual(before);
   });

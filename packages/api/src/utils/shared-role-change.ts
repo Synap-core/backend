@@ -8,6 +8,12 @@
  * sees: it stays `canWriteFacet`'s (`facet-write-gate.ts`), whose answer always
  * holds here too. The role and the record must both be readable by the person
  * (and the calling key), so a seat never reaches a record they cannot open.
+ *
+ * The same people correct the person or company WEARING the role (founder,
+ * 25 Dec 2026): its name and its fields, while it wears it
+ * ({@link correctionSpace}). The record stays its owner's: deleting, moving,
+ * its look, its body or file, its kind, and what was noted about contacting
+ * them are not corrections.
  */
 import {
   and,
@@ -18,6 +24,7 @@ import {
   membershipHolderIds,
   or,
   podMemberWhere,
+  ProfileResolutionService,
 } from "@synap/database";
 import {
   entities,
@@ -30,7 +37,9 @@ import {
 import { SPACE_WRITE_ROLES } from "@synap-core/types/workspaces";
 import { AccessContext } from "../access/context.js";
 import { scopedDb } from "../access/scoped-db.js";
+import { DO_NOT_CONTACT_FIELDS } from "../services/channels/do-not-contact-fields.js";
 import { canWriteFacet } from "./facet-write-gate.js";
+import { isOthersUnplacedRecord } from "./record-write-rule.js";
 
 /**
  * The space whose seat lets `userId` change this shared role, or null. The
@@ -40,10 +49,11 @@ import { canWriteFacet } from "./facet-write-gate.js";
 export async function sharedRoleChangeSpace(
   facetId: string,
   userId: string,
-  prefer: ReadonlyArray<string | null | undefined> = []
+  prefer: ReadonlyArray<string | null | undefined> = [],
+  database: Pick<typeof db, "select"> = db
 ): Promise<string | null> {
   const access = scopedDb(AccessContext.operator({ userId }));
-  const [role] = await db
+  const [role] = await database
     .select({ profileId: entityFacets.profileId, home: profiles.workspaceId })
     .from(entityFacets)
     .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
@@ -79,7 +89,7 @@ export async function sharedRoleChangeSpace(
         inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES])
       )
     );
-  const spaces = await db
+  const spaces = await database
     .select({ id: workspaces.id })
     .from(workspaces)
     .where(
@@ -121,4 +131,92 @@ export async function roleChangeGateSpace(
   if (facet.workspaceId) return facet.workspaceId;
   if (await canWriteFacet(facet, userId)) return lens;
   return sharedRoleChangeSpace(facet.id, userId, [lens]);
+}
+
+/** The kinds a lead, a client or a partner is. */
+const CORRECTED_KINDS = new Set(["person", "company"]);
+/** What a correction may carry besides the fields themselves. */
+const CORRECTION_KEYS = new Set([
+  "id",
+  "title",
+  "description",
+  "properties",
+  "deleteProperties",
+  "expectedStatus",
+  "source",
+  "reasoning",
+  "agentUserId",
+  "batchId",
+  "viewContext",
+  "forcePropose",
+]);
+/** Not the person's own data: their file (`sourceFile…`), and the opt-out. */
+const notCorrected = (key: string) =>
+  key.startsWith("sourceFile") || DO_NOT_CONTACT_FIELDS.includes(key);
+
+/**
+ * The space whose seat lets `userId` make this change to somebody else's
+ * person or company, or null. The gate judges it there.
+ */
+export async function correctionSpace(
+  record: {
+    id: string;
+    type: string | null;
+    userId: string;
+    workspaceId: string | null;
+    profileId: string | null;
+  },
+  change: {
+    properties?: Record<string, unknown> | null;
+    deleteProperties?: readonly string[] | null;
+  },
+  userId: string,
+  lens: string | null
+): Promise<string | null> {
+  if (!record.type || !CORRECTED_KINDS.has(record.type)) return null;
+  if (!(await isOthersUnplacedRecord(record, userId))) return null;
+  for (const [key, value] of Object.entries(change))
+    if (value !== undefined && !CORRECTION_KEYS.has(key)) return null;
+  const keys = [
+    ...Object.keys(change.properties ?? {}),
+    ...(change.deleteProperties ?? []),
+  ];
+  if (keys.some(notCorrected)) return null;
+  const space = await wornRoleSpace(record.id, userId, lens);
+  if (!space || !record.profileId || keys.length === 0) return space;
+  // A secret is its owner's: never read here, never written.
+  const defs = await new ProfileResolutionService(db).getEffectiveProperties(
+    record.profileId,
+    space
+  );
+  return defs.some((d) => d.valueType === "secret" && keys.includes(d.slug))
+    ? null
+    : space;
+}
+
+/** The space through which `userId` may change a shared role this record wears. */
+export async function wornRoleSpace(
+  entityId: string,
+  userId: string,
+  lens: string | null,
+  database: Pick<typeof db, "select"> = db
+): Promise<string | null> {
+  const worn = await database
+    .select({ id: entityFacets.id })
+    .from(entityFacets)
+    .where(
+      and(
+        eq(entityFacets.entityId, entityId),
+        isNull(entityFacets.workspaceId),
+        isNull(entityFacets.deletedAt)
+      )
+    )
+    .orderBy(entityFacets.createdAt, entityFacets.id);
+  let first: string | null = null;
+  for (const { id } of worn) {
+    const space = await sharedRoleChangeSpace(id, userId, [lens], database);
+    if (space && space === lens) return space;
+    first ??= space;
+  }
+  return first;
 }

@@ -10,7 +10,7 @@
  * request order:
  *
  *   1. FLOOR — the record exists, is live and is WRITABLE by the caller (the
- *      same `entityWriteVisibleWhere` the single door uses). A miss is
+ *      same `recordAtDoorWhere` the single door uses). A miss is
  *      `skipped` "not found or not writable" (no existence oracle). The
  *      caller's `expected` title and `expectedStatus` are compared here too.
  *   2. VERDICT — `previewPermissionDecision` (side-effect free) on the SAME
@@ -64,7 +64,6 @@ import {
   resolveDailyWriteCeiling,
 } from "@synap/database/agent-governance";
 import type { Context } from "../../context.js";
-import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import {
   checkPermissionOrPropose,
   previewPermissionDecision,
@@ -75,7 +74,9 @@ import { isDoNotContactSetWrite } from "../channels/do-not-contact-fields.js";
 import {
   isOthersUnplacedRecord,
   ownerDecidesMessage,
+  recordAtDoorWhere,
 } from "../../utils/record-write-rule.js";
+import { correctionSpace } from "../../utils/shared-role-change.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import {
   ownWorkOrganiseForTaskClose,
@@ -352,6 +353,7 @@ async function planItems(
       properties: entities.properties,
       type: entities.type,
       userId: entities.userId,
+      profileId: entities.profileId,
       workspaceId: entities.workspaceId,
     })
     .from(entities)
@@ -359,7 +361,7 @@ async function planItems(
       and(
         inArray(entities.id, ids),
         isNull(entities.deletedAt),
-        entityWriteVisibleWhere(userId)
+        recordAtDoorWhere(userId)
       )
     );
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -471,12 +473,18 @@ async function planItems(
     // itself: the owner is asked there, or it is refused in words. Never in a
     // pack, which the owner could not decide.
     if (hasChange(fieldPatch) && (await isOthersUnplacedRecord(row, userId))) {
-      const door =
-        isAiWriteRequest({ agentUserId, source: params.source }) ||
-        isDoNotContactSetWrite({ id, ...patch });
+      const here =
+        isDoNotContactSetWrite({ id, ...patch }) ||
+        (await correctionSpace(
+          row,
+          fieldPatch,
+          userId,
+          ctx.workspaceId ?? null
+        ));
+      const ai = isAiWriteRequest({ agentUserId, source: params.source });
       planned.push(
-        door
-          ? { id, verdict: "propose", alone: true, patch }
+        here || ai
+          ? { id, verdict: here ? "execute" : "propose", alone: true, patch }
           : {
               id,
               verdict: "deny",

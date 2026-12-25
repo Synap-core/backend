@@ -7,6 +7,7 @@
 import { db, inArray } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
+import { correctionSpace } from "../../utils/shared-role-change.js";
 import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
 
 /** The records that were there before the request, which its undo writes on. */
@@ -30,9 +31,35 @@ export async function assertMayPutRecordsBack(
   const ids = recordsPutBack(plan);
   if (ids.length === 0) return;
   const rows = await db
-    .select({ userId: entities.userId, workspaceId: entities.workspaceId })
+    .select({
+      id: entities.id,
+      type: entities.type,
+      profileId: entities.profileId,
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  for (const row of rows) await mayDecideOnRecord(row, userId);
+  const diffs = plan.kind === "delete-creations" ? plan.propertyDiffs : [];
+  for (const row of rows) {
+    // Whoever may correct these fields puts them back too.
+    const mine = diffs.filter((diff) => diff.entityId === row.id);
+    const fields = Object.assign(
+      {},
+      ...mine.map((d) => ({ ...d.before, ...d.after }))
+    ) as Record<string, unknown>;
+    const other = mine.some((d) =>
+      Object.keys(d.fields?.before ?? {}).some(
+        (key) => key !== "title" && key !== "preview"
+      )
+    );
+    if (
+      mine.length > 0 &&
+      !other &&
+      (await correctionSpace(row, { properties: fields }, userId, null))
+    )
+      continue;
+    await mayDecideOnRecord(row, userId);
+  }
 }

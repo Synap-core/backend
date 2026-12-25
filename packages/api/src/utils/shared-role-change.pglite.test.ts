@@ -114,6 +114,7 @@ import { writeStageSubjectStatus } from "../services/focus-sessions/stage-subjec
 import { dispatchProposalApproval } from "../routers/proposals/execution-registry.js";
 import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
 import { computeCanReviewApproval } from "../routers/proposals/review-authority.js";
+import { auditLog } from "./audit-log.js";
 import { eq, proposals, runWithActingAgent } from "@synap/database";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 
@@ -222,6 +223,16 @@ beforeAll(async () => {
   await q(
     `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
     [LEAD, STAGE]
+  );
+  // A field that holds a secret.
+  const pin = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type) values ($1, 'pin', 'secret')`,
+    [pin]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id) values ($1, $2)`,
+    [PERSON_KIND, pin]
   );
   registerApproveExecutors();
 }, 120_000);
@@ -403,6 +414,139 @@ describe("a shared role is changed by whoever edits in a space that uses it", ()
     expect((await roleOf(facetId)).deleted_at).toBeNull();
     await (await as(ADMIN)).detachFacet({ facetId });
     expect((await roleOf(facetId)).deleted_at).not.toBeNull();
+  });
+});
+
+describe("the person wearing the role is corrected by the same people", () => {
+  const recordOf = async (id: string) =>
+    (
+      await q<{
+        title: string;
+        user_id: string;
+        workspace_id: string | null;
+        properties: Record<string, unknown>;
+        deleted_at: unknown;
+      }>(
+        `select title, user_id, workspace_id, properties, deleted_at from entities where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+  const correction = {
+    title: "Ada King",
+    properties: { phone: "+33 1", email: "ada@x.test" },
+  };
+  const corrected = {
+    title: "Ada King",
+    user_id: AUTHOR,
+    workspace_id: null,
+    properties: { phone: "+33 1", email: "ada@x.test" },
+    deleted_at: null,
+  };
+  const FIELDS_MAY = MAY.filter(([, user]) => user !== ADMIN);
+
+  it.each(FIELDS_MAY)(
+    "%s corrects name, phone and email",
+    async (_who, user, lens) => {
+      const { entityId } = await newLead();
+      await (await as(user, lens)).update({ id: entityId, ...correction });
+      expect(await recordOf(entityId)).toEqual(corrected);
+    }
+  );
+
+  it("several at once, too", async () => {
+    const ids = [await newLead(), await newLead()].map((l) => l.entityId);
+    const out = await (
+      await as(WORK_EDITOR, WORK)
+    ).updateMany({
+      items: ids.map((id) => ({ id, patch: { title: "Ada King" } })),
+    });
+    expect(out.applied).toEqual(ids);
+  });
+
+  it.each([
+    ["a viewer there who edits elsewhere", VIEWER, ELSEWHERE, "FORBIDDEN"],
+    ["a viewer there", VIEWER, CLIENTS, "FORBIDDEN"],
+    ["a member of no space that uses it", STRANGER, ELSEWHERE, "NOT_FOUND"],
+    ["a guest", GUEST, null, "NOT_FOUND"],
+  ] as const)("%s does not", async (_who, user, lens, code) => {
+    const { entityId } = await newLead();
+    const before = await recordOf(entityId);
+    await expect(
+      (await as(user, lens)).update({ id: entityId, ...correction })
+    ).rejects.toMatchObject({ code });
+    expect(await recordOf(entityId)).toEqual(before);
+  });
+
+  it("the right ends with the role", async () => {
+    const { entityId, facetId } = await newLead();
+    const caller = await as(WORK_EDITOR, WORK);
+    await caller.update({ id: entityId, title: "Ada K." });
+    await (await as(AUTHOR)).detachFacet({ facetId });
+    await expect(
+      caller.update({ id: entityId, ...correction })
+    ).rejects.toThrow();
+    expect((await recordOf(entityId)).title).toBe("Ada K.");
+  });
+
+  it("taken off between the question and the write, nothing is written", async () => {
+    const { entityId, facetId } = await newLead();
+    vi.mocked(auditLog).mockImplementationOnce(async () => {
+      await q(`update entity_facets set deleted_at = now() where id = $1`, [
+        facetId,
+      ]);
+      return null as never;
+    });
+    await expect(
+      (await as(WORK_EDITOR, WORK)).update({ id: entityId, ...correction })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await recordOf(entityId)).title).toBe("Ada");
+  });
+
+  it("nothing but its fields: the rest stays its owner's", async () => {
+    const { entityId } = await newLead();
+    const before = await recordOf(entityId);
+    const caller = await as(WORK_EDITOR, WORK);
+    for (const act of [
+      () => caller.delete({ id: entityId }),
+      () => caller.update({ id: entityId, global: true }),
+      () => caller.update({ id: entityId, homeWorkspaceId: WORK }),
+      () => caller.update({ id: entityId, documentId: null }),
+      () =>
+        caller.update({
+          id: entityId,
+          title: "Ada King",
+          properties: { sourceFileDocumentId: randomUUID() },
+        }),
+      () =>
+        caller.update({
+          id: entityId,
+          properties: { phone: "1", doNotContact: false },
+        }),
+      () => caller.update({ id: entityId, properties: { pin: "1234" } }),
+    ])
+      await expect(act()).rejects.toThrow();
+    const moved = await caller.moveToWorkspace({
+      entityIds: [entityId],
+      workspaceId: WORK,
+    });
+    expect(moved.moved).toEqual([]);
+    expect(await recordOf(entityId)).toEqual(before);
+  });
+
+  it("their agent corrects it, or asks where somebody can say yes", async () => {
+    const { entityId } = await newLead();
+    const agentUserId = agentOf.get(WORK_EDITOR)!;
+    const caller = await as(WORK_EDITOR, WORK, agentUserId);
+    const out = (await runWithActingAgent(agentUserId, () =>
+      caller.update({
+        id: entityId,
+        ...correction,
+        agentUserId,
+        source: "agent",
+      })
+    )) as { status: string; proposalId?: string };
+    if (out.status === "proposed") await somebodyApproves(out.proposalId!);
+    expect(await recordOf(entityId)).toEqual(corrected);
   });
 });
 

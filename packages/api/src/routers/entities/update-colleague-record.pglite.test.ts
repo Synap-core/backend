@@ -506,10 +506,19 @@ describe("a pod-wide record stays its owner's", () => {
     expect(await rowOf(id)).toEqual({ ...CHANGED, workspace_id: null });
   });
 
-  it("a member of its home space does not find it to change", async () => {
+  it("a member of its home space, who has it open, is told why", async () => {
     const id = await invoice(null);
+    for (const act of [
+      async () => (await as(EDITOR)).update({ id, ...change }),
+      async () => (await as(EDITOR)).delete({ id }),
+    ])
+      await expect(act()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("Only Olive can change this record"),
+      });
+    // Nor anybody who cannot open it.
     await expect(
-      (await as(EDITOR)).update({ id, ...change })
+      (await as(OUTSIDER)).update({ id, ...change })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
   });
