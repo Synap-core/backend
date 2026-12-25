@@ -53,6 +53,7 @@ import {
   apiKeyExternalUsers,
   workspaceMembers,
   users,
+  workspaces,
   EventRepository,
   ApiKeyRepository,
   GrantRepository,
@@ -69,6 +70,7 @@ import { readAgentGovernance } from "@synap/database/agent-governance";
 
 import { resolveKeyIdentity } from "../../../access/key-identity.js";
 import { apiKeyService } from "../../../services/api-keys.js";
+import { getWorkspaceRole } from "../../../utils/workspace-role.js";
 import {
   GUEST_REFUSED_BODY,
   isGuestPrincipal,
@@ -2013,6 +2015,41 @@ export function registerSetupRoutes(app: HubHono): void {
       );
     }
     const effectiveParentKeyId = keyRecord.id;
+    /**
+     * Where the user has a seat, for the answer: the spaces just given, or, for
+     * a user made before, the key's own space. A key of no space says nothing
+     * about a user made before.
+     */
+    const seatsOf = async (user: {
+      synapUserId: string;
+      seatedIn?: string[];
+    }): Promise<{
+      spaces?: Array<{ id: string; name: string }>;
+      note?: string;
+    }> => {
+      const own = keyRecord.workspaceId;
+      const ids =
+        user.seatedIn ??
+        (own
+          ? (await getWorkspaceRole(user.synapUserId, own))
+            ? [own]
+            : []
+          : null);
+      if (!ids) return {};
+      if (ids.length === 0)
+        return {
+          spaces: [],
+          note:
+            "This user has no seat in a space yet. Use a key made for one space, " +
+            "held by an owner or admin of it, or invite the person to a space.",
+        };
+      return {
+        spaces: await db
+          .select({ id: workspaces.id, name: workspaces.name })
+          .from(workspaces)
+          .where(inArray(workspaces.id, ids)),
+      };
+    };
 
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object") {
@@ -2053,6 +2090,7 @@ export function registerSetupRoutes(app: HubHono): void {
         externalUserId,
         {
           parentOwnerUserId: keyRecord.userId,
+          seatWorkspaceId: keyRecord.workspaceId,
           source: "setup/external-user",
           displayName: name,
           email,
@@ -2065,6 +2103,9 @@ export function registerSetupRoutes(app: HubHono): void {
           500
         );
       }
+
+      // Read before the mint: the token below is shown once.
+      const seats = await seatsOf(mapping);
 
       // 2. Idempotent re-mint: if the mapping already has a child key,
       //    return its id WITHOUT a fresh plaintext. The plaintext is
@@ -2082,6 +2123,7 @@ export function registerSetupRoutes(app: HubHono): void {
           mappingId: mapping.mappingId,
           subTokenId: existingMapping.childApiKeyId,
           reused: true,
+          ...seats,
           warning:
             "A sub-token was already minted for this mapping. Plaintext is " +
             "only returned on first mint — if it was lost, revoke the existing " +
@@ -2159,6 +2201,7 @@ export function registerSetupRoutes(app: HubHono): void {
         subToken: child.key,
         reused: false,
         created: mapping.created,
+        ...seats,
         warning:
           "Plaintext sub-token is returned ONCE. Store it securely now — it " +
           "cannot be retrieved later. Subsequent calls return only the id.",
@@ -2177,6 +2220,7 @@ export function registerSetupRoutes(app: HubHono): void {
         synapUserId: existing.synapUserId,
         externalUserId: existing.externalUserId,
         created: false,
+        ...(await seatsOf(existing)),
         mapping: {
           id: existing.id,
           parentKeyId: existing.parentApiKeyId,
@@ -2191,6 +2235,7 @@ export function registerSetupRoutes(app: HubHono): void {
       externalUserId,
       {
         parentOwnerUserId: keyRecord.userId,
+        seatWorkspaceId: keyRecord.workspaceId,
         source: "setup/external-user",
         displayName: name,
         email,
@@ -2208,6 +2253,7 @@ export function registerSetupRoutes(app: HubHono): void {
       synapUserId: mapping.synapUserId,
       externalUserId,
       created: mapping.created,
+      ...(await seatsOf(mapping)),
       mapping: {
         id: mapping.mappingId,
         parentKeyId: effectiveParentKeyId,
