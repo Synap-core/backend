@@ -101,6 +101,8 @@ const DOORS = [
   "writeClosingReport",
   // The goal loop: the session start, notification and capture-graph doors.
   "runGoalLoopAfterClose",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

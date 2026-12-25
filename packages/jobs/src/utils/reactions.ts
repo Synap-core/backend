@@ -319,7 +319,13 @@ export type ReactionDo =
   /** Bind the wake Waits a run's end or a close owes (`createWait`). */
   | { effect: "wake_session_news" }
   /** The goal the session was filed into looks again (propose, never start). */
-  | { effect: "run_goal_loop" };
+  | { effect: "run_goal_loop" }
+  /**
+   * The session that moved (or whose slot moved, or that the fact is about):
+   * its room's question cards are converged on its asks (api
+   * `focus-sessions/room-projector.ts`). An act: it moves no status.
+   */
+  | { effect: "converge_asks" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 

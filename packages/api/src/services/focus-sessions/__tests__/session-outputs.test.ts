@@ -511,6 +511,7 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     ref: { kind: "document", id: "44444444-4444-4444-4444-444444444444" },
     ask: { mode: "confirm", prompt: "Use the live account?" },
     owedSince: "2026-09-08T09:00:00.000Z",
+    askVersion: 2,
     criterionKey: "no-stale",
     outputKey: "the-dossier",
     paramName: "channel",

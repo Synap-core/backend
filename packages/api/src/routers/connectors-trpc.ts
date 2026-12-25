@@ -110,6 +110,7 @@ import {
   readConnectionIntake,
   rereadConnectionKind,
   setConnectionIntakeRules,
+  setConnectionLandingSpace,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -1613,7 +1614,11 @@ export const connectorsRouter = router({
       if (!outcome.ok) {
         throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
       }
-      return { provider: outcome.provider, kinds: outcome.kinds };
+      return {
+        connectionId: outcome.connectionId,
+        provider: outcome.provider,
+        kinds: outcome.kinds,
+      };
     }),
 
   /**
@@ -1644,6 +1649,44 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * Choose the space ONE declared record kind (`record.<kind>`) of the caller's
+   * connection lands in; `spaceId: null` clears the choice. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). The stored intake rules stay. Another
+   * user's row is NOT_FOUND; a key the tool does not declare, a space the
+   * caller cannot write in, or one without the kind is BAD_REQUEST.
+   */
+  setLandingSpace: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        spaceId: z.string().uuid().nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can choose where a source's records land: an agent key cannot.",
+        });
+      }
+      const outcome = await setConnectionLandingSpace({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        spaceId: input.spaceId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, spaceId: outcome.spaceId };
     }),
 
   /**
