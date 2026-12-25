@@ -115,6 +115,8 @@ import {
   shadowRetireAuthority,
 } from "../services/capabilities/capability-shadows.js";
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
+import { POD_WIDE_UPDATES_ARE_ADMINS } from "../services/package-updates/refusals.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import {
   addCredentialWithKeyUse,
   listCredentials,
@@ -1061,7 +1063,8 @@ export const capabilitiesRouter = router({
    * but in-process with `dryRun:false`. This is `protectedProcedure`, so tRPC's
    * Kratos-cookie transport gates it to the operator — agent keys can NEVER reach
    * tRPC. That is the governance floor: NO re-implemented `agentUserId` block
-   * (that guard belongs only to the Hub/agent-key REST transport). Optional
+   * (that guard belongs only to the Hub/agent-key REST transport). A pod
+   * admin's alone, as on the Updates page. Optional
    * `containerIds` scopes the apply to just those containers.
    */
   applyUpdates: credentialProcedure
@@ -1072,6 +1075,11 @@ export const capabilitiesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      if (!(await isPodAdmin(userId)))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_WIDE_UPDATES_ARE_ADMINS,
+        });
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: false,
         containerIds: input?.containerIds,

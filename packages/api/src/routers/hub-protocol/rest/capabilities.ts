@@ -56,6 +56,8 @@ import { playbooksRouter } from "../../playbooks.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { POD_WIDE_UPDATES_ARE_ADMINS } from "../../../services/package-updates/refusals.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -1118,6 +1120,8 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
     try {
+      if (!parsed.data.dryRun && !(await isPodAdmin(acting.userId)))
+        return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: parsed.data.dryRun,
         personAsked: true,
@@ -1212,6 +1216,8 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
     try {
+      if (!parsed.data.dryRun && !(await isPodAdmin(acting.userId)))
+        return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileStandaloneConfigsToTemplates({
         dryRun: parsed.data.dryRun,
         packageSlugs: parsed.data.packageSlugs,

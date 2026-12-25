@@ -32,6 +32,10 @@ import {
   type ZodIssueLike,
 } from "../../utils/zod-field-errors.js";
 
+/** What applying every update at once answers to anyone else. */
+export const POD_WIDE_UPDATES_ARE_ADMINS =
+  "Only a pod admin may apply updates for the whole pod.";
+
 export const PACKAGE_UPDATE_REFUSALS = [
   "INVALID_CATALOG_DEFINITION",
   "NEEDS_PERSON",
