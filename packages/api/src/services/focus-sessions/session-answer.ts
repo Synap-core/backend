@@ -504,9 +504,42 @@ async function findRoomQuestion(
     slotLabel: meta.slotLabel ?? null,
     confirmationId: meta.confirmationId ?? null,
     askVersion: meta.askVersion ?? 1,
+    ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
     timestamp: row.timestamp,
     meta,
   };
+}
+
+/**
+ * ONE agent question of a SESSION, by id or `Q-<id8>`: in its own room, or in
+ * a room its ask was asked in (`metadata.askRooms`). A question naming another
+ * session (`roomPost.askSessionId`) is that session's, wherever it sits.
+ */
+async function findSessionQuestion(
+  session: { id: string; channelId: string | null; metadata: unknown },
+  messageId: string
+): Promise<(OpenQuestion & { meta: RoomPostMeta }) | null> {
+  const asked = (session.metadata as { askRooms?: unknown } | null)?.askRooms;
+  const rooms = [
+    ...(session.channelId ? [session.channelId] : []),
+    ...(Array.isArray(asked)
+      ? asked.filter((r): r is string => typeof r === "string")
+      : []),
+  ];
+  for (const room of rooms) {
+    const found = await findRoomQuestion(
+      room,
+      QUESTION_SHORT_ID_RE.test(messageId)
+        ? ((await resolveQuestionShortId(room, messageId)) ?? "")
+        : messageId
+    );
+    if (!found) continue;
+    const mine = found.askSessionId
+      ? found.askSessionId === session.id
+      : room === session.channelId;
+    if (mine) return found;
+  }
+  return null;
 }
 
 // ── Who is woken ─────────────────────────────────────────────────────────────
@@ -2620,6 +2653,7 @@ export async function relaySessionAnswer(p: {
       expectedOutputs: true,
       agentIds: true,
       workspaceId: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -2631,15 +2665,7 @@ export async function relaySessionAnswer(p: {
   let question: OpenQuestion | null = null;
   let label = wantedLabel;
   if (p.messageId) {
-    const found = session.channelId
-      ? await findRoomQuestion(
-          session.channelId,
-          QUESTION_SHORT_ID_RE.test(p.messageId)
-            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
-                "")
-            : p.messageId
-        )
-      : null;
+    const found = await findSessionQuestion(session, p.messageId);
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
       return notOpen(found.meta.answer);
@@ -3122,6 +3148,7 @@ export async function correctRelayedAnswer(p: {
       expectedOutputs: true,
       workspaceId: true,
       status: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -3257,8 +3284,8 @@ export async function correctRelayedAnswer(p: {
     if (!corrected) return { status: "no_relayed_answer" };
     reopenDecisionId = corrected.decisionId;
     result = corrected.done;
-  } else if (p.questionId && session.channelId) {
-    const found = await findRoomQuestion(session.channelId, p.questionId);
+  } else if (p.questionId) {
+    const found = await findSessionQuestion(session, p.questionId);
     const answer = found?.meta.answer;
     if (
       !found ||
