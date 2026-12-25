@@ -28,6 +28,11 @@ const TEXTS: Array<[string, string]> = [
     `${LEAD} Last failure: Dupin has\nno address. Last failure: again Fix it, then resume the rule.`,
     WITHOUT,
   ],
+  // The wording before 5 Oct 2026.
+  [
+    "Turned off automatically after 10 failed runs and no successes. Last failure: Dupin has no address. Fix the flow, then set this automation back to Active to resume it.",
+    "Turned off automatically after 10 failed runs and no successes. Open its last run to see why, fix it, then resume the rule.",
+  ],
   [
     `${LEAD} Fix it, then resume the rule.`,
     `${LEAD} Fix it, then resume the rule.`,

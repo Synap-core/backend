@@ -12,7 +12,11 @@ import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { runContentFor } from "../services/runs/run-content.js";
+import {
+  listedError,
+  listedRunColumns,
+  readRunContent,
+} from "../services/runs/run-content.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 // The `capabilities` table has NO access-registry VisibilityRule, so its floor is
 // the canonical `userVisibleWhere` (same predicate `resolveCapabilityMode` and the
@@ -100,7 +104,6 @@ import {
   drizzleSql,
   automations,
   automationRuns,
-  automationStepRuns,
   channels,
   playbooks,
   skills,
@@ -3889,17 +3892,18 @@ export const automationsRouter = router({
       }
 
       const rows = await database
-        .select()
+        .select(listedRunColumns())
         .from(automationRuns)
         .where(eq(automationRuns.automationId, input.automationId))
         .orderBy(desc(automationRuns.startedAt))
         .limit(input.limit ?? 20);
 
-      const content = await runContentFor(
-        AccessContext.from(ctx),
-        rows.map((r) => r.id)
-      );
-      return { runs: rows.map((r) => content.run(r)) };
+      return {
+        runs: rows.map((r) => ({
+          ...r,
+          errorMessage: listedError(r.errorMessage),
+        })),
+      };
     }),
 
   // ── Runs: get with step runs ────────────────────────────────────────────────
@@ -3912,38 +3916,31 @@ export const automationsRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
-      const database = await getDb();
-
-      const run = await scopedDb(AccessContext.from(ctx)).findFirst<
-        typeof automationRuns.$inferSelect
-      >(automationRuns, {
-        where: and(
-          eq(automationRuns.id, input.runId),
-          input.workspaceId
-            ? or(
-                isNull(automationRuns.workspaceId),
-                eq(automationRuns.workspaceId, input.workspaceId)
-              )
-            : undefined
-        ),
-      });
-      if (!run) {
+      const access = AccessContext.from(ctx);
+      const seen = await scopedDb(access).findFirst<{ id: string }>(
+        automationRuns,
+        {
+          columns: { id: true },
+          where: and(
+            eq(automationRuns.id, input.runId),
+            input.workspaceId
+              ? or(
+                  isNull(automationRuns.workspaceId),
+                  eq(automationRuns.workspaceId, input.workspaceId)
+                )
+              : undefined
+          ),
+        }
+      );
+      const read = seen && (await readRunContent(access, seen.id));
+      if (!read) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Run not found",
         });
       }
 
-      const steps = await database
-        .select()
-        .from(automationStepRuns)
-        .where(eq(automationStepRuns.runId, run.id));
-
-      const content = await runContentFor(AccessContext.from(ctx), [run.id]);
-      return {
-        run: content.run(run),
-        steps: steps.map((s) => content.step(s)),
-      };
+      return read;
     }),
 
   // ── AI: Diagnose run ────────────────────────────────────────────────────────

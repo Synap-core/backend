@@ -3,11 +3,14 @@
  * that return it, with runs written straight to the tables: the rule holds on
  * reading, so for every run stored before it.
  *
+ * Three people: the OWNER of the rule; a READER, who reads the private space
+ * too and is not the owner, so what they get is PROVEN readable; a COLLEAGUE,
+ * who does not.
+ *
  * Real: `automations.listRuns` / `getRun`, `runs.list` / `runs.get`, the
  * diagnosis, the page frame reads, the activity list, the access registry and
- * the key grant, on PGlite. Not covered here: `subscriptions.eventFanout`
- * (only runs its reader started); that every door calls the function is the
- * tripwire `run-content-one-door`.
+ * the key grant, on PGlite. That every door is one of these is the tripwire
+ * `run-content-one-door`.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -50,11 +53,17 @@ import type { Context } from "../../types/context.js";
 import { listActivity } from "../activity/list-activity.js";
 import { diagnoseRouter } from "../diagnose/index.js";
 import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
-import { CONTENT_NOT_SHOWN, runContentFor } from "./run-content.js";
+import {
+  CONTENT_NOT_SHOWN,
+  OPEN_THE_RUN,
+  readRunContent,
+  RUN_CONTENT_MAX,
+} from "./run-content.js";
 
-/** Both in TEAM; only OWNER is in PRIVATE. */
 const OWNER = randomUUID();
+const READER = randomUUID();
 const COLLEAGUE = randomUUID();
+/** The rule's space, and one the colleague is not in. */
 const TEAM = randomUUID();
 const PRIVATE = randomUUID();
 const RULE = randomUUID();
@@ -71,21 +80,30 @@ async function record(space: string, title: string): Promise<string> {
 }
 
 interface Step {
+  /** The step's kind; its place in the flow is its node id (`n0`, `n1`, …). */
+  type: string;
+  data?: object;
   inputs?: object;
   output?: object;
   error?: string;
 }
-/** A finished run, its steps one second apart. */
+/** A finished run of the flow made of `steps`, one second apart. */
 async function run(
   payload: object,
   steps: Step[] = [],
-  more: { subject?: string; error?: string; by?: string } = {}
+  more: { subject?: string; error?: string; by?: string; body?: Step[] } = {}
 ): Promise<{ id: string; steps: string[] }> {
   const id = randomUUID();
   const last = steps.at(-1)?.output;
+  const node = (prefix: string) => (s: Step, i: number) => ({
+    id: `${prefix}${i}`,
+    type: s.type,
+    data: s.data ?? {},
+  });
+  const nodes = [...steps.map(node("n")), ...(more.body ?? []).map(node("b"))];
   await q(
-    `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, error_message, output_summary, started_at, completed_at)
-     values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,now(),now())`,
+    `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, error_message, output_summary, definition_snapshot, started_at, completed_at)
+     values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10::jsonb,now(),now())`,
     [
       id,
       RULE,
@@ -96,6 +114,7 @@ async function run(
       more.error ? "failed" : "completed",
       more.error ?? null,
       last ? JSON.stringify({ lastStepOutput: last, stepsCompleted: 1 }) : null,
+      JSON.stringify({ version: 1, flowDefinition: { nodes, edges: [] } }),
     ]
   );
   const ids: string[] = [];
@@ -119,11 +138,12 @@ async function run(
   return { id, steps: ids };
 }
 /** A role given to `entityId`, as its event is stored. */
-const roleGiven = (entityId: string, title: string) => ({
+const roleGiven = (entityId: string, title = "Dupin") => ({
   eventType: "entity_facet.attach.completed",
   subjectId: randomUUID(),
   data: { entityId, entityTitle: title, profileSlug: "client" },
 });
+const CRON = { type: "cron", expression: "0 9 * * *" };
 
 const ctxOf = (userId: string) =>
   ({
@@ -133,75 +153,26 @@ const ctxOf = (userId: string) =>
   }) as unknown as Context;
 const getRun = (userId: string, runId: string) =>
   automationsRouter.createCaller(ctxOf(userId)).getRun({ runId });
-
-/** Every door, as the text its reader receives. `content`: it returns more than the error. */
-const DOORS: Array<
-  [string, (userId: string, runId: string) => Promise<unknown>, boolean]
-> = [
-  ["automations.getRun", getRun, true],
-  [
-    "automations.listRuns",
-    (u) =>
-      automationsRouter.createCaller(ctxOf(u)).listRuns({ automationId: RULE }),
-    true,
-  ],
-  [
-    "runs.get",
-    (u, id) =>
-      runsRouter.createCaller(ctxOf(u)).get({ flowType: "automation", id }),
-    true,
-  ],
-  [
-    "runs.list",
-    (u) =>
-      runsRouter
-        .createCaller(ctxOf(u))
-        .list({ flowType: "automation", scope: { workspaceId: TEAM } }),
-    false,
-  ],
-  [
-    "the diagnosis",
-    (u, id) =>
-      diagnoseRouter({ userId: u, flowType: "automation", runId: id } as never),
-    true,
-  ],
-  [
-    "a page's automation",
-    (u) =>
-      runFrameReadOp(
-        ctxOf(u),
-        "automations.get" as never,
-        { id: RULE } as never,
-        TEAM
-      ),
-    false,
-  ],
-  [
-    "the activity list",
-    (u) =>
-      listActivity({
-        access: AccessContext.operator({ userId: u }).withLens(TEAM),
-        workspaceLens: TEAM,
-        roster: false,
-        actor: { kind: "all" },
-        source: "run",
-        limit: 20,
-      } as never),
-    false,
-  ],
-];
+/** What `who` is given of a run, as text. */
+const read = async (who: string, runId: string) =>
+  JSON.stringify(await getRun(who, runId));
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
-  await q(
-    `insert into users (id, email, name, user_type) values ($1,'a@x.test','Owner','human'), ($2,'b@x.test','Colleague','human')`,
-    [OWNER, COLLEAGUE]
-  );
-  for (const u of [OWNER, COLLEAGUE])
+  for (const [id, name] of [
+    [OWNER, "Owner"],
+    [READER, "Reader"],
+    [COLLEAGUE, "Colleague"],
+  ]) {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$1 || '@x.test',$2,'human')`,
+      [id, name]
+    );
     await q(
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
-      [randomUUID(), u]
+      [randomUUID(), id]
     );
+  }
   for (const [id, name] of [
     [TEAM, "Team"],
     [PRIVATE, "Private"],
@@ -212,8 +183,10 @@ beforeAll(async () => {
     );
   for (const [space, user] of [
     [TEAM, OWNER],
+    [TEAM, READER],
     [TEAM, COLLEAGUE],
     [PRIVATE, OWNER],
+    [PRIVATE, READER],
   ])
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
@@ -226,40 +199,128 @@ beforeAll(async () => {
 }, 180_000);
 
 beforeEach(async () => {
-  for (const t of ["automation_step_runs", "automation_runs", "entities"])
+  for (const t of [
+    "automation_step_runs",
+    "automation_runs",
+    "entities",
+    "channels",
+    "proposals",
+    "focus_sessions",
+  ])
     await q(`delete from ${t}`);
 });
 
-describe("a run about a record", () => {
-  it.each(DOORS)(
-    "%s: its content is for who reads the record; everybody of the space sees that it ran",
-    async (_door, read, content) => {
-      const company = await record(PRIVATE, "Dupin");
-      const { id } = await run(
-        roleGiven(company, "Dupin"),
-        [
-          {
-            inputs: { text: "Welcome Dupin" },
-            output: { summary: "Told Dupin" },
-            error: "Dupin has no address",
-          },
-        ],
-        { subject: company, error: "Dupin has no address" }
-      );
-
-      const theirs = JSON.stringify(await read(COLLEAGUE, id));
-      expect(theirs).toContain(id);
-      expect(theirs).toContain("failed");
-      expect(theirs).toContain(CONTENT_NOT_SHOWN);
-      expect(theirs).not.toContain("Dupin");
-
-      const mine = JSON.stringify(await read(OWNER, id));
-      expect(mine).toContain("Dupin has no address");
-      if (content) expect(mine).toContain('"entityTitle":"Dupin"');
-      expect(mine).not.toContain(CONTENT_NOT_SHOWN);
-    }
+/** A failed run about a private record, its title everywhere it can be. */
+async function aboutDupin() {
+  const company = await record(PRIVATE, "Dupin");
+  return run(
+    roleGiven(company),
+    [
+      {
+        type: "output",
+        data: { outputType: "notification" },
+        inputs: { body: "Welcome Dupin" },
+        output: { status: "sent", title: "Dupin" },
+        error: "Dupin has no address",
+      },
+    ],
+    { subject: company, error: "Dupin has no address" }
   );
+}
 
+describe("ONE run: its content is for who may read all of it", () => {
+  it.each<[string, (userId: string, runId: string) => Promise<unknown>]>([
+    ["automations.getRun", getRun],
+    [
+      "runs.get",
+      (u, id) =>
+        runsRouter.createCaller(ctxOf(u)).get({ flowType: "automation", id }),
+    ],
+    [
+      "the diagnosis",
+      (u, id) =>
+        diagnoseRouter({
+          userId: u,
+          flowType: "automation",
+          runId: id,
+        } as never),
+    ],
+  ])("%s", async (_door, door) => {
+    const { id } = await aboutDupin();
+    const theirs = JSON.stringify(await door(COLLEAGUE, id));
+    // Everybody of the space sees that it ran, and how it went.
+    expect(theirs).toContain(id);
+    expect(theirs).toContain("failed");
+    expect(theirs).toContain(CONTENT_NOT_SHOWN);
+    expect(theirs).not.toContain("Dupin");
+    for (const who of [OWNER, READER]) {
+      const all = JSON.stringify(await door(who, id));
+      expect(all).toContain('"entityTitle":"Dupin"');
+      expect(all).toContain("Dupin has no address");
+      expect(all).not.toContain(CONTENT_NOT_SHOWN);
+    }
+  });
+});
+
+describe("a LIST gives no content, to anybody", () => {
+  it.each<[string, (userId: string) => Promise<unknown>]>([
+    [
+      "automations.listRuns",
+      (u) =>
+        automationsRouter
+          .createCaller(ctxOf(u))
+          .listRuns({ automationId: RULE }),
+    ],
+    [
+      "runs.list",
+      (u) =>
+        runsRouter
+          .createCaller(ctxOf(u))
+          .list({ flowType: "automation", scope: { workspaceId: TEAM } }),
+    ],
+    [
+      "a page's automation",
+      (u) =>
+        runFrameReadOp(
+          ctxOf(u),
+          "automations.get" as never,
+          { id: RULE } as never,
+          TEAM
+        ),
+    ],
+    [
+      "the activity list",
+      (u) =>
+        listActivity({
+          access: AccessContext.operator({ userId: u }).withLens(TEAM),
+          workspaceLens: TEAM,
+          roster: false,
+          actor: { kind: "all" },
+          source: "run",
+          limit: 20,
+        } as never),
+    ],
+  ])("%s", async (_door, door) => {
+    const { id } = await aboutDupin();
+    for (const who of [OWNER, COLLEAGUE]) {
+      const list = JSON.stringify(await door(who));
+      expect(list).toContain(id);
+      expect(list).toContain("failed");
+      expect(list).toContain(OPEN_THE_RUN);
+      expect(list).not.toContain("Dupin");
+    }
+  });
+
+  it("keeps a stable reason", async () => {
+    await run(CRON, [], { error: "daily_cap_reached" });
+    const { runs } = await automationsRouter
+      .createCaller(ctxOf(COLLEAGUE))
+      .listRuns({ automationId: RULE });
+    expect(runs.map((r) => r.errorMessage)).toEqual(["daily_cap_reached"]);
+  });
+});
+
+describe("what started it", () => {
   it("a changed value goes with the title", async () => {
     const company = await record(PRIVATE, "Dupin");
     const { id } = await run({
@@ -267,54 +328,81 @@ describe("a run about a record", () => {
       subjectId: company,
       data: { budget: "90000", "previous.budget": "70000" },
     });
-    expect(JSON.stringify(await getRun(COLLEAGUE, id))).not.toMatch(/0000"/);
-    expect(JSON.stringify(await getRun(OWNER, id))).toMatch(/90000/);
+    expect(await read(COLLEAGUE, id)).not.toMatch(/[79]0000/);
+    expect(await read(READER, id)).toMatch(/90000/);
   });
 
   it("a record that is gone is shown to nobody, and nothing fails", async () => {
     const company = await record(PRIVATE, "Dupin");
-    const { id } = await run(roleGiven(company, "Dupin"), [
-      { output: { summary: "Told Dupin" } },
-    ]);
+    const { id } = await run(roleGiven(company));
     for (const gone of [
       `update entities set deleted_at = now() where id = $1`,
       `delete from entities where id = $1`,
     ]) {
       await q(gone, [company]);
-      const read = JSON.stringify(await getRun(OWNER, id));
-      expect(read).toContain(CONTENT_NOT_SHOWN);
-      expect(read).not.toContain("Dupin");
+      expect(await read(OWNER, id)).toContain(CONTENT_NOT_SHOWN);
+      expect(await read(OWNER, id)).not.toContain("Dupin");
     }
   });
 
   it.each([
-    "something_new.made.completed",
-    "external_webhook.received.completed",
-    "command.execute.completed",
-  ])("%s: shown to who started the run only", async (eventType) => {
-    const { id } = await run({ eventType, data: { text: "Dupin" } });
-    expect(JSON.stringify(await getRun(COLLEAGUE, id))).not.toContain("Dupin");
-    expect(JSON.stringify(await getRun(OWNER, id))).toContain("Dupin");
+    [
+      "an event nobody declared",
+      { eventType: "something_new.made.completed", data: { text: "Dupin" } },
+    ],
+    [
+      "a typed command",
+      { eventType: "command.execute.completed", data: { command: "Dupin" } },
+    ],
+    ["an outside call", { type: "webhook", body: { text: "Dupin" } }],
+    [
+      "a start by hand with something typed in",
+      { type: "manual", triggeredBy: "x", timestamp: "t", text: "Dupin" },
+    ],
+    ["a run another run started", { text: "Dupin" }],
+  ])("%s: only the person whose rights the run used", async (_n, payload) => {
+    const { id } = await run(payload);
+    for (const who of [READER, COLLEAGUE])
+      expect(await read(who, id)).not.toContain("Dupin");
+    expect(await read(OWNER, id)).toContain("Dupin");
+    // Another person's own act started it: not the owner either.
+    const theirs = await run(payload, [], { by: COLLEAGUE });
+    expect(await read(OWNER, theirs.id)).not.toContain("Dupin");
+  });
+
+  it("a clock and a plain start by hand hold nothing to hide", async () => {
+    for (const payload of [
+      CRON,
+      { type: "manual", triggeredBy: OWNER, timestamp: "t" },
+    ])
+      expect((await getRun(COLLEAGUE, (await run(payload)).id)).run).toEqual(
+        expect.objectContaining({ triggerPayload: payload })
+      );
   });
 });
 
-describe("a run about no record", () => {
-  it("shows its steps until one names a record the reader may not read, and nothing after it", async () => {
+describe("a step", () => {
+  it("shows until one names a record the reader may not read, and nothing after it", async () => {
     const open = await record(TEAM, "Open company");
     const kept = await record(PRIVATE, "Dupin");
-    const { id, steps } = await run({ type: "cron" }, [
-      { output: { items: [{ id: open, title: "Open company" }] } },
+    const { id, steps } = await run(CRON, [
+      {
+        type: "query",
+        output: { entities: [{ id: open, title: "Open company" }], count: 1 },
+      },
       // Two records, one of them not readable.
       {
+        type: "query",
         output: {
-          items: [
+          entities: [
             { id: open, title: "Open company" },
             { id: kept, title: "Dupin" },
           ],
+          count: 2,
         },
       },
       // Written from the step before: it names no id.
-      { output: { summary: "Open company and Dupin" } },
+      { type: "transform", output: { result: "Open company and Dupin" } },
     ]);
     const theirs = await getRun(COLLEAGUE, id);
     const output = (step: string) =>
@@ -323,21 +411,91 @@ describe("a run about no record", () => {
     for (const s of steps.slice(1))
       expect(output(s)).toBe(JSON.stringify({ note: CONTENT_NOT_SHOWN }));
     expect(JSON.stringify(theirs)).not.toContain("Dupin");
-    expect(theirs.run.triggerPayload).toEqual({ type: "cron" });
-    expect(JSON.stringify(await getRun(OWNER, id))).toContain(
-      "Open company and Dupin"
-    );
+    expect(await read(READER, id)).toContain("Open company and Dupin");
   });
-});
 
-describe("every kind of record counts, not things and documents only", () => {
-  it("a conversation, a request and a session a step read for its owner", async () => {
+  it.each<[string, Step, Step[]?]>([
+    ["an AI's words", { type: "command", output: { text: "Dupin" } }],
+    ["a tool", { type: "capability", output: { text: "Dupin" } }],
+    ["a page from outside", { type: "fetch", output: { body: "Dupin" } }],
+    [
+      "another run's result",
+      { type: "sub_automation", output: { result: "Dupin" } },
+    ],
+    [
+      "a list whose items say no id",
+      { type: "query", output: { entities: [{ title: "Dupin" }] } },
+    ],
+    [
+      "what earlier runs saved",
+      {
+        type: "transform",
+        data: { expression: "{{automation.state.last}}" },
+        output: { result: "Dupin" },
+      },
+    ],
+    [
+      "error texts a runs query stored before",
+      {
+        type: "runs_query",
+        output: { runs: [{ id: RULE, error: "Dupin has no address" }] },
+      },
+    ],
+    [
+      "a loop with one of them in it",
+      {
+        type: "loop",
+        output: { results: [{ nodeId: "b0", output: { text: "Dupin" } }] },
+      },
+      [{ type: "skill" }],
+    ],
+    ["a kind nobody declared", { type: "new_kind", output: { x: "Dupin" } }],
+  ])(
+    "%s cannot be proven: only the person whose rights the run used",
+    async (_n, step, body) => {
+      const { id } = await run(CRON, [step], { body });
+      for (const who of [READER, COLLEAGUE])
+        expect(await read(who, id)).not.toContain("Dupin");
+      expect(await read(OWNER, id)).toContain("Dupin");
+    }
+  );
+
+  it("one that never ran hides nothing, whatever its kind can touch", async () => {
+    const { id } = await run(CRON, [
+      { type: "command" },
+      { type: "transform", output: { result: "Fine" } },
+    ]);
+    expect(await read(COLLEAGUE, id)).toContain("Fine");
+  });
+
+  it("a loop of proven steps shows", async () => {
+    const open = await record(TEAM, "Open company");
+    const { id } = await run(
+      CRON,
+      [
+        {
+          type: "loop",
+          output: {
+            results: [
+              {
+                nodeId: "b0",
+                output: { entity: { id: open, title: "Open company" } },
+              },
+            ],
+          },
+        },
+      ],
+      { body: [{ type: "entity_read" }] }
+    );
+    expect(await read(COLLEAGUE, id)).toContain("Open company");
+  });
+
+  it("a conversation, a request and a session count like a thing", async () => {
     const [channel, request, session] = [
       randomUUID(),
       randomUUID(),
       randomUUID(),
     ];
-    // The owner's own conversation and session, a request of their space.
     await q(
       `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'personal','Mine')`,
       [channel, OWNER]
@@ -350,30 +508,32 @@ describe("every kind of record counts, not things and documents only", () => {
       `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'Mine','active')`,
       [session, OWNER, TEAM]
     );
-    for (const output of [
-      { channelId: channel, messages: [{ content: "Dupin" }] },
-      { proposals: [{ id: request, summary: "Dupin" }] },
-      { sessionId: session, summary: "Dupin" },
+    for (const step of [
+      {
+        type: "messages_query",
+        output: { channelId: channel, messages: [{ content: "Dupin" }] },
+      },
+      {
+        type: "proposals_query",
+        output: { proposals: [{ id: request, summary: "Dupin" }] },
+      },
+      {
+        type: "playbook_run",
+        output: { sessionId: session, status: "running", goal: "Dupin" },
+      },
     ]) {
-      const { id } = await run({ type: "cron" }, [{ output }]);
-      expect(
-        JSON.stringify(await getRun(COLLEAGUE, id)),
-        JSON.stringify(output)
-      ).not.toContain("Dupin");
-      expect(
-        JSON.stringify(await getRun(OWNER, id)),
-        JSON.stringify(output)
-      ).toContain("Dupin");
+      const { id } = await run(CRON, [step]);
+      expect(await read(COLLEAGUE, id), step.type).not.toContain("Dupin");
+      expect(await read(OWNER, id), step.type).toContain("Dupin");
     }
   });
-});
 
-describe("what stays visible to everybody of the space", () => {
-  it("a stable reason, and the sentence that says why a record was not usable", async () => {
+  it("a stable reason stays, and the sentence that says why a record was not usable", async () => {
     const company = await record(PRIVATE, "Dupin");
     const why = "This record is kept in a space that not everybody can read.";
-    const { id } = await run(roleGiven(company, "Dupin"), [
+    const { id } = await run(roleGiven(company), [
       {
+        type: "playbook_run",
         output: {
           status: "skipped",
           reason: "subject_not_usable",
@@ -381,72 +541,69 @@ describe("what stays visible to everybody of the space", () => {
         },
       },
     ]);
-    const capped = await run(roleGiven(company, "Dupin"), [], {
-      error: "daily_cap_reached",
-    });
     expect((await getRun(COLLEAGUE, id)).steps[0]!.output).toEqual({
       status: "skipped",
       reason: "subject_not_usable",
       message: why,
       note: CONTENT_NOT_SHOWN,
     });
-    expect((await getRun(COLLEAGUE, capped.id)).run.errorMessage).toBe(
-      "daily_cap_reached"
-    );
   });
 });
 
 describe("the reader is the person and the key", () => {
+  const under = (workspaceIds: string[], runId: string) =>
+    runWithGrant(
+      grantOfScope({
+        permissions: ["entity.read", "automation.read"],
+        workspaceIds,
+      }),
+      () => read(OWNER, runId)
+    );
+
   it("a key that does not reach the record's space gets no more than it may", async () => {
-    const company = await record(PRIVATE, "Dupin");
-    const { id } = await run(roleGiven(company, "Dupin"));
-    const under = (workspaceIds: string[]) =>
-      runWithGrant(
-        grantOfScope({
-          permissions: ["entity.read", "automation.read"],
-          workspaceIds,
-        }),
-        () => getRun(OWNER, id)
-      );
-    expect(JSON.stringify(await under([TEAM, PRIVATE]))).toContain("Dupin");
-    expect(JSON.stringify(await under([TEAM]))).not.toContain("Dupin");
+    const { id } = await run(roleGiven(await record(PRIVATE, "Dupin")));
+    expect(await under([TEAM, PRIVATE], id)).toContain("Dupin");
+    expect(await under([TEAM], id)).not.toContain("Dupin");
   });
 
-  it("a lookup that fails hides the content and does not throw", async () => {
-    const company = await record(PRIVATE, "Dupin");
-    const { id } = await run(roleGiven(company, "Dupin"));
-    const spy = vi.spyOn(h.db!, "select").mockImplementation(() => {
-      throw new Error("down");
+  it("a limited key is not the owner: what cannot be proven is not shown to it", async () => {
+    const { id } = await run(CRON, [
+      { type: "command", output: { text: "Dupin" } },
+    ]);
+    expect(await under([TEAM, PRIVATE], id)).not.toContain("Dupin");
+  });
+});
+
+describe("what is not looked through is not shown", () => {
+  it("a run too large, to its owner too, and the read does not fail", async () => {
+    const { id } = await run(CRON, [
+      {
+        type: "transform",
+        output: { result: "x".repeat(RUN_CONTENT_MAX + 1) },
+      },
+    ]);
+    const { steps } = await getRun(OWNER, id);
+    expect(steps[0]!.output).toEqual({ note: CONTENT_NOT_SHOWN });
+  });
+
+  it("a lookup that fails", async () => {
+    const { id } = await run(roleGiven(await record(PRIVATE, "Dupin")));
+    const real = h.db!.select.bind(h.db);
+    let calls = 0;
+    // The run is read (its size, its steps' size, it, its steps); then nothing.
+    const spy = vi.spyOn(h.db!, "select").mockImplementation((...a) => {
+      if (++calls > 4) throw new Error("down");
+      return real(...a);
     });
     try {
-      const content = await runContentFor(
-        AccessContext.operator({ userId: OWNER }),
-        [id]
+      const got = JSON.stringify(
+        await readRunContent(AccessContext.operator({ userId: OWNER }), id)
       );
-      expect(content.run({ id, errorMessage: "Dupin" }).errorMessage).toBe(
-        CONTENT_NOT_SHOWN
-      );
+      expect(calls).toBeGreaterThan(4);
+      expect(got).toContain(CONTENT_NOT_SHOWN);
+      expect(got).not.toContain("Dupin");
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it("a content too long to look through is not shown", async () => {
-    const { id } = await run({ type: "cron" }, [
-      { output: { text: "x".repeat(2_000_001) } },
-    ]);
-    expect((await getRun(OWNER, id)).steps[0]!.output).toEqual({
-      note: CONTENT_NOT_SHOWN,
-    });
-  });
-
-  it("a run that was not asked about is hidden", async () => {
-    const content = await runContentFor(
-      AccessContext.operator({ userId: OWNER }),
-      []
-    );
-    expect(
-      content.run({ id: randomUUID(), errorMessage: "Dupin" }).errorMessage
-    ).toBe(CONTENT_NOT_SHOWN);
   });
 });

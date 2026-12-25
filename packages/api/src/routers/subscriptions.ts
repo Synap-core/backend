@@ -55,8 +55,6 @@ import {
   inArray,
   personTimeZone,
 } from "@synap/database";
-import { AccessContext } from "../access/index.js";
-import { runContentFor } from "../services/runs/run-content.js";
 import { entityReadVisibleWhere } from "./entities/helpers.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
 import { resolveCapabilityChannelIds } from "../services/signal/index.js";
@@ -548,10 +546,7 @@ function toReactionEventShell(
  *      time-window (+/- 5 min) around the source event, matched by
  *      subjectId/workspace when available.
  */
-async function buildFanout(
-  source: EventRecord,
-  viewer: AccessContext
-): Promise<Reaction[]> {
+async function buildFanout(source: EventRecord): Promise<Reaction[]> {
   const reactions: Reaction[] = [];
 
   // 1. Correlated events (same correlationId), user-scoped.
@@ -626,7 +621,6 @@ async function buildFanout(
         .select({
           id: automationRuns.id,
           status: automationRuns.status,
-          outputSummary: automationRuns.outputSummary,
           startedAt: automationRuns.startedAt,
         })
         .from(automationRuns)
@@ -645,7 +639,6 @@ async function buildFanout(
         [] as Array<{
           id: string;
           status: string;
-          outputSummary: unknown;
           startedAt: Date | null;
         }>
       );
@@ -675,19 +668,11 @@ async function buildFanout(
       .limit(20),
   ]);
 
-  const content = await runContentFor(
-    viewer,
-    runs.map((r) => r.id)
-  );
-  for (const run of runs.map((r) => content.run(r))) {
+  for (const run of runs) {
     reactions.push({
       kind: "automation",
       label: "Automation run",
       status: mapRunStatus(run.status),
-      detail:
-        run.outputSummary && typeof run.outputSummary === "object"
-          ? JSON.stringify(run.outputSummary).slice(0, 120)
-          : undefined,
     });
   }
 
@@ -998,7 +983,7 @@ export const subscriptionsRouter = router({
         actorNameById,
         subjectNameByKey
       );
-      const reactions = await buildFanout(source, AccessContext.from(ctx));
+      const reactions = await buildFanout(source);
       shell.reactions = filterReactionsByLens(
         reactions,
         input.lens as ReactionLens

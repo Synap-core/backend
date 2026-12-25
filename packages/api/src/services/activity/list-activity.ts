@@ -119,7 +119,7 @@ import {
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import type { Lens } from "../../access/context.js";
-import { runContentFor } from "../runs/run-content.js";
+import { listedError } from "../runs/run-content.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import {
@@ -575,21 +575,20 @@ async function readAutomationRuns<P extends Projection>(
       .groupBy(byDay);
     return asDays(days) as Projected<P>;
   }
-  const stored = await database
+  const rows = await database
     .select({
       id: automationRuns.id,
       at: exactAt(at),
       status: automationRuns.status,
       flowId: automationRuns.automationId,
       flowName: automations.name,
-      errorMessage: automationRuns.errorMessage,
+      error: automationRuns.errorMessage,
     })
     .from(automationRuns)
     .innerJoin(automations, eq(automations.id, automationRuns.automationId))
     .where(where)
     .orderBy(...order(at, automationRuns.id))
     .limit(p.take);
-  const rows = stored;
   const out: Candidate[] = rows.map((r) => ({
     source: "run" as const,
     id: r.id,
@@ -603,7 +602,7 @@ async function readAutomationRuns<P extends Projection>(
     flowType: "automation" as const,
     flowId: r.flowId,
     flowName: r.flowName,
-    error: r.errorMessage ?? null,
+    error: r.error ?? null,
   }));
   return out as Projected<P>;
 }

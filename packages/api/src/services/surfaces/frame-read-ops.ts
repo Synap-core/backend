@@ -528,8 +528,7 @@ const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
  * flow's runaway run never reads unbounded).
  */
 async function readRecentAutomationRuns(
-  automationId: string,
-  viewer: Context
+  automationId: string
 ): Promise<Array<{ run: unknown; steps: unknown }>> {
   const { getDb, automationRuns, automationStepRuns, eq, desc, inArray } =
     await import("@synap/database");
@@ -566,14 +565,9 @@ async function readRecentAutomationRuns(
       )
     )
     .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
-  const { runContentFor } = await import("../runs/run-content.js");
-  const { AccessContext } = await import("../../access/index.js");
-  const content = await runContentFor(
-    AccessContext.from(viewer),
-    runs.map((r) => r.id)
-  );
+  const { listedError } = await import("../runs/run-content.js");
   return runs.map((run) => ({
-    run: content.run(run),
+    run: { ...run, errorMessage: listedError(run.errorMessage) },
     steps: steps.filter((s) => s.runId === run.id),
   }));
 }
@@ -1319,7 +1313,7 @@ export async function runFrameReadOp(
         .get({ id: required(op, "an id", str(p.id)) });
       return automationGetAnswer(
         automation,
-        await readRecentAutomationRuns(automation.id, ctx)
+        await readRecentAutomationRuns(automation.id)
       );
     }
     case "automations.run": {
