@@ -109,7 +109,11 @@ vi.mock("@synap/events", async (importOriginal) => {
   };
 });
 
-import { buildStoredConstraints } from "@synap/database";
+import {
+  buildStoredConstraints,
+  grantOfScope,
+  runWithGrant,
+} from "@synap/database";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
@@ -117,6 +121,7 @@ import {
 import { lifecycleRouter } from "../../../routers/lifecycle.js";
 import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
 import { recountGoalChecks } from "../goal-recount.js";
+import { readRecounted } from "../goal-recount-mark.js";
 import { sweepGoalLoops } from "../goal-loop.js";
 import { loadTrackGoalFacts } from "../goal-content.js";
 import {
@@ -751,13 +756,73 @@ describe("the number is only for who may read everything it counted", () => {
     expect(owner.overdue!.currentValue).toContain("counted 0");
     expect(owner.live!.currentValue).toBe(COUNT_WITHHELD);
 
-    // OWNER's own run: the hidden draft does not leave them unmeasured.
+    // OWNER's own run: a hidden draft does not leave them unmeasured.
     const own = await work(checks);
     await record(own.projectId, B, "paid");
     await record(own.projectId, B, "paid");
     await record(own.projectId, C, "sent");
     const g = await evaluate(own);
     expect([g.paid!.verdict, g.overdue!.verdict]).toEqual(["pass", "pass"]);
+  });
+
+  it("who counted it reads their own number, though a hidden one would count for others; a key with a grant does not", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
+    await evaluate(w);
+    const paid = async () => (await seenBy(w.trackId, OWNER)).paid!;
+    expect((await paid()).currentValue).toContain("counted 1");
+    const [grade] = await gradesFor(w, [atLeastPaid(w.trackId, 1)], OWNER);
+    expect(grade!.rationale).toContain("counted 1");
+    const [keyed] = await runWithGrant(
+      grantOfScope({
+        permissions: ["session.read"],
+        workspaceIds: [A],
+      } as never),
+      () => gradesFor(w, [atLeastPaid(w.trackId, 1)], OWNER)
+    );
+    expect(keyed!.rationale).toBe(COUNT_WITHHELD);
+  });
+
+  it("an old grade whose check is not known any more is withheld", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)], {
+      userId: WIDE,
+      goalOwner: OWNER,
+    });
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "pass", 60);
+    await q(
+      `update session_evaluations set criterion = null, rationale = 'counted 9' where session_id = $1`,
+      [w.sessionId]
+    );
+    const changed = {
+      key: "paid",
+      statement: "They are paid",
+      check: { kind: "human" },
+    } as never;
+    const [grade] = await gradesFor(w, [changed], OWNER);
+    expect(grade!.rationale).toBe(COUNT_WITHHELD);
+    const [report] = withoutCountedNumbers(await listSessionEvaluations(w), [
+      changed,
+    ]);
+    expect(report!.rationale).toBe(COUNT_ON_GOAL);
+  });
+
+  it("a goal marked by the first version is told its statement, without the number", () => {
+    expect(
+      readRecounted({
+        recounted: {
+          at: "2026-12-25T00:00:00.000Z",
+          reached: true,
+          lines: ["“No invoice is overdue”: Measured again: counted 2."],
+        },
+      })!.lines
+    ).toEqual([
+      {
+        statement: "No invoice is overdue",
+        counted: "it does not pass.",
+        profileSlug: "",
+      },
+    ]);
   });
 
   it("a stored report never holds the number", () => {

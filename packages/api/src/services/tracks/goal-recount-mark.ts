@@ -32,6 +32,17 @@ const isLine = (l: unknown): l is RecountedLine => {
   );
 };
 
+/**
+ * A line of the first version: one text, its number in it. Read as its
+ * statement alone, since what it counted is not recorded.
+ */
+function oldLine(l: unknown): RecountedLine | null {
+  const statement = typeof l === "string" ? /^“(.*?)”: /.exec(l)?.[1] : null;
+  return statement
+    ? { statement, counted: "it does not pass.", profileSlug: "" }
+    : null;
+}
+
 /** The mark a goal's metadata holds, or `null`. Tolerant: stored JSON. */
 export function readRecounted(metadata: unknown): GoalRecounted | null {
   const raw = (metadata as Record<string, unknown> | null | undefined)?.[
@@ -42,7 +53,9 @@ export function readRecounted(metadata: unknown): GoalRecounted | null {
     at: raw.at,
     reached: raw.reached === true,
     lines: Array.isArray(raw.lines)
-      ? (raw.lines as unknown[]).filter(isLine)
+      ? (raw.lines as unknown[]).flatMap((l) =>
+          isLine(l) ? [l] : (oldLine(l) ?? [])
+        )
       : [],
   };
 }

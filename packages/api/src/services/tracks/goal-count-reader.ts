@@ -18,9 +18,15 @@
  * never changed. A closing report is a stored document with no reader to ask,
  * so it never holds the number ({@link withoutCountedNumbers}).
  *
- * NOT covered: a number a person or an agent wrote in their own words.
+ * NOT covered: a number a person, an agent or the AI judge wrote in their own
+ * words.
  */
-import { getDb, inArray, sessionEvaluations } from "@synap/database";
+import {
+  getDb,
+  getRequestGrant,
+  inArray,
+  sessionEvaluations,
+} from "@synap/database";
 import { UNCLASSIFIED_STATUS } from "@synap-core/types/lifecycle";
 import { MEASURE_CHECK_VERB } from "../capabilities/measure-check.js";
 import { thingsUnreadInGoals } from "../lifecycle/status-groups.js";
@@ -101,24 +107,54 @@ export function goalCountOf(check: unknown): GoalCount | null {
   };
 }
 
+/** A measured grade, as the question below needs it. */
+export interface CountedGrade {
+  /** The check it graded, as far as it is known. */
+  check: unknown;
+  evaluatorId?: string | null;
+  /** The owner of the run: whose rights it counted with. */
+  countedBy?: string | null;
+}
+
 /**
- * Of these checks, may `userId` read the number? One read for all of them,
+ * Of these grades, may `userId` read the number? One read for all of them,
  * none when no check counts for a goal. A failed read THROWS: never shown.
+ *   · The person it was counted with reads it: it holds their own records
+ *     only. Not through a key with a grant, which may read less than they do.
+ *   · A count whose check is not known any more (an old grade, its criterion
+ *     changed since) is withheld: nothing says whose records it holds.
  */
 export async function countReader(
-  checks: readonly unknown[],
+  grades: readonly CountedGrade[],
   userId: string
-): Promise<(check: unknown) => boolean> {
-  const counts = checks.flatMap((c) => goalCountOf(c) ?? []);
+): Promise<(grade: CountedGrade) => boolean> {
+  const own = (g: CountedGrade) => g.countedBy === userId && !getRequestGrant();
+  const counts = grades.flatMap((g) =>
+    own(g) ? [] : (goalCountOf(g.check) ?? [])
+  );
   const unread = await goalsHoldingUnread(counts, userId);
-  return (check) => {
-    const count = goalCountOf(check);
+  return (g) => {
+    if (own(g)) return true;
+    if (checkIsLost(g)) return false;
+    const count = goalCountOf(g.check);
     return !count || !unread.has(goalCountKey(count));
   };
 }
 
+/** Counted by `measure.check`, and the check at hand is another one. */
+function checkIsLost(g: CountedGrade): boolean {
+  return (
+    g.evaluatorId === MEASURE_CHECK_VERB &&
+    (g.check as { capability?: unknown } | null | undefined)?.capability !==
+      MEASURE_CHECK_VERB
+  );
+}
+
 interface GradeRow {
   id: string;
+  /** The run's owner. */
+  userId: string;
+  evaluatorId: string | null;
   criterionKey: string;
   evaluatorKind: string;
   rationale: string | null;
@@ -158,10 +194,14 @@ export async function gradesForReader<T extends GradeRow>(
       (g.criterion as { check?: unknown } | null)?.check,
     ])
   );
-  const checkOf = (r: T) => recorded.get(r.id) ?? now.get(r.criterionKey);
-  const reads = await countReader(measured.map(checkOf), userId);
+  const gradeOf = (r: T): CountedGrade => ({
+    check: recorded.get(r.id) ?? now.get(r.criterionKey),
+    evaluatorId: r.evaluatorId,
+    countedBy: r.userId,
+  });
+  const reads = await countReader(measured.map(gradeOf), userId);
   return rows.map((r) =>
-    r.evaluatorKind !== "capability" || reads(checkOf(r))
+    r.evaluatorKind !== "capability" || reads(gradeOf(r))
       ? r
       : {
           ...r,
@@ -173,17 +213,22 @@ export async function gradesForReader<T extends GradeRow>(
 
 /** A run's grades for a text with no reader to ask: no goal's number. Pure. */
 export function withoutCountedNumbers<
-  T extends { criterionKey: string; evaluatorKind: string; rationale: unknown },
+  T extends {
+    criterionKey: string;
+    evaluatorKind: string;
+    evaluatorId?: string | null;
+    rationale: unknown;
+  },
 >(
   rows: readonly T[],
   criteria: ReadonlyArray<{ key: string; check: unknown }>
 ): T[] {
-  const counted = new Set(
-    criteria.filter((c) => goalCountOf(c.check)).map((c) => c.key)
-  );
-  return rows.map((r) =>
-    r.evaluatorKind === "capability" && counted.has(r.criterionKey)
+  const now = new Map(criteria.map((c) => [c.key, c.check]));
+  return rows.map((r) => {
+    const check = now.get(r.criterionKey);
+    return r.evaluatorKind === "capability" &&
+      (goalCountOf(check) || checkIsLost({ ...r, check }))
       ? { ...r, rationale: COUNT_ON_GOAL }
-      : r
-  );
+      : r;
+  });
 }

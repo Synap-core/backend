@@ -1124,20 +1124,25 @@ async function withoutUnreadableCounts(
     ])
   );
   type Row = GoalRunFacts["evaluations"][number];
-  const checkOf = (trackId: string, e: Row) =>
-    e.evaluatorKind !== "capability"
-      ? null
-      : e.checkedAs && e.checkedAs !== "unrecorded"
+  const gradeOf = (trackId: string, run: GoalRunFacts, e: Row) => ({
+    check:
+      e.checkedAs && e.checkedAs !== "unrecorded"
         ? e.checkedAs.check
-        : asked.get(trackId)?.get(e.criterionKey);
+        : asked.get(trackId)?.get(e.criterionKey),
+    evaluatorId: e.evaluatorId,
+    countedBy: run.ownerId,
+  });
+  const isCounted = (e: Row) => e.evaluatorKind === "capability";
   const reads = await countReader(
     [...runsOf].flatMap(([id, runs]) =>
-      runs.flatMap((r) => r.evaluations.map((e) => checkOf(id, e)))
+      runs.flatMap((r) =>
+        r.evaluations.filter(isCounted).map((e) => gradeOf(id, r, e))
+      )
     ),
     userId
   );
-  const shown = (id: string, e: Row): Row => {
-    if (reads(checkOf(id, e))) return e;
+  const shown = (id: string, run: GoalRunFacts, e: Row): Row => {
+    if (!isCounted(e) || reads(gradeOf(id, run, e))) return e;
     if (e.id) withheld.add(e.id);
     return { ...e, rationale: COUNT_WITHHELD };
   };
@@ -1147,7 +1152,7 @@ async function withoutUnreadableCounts(
         id,
         runs.map((r) => ({
           ...r,
-          evaluations: r.evaluations.map((e) => shown(id, e)),
+          evaluations: r.evaluations.map((e) => shown(id, r, e)),
         })),
       ])
     ),
