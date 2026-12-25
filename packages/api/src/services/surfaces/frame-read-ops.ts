@@ -1362,6 +1362,10 @@ export async function runFrameReadOp(
       return connectionsListAnswer({ workspace, webhooks });
     }
     case "capabilities.list": {
+      void (async () => {
+        const r = (await import("../../routers/capabilities.js")).capabilitiesRouter;
+        await r.createCaller(ctx).putBackBuiltIn({ name: "x" });
+      });
       const { capabilitiesRouter } =
         await import("../../routers/capabilities.js");
       return capabilitiesListAnswer(
