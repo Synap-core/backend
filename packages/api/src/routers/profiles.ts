@@ -248,6 +248,7 @@ async function mayWriteLook(
     userId: string;
   }
 ): Promise<boolean> {
+  if (view) return true;
   if (view.workspaceId === null) {
     return view.userId === at.userId || madeAsLookOf(view, at.slug);
   }
