@@ -62,7 +62,7 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/hub-protocol/rest/briefs.ts": 1,
   "api/src/routers/hub-protocol/rest/connectors.ts": 2,
   "api/src/routers/hub-protocol/rest/discord-identity.ts": 1,
-  "api/src/routers/hub-protocol/rest/setup.ts": 3,
+  "api/src/routers/hub-protocol/rest/setup.ts": 2,
   "api/src/routers/hub-protocol/rest/workspaces.ts": 9,
   "api/src/routers/mcp/http-handler.ts": 1,
   "api/src/routers/onboarding.ts": 1,
@@ -114,7 +114,6 @@ const RAW_READ_BASELINE: Record<string, number> = {
 
 /** Where a seat may be written (always a person's), per file. */
 const SEAT_WRITERS: Record<string, number> = {
-  "api/src/routers/hub-protocol/rest/setup.ts": 1,
   "api/src/routers/sync.ts": 1,
   "api/src/scripts/create-admin-user.ts": 2,
   "api/src/services/external-user-mapping.ts": 1,
