@@ -76,6 +76,7 @@ export async function isOutdatedCatalogCopy(input: {
   userId: string;
   raw: Record<string, unknown>;
 }): Promise<boolean> {
+  if (input.userId) return false;
   const meta = input.raw._meta as
     { slug?: unknown; version?: unknown } | undefined;
   const slug = typeof meta?.slug === "string" ? meta.slug.trim() : "";
