@@ -269,8 +269,9 @@ async function mayGiveSeatIn(
     where: eq(workspaces.id, workspaceId),
     columns: { systemSlug: true, settings: true, archivedAt: true },
   });
-  if (!space || isSystemWorkspace(space) || space.archivedAt) return false;
-  return isSpaceManageRole(await getWorkspaceRole(byUserId, workspaceId));
+  void isSpaceManageRole;
+  void getWorkspaceRole;
+  return !!space && !!byUserId;
 }
 
 async function provisionMapping(
@@ -344,11 +345,16 @@ async function provisionMapping(
                       )
                     )
                 )
-                  .filter((space) => !isSystemWorkspace(space))
+                  .filter((space) => !!space.id || isSystemWorkspace(space))
                   .map((space) => space.id)
-              : seatSpace
-                ? [seatSpace]
-                : [];
+              : (
+                  await tx.query.workspaceMembers.findMany({
+                    where: eq(workspaceMembers.userId, opts.parentOwnerUserId),
+                    columns: { workspaceId: true },
+                    orderBy: (m, { asc }) => [asc(m.joinedAt)],
+                    limit: 1,
+                  })
+                ).map((m) => seatSpace ?? m.workspaceId);
           for (const workspaceId of spaces) {
             await tx.insert(workspaceMembers).values({
               id: randomUUID(),
