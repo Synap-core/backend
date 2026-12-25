@@ -66,7 +66,7 @@ import {
   listSessionEvaluations,
   summarizeEvaluations,
 } from "./evaluations/record.js";
-import { readHeldGrade } from "@synap-core/types/focus-sessions";
+import { heldGradeKeys } from "@synap-core/types/focus-sessions";
 import { readProposalExpectedKey } from "./slot-keys.js";
 
 export const NOT_DONE_AT_CLOSE = "NOT_DONE" as const;
@@ -403,7 +403,7 @@ export async function loadOpenRequiredWork(
     criteria: summary.criteria,
     latest: summary.evaluations,
     agentMovable: movable,
-    heldForAi: new Set(readHeldGrade(session.metadata)?.keys),
+    heldForAi: heldGradeKeys(session.metadata, summary.criteria),
     expectedOutputs: slots,
     pendingClaims,
     unreadMessages: unread.map((m) => ({

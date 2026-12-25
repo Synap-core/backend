@@ -93,6 +93,7 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { readHeldGrade } from "@synap-core/types/focus-sessions";
+import { recordPodAiAvailability } from "@synap/database";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import {
   evaluateSession,
@@ -192,6 +193,26 @@ const due = async (id: string, afterMs: number) => {
   );
 };
 
+/** What the pod's pull of its own AI availability reads. */
+const pull = (state: "ok" | "empty", at: Date) =>
+  recordPodAiAvailability(
+    {
+      billing: {
+        readFailed: false,
+        state,
+        threshold: null,
+        dismissKey: null,
+        resetsAt: null,
+        viewerRole: "pod_owner",
+        canTopUp: true,
+        action: state === "ok" ? "none" : "top_up",
+        actionUrl: null,
+      },
+      checkedAt: at.toISOString(),
+    },
+    at
+  );
+
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
@@ -202,7 +223,8 @@ beforeAll(async () => {
   registerWaitEffect("regrade_checks", regradeChecksWaitEffect);
 }, 120_000);
 
-beforeEach(() => {
+beforeEach(async () => {
+  await q(`delete from pod_settings`);
   asked = 0;
   h.endpoint = "http://is";
   h.judge = DOWN;
@@ -325,10 +347,18 @@ describe("it is graded again", () => {
   });
 
   it("empty credits wait for the AI to be back, not for a date", async () => {
+    await pull("empty", new Date());
     const id = await session();
     h.judge = NO_CREDITS;
     await grade(id);
     expect((await waitsOf(id))[0]!.until_ref).toBe("ai:available");
+  });
+
+  it("but a pod that never hears of its credits retries on a date", async () => {
+    const id = await session();
+    h.judge = NO_CREDITS;
+    await grade(id);
+    expect((await waitsOf(id))[0]!.until_ref).toMatch(/^date:/);
   });
 
   it("weeks of waiting for credits are not tries: it is still graded", async () => {
@@ -365,6 +395,81 @@ describe("it is graded again", () => {
     await grade(id);
     expect(await grades(id)).toEqual([{ verdict: "pass" }]);
   });
+});
+
+describe("each try reads the reason anew", () => {
+  const DAY = 24 * 60 * 60_000;
+  const waiting = async (id: string) =>
+    (await waitsOf(id)).filter((w) => w.state === "waiting");
+
+  it("an outage that turns into empty credits waits for the payment, and asks nobody meanwhile", async () => {
+    const id = await session();
+    await grade(id);
+    h.judge = NO_CREDITS;
+    await pull("empty", new Date());
+    await due(id, HELD_GRADE_RETRY_MS + 1000);
+    expect((await waiting(id)).map((w) => w.until_ref)).toEqual([
+      "ai:available",
+    ]);
+
+    asked = 0;
+    await pull("empty", new Date(Date.now() + 8 * DAY));
+    expect(await due(id, 8 * DAY + 1000)).toBe("waiting");
+    expect(asked).toBe(0);
+    expect((await held(id))!.stopped).toBeUndefined();
+
+    await pull("ok", new Date(Date.now() + 10 * DAY));
+    h.judge = VERDICT("pass");
+    expect(await due(id, 10 * DAY + 1000)).toBe("fired");
+    expect(await grades(id)).toEqual([{ verdict: "pass" }]);
+    expect(await waiting(id)).toEqual([]);
+  });
+
+  it("and back: paid, but the service is down, waits for a date", async () => {
+    const id = await session();
+    h.judge = NO_CREDITS;
+    await pull("empty", new Date());
+    await grade(id);
+    await pull("ok", new Date(Date.now() + DAY));
+    h.judge = DOWN;
+    await due(id, DAY + 1000);
+    const [wait, ...more] = await waiting(id);
+    expect(more).toEqual([]);
+    expect(wait!.until_ref).toMatch(/^date:/);
+  });
+});
+
+describe("the only AI here did the work itself", () => {
+  const SAME = () =>
+    Response.json({
+      decider: "none",
+      verdicts: [
+        { key: "audit", verdict: "unmeasured", rationale: "It did the work." },
+      ],
+    });
+
+  it("is said as that; nobody is asked again, and it does not hold the close", async () => {
+    const id = await session();
+    await grade(id);
+    h.judge = SAME;
+    const out = await grade(id);
+    expect(out.notGraded!.reason).toContain("No other AI is here to grade it");
+    expect(out.notGraded!.next).not.toContain("by itself");
+    expect((await waitsOf(id)).map((w) => w.state)).toEqual(["cancelled"]);
+    expect((await required(id)).criteria).toEqual([]);
+  });
+});
+
+it("a waiting check replaced by another kind holds the close as any new check", async () => {
+  const id = await session();
+  await grade(id);
+  await q(`update focus_sessions set criteria = $2::jsonb where id = $1`, [
+    id,
+    JSON.stringify([
+      { ...CRITERIA[0], check: { kind: "evidence", evidenceKey: "audit" } },
+    ]),
+  ]);
+  expect((await required(id)).criteria.map((c) => c.key)).toEqual(["audit"]);
 });
 
 describe("a pod with no AI service", () => {
