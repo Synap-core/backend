@@ -237,6 +237,22 @@ export function describeMeasure(d: MeasureDetail): string {
   return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
 }
 
+/**
+ * A goal's check counted again, in a person's words: the day, both numbers and
+ * the bar; or why it could not be counted.
+ */
+export function describeRecount(
+  before: number | null,
+  now: MeasureDetail | { reason: string },
+  at: Date = new Date()
+): string {
+  const day = at.toISOString().slice(0, 10);
+  const was = before === null ? "" : ` Before, in one space only: ${before}.`;
+  return "reason" in now
+    ? `Measured again on ${day} across the whole project: not measured. ${now.reason}${was}`
+    : `Measured again on ${day} across the whole project: counted ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.${was}`;
+}
+
 /** A `detail` a measure returned (the evaluator reads a verb's result). */
 export function isMeasureDetail(v: unknown): v is MeasureDetail {
   return (
