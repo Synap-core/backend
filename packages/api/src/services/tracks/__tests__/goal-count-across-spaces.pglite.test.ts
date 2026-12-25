@@ -97,6 +97,17 @@ vi.mock("../../lifecycle/board.js", async (importOriginal) => {
     },
   };
 });
+vi.mock("../../lifecycle/late-things.js", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../lifecycle/late-things.js")>();
+  return {
+    ...real,
+    readLateThings: async (...args: Parameters<typeof real.readLateThings>) => {
+      if (h.readsFail) throw new Error("connection terminated");
+      return real.readLateThings(...args);
+    },
+  };
+});
 vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: {
     create: async (n: Record<string, unknown>) => {
@@ -125,7 +136,7 @@ import {
   runWithGrant,
 } from "@synap/database";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
-import { todayInTimeZone } from "@synap-core/types/time";
+import { addCalendarDays, todayInTimeZone } from "@synap-core/types/time";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
@@ -170,7 +181,14 @@ const PAYER = randomUUID();
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-async function kind(id: string, slug: string, scope: "pod" | "workspace") {
+async function kind(
+  id: string,
+  slug: string,
+  scope: "pod" | "workspace",
+  /** Its open steps are bound to "due-date". */
+  bound = false
+) {
+  const dated = bound ? { dateBinding: "due-date" } : {};
   const def = randomUUID();
   await q(
     `insert into property_defs (id, slug, value_type, constraints) values ($1, $2, 'string', $3::jsonb)`,
@@ -180,8 +198,9 @@ async function kind(id: string, slug: string, scope: "pod" | "workspace") {
       JSON.stringify(
         buildStoredConstraints({
           enumOptions: [
-            { key: "sent", category: "open" },
-            { key: "overdue", category: "active" },
+            { key: "draft", category: "open" },
+            { key: "sent", category: "open", ...dated },
+            { key: "overdue", category: "active", ...dated },
             { key: "paid", category: "done" },
           ],
         })
@@ -203,15 +222,24 @@ async function record(
   projectId: string,
   space: string | null,
   status: string,
-  o: { profileId?: string; slug?: string } = {}
+  o: { profileId?: string; slug?: string; name?: string; due?: string } = {}
 ): Promise<string> {
   const id = randomUUID();
   // The person who may read it in its space: C's is not OWNER's.
   const by = space === C ? WIDE : OWNER;
   await q(
     `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, 'Record', $6, '{}'::jsonb, now(), now())`,
-    [id, by, space, o.slug ?? "invoice", o.profileId ?? INVOICE, status]
+     values ($1, $2, $3, $4, $5, $7, $6, $8::jsonb, now(), now())`,
+    [
+      id,
+      by,
+      space,
+      o.slug ?? "invoice",
+      o.profileId ?? INVOICE,
+      status,
+      o.name ?? "Record",
+      JSON.stringify(o.due ? { "due-date": o.due } : {}),
+    ]
   );
   await q(
     `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
@@ -397,7 +425,7 @@ beforeAll(async () => {
       [randomUUID(), ws, user]
     );
   }
-  await kind(INVOICE, "invoice", "workspace");
+  await kind(INVOICE, "invoice", "workspace", true);
   await kind(CONTRACT, "contract", "pod");
   await kind(PAYER, "payer", "workspace");
   await q(`update profiles set profile_kind = 'role' where id = $1`, [PAYER]);
@@ -1005,6 +1033,100 @@ describe("the recount runs by itself, and is not held up", () => {
   });
 });
 
+/** "No invoice is overdue", counted by the date too. */
+const noneLate = (trackId: string, slug = "invoice"): Check => {
+  const c = noneOverdue(trackId);
+  c.check.params.params = {
+    ...c.check.params.params,
+    profileSlug: slug,
+    orLate: true,
+  } as never;
+  return c;
+};
+/** The day `days` before today, for an owner in `tz`. */
+const daysAgo = (days: number, tz = "UTC") =>
+  addCalendarDays(todayInTimeZone(tz), -days);
+
+describe("late by the date, though nobody moved the status", () => {
+  it("due 5 days ago, sent, unpaid: not met, and the grade names it", async () => {
+    const w = await work((t) => [
+      noneLate(t),
+      { ...noneOverdue(t), key: "by-status" },
+    ]);
+    await record(w.projectId, B, "sent", {
+      name: "Dupin & Fils",
+      due: daysAgo(5),
+    });
+    const g = await evaluate(w);
+    expect(g.overdue).toMatchObject({
+      verdict: "fail",
+      evidence: { result: { value: 1, scope: "project" } },
+    });
+    expect(g.overdue!.rationale).toContain("Dupin & Fils is 5 days late.");
+    // CONTROL: the status alone still says none.
+    expect(g["by-status"]!.verdict).toBe("pass");
+  });
+
+  it("due today is not late, in the owner's day; due yesterday is", async () => {
+    const farZone =
+      new Date().getUTCHours() < 12 ? "Etc/GMT+12" : "Pacific/Kiritimati";
+    await q(`update users set timezone = $2 where id = $1`, [OWNER, farZone]);
+    try {
+      const today = await work((t) => [noneLate(t)]);
+      await record(today.projectId, B, "sent", { due: daysAgo(0, farZone) });
+      expect((await evaluate(today)).overdue!.verdict).toBe("pass");
+      const before = await work((t) => [noneLate(t)]);
+      await record(before.projectId, B, "sent", { due: daysAgo(1, farZone) });
+      expect((await evaluate(before)).overdue!.rationale).toContain(
+        "is 1 day late"
+      );
+    } finally {
+      await q(`update users set timezone = null where id = $1`, [OWNER]);
+    }
+  });
+
+  it("paid late, and a draft never sent: neither is late", async () => {
+    const w = await work((t) => [noneLate(t)]);
+    await record(w.projectId, B, "paid", { due: daysAgo(9) });
+    await record(w.projectId, B, "draft", { due: daysAgo(9) });
+    const g = (await evaluate(w)).overdue!;
+    expect(g.verdict).toBe("pass");
+    expect(g.rationale).toContain("0 late.");
+  });
+
+  it("no date: not late, and said; one already marked overdue counts without a date", async () => {
+    const w = await work((t) => [noneLate(t)]);
+    await record(w.projectId, B, "sent");
+    const g = (await evaluate(w)).overdue!;
+    expect(g.verdict).toBe("pass");
+    expect(g.rationale).toContain("0 late; 1 with no due date.");
+
+    const marked = await work((t) => [noneLate(t)]);
+    await record(marked.projectId, B, "overdue", { name: "Old one" });
+    const m = (await evaluate(marked)).overdue!;
+    expect(m.verdict).toBe("fail");
+    expect(m.rationale).toContain("Old one is overdue.");
+  });
+
+  it("a kind whose steps are bound to no date: not measured, never a 0", async () => {
+    const w = await work((t) => [noneLate(t, "contract")]);
+    await record(w.projectId, null, "sent", {
+      profileId: CONTRACT,
+      slug: "contract",
+      due: daysAgo(5),
+    });
+    const g = (await evaluate(w)).overdue!;
+    expect(g.verdict).toBe("unmeasured");
+    expect(g.rationale).toContain("bound to a date");
+  });
+
+  it("a late one the run's owner may not read: not measured", async () => {
+    const w = await work((t) => [noneLate(t)]);
+    await record(w.projectId, C, "sent", { due: daysAgo(5) });
+    expect((await evaluate(w)).overdue!.verdict).toBe("unmeasured");
+  });
+});
+
 describe("an open goal's counts are measured again, and only a change is written", () => {
   /** One hourly tick of the re-check, and what it owed delivered. */
   async function recheck(limit?: number) {
@@ -1119,6 +1241,31 @@ describe("an open goal's counts are measured again, and only a change is written
     expect(data.lines).toContain("“No invoice is overdue”: now 1;");
     expect(data.lines).toContain("“1 invoices are paid”: Measured again");
     expect(data.headline).toBe("a check was wrongly counted as met");
+  });
+
+  it("by the date: met, then late with nobody moving it; the notice names it, and once", async () => {
+    const w = await work((t) => [noneLate(t)]);
+    const invoice = await record(w.projectId, B, "sent", {
+      name: "Dupin & Fils",
+      due: daysAgo(-3),
+    });
+    const due = (day: string) =>
+      q(
+        `update entities set properties = jsonb_build_object('due-date', $2::text) where id = $1`,
+        [invoice, day]
+      );
+    await evaluate(w);
+    await due(daysAgo(2));
+    expect(await recheck()).toEqual({ checked: 1, changed: 1, failed: 0 });
+    expect(await verdicts(w)).toEqual(["pass", "fail"]);
+    expect(h.notices).toHaveLength(1);
+    expect((h.notices[0]!.data as { lines: string }).lines).toBe(
+      "“No invoice is overdue”: Dupin & Fils is 2 days late."
+    );
+    // A day later it is 3 days late: the same answer, no second word.
+    await due(daysAgo(3));
+    expect(await recheck()).toEqual({ checked: 1, changed: 0, failed: 0 });
+    expect(h.notices).toHaveLength(1);
   });
 
   it("a read that fails leaves the grade and says so: never a 0", async () => {

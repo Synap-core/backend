@@ -21,6 +21,7 @@
  */
 
 import { z } from "zod";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
   CELL_BRIDGE_READ_OPS,
   type CellBridgeReadOp,
@@ -54,6 +55,15 @@ const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
   "attention.count",
 ]);
 
+/**
+ * What a measure takes beside its op's own params (never a frame's):
+ *   lifecycle.board `orLate` — with `column`: also the things that belong in
+ *   it by their date, though nobody moved them (`lifecycle/late-things.ts`).
+ */
+const MEASURE_PARAMS: Partial<Record<MeasureOp, readonly string[]>> = {
+  "lifecycle.board": ["orLate"],
+};
+
 const measureShape = {
   /** The read op (`MEASURE_OPS`). */
   op: z.enum(MEASURE_OPS),
@@ -73,7 +83,10 @@ const measureShape = {
 type MeasureSpecShape = z.infer<z.ZodObject<typeof measureShape>>;
 
 function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
-  const allowed = CELL_BRIDGE_READ_OPS[m.op] as readonly string[];
+  const allowed: readonly string[] = [
+    ...CELL_BRIDGE_READ_OPS[m.op],
+    ...(MEASURE_PARAMS[m.op] ?? []),
+  ];
   for (const name of Object.keys(m.params ?? {})) {
     // A misspelled param would measure something else, silently: refuse it.
     if (!allowed.includes(name)) {
@@ -83,6 +96,17 @@ function refineMeasure(m: MeasureSpecShape, ctx: z.RefinementCtx): void {
         message: `"${m.op}" takes ${allowed.join(", ") || "no params"}; "${name}" is not one of them`,
       });
     }
+  }
+  const orLate = m.params?.orLate;
+  if (
+    orLate !== undefined &&
+    (typeof orLate !== "boolean" || typeof m.params?.column !== "string")
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["params", "orLate"],
+      message: `"orLate" is true or false, beside the "column" that means late`,
+    });
   }
   if (NEEDS_PROFILE.has(m.op) && typeof m.params?.profileSlug !== "string") {
     ctx.addIssue({
@@ -124,6 +148,41 @@ export interface MeasureDetail {
    * the run's space (`isOneSpaceGoalCount`, `tracks/goal-recount.ts`).
    */
   scope?: "project";
+  /** With `orLate`: what is late, by name, and how many have no date. */
+  late?: {
+    /** At most {@link LATE_NAMES_MAX}, the longest late first. */
+    things: ReadonlyArray<{ name: string; days: number | null }>;
+    undated: number;
+    /** The status that means late, and the date it follows. */
+    column: string;
+    dateProperty: string;
+  };
+}
+
+/** Late things a grade names. */
+export const LATE_NAMES_MAX = 5;
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** "Dupin & Fils is 5 days late; 1 with no due date." */
+export function describeLate(
+  d: Pick<MeasureDetail, "value"> & { late: NonNullable<MeasureDetail["late"]> }
+): string {
+  const { things, undated, column, dateProperty } = d.late;
+  const more = d.value - things.length;
+  const parts = [
+    ...(things.length === 0 ? ["0 late"] : []),
+    ...things.map((t) =>
+      t.days === null
+        ? `${t.name} is ${humanizeToken(column).toLowerCase()}`
+        : `${t.name} is ${plural(t.days, "day")} late`
+    ),
+    ...(more > 0 ? [`${more} more`] : []),
+    ...(undated > 0
+      ? [`${undated} with no ${humanizeToken(dateProperty).toLowerCase()}`]
+      : []),
+  ];
+  return `${parts.join("; ")}.`;
 }
 
 /**
@@ -234,15 +293,19 @@ const COMPARATOR_WORDS: Record<MeasureComparator, string> = {
 
 /** The grade's one line: "entities.list counted 12; the bar is at least 10." */
 export function describeMeasure(d: MeasureDetail): string {
-  return `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  const counted = `${d.op} counted ${d.value}; the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  return d.late
+    ? `${describeLate({ ...d, late: d.late })} ${counted}`
+    : counted;
 }
 
 /** A check that was right and is not any more, in the goal's words. */
 export function describeTurned(
   now: MeasureDetail | { reason: string }
 ): string {
-  return "reason" in now
-    ? `not measured any more. ${now.reason}`
+  if ("reason" in now) return `not measured any more. ${now.reason}`;
+  return now.late
+    ? describeLate({ ...now, late: now.late })
     : `now ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.`;
 }
 

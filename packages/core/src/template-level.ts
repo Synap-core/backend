@@ -13,9 +13,13 @@
  *      (@synap/api). It says nothing of what is not the template's: a
  *      capability's own update, one whose definition the template itself
  *      carries, a skill built into Synap.
+ *   3  a goal's check may count by the DATE (`measure.check`, lifecycle.board,
+ *      `orLate`): what stands in a step whose bound date has passed counts as
+ *      late, though nobody moved it. A pod below 3 refuses the check. Held by
+ *      `goal-count-across-spaces.pglite.test.ts` (@synap/api).
  * Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 2;
+export const TEMPLATE_LEVEL = 3;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {

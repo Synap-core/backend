@@ -31,6 +31,7 @@ import {
 import type { Context } from "../../context.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
+  LATE_NAMES_MAX,
   MEASURE_CHECK_VERB,
   compareMeasure,
   measureCheckParams,
@@ -166,6 +167,29 @@ async function readOp(
   }
 }
 
+/** What is late by its date, or its named refusal (`NotMeasurable`). */
+async function readLate(
+  params: Params,
+  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">
+) {
+  const { readLateThings } = await import("../lifecycle/late-things.js");
+  const trackId = str(params.trackId);
+  const late = await readLateThings(
+    {
+      profileSlug: str(params.profileSlug)!,
+      column: str(params.column)!,
+      ...(trackId
+        ? { trackId }
+        : ctx.workspaceId
+          ? { workspaceId: ctx.workspaceId }
+          : {}),
+    },
+    { userId: ctx.userId }
+  );
+  if ("reason" in late) throw new NotMeasurable(late.reason);
+  return late;
+}
+
 /**
  * The verb: parse the measure, read the op, compare. Returns
  * `{ passed, detail: { value, threshold, comparator, op } }`.
@@ -186,13 +210,20 @@ export async function runMeasureCheck(
   const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
-  const answer = await readOp(spec.op, params, {
-    userId: ctx.userId,
-    workspaceId: ctx.workspaceId,
-  });
-  const measured = measureValue(spec.op, answer, params);
-  if ("reason" in measured) throw new NotMeasurable(measured.reason);
   const trackId = str(params.trackId);
+  const late =
+    spec.params?.orLate === true ? await readLate(params, ctx) : undefined;
+  const measured = late
+    ? { value: late.things.length }
+    : measureValue(
+        spec.op,
+        await readOp(spec.op, params, {
+          userId: ctx.userId,
+          workspaceId: ctx.workspaceId,
+        }),
+        params
+      );
+  if ("reason" in measured) throw new NotMeasurable(measured.reason);
   if (
     trackId &&
     // What waits on the person is theirs alone: nothing of it is hidden.
@@ -202,8 +233,12 @@ export async function runMeasureCheck(
     const { goalCountOf, goalsHoldingUnread } =
       await import("../tracks/goal-count-reader.js");
     const profileSlug = str(params.profileSlug)!;
+    const count = goalCountOf({
+      capability: MEASURE_CHECK_VERB,
+      params: spec,
+    })!;
     const unread = await goalsHoldingUnread(
-      [goalCountOf({ capability: MEASURE_CHECK_VERB, params: spec })!],
+      late ? late.statuses.map((status) => ({ ...count, status })) : [count],
       ctx.userId
     );
     if (unread.size > 0) {
@@ -220,6 +255,16 @@ export async function runMeasureCheck(
       comparator,
       op: spec.op,
       ...(trackId ? { scope: "project" as const } : {}),
+      ...(late
+        ? {
+            late: {
+              things: late.things.slice(0, LATE_NAMES_MAX),
+              undated: late.undated,
+              column: str(params.column)!,
+              dateProperty: late.dateProperty,
+            },
+          }
+        : {}),
     },
   };
 }

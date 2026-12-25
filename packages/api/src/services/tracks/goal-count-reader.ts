@@ -94,14 +94,17 @@ export function goalCountOf(check: unknown): GoalCount | null {
     c.params?.op === "attention.count"
   )
     return null;
-  const { trackId, profileSlug, column } = c.params?.params ?? {};
+  const { trackId, profileSlug, column, orLate } = c.params?.params ?? {};
   if (typeof trackId !== "string" || typeof profileSlug !== "string")
     return null;
   return {
     trackId,
     profileSlug,
-    // The unclassified column is many statuses: it asks about any.
-    ...(typeof column === "string" && column !== UNCLASSIFIED_STATUS
+    // The unclassified column is many statuses, and what is late stands in
+    // several: both ask about any.
+    ...(typeof column === "string" &&
+    column !== UNCLASSIFIED_STATUS &&
+    orLate !== true
       ? { status: column }
       : {}),
   };
