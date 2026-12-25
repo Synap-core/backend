@@ -274,13 +274,12 @@ export function describeCatalogSources(
  * Where to ask the official catalog for ONE package by name, or null while it
  * is switched off (the environment, or a pod admin). The same address the sync
  * reads, so a pod with no Control Plane asks Synap's public catalog. Public
- * reads only: an owner's door needs a Control Plane of its own. Settings that
- * cannot be read leave the environment to decide.
+ * reads only: an owner's door needs a Control Plane of its own. Throws when
+ * the settings cannot be read: a pod admin may have switched it off.
  */
 export async function officialCatalogToAsk(): Promise<string | null> {
   if (officialCatalogEnvOff()) return null;
-  const snapshot = await readMarketplaceSources().catch(() => null);
-  const [official] = describeCatalogSources(snapshot);
+  const [official] = await catalogSources();
   return official?.enabled ? official.url.replace(/\/+$/, "") : null;
 }
 
