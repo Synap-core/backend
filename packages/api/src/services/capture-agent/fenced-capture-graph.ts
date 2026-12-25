@@ -226,9 +226,8 @@ export async function fencedCaptureDefaultSpace(
  * outside the key's grant, is refused AT FILING with its position and the
  * `permission` failure class (`FencedPlanStepError`); nothing is filed.
  *
- * Outside every space, so refused for a key limited to spaces (a key that is
- * not passes a project or a goal as on its direct door): a new space, a new
- * project or a goal (pod-level rows) and a step naming one (an existing project the
+ * Outside every space, so refused for such a key: a new space, a new project
+ * or a goal (pod-level rows) and a step naming one (an existing project the
  * call files into is checked as where the row is created, as before), a skill / rule for the whole
  * pod or for a person, a kind read in every space (`entityScope: "pod"`), a
  * renderer bound for the whole pod, inline role facets, and a rule update.
@@ -243,13 +242,6 @@ export async function fenceCaptureGraphOperations(
 ): Promise<void> {
   if (!isFencedGrant(grant)) return;
   const { workspaceId } = input;
-  // Limited to KINDS of acts, not to spaces (the AI preset's shape): a new
-  // project or a goal passes here as on its direct door, and governance
-  // decides apply or propose. The refusal below names a limit it does not
-  // have, and left a wish that needs both with no way to be filed.
-  const reachesPod = grant!.scopes.some(
-    (scope) => spacesOfScopeRows(scope) === "anywhere"
-  );
   if (input.bindingCount > 0)
     refuse("A key limited to spaces cannot bind channels through a capture.");
   if (!workspaceId)
@@ -371,7 +363,7 @@ export async function fenceCaptureGraphOperations(
       trackRef?: string;
       trackId?: string;
     }): void => {
-      if (!reachesPod && (o.projectRef || o.trackRef || o.trackId))
+      if (o.projectRef || o.trackRef || o.trackId)
         outside("A new project or a goal");
     };
     // Where a config step lands: its own space, else the graph's (pinned).
@@ -443,10 +435,7 @@ export async function fenceCaptureGraphOperations(
         break;
       case "create_link":
       case "remove_link": {
-        if (
-          !reachesPod &&
-          (op.toTrackId || ("toTrackRef" in op && op.toTrackRef))
-        )
+        if (op.toTrackId || ("toTrackRef" in op && op.toTrackRef))
           outside("A goal");
         for (const ref of [
           "fromRef" in op ? op.fromRef : undefined,
@@ -555,14 +544,7 @@ export async function fenceCaptureGraphOperations(
         break;
       case "create_project":
       case "create_track":
-        if (!reachesPod) outside("A project or a goal");
-        await check(
-          space,
-          {},
-          op.op === "create_track" && op.projectId
-            ? { projectId: op.projectId }
-            : {}
-        );
+        outside("A project or a goal");
         break;
       default:
         // update_rule, and any arm added later: refused until someone decides
