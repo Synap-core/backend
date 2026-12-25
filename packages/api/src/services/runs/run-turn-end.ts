@@ -1262,7 +1262,9 @@ export function aiTurnHold(p: {
 }
 
 /** {@link PodAiPull}, read; a failed read is `unknown` (and logged). */
-async function readPodAiPull(log: Record<string, unknown>): Promise<PodAiPull> {
+export async function readPodAiPull(
+  log: Record<string, unknown>
+): Promise<PodAiPull> {
   try {
     const { availability, sync } = await readPodAiAvailability();
     if (sync?.outcome !== "ok" || !availability) return "unknown";

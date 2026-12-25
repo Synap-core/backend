@@ -24,6 +24,7 @@
  */
 
 import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../__tests__/inert-proposal-rules.js";
 import {
   describe,
   it,
@@ -285,6 +286,9 @@ describe("session attention notifications", () => {
     await h.client!.exec(pgliteWaitsDdl());
     // The rule's effect and its words, as apps/api registers them at boot.
     registerReactionEffect(notifyReactionEffect);
+    // W1 S2's built-ins hear these moves too; their effects are not under
+    // test here (`inert-proposal-rules.ts`).
+    registerInertProposalRules();
     registerCriteriaUnmetNotice();
     // The derived DDL carries no column defaults; the real table defaults
     // `status` to 'unread' (0000 baseline) — the dedupe reads OPEN rows only.

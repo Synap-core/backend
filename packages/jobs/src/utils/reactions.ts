@@ -310,6 +310,29 @@ export type ReactionDo =
    * asks' own doors move them.
    */
   | { effect: "settle_merged_asks" }
+  // ── W1 S2 (areas `proposals`, `imports`): the hand-wired proposal reactors,
+  // declared. Each is an act: what it moves goes through that thing's own door.
+  /**
+   * A decided proposal settles (api `settle-proposal-effect.ts`): its bell
+   * rows are actioned (THE bell-settle door) and, for an approval, a
+   * rejection or a withdrawal, the room it came from is told (one
+   * `proposal-reviewed-notify` job, its id derived from the move).
+   */
+  | { effect: "settle_proposal" }
+  /**
+   * The undecided proposals the move made moot are retired, with their
+   * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
+   * leave the bell (api `retire-moot-effect.ts`). Its target is the
+   * thing that moved; the proposals' own door moves them.
+   */
+  | { effect: "retire_moot" }
+  /**
+   * A declined proposal's import run closes when every proposal of it was
+   * declined, or reaches `commit` when another one was applied (api
+   * `close-declined-import-run-effect.ts`): the run's own rules, through the
+   * close door and the run's stage door.
+   */
+  | { effect: "close_declined_import_run" }
   // ── W1 S4 (the hand-wired notice and access reactors). All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }
@@ -404,6 +427,12 @@ export interface ReactionDeclaration {
    * depth (W1 S3): it moves no status, so it cannot extend a chain.
    */
   underChainGuard?: false;
+  /**
+   * `true`: plumbing with nothing to tell a person about one subject (a rule
+   * that hears every move). It still runs and is still listed in the rules;
+   * a subject's status panel leaves it out.
+   */
+  quiet?: true;
   /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.

@@ -178,6 +178,12 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "hands your answer to what asked the question, which acts on it";
     case "settle_merged_asks":
       return "passes what you did on to the other sessions that asked for it";
+    case "settle_proposal":
+      return "leaves your bell, and the room it came from hears the decision";
+    case "retire_moot":
+      return "closes the requests about it that the change made unnecessary";
+    case "close_declined_import_run":
+      return "closes its import run when you declined every proposal of it (or commits the run when another was applied)";
     case "push_needs_you":
       return "is pushed to the person it was handed to";
     case "lift_access_block":

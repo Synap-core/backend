@@ -159,6 +159,7 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import {
   ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
   AnswerNotActedYetError,
@@ -214,6 +215,9 @@ beforeAll(async () => {
   // The rules' effects, as apps/api registers them at boot.
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   // An answer also reaches the re-check rule (W1 S4), as at boot.
   registerReactionEffect(recheckAnswerReactionEffect);
   registerReactionEffect(quietRoomReactionEffect);

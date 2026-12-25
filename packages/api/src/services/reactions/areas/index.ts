@@ -6,8 +6,10 @@
  */
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import type { ReactionArea } from "@synap/jobs/utils/reactions.js";
+import { IMPORTS_REACTION_EFFECTS } from "./imports.js";
 import type { ReactionNoticeDeclaration } from "../notify-effect.js";
 import { ACCESS_REACTION_EFFECTS } from "./access.js";
+import { GOALS_REACTION_NOTICES } from "./goals.js";
 import { PROPOSALS_REACTION_EFFECTS } from "./proposals.js";
 import { QUESTIONS_REACTION_EFFECTS } from "./questions.js";
 import {
@@ -24,6 +26,7 @@ export const REACTION_EFFECTS_BY_AREA: {
   sessions: SESSIONS_REACTION_EFFECTS,
   questions: QUESTIONS_REACTION_EFFECTS,
   things: THINGS_REACTION_EFFECTS,
+  imports: IMPORTS_REACTION_EFFECTS,
   access: ACCESS_REACTION_EFFECTS,
   shared: SHARED_REACTION_EFFECTS,
 };
@@ -36,4 +39,5 @@ export const REACTION_AREA_EFFECTS: readonly ReactionEffect[] = Object.values(
 /** Every area's notices, registered in the same loop. */
 export const REACTION_AREA_NOTICES: readonly ReactionNoticeDeclaration[] = [
   ...SESSIONS_REACTION_NOTICES,
+  ...GOALS_REACTION_NOTICES,
 ];
