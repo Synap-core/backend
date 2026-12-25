@@ -29,19 +29,24 @@ import {
 import {
   channels,
   ChannelType,
-  events,
   proposals,
   ProposalStatus,
   users,
   workspaces,
 } from "@synap/database/schema";
+import { readEvents } from "@synap/database/read-events";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { EXTERNAL_DISPATCH_SOURCE } from "../connectors/external-dispatch-constants.js";
-import { NotificationService } from "../notifications/NotificationService.js";
 import { keepRowAsRecorded } from "../routers/proposals/failure-classification.js";
 import { createPendingProposal } from "../utils/permission-check.js";
+import {
+  registerReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./reactions/notify-effect.js";
 
 const logger = createLogger({ module: "delivery-settings" });
 
@@ -270,8 +275,10 @@ export async function askToAllowTargetOnce(args: {
 }
 
 /**
- * Tell the space's owner about the FIRST AI post that went to a target. Runs
- * after the post went out: never throws.
+ * Owe the space's owner the news of the FIRST AI post that went to a target:
+ * the claim and the fact commit together, and the built-in rule
+ * `builtin:first-outside-post-told` tells them ({@link firstOutsidePostNotice}).
+ * Runs after the post went out: never throws.
  */
 export async function noticeFirstOutsidePost(args: {
   workspaceId: string;
@@ -280,30 +287,61 @@ export async function noticeFirstOutsidePost(args: {
   content: string;
 }): Promise<void> {
   try {
-    const ownerId = await new WorkspaceRepository(
-      await getDb(),
-      eventRepository
-    ).claimFirstDeliveryPost(
-      args.workspaceId,
-      deliveryTargetKey(args.provider, args.channelRef)
-    );
-    if (!ownerId) return;
-    await NotificationService.create({
-      type: "ai.proactive.insight",
-      workspaceId: args.workspaceId,
-      userId: ownerId,
-      sourceType: "proactive_message",
-      data: {
-        title: `First AI post to ${await targetLabel(args.provider, args.channelRef)}`,
-        body: args.content.slice(0, 200),
-      },
+    const owed = await (
+      await getDb()
+    ).transaction(async (tx) => {
+      const ownerId = await new WorkspaceRepository(
+        tx,
+        eventRepository
+      ).claimFirstDeliveryPost(
+        args.workspaceId,
+        deliveryTargetKey(args.provider, args.channelRef)
+      );
+      if (!ownerId) return null;
+      return oweEvent(tx, {
+        subjectType: "workspace",
+        action: "first_posted_outside",
+        subjectId: args.workspaceId,
+        userId: ownerId,
+        workspaceId: args.workspaceId,
+        data: {
+          provider: args.provider,
+          channelRef: args.channelRef,
+          excerpt: args.content.slice(0, 200),
+        },
+        delivery: "full",
+      });
     });
+    if (owed) await dispatchOwed(owed);
   } catch (err) {
     logger.warn(
       { err, workspaceId: args.workspaceId },
       "first outside post: the owner could not be told"
     );
   }
+}
+
+/** The words of that news. */
+export const firstOutsidePostNotice: ReactionNoticeBuilder = async ({
+  transition,
+}) => {
+  if (!isReactionFact(transition)) return null;
+  const { provider, channelRef, excerpt } = transition.data;
+  if (typeof provider !== "string" || typeof channelRef !== "string") {
+    return null;
+  }
+  return {
+    sourceType: "proactive_message",
+    data: {
+      title: `First AI post to ${await targetLabel(provider, channelRef)}`,
+      body: typeof excerpt === "string" ? excerpt : "",
+    },
+  };
+};
+
+/** Let the built-in rule send it. Called once at boot by apps/api. */
+export function registerFirstOutsidePostNotice(): void {
+  registerReactionNotice("ai.proactive.insight", firstOutsidePostNotice);
 }
 
 /** One AI post of a space that left the pod, or asked to. */
@@ -322,21 +360,23 @@ export async function outsidePostsSince(
   since: Date
 ): Promise<OutsidePost[]> {
   const [sent, asked] = await Promise.all([
-    db
-      .select({
-        postId: drizzleSql<string>`${events.data} ->> 'deliveryPostId'`,
-        at: events.timestamp,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.userId, userId),
-          eq(events.workspaceId, workspaceId),
-          eq(events.source, EXTERNAL_DISPATCH_SOURCE),
-          gte(events.timestamp, since),
-          drizzleSql`${events.data} ->> 'deliveryPostId' IS NOT NULL`
+    readEvents({ since }, (ev) =>
+      db
+        .select({
+          postId: drizzleSql<string>`${ev.c.data} ->> 'deliveryPostId'`,
+          at: ev.c.timestamp,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.userId, userId),
+            eq(ev.c.workspaceId, workspaceId),
+            eq(ev.c.source, EXTERNAL_DISPATCH_SOURCE),
+            drizzleSql`${ev.c.data} ->> 'deliveryPostId' IS NOT NULL`
+          )
         )
-      ),
+    ),
     db
       .select({
         postId: drizzleSql<string>`${proposals.data} -> 'delivery' ->> 'postId'`,

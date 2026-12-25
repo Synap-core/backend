@@ -24786,6 +24786,26 @@ declare const OperationalEventTypes: {
 		readonly type: "workspace.delete.completed";
 		readonly waitable: false;
 	};
+	readonly WORKSPACE_FIRST_POSTED_OUTSIDE: {
+		readonly class: "fact";
+		readonly description: "An AI post of a space went to an outside channel for the first time.";
+		readonly domain: "Workspaces";
+		readonly label: "First AI post to an outside channel";
+		readonly payload: import("zod").ZodObject<{
+			channelRef: import("zod").ZodString;
+			excerpt: import("zod").ZodString;
+			provider: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspace";
+		};
+		readonly type: "workspace.first_posted_outside.completed";
+		readonly waitable: false;
+		readonly webhookOptIn: true;
+	};
 	readonly WORKSPACE_MEMBERS_ADDED: {
 		readonly class: "fact";
 		readonly description: "Repository echo of a space member added.";

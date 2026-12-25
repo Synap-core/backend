@@ -614,6 +614,7 @@ export {
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
+export { registerFirstOutsidePostNotice } from "./services/delivery-settings.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.

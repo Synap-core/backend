@@ -1018,6 +1018,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
         // notice re-derives the verdict from `session_evaluations`.
         api.registerCriteriaUnmetNotice();
+        // A space's first AI post to an outside channel, told to its owner.
+        api.registerFirstOutsidePostNotice();
         // The relations' declarations (a parent's roll-up, pod default 1)
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.

@@ -619,10 +619,11 @@ export function factReactionMatches(
 /**
  * What an ACT may target: anything a status door moves, and the rows an act
  * reaches through their own doors without moving a status (an access
- * request's block lifted, a document told). A MOVE targets only the former.
+ * request's block lifted, a document told, a space's owner told). A MOVE
+ * targets only the former.
  */
 export type ReactionActTargetType =
-  TransitionSubjectType | "access_request" | "document";
+  TransitionSubjectType | "access_request" | "document" | "workspace";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;
