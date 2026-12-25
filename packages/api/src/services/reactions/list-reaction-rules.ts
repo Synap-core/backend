@@ -178,6 +178,22 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "hands your answer to what asked the question, which acts on it";
     case "settle_merged_asks":
       return "passes what you did on to the other sessions that asked for it";
+    case "push_needs_you":
+      return "is pushed to the person it was handed to";
+    case "lift_access_block":
+      return "unblocks the sessions that were waiting on it";
+    case "tell_unblocked":
+      return "frees what waited on it, and its owner is told";
+    case "recheck_answer":
+      return "has the output or criterion it named checked again";
+    case "grade_ended_run":
+      return "has its criteria graded, when the pod ran it";
+    case "write_closing_report":
+      return "gets its closing report written into its document";
+    case "wake_session_news":
+      return "wakes the agents waiting to hear about it";
+    case "run_goal_loop":
+      return "moves its goal on, if it was part of one: the next run or a retry is proposed";
     case "bind_session":
       return "is filed in your Pod care session, if it has no session yet";
     case "converge_asks":

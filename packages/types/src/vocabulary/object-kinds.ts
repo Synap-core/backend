@@ -933,7 +933,7 @@ export function toChipLabel(raw: string | null | undefined, max = 42): string {
   const urlMatch = s.match(/^https?:\/\/([^/\s]+)(\/[^?#\s]*)?/i);
   if (urlMatch) {
     const host = urlMatch[1].replace(/^www\./, "");
-    const path = (urlMatch[2] ?? "").replace(/\/+$/, "");
+    const path = (urlMatch[2] ?? "").replace(/(?<!\/)\/+$/, "");
     const tail = path ? (path.split("/").filter(Boolean).pop() ?? "") : "";
     s = tail ? `${host}/${tail}` : host;
   }

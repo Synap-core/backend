@@ -95,7 +95,7 @@ async function pingService(webhookUrl: string): Promise<{
 }> {
   const start = Date.now();
   try {
-    const res = await fetch(`${webhookUrl.replace(/\/+$/, "")}/health`, {
+    const res = await fetch(`${webhookUrl.replace(/(?<!\/)\/+$/, "")}/health`, {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
       method: "GET",
       headers: { Accept: "application/json" },

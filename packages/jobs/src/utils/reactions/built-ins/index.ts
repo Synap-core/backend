@@ -5,6 +5,7 @@
  * the wrong area's file does not build either (`BuiltInReaction<A>`).
  */
 import type { BuiltInReaction, ReactionArea } from "../../reactions.js";
+import { ACCESS_REACTIONS } from "./access.js";
 import { PROPOSALS_REACTIONS } from "./proposals.js";
 import { QUESTIONS_REACTIONS } from "./questions.js";
 import { SESSIONS_REACTIONS } from "./sessions.js";
@@ -15,12 +16,12 @@ export const BUILT_INS_BY_AREA: {
 } = {
   sessions: SESSIONS_REACTIONS,
   proposals: PROPOSALS_REACTIONS,
-  // No built-in rule yet: the goal loop's session half (W1 S3) lands here.
+  // No built-in rule yet: the goal loop's session half is in `sessions`
+  // (W1 S3); its `track.update` half is still a reactor (W2).
   goals: [],
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,
   // No built-in rule yet: a declined import (W1 S2) lands here.
   imports: [],
-  // No built-in rule yet: an access block lifted (W1 S4) lands here.
-  access: [],
+  access: ACCESS_REACTIONS,
 };

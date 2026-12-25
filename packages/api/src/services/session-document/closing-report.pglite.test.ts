@@ -1,7 +1,8 @@
 /**
  * The closing report, driven END TO END on PGlite from the close event.
  *
- * Real: `closingReportReactor.handler` → `writeClosingReport` → the session
+ * Real: the rule's effect (`closingReportReactionEffect`, plan then apply)
+ * → `writeClosingReport` → the session
  * row, `loadSessionEvaluationSummary` (real `session_evaluations` rows, human
  * wins), `listSessionOutputs` (real artifacts + produced links), the decided-
  * proposal read, and the ONE section door `upsertSessionDocumentSection`
@@ -143,11 +144,8 @@ vi.mock("../../utils/permission-check.js", async () => {
 
 import { runWithActingAgent } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_CLOSE_ACTION,
-} from "../focus-sessions/close-event.js";
-import { closingReportReactor } from "./closing-report-reactor.js";
+import { runSessionRule } from "../../__tests__/session-rule.js";
+import { closingReportReactionEffect } from "../reactions/closing-report-effect.js";
 import {
   upsertSessionDocumentSection,
   readSessionDocument,
@@ -232,16 +230,7 @@ async function decide(sessionId: string, status: string, name: string) {
 }
 
 const close = (sessionId: string) =>
-  closingReportReactor.handler(
-    {
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      action: FOCUS_SESSION_CLOSE_ACTION,
-      subjectId: sessionId,
-      userId: USER,
-      data: { sessionId },
-    } as never,
-    {} as never
-  );
+  runSessionRule(closingReportReactionEffect, sessionId, USER);
 
 async function doc(sessionId: string) {
   return readSessionDocument({ sessionId, userId: USER });
@@ -405,7 +394,8 @@ describe("closing report — close event → session document", () => {
   it("a FAILED write is recorded on the session, never reported as written", async () => {
     const id = await newSession({ criteria: CRITERIA });
     h.failUploads = true;
-    await expect(close(id)).resolves.toBeUndefined();
+    // Thrown, so the rule logs `failed` and is retried (never swallowed).
+    await expect(close(id)).rejects.toThrow(/storage is down/);
     const m = await metadata(id);
     expect(m.closingReport.status).toBe("failed");
     expect(m.closingReport.reason).toMatch(/storage is down/);

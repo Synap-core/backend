@@ -126,7 +126,7 @@ export function renderRenderableFallback(
   );
   const trimmed = rendered
     .replace(/^[\s:—–-]+/, "")
-    .replace(/[\s:—–-]+$/, "")
+    .replace(/(?<![\s:—–-])[\s:—–-]+$/, "")
     .trim();
   return trimmed.length > 0 ? trimmed : input.name;
 }

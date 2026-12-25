@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   controlsOf,
+  menuItemsOf,
   usedByView,
   type ConnectionAction,
 } from "./connection-model";
@@ -11,6 +12,7 @@ const GRANTED: Record<string, ConnectionAction[]> = {
   "account broken": ["reconnect", "disconnect"],
   key: ["remove"],
   "hook healthy": ["rotate", "pause", "remove"],
+  "hook plain": ["adopt", "rotate", "pause", "remove"],
   "hook paused": ["rotate", "resume", "remove"],
   feed: ["remove"],
   "not the owner": [],
@@ -53,6 +55,20 @@ describe("controlsOf", () => {
   });
 });
 
+describe("adopt", () => {
+  it("is the first move in the ⋯ of a plain hook, and not destructive", () => {
+    const c = controlsOf(GRANTED["hook plain"]!);
+    expect(c.filled).toBeNull();
+    expect(c.menu.map((m) => m.action)).toEqual([
+      "adopt",
+      "rotate",
+      "pause",
+      "remove",
+    ]);
+    expect(c.menu[0]!.destructive).toBe(false);
+  });
+});
+
 describe("usedByView", () => {
   it("tells a failed read from an empty one", () => {
     expect(usedByView({ status: "unavailable" })).toBe("unavailable");
@@ -63,5 +79,19 @@ describe("usedByView", () => {
         items: [{ id: "1", name: "a", kind: "tool" }],
       })
     ).toBe("items");
+  });
+});
+
+describe("menuItemsOf", () => {
+  const noop = () => {};
+  it("draws only the moves the server offered AND the page can do", () => {
+    const c = controlsOf(GRANTED["hook healthy"]!);
+    expect(
+      menuItemsOf(c, { rotate: noop, remove: noop }).map((m) => m.action)
+    ).toEqual(["rotate", "remove"]);
+  });
+  it("a move the server did not offer is never drawn, whatever the page can do", () => {
+    const c = controlsOf(GRANTED["not the owner"]!);
+    expect(menuItemsOf(c, { disconnect: noop, remove: noop })).toEqual([]);
   });
 });

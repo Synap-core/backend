@@ -32,6 +32,7 @@ import {
   followOutcomeOf,
   firstSyncView,
   firstSyncPollMs,
+  followAnswer,
   FIRST_SYNC_LATE_MS,
   vaultKeyCall,
   vaultView,
@@ -1061,5 +1062,81 @@ describe("connectStepView", () => {
     expect(
       installProposalOf({ proposalId: null, connect: null, seen: "s" })
     ).toBe("s");
+  });
+});
+
+describe("Follow events", () => {
+  it("GitHub's grid offers a pod admin the follow step; a member is refused with no door", () => {
+    expect(followAnswer("github", true, null)).toEqual({
+      service: "github",
+      refused: false,
+      href: "/sources/add?step=follow&service=github",
+    });
+    expect(followAnswer("github", false, null)).toEqual({
+      service: "github",
+      refused: true,
+    });
+  });
+
+  it("no other service, and no service at all, offers it", () => {
+    expect(followAnswer("slack", true, null)).toBeNull();
+    expect(followAnswer(null, true, null)).toBeNull();
+  });
+
+  it("the follow step is a pod admin's and needs GitHub", () => {
+    expect(readFlow(q("step=follow&service=github"), admin)).toEqual({
+      step: "follow",
+      intent: null,
+      service: "github",
+    });
+    expect(readFlow(q("step=follow&service=github"), member).step).toBe("grid");
+    expect(readFlow(q("step=follow&service=slack"), admin).step).toBe("grid");
+    expect(readFlow(q("step=follow"), admin).step).toBe("grid");
+  });
+
+  it("Back from the follow step returns to GitHub's tools", () => {
+    expect(backHref({ step: "follow", intent: null, service: "github" })).toBe(
+      "/sources/add?service=github"
+    );
+    expect(stepPosition("follow")).toEqual({ n: 2, total: 3 });
+  });
+});
+
+describe("one record kind (?intake=record.<kind>)", () => {
+  const tools = [
+    offer({ key: "tunes", intakes: ["record"], recordKinds: ["playlist"] }),
+    offer({ key: "books", intakes: ["record"], recordKinds: ["book"] }),
+    offer({ key: "slack", intakes: ["message"], recordKinds: [] }),
+  ];
+  it("keeps the whole key, from the link and through the steps", () => {
+    const flow = readFlow(q("intake=record.playlist"), admin);
+    expect(flow.intent).toBe("record.playlist");
+    const door = offerDoor(
+      offer({
+        key: "tunes",
+        state: "installed",
+        connect: "broker",
+        providerId: "tunes",
+      }),
+      flow.intent
+    );
+    const href = "href" in door ? door.href : "";
+    expect(href).toContain("intent=record.playlist");
+    expect(readFlow(q(href.split("?")[1]!), admin).intent).toBe(
+      "record.playlist"
+    );
+  });
+  it("drops a key that names no kind", () => {
+    expect(readFlow(q("intake=record."), admin).intent).toBeNull();
+  });
+  it("shows only the tools that bring the kind", () => {
+    expect(
+      gridTools(tools, { intake: "record.playlist", query: "" }).map(
+        (o) => o.key
+      )
+    ).toEqual(["tunes"]);
+  });
+  it("opens the Sources list on the type, which is all it filters by", () => {
+    expect(sourcesOfIntake("record.playlist")).toBe("/sources?kind=record");
   });
 });

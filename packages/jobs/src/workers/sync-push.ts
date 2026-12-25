@@ -226,7 +226,7 @@ async function pushToPeer(
     };
 
     // POST to peer
-    const url = `${peer.peerPodUrl.replace(/\/+$/, "")}/api/sync/receive`;
+    const url = `${peer.peerPodUrl.replace(/(?<!\/)\/+$/, "")}/api/sync/receive`;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "X-Source-Pod-Id": SOURCE_POD_ID,

@@ -308,6 +308,8 @@ export const vocabularySentencesEn = {
   // or chip, and after a verb in a sentence.
   "vocabulary.place.pod.heading": "Everywhere in your pod",
   "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.podPlace.heading": "Your pod (outside any space)",
+  "vocabulary.place.podPlace.phrase": "in your pod, outside any space",
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",

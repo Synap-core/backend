@@ -21,7 +21,7 @@ import type { RendererBundleChange } from "../renderables/renderer-bundle.js";
 /**
  * What the comparison says about one field:
  *   updates — the catalog changed it and the pod did not: it takes the
- *             catalog's value (on its own at the next start, or now on apply);
+ *             catalog's value once a person says yes;
  *   yours   — the pod changed it and the catalog did not: nothing to decide;
  *   both    — both changed it, to different values: a person chooses;
  *   same    — nothing differs, or the pod's edit equals the catalog's value.
@@ -38,8 +38,7 @@ export type PackageFieldState = (typeof PACKAGE_FIELD_STATES)[number];
  * What an update needs from a person, the group it is listed under:
  *   consent — it would change existing records (a space update's data change);
  *   choice  — at least one field changed on both sides;
- *   review  — only catalog changes. Compared field by field it applies on its
- *             own at the next start; a whole package waits for a person's yes;
+ *   review  — only catalog changes: a person's yes is all it waits for;
  *   nothing — the catalog moved, but every field is the same or the pod's own.
  * Ordered most to least urgent; `derivePackageUpdateNeeds` is the one rule.
  */
@@ -225,12 +224,25 @@ export interface PackageUpdatePart {
   choices?: PackageUpdateItemChoice[];
 }
 
+/**
+ * The most boxes one answer may name. A page sends EVERY box it showed, over
+ * all the spaces of a template (up to 500 of each sort in each space), so a
+ * low cap refuses every yes. This one only bounds the request: both lists at
+ * their longest stay under the 10 MB a pod reads.
+ */
+export const PACKAGE_UPDATE_BOXES_MAX = 20_000;
+const boxIds = (longest: number) =>
+  z
+    .array(z.string().min(1).max(longest))
+    .max(PACKAGE_UPDATE_BOXES_MAX)
+    .optional();
+
 export const answerPackageUpdatePartInputSchema = z.object({
   id: z.string().min(1).max(64),
   answer: z.enum(["yes", "no"]),
   /** The `choices` they ticked, and those that were on their page. */
-  acceptItems: z.array(z.string().max(64)).max(1000).optional(),
-  shownItems: z.array(z.string().max(64)).max(1000).optional(),
+  acceptItems: boxIds(64),
+  shownItems: boxIds(64),
 });
 export type AnswerPackageUpdatePartInput = z.input<
   typeof answerPackageUpdatePartInputSchema
@@ -269,6 +281,11 @@ export interface PackageUpdateList {
    * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
    */
   spacesToName?: SpaceToName[];
+  /**
+   * How many more items have a new version but are not this person's to
+   * update: in a private space, or somebody's own. Only their number is told.
+   */
+  waitingForOthers?: number;
   /**
    * Every installed package with its verdict (`packageHasUpdate`), the ones
    * with no update included: what a reader lists as "up to date" or "can't
@@ -385,6 +402,11 @@ export interface PackageUpdateField {
   merged?: string | null;
   /** `both` text fields only: the two edits touch the same lines. */
   overlap?: boolean;
+  /**
+   * `yours` only: a person said no to the catalog's value, and the catalog
+   * has the same since. Folded, still theirs to take.
+   */
+  saidNo?: true;
 }
 
 /**
@@ -496,7 +518,10 @@ export interface PackageUpdatePlan {
   forAdmin?: string[];
   /** With `forAdmin`: what was already said of the two halves. */
   answered?: { owner?: "yes"; admin?: "yes" | "no" };
-  /** With `forAdmin`: why an update both answered did not finish. */
+  /**
+   * Why the last update did not finish, in one sentence (the automations that
+   * are missing by name); with `forAdmin`, why one both answered did not.
+   */
   unfinished?: string;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
@@ -505,6 +530,8 @@ export interface PackageUpdatePlan {
    * recommendation; a person decides.
    */
   recommended?: Record<string, PackageUpdateChoiceName>;
+  /** As the list's: items of this package that are not this person's. */
+  waitingForOthers?: number;
   counts: PackageFieldCounts;
   needs: PackageUpdateNeeds;
 }
@@ -549,12 +576,12 @@ export const applyPackageUpdateInputSchema = z.object({
    * once they were shown: absent, nothing is changed and the update stays
    * offered until they choose.
    */
-  acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  acceptItems: boxIds(200),
   /**
    * Ids of every box that was on their page. Only one of these, left unticked,
    * is a no; any other stays a question.
    */
-  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  shownItems: boxIds(200),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
@@ -596,8 +623,9 @@ export interface PackageUpdateChange {
 
 /**
  * The receipt of one package update — kept in the pod's event log as a
- * `package.updated` event. `source: 'automatic'` is the start-up pass applying
- * fields nobody edited (D3); `person` is an apply from a door.
+ * `package.updated` event. `person` is a yes from a door, and `appliedBy` who
+ * gave it; `automatic` is a renderer that updated by itself, or a start before
+ * 24 December 2026.
  */
 export interface PackageUpdateReceipt {
   id: string;
@@ -608,6 +636,10 @@ export interface PackageUpdateReceipt {
   toVersion: string | null;
   appliedAt: string;
   source: "person" | "automatic";
+  /** Who said yes. Null when nobody did (`automatic`). */
+  appliedBy: { id: string; name: string | null } | null;
+  /** Applied as one (a capability): no field to name, and no Undo. */
+  whole?: true;
   changes: PackageUpdateChange[];
   /** Undo refuses after this instant (D5: 30 days). */
   undoUntil: string;
@@ -804,8 +836,7 @@ export function derivePackageUpdateNeeds(
 /**
  * What a whole-package update (`comparedBy: "package"`) needs from a person:
  * its consent when it would change existing records, else a look. There are
- * no fields to choose between, and it never applies on its own (a space's
- * template declares parts the start-up pass does not apply unattended).
+ * no fields to choose between.
  */
 export function deriveWholePackageNeeds(dataChanges = 0): PackageUpdateNeeds {
   return dataChanges > 0 ? "consent" : "review";

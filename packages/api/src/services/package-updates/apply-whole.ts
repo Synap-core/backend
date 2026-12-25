@@ -58,7 +58,11 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  asChoiceFor,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 import { spacesWritableBy } from "./space-writers.js";
 import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
@@ -79,6 +83,7 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { recordCapabilitiesApplied } from "./receipts.js";
 import {
   answerMissingAutomations,
   askedOf,
@@ -247,10 +252,41 @@ export async function applyWholeUpdateAsPerson(
   return result;
 }
 
+/**
+ * A person takes the catalog's version for ONE space that differs from it
+ * (`catalog-choice.ts`): its ordinary update, with the same questions and the
+ * same care for what they changed. The space follows the catalog again once
+ * all of it is there (`givenWhole`), and not before.
+ */
+export async function applyCatalogChoice(
+  userId: string,
+  workspaceId: string,
+  slug: string,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
+  const result = await withAdvisoryLock(UPDATE_LOCK, slug, async () => {
+    const chosen = (await listSpacePackages())
+      .filter((p) => p.slug === slug)
+      .flatMap((p) => asChoiceFor(p, workspaceId) ?? [])[0];
+    if (!chosen)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `There is no choice to make about "${slug}" on this space any more.`,
+      });
+    assertUpdateStillWaits(chosen, input.expectedVersion);
+    return applyUnderLock(userId, chosen, input, workspaceId);
+  });
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return result;
+}
+
+/** `chosen`: the one space a person takes the catalog's version for. */
 async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
-  input: WholeInput
+  input: WholeInput,
+  chosen?: string
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
   const guidesOff: GuidesOff[] = [];
@@ -297,7 +333,7 @@ async function applyUnderLock(
       );
     const writable = await spacesWritableBy(
       [userId],
-      [...(await waitingFor())]
+      chosen ? [chosen] : [...(await waitingFor())]
     );
     if (writable.size === 0)
       throw new TRPCError({
@@ -379,6 +415,7 @@ async function applyUnderLock(
               input.acceptItems !== undefined &&
               shown(workspaceId) &&
               answersAll(workspaceId),
+            ...(chosen ? { chosenVersion: input.expectedVersion } : {}),
           }
         );
         if (reply.warning) warnings.push(reply.warning);
@@ -400,9 +437,10 @@ async function applyUnderLock(
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
-    const left = [...(await waitingFor())].filter(
-      (id) => !writable.has(id)
-    ).length;
+    // A choice for one space says nothing of the others.
+    const left = chosen
+      ? 0
+      : [...(await waitingFor())].filter((id) => !writable.has(id)).length;
     if (left > 0)
       warnings.push(
         left === 1
@@ -444,13 +482,16 @@ async function applyUnderLock(
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
+    await recordCapabilitiesApplied(userId, report.applied, {
+      fromVersion: pkg.installedVersion,
+      toVersion: pkg.latestVersion,
+    });
   } else {
     refuseFieldKind(pkg);
   }
 
-  // No receipt: a receipt records field changes to undo, and a whole-package
-  // update changed none (additive, the pod's edits kept). The space records
-  // its own apply (`settings.template`), the capability its stamp.
+  // None to undo: a whole-package update names no field (additive, the pod's
+  // edits kept). The space records its own apply (`settings.template`).
   return {
     status: "applied",
     receipt: null,

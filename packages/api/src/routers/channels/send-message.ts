@@ -793,6 +793,10 @@ export const sendMessageProcedure = protectedProcedure
     //   thread/external: AI active when assignedAgentId (or legacy senderAgentId) is set.
     //   agent_collab: always AI-active.
     //   feed: never AI-driven from user message.
+    //   an app's turn (Hub `POST /chat/turns`) on the person's own thread:
+    //   always AI-active, agent or not — it is a question to their Synap AI,
+    //   answered as /chat/stream answers it. An outside AI's turn keeps the
+    //   rules above.
     const effectiveAgentRef = channel.assignedAgentId ?? channel.senderAgentId;
     const channelKind: "pm" | "group" =
       channel.channelType === ChannelType.PERSONAL ||
@@ -802,7 +806,13 @@ export const sendMessageProcedure = protectedProcedure
     // ── Single-responder AI gate (THREAD / PERSONAL / EXTERNAL — unchanged) ─
     // For these channel types the prior single-agent behaviour is preserved.
     // GROUP and AGENT_COLLAB are handled by the routing engine below.
+    const isOwnAppThread =
+      !!ctx.appTurn &&
+      !ctx.outsideAgentTurn &&
+      channel.channelType === ChannelType.THREAD &&
+      channel.userId === userId;
     const isAiChannel =
+      isOwnAppThread ||
       channel.channelType === ChannelType.AGENT_COLLAB ||
       (channel.channelType === ChannelType.PERSONAL && !!effectiveAgentRef) ||
       (channel.channelType === ChannelType.THREAD && !!effectiveAgentRef) ||

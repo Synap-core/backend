@@ -54,6 +54,7 @@ import {
   type TurnSkillRow,
   type TurnTier,
 } from "./turn-tiers.js";
+import type { ReachSentBy } from "./standing-delivery.js";
 
 /**
  * What the IS asks the turn's skills read for (`fetchApprovedSkills`), pinned
@@ -67,8 +68,7 @@ export type ReachFrom =
   | { kind: "space"; workspaceId: string }
   | { kind: "person"; userId: string };
 
-/** How standing rules get to an agent that connects (W3 adds `prompt`). */
-export type ReachSentBy = "session-start";
+export type { ReachSentBy };
 
 /** How an agent receives know-how. */
 export type ReachDelivery = "turn" | "connects";
@@ -108,7 +108,8 @@ export interface ReachItem {
   draft?: true;
   /**
    * An agent that connects: the pod sends it this rule's words, and when.
-   * `session-start`: in the replies it gets when it starts work (K2 W1).
+   * `session-start`: in the replies it gets when it starts work (K2 W1);
+   * `prompt`: beside every prompt (the bridge); `run`: at each worker run.
    * A record of sending, never of a model following them.
    */
   sentBy?: ReachSentBy;
@@ -146,6 +147,8 @@ export interface AgentReach {
   /** The space the read is for (an outside agent: its focus when none given). */
   workspaceId: string | null;
   personality: { slug: string; name: string } | null;
+  /** An agent that connects: how standing rules get to it (see `ReachItem`). */
+  sentBy?: ReachSentBy;
   /** An agent that connects: when standing rules were last sent to it (ISO). */
   lastSentAt?: string;
   skills: ReachItem[];
@@ -183,7 +186,8 @@ export interface ConnectsSends {
   named: readonly string[];
   /** Parts of the read that failed. */
   unavailable: AgentReach["unavailable"];
-  /** When the pod last sent it anything, and the versions it sent. */
+  /** How it gets them, when it last did that way, and the versions sent. */
+  sentBy: ReachSentBy;
   lastSentAt: Date | null;
   sentVersions: readonly string[];
 }
@@ -303,7 +307,7 @@ function connectsItems(
       sentRules.has(r.id)
         ? {
             reaches: "always",
-            sentBy: "session-start",
+            sentBy: sends!.sentBy,
             ...(edited(r) ? { editedSinceSent: true as const } : {}),
           }
         : why
@@ -726,6 +730,7 @@ async function computeReach(
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
   let lastSentAt: string | undefined;
+  let sentBy: ReachSentBy | undefined;
   if (delivery === "turn") {
     const turn = await reads.turn(personUserId, workspaceId ?? "");
     unavailable = turn.unavailable;
@@ -748,6 +753,7 @@ async function computeReach(
     // A part of the standing read that failed may hide an every-turn skill.
     unavailable = sends?.unavailable ?? [];
     lastSentAt = sends?.lastSentAt?.toISOString();
+    sentBy = sends?.sentBy;
     reached = reachItemsFor({ delivery, rows, workspaceId, sends });
   }
   return {
@@ -757,6 +763,7 @@ async function computeReach(
     workspaceId,
     personality,
     unavailable,
+    ...(sentBy ? { sentBy } : {}),
     ...(lastSentAt ? { lastSentAt } : {}),
     ...reached,
   };
@@ -796,6 +803,7 @@ async function readReachForAgent(input: {
     },
     workspaceId: reach.workspaceId,
     personality: reach.personality,
+    ...(reach.sentBy ? { sentBy: reach.sentBy } : {}),
     ...(reach.lastSentAt ? { lastSentAt: reach.lastSentAt } : {}),
     skills: visible.filter((it) => it.kind === "skill"),
     rules: visible.filter((it) => it.kind === "rule"),

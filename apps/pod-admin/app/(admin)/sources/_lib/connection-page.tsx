@@ -11,29 +11,24 @@
  * sign-in broke; the rest, destructive last, sit behind ⋯).
  *
  * The other kinds keep their body in their own file and carry the shared
- * sections as `extras`; their own header moves (choose a space, rotate…) are
- * still theirs.
+ * sections as `extras` and take the same `actions`: every kind draws its header
+ * moves through `controlsOf` (`ConnectionMenu`, `ReconnectButton`).
  */
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import {
-  addToast,
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-} from "@heroui/react";
-import { MoreHorizontal, Plug } from "lucide-react";
+import { addToast } from "@heroui/react";
+import { Plug } from "lucide-react";
 import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ConnectionExtras } from "../../../_lib/connections/connection-extras";
+import { ConnectionMenu } from "../../../_lib/connections/connection-menu";
 import { CONNECTION_CATALOGS } from "../../../_lib/connections/connection-copy";
 import {
   controlsOf,
@@ -64,7 +59,7 @@ export function ConnectionPage({ id }: { id: string }) {
     retry: false,
   });
   const crumbs = (title: string): Crumb[] => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     { label: title },
   ];
 
@@ -98,7 +93,14 @@ export function ConnectionPage({ id }: { id: string }) {
     );
   }
 
-  const { connection: c, service, usedBy, actions, lastUsedAt } = read.data;
+  const {
+    connection: c,
+    service,
+    usedBy,
+    actions,
+    lastUsedAt,
+    inboundService,
+  } = read.data;
   const serviceCrumb: Crumb | null = service.key.startsWith("address:")
     ? null
     : { label: service.name, href: serviceHref(service.key) };
@@ -116,6 +118,8 @@ export function ConnectionPage({ id }: { id: string }) {
     return (
       <WebhookSourcePage
         row={c}
+        actions={actions}
+        service={inboundService}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
         extras={extras}
@@ -126,6 +130,7 @@ export function ConnectionPage({ id }: { id: string }) {
       <FeedSourcePage
         id={c.id}
         state={c.state}
+        actions={actions}
         serviceCrumb={serviceCrumb}
         extras={extras}
       />
@@ -134,6 +139,7 @@ export function ConnectionPage({ id }: { id: string }) {
     return (
       <GithubAccountPage
         row={c}
+        actions={actions}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
         extras={extras}
@@ -149,7 +155,12 @@ export function ConnectionPage({ id }: { id: string }) {
       />
     );
   return (
-    <SourcePage connectionId={id} serviceCrumb={serviceCrumb} extras={extras} />
+    <SourcePage
+      connectionId={id}
+      actions={actions}
+      serviceCrumb={serviceCrumb}
+      extras={extras}
+    />
   );
 }
 
@@ -172,7 +183,6 @@ export function KeyConnection({
   };
 }) {
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
-  const tc = useT(CONNECTION_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -218,37 +228,14 @@ export function KeyConnection({
             kind: toneOfState(row.state),
             label: tList(`state.${row.state}`),
           },
-          overflow:
-            controls.menu.length > 0 ? (
-              <Dropdown placement="bottom-end">
-                <DropdownTrigger>
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="light"
-                    radius="md"
-                    aria-label={tc("more.label")}
-                    title={tc("more.label")}
-                  >
-                    <MoreHorizontal className="h-4 w-4" aria-hidden />
-                  </Button>
-                </DropdownTrigger>
-                <DropdownMenu aria-label={tc("more.label")}>
-                  {controls.menu.map((m) => (
-                    <DropdownItem
-                      key={m.action}
-                      className={m.destructive ? "text-danger" : undefined}
-                      color={m.destructive ? "danger" : "default"}
-                      onPress={() => m.action === "remove" && setRemoving(true)}
-                    >
-                      {tc(`action.${m.action}`)}
-                    </DropdownItem>
-                  ))}
-                </DropdownMenu>
-              </Dropdown>
-            ) : undefined,
+          overflow: (
+            <ConnectionMenu
+              controls={controls}
+              handlers={{ remove: () => setRemoving(true) }}
+            />
+          ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],

@@ -25,7 +25,9 @@
  *     names and load refs, at most {@link STANDING_SKILLS_NAMED}, the rest
  *     counted;
  *   - the served stamp (`agent_standing_served`), written by the caller once
- *     the words are actually in a reply ({@link stampStandingServed}).
+ *     the words are actually in a reply ({@link stampStandingServed});
+ *   - the one line the MCP `instructions` carry ({@link standingPointerFor}):
+ *     how many rules, never their words, so no stamp.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -174,6 +176,45 @@ export async function standingBlockFor(input: {
 }
 
 /**
+ * The space an agent's standing rules are read in outside a session: the one
+ * the caller pinned, else the agent's focus, else none. Read by orient and the
+ * instructions pointer line.
+ */
+export async function agentStandingSpace(
+  pinned: string | undefined,
+  agentUserId: string | undefined
+): Promise<string | null> {
+  if (pinned || !agentUserId) return pinned ?? null;
+  const { getAgentFocusWorkspaceId } =
+    await import("../agent-identity-service.js");
+  return getAgentFocusWorkspaceId(agentUserId);
+}
+
+/**
+ * The `instructions` line that says rules are waiting, or `undefined` when the
+ * agent is sent none (no agent, one the pod runs, a refused or failed read, no
+ * rule). Counted from the block the agent would be served, under the calling
+ * key's grant: never a second derivation of which rules apply. Never throws.
+ */
+export async function standingPointerFor(input: {
+  agentUserId: string | undefined;
+  personUserId: string;
+  /** The space pinned on the connection, if any. */
+  workspaceId: string | undefined;
+}): Promise<string | undefined> {
+  const block = await standingBlockFor({
+    agentUserId: input.agentUserId,
+    personUserId: input.personUserId,
+    workspaceId: () => agentStandingSpace(input.workspaceId, input.agentUserId),
+  });
+  if (block?.status !== "served" || block.rules.length === 0) return undefined;
+  const n = block.rules.length;
+  return n === 1
+    ? "1 standing rule applies to you: it comes in orient and start_session as standing."
+    : `${n} standing rules apply to you: they come in orient and start_session as standing.`;
+}
+
+/**
  * Record that `version` was SENT to the agent on `channel` (one row per agent
  * and channel). Call it only once the words are in the reply. A failed write
  * is logged and the reply goes out: the agent still has the rules, Know-how
@@ -201,29 +242,73 @@ export async function stampStandingServed(input: {
   }
 }
 
-/** What the pod has sent one agent: the latest time, and every version held. */
+/**
+ * The channel of a `synap_standing` call, from the client's own name
+ * (`X-Synap-Client`): the bridge reads it beside each prompt, a worker at each
+ * run; anyone else asked for it.
+ */
+export function standingChannelOf(
+  clientName: string | undefined
+): AgentStandingChannel {
+  if (clientName?.startsWith("synap-bridge/")) return "prompt";
+  if (clientName?.startsWith("synap-worker/")) return "run";
+  return "on-request";
+}
+
+/** How an agent that connects gets the words, as Know-how says it. */
+export type ReachSentBy = "session-start" | "prompt" | "run";
+
+/** What the pod has sent one agent, on the most frequent way it has. */
 export interface StandingSent {
+  sentBy: ReachSentBy;
   lastSentAt: Date | null;
   sentVersions: string[];
 }
 
-/** The served stamps of one agent, over every channel. */
+/**
+ * The served stamps of one agent, read on its most frequent way: `prompt`,
+ * else `run`, else the start of work (every other channel together). The time
+ * and versions are that way's alone. A frequent way counts only while it is
+ * current: once another channel sent different words after it, the bridge or
+ * worker is taken as gone and the start of work speaks. Never stamped: the
+ * start of work.
+ */
 export async function readStandingSent(
   agentUserId: string
 ): Promise<StandingSent> {
   const rows = await db
     .select({
+      channel: agentStandingServed.channel,
       version: agentStandingServed.version,
       servedAt: agentStandingServed.servedAt,
     })
     .from(agentStandingServed)
     .where(eq(agentStandingServed.agentUserId, agentUserId));
+  const current = (c: "prompt" | "run") => {
+    const own = rows.find((r) => r.channel === c);
+    return (
+      !!own &&
+      !rows.some(
+        (r) =>
+          r.channel !== c &&
+          r.servedAt > own.servedAt &&
+          r.version !== own.version
+      )
+    );
+  };
+  const sentBy: ReachSentBy =
+    (["prompt", "run"] as const).find(current) ?? "session-start";
+  const used =
+    sentBy === "session-start"
+      ? rows
+      : rows.filter((r) => r.channel === sentBy);
   return {
-    lastSentAt: rows.reduce<Date | null>(
+    sentBy,
+    lastSentAt: used.reduce<Date | null>(
       (last, r) => (last && last >= r.servedAt ? last : r.servedAt),
       null
     ),
-    sentVersions: rows.map((r) => r.version),
+    sentVersions: used.map((r) => r.version),
   };
 }
 

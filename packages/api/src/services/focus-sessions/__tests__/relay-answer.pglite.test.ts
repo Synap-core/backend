@@ -684,7 +684,13 @@ describe("the relay door", () => {
 
   it("NOT WHAT I SAID on a routine relay: archived, the slot re-asked to the person, the question open again", async () => {
     const { sessionId, channelId } = await seed();
-    const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    // Filed with its own question, on the slot and in the room.
+    const posed = { ...CHOOSE, prompt: "Which account bills the EU?" };
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,ask}', $2::jsonb) where id = $1`,
+      [sessionId, JSON.stringify(posed)]
+    );
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: posed });
     await relay(sessionId, {
       disposition: "answered",
       messageId: qid,
@@ -699,7 +705,8 @@ describe("the relay door", () => {
     const s = await slot(sessionId);
     expect(s.answer).toBeUndefined();
     expect(s.owner).toBe("human");
-    expect((s.ask as { mode?: string }).mode).toBe("choose");
+    // Asked again as it was asked: the question and its options.
+    expect(s.ask).toMatchObject(posed);
     expect(s.answerHistory).toEqual([
       expect.objectContaining({ via: "relayed", relayedBy: AGENT }),
     ]);

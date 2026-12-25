@@ -14,7 +14,7 @@ export const en = {
   "deferredWrites.showAll":
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
-    "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
+    "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Details.",
   "move.final": "Final",
   "move.label": "Status",
   "session.stage": "Moves to the step",
@@ -230,10 +230,10 @@ export const en = {
   "pack.undoFailed": "Couldn’t undo it. Try again.",
   "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
   "pack.unreadable":
-    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Advanced.",
+    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Details.",
   "pack.readFailed": "This pack’s items couldn’t be read",
   "pack.readFailedHint":
-    "Nothing in it is shown as fine. The raw request is under Advanced.",
+    "Nothing in it is shown as fine. The raw request is under Details.",
   "object.hidden":
     "You can’t open this {obj}, so only what this request would set is shown.",
   "object.hiddenAny":
@@ -318,7 +318,7 @@ export const en = {
   "doc.showLess": "Show less",
   "doc.readWhole": "Read the whole document",
   "doc.truncated":
-    "Only the first {percent}% is drawn here. The whole text is in Advanced, under the request.",
+    "Only the first {percent}% is drawn here. The whole text is in Details, under the request.",
   "record.showAll": "Show all",
   "record.showAllLines": "Show all {lines} lines",
   "record.before": "Before",
@@ -386,7 +386,7 @@ export const fr: Catalog<typeof en> = {
   "deferredWrites.showAll":
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
-    "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
+    "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Détails.",
   "move.final": "Final",
   "move.label": "Statut",
   "session.stage": "Passe à l’étape",
@@ -593,10 +593,10 @@ export const fr: Catalog<typeof en> = {
   "pack.showAll":
     "Afficher {n, plural, one {l’élément} other {les # éléments}}",
   "pack.unreadable":
-    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Avancé.",
+    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Détails.",
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
   "pack.readFailedHint":
-    "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
+    "Rien n’y est présenté comme correct. La demande brute est sous Détails.",
   "object.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
   "object.failed":
@@ -669,7 +669,7 @@ export const fr: Catalog<typeof en> = {
   "doc.showLess": "Afficher moins",
   "doc.readWhole": "Lire tout le document",
   "doc.truncated":
-    "Seuls les {percent} % premiers sont affichés ici. Le texte entier est dans Avancé, sous la demande.",
+    "Seuls les {percent} % premiers sont affichés ici. Le texte entier est dans Détails, sous la demande.",
   "record.showAll": "Tout afficher",
   "record.showAllLines": "Afficher les {lines} lignes",
   "record.before": "Avant",
