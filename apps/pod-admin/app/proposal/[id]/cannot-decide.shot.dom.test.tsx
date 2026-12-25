@@ -105,7 +105,22 @@ const install = () => {
     proposalType: "capability.install",
     data,
     request: { data },
-    review: { changes: [] },
+    // One row per key, as the pod sends them (`buildProposalChanges`).
+    review: {
+      changes: [
+        ["description", "Description", data.description],
+        ["slug", "Slug", data.slug],
+        ["kind", "Kind", data.kind],
+        ["version", "Version", data.version],
+        ["installReach", "Install Reach", data.installReach],
+        ["name", "Name", data.name],
+      ].map(([path, label, after]) => ({
+        path,
+        label,
+        operation: "create",
+        after,
+      })),
+    },
   };
 };
 
@@ -144,7 +159,7 @@ const states = [
     row: () => request(ADMIN),
     locale: "fr",
     shows: [
-      "Vous ne pouvez pas décider cette demande. Un admin de Sales le peut.",
+      "Vous ne pouvez pas décider de cette demande. Un admin de Sales le peut.",
     ],
   },
 ];

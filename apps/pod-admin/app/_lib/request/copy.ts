@@ -218,22 +218,22 @@ export const fr: Catalog<typeof en> = {
   "row.oneAtATimeAsk": "Les questions se répondent une par une",
   "row.approveOne": "Approuver {title}",
   "cannotDecide.admin":
-    "Vous ne pouvez pas décider cette demande. Un admin de {space} le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un admin de {space} le peut.",
   "cannotDecide.editor":
-    "Vous ne pouvez pas décider cette demande. Un éditeur de {space} le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} le peut.",
   "cannotDecide.adminInSession":
-    "Vous ne pouvez pas décider cette demande. Un admin de {space} présent dans sa session le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un admin de {space} présent dans sa session le peut.",
   "cannotDecide.editorInSession":
-    "Vous ne pouvez pas décider cette demande. Un éditeur de {space} présent dans sa session le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} présent dans sa session le peut.",
   "cannotDecide.session":
-    "Vous ne pouvez pas décider cette demande. Seules les personnes de sa session le peuvent.",
+    "Vous ne pouvez pas décider de cette demande. Seules les personnes de sa session le peuvent.",
   "cannotDecide.record":
-    "Vous ne pouvez pas décider cette demande. Elle porte sur quelque chose que vous ne pouvez pas ouvrir.",
+    "Vous ne pouvez pas décider de cette demande. Elle porte sur quelque chose que vous ne pouvez pas ouvrir.",
   "cannotDecide.notShown":
-    "Vous ne pouvez pas décider cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
-  "cannotDecide.unknown": "Vous ne pouvez pas décider cette demande.",
+    "Vous ne pouvez pas décider de cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
+  "cannotDecide.unknown": "Vous ne pouvez pas décider de cette demande.",
   "cannotDecide.unread":
-    "Synap n’a pas pu vérifier si vous pouvez décider cette demande.",
+    "Synap n’a pas pu vérifier si vous pouvez décider de cette demande.",
   "refuse.reasons": "Pourquoi ? L’IA le lit.",
   "refuse.reason.notThisSecret": "Pas ce secret",
   "refuse.reason.notThisSecret.hint":

@@ -517,7 +517,7 @@ describe("a request this person may not decide: why, in place of every button", 
     expect(verbs(html)).toEqual([]);
   });
 
-  const NON = "Vous ne pouvez pas décider cette demande.";
+  const NON = "Vous ne pouvez pas décider de cette demande.";
   it.each([
     ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
     ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
@@ -528,7 +528,7 @@ describe("a request this person may not decide: why, in place of every button", 
     ],
     [
       "not-shown",
-      "Vous ne pouvez pas décider cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
+      "Vous ne pouvez pas décider de cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
     ],
     ["something-new", NON],
   ])("speaks French: %s", (reason, says) => {
