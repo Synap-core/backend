@@ -10,9 +10,13 @@
  * WRITES ONLY "MET". A count that does not reach the bar, or cannot be made, is
  * no news about a check nobody has tried: nothing is written and nobody is
  * told. From the first "met" on the re-check has it, and tells when it falls.
+ * Nor is one that nothing at all would pass ("no invoice is overdue"): it says
+ * nothing of work done, and is left to the run.
  *
- * WHICH: `measure.check` naming the goal, on an open goal, carried by a run
- * that has started (paused and ended ones too), asked today as the run has it.
+ * WHICH: `measure.check` naming the goal, on an open goal, whose latest started
+ * run that carries it is not ACTIVE (paused, stale or ended), asked today as
+ * the run has it. An active run grades itself, and the count is the project's:
+ * an older record could move its step on before it did anything.
  * Never one with any grade on any run of the goal, by a count, a judge or a
  * person, nor one a person decided on the goal. A goal no run has worked on is
  * not here: a grade belongs to a run.
@@ -34,7 +38,9 @@ import { todayInTimeZone } from "@synap-core/types/time";
 import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
+  compareMeasure,
   describeMeasure,
+  type MeasureComparator,
 } from "../capabilities/measure-check.js";
 import {
   UNGRADED,
@@ -63,8 +69,10 @@ async function ungradedChecks(
 ): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
   const result: unknown = await db.execute(drizzleSql`
+    SELECT * FROM (
     SELECT DISTINCT ON (s.track_id, x.c->>'key')
            s.track_id AS "trackId",
+           s.status AS "runStatus",
            s.id AS "sessionId",
            s.user_id AS "userId",
            x.c->>'key' AS "criterionKey",
@@ -96,6 +104,9 @@ async function ungradedChecks(
         WHERE es.track_id = s.track_id AND e.criterion_key = x.c->>'key'
       )
     ORDER BY s.track_id, x.c->>'key', s.created_at DESC
+    ) latest
+    WHERE latest."runStatus" <> 'active'
+    ORDER BY latest."trackId", latest."criterionKey"
     LIMIT ${limit}
   `);
   // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
@@ -106,6 +117,15 @@ async function ungradedChecks(
   const whole = rows.filter((r) => r.trackId !== last);
   const more = rows.length === limit;
   return { checks: more && whole.length > 0 ? whole : rows, more };
+}
+
+/** Would a project where nothing was done pass it? */
+function metByNothing(g: MeasuredGrade): boolean {
+  const { comparator, threshold } = g.params as {
+    comparator?: MeasureComparator;
+    threshold: number;
+  };
+  return compareMeasure(0, comparator ?? "gte", threshold);
 }
 
 /** One check's failure never stops the others. A failed listing THROWS. */
@@ -119,6 +139,7 @@ export async function countUngradedChecks(
   let failed = 0;
   for (const g of checks) {
     if (!stillAsked(g) || decisionOn(g.asked, g.criterionKey)) continue;
+    if (metByNothing(g)) continue;
     checked++;
     try {
       const now = await countNow(g);

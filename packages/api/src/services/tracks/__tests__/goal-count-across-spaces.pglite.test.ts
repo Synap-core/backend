@@ -1297,7 +1297,7 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
       )
     ).rows[0]!.status;
 
-  it.each(["paused", "stale", "closed", "cancelled", "active"])(
+  it.each(["paused", "stale", "closed", "cancelled"])(
     "a %s run that never graded it: nothing while the count finds nothing; met within the hour once it is done",
     async (runStatus) => {
       const w = await work((t) => [paid(t)], { runStatus });
@@ -1352,6 +1352,57 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
     expect(await verdictsOf(w)).toEqual([]);
   });
 
+  it("an active run grades itself: left alone, also beside an older paused one, until it stops", async () => {
+    const w = await work((t) => [paid(t)]);
+    await record(w.projectId, B, "paid");
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       select gen_random_uuid(), user_id, workspace_id, project_id, track_id, 'paused', goal, criteria, expected_outputs, metadata, now() - interval '1 day', now() from focus_sessions where id = $1::uuid`,
+      [w.sessionId]
+    );
+    const grades = async () =>
+      (
+        await q<{ session_id: string }>(
+          `select e.session_id from session_evaluations e join focus_sessions s on s.id = e.session_id where s.track_id = $1`,
+          [w.trackId]
+        )
+      ).rows.map((r) => r.session_id);
+    await hour();
+    expect(await grades()).toEqual([]);
+    await q(`update focus_sessions set status = 'stale' where id = $1`, [
+      w.sessionId,
+    ]);
+    await hour();
+    expect(await grades()).toEqual([w.sessionId]);
+  });
+
+  it("a check that nothing at all would pass is left to the run", async () => {
+    const zero = (t: string, comparator: string) => {
+      const c = noneOverdue(t);
+      return {
+        ...c,
+        key: `zero-${comparator}`,
+        check: { ...c.check, params: { ...c.check.params, comparator } },
+      } as Check;
+    };
+    const w = await work(
+      (t) => [
+        noneOverdue(t),
+        zero(t, "eq"),
+        zero(t, "gte"),
+        { ...paid(t), key: "paid" },
+      ],
+      { runStatus: "paused" }
+    );
+    await hour();
+    expect(await verdictsOf(w)).toEqual([]);
+    await record(w.projectId, B, "paid");
+    await hour();
+    expect((await gradesOf(w.sessionId)).map((g) => g.criterion_key)).toEqual([
+      "paid",
+    ]);
+  });
+
   it("left alone: graded by anybody on another run, decided on the goal, a planned run, a goal that ended, one asked otherwise today", async () => {
     const all: Array<{ sessionId: string }> = [];
     const goal = async (o: Parameters<typeof work>[1] = {}) => {
@@ -1396,7 +1447,7 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
   });
 
   it("graded by the run while the pod counts: one grade, the run's", async () => {
-    const w = await work((t) => [paid(t)]);
+    const w = await work((t) => [paid(t)], { runStatus: "paused" });
     await record(w.projectId, B, "paid");
     h.whileCounting = () =>
       q(
