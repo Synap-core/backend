@@ -133,9 +133,12 @@ import { handOffBackgroundApproval } from "../../services/proposals/approval-run
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
+  failedPlanRecord,
   resumeStoppedOperations,
   stampMaterialized,
+  stampStoppedReceipt,
   stoppedRunRecordOf,
+  type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
 import { partialApplyOf } from "../../services/proposals/member-fixes.js";
 import { stampLanded } from "../../services/proposals/stamp-landed.js";
@@ -1027,13 +1030,21 @@ async function recordPartialApply(args: {
   userId: string;
   err: unknown;
   older: unknown;
+  /** The plan as filed, when the reviewer left some of it out. */
+  reviewed?: ReviewedPlan;
   /** The approve input, kept for a run without the person (`auto-apply-failed.ts`). */
   input: unknown;
 }): Promise<ProposalExecutorResult> {
   const { proposal, userId, err } = args;
   const meta = classifyThrownFailure(err);
   const sentence = safeFailureSentence(err, meta);
-  const materialized = stoppedRunRecordOf(err, meta, sentence, args.older);
+  const materialized = stoppedRunRecordOf(
+    err,
+    meta,
+    sentence,
+    args.older,
+    args.reviewed
+  );
   const errorId = await recordProposalFault({
     proposalId: proposal.id,
     err,
@@ -1220,10 +1231,23 @@ async function applyProposalApprovalInner(
           payload.operations,
           (payload as { materialized?: unknown }).materialized
         );
-    const operationsToMaterialize =
-      !isPlanApproval && dispositions && Object.keys(dispositions).length > 0
-        ? applyGraphDispositions(sourceOperations, dispositions)
-        : sourceOperations;
+    // The plan as filed, when per-item choices drop ops from the run: the
+    // receipt still names every op the reviewer saw.
+    let reviewedPlan: ReviewedPlan | undefined;
+    let operationsToMaterialize = sourceOperations;
+    if (
+      !isPlanApproval &&
+      dispositions &&
+      Object.keys(dispositions).length > 0
+    ) {
+      const keptIndexes: number[] = [];
+      operationsToMaterialize = applyGraphDispositions(
+        sourceOperations,
+        dispositions,
+        keptIndexes
+      );
+      reviewedPlan = { operations: payload.operations, keptIndexes };
+    }
 
     // Per-ENTITY property reconciliation (composite path) — the SAME orchestrator
     // the single-entity entity/create executor uses. For each ACCEPTED
@@ -1467,10 +1491,21 @@ async function applyProposalApprovalInner(
           userId,
           err,
           older: (payload as { materialized?: unknown }).materialized,
+          ...(reviewedPlan ? { reviewed: reviewedPlan } : {}),
           input,
         });
       }
-      if (!(err instanceof CompositePlanApplyError)) throw err;
+      if (!(err instanceof CompositePlanApplyError)) {
+        // An import or a rebuild that stopped (or a twin to answer): the
+        // request stays undecided, and says how far this attempt got.
+        await stampStoppedReceipt({
+          proposalId: proposal.id,
+          err,
+          older: (payload as { materialized?: unknown }).materialized,
+          ...(reviewedPlan ? { reviewed: reviewedPlan } : {}),
+        });
+        throw err;
+      }
       // ALL-OR-NONE failed: every step that had applied was compensated. The
       // proposal is recorded APPROVAL_FAILED (the actionable queue — a retry is
       // allowed) with the per-step reasons and what compensation did, so the
@@ -1503,6 +1538,11 @@ async function applyProposalApprovalInner(
           rejectionReason: safePlanMessage,
           data: {
             ...((proposal.data as Record<string, unknown> | null) ?? {}),
+            materialized: failedPlanRecord(
+              err,
+              reconciledOperations,
+              (payload as { materialized?: unknown }).materialized
+            ),
             failure: failureRecord({ ...planMeta, errorId: planErrorId }),
             planFailure: {
               at: new Date().toISOString(),
@@ -1608,7 +1648,12 @@ async function applyProposalApprovalInner(
     // this. The disposition map is persisted alongside (below) so the
     // partial-apply decision is durable (drives the review UI's post-approve
     // state + the item-scoped flywheel).
-    const compositeMaterialized = buildMaterializedRecord(materializeResult);
+    //
+    // Its `receipt` does name every op of the plan, those left out included.
+    const compositeMaterialized = buildMaterializedRecord(
+      materializeResult,
+      reviewedPlan ? { reviewed: reviewedPlan } : undefined
+    );
 
     // Provenance: record `session --produced--> entity` for every entity this
     // session created (the composite/AI-capture path doesn't flow through the
@@ -2711,6 +2756,9 @@ async function applyProposalApprovalInner(
             agentUserId: proposal.agentUserId,
           })
         : undefined;
+      //
+      // No receipt here: a graph (the only payload with a plan of ops) returned
+      // or threw in the composite branch above and never reaches this dispatch.
       const nextData = failure
         ? {
             ...((proposal.data as Record<string, unknown> | null) ?? {}),
