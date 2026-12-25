@@ -270,7 +270,9 @@ describe("the person's own check", () => {
 
 /** The agent named the check on its question: what follows the answer. */
 describe("a question that names the person's check", () => {
+  const ASKER = randomUUID();
   const NAMED = ask({
+    askedBy: ASKER,
     unblocksTarget: { criterion: "lead-decision-chosen" },
   });
   const slots = async (id: string) =>
@@ -290,6 +292,7 @@ describe("a question that names the person's check", () => {
         data: {
           sessionId,
           unblocksTarget: { criterion: "lead-decision-chosen" },
+          askedBy: ASKER,
           value: { type: "chip", chip: options[0] },
           answeredAt: new Date().toISOString(),
         },
@@ -298,7 +301,17 @@ describe("a question that names the person's check", () => {
     );
 
   it("brings its card once: Pass grades it; until then nothing holds the close", async () => {
-    const id = await session([NAMED]);
+    // A card a failed check left before decision 472bad3b gives way to it.
+    const id = await session([
+      NAMED,
+      {
+        kind: "criterion",
+        label: "Check: old card",
+        criterionKey: "lead-decision-chosen",
+        owner: "human",
+        status: "pending",
+      },
+    ]);
     expect(await tap(id, NAMED.label)).toMatchObject({ status: "answered" });
     await answered(id);
     await answered(id);
@@ -306,6 +319,8 @@ describe("a question that names the person's check", () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
       owner: "human",
+      // The asker's, so it is really put to the person (`isCheckTheAgentKeeps`).
+      askedBy: ASKER,
       criterionKey: "lead-decision-chosen",
       ask: { options: [{ label: "Pass" }, { label: "Fail" }] },
     });

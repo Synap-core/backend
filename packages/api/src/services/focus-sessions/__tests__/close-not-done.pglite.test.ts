@@ -488,12 +488,6 @@ describe("an agent's close is checked against what the session owes", () => {
           statement: "The founder says it reads right",
           check: { kind: "human" },
         },
-        // Escalated: both non-human attempts spent, failing.
-        {
-          key: "judged",
-          statement: "A judge reads it as done",
-          check: { kind: "judge" },
-        },
         // Already graded by the person (fail): the person's call now.
         {
           key: "graded",
@@ -512,8 +506,6 @@ describe("an agent's close is checked against what the session owes", () => {
       ],
     });
     await grade(id, "graded", "fail", { kind: "human" });
-    await grade(id, "judged", "fail", { kind: "judge", attempt: 1 });
-    await grade(id, "judged", "fail", { kind: "judge", attempt: 2 });
     await pendingProposalFor(id, "pack-doc");
 
     const body = await mcpClose({ sessionId: id });
@@ -526,7 +518,6 @@ describe("an agent's close is checked against what the session owes", () => {
       Object.fromEntries(waiting.criteria.map((c) => [c.key, c.waitingOn]))
     ).toEqual({
       "looks-right": "person_check",
-      judged: "escalated",
       graded: "person_graded",
     });
     expect(
@@ -538,6 +529,45 @@ describe("an agent's close is checked against what the session owes", () => {
     expect((body.warnings as string[]).join(" ")).toContain(
       "Awaiting the person's grade or review"
     );
+  });
+
+  it("both attempts spent: the agent closes only with a reason, old card or not (472bad3b)", async () => {
+    const id = await seed({
+      criteria: [
+        {
+          key: "judged",
+          statement: "A judge reads it as done",
+          check: { kind: "judge" },
+        },
+      ],
+      outputs: [
+        {
+          key: "check-judged",
+          kind: "criterion",
+          label: "Check: A judge reads it as done",
+          criterionKey: "judged",
+          owner: "human",
+          status: "pending",
+          blockedReason: "decision",
+        },
+      ],
+    });
+    await grade(id, "judged", "fail", { kind: "judge", attempt: 1 });
+    await grade(id, "judged", "fail", { kind: "judge", attempt: 2 });
+
+    const refused = await mcpClose({ sessionId: id });
+    expect(refused).toMatchObject({
+      reasonCode: "NOT_DONE",
+      unmetCriteria: [{ key: "judged", verdict: "fail", checksSpent: true }],
+      owedByPerson: [],
+    });
+    expect((await rowOf(id)).status).toBe("active");
+
+    const closed = await mcpClose({
+      sessionId: id,
+      reason: "The judge cannot open the recording; the work is merged",
+    });
+    expect(closed.status).toBe("closed");
   });
 
   it("one non-human attempt left: the criterion is still the agent's", async () => {

@@ -627,5 +627,7 @@ function slotAnsweredEventData(
     // What the answer moves, as data (`SlotUnblocksTarget`), read from the
     // slot as it was asked: the hand-back clears it from the stored slot.
     ...(slot.unblocksTarget ? { unblocksTarget: slot.unblocksTarget } : {}),
+    // Who asked: the grade card the answer brings is theirs.
+    ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
   };
 }

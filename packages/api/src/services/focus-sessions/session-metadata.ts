@@ -53,6 +53,11 @@ export const RUN_TURNS_META_KEY = "runTurns";
  * the person's acceptance runs.
  */
 export const HELD_RUN_META_KEY = "heldRun";
+/**
+ * Where the subject stood when the run started, when that was past its first
+ * stage (`writeSessionBirthSubjectMove`): a sentence its kickoff renders.
+ */
+export const START_STANDING_META_KEY = "startStanding";
 
 /**
  * When the owner's message last woke the session's agent (`session-answer.ts`
@@ -109,6 +114,7 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   "automationChainContext",
   RUN_TURNS_META_KEY,
   HELD_RUN_META_KEY,
+  START_STANDING_META_KEY,
   MESSAGE_WAKE_META_KEY,
   HOLDER_WAKE_META_KEY,
   "run",

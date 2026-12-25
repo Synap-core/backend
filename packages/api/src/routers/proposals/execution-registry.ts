@@ -128,7 +128,9 @@ export interface ProposalExecutorDeps {
   ) => Promise<void>;
   resolveMessagingAccountForPlatform: (
     userId: string,
-    platform?: string
+    platform?: string,
+    /** The account the request was filed for: that one, or none. */
+    named?: string | null
   ) => Promise<{ id: string; externalId: string } | null>;
   /** Anything else an executor needs that is cheaper to inject than re-import. */
   [key: string]: unknown;

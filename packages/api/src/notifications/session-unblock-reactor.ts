@@ -299,15 +299,21 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
     });
     if (!move) return;
     if (move.kind === "surface_grade") {
-      const { declaredGradeWhy, fileCriterionSlot, fileDeclaredGradeSlots } =
+      const { fileDeclaredGradeSlots, fileNamedGradeSlot } =
         await import("../services/focus-sessions/evaluations/record.js");
       const named = readCriteria(session.criteria).find(
         (c) => c.key === move.criterionKey
       );
       // A grade declared on an output has its card from the start; a check that
       // names no output had none at all, however it was asked for.
-      if (named && !named.outputKey) {
-        await fileCriterionSlot(sessionId, named, declaredGradeWhy(named));
+      const askedBy = payload.data?.askedBy;
+      if (named && !named.outputKey && typeof askedBy === "string") {
+        await fileNamedGradeSlot({
+          sessionId,
+          userId: session.userId,
+          criterion: named,
+          askedBy,
+        });
       } else {
         await fileDeclaredGradeSlots(sessionId);
       }

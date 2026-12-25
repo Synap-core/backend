@@ -22,7 +22,7 @@ const {
   queue,
 } = vi.hoisted(() => ({
   surfaceMock: vi.fn(async (_id: unknown) => ({ filed: [], outputs: null })),
-  cardMock: vi.fn(async (..._p: unknown[]) => true),
+  cardMock: vi.fn(async (_p: unknown) => true),
   recheckMock: vi.fn(async (_p: unknown) => ({})),
   evidenceMock: vi.fn(async (_p: unknown) => ({ satisfied: [] })),
   gradeMock: vi.fn(async (_p: unknown) => ({})),
@@ -46,7 +46,7 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     fileDeclaredGradeSlots: surfaceMock,
-    fileCriterionSlot: cardMock,
+    fileNamedGradeSlot: cardMock,
   })
 );
 vi.mock(
@@ -205,13 +205,20 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
   });
 
   it("a human criterion target: the grade card is surfaced", async () => {
-    await run(answered({ unblocksTarget: { criterion: "contract-signed" } }));
-    // It names no output, so no card of it was declared: its own is filed.
-    expect(cardMock).toHaveBeenCalledWith(
-      SESSION,
-      expect.objectContaining({ key: "contract-signed" }),
-      expect.stringContaining("The contract is signed")
+    await run(
+      answered({
+        unblocksTarget: { criterion: "contract-signed" },
+        askedBy: "agent-1",
+      })
     );
+    // It names no output, so no card of it was declared: its own is filed, as
+    // the asker's.
+    expect(cardMock).toHaveBeenCalledWith({
+      sessionId: SESSION,
+      userId: OWNER,
+      criterion: expect.objectContaining({ key: "contract-signed" }),
+      askedBy: "agent-1",
+    });
     expect(surfaceMock).not.toHaveBeenCalled();
   });
 

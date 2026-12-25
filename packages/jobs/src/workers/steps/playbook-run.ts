@@ -11,6 +11,8 @@ import {
   events,
   focusSessions,
   countWorkerPendingApprovals,
+  subjectKeptPrivate,
+  subjectReachInSpace,
   WORKER_HELD_OUTPUT_KEY,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
@@ -107,6 +109,48 @@ async function backStampEventSession(
       "playbook_run: could not back-stamp events.session_id (provenance only — the run is unaffected)"
     );
   }
+}
+
+/**
+ * The subject when the run floor does not admit it: usable all the same
+ * (`subjectReachInSpace`), or not, and why. The reason goes on the run, which
+ * everybody of the space reads: it never names the record. No such record:
+ * null.
+ */
+async function subjectOfAnotherSpace(
+  id: string,
+  at: { workspaceId: string; ownerId: string }
+): Promise<
+  { usable: { id: string; properties: unknown } } | { why: string } | null
+> {
+  if (!isUuid(id)) return null;
+  const [entity] = await db
+    .select({
+      id: entities.id,
+      type: entities.type,
+      profileId: entities.profileId,
+      workspaceId: entities.workspaceId,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!entity) return null;
+  // Pod-wide, and the run floor did not admit it: another person's own.
+  const reach = entity.workspaceId
+    ? await subjectReachInSpace(db, {
+        entity,
+        workspaceId: at.workspaceId,
+        userId: at.ownerId,
+      })
+    : "elsewhere";
+  if (reach === "usable") return { usable: entity };
+  return {
+    why:
+      reach === "private"
+        ? subjectKeptPrivate(null)
+        : "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
+  };
 }
 
 export async function executePlaybookRun(
@@ -291,19 +335,43 @@ export async function executePlaybookRun(
 
   // Bind the subject ONLY if the run's owner can read it in the run's space
   // (a run's entity floor, `runEntityVisibilityWhere`: this space's records
-  // and the owner's pod-wide ones). A crafted paramsMapping or
+  // and the owner's pod-wide ones), or if it is kept in another space and a
+  // run here can be about it (`subjectReachInSpace`, the run door's rule: a
+  // client saved in the sales space, onboarded in this one). A crafted paramsMapping or
   // trigger payload must not bind a session to an entity of another space or
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
   if (candidateSubjectId) {
-    const subj = await db.query.entities.findFirst({
+    const here = await db.query.entities.findFirst({
       columns: { id: true, properties: true },
       where: and(
         eq(entities.id, candidateSubjectId),
         runEntityVisibilityWhere(workspaceId, ownerId)
       ),
     });
+    const other = here
+      ? null
+      : await subjectOfAnotherSpace(candidateSubjectId, {
+          workspaceId,
+          ownerId,
+        });
+    // A worker that runs per thing is about THIS thing: a request or a run
+    // without it is one nobody can use. Nothing is filed or started, and the
+    // run says why. The others go on without a subject, as before.
+    if (
+      other &&
+      "why" in other &&
+      data.worker &&
+      data.worker.size !== "per_moment"
+    ) {
+      return {
+        status: "skipped",
+        reason: WORKER_SKIP_REASONS.subjectNotUsable,
+        message: other.why,
+      };
+    }
+    const subj = here ?? (other && "usable" in other ? other.usable : null);
     if (subj) {
       resolvedSubjectId = subj.id;
       subjectProperties =

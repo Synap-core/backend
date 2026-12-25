@@ -86,8 +86,8 @@ export { mediaTranscribeApp } from "./routers/media-transcribe.js";
 export { captureProgressStreamApp } from "./routers/capture-progress-stream.js";
 export { openaiCompatApp } from "./routers/external/openai-compat.js";
 export { apiKeysRouter } from "./routers/api-keys.js";
-export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
-export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
+export { seedForOwner } from "./services/seed-for-owner.js";
+export { resolvePodOwnerUserId } from "./services/capabilities/pod-owner.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
 export {
   backfillManagedPodSynapAiReach,
@@ -101,10 +101,7 @@ export {
   CORE_MCP_RENDERERS,
 } from "./services/cells/ensure-core-renderers.js";
 export { backfillCapabilityEmits } from "./services/capabilities/backfill-capability-emits.js";
-export {
-  ensureCaptureAgent,
-  getCaptureAgentUserId,
-} from "./services/capture-agent/ensure-capture-agent.js";
+export { getCaptureAgentUserId } from "./services/capture-agent/ensure-capture-agent.js";
 export {
   ensureSessionNarrativeRule,
   ensureDocumentRefresherRule,
@@ -853,7 +850,6 @@ export { installedForStart } from "./services/template-apply/installed-template.
 export { dateOldNos } from "./services/template-apply/template-items.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
-export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,
