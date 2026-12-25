@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { COMPOSITE_OPERATION_KINDS } from "@synap-core/types/proposals";
 import { buildImportGraphProposalData } from "../import/structuring.js";
 import {
-  appliesUnshown,
+  changesHiddenRecord,
+  partsNotShown,
   POINTS_AT_HIDDEN,
   UNOPENABLE_RECORD,
   REVIEW_WORDS_LEFT_OUT,
@@ -12,6 +13,8 @@ import {
 
 const X = "0b8ce5a4-93ab-4c52-a153-ae06ece2c54e";
 const hidden = new Set([X]);
+const appliesUnshown = (data: unknown, ids: ReadonlySet<string>) =>
+  changesHiddenRecord(data, ids) || partsNotShown(data, ids).length > 0;
 
 describe("a request that points at a hidden record", () => {
   it("leaves that record unnamed, and nothing else", () => {
@@ -363,6 +366,16 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
       sourceFile: file,
     });
     expect(appliesUnshown(gate({ aPartNobodyListed: 1 }), hidden)).toBe(true);
+  });
+
+  it("tells a change to the record from a part nobody listed", () => {
+    const change = set(note, { ...link, facets: [{ profileSlug: "r" }] });
+    expect(changesHiddenRecord(change, hidden)).toBe(true);
+    expect(partsNotShown(change, hidden)).toEqual([]);
+    const part = { ...set(note, link), aPartNobodyListed: "Acme owes 40k" };
+    expect(changesHiddenRecord(part, hidden)).toBe(false);
+    // Its name, never what it holds.
+    expect(partsNotShown(part, hidden)).toEqual(["aPartNobodyListed"]);
   });
 
   it("asks for somebody else only when something was left out", () => {

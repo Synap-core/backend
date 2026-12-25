@@ -42,6 +42,7 @@ vi.mock("../../../services/proposals/record-gate.js", async (original) => {
         ? Promise.resolve({
             withheld: new Set(),
             undecidable: new Set(),
+            notShown: new Set(),
             partly: new Map(),
           })
         : actual.recordGate(...args),
@@ -116,6 +117,11 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
+import { partsNotShown } from "../../../services/proposals/record-references.js";
+import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { buildImportGraphProposalData } from "../../../services/import/structuring.js";
+import { submitSyncGraphToImport } from "../../../services/connector-import-bridge.js";
+import { submitCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -462,6 +468,31 @@ describe("somebody who may not read the record", () => {
     expect(seen.viewerCanReview).toBe(true);
   });
 
+  it("a part nobody listed makes it wait, with its own reason", async () => {
+    const id = await request("entity/capture.graph", randomUUID(), {});
+    await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify({
+        aPartNobodyListed: { text: "a secret part" },
+        operations: [
+          {
+            op: "create_entity",
+            ref: "c",
+            profileSlug: "company",
+            existingEntityId: await record(KEEPER),
+          },
+        ],
+      }),
+    ]);
+    const seen = await as(EDITOR).get({ proposalId: id });
+    expect(seen.viewerCanReviewReason).toBe("not-shown");
+    expect(JSON.stringify(seen)).not.toContain("a secret part");
+    await expect(as(EDITOR).approve({ proposalId: id })).rejects.toThrow(
+      "holds something that cannot be shown to you here"
+    );
+    expect(await statusOf(id)).toBe("pending");
+  });
+
   it("the session it was filed in does not name the record either", async () => {
     const session = randomUUID();
     await q(
@@ -732,6 +763,137 @@ describe("a pod admin", () => {
     expect(row.viewerCanReviewReason).toBe("record-only");
     expect(rows.map((r) => r.id)).not.toContain(owned);
     await expect(as(ADMIN).approve({ proposalId: orphan })).rejects.toThrow();
+  });
+});
+
+/**
+ * No ordinary request may hold a part the rule does not know: it would wait
+ * for nothing. So one is filed through each real door, and what the door
+ * STORED is read back. A door that stores something new fails here.
+ */
+describe("what each door stores is known, part by part", () => {
+  const operations = [
+    { op: "create_entity", ref: "n", profileSlug: "note", title: "A note" },
+  ];
+  const gate = (over: Record<string, unknown> = {}) =>
+    checkPermissionOrPropose({
+      userId: EDITOR,
+      agentUserId: AGENT,
+      workspaceId: W,
+      subjectType: "entity",
+      action: "create",
+      source: "ai",
+      forcePropose: true,
+      reasoning: "Asked",
+      data: {
+        operations,
+        source: "capture",
+        sourceDocumentIds: [randomUUID()],
+      },
+      ...over,
+    } as never);
+  const stored = (data: Record<string, unknown>) =>
+    createEventBackedProposal({
+      userId: EDITOR,
+      workspaceId: W,
+      targetType: "entity",
+      targetId: randomUUID(),
+      proposalType: "import.graph",
+      action: "create",
+      summary: "One note",
+      agentUserId: AGENT,
+      data,
+    } as never);
+
+  const doors: Array<[string, () => Promise<unknown>]> = [
+    ["the gate, no session named", () => gate()],
+    [
+      "the gate, in a session",
+      async () => {
+        const session = randomUUID();
+        await q(
+          `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+           values ($1, $2, $3, 'Work', 'active', '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+          [session, EDITOR, W]
+        );
+        return gate({ sessionId: session });
+      },
+    ],
+    [
+      "the gate, one new record",
+      () => gate({ data: { profileSlug: "note", title: "A single note" } }),
+    ],
+    [
+      "a capture",
+      () =>
+        submitCaptureGraph({
+          userId: EDITOR,
+          workspaceId: W,
+          summary: "One note",
+          rawSource: { rawText: "raw" },
+          sourceDocumentIds: [randomUUID()],
+          entities: [
+            {
+              ref: "n",
+              profileSlug: "note",
+              title: "A captured note",
+              properties: {},
+            },
+          ],
+        } as never),
+    ],
+    [
+      "a connection's import",
+      () =>
+        submitSyncGraphToImport({
+          userId: EDITOR,
+          workspaceId: W,
+          operations,
+          summary: "One note",
+          connectionSync: {
+            connectionId: randomUUID(),
+            provider: "notion",
+            kinds: ["note"],
+            keepSyncing: true,
+            kindByRef: { n: "note" },
+          },
+        } as never),
+    ],
+    [
+      "an import (its payload builder, through the filing door)",
+      () =>
+        stored(
+          buildImportGraphProposalData({
+            operations: [{ ...operations[0], title: "An imported note" }],
+            source: "browser",
+            sourceId: randomUUID(),
+            quality: { text: "fine" },
+            homes: [],
+            corpusMap: { text: "one" },
+            vaultStructure: { projects: [] },
+            dispositions: { n: { status: "accept" } },
+          } as never)
+        ),
+    ],
+  ];
+
+  it.each(doors)("%s", async (_door, file) => {
+    const ids = async () =>
+      (await q<{ id: string }>(`select id from proposals`)).rows.map(
+        (r) => r.id
+      );
+    const before = new Set(await ids());
+    await file();
+    const filed = (await ids()).filter((id) => !before.has(id));
+    // The door did file one: an empty answer would prove nothing.
+    expect(filed.length).toBeGreaterThan(0);
+    for (const id of filed) {
+      const { rows } = await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [id]
+      );
+      expect(partsNotShown(rows[0]!.data, new Set())).toEqual([]);
+    }
   });
 });
 

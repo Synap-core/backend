@@ -12,7 +12,8 @@
  * under any name, so all of it is left out: no name is searched for.
  *
  * WHAT IS APPLIED WAS SHOWN: a request that would apply something this reader
- * was not shown is not theirs to decide ({@link appliesUnshown}). Every part
+ * was not shown is not theirs to decide
+ * ({@link changesHiddenRecord}, {@link partsNotShown}). Every part
  * of a stored request is either shown whole, or known to be only a description
  * of it; a part nobody listed counts as applied and unshown.
  * Pure: which ids to leave out is decided by `record-gate.ts`.
@@ -133,6 +134,9 @@ const SHOWN_WHOLE = new Set([
   "sessionBindPending",
   "supersededBy",
   "keptByPerson",
+  "channelId",
+  "fingerprint",
+  "closedByMessageId",
   "expiredByCleanupPack",
   "revertedAt",
   "revertedBy",
@@ -164,6 +168,10 @@ const ONLY_DESCRIBES = new Set([
   "contentRef",
   "importBuild",
   "withdrawReason",
+  "withdrawnReason",
+  "progress",
+  "receipt",
+  "computeRelease",
   "aiMetadata",
   "proposalProvenance",
   "failure",
@@ -175,13 +183,18 @@ const ONLY_DESCRIBES = new Set([
 /** What an applied request made: ids, never the messages of what failed. */
 const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp"]);
 
-/** What a reader is shown of a payload, and whether all it applies is in it. */
-function shownOf(
-  value: unknown,
-  ids: ReadonlySet<string>
-): { shown: unknown; whole: boolean } {
+interface Shown {
+  shown: unknown;
+  /** Applying it writes on a hidden record. */
+  changesHidden: boolean;
+  /** The names of the parts that are neither shown nor known to be only words. */
+  notShown: string[];
+}
+
+/** What a reader is shown of a payload, and what an approval would do beyond it. */
+function shownOf(value: unknown, ids: ReadonlySet<string>): Shown {
   const envelope = bag(value);
-  if (!envelope) return { shown: value, whole: true };
+  if (!envelope) return { shown: value, changesHidden: false, notShown: [] };
   // An object that names a hidden record by id is a note about that record (a
   // possible twin, a link kept for later).
   const notes = (v: unknown): unknown => {
@@ -212,14 +225,15 @@ function shownOf(
       ? hiddenRefs.has(v) || isHidden(v, ids)
       : v !== null && typeof v === "object" && Object.values(v).some(names);
 
-  let whole = true;
+  let changesHidden = false;
+  const notShown: string[] = [];
   const shown: Bag = {};
   if ("summary" in envelope) shown.summary = POINTS_AT_HIDDEN;
   for (const [key, inner] of Object.entries(envelope)) {
     if (key === "operations" && ops) {
       shown[key] = ops.map((op, index) => {
         if (!aboutHidden(value, op, index, ids)) return op;
-        whole &&= onlyPointsAt(op, ids);
+        changesHidden ||= !onlyPointsAt(op, ids);
         return unnamed(op);
       });
     } else if (key === "dispositions" && ops) {
@@ -230,7 +244,7 @@ function shownOf(
           const { reason: _words, edits, ...rest } = bag(choice) ?? {};
           if (edits === undefined) return [ref, rest];
           if (!hiddenRefs.has(ref)) return [ref, { ...rest, edits }];
-          whole = false;
+          changesHidden = true;
           return [ref, rest];
         })
       );
@@ -241,7 +255,8 @@ function shownOf(
       const call = shownOf({ ...bag(inner), operations: ops }, ids);
       const { operations: _copy, summary: _said, ...rest } = call.shown as Bag;
       shown[key] = rest;
-      whole &&= call.whole;
+      changesHidden ||= call.changesHidden;
+      notShown.push(...call.notShown);
     } else if (key === "data" && !ops) {
       shown[key] = inner; // One new record: this is what will be made.
     } else if (key === "materialized") {
@@ -251,7 +266,7 @@ function shownOf(
     } else if (SHOWN_WHOLE.has(key)) {
       shown[key] = inner;
       // A chat bound to the record itself changes that record.
-      if (key === "bindings" && names(inner)) whole = false;
+      if (key === "bindings" && names(inner)) changesHidden = true;
     } else if (SHOWN_AS_NOTES.has(key)) {
       // Always an object where the pod writes it; loose text names no record.
       if (typeof inner !== "string") shown[key] = notes(inner);
@@ -259,12 +274,12 @@ function shownOf(
       // The request is named after what it makes, or it is not named.
       if (own.has(inner.trim().toLowerCase())) shown[key] = inner;
       // On an old request with no payload of its own, this IS what is made.
-      else if (!ops && key !== "targetName") whole = false;
+      else if (!ops && key !== "targetName") notShown.push(key);
     } else if (!ONLY_DESCRIBES.has(key)) {
-      whole = false;
+      notShown.push(key);
     }
   }
-  return { shown, whole };
+  return { shown, changesHidden, notShown };
 }
 
 /**
@@ -286,15 +301,23 @@ export function withoutHiddenRecords<T>(value: T, ids: ReadonlySet<string>): T {
   return shownOf(value, ids).shown as T;
 }
 
-/**
- * Would an approval apply something that {@link withoutHiddenRecords} did not
- * show: a change to a hidden record, or a part of the request nobody listed?
- */
-export function appliesUnshown(
+/** Would an approval write on a hidden record? Its readers decide that. */
+export function changesHiddenRecord(
   data: unknown,
   ids: ReadonlySet<string>
 ): boolean {
-  return !shownOf(data, ids).whole;
+  return shownOf(data, ids).changesHidden;
+}
+
+/**
+ * The names of the parts this module does not know, which make a request wait
+ * for somebody it can be shown to whole. Names only: a value is content.
+ */
+export function partsNotShown(
+  data: unknown,
+  ids: ReadonlySet<string>
+): string[] {
+  return [...new Set(shownOf(data, ids).notShown)];
 }
 
 /** A hidden record's operation: which one it is, never what it says. */

@@ -26,6 +26,7 @@ const facts = (
   agentCreatedByUserId: undefined,
   subjectSessionUnreadable: false,
   recordUnreadable: false,
+  partNotShown: false,
   recordOwnerDecides: false,
   ...over,
 });

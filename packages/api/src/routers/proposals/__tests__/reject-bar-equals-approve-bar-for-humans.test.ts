@@ -67,18 +67,20 @@ function* allFacts(viewerIsAgent: boolean): Generator<ReviewAuthorityFacts> {
       for (const viewerIsPodAdmin of [false, true])
         for (const agentCreatedByUserId of OWNER_OF_AGENT)
           for (const subjectSessionUnreadable of [false, true])
-            for (const recordUnreadable of [false, true])
-              for (const recordOwnerDecides of [false, true])
-                yield {
-                  policy,
-                  memberRole,
-                  viewerIsAgent,
-                  viewerIsPodAdmin,
-                  agentCreatedByUserId,
-                  subjectSessionUnreadable,
-                  recordUnreadable,
-                  recordOwnerDecides,
-                };
+            for (const partNotShown of [false, true])
+              for (const recordUnreadable of [false, true])
+                for (const recordOwnerDecides of [false, true])
+                  yield {
+                    policy,
+                    memberRole,
+                    viewerIsAgent,
+                    viewerIsPodAdmin,
+                    agentCreatedByUserId,
+                    subjectSessionUnreadable,
+                    recordUnreadable,
+                    partNotShown,
+                    recordOwnerDecides,
+                  };
 }
 
 const verdict = (
@@ -109,7 +111,7 @@ describe("reject authority == approve authority for a human viewer", () => {
       }
     }
     // Non-vacuity: a walk where everyone is refused (or admitted) agrees trivially.
-    expect(checked).toBe(PROPOSALS.length * 3 * 5 * 2 * 4 * 2 * 2 * 2);
+    expect(checked).toBe(PROPOSALS.length * 3 * 5 * 2 * 4 * 2 * 2 * 2 * 2);
     expect(allowed).toBeGreaterThan(0);
     expect(allowed).toBeLessThan(checked);
   });

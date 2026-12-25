@@ -880,7 +880,9 @@ async function approveOneOfMany(args: {
       throw new TRPCError({
         code: "FORBIDDEN",
         message:
-          batchReason === "session-only" || batchReason === "record-only"
+          batchReason === "session-only" ||
+          batchReason === "record-only" ||
+          batchReason === "not-shown"
             ? reviewRefusalMessage(batchReason, "approve")
             : "Not authorized",
       });

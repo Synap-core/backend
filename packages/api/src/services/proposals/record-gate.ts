@@ -30,6 +30,7 @@
  * left to protect by keeping it waiting.
  */
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -64,13 +65,16 @@ import {
   roleInSpacesWhere,
 } from "../../utils/project-scope.js";
 import {
-  appliesUnshown,
+  changesHiddenRecord,
   operationsOf,
+  partsNotShown,
   POINTS_AT_HIDDEN,
   withoutHiddenRecords,
   withoutReviewWords,
 } from "./record-references.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+
+const logger = createLogger({ module: "record-gate" });
 
 /** What this module reads of a request row. */
 export interface RecordRequestRow {
@@ -152,6 +156,11 @@ export interface RecordGate<R> {
   withheld: Set<R>;
   /** Rows the reader may not decide: they name a record that exists and that they may not read. */
   undecidable: Set<R>;
+  /**
+   * Rows the reader may not decide because a part of them is not known here,
+   * so it could not be shown (`partsNotShown`). Nothing says it is a record's.
+   */
+  notShown: Set<R>;
 }
 
 /**
@@ -215,6 +224,22 @@ async function ownHistory(
   return new Set(rows.map((r) => r.id));
 }
 
+const reported = new Set<string>();
+/**
+ * A part of a request nobody listed blocks somebody: say which, once per
+ * process (every page read meets it again). Its NAME only, never its value.
+ */
+function reportOnce(parts: readonly string[]): void {
+  for (const part of parts) {
+    if (reported.has(part)) continue;
+    reported.add(part);
+    logger.warn(
+      { part },
+      "a request holds a part record-references.ts does not list: it waits for somebody it can be shown to whole"
+    );
+  }
+}
+
 async function gateBy<R extends RecordRequestRow>(
   rows: readonly R[],
   readableWhere: SQL
@@ -222,10 +247,12 @@ async function gateBy<R extends RecordRequestRow>(
   const gone = new Set<R>();
   const withheld = new Set<R>();
   const undecidable = new Set<R>();
+  const notShown = new Set<R>();
   const partly = new Map<R, ReadonlySet<string>>();
   const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
   const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
-  if (ids.length === 0) return { withheld, undecidable, partly, gone };
+  if (ids.length === 0)
+    return { withheld, undecidable, notShown, partly, gone };
   const [existing, readable] = await Promise.all([
     db
       .select({
@@ -254,7 +281,10 @@ async function gateBy<R extends RecordRequestRow>(
     if (unread.length > 0 && creates(row) && !isItsOwn) {
       const ids = new Set(unread);
       partly.set(row, ids);
-      if (appliesUnshown(row.data, ids)) undecidable.add(row);
+      const parts = partsNotShown(row.data, ids);
+      if (changesHiddenRecord(row.data, ids)) undecidable.add(row);
+      else if (parts.length > 0) notShown.add(row);
+      reportOnce(parts);
     } else if (unread.length > 0) {
       undecidable.add(row);
       withheld.add(row);
@@ -269,7 +299,7 @@ async function gateBy<R extends RecordRequestRow>(
       gone.add(row);
     }
   }
-  return { withheld, undecidable, partly, gone };
+  return { withheld, undecidable, notShown, partly, gone };
 }
 
 async function namedIdRows(proposalIds: readonly string[]) {

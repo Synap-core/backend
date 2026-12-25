@@ -94,6 +94,11 @@ export type ReviewAuthorityReason =
   | "session-only"
   /** The proposal names a record the viewer may not read: the record rung. */
   | "record-only"
+  /**
+   * A part of the proposal could not be shown to the viewer, and nothing more
+   * is known about it: it says nothing of a record or of an owner.
+   */
+  | "not-shown"
   /** The viewer owns the record, which this space does not hold: the owner rung. */
   | "record-owner";
 
@@ -242,6 +247,8 @@ export type ReviewAuthorityFacts = {
    * exactly as the session rung is.
    */
   recordUnreadable: boolean;
+  /** An approval would apply a part the viewer was not shown, or was not judged. */
+  partNotShown: boolean;
   /**
    * The viewer owns the record it is about, the record is neither kept in nor
    * filed for the proposal's space, and they could make this change themselves
@@ -384,6 +391,10 @@ export function computeCanReviewApprovalFromFacts(args: {
   // the proposal's space says nothing about a record kept outside it.
   if (facts.recordUnreadable) {
     return { allowed: false, reason: "record-only" };
+  }
+  // What an approval applies was shown, or it is not theirs to decide.
+  if (facts.partNotShown) {
+    return { allowed: false, reason: "not-shown" };
   }
 
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
@@ -538,7 +549,7 @@ async function resolveReviewAuthorityFacts(args: {
       actingAgentUserId
     )
   );
-  const { recordUnreadable, ownerDecides } = await recordFactsFor(
+  const { recordUnreadable, partNotShown, ownerDecides } = await recordFactsFor(
     [proposal],
     userId,
     actingAgentUserId
@@ -581,6 +592,7 @@ async function resolveReviewAuthorityFacts(args: {
       agentCreatedByUserId,
       subjectSessionUnreadable,
       recordUnreadable: recordUnreadable(proposal),
+      partNotShown: partNotShown(proposal),
       recordOwnerDecides: recordOwnerDecidesIt,
     };
   }
@@ -610,6 +622,7 @@ async function resolveReviewAuthorityFacts(args: {
     agentCreatedByUserId,
     subjectSessionUnreadable,
     recordUnreadable: recordUnreadable(proposal),
+    partNotShown: partNotShown(proposal),
     recordOwnerDecides: recordOwnerDecidesIt,
   };
 }
@@ -626,6 +639,7 @@ async function recordFactsFor<R extends ReviewedProposal>(
   actingAgentUserId?: string | null
 ): Promise<{
   recordUnreadable: (row: R) => boolean;
+  partNotShown: (row: R) => boolean;
   ownerDecides: (row: R) => boolean;
 }> {
   const viaAgent = Boolean(actingAgentUserId || getActingAgentUserId());
@@ -644,7 +658,8 @@ async function recordFactsFor<R extends ReviewedProposal>(
   // A row this page never judged is refused, never passed.
   const judged = new Set(rows);
   return {
-    recordUnreadable: (row) => !judged.has(row) || gate.undecidable.has(row),
+    recordUnreadable: (row) => gate.undecidable.has(row),
+    partNotShown: (row) => !judged.has(row) || gate.notShown.has(row),
     ownerDecides: (row) => Boolean(row.id && owned.has(row.id)),
   };
 }
@@ -792,6 +807,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       : undefined,
     subjectSessionUnreadable: sessionBlocks(row),
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
+    partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
   });
 }
@@ -1093,6 +1109,9 @@ export function reviewRefusalMessage(
   reason: ReviewAuthorityReason,
   action: string
 ): string {
+  if (reason === "not-shown") {
+    return `This request holds something that cannot be shown to you here, so you cannot ${action} it`;
+  }
   if (reason === "record-only") {
     return `This request is about a record you cannot open: its owner, or somebody who may open it, can ${action} it`;
   }
