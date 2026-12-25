@@ -49,6 +49,7 @@ import {
   knowledgeRepository,
   capabilityRunReceipts,
   getWorkspaceMembership,
+  proposals,
 } from "@synap/database";
 import { randomUUID } from "crypto";
 import {
@@ -175,6 +176,7 @@ import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 import type { IntentRequestRecord } from "./intent-actions.js";
 import type { HeldSend } from "../channels/held-sends.js";
 import { isFailureErrorClass } from "@synap-core/types/failures";
+import { isUuid } from "@synap-core/types/property-render";
 import { describeIntentRun } from "./intent-input.js";
 import { resolveEntityVerbRunSubject } from "./capability-run-subject.js";
 import {
@@ -1242,7 +1244,7 @@ export async function executeCapability(input: {
       readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
     });
     return (
-      requestFiledInstead(skillRow, once) ??
+      (await requestFiledInstead(skillRow, once)) ??
       attachConnectBlock(once, skillRow, userId, {
         workspaceId,
         verbId: verbId ?? null,
@@ -1287,7 +1289,7 @@ export async function executeCapability(input: {
     });
   }
 
-  const askedInstead = requestFiledInstead(skillRow, ran);
+  const askedInstead = await requestFiledInstead(skillRow, ran);
   if (askedInstead) return askedInstead;
 
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
@@ -1385,15 +1387,31 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
  * the answer is the request with its link, never "applied". The same for a
  * second call with the same idempotency key, which replays the stored answer.
  */
-function requestFiledInstead(
+async function requestFiledInstead(
   skillRow: ResolvedSkillRow,
   ran: { kind: string; result?: unknown }
-): ExecuteCapabilityResult | null {
+): Promise<ExecuteCapabilityResult | null> {
   if (ran.kind !== "run") return null;
-  return isSelfGatedBuiltin(skillRow) ||
-    capabilityVerbHasExternalEffect(skillRow)
-    ? filedRequest(ran.result)
-    : null;
+  if (isSelfGatedBuiltin(skillRow)) return filedRequest(ran.result);
+  if (!capabilityVerbHasExternalEffect(skillRow)) return null;
+  const filed = filedRequest(ran.result);
+  if (filed?.kind !== "proposed" || !isUuid(filed.proposalId)) return null;
+  // This result can be a service's own answer, which may only look like a
+  // request: it is one only when this pod holds it.
+  try {
+    const [row] = await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(eq(proposals.id, filed.proposalId))
+      .limit(1);
+    return row ? filed : null;
+  } catch (err) {
+    logger.warn(
+      { err, skillId: skillRow.id },
+      "could not check the request a run names; its own answer is returned"
+    );
+    return null;
+  }
 }
 
 /** The request a verb's own gate filed, as this door's answer. */

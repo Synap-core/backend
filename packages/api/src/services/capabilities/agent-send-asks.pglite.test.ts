@@ -59,7 +59,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: pg,
     getDb: async () => pg,
-    workerAutomationOfSession: async () => null,
   };
 });
 vi.mock("../../connectors/index.js", async (importOriginal) => ({
@@ -97,8 +96,8 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   createPendingProposal: async (input: Record<string, unknown>) => {
     const id = randomUUID();
     await h.client!.query(
-      `insert into proposals (id, proposed_by_user_id, created_by, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, governance_reason, subject_user_id, created_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$2,now(),now())`,
+      `insert into proposals (id, proposed_by_user_id, created_by, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, governance_reason, subject_user_id, session_id, created_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$2,$11,now(),now())`,
       [
         id,
         input.userId,
@@ -110,6 +109,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
         JSON.stringify(input.data ?? {}),
         input.agentUserId ?? null,
         input.governanceReason ?? null,
+        input.sessionId ?? null,
       ]
     );
     return { id };
@@ -122,6 +122,8 @@ import { runWithGrant } from "@synap/database";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import "../../access/grant-read.js";
 import { executeCapability } from "./execute-capability.js";
+import { sendExternalMessage } from "../../connectors/external-dispatch.js";
+import { resolveMessagingAccountForPlatform } from "../../routers/proposals/apply-approval.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerMessagingExecutors } from "../../routers/proposals/executors/messaging.js";
 
@@ -290,8 +292,8 @@ async function connectMailbox(externalId = "acc-mail") {
   h.connector = connector;
   await q(
     `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status)
-     values ($1,$2,'email',$3,'Owner mailbox','connected')`,
-    [randomUUID(), OWNER, externalId]
+     values ($1,$2,'email',$3,$4,'connected')`,
+    [randomUUID(), OWNER, externalId, `Mailbox ${externalId}`]
   );
 }
 
@@ -444,31 +446,40 @@ for (const [key, grant] of [
   });
 }
 
-describe("approving a kept message", () => {
-  const approve = async (proposalId: string) => {
-    const [row] = (
-      await q<Record<string, unknown>>(
-        `select id, workspace_id as "workspaceId", session_id as "sessionId",
+const approve = async (proposalId: string) => {
+  const [row] = (
+    await q<Record<string, unknown>>(
+      `select id, workspace_id as "workspaceId", session_id as "sessionId",
                 target_type as "targetType", target_id as "targetId", proposal_type as "proposalType",
                 agent_user_id as "agentUserId", data from proposals where id=$1`,
-        [proposalId]
-      )
-    ).rows;
-    return proposalExecRegistry
-      .resolveExact("messaging.external.send")!
-      .execute({
-        proposal: row as never,
-        payload: (row as { data: unknown }).data as never,
-        userId: OWNER,
-        input: { proposalId },
-        ctx: {} as never,
-        deps: {
-          emitProposalReviewed: () => undefined,
-          reportProposalOutcome: () => undefined,
-        } as never,
-      });
-  };
+      [proposalId]
+    )
+  ).rows;
+  return proposalExecRegistry.resolveExact("messaging.external.send")!.execute({
+    proposal: row as never,
+    payload: (row as { data: unknown }).data as never,
+    userId: OWNER,
+    input: { proposalId },
+    ctx: {} as never,
+    deps: {
+      emitProposalReviewed: () => undefined,
+      reportProposalOutcome: () => undefined,
+      resolveMessagingAccountForPlatform: (
+        userId: string,
+        platform?: string,
+        named?: string | null
+      ) =>
+        resolveMessagingAccountForPlatform(
+          h.db as never,
+          userId,
+          platform,
+          named
+        ),
+    } as never,
+  });
+};
 
+describe("approving a kept message", () => {
   it("still no account: nothing is sent and the message stays pending, held", async () => {
     const out = await agentRuns("messaging.send", mail(TOM));
     await expect(approve(out.proposalId)).rejects.toThrow(/account/);
@@ -480,14 +491,18 @@ describe("approving a kept message", () => {
     expect(h.sent).toHaveLength(0);
   });
 
-  it("two mailboxes connected meanwhile: never told that none is, nothing sent, not held", async () => {
+  it("two mailboxes connected meanwhile: the request asks which one, nothing sent", async () => {
     const out = await agentRuns("messaging.send", mail(TOM));
     await connectMailbox();
     await connectMailbox("acc-mail-2");
     await expect(approve(out.proposalId)).rejects.toThrow(
-      /Several Email accounts/
+      /Several Email accounts are connected \(Mailbox acc-mail, Mailbox acc-mail-2\)/
     );
     expect(h.sent).toHaveLength(0);
+    expect((await proposals())[0]).toMatchObject({
+      status: "pending",
+      data: { held: { errorClass: "choose_account" } },
+    });
   });
 
   it("the mailbox the message was filed for is gone and another is connected: nothing goes out from the other", async () => {
@@ -532,7 +547,9 @@ describe("the tools' own send verbs ask as before", () => {
 
   it('gmail_send allowed, but the provider call\'s own gate asks: the answer is that request, twice, never "applied"', async () => {
     await allow("gmail_send");
-    h.providerAsks = randomUUID();
+    // A request this pod really holds.
+    const held = await agentRuns("messaging.send", mail(TOM));
+    h.providerAsks = held.proposalId as string;
     const params = { to: "tom@example.test", subject: SUBJECT, body: TEXT };
     const key = randomUUID();
     for (const k of [undefined, key, key]) {
@@ -553,4 +570,189 @@ describe("the tools' own send verbs ask as before", () => {
     expect(out.kind, JSON.stringify(out)).toBe("proposed");
     expect(h.sent).toHaveLength(0);
   });
+});
+
+/** Everything the faked provider was handed: which account, which text. */
+const wentOut = () =>
+  (h.sent as unknown[][]).map((a) => ({ from: a[0], text: a[a.length - 1] }));
+
+const pending = async () =>
+  (await proposals()).filter((p) => p.status === "pending");
+
+/** A person already in conversation by email, so an approval can go out. */
+async function mailConversation(accountId?: string) {
+  const id = randomUUID();
+  await q(
+    `insert into channels (id, user_id, channel_type, scope, status, title, external_source, external_id, external_channel_id, context_object_type, context_object_id, metadata)
+     values ($1,$2,'external','pod','active','Tom Arbel','email','chat-tom','chat-tom','entity',$3,$4::jsonb)`,
+    [id, OWNER, TOM, JSON.stringify(accountId ? { accountId } : {})]
+  );
+  return id;
+}
+
+describe("two accounts: the message goes out from the one chosen, or not at all", () => {
+  it("none chosen: the request asks which, naming them; the choice replaces it and is the one used", async () => {
+    await connectMailbox("acc-a");
+    await connectMailbox("acc-b");
+    const channelId = await mailConversation();
+    const ask = { channelId, subject: SUBJECT, content: TEXT };
+    const first = await agentRuns("messaging.send", ask);
+    const row = await expectAsked(first);
+    expect(row.data.held).toMatchObject({
+      errorClass: "choose_account",
+      reason: expect.stringMatching(
+        /Several Email .*Mailbox acc-a, Mailbox acc-b/
+      ),
+    });
+    expect(JSON.stringify(first)).not.toMatch(/No Email account/);
+    await expect(approve(first.proposalId)).rejects.toThrow(/Several Email/);
+    expect(wentOut()).toEqual([]);
+
+    const second = await agentRuns("messaging.send", {
+      ...ask,
+      accountId: "acc-b",
+    });
+    expect(second.result.note).toMatch(/takes the place/);
+    const open = await pending();
+    expect(open.map((p) => p.id)).toEqual([second.proposalId]);
+    expect(open[0]!.data).toMatchObject({ accountId: "acc-b" });
+    expect(open[0]!.data.held).toBeUndefined();
+    await approve(second.proposalId);
+    expect(wentOut()).toEqual([{ from: "acc-b", text: TEXT }]);
+  });
+
+  it("asked again for another mailbox: the waiting request is replaced, never sent from the first", async () => {
+    await connectMailbox("acc-a");
+    await connectMailbox("acc-b");
+    const channelId = await mailConversation();
+    const ask = { channelId, subject: SUBJECT, content: TEXT };
+    const a = await agentRuns("messaging.send", { ...ask, accountId: "acc-a" });
+    const b = await agentRuns("messaging.send", { ...ask, accountId: "acc-b" });
+    expect(b.proposalId).not.toBe(a.proposalId);
+    expect((await pending()).map((p) => p.id)).toEqual([b.proposalId]);
+    await approve(b.proposalId);
+    expect(wentOut()).toEqual([{ from: "acc-b", text: TEXT }]);
+  });
+});
+
+describe("one request per conversation", () => {
+  it("the same person: the same text is still waiting, a new one updates the request; two approvals send the newest once", async () => {
+    await connectMailbox();
+    const channelId = await mailConversation();
+    const ask = (content: string) =>
+      agentRuns("messaging.send", { channelId, subject: SUBJECT, content });
+    const first = await ask("First text");
+    const same = await ask("First text");
+    expect(same.proposalId).toBe(first.proposalId);
+    expect(same.result.note).toMatch(/still waiting/);
+    const newer = await ask("Newer text");
+    expect(newer.proposalId).toBe(first.proposalId);
+    expect(newer.result.note).toMatch(/now holds this text/);
+    expect(await proposals()).toHaveLength(1);
+    await approve(first.proposalId);
+    await approve(first.proposalId);
+    expect(wentOut()).toEqual([{ from: "acc-mail", text: "Newer text" }]);
+  });
+
+  const reply = (body: string, accountId: string) =>
+    runWithGrant(FULL_KEY as never, () =>
+      sendExternalMessage({
+        threadId: "thread-1",
+        accountId,
+        body,
+        userId: OWNER,
+        agentUserId: AGENT,
+        workspaceId: SPACE,
+      })
+    );
+
+  it("a reply to a bare thread: one request, the named account kept through the update, sent once from it", async () => {
+    await connectMailbox("acc-a");
+    await connectMailbox("acc-b");
+    const first = await reply("First text", "acc-b");
+    expect(first).toMatchObject({ success: false, proposed: true });
+    const same = await reply("First text", "acc-b");
+    expect(same).toMatchObject({
+      proposalId: first.proposalId,
+      waiting: "unchanged",
+    });
+    const newer = await reply("Newer text", "acc-b");
+    expect(newer).toMatchObject({
+      proposalId: first.proposalId,
+      waiting: "updated",
+    });
+    expect((await proposals()).map((p) => p.data)).toMatchObject([
+      { body: "Newer text", accountId: "acc-b" },
+    ]);
+    await approve(first.proposalId!);
+    await approve(first.proposalId!);
+    expect(wentOut()).toEqual([{ from: "acc-b", text: "Newer text" }]);
+  });
+
+  it("the thread's named account is gone: the approval sends nothing from the other one", async () => {
+    await connectMailbox("acc-a");
+    await connectMailbox("acc-b");
+    const out = await reply("Text", "acc-b");
+    await q(`delete from messaging_accounts where external_id = 'acc-b'`);
+    await expect(approve(out.proposalId!)).rejects.toThrow();
+    expect(wentOut()).toEqual([]);
+  });
+});
+
+describe("an automation that cannot send", () => {
+  const AUTOMATION = randomUUID();
+  async function run(content: string, to: string = TOM) {
+    // Each run has its own session, stamped with its automation.
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, metadata) values ($1,$2,$3::jsonb)`,
+      [sessionId, OWNER, JSON.stringify({ automationId: AUTOMATION })]
+    );
+    return (await executeCapability({
+      verbId: "messaging.send",
+      parameters: mail(to, { content }),
+      workspaceId: SPACE,
+      userId: OWNER,
+      automationRun: { sessionId, agentUserId: null, authorAgentUserId: AGENT },
+    })) as Record<string, any>;
+  }
+
+  it("run after run for one person: ONE request, holding the newest text, or still waiting", async () => {
+    const first = await run("Monday");
+    expect(first).toMatchObject({ kind: "proposed" });
+    const again = await run("Monday");
+    expect(again.result.note).toMatch(/still waiting/);
+    const next = await run("Tuesday");
+    expect(next.proposalId).toBe(first.proposalId);
+    const rows = await proposals();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.data).toMatchObject({
+      body: "Tuesday",
+      held: { errorClass: "no_connection" },
+    });
+  });
+
+  it("at its limit of waiting messages it files no more and says it is blocked", async () => {
+    await run("One");
+    const [session] = (
+      await q<{ session_id: string }>(`select session_id from proposals`)
+    ).rows;
+    for (let i = 0; i < 49; i++)
+      await q(
+        `insert into proposals (id, proposal_type, target_type, target_id, status, data, session_id) values ($1,'messaging.external.send','messaging',$1::text,'pending','{}'::jsonb,$2)`,
+        [randomUUID(), session!.session_id]
+      );
+    const out = await run("One more");
+    expect(out.kind, JSON.stringify(out)).toBe("error");
+    expect(out.message).toMatch(/limit of 50 .*blocked and files no more/);
+    expect(await proposals()).toHaveLength(50);
+    expect(h.sent).toHaveLength(0);
+  });
+});
+
+it("a service's own answer that only looks like a request is not reported as one", async () => {
+  await allow("gmail_send");
+  h.providerAsks = randomUUID(); // no such request on this pod
+  const out = await agentRuns("gmail_send", { to: "tom@example.test" });
+  expect(out.kind, JSON.stringify(out)).toBe("run");
 });

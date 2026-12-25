@@ -301,13 +301,16 @@ export async function resolveSendAccount(
   return rows.length === 1 ? rows[0]!.externalId : null;
 }
 
-/** Has the channel's owner any connected account on its tool? */
-export async function hasConnectedAccount(
+/** The names of the owner's connected accounts on the channel's tool. */
+export async function connectedAccountNames(
   channel: SendChannel
-): Promise<boolean> {
-  if (!channel.externalSource) return false;
-  const [row] = await db
-    .select({ id: messagingAccounts.id })
+): Promise<string[]> {
+  if (!channel.externalSource) return [];
+  const rows = await db
+    .select({
+      name: messagingAccounts.displayName,
+      externalId: messagingAccounts.externalId,
+    })
     .from(messagingAccounts)
     .where(
       and(
@@ -316,8 +319,8 @@ export async function hasConnectedAccount(
         eq(messagingAccounts.status, "connected")
       )
     )
-    .limit(1);
-  return !!row;
+    .limit(5);
+  return rows.map((r) => r.name || r.externalId);
 }
 
 /** The property a person's id on a tool lives in: `linkedin` → `linkedinProviderId`. */
