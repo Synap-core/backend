@@ -116,7 +116,7 @@ export function buildLearnedSection(metadata: unknown): string {
  * moved the record since. It never says where the record stands NOW.
  */
 export const STANDING_LEAD =
-  "When this run last tried to move its record (read where it stands now before you act on this):";
+  "About its record:"; // CONTROL: not dated
 
 /**
  * THE renderer. Sections, in order, each omitted when empty: the context
