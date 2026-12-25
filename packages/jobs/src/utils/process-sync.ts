@@ -485,6 +485,8 @@ async function applyRejectedGateOnFail(
       targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       data: proposals.data,
+      // The person who decided; null when an agent took its proposal back.
+      reviewedBy: proposals.reviewedBy,
     })
     .from(proposals)
     .where(eq(proposals.id, ev.subjectId))
@@ -496,7 +498,10 @@ async function applyRejectedGateOnFail(
   ) {
     return [];
   }
-  const payload = (p.data ?? {}) as { stageKey?: unknown };
+  const payload = (p.data ?? {}) as {
+    stageKey?: unknown;
+    refusalReopens?: unknown;
+  };
   const stageKey =
     typeof payload.stageKey === "string" ? payload.stageKey : null;
   if (!stageKey) return [];
@@ -546,6 +551,10 @@ async function applyRejectedGateOnFail(
       toStage: target,
       userId: s.userId,
       stageWrite: "door",
+      // Their no covers what the request said it reopens, no more.
+      ...(p.reviewedBy
+        ? { personRefused: { saidReopens: payload.refusalReopens ?? null } }
+        : {}),
     });
     logger.info(
       { sessionId: s.id, from: stageKey, to: target },

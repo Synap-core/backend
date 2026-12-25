@@ -110,8 +110,11 @@ function toEffectOutcome(
     case "proposed":
       return { status: "proposed", proposalId: out.proposalId };
     case "skipped":
-      // already_set, or the subject is already past the stage: nothing to do.
-      return out.reason === "already_set" || out.reason === "subject_ahead"
+      // already_set, or the subject is past the stage, or finished: nothing
+      // to do.
+      return out.reason === "already_set" ||
+        out.reason === "subject_ahead" ||
+        out.reason === "subject_finished"
         ? { status: "unchanged" }
         : { status: "refused", detail: out.reason };
     case "failed":
