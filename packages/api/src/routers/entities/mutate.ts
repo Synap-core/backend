@@ -10,6 +10,7 @@ import { TITLE_HARD_MAX, titleTooLongReason } from "@synap-core/types/titles";
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import { ENTITY_RESTORE_REASON_CODES } from "@synap-core/types/entities";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { todayInTimeZone } from "@synap-core/types/time";
 import { workspaceProcedure, podProcedure } from "../../trpc.js";
 import {
   db,
@@ -29,6 +30,7 @@ import {
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
   entityFactWorkspaceId,
+  personTimeZone,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
@@ -512,9 +514,9 @@ export const mutateProcs = {
           input.properties?.[DO_NOT_CONTACT_SINCE_PROPERTY]
             ? {}
             : {
-                [DO_NOT_CONTACT_SINCE_PROPERTY]: new Date()
-                  .toISOString()
-                  .slice(0, 10),
+                [DO_NOT_CONTACT_SINCE_PROPERTY]: todayInTimeZone(
+                  await personTimeZone(db, ctx.userId)
+                ),
               }),
         };
       }

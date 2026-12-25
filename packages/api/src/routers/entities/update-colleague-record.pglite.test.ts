@@ -115,6 +115,7 @@ import {
   proposals,
   runWithActingAgent,
 } from "@synap/database";
+import { todayInTimeZone } from "@synap-core/types/time";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { dispatchProposalApproval } from "../proposals/execution-registry.js";
 import { registerApproveExecutors } from "../proposals/approve-executors.js";
@@ -785,6 +786,11 @@ describe("a record kept in no space, filed in a shared project", () => {
     it.each(["project", "home", "role"] as const)(
       "holds at once for whoever edits where they reach the person (%s), and says who noted it",
       async (reach) => {
+        // The day is the person's, not UTC's: one of these two is on another.
+        const zone = ["Pacific/Kiritimati", "Pacific/Pago_Pago"].find(
+          (tz) => todayInTimeZone(tz) !== todayInTimeZone("UTC")
+        )!;
+        await q(`update users set timezone = $2 where id = $1`, [EDITOR, zone]);
         for (const agent of [undefined, AGENT]) {
           const id = await somebody(reach);
           const caller = await as(EDITOR, agent, TEAM);
@@ -802,7 +808,7 @@ describe("a record kept in no space, filed in a shared project", () => {
             phone: "1",
             doNotContact: true,
             doNotContactReason: "Noted by Eddy",
-            doNotContactSince: new Date().toISOString().slice(0, 10),
+            doNotContactSince: todayInTimeZone(zone),
           });
           expect((await rowOf(id)).user_id).toBe(OWNER);
         }
