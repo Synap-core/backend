@@ -385,7 +385,43 @@ describe("session attention notifications", () => {
     );
     expect(rows[0]!.body).not.toMatch(/[{}]/);
     expect(rows[0]!.source_id).toBe(id);
-    expect(h.pushes).toHaveLength(1);
+    // In the app, live; never on the phone: one sweep may find many.
+    expect(h.sockets).toHaveLength(1);
+    expect(h.pushes).toHaveLength(0);
+  });
+
+  it("closing a session that still holds an old card is told in the app only; the same close without one pushes", async () => {
+    // The run reaper closes a quiet Synap AI run: its first ticks after the
+    // change find every run that was parked on an old card.
+    const card = {
+      key: "check-typecheck",
+      kind: "criterion",
+      label: "Check: Typecheck passes",
+      criterionKey: "typecheck",
+      owner: "human",
+      status: "pending",
+    };
+    for (const [slots, pushes] of [
+      [[card], 0],
+      [[], 1],
+      // A grade addressed to the person is no backlog.
+      [[{ ...card, askedBy: AGENT }], 1],
+    ] as const) {
+      h.pushes.length = 0;
+      await q(`delete from notifications`);
+      const id = await seed();
+      await exhaust(id, "typecheck");
+      await q(
+        `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+        [id, JSON.stringify(slots)]
+      );
+      await closeAndReact(id);
+      const rows = await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE);
+      expect(rows.map((r) => r.title)).toEqual([
+        "Closed and flagged: Ship the thing",
+      ]);
+      expect(h.pushes).toHaveLength(pushes);
+    }
   });
 
   it("CONTROL: a stale session whose agent can still check, or whose owner graded it, says nothing", async () => {

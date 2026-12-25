@@ -35,7 +35,8 @@
  * `NotificationService.create()` suppresses a redelivered move itself.
  */
 import { db, eq, focusSessions } from "@synap/database";
-import { isCriterionRequired } from "@synap/playbooks";
+import { isCriterionRequired, type ExpectedOutput } from "@synap/playbooks";
+import { isOpenKeptCheck } from "@synap-core/types/units";
 import {
   resolveSessionTitle,
   sessionStatusesIn,
@@ -107,6 +108,7 @@ export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
       userId: focusSessions.userId,
       workspaceId: focusSessions.workspaceId,
       criteria: focusSessions.criteria,
+      expectedOutputs: focusSessions.expectedOutputs,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, target.subjectId))
@@ -128,7 +130,17 @@ export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
       (!stale || spent.includes(c.key))
   );
   if (unmet.length === 0) return null;
+  // Told in the app, never pushed (this type rings past the daily cap): a
+  // session gone quiet, found by a sweep that may find many at once; and one
+  // still holding a failed check's old card, which was pushed when it was
+  // filed (the first sweeps after decision 472bad3b find that whole backlog,
+  // as `SIGNAL_BACKLOG_AFTER_MS` keeps the status watcher's quiet).
+  const slots = Array.isArray(session.expectedOutputs)
+    ? (session.expectedOutputs as ExpectedOutput[])
+    : [];
+  const inAppOnly = stale || slots.some((s) => !!s && isOpenKeptCheck(s));
   return {
+    inAppOnly,
     sourceType: "session",
     // The session is the destination — the registry's `navigate-object`
     // action and the push tap both read this as the object id.
