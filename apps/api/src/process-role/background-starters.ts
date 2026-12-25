@@ -952,6 +952,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // dual-run runs the judge once. Unfilled, the Wait stays
         // hold-resume's (`left_to_hold_resume`).
         registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+        // The same retry for criteria a judge could not grade on a session no
+        // gate holds: it goes on, or has closed. Unfilled, the Wait waits.
+        registerWaitEffect("regrade_checks", api.regradeChecksWaitEffect);
         // A decision's timeout arm, on time (W5c): its Wait at `answerBy`
         // settles it through the same door the hourly sweep uses (only the
         // person's default decides; anything else reminds).

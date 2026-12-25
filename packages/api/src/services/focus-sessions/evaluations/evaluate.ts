@@ -91,6 +91,7 @@ import {
   loadRoomMaterial,
   MATERIAL_MAX,
 } from "./judge-material.js";
+import { keepHeldGrades, type HeldGradeNotice } from "../held-grade.js";
 import {
   SESSION_FACTS_VERB,
   isSessionFactCheck,
@@ -174,6 +175,8 @@ export type EvaluateSessionResult =
       results: CriterionRunOutcome[];
       /** True when this evaluation cleared a check gate and resumed the run. */
       resumed: boolean;
+      /** The criteria whose judge could not run, and what to do: `held-grade.ts`. */
+      notGraded?: HeldGradeNotice;
     } & SessionEvaluationSummary);
 
 /** Pure: which criteria still need a non-human check. */
@@ -668,6 +671,11 @@ export async function evaluateSession(
   if (params.asGateCheck) {
     return { status: "evaluated", results, resumed: false, ...after };
   }
+  // A judge that could not run is kept with its reason and asked again. A held
+  // gate keeps its own (above); an old run graded late has its batch's.
+  const notGraded = params.backfill
+    ? undefined
+    : await keepHeldGrades(session, results);
   const resumed = await resumeCheckGateIfMet({
     sessionId,
     userId,
@@ -681,7 +689,13 @@ export async function evaluateSession(
     const { advanceOnGrade } = await import("../advance-if-stage-met.js");
     await advanceOnGrade({ sessionId, criterionKeys: passed });
   }
-  return { status: "evaluated", results, resumed, ...after };
+  return {
+    status: "evaluated",
+    results,
+    resumed,
+    ...(notGraded ? { notGraded } : {}),
+    ...after,
+  };
 }
 
 /**
@@ -696,7 +710,8 @@ function judgeCouldNotRun(
   criteria: readonly SessionCriterion[],
   err: unknown
 ): CriterionRunOutcome[] {
-  const failure = describeAiFailure(err);
+  // The cause alone: what comes next is the reply's (`notGraded.next`).
+  const failure = describeAiFailure(err, { advice: false });
   logger.warn(
     {
       sessionId,

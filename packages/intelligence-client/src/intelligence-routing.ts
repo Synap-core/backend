@@ -18,7 +18,7 @@ import {
 } from "@synap/database/schema";
 import { IntelligenceHubClient } from "./intelligence-hub-client.js";
 import { resolveServiceKey, ensurePersonalAgentUser } from "@synap/database";
-import { createLogger } from "@synap-core/core";
+import { createLogger, UNSET_INTELLIGENCE_ENDPOINT } from "@synap-core/core";
 
 const logger = createLogger({ module: "intelligence-routing" });
 
@@ -88,7 +88,7 @@ export interface IntelligenceSelection {
 
 /** The env-fallback service endpoint (step 5). One place for the default URL. */
 export function envIntelligenceEndpoint(): string {
-  return process.env.INTELLIGENCE_HUB_URL || "http://localhost:3002";
+  return process.env.INTELLIGENCE_HUB_URL || UNSET_INTELLIGENCE_ENDPOINT;
 }
 
 const SERVICE_ORIGINS_TTL_MS = 60_000;

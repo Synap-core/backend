@@ -1,0 +1,48 @@
+/**
+ * A CHECK THAT COULD NOT BE GRADED because the AI judge could not run: which
+ * criteria, why, since when. ONE definition, here and not beside the service
+ * that writes it, for `check-gate.ts`'s reason: the readers are UIs, and an
+ * unsaid cause reads as "nobody checked". It is not a verdict: such a
+ * criterion is never met by it, and never failed.
+ */
+
+/** Where it is recorded on `focus_sessions.metadata` (server-owned). */
+export const HELD_GRADE_METADATA_KEY = "heldGrade";
+
+export interface HeldGrade {
+  /** The criteria still waiting for a grade. */
+  keys: string[];
+  /** Why the judge could not run, in words. */
+  reason: string;
+  /** This pod has no AI service: nothing was asked, and nothing is until one is. */
+  noService?: true;
+  /** First time it could not run, and the last (ISO). */
+  since: string;
+  at: string;
+}
+
+/** The held grade of a session's metadata; `null` when none, or unreadable. */
+export function readHeldGrade(metadata: unknown): HeldGrade | null {
+  const raw = (metadata as Record<string, unknown> | null | undefined)?.[
+    HELD_GRADE_METADATA_KEY
+  ] as Partial<HeldGrade> | undefined;
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !Array.isArray(raw.keys) ||
+    typeof raw.reason !== "string" ||
+    typeof raw.since !== "string" ||
+    typeof raw.at !== "string"
+  )
+    return null;
+  const keys = raw.keys.filter((k): k is string => typeof k === "string");
+  return keys.length > 0
+    ? {
+        keys,
+        reason: raw.reason,
+        ...(raw.noService === true ? { noService: true as const } : {}),
+        since: raw.since,
+        at: raw.at,
+      }
+    : null;
+}
