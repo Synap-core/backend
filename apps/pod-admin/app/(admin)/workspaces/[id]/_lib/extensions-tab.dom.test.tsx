@@ -99,7 +99,7 @@ const LIVE: SpaceExtension = {
       { slug: "concert", name: "Concert" },
       { slug: "venue", name: "Venue" },
     ],
-    views: [{ id: "v1", name: "Tour calendar", matchedByName: true }],
+    views: [{ id: "v1", name: "Tour calendar" }],
     processes: [
       { id: "p1", name: "Book a venue", willPause: true },
       { id: "p2", name: "Old checklist", willPause: false },
@@ -116,6 +116,7 @@ const LIVE: SpaceExtension = {
     { slug: "tour", name: "Tour kit", space: { id: "s2", name: "Touring" } },
   ],
   refusal: null,
+  notAdded: null,
 };
 const OFF: SpaceExtension = {
   ...LIVE,
@@ -185,6 +186,51 @@ describe("the tab at rest", () => {
     expect(h.sent).toEqual([]);
   });
 
+  it("what its install could not add is there at rest: which, why, what to do", async () => {
+    const why = (n: number) => ({ name: `Item ${n}`, why: `Reason ${n}` });
+    mount({
+      ...LIVE,
+      notAdded: {
+        count: 4,
+        items: [
+          why(1),
+          { name: "Mailbox", why: "No account is connected", setup: true },
+          why(3),
+          why(4),
+        ],
+        canRetry: true,
+      },
+    });
+    expect(text()).toContain("4 parts were not added");
+    expect(text()).toContain("Item 1: Reason 1");
+    expect(text()).toContain("Mailbox: No account is connected");
+    expect(text()).toContain(en["notAdded.fix"]);
+    expect(text()).toContain(en["notAdded.setup"]);
+    expect(
+      document.querySelector('a[href="/marketplace/updates/live-shows"]')
+        ?.textContent
+    ).toBe(en["notAdded.door"]);
+    expect(text()).not.toContain("Item 4");
+    await press(button(en["notAdded.all"]));
+    expect(text()).toContain("Item 4: Reason 4");
+  });
+
+  it("another member reads how many, never which; and one the catalog lost still says it", () => {
+    mount({
+      ...LIVE,
+      adds: null,
+      stays: null,
+      refusal: "The template cannot be read.",
+      notAdded: { count: 1, items: null, canRetry: false },
+    });
+    expect(text()).toContain("1 part was not added");
+    expect(text()).toContain(en["notAdded.others"]);
+    expect(text()).toContain(en["notAdded.reinstall"]);
+    expect(
+      document.querySelector('a[href^="/marketplace/updates"]')
+    ).toBeNull();
+  });
+
   it("one that is off says since when", () => {
     mount(OFF);
     expect(toggles()[0].checked).toBe(false);
@@ -247,7 +293,16 @@ describe("what the read answers", () => {
 
 describe("switching off asks first", () => {
   it("sends nothing, and says what is hidden, paused, kept and needed", async () => {
-    mount(LIVE);
+    mount({
+      ...LIVE,
+      adds: {
+        ...LIVE.adds!,
+        views: [
+          ...LIVE.adds!.views,
+          { id: "v2", name: "Old calendar", matchedByName: true },
+        ],
+      },
+    });
     await press(toggles()[0]);
     expect(h.sent).toEqual([]);
     const said = dialog()?.textContent ?? "";
@@ -263,7 +318,21 @@ describe("switching off asks first", () => {
     expect(said).toContain("12 records and their links stay.");
     expect(said).toContain("2 open sessions continue.");
     expect(said).toContain("Tour kit (in Touring)");
-    expect(said).toContain(`${en["byName.why"]} Tour calendar`);
+    expect(said).toContain(`${en["byName.why"]} Old calendar`);
+  });
+
+  it("a view matched by its name only is listed apart and not among what is hidden", async () => {
+    mount({
+      ...LIVE,
+      adds: {
+        ...LIVE.adds!,
+        views: [{ id: "v2", name: "Old calendar", matchedByName: true }],
+      },
+    });
+    await press(toggles()[0]);
+    const said = dialog()?.textContent ?? "";
+    expect(said).toContain(`${en["byName.why"]} Old calendar`);
+    expect(said.split(en["part.byName"])[0]).not.toContain("Old calendar");
   });
 
   it("says nothing of a name match or a requirement there is not", async () => {

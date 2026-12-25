@@ -8,7 +8,8 @@
  * nothing those reads' own rules already answer:
  *   - state      → a `UnitStateInput` for `resolveUnitState` (never a tone);
  *   - grouping   → `needsYouRows` (a session owing several things is ONE row);
- *   - repeat     → `repeatLabel` ("and N more like it");
+ *   - repeat     → `repeatLabel` ("and N more like it"), or the asks merged
+ *     into one owed card ("3 asks");
  *   - words      → the vocabulary door (verbs, counts, blocked reasons);
  *   - days       → `calendarDayIn` (the heat's day rule).
  */
@@ -172,6 +173,8 @@ export const NEEDS_YOU_DOOR_LABELS: Readonly<Record<NeedsYouDoor, string>> = {
   "invite:accept": resolveActionLabel("accept", "imperative"),
   "goals:convert": resolveActionLabel("review", "imperative"),
   "target:open": resolveActionLabel("open", "imperative"),
+  "link:open": resolveActionLabel("open", "imperative"),
+  "decision:accept": resolveActionLabel("accept", "imperative"),
   "pod-admin:health": "Open Pod health",
   "connections:open": "Open connections",
   "capabilities:updates": "See updates",
@@ -184,6 +187,8 @@ export interface LensRowDoorAct {
   label: string;
   /** The smaller buttons beside it; empty = none. */
   secondary: { door: NeedsYouDoor; label: string }[];
+  /** What the primary door opens when the row's target is not it (`NeedsYouAction.ref`). */
+  ref?: string;
 }
 
 export interface LensRow {
@@ -241,7 +246,7 @@ export interface LensRow {
    * own icon. Absent = the pod does not say (an older pod, or not a proposal).
    */
   subjectKind?: string;
-  /** "and N more like it" when the row stands for N+1 identical things ("ran N times" for a rule), else null — `repeatLabel`. */
+  /** "and N more like it" when the row stands for N+1 identical things ("ran N times" for a rule, `repeatLabel`), or "N asks" for an owed card that answers N asks of one cause; else null. */
   repeat: string | null;
   /** Provenance. Pass through `visibleSource(row, scope)` before drawing it. */
   source: LensSource | null;
@@ -381,6 +386,8 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   /** Notification registry type — `placeSignal` reads it for the banner rule. */
   notificationType?: string | null;
   target?: LensDoor | null;
+  /** A page of the pod it opens when it is about no object (the pod's `Signal.link`). */
+  link?: string | null;
   /**
    * The row's one line of reason: an `owed-slot`'s description of what is
    * missing, or why nobody runs a `session-permission` row.
@@ -596,6 +603,17 @@ const CRITERION_SLOT = "criterion";
  */
 function itemCount(s: LensNeedsYouSignal): number {
   return s.kind === "proposal-cluster" ? Math.max(1, s.count) : 1;
+}
+
+/**
+ * "3 asks": the asks of one cause merged into this owed card (`Signal.count`),
+ * this one included. Not `repeatLabel`: an owed slot is never a repeat, and the
+ * request counts read `repeatOf`.
+ */
+function mergedAsksLabel(s: LensNeedsYouSignal): string | null {
+  return s.kind === "owed-slot" && (s.count ?? 1) > 1
+    ? `${s.count} asks`
+    : null;
 }
 
 /**
@@ -818,6 +836,7 @@ function doorActOf(s: LensNeedsYouSignal): LensRowDoorAct | null {
       door,
       label: NEEDS_YOU_DOOR_LABELS[door] ?? resolveActionLabel("open"),
     })),
+    ...(action.ref ? { ref: action.ref } : {}),
   };
 }
 
@@ -969,7 +988,7 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
       ...(s.kind === "owed-slot" && s.blocks ? { blocks: s.blocks } : {}),
       reasonKind: needsYouReasonOf(s),
       ...(s.subjectKind?.trim() ? { subjectKind: s.subjectKind.trim() } : {}),
-      repeat: repeatLabel(s),
+      repeat: mergedAsksLabel(s) ?? repeatLabel(s),
       source: row.session
         ? {
             kind: "session",

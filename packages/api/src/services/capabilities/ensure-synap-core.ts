@@ -649,7 +649,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. A pack holds at most 30 items to judge (15 for a merge or another heavy action, 30 for add_link); the rest come back in `truncated` with their refs in `cutRefs`, in the order you sent them, so send the strongest first and file the rest in the next pack. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated, cutRefs } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
       parameters: {
         type: "object",
         required: ["items"],
@@ -1231,6 +1231,47 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           },
         },
         additionalProperties: false,
+      },
+    },
+    // ── Hand out the next number of a shared series, once ────────────────────
+    {
+      name: "number.claim",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "reserve a number".
+      intent: null,
+      description:
+        "Claim the next number of a shared series, handed out once: two workers asking at the same moment get two different numbers. " +
+        "Use when: work running in parallel takes numbers from one sequence (a database migration number, a contract number, a package version). Claim BEFORE writing the number anywhere. Don't use when: nobody else can take the number. " +
+        "Asking again with the same `for` gives the same number back (alreadyClaimed: true) until `floor` has reached it, then a new one. A number is never given back: an unused claim leaves a gap. " +
+        "The series is pod-wide and created by its first claim: firstInSeries: true on a series you expected to exist means its name is misspelled. " +
+        "Returns { status: claimed, series, for, value, alreadyClaimed, firstInSeries }. " +
+        "Args: series (required), for (required), floor (required), bump (versions only, required for them).",
+      parameters: {
+        type: "object",
+        required: ["series", "for", "floor"],
+        properties: {
+          series: {
+            type: "string",
+            description:
+              "What is numbered, as <where>:<what>, spelled the same by everyone, e.g. acme/api:migration or npm:@acme/ui.",
+          },
+          for: {
+            type: "string",
+            description:
+              "The one piece of work that will use the number, unique to it: its branch name, with the file when it takes several numbers. Two works that send the same text get the same number.",
+          },
+          floor: {
+            type: "string",
+            description:
+              "The highest number in use where the numbers land, read just now: 0574 (the answer is padded the same way) or 1.10.0.",
+          },
+          bump: {
+            type: "string",
+            enum: ["major", "minor", "patch"],
+            description: "Versions only: which part goes up.",
+          },
+        },
       },
     },
     {

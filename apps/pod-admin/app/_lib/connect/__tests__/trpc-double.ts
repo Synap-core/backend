@@ -105,6 +105,8 @@ export interface CodeHostDoubleState {
   connections?: unknown[];
   failed?: boolean;
   startCalls: number;
+  /** The input of the last connect call (`{ returnTo }`). */
+  startInput?: unknown;
   startAnswer?: { authorizeUrl: string };
   startRefusal?: DoubleRefusal & {
     data: { code: string; reasonCode?: string };
@@ -143,11 +145,12 @@ export function codeHostTrpcDouble(
     connectCodeHost: {
       useMutation: () => ({
         mutate: (
-          _input: unknown,
+          input: unknown,
           opts?: MutateOpts<{ authorizeUrl: string }>
         ) => {
           const state = read();
           state.startCalls += 1;
+          state.startInput = input;
           if (state.startRefusal) opts?.onError?.(state.startRefusal);
           else if (state.startAnswer) opts?.onSuccess?.(state.startAnswer);
         },

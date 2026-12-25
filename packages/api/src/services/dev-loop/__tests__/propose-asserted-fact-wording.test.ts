@@ -10,6 +10,9 @@ vi.mock("@synap/jobs/workers/hold-resume.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   unverifiedFactHold: async () => "ci:synap-core/backend",
 }));
+vi.mock("@synap/jobs/workers/move-named-on-fact.js", () => ({
+  automationsMovingOnFact: async () => [],
+}));
 vi.mock("../../observations/accept-unverified-fact.js", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   proposeAcceptFact: async (i: { title: string; reasoning: string }) => {

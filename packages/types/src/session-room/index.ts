@@ -25,6 +25,7 @@ import type { ProposalReviewGraph } from "../proposals/index.js";
 import { deliverableOwedBy } from "../units/deliverable.js";
 import type { SessionOutcome } from "../units/outcome.js";
 import { RUNNER_LIVE_WINDOW_SECONDS } from "../units/runner-state.js";
+import { isProposalUndecided } from "../proposals/attention.js";
 
 /** A slot as the pod ships it on focus_sessions.expectedOutputs (only the fields the room reads). */
 export interface RoomSlot {
@@ -77,7 +78,11 @@ export interface RoomMessageLike {
   /** The session owner / a person wrote it. */
   authorIsPerson: boolean;
   /** `metadata.roomPost`. */
-  roomPost?: { kind?: string; slotLabel?: string | null } | null;
+  roomPost?: {
+    kind?: string;
+    slotLabel?: string | null;
+    slotKey?: string | null;
+  } | null;
   /** The pod stamps it on an owner message the agent consumed. */
   seenByAgentAt?: string | null;
 }
@@ -132,19 +137,21 @@ export type RoomItem<M extends RoomMessageLike> =
     }
   | RoomCardItem;
 
-/** Is this message the room question filed on `label`? */
-function asksAbout(message: RoomMessageLike, label: string): boolean {
-  return (
-    message.roomPost?.kind === "question" &&
-    typeof message.roomPost.slotLabel === "string" &&
-    message.roomPost.slotLabel === label
-  );
+/**
+ * Is this message the room question filed on `slot`? By key when the message
+ * and the slot both have one, else by label.
+ */
+function asksAbout(message: RoomMessageLike, slot: RoomSlot): boolean {
+  const post = message.roomPost;
+  if (post?.kind !== "question") return false;
+  if (post.slotKey && slot.key) return post.slotKey === slot.key;
+  return typeof post.slotLabel === "string" && post.slotLabel === slot.label;
 }
 
 /**
  * Messages and questions in ONE order.
  *  - A question whose room question message exists (roomPost.kind ===
- *    'question' && roomPost.slotLabel === slot.label) is drawn AT that
+ *    'question', `asksAbout`: slotKey, else slotLabel) is drawn AT that
  *    message: the message item is replaced by the question item
  *    (anchorMessageId = its id, at = its createdAt). When the agent asked
  *    the same slot more than once, the NEWEST such message anchors it (the
@@ -171,7 +178,7 @@ export function roomTimeline<M extends RoomMessageLike>(
   for (const q of questions) {
     let anchor: M | null = null;
     for (const m of messages) {
-      if (asksAbout(m, q.slot.label)) anchor = m;
+      if (asksAbout(m, q.slot)) anchor = m;
     }
     if (anchor && !anchored.has(anchor.id)) {
       anchored.set(anchor.id, {
@@ -443,8 +450,10 @@ export interface RoomProposalFacts {
   proposalType?: string | null;
   /** ISO. */
   createdAt?: string | null;
-  /** Absent = pending (the packet lists pending ones only); any other word = decided. */
+  /** Absent = pending (the packet lists pending ones only). */
   status?: string | null;
+  /** ISO: when it was decided, withdrawn or expired. */
+  decidedAt?: string | null;
   /** Its review graph: a plan's sessions and the links between them. */
   graph?: ProposalReviewGraph | null;
 }
@@ -517,8 +526,26 @@ export interface RoomPlanStep {
   order: number;
 }
 
-/** A plan waiting on the person: a pending proposal that creates child sessions. */
-export interface RoomPlanCard {
+/**
+ * Where a proposal card's proposal stands. `pending` = nobody has decided it
+ * (`isProposalUndecided`: a failed approval included).
+ */
+export type RoomProposalState =
+  "pending" | "approved" | "rejected" | "withdrawn" | "expired";
+
+/**
+ * What every card of a proposal carries, plan or not. Optional so a reader
+ * built before decided cards existed still compiles: an absent `state` is
+ * pending (the read always sends it; older reads listed pending ones only).
+ */
+export interface RoomProposalStanding {
+  state?: RoomProposalState;
+  /** ISO: when it was decided; `null` (or absent) while pending, or unread. */
+  decidedAt?: string | null;
+}
+
+/** A plan: a proposal that creates child sessions. */
+export interface RoomPlanCard extends RoomProposalStanding {
   proposalId: string;
   title: string | null;
   /** In run order, then plan order. */
@@ -586,8 +613,8 @@ export interface RoomResultCard {
   review: { sessionId: string; outputKey: string };
 }
 
-/** Any other pending proposal filed on the session. */
-export interface RoomProposalCard {
+/** Any other proposal filed on the session. */
+export interface RoomProposalCard extends RoomProposalStanding {
   proposalId: string;
   title: string | null;
   proposalType: string | null;
@@ -653,8 +680,25 @@ export function handedRoleOf(
   return roleOf(map[agentUserId]);
 }
 
-const isPending = (p: RoomProposalFacts): boolean =>
-  p.status == null || p.status === "pending";
+/**
+ * A proposal's card state, or `null` = it draws no card (an `auto_approved`
+ * receipt was never asked of anyone; a `reverted` or unknown word has no
+ * state here).
+ */
+function proposalStanding(p: RoomProposalFacts): RoomProposalStanding | null {
+  if (p.status == null || isProposalUndecided(p.status)) {
+    return { state: "pending", decidedAt: null };
+  }
+  switch (p.status) {
+    case "approved":
+    case "rejected":
+    case "withdrawn":
+    case "expired":
+      return { state: p.status, decidedAt: timeOr(p.decidedAt) || null };
+    default:
+      return null;
+  }
+}
 
 /**
  * The plan in a proposal's review graph: its sessions that will be children
@@ -664,7 +708,7 @@ const isPending = (p: RoomProposalFacts): boolean =>
 function planOf(
   proposal: RoomProposalFacts,
   sessionId: string
-): RoomPlanCard | null {
+): Pick<RoomPlanCard, "proposalId" | "title" | "steps"> | null {
   const graph: ProposalReviewGraph | null = obj(proposal.graph)
     ? proposal.graph!
     : null;
@@ -867,7 +911,7 @@ function resultOf(
 
 /**
  * The room's cards, from the session's state. ONE derivation, pure:
- *  - plan: a pending proposal whose review graph creates children of this
+ *  - plan: a proposal whose review graph creates children of this
  *    session; its steps in run order;
  *  - child: each child session, with who works it (`agentLineOf`), its role
  *    (`handedRoleOf`), its computer, its last line, its first open question
@@ -875,8 +919,9 @@ function resultOf(
  *    it took over from;
  *  - result: each outcome met or claimed, with its PR and the pointer to its
  *    review bundle;
- *  - proposal: every other pending proposal filed on the session.
- * Decided proposals draw no card. A section that failed to read draws none
+ *  - proposal: every other proposal filed on the session.
+ * A decided proposal keeps its card, with its `state`, at the time it was
+ * filed (`at`). A section that failed to read draws none
  * and is listed in `unavailable`. Cards a read gives no time are drawn last.
  */
 export function roomCards(facts: RoomFacts, now: Date): RoomCards {
@@ -893,7 +938,7 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
   };
 
   const proposals = read<RoomProposalFacts>("proposals").filter(
-    (p) => !!str(p.id) && isPending(p)
+    (p) => !!str(p.id)
   );
   const children = read<RoomChildFacts>("children").filter((c) => !!str(c.id));
   const outcomes = read<SessionOutcome>("outcomes");
@@ -901,9 +946,11 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
 
   const others: RoomCardItem[] = [];
   for (const p of proposals) {
+    const standing = proposalStanding(p);
+    if (!standing) continue;
     const at = timeOr(p.createdAt);
     const plan = planOf(p, facts.sessionId);
-    if (plan) items.push({ kind: "plan", at, plan });
+    if (plan) items.push({ kind: "plan", at, plan: { ...plan, ...standing } });
     else {
       others.push({
         kind: "proposal",
@@ -912,6 +959,7 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
           proposalId: p.id,
           title: str(p.title),
           proposalType: str(p.proposalType),
+          ...standing,
         },
       });
     }
@@ -951,5 +999,8 @@ export interface SessionRoomAnswer {
 /** The most children one `sessions.room` read draws as cards (the newest first). */
 export const SESSION_ROOM_MAX_CHILDREN = 12;
 
-/** The most pending proposals one `sessions.room` read draws as cards. */
-export const SESSION_ROOM_MAX_PROPOSALS = 10;
+/** The most pending proposals one `sessions.room` read draws (the oldest first). */
+export const SESSION_ROOM_MAX_PENDING_PROPOSALS = 10;
+
+/** The most decided proposals one `sessions.room` read draws (the last decided). */
+export const SESSION_ROOM_MAX_DECIDED_PROPOSALS = 20;

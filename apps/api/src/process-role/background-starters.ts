@@ -436,6 +436,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
+      // A proposal's decision, owed by its move: its bell rows are actioned
+      // and the channel it came from is told.
+      api.registerProposalSettleReactor();
       // Same seam for session dependencies: the close door emits
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
@@ -482,6 +485,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       api.registerNeedsYouProjectionReactor();
       // An agent's hand-off to the person, owed by its write: the push.
       api.registerSessionNeedsYouReactor();
+      // A refused agent's session is marked blocked; the person's Allow (the
+      // owed `access_request.decided`) lifts it.
+      api.registerAccessBlockReactor();
       // A playbook run the pod ran has closed: one job grades its criteria.
       api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
@@ -676,6 +682,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const {
           reconcileChangedCapabilityTemplates,
           notifyCapabilityUpdatesAvailable,
+          syncSpaceUpdateNotices,
           installOfficialAgentTemplates,
           selfHealAgentTemplateLinks,
           syncRendererBundleUpdates,
@@ -692,6 +699,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           // skip them.
           await installOfficialAgentTemplates();
           await selfHealAgentTemplateLinks();
+          // An update of a space's template may have just arrived: the pod's
+          // admins are told. Never throws.
+          await syncSpaceUpdateNotices();
           // Synap's renderer bundle: installed on a plan pod's first sync,
           // updated under the pod's ONE update setting after its soak. Its
           // own failure never stops the capability converge.
@@ -814,6 +824,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
+        const { registerSessionBlockSweeper } =
+          await import("@synap/jobs/workers/playbook-run-reaper.js");
         const { registerInboundAttachmentIngestRunner } =
           await import("@synap/jobs/workers/inbound-attachment-worker.js");
         const { registerEntityMediaCopyRunner } =
@@ -928,6 +940,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // A check gate held because AI was not available grades again when
         // the pod sees AI come back: a pass moves on (never a bare resume).
         registerAiHeldGateRegrader((held) => api.regradeAiHeldGate(held));
+        // The blocks a clock raises or lifts (never started, AI back).
+        registerSessionBlockSweeper(() => api.sweepSessionBlocks());
         // ... and its Wait grades it through the same slot (W-off-a): the
         // hold's Wait and hold-resume each claim that Wait first, so the
         // dual-run runs the judge once. Unfilled, the Wait stays
@@ -980,52 +994,21 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerAiAvailabilityNotifier(async (change) => {
           await api.notifyAiAvailabilityChange(change);
         });
-        // The reactions reactor: the effect whose door is api-side — an outcome
-        // met wherever it was filed (pod default 3) goes through THE done door.
-        // Unfilled, its writes are skipped and logged `effect_unavailable`.
-        registerReactionEffect(api.meetOutcomesReactionEffect);
-        // Pod default D2 (approval signal 1): a stage's approved work moves its
-        // subject to the stage's `onApproved`, through the status door.
-        registerReactionEffect(api.reachStageStatusReactionEffect);
-        // W6: a step whose work is all met moves on, through THE advance door.
-        registerReactionEffect(api.advanceStageReactionEffect);
-        // A parent rolls up along a relation that declares it (pod
-        // default 1) through THE thing's door; the relations' declarations
-        // join the one list; and each rule's pause is its row in the rule
-        // list (draft = paused), read back here.
-        registerReactionEffect(api.rollUpReactionEffect);
-        // The explicit-target effects (R3): a rule acts on the thing that
-        // moved through that thing's own door: tell its owner (the
-        // notification door), resume its pause, close it as a question
-        // (the close a question's Wait uses), run an automation's steps on
-        // it (the matcher's run door), start a playbook on it (the run
-        // door).
-        registerReactionEffect(api.notifyReactionEffect);
-        registerReactionEffect(api.resumeReactionEffect);
-        registerReactionEffect(api.closeAskReactionEffect);
-        registerReactionEffect(api.runFlowReactionEffect);
-        registerReactionEffect(api.startPlaybookReactionEffect);
-        // Recurring items, the close half: a repeating thing closed gets its
-        // ONE next item (`builtin:closed-repeat-makes-next`, time plan slice
-        // 11), through the next-item door.
-        registerReactionEffect(api.createNextOccurrenceReactionEffect);
-        // The question kinds (R5c): a run nobody started asks its person
-        // (`builtin:blocked-run-asks-you`), and every answer reaches the
-        // kind that asked it (`builtin:answer-reaches-its-question`): the
-        // agent chosen re-dispatches the run, a blocked run's choice starts,
-        // keeps or stops it, the self-healing card links each agent, the
-        // pod-care card runs the fix the pod owner picked.
-        registerReactionEffect(api.askReactionEffect);
-        registerReactionEffect(api.routeAnswerReactionEffect);
-        // One card per cause (`builtin:ended-ask-settles-merged`,
-        // `builtin:ended-session-frees-merged`): the asks merged into one
-        // that ended are settled by it, or the next one becomes the card.
-        registerReactionEffect(api.settleMergedAsksReactionEffect);
+        // The reactions reactor: the effects whose door is api-side, one
+        // array per area (`services/reactions/areas/<area>.ts`, api), all
+        // registered here. Unfilled, a rule's writes are skipped and logged
+        // `effect_unavailable`.
+        for (const effect of api.REACTION_AREA_EFFECTS) {
+          registerReactionEffect(effect);
+        }
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
         // notice re-derives the verdict from `session_evaluations`.
         api.registerCriteriaUnmetNotice();
+        // The relations' declarations (a parent's roll-up, pod default 1)
+        // join the one list; and each rule's pause is its row in the rule
+        // list (draft = paused), read back here.
         registerReactionSource(api.relationReactionSource);
         registerReactionStateSource(() => api.reactionEnabledStates());
         // The status watcher (W6): late, approaching, stuck and

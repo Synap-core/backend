@@ -11,6 +11,7 @@ import {
   resolvePackageFieldLabel,
 } from "@synap-core/types/vocabulary";
 import type {
+  HeldForAdmin,
   TemplateNameChange,
   WorkspaceDefinitionInput,
 } from "@synap/database";
@@ -35,14 +36,31 @@ export interface SpaceUpdateChanges {
   documentsAdded: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
+  /** The space has its own of this name: the template's is not added. */
+  automationsTheirs?: string[];
+  /** Each runs a playbook that is not the template's: left out. */
+  automationsRunTheirs?: string[];
+  /** Synap's defaults only: automations nobody changed, brought up to date. */
+  automationsUpdated?: string[];
+  /** Synap's defaults only. */
+  commandsAdded?: string[];
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
-  playbooksUpdated: Array<{ name: string; fields: string[] }>;
+  playbooksUpdated: Array<{
+    name: string;
+    fields: string[];
+    /** What it may use from then on, each by its name. */
+    toolsAdded?: string[];
+  }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
+  /** The template's playbooks whose name one here already has: left as it is. */
+  playbooksYours?: string[];
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Removed here, or widening who reaches a type: only a person's own tick. */
+  leftForThem?: string[];
   /** Items taken over from another template. */
   itemsMoved?: Array<{
     what: "playbook" | "view";
@@ -63,6 +81,12 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
+  /** Left out with no choice to make, one line each with why. */
+  notAdded?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -71,6 +95,8 @@ export interface SpaceUpdatePreview {
   /** The catalog version filed: approval applies it, or is refused. */
   targetVersion: string;
   changes?: SpaceUpdateChanges;
+  /** Read for the space's owner: what waits for a pod admin, one line each. */
+  forAdmin?: string[];
   /** Why `changes` could not be read. */
   unread?: string;
 }
@@ -111,6 +137,31 @@ export function templateWords(definition: WorkspaceDefinitionInput) {
     field: (f: { profile: string; slug: string }): string =>
       `${property(f.profile, f.slug)} (${kind(f.profile)})`,
   };
+}
+
+/** What a pass within one space left for a pod admin, one line each. */
+export function heldForAdminLines(
+  held: readonly HeldForAdmin[] | undefined,
+  definition: WorkspaceDefinitionInput
+): string[] {
+  const name = templateWords(definition);
+  const line = (h: HeldForAdmin): string => {
+    switch (h.what) {
+      case "kind":
+        return `Kind "${name.kind(h.profile)}", which every space can use`;
+      case "field":
+        return `Field ${name.field({ profile: h.profile, slug: h.slug! })}, on a kind other spaces use`;
+      case "value":
+        return `${h.line}, a kind other spaces use`;
+      case "choices":
+        return `Choices of ${name.field({ profile: h.profile, slug: h.slug! })}, a kind other spaces use`;
+      case "path":
+        return `Path of "${name.kind(h.profile)}", a kind other spaces use`;
+      case "link":
+        return `Link from "${name.kind(h.profile)}" to "${name.kind(h.slug!)}", which every space reads`;
+    }
+  };
+  return [...new Set((held ?? []).map(line))];
 }
 
 const list = (items: string[]): string => items.join(", ");
@@ -165,6 +216,12 @@ export function spaceUpdatePreviewRows(
     ["documentsAdded", "Documents added", c.documentsAdded],
     ["automationsAdded", "Automations added", c.automationsAdded],
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
+    ["commandsAdded", "Commands added", c.commandsAdded ?? []],
+    [
+      "automationsUpdated",
+      "Automations updated (nobody changed them here)",
+      c.automationsUpdated ?? [],
+    ],
   ];
   let changed = false;
   const names = c.names ?? [];
@@ -190,6 +247,14 @@ export function spaceUpdatePreviewRows(
           ? `${NAME_NOUN[n.what]} "${n.from}": "${n.to}" is already used here`
           : `${NAME_NOUN[n.what]} "${n.from}": you chose this name (the template says "${n.to}")`
       )
+    );
+  }
+  if (c.leftForThem?.length) {
+    changed = true;
+    row(
+      "leftForThem",
+      "Not brought by this update (a person takes each on the update's page)",
+      c.leftForThem
     );
   }
   for (const [path, label, items] of added) {
@@ -254,12 +319,52 @@ export function spaceUpdatePreviewRows(
       c.choicesChanged
     );
   }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.notAdded?.length) {
+    changed = true;
+    row("notAdded", "Not added", c.notAdded);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
+    );
+  }
+  if (c.layerTwo?.leftOut?.length) {
+    changed = true;
+    row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
   if (c.fieldsLeft.length > 0) {
     changed = true;
     row(
       "fieldsLeft",
       "Fields left as they are (their type differs from the template's)",
       c.fieldsLeft
+    );
+  }
+  if (c.automationsTheirs?.length) {
+    changed = true;
+    row(
+      "automationsTheirs",
+      "Automations not added: you already have one of this name",
+      c.automationsTheirs
+    );
+  }
+  if (c.automationsRunTheirs?.length) {
+    changed = true;
+    row(
+      "automationsRunTheirs",
+      "Automations left out: each runs a playbook you made yourself",
+      c.automationsRunTheirs
     );
   }
   if (c.automationsReplaced.length > 0) {
@@ -288,7 +393,12 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
+      c.playbooksUpdated.map((p) => {
+        const line = `${p.name} (${fieldList(p.fields)})`;
+        return p.toolsAdded?.length
+          ? `${line}. It may also use: ${list(p.toolsAdded)}`
+          : line;
+      })
     );
   }
   if (c.playbooksKept.length > 0) {
@@ -297,6 +407,14 @@ export function spaceUpdatePreviewRows(
       "playbooksKept",
       "Playbook edits kept",
       c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
+    );
+  }
+  if (c.playbooksYours?.length) {
+    changed = true;
+    row(
+      "playbooksYours",
+      "Playbooks not added: you already have one of this name",
+      c.playbooksYours
     );
   }
   if (!changed)

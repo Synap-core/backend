@@ -63,6 +63,45 @@ export function actingTrustWhere(data: SQL | AnyColumn): SQL {
   )})`;
 }
 
+/**
+ * The stamp of a fact posted by a PRODUCER key: one whose whole grant is to
+ * post events (the devbox's, the CI's). Such a key can work no session, so
+ * what it posts is not something the session's agent said. `keyed` does not
+ * tell the two apart: any agent's key that may write may post a `ci.finished`.
+ * The pod's own reading of the request's grant, never the payload's.
+ */
+export const PRODUCER_KEY_STAMP = "producerKey";
+
+const POST_EVENTS_ONLY = /^event\.(?:[a-z0-9_*-]+\.)?create$/;
+
+/** Is this grant only to post events? A key with no grant is not a producer's. */
+export function isProducerGrant(
+  grant:
+    | { scopes: ReadonlyArray<{ permissions: readonly string[] }> }
+    | null
+    | undefined
+): boolean {
+  const permissions = grant?.scopes.flatMap((s) => [...s.permissions]) ?? [];
+  return (
+    permissions.length > 0 && permissions.every((p) => POST_EVENTS_ONLY.test(p))
+  );
+}
+
+/** Did the pod record this fact itself, or hear it from a producer's key? */
+export function isPodRecordedFact(
+  data: Readonly<Record<string, unknown>> | null | undefined
+): boolean {
+  return (
+    data?.trust === "system" ||
+    (data?.trust === "keyed" && data[PRODUCER_KEY_STAMP] === true)
+  );
+}
+
+/** SQL: {@link isPodRecordedFact} over the event rows (`data` the row's JSON). */
+export function podRecordedWhere(data: SQL | AnyColumn): SQL {
+  return sql`(${data}->>'trust' = 'system' or (${data}->>'trust' = 'keyed' and ${data}->>'producerKey' = 'true'))`;
+}
+
 /** A trust's rank; a value the pod does not know ranks below `asserted`. */
 export function observationTrustRank(trust: string): number {
   return OBSERVATION_TRUSTS.indexOf(trust as ObservationTrust) + 1;
@@ -171,7 +210,12 @@ export async function supersedeObservationKey(
   db: Db | Tx,
   key: string,
   eventId: string,
-  claimant: ObservationClaimant
+  claimant: ObservationClaimant,
+  /**
+   * The claimant is a PRODUCER's key and the held claim is not
+   * ({@link PRODUCER_KEY_STAMP}): it also replaces a claim of equal trust.
+   */
+  overUnstamped = false
 ): Promise<boolean> {
   const rows = await db
     .update(observationKeys)
@@ -186,7 +230,9 @@ export async function supersedeObservationKey(
       and(
         eq(observationKeys.key, key),
         sql`${observationKeys.eventId} IS NOT NULL`,
-        sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
+        overUnstamped
+          ? sql`${rankSql(observationKeys.trust)} <= ${observationTrustRank(claimant.trust)}`
+          : sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
       )
     )
     .returning({ key: observationKeys.key });
@@ -218,16 +264,20 @@ export async function lockLegacyObservationKey(
 }
 
 /**
- * The corroboration a PERSON already left on a key, whichever of their agents
- * posted it: a person's fact is recorded once for them. Its event, or none.
+ * The corroborations a PERSON already left on a key, whichever of their agents
+ * posted them, oldest first: a person's fact is recorded once for them (twice
+ * when a producer's report followed their agent's, {@link PRODUCER_KEY_STAMP}).
  */
-export async function findObservationCopyOfUser(
+export async function observationCopiesOfUser(
   db: Db | Tx,
   key: string,
   userId: string
-): Promise<{ eventId: string | null } | null> {
-  const [row] = await db
-    .select({ eventId: observationKeyCopies.eventId })
+): Promise<Array<{ eventId: string | null; createdAt: Date }>> {
+  return db
+    .select({
+      eventId: observationKeyCopies.eventId,
+      createdAt: observationKeyCopies.createdAt,
+    })
     .from(observationKeyCopies)
     .where(
       and(
@@ -235,10 +285,17 @@ export async function findObservationCopyOfUser(
         eq(observationKeyCopies.userId, userId)
       )
     )
-    .orderBy(observationKeyCopies.createdAt)
-    .limit(1);
-  return row ?? null;
+    .orderBy(observationKeyCopies.createdAt);
 }
+
+const copyOfPrincipal = (key: string, principal: ObservationPrincipal) =>
+  and(
+    eq(observationKeyCopies.key, key),
+    eq(observationKeyCopies.userId, principal.userId),
+    principal.agentUserId
+      ? eq(observationKeyCopies.agentUserId, principal.agentUserId)
+      : isNull(observationKeyCopies.agentUserId)
+  );
 
 /** The corroboration an exact principal (person and agent) left on a key. */
 export async function findObservationCopy(
@@ -249,22 +306,15 @@ export async function findObservationCopy(
   const [row] = await db
     .select({ eventId: observationKeyCopies.eventId })
     .from(observationKeyCopies)
-    .where(
-      and(
-        eq(observationKeyCopies.key, key),
-        eq(observationKeyCopies.userId, principal.userId),
-        principal.agentUserId
-          ? eq(observationKeyCopies.agentUserId, principal.agentUserId)
-          : isNull(observationKeyCopies.agentUserId)
-      )
-    )
+    .where(copyOfPrincipal(key, principal))
     .limit(1);
   return row ?? null;
 }
 
 /**
  * Keep a copy as corroboration. One per (key, principal): a second copy of the
- * same principal is not stored again (`false`). Callers hold the key's row lock
+ * same principal is not stored again (`false`), unless it is to `replace` the
+ * event of the first. Callers hold the key's row lock
  * (`claimObservationKey`), which serialises every copy of one key.
  */
 export async function recordObservationCopy(
@@ -274,9 +324,17 @@ export async function recordObservationCopy(
     eventId: string | null;
     principal: ObservationPrincipal;
     trust: string;
+    replace?: boolean;
   }
 ): Promise<boolean> {
-  if (await findObservationCopy(db, key, copy.principal)) return false;
+  if (await findObservationCopy(db, key, copy.principal)) {
+    if (!copy.replace) return false;
+    await db
+      .update(observationKeyCopies)
+      .set({ eventId: copy.eventId, trust: copy.trust })
+      .where(copyOfPrincipal(key, copy.principal));
+    return true;
+  }
   await db.insert(observationKeyCopies).values({
     key,
     eventId: copy.eventId,

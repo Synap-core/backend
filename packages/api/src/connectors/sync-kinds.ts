@@ -11,6 +11,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { recordKindOfIntakeKey } from "@synap-core/types/capability-intents";
 import {
   fetchCPCapabilityTemplate,
   fetchCPCapabilityTemplates,
@@ -55,6 +56,13 @@ export function deriveProviderSyncKinds(
 
   const out: ProviderSyncKind[] = [];
   for (const [kind, cfg] of Object.entries(sync.kinds ?? {})) {
+    // A record the template declares as data (`record.<kind>`) has no handler
+    // in code: the declaration is the promise, and it lands as that kind.
+    const declared = recordKindOfIntakeKey(kind);
+    if (declared !== undefined) {
+      if (cfg?.enabled !== false) out.push({ kind, profileSlugs: [declared] });
+      continue;
+    }
     const handler = handlers.find((h) => h.kind === kind);
     if (!handler) continue;
     if (!(cfg?.enabled ?? handler.defaults.enabled)) continue;
@@ -77,10 +85,6 @@ export async function loadProviderSyncKinds(
     null;
   for (const provider of new Set(providers)) {
     const handlers = getSyncKinds(provider);
-    if (handlers.length === 0) {
-      out.set(provider, []);
-      continue;
-    }
     try {
       // The provider's capability is the catalog one whose tool connects
       // through it (one derivation with materialize-tools).
@@ -90,13 +94,21 @@ export async function loadProviderSyncKinds(
         resolved.status === "found"
           ? await fetchCPCapabilityTemplate(resolved.key)
           : null;
+      // A provider with no code registered brings only what its template
+      // declares as records; one that cannot be read is `[]` as it always was.
       out.set(
         provider,
         definition
           ? deriveProviderSyncKinds(provider, definition, handlers)
-          : undefined
+          : handlers.length === 0
+            ? []
+            : undefined
       );
     } catch (err) {
+      if (handlers.length === 0) {
+        out.set(provider, []);
+        continue;
+      }
       logger.warn(
         { err, provider },
         "Could not read the provider template for its sync kinds (reported as unknown)"

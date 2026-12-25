@@ -1344,8 +1344,8 @@ export async function mergeProposalRevision(
         .isSecretParamName,
     });
     if (existing.targetType === "track" && patch) {
-      const { keepGoalHome } = await import("../tracks/goal-home-input.js");
-      keepGoalHome(existing.data, merged as Record<string, unknown>);
+      const { keepGoalRequest } = await import("../tracks/goal-home-input.js");
+      keepGoalRequest(existing.data, merged as Record<string, unknown>);
     }
     if (existing.targetType === "project" && patch) {
       const { keepHiddenParent } =

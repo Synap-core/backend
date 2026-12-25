@@ -184,6 +184,8 @@ export async function planPackInstall(
           composeTarget: await resolvePreflightComposeTarget({
             definition: listed as { dependencies?: Dep[] },
             userId: input.userId,
+            packageSlug: provenanceSlug(source, slug),
+            source: sourceId,
           }),
           dependencyProfiles: await resolveDependencyProfiles(listed, {
             source: sourceId,

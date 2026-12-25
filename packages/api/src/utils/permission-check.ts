@@ -156,6 +156,8 @@ import {
 } from "../services/focus-sessions/satisfy-expected-output.js";
 import {
   findClaimedSlotIndex,
+  findSlotIndex,
+  isRetiredSlot,
   slotKeyAt,
 } from "../services/focus-sessions/slot-keys.js";
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
@@ -461,7 +463,7 @@ interface SessionSlotClaim {
   key?: string;
 }
 
-function resolveSessionSlotClaimIndex(
+export function resolveSessionSlotClaimIndex(
   expectedOutputs: ExpectedOutput[],
   data: Record<string, unknown> | undefined,
   targetType: string | null | undefined,
@@ -477,8 +479,13 @@ function resolveSessionSlotClaimIndex(
     typeof data?.profileSlug === "string" ? data.profileSlug : undefined;
   const ofKind = (o: ExpectedOutput) =>
     slotMatchesChangeKind(o.kind, targetType, profileSlug);
-  /** The ownership floor, applied to EVERY rung below. */
-  const notTheHumans = (o: ExpectedOutput) => o.owner !== "human";
+  /**
+   * The ownership floor, applied to EVERY rung below, and the withdrawn floor:
+   * a slot the agent or the pod withdrew is a record, never claimed (approval
+   * would mark the record done and leave the live namesake pending).
+   */
+  const notTheHumans = (o: ExpectedOutput) =>
+    o.owner !== "human" && !isRetiredSlot(o);
 
   // RUNG 0 — the caller DECLARED the slot (`expectedLabel`, exact, trim +
   // casefold). The create doors carry it and record it on the artifact
@@ -513,12 +520,10 @@ function resolveSessionSlotClaimIndex(
         .toLowerCase()
     : "";
   if (candidate) {
-    const named = expectedOutputs.findIndex(
-      (o) =>
-        typeof o.label === "string" &&
-        o.label.trim().toLowerCase() === candidate &&
-        ofKind(o) &&
-        notTheHumans(o)
+    const named = findSlotIndex(
+      expectedOutputs,
+      { label: candidate },
+      (o) => ofKind(o) && notTheHumans(o)
     );
     if (named !== -1) return named;
   }

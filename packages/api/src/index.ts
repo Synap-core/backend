@@ -133,6 +133,8 @@ export {
   notifyCapabilityUpdatesAvailable,
   CAPABILITY_UPDATE_GROUP_KEY,
 } from "./services/capabilities/notify-capability-updates.js";
+// What waits for a space's owner: told once per version, closed when settled.
+export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
 export {
   syncRendererBundleUpdates,
@@ -581,6 +583,7 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
+export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -698,6 +701,7 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
+export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -718,6 +722,8 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
 export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
+export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
+export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
@@ -835,7 +841,14 @@ export {
 } from "./services/reconcile-installed-packs.js";
 export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
-export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export {
+  baseDefaultsVersion,
+  isSuperseded,
+  noteBaseDefaultsAtStart,
+  reconcileBaseDefaults,
+} from "./services/template-apply/base-defaults.js";
+export { installedForStart } from "./services/template-apply/installed-template.js";
+export { dateOldNos } from "./services/template-apply/template-items.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

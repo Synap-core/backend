@@ -40,10 +40,17 @@ import {
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
   enqueueConnectionSync,
-  getSyncKinds,
   resolveKindConfig,
   type ProviderSyncConfig,
 } from "../event-sync/connection-sync.js";
+import {
+  declaredRecordKeys,
+  readLanding,
+  recordKindLookup,
+  syncKindsFor,
+  type LandingView,
+} from "../event-sync/declared-record-kinds.js";
+import { recordKindOfIntakeKey } from "@synap-core/types/capability-intents";
 import {
   trialIntake,
   type IntakeTrial,
@@ -59,6 +66,7 @@ import {
   readConnectionSync,
   rereadKindFrom,
   setKindIntake,
+  setKindLandingSpace,
 } from "../event-sync/sync-state-store.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
@@ -129,7 +137,7 @@ async function ownedSyncConnection(userId: string, connectionId: string) {
 
 /** The registered kinds of the provider that run through a mapping (the only ones rules apply to). */
 function mappedKinds(owned: Owned): string[] {
-  return getSyncKinds(owned.provider)
+  return syncKindsFor(owned.provider, owned.metadata)
     .map((h) => h.kind)
     .filter(
       (kind) =>
@@ -143,6 +151,11 @@ export interface KindIntake {
   exclude: IntakeRule[];
   /** The rules the tool's author suggests: offered, never applied until accepted. */
   suggested: IntakeRule[];
+  /**
+   * A DECLARED record kind only: where its records land and what the person
+   * may choose (`readLanding`). Absent for a kind registered in code.
+   */
+  landing?: LandingView;
   /** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
   error?: string;
   /** Why the author's suggestions cannot be read (only the offer fails). */
@@ -150,7 +163,8 @@ export interface KindIntake {
 }
 
 export type ReadIntakeOutcome =
-  { ok: true; provider: string; kinds: KindIntake[] } | typeof NOT_FOUND;
+  | { ok: true; connectionId: string; provider: string; kinds: KindIntake[] }
+  | typeof NOT_FOUND;
 
 /** Every mapped kind of the caller's connection: its rules and the author's suggestions. */
 export async function readConnectionIntake(input: {
@@ -159,7 +173,8 @@ export async function readConnectionIntake(input: {
 }): Promise<ReadIntakeOutcome> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  const kinds = mappedKinds(owned).map((kind): KindIntake => {
+  const kinds: KindIntake[] = [];
+  for (const kind of mappedKinds(owned)) {
     const read = readKindMapping(
       owned.provider,
       kind,
@@ -167,7 +182,8 @@ export async function readConnectionIntake(input: {
       owned.records.get(kind)?.intake
     );
     const suggested = readSuggestedRules(owned.metadata, kind);
-    return {
+    const slug = recordKindOfIntakeKey(kind);
+    kinds.push({
       kind,
       exclude:
         read.status === "invalid" || read.status === "none" ? [] : read.exclude,
@@ -176,9 +192,25 @@ export async function readConnectionIntake(input: {
       ...(suggested.status === "invalid"
         ? { suggestedError: suggested.message }
         : {}),
-    };
-  });
-  return { ok: true, provider: owned.provider, kinds };
+      // A failed lookup throws here: the answer fails, it never says "none".
+      ...(slug !== undefined
+        ? {
+            landing: await readLanding({
+              kind: slug,
+              owner: input.userId,
+              intake: owned.records.get(kind)?.intake,
+              toolSpace: owned.tool.workspaceId ?? null,
+            }),
+          }
+        : {}),
+    });
+  }
+  return {
+    ok: true,
+    connectionId: owned.connectionId,
+    provider: owned.provider,
+    kinds,
+  };
 }
 
 export type SetIntakeOutcome =
@@ -219,6 +251,73 @@ export async function setConnectionIntakeRules(input: {
   return { ok: true, kind: input.kind, exclude: parsed.data.exclude };
 }
 
+export type SetLandingOutcome =
+  | { ok: true; kind: string; spaceId: string | null }
+  | typeof NOT_FOUND
+  | {
+      ok: false;
+      reason: "unknown_kind" | "space_not_writable" | "kind_not_in_space";
+      error: string;
+    };
+
+/**
+ * Choose the space ONE declared record kind of the caller's connection lands in
+ * (`null` clears the choice: the runner finds the space again). `kind` is the
+ * full key (`record.<kind>`) and must be one the tool row declares. The space
+ * must be one the owner can write in and must have the kind. The stored
+ * `exclude` rules stay (`setKindLandingSpace`, one atomic write); the runner
+ * checks the space again on every run.
+ */
+export async function setConnectionLandingSpace(input: {
+  userId: string;
+  connectionId: string;
+  kind: string;
+  spaceId: string | null;
+}): Promise<SetLandingOutcome> {
+  const owned = await ownedSyncConnection(input.userId, input.connectionId);
+  if (!owned) return NOT_FOUND;
+  const slug = recordKindOfIntakeKey(input.kind);
+  if (
+    slug === undefined ||
+    !declaredRecordKeys(owned.metadata).includes(input.kind)
+  ) {
+    return {
+      ok: false,
+      reason: "unknown_kind",
+      error: `This connection does not declare ${input.kind}`,
+    };
+  }
+  if (input.spaceId !== null) {
+    if (!(await recordKindLookup.canWrite(input.userId, input.spaceId))) {
+      return {
+        ok: false,
+        reason: "space_not_writable",
+        error: "You cannot write in that space",
+      };
+    }
+    if (
+      (await recordKindLookup.properties(slug, input.spaceId, input.userId)) ===
+      null
+    ) {
+      return {
+        ok: false,
+        reason: "kind_not_in_space",
+        error: `That space has no kind "${slug}"`,
+      };
+    }
+  }
+  const written = await setKindLandingSpace(
+    {
+      toolId: owned.tool.id,
+      kind: input.kind,
+      connectionId: owned.connectionId,
+    },
+    input.spaceId
+  );
+  if (!written) return NOT_FOUND;
+  return { ok: true, kind: input.kind, spaceId: input.spaceId };
+}
+
 export type DryRunOutcome =
   | ({ ok: true; kind: string } & IntakeTrial)
   | typeof NOT_FOUND
@@ -244,7 +343,7 @@ export async function dryRunConnectionIntake(input: {
 }): Promise<DryRunOutcome> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  const handler = getSyncKinds(owned.provider).find(
+  const handler = syncKindsFor(owned.provider, owned.metadata).find(
     (h) => h.kind === input.kind
   );
   // The kind's mapping alone (no stored rules given: none is read).
@@ -295,6 +394,7 @@ export async function dryRunConnectionIntake(input: {
     kindConfig,
     toolId: owned.tool.id,
     toolMetadata: owned.metadata,
+    connectionSync: owned.records.get(input.kind),
   };
   const now = Date.now();
   const span = kindConfig.windowDays * DAY_MS;
@@ -355,7 +455,7 @@ export async function rereadConnectionKind(input: {
 }): Promise<RereadOutcome> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  const handler = getSyncKinds(owned.provider).find(
+  const handler = syncKindsFor(owned.provider, owned.metadata).find(
     (h) => h.kind === input.kind
   );
   if (!handler) {
@@ -460,7 +560,7 @@ async function feedConnection(
 ): Promise<FeedConnection | null> {
   const owned = await ownedSyncConnection(userId, connectionId);
   if (!owned) return null;
-  const handlers = getSyncKinds(owned.provider);
+  const handlers = syncKindsFor(owned.provider, owned.metadata);
   return {
     connectionId: owned.connectionId,
     userId,

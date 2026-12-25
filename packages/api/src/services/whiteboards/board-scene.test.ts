@@ -146,20 +146,40 @@ describe("buildBoardScene: Synap shapes", () => {
     });
   });
 
-  it("reads a view shape's viewId and type", () => {
+  it("reads a view shape's viewId", () => {
     expect(byId["shape:view"]!.refs).toEqual({
       viewId: "22222222-2222-4222-8222-222222222222",
-      viewType: "kanban",
     });
-    expect(byId["shape:view"]!.title).toBe("Pipeline");
+    // Named by reference: the caller reads the view by its id.
+    expect(byId["shape:view"]!.title).toBeUndefined();
   });
 
-  it("reads a cell's instance, key and the url inside its cellProps JSON", () => {
+  it("reads a cell's instance and key; the url in its cellProps only with no instance", () => {
     expect(byId["shape:cell"]!.refs).toEqual({
       cellInstanceId: "33333333-3333-4333-8333-333333333333",
       cellKey: "url-embed",
+    });
+    const inline = buildBoardScene(
+      store(
+        ...BOOKKEEPING,
+        shape("shape:inline", "cell", {
+          x: 0,
+          y: 0,
+          props: {
+            w: 300,
+            h: 200,
+            cellKey: "url-embed",
+            cellProps: JSON.stringify({ url: "https://example.com/a" }),
+            cellInstanceId: "",
+          },
+        })
+      )
+    );
+    expect(inline.shapes[0]!.refs).toEqual({
+      cellKey: "url-embed",
       url: "https://example.com/a",
     });
+    expect(byId["shape:cell"]!.title).toBeUndefined();
   });
 
   it("an empty cellInstanceId is 'no instance', and bad cellProps JSON is not a crash", () => {
@@ -648,5 +668,81 @@ describe("windowBoardScene: reading a big board in parts", () => {
     expect(p3.shapes.map((s) => s.id)).toEqual(["shape:out"]);
     expect(p3.window!.nextOffset).toBeNull();
     expect(p3.arrows.map((a) => a.id)).toEqual(["shape:arr"]);
+  });
+});
+
+describe("buildBoardScene: what a shape looks like and what an image is (report #10)", () => {
+  const scene = buildBoardScene({
+    "page:p": { typeName: "page", id: "page:p", name: "Page 1" },
+    "asset:a": {
+      typeName: "asset",
+      id: "asset:a",
+      type: "image",
+      props: { name: "diagram.png", mimeType: "image/png", src: "data:…" },
+    },
+    "shape:g": {
+      typeName: "shape",
+      id: "shape:g",
+      type: "geo",
+      parentId: "page:p",
+      x: 0,
+      y: 0,
+      props: {
+        w: 10,
+        h: 10,
+        color: "red",
+        fill: "semi",
+        size: "l",
+        dash: "dashed",
+      },
+    },
+    "shape:i": {
+      typeName: "shape",
+      id: "shape:i",
+      type: "image",
+      parentId: "page:p",
+      x: 0,
+      y: 50,
+      props: { w: 64, h: 32, assetId: "asset:a" },
+    },
+    "shape:d": {
+      typeName: "shape",
+      id: "shape:d",
+      type: "cell",
+      parentId: "page:p",
+      x: 0,
+      y: 100,
+      props: {
+        w: 360,
+        h: 300,
+        cellInstanceId: "",
+        cellKey: "document",
+        cellProps: JSON.stringify({ documentId: "d-1" }),
+      },
+    },
+  });
+  const by = Object.fromEntries(scene.shapes.map((s) => [s.id, s]));
+
+  it("returns colour, fill, size and dash as stored", () => {
+    expect(by["shape:g"]!.style).toEqual({
+      color: "red",
+      fill: "semi",
+      size: "l",
+      dash: "dashed",
+    });
+  });
+
+  it("an image names its picture from its asset; a document card names its document", () => {
+    expect(by["shape:i"]!.image).toEqual({
+      assetId: "asset:a",
+      name: "diagram.png",
+      mimeType: "image/png",
+    });
+    expect(by["shape:d"]!.refs).toMatchObject({
+      cellKey: "document",
+      documentId: "d-1",
+    });
+    // The asset is still counted as a record that is not a shape.
+    expect(scene.counts.skipped.asset).toBe(1);
   });
 });

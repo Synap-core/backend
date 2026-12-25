@@ -27,6 +27,11 @@ import {
   listSources,
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
+import {
+  readConnection,
+  ConnectionNotFoundError,
+  ConnectionUnreadError,
+} from "../services/sources/read-connection.js";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -105,6 +110,7 @@ import {
   readConnectionIntake,
   rereadConnectionKind,
   setConnectionIntakeRules,
+  setConnectionLandingSpace,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -119,6 +125,11 @@ import {
 } from "../services/sources/intake-offers.js";
 import type { Context } from "../types/context.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
+import {
+  isCodeHostNotConfigured,
+  readCodeHostConnections,
+} from "../services/github/code-host.js";
+import { isPersonSession } from "../services/capabilities/market-source-visibility.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
@@ -432,6 +443,24 @@ function brokerConfigured(configured: boolean): { configured?: boolean } {
 }
 
 /** The body of `connectors.providers`, also read by `connectors.intakeOffers`. */
+/**
+ * Whether the person has a GitHub installation connected (the code host's
+ * verified record). No code host configured for this pod is "not connected",
+ * not a fault; any other failure throws.
+ */
+async function readCodeHostState(userId: string) {
+  try {
+    const r = await readCodeHostConnections({
+      podUserId: userId,
+      repositories: false,
+    });
+    return { connected: r.connections.length > 0 };
+  } catch (err) {
+    if (isCodeHostNotConfigured(err)) return { connected: false };
+    throw err;
+  }
+}
+
 async function listProviders(ctx: Context & { userId: string }) {
   // The pod does not know its plan: the broker enforces limits. `tier` says
   // only who brokers — "managed" (the control plane) or "local".
@@ -1431,7 +1460,10 @@ export const connectorsRouter = router({
    * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
    * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
    * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
-   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   * its rows are missing, not zero. `services` is the same rows grouped, one
+   * entry per service (or per unattached address) with each way in as a
+   * `connections[{kind: account|key|webhook|feed, ...}]` entry. Additive: the
+   * doors above are unchanged.
    */
   sources: protectedProcedure
     .input(SourcesInputSchema)
@@ -1444,6 +1476,40 @@ export const connectorsRouter = router({
         whose: input.whose,
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       });
+    }),
+
+  /**
+   * ONE connection (account, key, webhook or feed): its row from the same
+   * unified rows as `sources`, what uses it (`usedBy`, `unavailable` when that
+   * read failed, never an empty list), the moves that apply (`actions`) and
+   * when it was last used. A member reads their own; a pod admin every row
+   * `sources({whose: "everyone"})` lists; anyone else gets NOT_FOUND.
+   */
+  connection: protectedProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      try {
+        return await readConnection({
+          id: input.id,
+          userId: ctx.userId,
+          scope: {
+            access: AccessContext.from(ctx),
+            signedInPerson: isSignedInPerson(ctx),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ConnectionNotFoundError)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "This connection was not found.",
+          });
+        if (err instanceof ConnectionUnreadError)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Connections could not be read.",
+          });
+        throw err;
+      }
     }),
 
   /**
@@ -1460,6 +1526,9 @@ export const connectorsRouter = router({
         caller: ctx,
         intake: input.intake,
         readProviders: () => listProviders(ctx),
+        ...(isPersonSession(ctx)
+          ? { readCodeHost: () => readCodeHostState(ctx.userId) }
+          : {}),
       })
     ),
 
@@ -1545,7 +1614,11 @@ export const connectorsRouter = router({
       if (!outcome.ok) {
         throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
       }
-      return { provider: outcome.provider, kinds: outcome.kinds };
+      return {
+        connectionId: outcome.connectionId,
+        provider: outcome.provider,
+        kinds: outcome.kinds,
+      };
     }),
 
   /**
@@ -1576,6 +1649,44 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * Choose the space ONE declared record kind (`record.<kind>`) of the caller's
+   * connection lands in; `spaceId: null` clears the choice. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). The stored intake rules stay. Another
+   * user's row is NOT_FOUND; a key the tool does not declare, a space the
+   * caller cannot write in, or one without the kind is BAD_REQUEST.
+   */
+  setLandingSpace: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        spaceId: z.string().uuid().nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can choose where a source's records land: an agent key cannot.",
+        });
+      }
+      const outcome = await setConnectionLandingSpace({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        spaceId: input.spaceId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, spaceId: outcome.spaceId };
     }),
 
   /**

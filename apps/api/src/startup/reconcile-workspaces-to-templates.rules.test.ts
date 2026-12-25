@@ -22,7 +22,9 @@ const h = vi.hoisted(() => ({
   reconcileInstalledPacks: vi.fn(),
   applyTemplateRules: vi.fn(),
   finishBootConvergence: vi.fn(),
-  reconcileBaseDefaults: vi.fn(async (_i: Record<string, unknown>) => "ok"),
+  noteBaseDefaultsAtStart: vi.fn(
+    async (_i: Record<string, unknown>) => "current"
+  ),
   rulesConverged: true,
 }));
 
@@ -43,6 +45,11 @@ vi.mock("@synap/database", async () => ({
       typeof import("../../../../packages/database/src/utils/template-item-name.js")
     >("../../../../packages/database/src/utils/template-item-name.js")
   ).templateNamesOffered,
+  templateWaits: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/template-given.js")
+    >("../../../../packages/database/src/utils/template-given.js")
+  ).templateWaits,
   layerOneUnconvergedLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
@@ -72,6 +79,7 @@ vi.mock("@synap/database", async () => ({
 }));
 
 vi.mock("@synap/api", () => ({
+  dateOldNos: async () => 0,
   resolveWorkspaceTemplate: async (slug: string) => ({
     version: "2.0.0",
     source: "bundle",
@@ -88,6 +96,8 @@ vi.mock("@synap/api", () => ({
   }),
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,
@@ -101,7 +111,9 @@ vi.mock("@synap/api", () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: h.applyTemplateRules,
   templateRulesConverged: () => h.rulesConverged,
-  reconcileBaseDefaults: h.reconcileBaseDefaults,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
+  noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   finishBootConvergence: h.finishBootConvergence,
 }));
 
@@ -165,13 +177,13 @@ describe("reconcileWorkspacesToTemplates — template rules", () => {
     });
   });
 
-  it("runs the pod's own defaults as a start: no automation is created or taken back", async () => {
-    h.reconcileBaseDefaults.mockClear();
+  it("applies none of Synap's defaults: it only notes where the space stands", async () => {
+    h.noteBaseDefaultsAtStart.mockClear();
     await reconcileWorkspacesToTemplates();
-    expect(h.reconcileBaseDefaults).toHaveBeenCalledTimes(1);
-    expect(h.reconcileBaseDefaults.mock.calls[0]![0]).toMatchObject({
+    expect(h.noteBaseDefaultsAtStart).toHaveBeenCalledTimes(1);
+    expect(h.noteBaseDefaultsAtStart.mock.calls[0]![0]).toMatchObject({
       workspaceId: "ws-brand",
-      atStart: true,
+      userId: "owner-1",
     });
   });
 

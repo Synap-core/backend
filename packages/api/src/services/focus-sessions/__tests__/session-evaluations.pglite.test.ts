@@ -174,7 +174,7 @@ import {
   recordSessionEvaluation,
   attachSessionVerdicts,
   escalateFailingCriteria,
-  isClippedUnmeasured,
+  isJudgeUnmeasured,
   CLIPPED_MATERIAL_EVIDENCE,
   MAX_CLIPPED_JUDGE_VERDICTS,
   MAX_NON_HUMAN_ATTEMPTS,
@@ -794,7 +794,7 @@ describe("session evaluations", () => {
    * same door (`evaluate_session` → `escalateFailingCriteria`), told why.
    * The judge rung's marking is pinned in `judge-material.test.ts`.
    */
-  describe("a judge unmeasured over clipped material spends no attempt", () => {
+  describe("a judge unmeasured spends no attempt", () => {
     const DOCS = [
       { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
     ];
@@ -877,46 +877,52 @@ describe("session evaluations", () => {
         criterionKey: "docs",
         owner: "human",
         blockedReason: "decision",
-        why: 'The AI judge saw only part of the work 2 times — mark "Docs updated" pass or fail.',
+        why: 'The AI judge could not see enough of the work 2 times — mark "Docs updated" pass or fail.',
       });
     });
 
-    it("a GENUINE unmeasured (whole material) still counts as an attempt", async () => {
+    it("an unmeasured over WHOLE material spends no attempt either: the proof was not in it", async () => {
       const id = await seed({ criteria: DOCS });
       expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
         exhausted: false,
       });
-      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+      // One real failure is still the first one: the agent keeps its last try.
+      expect(await judgeRow(id, "fail", false)).toMatchObject({
         status: "recorded",
-        exhausted: true,
-        exhaustedBy: "attempts",
+        exhausted: false,
       });
       expect(
         await escalateFailingCriteria({ sessionId: id, userId: USER })
-      ).toEqual(["docs"]);
-      expect((await sessionRow(id)).expected_outputs[0]!.why).toBe(
-        'Checked 2 times and still not passing — mark "Docs updated" pass or fail.'
+      ).toEqual([]);
+      // Bounded on its own count, and never told as a failed check.
+      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+        exhausted: true,
+        exhaustedBy: "clipped",
+      });
+      await escalateFailingCriteria({ sessionId: id, userId: USER });
+      expect((await sessionRow(id)).expected_outputs[0]!.why).not.toContain(
+        "still not passing"
       );
     });
 
     it("only a JUDGE row can carry the exemption: posted evidence cannot claim it", () => {
       const marked = { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } };
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "judge",
           verdict: "unmeasured",
         })
       ).toBe(true);
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "evidence",
           verdict: "unmeasured",
         })
       ).toBe(false);
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "judge",
           verdict: "fail",

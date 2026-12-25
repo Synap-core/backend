@@ -52,6 +52,8 @@ import {
   AUTOMATION_CELL_BY_MODE,
   BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
+  BOARD_IMAGE_CALL_MAX_BYTES,
+  BOARD_IMAGE_ONE_SOURCE_MESSAGE,
   BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
@@ -99,6 +101,12 @@ import {
   createHtmlCellInstance,
   insertCellInstance,
 } from "../cells/create-cell-instance.js";
+import {
+  checkBoardSvg,
+  readBoardImageFile,
+  readableBoardDocuments,
+  svgDataUrl,
+} from "./board-pieces.js";
 
 const logger = createLogger({ module: "place-on-board" });
 
@@ -293,10 +301,14 @@ interface MaterializeContext {
 async function ensureCell(
   id: string,
   ctx: MaterializeContext,
-  create: () => Promise<{ id: string }>
-): Promise<string> {
+  create: () => Promise<{ id: string; sourceDocumentId?: string | null }>
+): Promise<{ id: string; sourceDocumentId?: string | null }> {
   const [existing] = await db
-    .select({ id: cellInstances.id, workspaceId: cellInstances.workspaceId })
+    .select({
+      id: cellInstances.id,
+      workspaceId: cellInstances.workspaceId,
+      sourceDocumentId: cellInstances.sourceDocumentId,
+    })
     .from(cellInstances)
     .where(eq(cellInstances.id, id))
     .limit(1);
@@ -307,9 +319,21 @@ async function ensureCell(
         "A cell this placement would reuse belongs to another space."
       );
     }
-    return existing.id;
+    return existing;
   }
-  return (await create()).id;
+  return create();
+}
+
+/**
+ * The page's document, written on the board's own record: a board drawn where
+ * no cell row can be read (a sandboxed frame) opens the page from it.
+ */
+function sourceOf(cell: { sourceDocumentId?: string | null }): {
+  sourceDocumentId?: string;
+} {
+  return cell.sourceDocumentId
+    ? { sourceDocumentId: cell.sourceDocumentId }
+    : {};
 }
 
 /**
@@ -323,12 +347,18 @@ export async function materializeBoardResources(
   ctx: MaterializeContext
 ): Promise<PlaceableBoardResource[]> {
   const needsCell = resources.some(
-    (r) => r.kind !== "entity" && r.kind !== "view" && r.kind !== "cellInstance"
+    (r) =>
+      r.kind !== "entity" &&
+      r.kind !== "view" &&
+      r.kind !== "cellInstance" &&
+      r.kind !== "image" &&
+      r.kind !== "document" &&
+      r.kind !== "board"
   );
   if (needsCell && !ctx.workspaceId) {
     throw new BoardPlaceError(
       "bad_request",
-      "This board is in no space, so html, url, automation, cell and deck resources (cells) cannot be created on it. Place entities or views."
+      "This board is in no space, so html, url, automation, cell and deck resources (cells) cannot be created on it. Place entities, views, images or documents."
     );
   }
   const workspaceId = ctx.workspaceId as string;
@@ -346,6 +376,16 @@ export async function materializeBoardResources(
         r.kind === "cellInstance"
       ) {
         out.push(r);
+      } else if (r.kind === "board") {
+        out.push({ kind: "board", viewId: r.viewId, title: r.title ?? null });
+      } else if (r.kind === "document") {
+        out.push({
+          kind: "document",
+          documentId: r.documentId,
+          title: r.title ?? null,
+        });
+      } else if (r.kind === "image") {
+        out.push(materializeSvgImage(r, i));
       } else if (r.kind === "cellDefinition") {
         const id = placedCellId(ctx.placementKey, i, "main", {
           k: r.cellKey,
@@ -374,13 +414,14 @@ export async function materializeBoardResources(
           h: r.html,
           n: r.name,
         });
-        await ensureCell(id, ctx, () =>
+        const cell = await ensureCell(id, ctx, () =>
           createHtmlCellInstance({ ...base, id, html: r.html, name: r.name })
         );
         out.push({
           kind: "cellInstance",
           cellInstanceId: id,
           cellKey: HTML_CELL_KEY,
+          props: sourceOf(cell),
           title: r.name,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
@@ -434,13 +475,17 @@ export async function materializeBoardResources(
         });
       } else {
         // artboard-deck: one html-embed cell per slide.
-        const slides: Array<{ cellInstanceId: string; title?: string }> = [];
+        const slides: Array<{
+          cellInstanceId: string;
+          sourceDocumentId?: string;
+          title?: string;
+        }> = [];
         for (const [j, slide] of r.slides.entries()) {
           const id = placedCellId(ctx.placementKey, i, `slide-${j}`, {
             h: slide.html,
             n: slide.title ?? r.title,
           });
-          await ensureCell(id, ctx, () =>
+          const cell = await ensureCell(id, ctx, () =>
             createHtmlCellInstance({
               ...base,
               id,
@@ -450,6 +495,7 @@ export async function materializeBoardResources(
           );
           slides.push({
             cellInstanceId: id,
+            ...sourceOf(cell),
             ...(slide.title !== undefined ? { title: slide.title } : {}),
           });
         }
@@ -470,6 +516,75 @@ export async function materializeBoardResources(
     );
   }
   return out;
+}
+
+/**
+ * An inline SVG image piece, checked again, as the placeable the builder
+ * writes (tldraw's `image` shape over a `data:` asset). A stored file's image
+ * never reaches here: `resolveBoardReferences` turned it into its file card.
+ */
+function materializeSvgImage(
+  r: Extract<BoardResourceRef, { kind: "image" }>,
+  index: number
+): PlaceableBoardResource {
+  const at = `resources[${index}]`;
+  if (r.svg === undefined)
+    throw new BoardPlaceError(
+      "bad_request",
+      `${at}: ${BOARD_IMAGE_ONE_SOURCE_MESSAGE}`
+    );
+  const checked = checkBoardSvg(r.svg);
+  if (!checked.ok)
+    throw new BoardPlaceError(
+      "image_refused",
+      `${at}: the SVG cannot go on a board: ${checked.error}. Nothing was placed.`
+    );
+  return {
+    kind: "image",
+    src: svgDataUrl(r.svg),
+    mimeType: "image/svg+xml",
+    w: checked.w,
+    h: checked.h,
+    name: r.title ?? "image.svg",
+    fileSize: Buffer.byteLength(r.svg, "utf-8"),
+  };
+}
+
+/**
+ * The image pieces' checks that need no read, refused BEFORE governance or
+ * any write: one source each, every SVG safe for a board, and the call's SVG
+ * under `BOARD_IMAGE_CALL_MAX_BYTES`.
+ */
+export function assertImageResources(
+  resources: readonly BoardResourceRef[]
+): void {
+  let bytes = 0;
+  resources.forEach((r, i) => {
+    if (r.kind !== "image") return;
+    const at = `resources[${i}]`;
+    if ((r.fileId === undefined) === (r.svg === undefined)) {
+      throw new BoardPlaceError(
+        "bad_request",
+        `${at}: ${BOARD_IMAGE_ONE_SOURCE_MESSAGE} Nothing was placed.`
+      );
+    }
+    if (r.svg !== undefined) {
+      const checked = checkBoardSvg(r.svg);
+      if (!checked.ok) {
+        throw new BoardPlaceError(
+          "image_refused",
+          `${at}: the SVG cannot go on a board: ${checked.error}. Send it without scripts, event handlers or outside references (an href or url() names only a #fragment). Nothing was placed.`
+        );
+      }
+      bytes += Buffer.byteLength(r.svg, "utf-8");
+    }
+  });
+  if (bytes > BOARD_IMAGE_CALL_MAX_BYTES) {
+    throw new BoardPlaceError(
+      "image_refused",
+      `A call copies at most ${BOARD_IMAGE_CALL_MAX_BYTES / (1024 * 1024)} MB of SVG onto a board: split the images across calls. Nothing was placed.`
+    );
+  }
 }
 
 /** The url a resource would embed in an iframe, if any. */
@@ -612,7 +727,7 @@ export async function resolveBoardReferences(
   const automationIds = new Set<string>();
   for (const r of resources) {
     if (r.kind === "entity") entityIds.add(r.entityId);
-    else if (r.kind === "view") viewIds.add(r.viewId);
+    else if (r.kind === "view" || r.kind === "board") viewIds.add(r.viewId);
     else if (r.kind === "cellInstance") cellIds.add(r.cellInstanceId);
     else if (r.kind === "automation") automationIds.add(r.automationId);
   }
@@ -691,8 +806,60 @@ export async function resolveBoardReferences(
         .where(inArray(automations.id, [...automationIds]))
     : [];
   const automationById = new Map(automationRows.map((r) => [r.id, r]));
+  // Documents through their registered read rule (a key's grant ANDed);
+  // stored files through the ONE file read door.
+  const documentIds = [
+    ...new Set(
+      resources.flatMap((r) => (r.kind === "document" ? [r.documentId] : []))
+    ),
+  ];
+  const documentById = new Map(
+    (await readableBoardDocuments(ctx.userId, documentIds)).map((d) => [
+      d.id,
+      d,
+    ])
+  );
+  const fileById = new Map<string, { id: string; title: string | null }>();
+  for (const [i, r] of resources.entries()) {
+    if (r.kind !== "image" || r.fileId === undefined) continue;
+    const file = await readBoardImageFile(
+      ctx.userId,
+      r.fileId,
+      `resources[${i}]`
+    );
+    if (!file.ok) throw new BoardPlaceError(file.reason, file.message);
+    fileById.set(file.id, file);
+  }
 
   return resources.map((r) => {
+    if (r.kind === "image" && r.fileId !== undefined) {
+      // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
+      // through their own access; the board's media door draws its still.
+      const file = fileById.get(r.fileId)!;
+      return {
+        kind: "entity",
+        entityId: file.id,
+        entityType: "file",
+        title: r.title ?? file.title,
+      };
+    }
+    if (r.kind === "board") {
+      // Another board: a whiteboard the person reads, from this board's reach.
+      const row = viewById.get(r.viewId);
+      if (!row || row.type !== "whiteboard" || !inConfined(row.workspaceId))
+        throw notFound("Board", r.viewId);
+      return {
+        kind: "board",
+        viewId: row.id,
+        title: r.title ?? row.name ?? undefined,
+      };
+    }
+    if (r.kind === "document") {
+      const row = documentById.get(r.documentId);
+      if (!row || !inConfined(row.workspaceId))
+        throw notFound("Document", r.documentId);
+      return { kind: "document", documentId: row.id, title: row.title };
+    }
     if (r.kind === "entity") {
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
@@ -773,6 +940,7 @@ export async function buildPlacement(input: {
 }> {
   assertEmbeddableResources(input.resources);
   assertHtmlResources(input.resources);
+  assertImageResources(input.resources);
   const workspaceId = input.board.view.workspaceId ?? null;
   const resolved = await resolveBoardReferences(input.resources, {
     userId: input.userId,
@@ -928,6 +1096,7 @@ async function boardViewIdOf(input: PlaceOnBoardInput): Promise<string> {
   const resources = input.request.resources ?? [];
   assertEmbeddableResources(resources);
   assertHtmlResources(resources);
+  assertImageResources(resources);
   let found: Awaited<ReturnType<typeof resolveBoardOfPlace>>;
   try {
     found = await resolveBoardOfPlace({
@@ -1003,6 +1172,7 @@ export async function placeOnBoard(
   // write: a bad frame, reference, embed or unknown shape refuses everything.
   assertEmbeddableResources(resources);
   const pageWarnings = assertHtmlResources(resources);
+  assertImageResources(resources);
   await resolveBoardReferences(resources, {
     userId: input.userId,
     boardWorkspaceId: workspaceId,

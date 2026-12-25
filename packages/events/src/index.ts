@@ -78,6 +78,7 @@ export {
 export {
   emitSideEffects,
   fanOutSideEffects,
+  factJobId,
   enqueueDocumentPassages,
   enqueueSearchIndex,
   type SideEffectPayload,
@@ -102,8 +103,10 @@ export {
   N8N_INBOX_SOURCE,
   CODE_HOST_EVENTS_SOURCE,
   registerInboundSourceHandler,
+  registerInboundSubscriptionAct,
   inboundSourceHandlerMissing,
   type InboundSourceHandler,
+  type InboundSubscriptionAct,
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,

@@ -163,6 +163,7 @@ async function seedGlobalDependsOn(): Promise<string> {
 
 const reconcile = (definition: Record<string, unknown>) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId: WS,
     userId: USER,
     definition: definition as never,

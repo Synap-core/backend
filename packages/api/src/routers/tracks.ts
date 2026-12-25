@@ -24,6 +24,7 @@ import {
   listTracksPage,
   TRACK_LIST_PAGE_DEFAULT,
   TRACK_LIST_PAGE_MAX,
+  loadTrackForWrite,
   loadTrackView,
   loadTrackViews,
   loadWrittenTrackView,
@@ -49,6 +50,14 @@ import {
 } from "./mcp/handlers/match-playbooks-compact.js";
 import { readTrackHistory } from "../services/tracks/track-history.js";
 import { previewGoalMove } from "../services/tracks/goal-move.js";
+import {
+  moveGoal,
+  previewRequestedMove,
+  previewUndoGoalMove,
+  readGoalMoveState,
+  rebuildWorkersOf,
+  undoGoalMove,
+} from "../services/tracks/goal-move-apply.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
 import type { GoalRunsRollup } from "@synap-core/types/workers/goal";
 import {
@@ -292,6 +301,81 @@ export const tracksRouter = router({
         keyWorkspaceId: ctx.keyWorkspaceId,
       })
     ),
+
+  /**
+   * Move a goal to another project, exactly as `movePreview` said:
+   * `fingerprint` is the preview's, and a move that would touch anything else
+   * is refused. An agent's is a request.
+   */
+  move: podProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        toProjectId: z.string().uuid(),
+        fingerprint: z.string().min(1),
+        reasoning,
+      })
+    )
+    .mutation(({ ctx, input }) =>
+      moveGoal({
+        trackId: input.id,
+        toProjectId: input.toProjectId,
+        fingerprint: input.fingerprint,
+        actor: actorOf(ctx, input.reasoning),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Whether the reader may undo the last move, and what it left paused. */
+  moveState: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      readGoalMoveState({ trackId: input.id, actor: actorOf(ctx) })
+    ),
+
+  /** What a yes to an agent's request to move a goal would do, as things are. */
+  requestedMove: podProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewRequestedMove({
+        proposalId: input.proposalId,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** What undoing the goal's last move would take back. Reads only. */
+  undoMovePreview: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewUndoGoalMove({
+        trackId: input.id,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Take the goal's last move back, as `undoMovePreview` said. */
+  undoMove: podProcedure
+    .input(z.object({ id: z.string().uuid(), fingerprint: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      undoGoalMove({
+        trackId: input.id,
+        fingerprint: input.fingerprint,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Try again the workers a move left paused; returns those that stay so. */
+  rebuildWorkers: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const { track } = await loadTrackForWrite(input.id, actorOf(ctx));
+      return {
+        pausedWorkers: await rebuildWorkersOf(track, ctx.userId),
+      };
+    }),
 
   /**
    * Start a track on a project — a goal; the method (a project-scoped

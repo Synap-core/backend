@@ -454,6 +454,7 @@ describe("a note longer than the structure door reads", () => {
               title: `Idea ${k}`,
               // A record of its own (a title alone is not made: extracted-records.ts).
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "One" },
               confidence: 1,
             },
           ],

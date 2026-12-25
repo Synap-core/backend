@@ -127,6 +127,10 @@ const READERS: Record<string, Handling> = {
     why: "worker overlap and worker listing read metadata.rule.seed; a prose rule has none and no activates edge",
     evidence: [/readRuleMetadata\([^)]*\)\?\.seed/],
   },
+  "packages/api/src/services/tracks/goal-move-plan.ts": {
+    why: "a goal's move re-keys the workers enabled on it, found by metadata.rule.seed; a prose rule has no seed",
+    evidence: [/->'rule'->'seed'/],
+  },
   "packages/api/src/routers/automations.ts": {
     why: "an agent's run of a rule's automation checks the rule's expiry; a prose rule owns no automation",
     evidence: [LOOP_GATE],

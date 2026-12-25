@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
   reconcileWorkspacePlaybooksToTemplate: vi.fn(),
   reconcileInstalledPacks: vi.fn(),
   resolveTemplateCatalog: vi.fn(),
-  reconcileBaseDefaults: vi.fn(),
+  noteBaseDefaultsAtStart: vi.fn(),
 }));
 
 vi.mock("@synap-core/core", () => ({
@@ -40,6 +40,11 @@ vi.mock("@synap/database", async () => ({
       typeof import("../../../../packages/database/src/utils/template-item-name.js")
     >("../../../../packages/database/src/utils/template-item-name.js")
   ).templateNamesOffered,
+  templateWaits: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/template-given.js")
+    >("../../../../packages/database/src/utils/template-given.js")
+  ).templateWaits,
   layerOneUnconvergedLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
@@ -67,6 +72,7 @@ vi.mock("@synap/database", async () => ({
 }));
 
 vi.mock("@synap/api", () => ({
+  dateOldNos: async () => 0,
   resolveWorkspaceTemplate: async (slug: string) => ({
     version: "1.0.0",
     source: "bundle",
@@ -92,9 +98,13 @@ vi.mock("@synap/api", () => ({
   playbookReportConverged: () => true,
   applyTemplateRules: async () => [],
   templateRulesConverged: () => true,
-  reconcileBaseDefaults: h.reconcileBaseDefaults,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
+  noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   finishBootConvergence: async () => ({
     versionStamped: true,
     packsRecorded: 0,
@@ -126,7 +136,7 @@ describe("reconcileWorkspacesToTemplates — archived workspaces are frozen", ()
       .mockReset()
       .mockResolvedValue({ failed: [] });
     h.reconcileInstalledPacks.mockReset().mockResolvedValue([]);
-    h.reconcileBaseDefaults.mockReset().mockResolvedValue("reconciled");
+    h.noteBaseDefaultsAtStart.mockReset().mockResolvedValue("current");
     h.resolveTemplateCatalog.mockReset().mockResolvedValue(CATALOG);
     h.rows = [
       {
@@ -149,7 +159,7 @@ describe("reconcileWorkspacesToTemplates — archived workspaces are frozen", ()
   it("reconciles the live workspace through every pass (non-vacuity)", async () => {
     await reconcileWorkspacesToTemplates();
     // base pass (the base-defaults door) + domain pass
-    expect(touched(h.reconcileBaseDefaults)).toContain(LIVE);
+    expect(touched(h.noteBaseDefaultsAtStart)).toContain(LIVE);
     expect(
       touched(h.reconcileWorkspaceFromDefinition).filter((id) => id === LIVE)
     ).toHaveLength(1);
@@ -160,7 +170,7 @@ describe("reconcileWorkspacesToTemplates — archived workspaces are frozen", ()
   it("never touches the archived one — base, domain, playbooks, packs", async () => {
     await reconcileWorkspacesToTemplates();
     expect(touched(h.reconcileWorkspaceFromDefinition)).not.toContain(ARCHIVED);
-    expect(touched(h.reconcileBaseDefaults)).not.toContain(ARCHIVED);
+    expect(touched(h.noteBaseDefaultsAtStart)).not.toContain(ARCHIVED);
     expect(touched(h.reconcileWorkspacePlaybooksToTemplate)).not.toContain(
       ARCHIVED
     );

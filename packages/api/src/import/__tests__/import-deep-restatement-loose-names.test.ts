@@ -117,6 +117,7 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
     profileSlug: "knowledge",
     title,
     description: "A rewording of the note.",
+    properties: { topic: "force" },
     confidence: 0.9,
   }));
   const run = (entities: unknown[], text = body) =>
@@ -151,7 +152,9 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
   });
 
   it("a long note keeps its records", async () => {
-    const out = await run(knowledge, body + MORE);
+    // Two sections: with no passage quoted, no record is placed in either
+    // (one record per section).
+    const out = await run(knowledge, `${body}\n## Suite${MORE}`);
     expect(made(out.operations)).toHaveLength(2);
     expect(out.stats.extractedDropped["restates-note"]).toBe(0);
   });
@@ -176,6 +179,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
         profileSlug: "note",
         title: "Hashguard white paper: why and technical approach",
         description: HUB_DESCRIPTION,
+        properties: { topic: "storage" },
         confidence: 0.9,
       },
       {
@@ -183,6 +187,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
         profileSlug: "knowledge",
         title: "Hashguard keys split into two parts for encryption",
         description: "The owner keeps one half of every key.",
+        properties: { topic: "keys" },
         confidence: 0.9,
       },
       {
@@ -198,6 +203,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
         title: "Quantum computing risk to Hashguard encryption",
         description:
           "Concern that quantum computers could break current encryption in 10-15 years, requiring new algorithms.",
+        properties: { topic: "Quantum" },
         confidence: 0.9,
       },
     ],
@@ -345,6 +351,7 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
             profileSlug: "knowledge",
             title: "Matter is built from twelve fermions",
             description: "Six quarks and six leptons.",
+            properties: { topic: "fermions" },
             confidence: 0.9,
           },
           {
@@ -352,6 +359,7 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
             profileSlug: "knowledge",
             title: "Second and third generation particles are unstable",
             description: "They decay into the first generation.",
+            properties: { topic: "matter" },
             confidence: 0.9,
           },
         ],

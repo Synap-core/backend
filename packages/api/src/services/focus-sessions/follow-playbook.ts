@@ -125,7 +125,13 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
+import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -654,17 +660,20 @@ export async function followPlaybook(
     // A value this follow gives (or the row already holds) retires the owed
     // slot still asking for it: a re-follow with the answer leaves no card
     // open (decision a93a7086 Q4, finding 08c8dd19).
-    const nextOutputs = fileAskList(
-      currentOutputs,
-      retireSuppliedParamSlots(
-        merged,
-        suppliedParamNames({
-          ...storedRunParams(locked?.metadata),
-          ...paramResolution.declaredValues,
-        }),
-        new Date(followedAt)
-      ) ?? merged,
-      { door: "follow_playbook" }
+    const nextOutputs = stampPlaybookAsks(
+      fileAskList(
+        currentOutputs,
+        retireSuppliedParamSlots(
+          merged,
+          suppliedParamNames({
+            ...storedRunParams(locked?.metadata),
+            ...paramResolution.declaredValues,
+          }),
+          new Date(followedAt)
+        ) ?? merged,
+        { door: "follow_playbook" }
+      ),
+      [...playbookAdded, ...stageAdded]
     );
     blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
     // A slot whose derived status moved (a param slot retired above) owes its
@@ -734,8 +743,16 @@ export async function followPlaybook(
       agentUserId,
       reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
     });
+    const asked = await oweSlotsAsked(tx, {
+      userId,
+      sessionId,
+      before: currentOutputs,
+      after: nextOutputs,
+      askerOf: askerOnSlot,
+    });
 
     return {
+      asked,
       needsYou,
       updated: row,
       addedCriteria: nextCriteria.length - currentCriteria.length,
@@ -763,6 +780,7 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
+  await dispatchOwed(txResult.asked);
   await dispatchNeedsYou(txResult.needsYou);
 
   // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
@@ -771,7 +789,10 @@ export async function followPlaybook(
   // door's own lock; idempotent; never throws.
   if (addedCriteria > 0) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    await fileDeclaredGradeSlots(sessionId);
+    const grades = await fileDeclaredGradeSlots(sessionId, {
+      asked: { userId, agentUserId: null },
+    });
+    await dispatchOwed(grades.askedOwed);
   }
 
   // The stage the work is ALREADY in starts its run row's first step: the

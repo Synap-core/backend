@@ -13,45 +13,47 @@ export const en = {
   cancel: "Cancel",
   back: "Back",
 
-  // Step 1.
-  "intent.title": "What do you want to bring in?",
-  "intent.search": "Search what comes in",
-  "intent.none": "Nothing matches “{query}”.",
-  "intent.else": "Something else",
-  "intent.elseWhy": "Bring it in from scratch.",
-
-  // Step 2: who brings it.
-  "offers.title": "Which service sends your {plural}?",
-  "offers.failed": "The services that bring {plural} couldn’t be read.",
-  "offers.unavailable":
-    "Some places couldn’t be read ({places}): services may be missing.",
-  "offers.place.installed": "your installed tools",
-  "offers.place.providers": "your accounts",
-  "offers.place.catalog": "the Marketplace",
-  "offers.empty": "No package brings {plural} yet.",
-  "offers.browse": "Browse the Marketplace",
-  "offers.showAll": "Show all {n}",
-  "offers.showFewer": "Show fewer",
+  // The grid.
+  "grid.title": "What do you want to bring in?",
+  "grid.sub": "Pick a tool, or something your pod follows or receives from.",
+  "grid.service": "Showing {service} only.",
+  "grid.allTools": "Show all tools",
+  "tile.addAnother": "Add another account",
+  "tile.open": "Open",
+  "address.adminOnly": "A pod admin adds addresses.",
+  "grid.tools": "From a tool",
+  "grid.address": "From an address",
+  "grid.search": "Search tools",
+  "grid.chips": "What comes in",
+  "grid.none": "No tool matches those filters.",
+  "grid.clear": "Clear filters",
+  "grid.failed": "The tools couldn’t be read.",
+  "grid.empty": "No tool is offered yet.",
+  "grid.browse": "Browse the Marketplace",
+  "grid.unavailable":
+    "Some places couldn’t be read ({places}): tools may be missing.",
+  "grid.place.installed": "your installed tools",
+  "grid.place.providers": "your accounts",
+  "grid.place.catalog": "the Marketplace",
+  "grid.showAll": "Show all {n}",
+  "grid.showFewer": "Show fewer",
   "chip.connected": "Connected",
   "chip.toConnect": "Ready to connect",
   "chip.installable": "In the Marketplace",
-  "scratch.row": "From scratch",
-  "scratch.rowWhy": "A webhook, a feed or an API.",
-
-  // From scratch.
-  "scratch.title": "How will it reach the pod?",
-  "scratch.webhook": "A webhook any service can post to",
+  "chip.notOffered": "Not offered",
+  "tile.setup.admin":
+    "Add {service} to the accounts this pod can connect, then come back.",
+  "tile.setup.member": "Ask a pod admin to add it.",
+  "scratch.webhook": "A service that sends to your pod",
   "scratch.webhookWhy": "It posts to a web address Synap gives you.",
-  "scratch.feed": "A feed to follow",
-  "scratch.feedWhy":
-    "An RSS or Atom address: Synap checks it and brings in what’s new.",
-  "scratch.api": "A JSON API",
-  "scratch.apiWhy": "Synap reads its address, with a key if it needs one.",
-  "scratch.refused": "Only a pod admin can add this.",
+  "scratch.feed": "A web page or feed",
+  "scratch.feedWhy": "Synap checks it and brings in what’s new.",
+  "scratch.api": "An API",
+  "scratch.apiWhy": "Synap reads it, with a key if it needs one.",
 
   // Step 3, a package that connects with a key.
   "vault.key": "Key",
-  "vault.keyWhy": "Kept in your vault. It is never shown again.",
+  "vault.keyWhy": "Kept safe. It is never shown again.",
   "vault.steps": "How to get it",
   "vault.openPage": "Open the page",
   "vault.connect": "Connect",
@@ -60,7 +62,7 @@ export const en = {
   "vault.connected": "{service} is already connected.",
   "vault.gone": "{service} doesn’t ask for a key here any more.",
   noVault:
-    "This pod’s vault has no server key, so it can’t keep this key. Set VAULT_SERVER_KEY and try again.",
+    "This pod can’t keep keys yet. Ask a pod admin to finish setting it up.",
 
   // From scratch: a feed, a JSON API.
   "form.url.feed": "Feed address",
@@ -68,7 +70,7 @@ export const en = {
   "form.urlPlaceholder": "https://",
   "form.urlMissing": "Enter the address, starting with https://",
   "form.key": "Key",
-  "form.keyWhy": "Leave it empty when the API needs none. Kept in your vault.",
+  "form.keyWhy": "Leave it empty when the API needs none. Kept safe.",
   "form.spaceMissing": "Choose a space",
   "form.keyMissing": "Enter {label}",
   "form.create": "Add the source",
@@ -76,11 +78,20 @@ export const en = {
 
   // Step 3, a service.
   "connect.title": "Connect {service}",
+  "connect.needsApproval": "Adding {service} needs your OK first.",
+  "connect.needsApprovalWhy":
+    "Approve it below, fill in what it asks for, and {service} is connected on the same card.",
+  "connect.needsApprovalMember":
+    "A pod admin has to OK adding {service} first. You can connect it here once they do.",
+  "connect.declined":
+    "Adding {service} was declined, so there is nothing to connect.",
+  "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
+  "connect.seeRequest": "See the request",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
   "webhook.name": "Name",
-  "webhook.namePlaceholder": "For example GitHub",
+  "webhook.namePlaceholder": "For example Orders",
   "webhook.nameWhy":
     "An automation that listens to a source names it: use the name it expects.",
   "webhook.space": "Space",
@@ -88,6 +99,7 @@ export const en = {
   "webhook.spacesFailed": "Your spaces couldn’t be read.",
   "webhook.noSpaces": "You have no space to receive it in yet.",
   "webhook.create": "Create the source",
+  "webhook.missing": "Give it a name and choose a space to continue.",
   "webhook.failed": "The source wasn’t created. Try again.",
   "webhook.failed.forbidden": "Only a pod admin can create a source.",
   "webhook.failed.conflict":
@@ -130,43 +142,46 @@ export const fr: Catalog<typeof en> = {
   cancel: "Annuler",
   back: "Retour",
 
-  "intent.title": "Que voulez-vous faire entrer ?",
-  "intent.search": "Chercher ce qui entre",
-  "intent.none": "Rien ne correspond à « {query} ».",
-  "intent.else": "Autre chose",
-  "intent.elseWhy": "Le faire entrer de zéro.",
-
-  "offers.title": "Quel service envoie vos {plural} ?",
-  "offers.failed":
-    "Les services qui apportent vos {plural} n’ont pas pu être lus.",
-  "offers.unavailable":
-    "Certaines sources n’ont pas pu être lues ({places}) : des services peuvent manquer.",
-  "offers.place.installed": "vos outils installés",
-  "offers.place.providers": "vos comptes",
-  "offers.place.catalog": "le Marketplace",
-  "offers.empty": "Aucun paquet n’apporte encore de {plural}.",
-  "offers.browse": "Parcourir le Marketplace",
-  "offers.showAll": "Tout afficher ({n})",
-  "offers.showFewer": "En afficher moins",
+  "grid.title": "Que voulez-vous faire entrer ?",
+  "grid.sub":
+    "Choisissez un outil, ou quelque chose que votre pod suit ou dont il reçoit.",
+  "grid.service": "Seulement {service}.",
+  "grid.allTools": "Afficher tous les outils",
+  "tile.addAnother": "Ajouter un autre compte",
+  "tile.open": "Ouvrir",
+  "address.adminOnly": "Un admin du pod ajoute les adresses.",
+  "grid.tools": "Depuis un outil",
+  "grid.address": "Depuis une adresse",
+  "grid.search": "Chercher un outil",
+  "grid.chips": "Ce qui entre",
+  "grid.none": "Aucun outil ne correspond à ces filtres.",
+  "grid.clear": "Effacer les filtres",
+  "grid.failed": "Les outils n’ont pas pu être lus.",
+  "grid.empty": "Aucun outil n’est encore proposé.",
+  "grid.browse": "Parcourir le Marketplace",
+  "grid.unavailable":
+    "Certaines sources n’ont pas pu être lues ({places}) : des outils peuvent manquer.",
+  "grid.place.installed": "vos outils installés",
+  "grid.place.providers": "vos comptes",
+  "grid.place.catalog": "le Marketplace",
+  "grid.showAll": "Tout afficher ({n})",
+  "grid.showFewer": "En afficher moins",
   "chip.connected": "Connecté",
   "chip.toConnect": "Prêt à connecter",
   "chip.installable": "Dans le Marketplace",
-  "scratch.row": "De zéro",
-  "scratch.rowWhy": "Un webhook, un flux ou une API.",
-
-  "scratch.title": "Comment arrivera-t-il dans le pod ?",
-  "scratch.webhook": "Un webhook où tout service peut envoyer",
+  "chip.notOffered": "Non proposé",
+  "tile.setup.admin":
+    "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez.",
+  "tile.setup.member": "Demandez à un admin du pod de l’ajouter.",
+  "scratch.webhook": "Un service qui envoie à votre pod",
   "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
-  "scratch.feed": "Un flux à suivre",
-  "scratch.feedWhy":
-    "Une adresse RSS ou Atom : Synap la consulte et fait entrer ce qui est nouveau.",
-  "scratch.api": "Une API JSON",
-  "scratch.apiWhy":
-    "Synap lit son adresse, avec une clé si elle en demande une.",
-  "scratch.refused": "Seul un admin du pod peut ajouter ceci.",
+  "scratch.feed": "Une page web ou un flux",
+  "scratch.feedWhy": "Synap la consulte et fait entrer ce qui est nouveau.",
+  "scratch.api": "Une API",
+  "scratch.apiWhy": "Synap la lit, avec une clé si elle en demande une.",
 
   "vault.key": "Clé",
-  "vault.keyWhy": "Gardée dans votre coffre. Elle n’est plus jamais affichée.",
+  "vault.keyWhy": "Gardée en lieu sûr. Elle n’est plus jamais affichée.",
   "vault.steps": "Comment l’obtenir",
   "vault.openPage": "Ouvrir la page",
   "vault.connect": "Connecter",
@@ -175,25 +190,34 @@ export const fr: Catalog<typeof en> = {
   "vault.connected": "{service} est déjà connecté.",
   "vault.gone": "{service} ne demande plus de clé ici.",
   noVault:
-    "Le coffre de ce pod n’a pas de clé serveur : il ne peut pas garder cette clé. Définissez VAULT_SERVER_KEY et réessayez.",
+    "Ce pod ne peut pas encore garder de clés. Demandez à un admin du pod de finir sa configuration.",
 
   "form.url.feed": "Adresse du flux",
   "form.url.api": "Adresse de l’API",
   "form.urlPlaceholder": "https://",
   "form.urlMissing": "Saisissez l’adresse, en commençant par https://",
   "form.key": "Clé",
-  "form.keyWhy":
-    "Laissez vide si l’API n’en demande pas. Gardée dans votre coffre.",
+  "form.keyWhy": "Laissez vide si l’API n’en demande pas. Gardée en lieu sûr.",
   "form.spaceMissing": "Choisissez un espace",
   "form.keyMissing": "Saisissez : {label}",
   "form.create": "Ajouter la source",
   "form.unreachable": "Lecture impossible. Vérifiez l’adresse et réessayez.",
 
   "connect.title": "Connecter {service}",
+  "connect.needsApproval": "Ajouter {service} demande votre accord.",
+  "connect.needsApprovalWhy":
+    "Approuvez ci-dessous, renseignez ce qui est demandé, et {service} est connecté sur la même carte.",
+  "connect.needsApprovalMember":
+    "Un admin du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
+  "connect.declined":
+    "L’ajout de {service} a été refusé : il n’y a rien à connecter.",
+  "connect.declinedNext":
+    "Demandez une autre solution à Synap AI, ou à un admin du pod.",
+  "connect.seeRequest": "Voir la demande",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",
-  "webhook.namePlaceholder": "Par exemple GitHub",
+  "webhook.namePlaceholder": "Par exemple Commandes",
   "webhook.nameWhy":
     "Une automatisation qui écoute une source la nomme : utilisez le nom qu’elle attend.",
   "webhook.space": "Espace",
@@ -201,6 +225,8 @@ export const fr: Catalog<typeof en> = {
   "webhook.spacesFailed": "Vos espaces n’ont pas pu être lus.",
   "webhook.noSpaces": "Vous n’avez pas encore d’espace où la recevoir.",
   "webhook.create": "Créer la source",
+  "webhook.missing":
+    "Donnez-lui un nom et choisissez un espace pour continuer.",
   "webhook.failed": "La source n’a pas été créée. Réessayez.",
   "webhook.failed.forbidden": "Seul un admin du pod peut créer une source.",
   "webhook.failed.conflict":

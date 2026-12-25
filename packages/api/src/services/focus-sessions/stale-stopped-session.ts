@@ -11,7 +11,8 @@
  * default 3): its owed confirm/choose slots are stamped `session_ended`
  * (`stampRetired` + `slotEndsWithSession`, the W2 close door's own rule) and
  * its room's open questions are closed `session_ended`
- * (`closeOpenRoomQuestions`, the one writer of that stamp). The status goes
+ * (a slot's card by the room projector, off the retired slot; a question about
+ * no slot by `closeOpenRoomQuestions`). The status goes
  * `stale`, the reaper's own non-terminal mark, never a close: a stale session
  * reopens like any other.
  *
@@ -31,6 +32,7 @@ import {
   eq,
   focusSessions,
   closeOpenRoomQuestions,
+  openRoomQuestionIds,
   sessionStoppedOnItsAsksWhere,
   setSessionStatus,
 } from "@synap/database";
@@ -41,6 +43,7 @@ import {
   stampRetired,
 } from "./owed-outputs.js";
 import { settleSessionNeedsYou } from "./notify-needs-you.js";
+import { projectRoomAsksNow } from "./room-projector.js";
 
 export interface StaleStoppedSessionResult {
   sessionId: string;
@@ -84,14 +87,17 @@ export async function staleStoppedSession(input: {
     if (owed.length === 0 || !owed.every(slotEndsWithSession)) return null;
 
     const at = now.toISOString();
-    const closedQuestions = row.channelId
-      ? (
-          await closeOpenRoomQuestions(tx, {
-            channelId: row.channelId,
-            closed: { reason: "session_ended", at },
-          })
-        ).length
-      : 0;
+    let closedQuestions = 0;
+    if (row.channelId) {
+      closedQuestions = (
+        await openRoomQuestionIds(tx, { channelId: row.channelId })
+      ).length;
+      await closeOpenRoomQuestions(tx, {
+        channelId: row.channelId,
+        slotless: true,
+        closed: { reason: "session_ended", at },
+      });
+    }
     // Only the status and the receipts change: `updated_at` is left alone,
     // like the reaper's own stale stamp (it is no agent's activity). The row
     // is locked above and the predicate held it at active/paused.
@@ -122,6 +128,9 @@ export async function staleStoppedSession(input: {
       closedQuestions,
     };
   });
-  if (result) await settleSessionNeedsYou(result.sessionId);
+  if (result) {
+    await projectRoomAsksNow(result.sessionId);
+    await settleSessionNeedsYou(result.sessionId);
+  }
   return result;
 }
