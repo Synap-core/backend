@@ -118,7 +118,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { runWithGrant } from "@synap/database";
+import { runWithActingAgent, runWithGrant } from "@synap/database";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import "../../access/grant-read.js";
 import { executeCapability } from "./execute-capability.js";
@@ -319,15 +319,18 @@ async function agentRuns(
   grant: typeof DEFAULT_KEY | typeof FULL_KEY = DEFAULT_KEY,
   idempotencyKey?: string
 ): Promise<Record<string, any>> {
-  return runWithGrant(grant as never, () =>
-    executeCapability({
-      verbId,
-      parameters,
-      workspaceId: SPACE,
-      userId: OWNER,
-      agentUserId: AGENT,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-    }).catch((err: Error) => ({ kind: "threw", message: err.message }))
+  // As the key doors run it: the key's grant, and the agent acting.
+  return runWithActingAgent(AGENT, () =>
+    runWithGrant(grant as never, () =>
+      executeCapability({
+        verbId,
+        parameters,
+        workspaceId: SPACE,
+        userId: OWNER,
+        agentUserId: AGENT,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      }).catch((err: Error) => ({ kind: "threw", message: err.message }))
+    )
   ) as Promise<Record<string, any>>;
 }
 
@@ -437,6 +440,7 @@ for (const [key, grant] of [
           kind: "error",
           errorClass: "do_not_contact",
         });
+        expect(out).not.toHaveProperty("ackState");
         expect(await proposals()).toHaveLength(0);
         expect(h.sent).toHaveLength(0);
       }
