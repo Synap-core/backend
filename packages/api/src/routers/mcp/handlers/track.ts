@@ -29,6 +29,7 @@ import {
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
 import { createLogger } from "@synap-core/core";
+import { db } from "@synap/database";
 import {
   matchStartables,
   readStartables,
@@ -57,6 +58,7 @@ import {
   ok,
   requireScope,
   pageSlice,
+  readReasoning,
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
   type McpToolContext,
@@ -226,9 +228,25 @@ async function startGoalInNewProject(ctx: McpToolContext) {
     (k) =>
       (args as Record<string, unknown>)[k] != null && !NEW_PROJECT_TAKES.has(k)
   );
+  // The person's words are kept before anything is filed, as every capture
+  // door does; what could not be kept is said in the reply.
+  const why = readReasoning(args);
+  const { stageCaptureSources } =
+    await import("../../../services/intake/record-structure-intake.js");
+  const raw = await stageCaptureSources({
+    database: db,
+    userId: ctx.userId,
+    workspaceId: ctx.requestedWorkspaceId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    door: "start_track",
+    source: why ? { text: why } : {},
+  });
   const { submitCaptureGraph } =
     await import("../../../services/capture-agent/submit-capture-graph.js");
   const result = await submitCaptureGraph({
+    ...(raw.sourceDocumentIds.length > 0
+      ? { sourceDocumentIds: raw.sourceDocumentIds }
+      : {}),
     userId: ctx.userId,
     ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
     workspaceId: ctx.requestedWorkspaceId ?? null,
@@ -261,7 +279,8 @@ async function startGoalInNewProject(ctx: McpToolContext) {
     } as unknown as NonNullable<
       Parameters<typeof submitCaptureGraph>[0]["plan"]
     >,
-    summary: str(args.reasoning) ?? `Start the project "${name}" with its goal`,
+    // A plan's reviewer reads its summary: the reason, when one was given.
+    summary: why ?? `Start the project "${name}" with its goal`,
   });
   const ready = playbookId ? undefined : await readyGoalTemplates(ctx);
   return {
@@ -271,6 +290,7 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       result.writeReceipt.state === "pending"
         ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
         : "The project and its goal are started.",
+    ...(raw.errors.length > 0 ? { sourceErrors: raw.errors } : {}),
     ...(notTaken.length > 0
       ? {
           notTaken: {

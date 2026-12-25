@@ -12,12 +12,20 @@ const h = vi.hoisted(() => ({
   loadTrackViews: vi.fn(),
   startables: null as unknown,
   submit: vi.fn(),
+  stage: vi.fn(),
 }));
 
 vi.mock("../../../services/capture-agent/submit-capture-graph.js", () => ({
   submitCaptureGraph: h.submit,
 }));
 
+vi.mock(
+  "../../../services/intake/record-structure-intake.js",
+  async (orig) => ({
+    ...(await orig<Record<string, unknown>>()),
+    stageCaptureSources: h.stage,
+  })
+);
 vi.mock("../../../services/tracks/goal-placement.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readGoalPlacements: async () => new Map(),
@@ -69,6 +77,11 @@ async function call(
 }
 
 beforeEach(() => {
+  h.stage.mockResolvedValue({
+    sourceDocumentIds: [],
+    attempted: 0,
+    errors: [],
+  });
   h.startTrack.mockResolvedValue({
     status: "proposed",
     proposalId: "p1",
@@ -182,6 +195,43 @@ describe("synap_start_track with newProject", () => {
       "pillars",
       "somethingNew",
     ]);
+  });
+
+  it("the person's words are kept and read by the reviewer; words not kept are said", async () => {
+    h.submit.mockResolvedValue({
+      proposalId: "p9",
+      writeReceipt: { state: "pending" },
+    });
+    const start = () =>
+      call("synap_start_track", {
+        projectId: undefined,
+        newProject: { name: "Dog walking" },
+        name: "First 3",
+        reasoning: "I need my first three clients.",
+      });
+    h.stage.mockResolvedValue({
+      sourceDocumentIds: ["d1"],
+      attempted: 1,
+      errors: [],
+    });
+    h.submit.mockClear();
+    expect(await start()).not.toHaveProperty("sourceErrors");
+    expect(h.stage.mock.lastCall![0].source).toEqual({
+      text: "I need my first three clients.",
+    });
+    expect(h.submit.mock.lastCall![0]).toMatchObject({
+      sourceDocumentIds: ["d1"],
+      summary: "I need my first three clients.",
+    });
+    h.stage.mockResolvedValue({
+      sourceDocumentIds: [],
+      attempted: 1,
+      errors: ["source text: down"],
+    });
+    expect(await start()).toMatchObject({
+      status: "proposed",
+      sourceErrors: ["source text: down"],
+    });
   });
 
   it("a malformed field is refused to its author, and nothing is filed", async () => {
