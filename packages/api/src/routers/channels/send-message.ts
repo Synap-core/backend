@@ -443,11 +443,16 @@ export const sendMessageProcedure = protectedProcedure
       : outgoingTurnContext;
 
     // If no explicit agentId in the request and channel has an assigned agent, use it for IS routing
+    // The agent row read here, kept so the turn's agent type below does not read the same row again.
+    let assignedAgentRead:
+      | { id: string; row: Awaited<ReturnType<AgentRepository["getById"]>> }
+      | undefined;
     if (!requestedAgentId && channel.assignedAgentId) {
       try {
         const channelAgent = await new AgentRepository(db).getById(
           channel.assignedAgentId
         );
+        assignedAgentRead = { id: channel.assignedAgentId, row: channelAgent };
         if (channelAgent?.active) {
           resolvedAgentId = channelAgent.id;
         }
@@ -752,20 +757,29 @@ export const sendMessageProcedure = protectedProcedure
     // (decision 6b45c6c3), in every room and space. A channel's bound agent or
     // a routed teammate is a MODE of that AI (persona, presence), never its
     // identity; nothing enrolls it in the space (`resolveTurnAgentUserId`).
+    //
+    // Started together with the AI service's choice, which needs the same person's
+    // agent: ONE read of it, shared (`personalAgentUserId`). The find-or-create
+    // stays here, after the writes above, never ahead of them.
     let agentUserId: string | undefined;
+    const agentUserIdRead = resolveTurnAgentUserId({ principalUserId: userId });
+    const resolvedServiceRead = resolveIntelligenceService({
+      userId: userId,
+      workspaceId: ctx.workspaceId || undefined,
+      capability: "chat",
+      personalAgentUserId: agentUserIdRead.catch(() => undefined),
+    });
+    // Awaited below in the old order; a failure that lands first is never "unhandled".
+    resolvedServiceRead.catch(() => undefined);
     try {
-      agentUserId = await resolveTurnAgentUserId({ principalUserId: userId });
+      agentUserId = await agentUserIdRead;
     } catch (err) {
       // Never a silent fallback to another identity: the turn names no agent
       // and writes as the sender, as it did when this read failed before.
       logger.error({ err, channelId }, "Failed to resolve the personal AI");
     }
 
-    const resolvedService = await resolveIntelligenceService({
-      userId: userId,
-      workspaceId: ctx.workspaceId || undefined,
-      capability: "chat",
-    });
+    const resolvedService = await resolvedServiceRead;
 
     // TODO(hydration-onboarding, Phase 3): route the first N user messages
     // on a brand-new personal channel through OnboardingAgent instead of
@@ -996,41 +1010,141 @@ export const sendMessageProcedure = protectedProcedure
      */
     let partialFailure: ISPartialFailure | null = null;
 
+    // ── The turn's last reads, started together ──────────────────────────────
+    // The agent's slug and its overrides, the space's tools, the space's and the
+    // person's personality used to wait for each other one by one. They read only
+    // (no write, no refusal decided here), so each is started now and awaited
+    // below in the order the steps used to run: when two fail, the same one wins.
+    const quiet = <T>(read: Promise<T>): Promise<T> => {
+      read.catch(() => undefined); // awaited later; never an unhandled rejection
+      return read;
+    };
+
     // Effective agent type: @mention override → assignedAgentId (or legacy senderAgentId) → default
-    let effectiveAgentType = "meta";
-    if (mentionedAgentType) {
-      effectiveAgentType = mentionedAgentType;
-    } else if (effectiveAgentRef) {
-      const agentRepo = new AgentRepository(db);
-      const agent = await agentRepo.getById(effectiveAgentRef);
-      effectiveAgentType = agent?.slug ?? "meta";
-    }
+    const baseAgentTypeRead = quiet(
+      (async () => {
+        if (mentionedAgentType) return mentionedAgentType;
+        if (!effectiveAgentRef) return "meta";
+        // The channel's assigned agent was read above (when it was read at all).
+        const agent =
+          assignedAgentRead && assignedAgentRead.id === effectiveAgentRef
+            ? assignedAgentRead.row
+            : await new AgentRepository(db).getById(effectiveAgentRef);
+        return agent?.slug ?? "meta";
+      })()
+    );
+    // The routed teammate's agentType overrides it (a multiplayer room's answer).
+    const routedTeammateId = routingDecision?.teammateId;
+    const routedAgentTypeRead = routedTeammateId
+      ? quiet(
+          (async () => {
+            try {
+              const [routedUser] = await db
+                .select({ agentType: users.agentType })
+                .from(users)
+                .where(eq(users.id, routedTeammateId))
+                .limit(1);
+              return routedUser?.agentType || undefined;
+            } catch {
+              // Non-critical — use the existing agent type
+              return undefined;
+            }
+          })()
+        )
+      : undefined;
+    const agentTypeRead = quiet(
+      (async () => {
+        const base = await baseAgentTypeRead;
+        return (await routedAgentTypeRead) ?? base;
+      })()
+    );
+    const agentOverridesRead = quiet(
+      agentTypeRead.then((agentType) =>
+        agentOverridesForTurn({ userId, workspaceId, agentType })
+      )
+    );
+
+    // Fetch workspace MCP server configs (cached 30s — avoids a DB hit on every message).
+    // Only approved + enabled servers are forwarded to Intelligence Hub.
+    const mcpServersRead = quiet(
+      (async (): Promise<McpServerEntry[] | undefined> => {
+        if (!workspaceId) return undefined;
+        try {
+          const rows = await getMcpServersForWorkspace(workspaceId, {
+            userId,
+            agentUserId,
+          });
+          return rows.length > 0 ? rows : undefined;
+        } catch {
+          // Non-critical — agents still work without MCP servers
+          return undefined;
+        }
+      })()
+    );
+
+    // Merge workspace-level agentPersonality into agentConfig so the IS picks it up.
+    // Channel agentConfig takes precedence (more specific) over workspace defaults.
+    // No pick: the channel's personality, else the space's (both just merged
+    // into `effectiveAgentConfig.personality`), resolved to its stored row,
+    // else the default of the person's Synap AI (0506), else none. A failed read is logged and the turn keeps the legacy id in
+    // `agentConfig.personality`, which the IS still renders for one release.
+    const personalityRead = quiet(
+      (async () => {
+        let agentConfig = (channel.agentConfig ?? {}) as Record<
+          string,
+          unknown
+        >;
+        if (workspaceId) {
+          try {
+            const [wsRow] = await db
+              .select({ settings: workspaces.settings })
+              .from(workspaces)
+              .where(eq(workspaces.id, workspaceId))
+              .limit(1);
+            const wsSettings = wsRow?.settings as
+              { agentPersonality?: string } | undefined;
+            const wsPersonality = wsSettings?.agentPersonality;
+            if (wsPersonality && !agentConfig.personality) {
+              agentConfig = { ...agentConfig, personality: wsPersonality };
+            }
+          } catch {
+            // Non-critical — skip personality if fetch fails
+          }
+        }
+        let personality = turnPersonality;
+        if (personality === undefined) {
+          try {
+            const inherited = await resolveTurnPersonality({
+              userId,
+              inheritedSlug:
+                typeof agentConfig.personality === "string"
+                  ? agentConfig.personality
+                  : null,
+            });
+            personality = inherited.ok ? inherited.personality : null;
+          } catch (err) {
+            logger.error(
+              { err, channelId },
+              "Could not read the channel's personality; the IS renders its legacy id"
+            );
+            personality = null;
+          }
+        }
+        return { agentConfig, personality };
+      })()
+    );
+
+    // ── ...and awaited in the order the steps used to run ────────────────────
+    const effectiveAgentType = await agentTypeRead;
 
     // ── Routing dispatch wiring ───────────────────────────────────────────────
     // For multiplayer rooms with a routing decision:
     //   1. The acting agent is NOT the teammate: it stays the sender's
     //      personal AI (decision 6b45c6c3); the teammate is a mode of it.
-    //   2. Resolve the teammate's agentType for IS dispatch.
+    //   2. Resolve the teammate's agentType for IS dispatch (read above).
     //   3. Broadcast presence so the UI can show the typing indicator.
     if (routingDecision) {
-      // The routed teammate picks the persona and the presence below; the
-      // acting agent stays the sender's personal AI (resolved above).
-
-      // Resolve the routed teammate's agentType for effectiveAgentType override.
-      try {
-        const [routedUser] = await db
-          .select({ agentType: users.agentType })
-          .from(users)
-          .where(eq(users.id, routingDecision.teammateId))
-          .limit(1);
-        if (routedUser?.agentType) {
-          effectiveAgentType = routedUser.agentType;
-        }
-      } catch {
-        // Non-critical — use existing effectiveAgentType
-      }
-
-      // Step 4 — Presence: broadcast "teammate X is answering" so the UI can
+      // Presence: broadcast "teammate X is answering" so the UI can
       // show the typing indicator. Fire-and-forget; never blocks the response.
       emitChatEvent({
         event: SERVER_CONVERSATION_EVENTS.TEAMMATE_ANSWERING,
@@ -1046,22 +1160,7 @@ export const sendMessageProcedure = protectedProcedure
       });
     }
 
-    // Fetch workspace MCP server configs (cached 30s — avoids a DB hit on every message).
-    // Only approved + enabled servers are forwarded to Intelligence Hub.
-    let mcpServersList: McpServerEntry[] | undefined;
-    if (workspaceId) {
-      try {
-        const rows = await getMcpServersForWorkspace(workspaceId, {
-          userId,
-          agentUserId,
-        });
-        if (rows.length > 0) {
-          mcpServersList = rows;
-        }
-      } catch {
-        // Non-critical — agents still work without MCP servers
-      }
-    }
+    let mcpServersList = await mcpServersRead;
     // Filter to per-channel MCPs if the channel has an explicit opt-in list.
     // null = backward-compat (use workspace defaults); [] = no MCPs; [...] = explicit subset.
     const channelMcpIds = channel.mcpServerIds as string[] | null;
@@ -1097,8 +1196,15 @@ export const sendMessageProcedure = protectedProcedure
         : [serviceMcpEntry];
     }
 
+    const { agentConfig: effectiveAgentConfig, personality } =
+      await personalityRead;
+    turnPersonality = personality;
+    const agentOverrides = await agentOverridesRead;
+
     // 8-minute hard deadline — if the IS hangs mid-stream, break out and
     // emit a complete event so the frontend is never permanently stuck.
+    // (Set once every read above answered: a read that fails no longer leaves
+    // the deadline timer and the cancellation poll running.)
     const streamDeadline = new AbortController();
     let streamDeadlineExceeded = false;
     const streamDeadlineTimer = setTimeout(
@@ -1135,60 +1241,6 @@ export const sendMessageProcedure = protectedProcedure
             });
         }, 500)
       : undefined;
-
-    // Merge workspace-level agentPersonality into agentConfig so the IS picks it up.
-    // Channel agentConfig takes precedence (more specific) over workspace defaults.
-    let effectiveAgentConfig = (channel.agentConfig ?? {}) as Record<
-      string,
-      unknown
-    >;
-    if (workspaceId) {
-      try {
-        const [wsRow] = await db
-          .select({ settings: workspaces.settings })
-          .from(workspaces)
-          .where(eq(workspaces.id, workspaceId))
-          .limit(1);
-        const wsSettings = wsRow?.settings as
-          { agentPersonality?: string } | undefined;
-        const wsPersonality = wsSettings?.agentPersonality;
-        if (wsPersonality && !effectiveAgentConfig.personality) {
-          effectiveAgentConfig = {
-            ...effectiveAgentConfig,
-            personality: wsPersonality,
-          };
-        }
-      } catch {
-        // Non-critical — skip personality if fetch fails
-      }
-    }
-    // No pick: the channel's personality, else the space's (both just merged
-    // into `effectiveAgentConfig.personality`), resolved to its stored row,
-    // else the default of the person's Synap AI (0506), else none. A failed read is logged and the turn keeps the legacy id in
-    // `agentConfig.personality`, which the IS still renders for one release.
-    if (turnPersonality === undefined) {
-      try {
-        const inherited = await resolveTurnPersonality({
-          userId,
-          inheritedSlug:
-            typeof effectiveAgentConfig.personality === "string"
-              ? effectiveAgentConfig.personality
-              : null,
-        });
-        turnPersonality = inherited.ok ? inherited.personality : null;
-      } catch (err) {
-        logger.error(
-          { err, channelId },
-          "Could not read the channel's personality; the IS renders its legacy id"
-        );
-        turnPersonality = null;
-      }
-    }
-    const agentOverrides = await agentOverridesForTurn({
-      userId,
-      workspaceId,
-      agentType: effectiveAgentType,
-    });
 
     let receivedStreamOutput = false;
     let turnCancelled = false;
