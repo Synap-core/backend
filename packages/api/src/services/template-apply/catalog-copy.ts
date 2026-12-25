@@ -4,6 +4,7 @@
  * found nothing).
  */
 import { and, db, eq, readTemplateState, workspaces } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { cpCatalogCache } from "@synap/database/schema";
 import {
@@ -12,6 +13,8 @@ import {
 } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { installedTemplateSpace } from "../installed-template-space.js";
+
+const logger = createLogger({ module: "template-catalog-copy" });
 
 /**
  * Does the official catalog give this pod this template? Asked when no body
@@ -72,7 +75,13 @@ async function currentVersion(slug: string): Promise<string | null> {
     } | null;
     const version = body?.package?.version;
     return typeof version === "string" ? version : null;
-  } catch {
+  } catch (err) {
+    // A catalog that does not answer lets the install go on: not known, never
+    // "outdated".
+    logger.warn(
+      { err, slug },
+      "Could not read the catalog's current version of a template"
+    );
     return null;
   }
 }
