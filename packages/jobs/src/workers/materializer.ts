@@ -15,7 +15,6 @@
  * - entity_facet: attach, update, detach
  * - profile: create, update, delete
  * - relation_def: create
- * - view: create, update, delete
  */
 
 import type PgBoss from "pg-boss";
@@ -31,7 +30,6 @@ import {
   EntityRepository,
   EntityBodyService,
   EventRepository,
-  ViewRepository,
   ProfileRepository,
   isProfileKindTwinError,
   isUnfiledAskDefinitionError,
@@ -44,8 +42,6 @@ import {
   eventRepository as sharedEventRepository,
   createHtmlPage,
   eq,
-  storedVersionValues,
-  uploadDocumentVersionSnapshot,
   links,
   type LinkEndpointType,
   type LinkType,
@@ -59,9 +55,6 @@ import {
 import {
   entities,
   profiles,
-  views,
-  documents,
-  documentVersions,
   cellInstances,
   proposals,
   ProposalStatus,
@@ -89,6 +82,7 @@ import {
   resolveMaterializedRelationWorkspaceId,
 } from "./materialize-placement.js";
 import {
+  APPROVED_BEFORE_UPDATE_SENTENCE,
   APPROVED_REQUEST_INCOMPLETE_SENTENCE,
   APPROVED_REQUEST_UNKNOWN_SENTENCE,
   APPROVED_WRITE_FAILED_SENTENCE,
@@ -300,9 +294,6 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
           data
         );
         break;
-      case "view":
-        await materializeView(action, subjectId, userId, workspaceId, data);
-        break;
       case "command":
         await materializeCommand(
           action,
@@ -325,6 +316,15 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
       case "projectMember":
         await materializeProjectMember(action, data);
         break;
+      case "view":
+        // A view is written by its approve executors
+        // (api routers/proposals/executors/view.ts), during the yes. Only a job
+        // queued by an older release still comes here.
+        throw new NothingWrittenError(
+          `'view/${action}' is applied by its approve executor`,
+          APPROVED_BEFORE_UPDATE_SENTENCE,
+          "transient"
+        );
       case "whiteboard":
         // A whiteboard write is applied by its approve executor
         // (api routers/proposals/executors/whiteboard.ts, through the place
@@ -863,155 +863,6 @@ async function materializeRelationDef(
     isDirectional:
       typeof data.isDirectional === "boolean" ? data.isDirectional : undefined,
   });
-}
-
-/**
- * Materialize a view operation from a proposal-approved event.
- */
-async function materializeView(
-  action: string,
-  subjectId: string,
-  userId: string,
-  workspaceId: string | undefined,
-  data: Record<string, unknown>
-): Promise<void> {
-  const database = await getDb();
-  const eventRepo = new EventRepository(sql);
-  const viewRepo = new ViewRepository(database, eventRepo);
-
-  if (action === "create") {
-    // Idempotency: check if view already exists
-    const existing = await sharedDb.query.views.findFirst({
-      where: eq(views.id, subjectId),
-      columns: { id: true },
-    });
-    if (existing) {
-      logger.warn(
-        { subjectId },
-        "View already exists, skipping materialization"
-      );
-      return;
-    }
-
-    const viewType = (data.type as string) || "list";
-
-    // Create document + storage if content is provided
-    let documentId = data.documentId as string | undefined;
-    if (!documentId && data.initialContent) {
-      const { storage } = await import("@synap/storage");
-      const { createHash } = await import("crypto");
-      // IDEMPOTENCY: derive DETERMINISTIC doc + version ids from the view id so a
-      // retry (e.g. crash after the doc insert but before the view insert) reuses
-      // the same ids — onConflictDoNothing then no-ops instead of orphaning a
-      // second document + storage object. (documents.id is a uuid column; Postgres
-      // accepts any 32-hex value, so a hash-derived id is valid even if not RFC v4.)
-      const deterministicId = (seed: string) => {
-        const h = createHash("sha256").update(seed).digest("hex");
-        return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
-      };
-
-      const docId = deterministicId(`view-doc:${subjectId}`);
-      const contentStr = JSON.stringify(data.initialContent);
-      const contentBuffer = Buffer.from(contentStr, "utf-8");
-      const ext = viewType === "whiteboard" ? "json" : "json";
-      const storageKey = storage.buildPath(userId, viewType, docId, ext);
-      // Re-uploading the same deterministic key on retry overwrites in place.
-      const uploadResult = await storage.upload(storageKey, contentBuffer, {
-        contentType: "application/json",
-      });
-
-      const versionId = deterministicId(`view-docver:${subjectId}`);
-      const snapshot = await uploadDocumentVersionSnapshot({
-        userId,
-        documentId: docId,
-        versionId,
-        documentType: viewType,
-        mimeType: "application/json",
-        content: contentStr,
-      });
-
-      await sharedDb
-        .insert(documents)
-        .values({
-          id: docId,
-          userId,
-          workspaceId: workspaceId ?? "",
-          type: viewType,
-          title: (data.name as string) || "Untitled",
-          storageUrl: uploadResult.url,
-          storageKey: uploadResult.path,
-          size: uploadResult.size,
-          mimeType: "application/json",
-          currentVersion: 1,
-          lastSavedVersion: 1,
-        })
-        .onConflictDoNothing();
-
-      await sharedDb
-        .insert(documentVersions)
-        .values({
-          id: versionId,
-          documentId: docId,
-          version: 1,
-          ...storedVersionValues(snapshot),
-          author: "user",
-          authorId: userId,
-          message: "Initial version",
-        })
-        .onConflictDoNothing();
-
-      documentId = docId;
-    }
-
-    await viewRepo.create(
-      {
-        id: subjectId,
-        type: viewType,
-        name: (data.name as string) || "Untitled",
-        description: (data.description as string) || undefined,
-        documentId,
-        workspaceId: workspaceId || "",
-        userId,
-        scopeProfileIds: (data.scopeProfileIds as string[]) || undefined,
-        scopeMode: (data.scopeMode as "explicit" | "observed") || "explicit",
-        query: (data.query as Record<string, unknown>) || {},
-        config: (data.config as Record<string, unknown>) || {},
-        embeddedViewIds: (data.embeddedViewIds as string[]) || [],
-        metadata: {
-          entityCount: 0,
-          createdBy: userId,
-          ...((data.metadata as Record<string, unknown>) || {}),
-        },
-      },
-      userId
-    );
-  } else if (action === "update") {
-    await viewRepo.update(
-      subjectId,
-      {
-        name: (data.name as string) || undefined,
-        description: (data.description as string) || undefined,
-        config: (data.config as Record<string, unknown>) || undefined,
-        query: (data.query as Record<string, unknown>) || undefined,
-      },
-      userId
-    );
-  } else if (action === "delete") {
-    // Idempotency, as `create` above: a row already gone is done, not a
-    // failure. A retry after the delete committed, or a view deleted through
-    // its own door since the approval (a project's board, deleted by its
-    // project's admin whoever owns the row: `views.delete`), would otherwise
-    // throw ViewNotFoundError and be retried into the dead-letter queue.
-    const existing = await sharedDb.query.views.findFirst({
-      where: eq(views.id, subjectId),
-      columns: { id: true },
-    });
-    if (!existing) {
-      logger.warn({ subjectId }, "View already deleted, nothing to delete");
-      return;
-    }
-    await viewRepo.delete(subjectId, userId);
-  }
 }
 
 /**

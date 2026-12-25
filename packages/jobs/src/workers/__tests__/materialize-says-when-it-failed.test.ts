@@ -123,6 +123,12 @@ describe("a write that will never happen", () => {
     expect(h.insert).not.toHaveBeenCalled();
   });
 
+  it("a view, which is written during the yes: a job from an older release asks for the yes again", async () => {
+    await run("view/update", { name: "Pipeline" });
+    expect(recorded.mock.calls[0]![0].sentence).toMatch(/Approve it again/);
+    expect(completed).not.toHaveBeenCalled();
+  });
+
   it("a kind whose name is taken", async () => {
     createKind.mockRejectedValue(
       new ProfileKindTwinError("podcast", { id: "k-1", scope: "system" })
@@ -169,7 +175,7 @@ describe("a write that is done", () => {
 
   it("is done too when it is there already", async () => {
     h.existing = { id: "there" };
-    for (const door of ["cell/create", "view/create", "profile/create"])
+    for (const door of ["cell/create", "entity/create", "profile/create"])
       await run(door, {});
     expect(recorded).not.toHaveBeenCalled();
   });

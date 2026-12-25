@@ -1,6 +1,6 @@
 /**
- * The row reads/writes the `view/updateContent` approve executor
- * (`routers/proposals/executors/view.ts`) needs, kept OUT of `routers/**` (the
+ * The row reads/writes the `view/update` and `view/updateContent` approve
+ * executors (`routers/proposals/executors/view.ts`) need, kept OUT of `routers/**` (the
  * access-layer lint forbids raw scoped-table access there, and its allowlist
  * may only shrink). The executor stays the decision; these are its row
  * touches — the same split as `services/trusted-issuers/scope-request-proposal.ts`.
@@ -8,7 +8,6 @@
 
 import {
   db,
-  and,
   eq,
   proposals,
   ProposalStatus,
@@ -36,21 +35,20 @@ export async function isViewContentProposalApproved(
   return row?.status === ProposalStatus.APPROVED;
 }
 
-/** Marks a still-PENDING view-content proposal APPROVED by `userId`. */
+/** Marks an undecided view proposal APPROVED by `userId`: a first yes, or one
+ * given again after a failure. */
 export async function markViewContentProposalApproved(
   proposalId: string,
   userId: string
 ): Promise<void> {
   await transitionProposal(db, {
     to: ProposalStatus.APPROVED,
+    from: [ProposalStatus.PENDING, ProposalStatus.APPROVAL_FAILED],
     set: {
       reviewedBy: userId,
       reviewedAt: new Date(),
       updatedAt: new Date(),
     },
-    where: and(
-      eq(proposals.id, proposalId),
-      eq(proposals.status, ProposalStatus.PENDING)
-    ),
+    where: eq(proposals.id, proposalId),
   });
 }

@@ -140,8 +140,11 @@ export class ViewRepository extends BaseRepository<
   async update(
     id: string,
     data: UpdateViewInput,
+    /** Whose row it is. */
     userId: string,
-    echo?: EchoReceipt
+    echo?: EchoReceipt,
+    /** Who changes it, when the router already allowed somebody else to. */
+    actorUserId: string = userId
   ): Promise<View> {
     const updateData: Partial<NewView> = {
       updatedAt: new Date(),
@@ -195,7 +198,7 @@ export class ViewRepository extends BaseRepository<
     }
 
     // Emit completed event
-    await this.emitCompleted("update", view, userId, echo);
+    await this.emitCompleted("update", view, actorUserId, echo);
 
     return view;
   }

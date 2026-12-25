@@ -3,7 +3,6 @@ import {
   db,
   proposals,
   eq,
-  and,
   getWorkspaceMembership,
   isUniqueViolation,
   transitionProposal,
@@ -153,16 +152,15 @@ export function registerViewExecutors(): void {
 
       const [claimed] = await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
+        // A first yes, or one given again after a failure.
+        from: [ProposalStatus.PENDING, ProposalStatus.APPROVAL_FAILED],
         set: {
           reviewedBy: userId,
           reviewedAt: new Date(),
           updatedAt: new Date(),
           ...(reservedId ? { targetId: reservedId } : {}),
         },
-        where: and(
-          eq(proposals.id, input.proposalId),
-          eq(proposals.status, ProposalStatus.PENDING)
-        ),
+        where: eq(proposals.id, input.proposalId),
       }).returning({ id: proposals.id });
 
       if (!claimed) {
@@ -179,6 +177,56 @@ export function registerViewExecutors(): void {
         userId
       );
       return { success: true };
+    },
+  });
+
+  // ── view / update ────────────────────────────────────────────────────────────
+  // An agent's change to a view's definition (hub-protocol/views.ts
+  // `updateView`). Replayed on the yes through the SAME viewsRouter.update a
+  // person's change goes through, as the APPROVER: its checks run against the
+  // view as it is now, and the request reads approved only after the write.
+  registerProposalExecutor({
+    key: "view/update",
+    async execute({ proposal, userId, input, deps }) {
+      const patch = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const viewId =
+        (typeof patch.id === "string" && patch.id) || proposal.targetId;
+      // A second yes must not put an older change back over a newer one.
+      if (await isViewContentProposalApproved(input.proposalId)) {
+        return { success: true, alreadyApproved: true };
+      }
+      const view = viewId ? await loadViewContentTarget(viewId) : undefined;
+      if (!view) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "View to update no longer exists",
+        });
+      }
+      const caller = viewsRouter.createCaller({
+        db,
+        authenticated: true as const,
+        userId,
+        workspaceId: view.workspaceId ?? null,
+      } as unknown as Context);
+      await caller.update({
+        id: view.id,
+        name: patch.name || undefined,
+        description: patch.description || undefined,
+        config: patch.config || undefined,
+        query: normaliseProposalViewQuery(input.proposalId, patch.query),
+        metadata: patch.metadata || undefined,
+      } as Parameters<typeof caller.update>[0]);
+
+      await markViewContentProposalApproved(input.proposalId, userId);
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true, primaryId: view.id };
     },
   });
 

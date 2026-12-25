@@ -310,10 +310,9 @@ export const hubViewsRouter = router({
       }
 
       // VALIDATE BEFORE THE GATE (the views.create rule): an agent's update
-      // is a proposal, and an approved `view/update` is applied by the
-      // materializer, which validates nothing. A config checked only at apply
-      // time is the "unapprovable proposal" class; checked here, the author
-      // gets every error in its own reply and no proposal is filed.
+      // is a proposal. A config checked only at apply time is the
+      // "unapprovable proposal" class; checked here, the author gets every
+      // error in its own reply and no proposal is filed.
       if (input.config) {
         await assertViewConfigPlaceable(
           view.type,

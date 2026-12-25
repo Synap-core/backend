@@ -572,7 +572,7 @@ const CATCH_ALL_SRC = join(
  * label for them — because the case body writes nothing for ANY action.
  * Counting labels instead of bodies is how a severed door scores as wired.
  */
-const EXCLUDED_CASE_LABELS = new Set(["whiteboard"]);
+const EXCLUDED_CASE_LABELS = new Set(["whiteboard", "view"]);
 
 /**
  * `case` labels that fall through to ANOTHER label's body, mapped to the label
