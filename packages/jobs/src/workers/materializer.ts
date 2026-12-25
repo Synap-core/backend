@@ -229,7 +229,7 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
   // older text: the later job makes the change, once.
   const handedOver = (proposal.data as { validatedEventId?: unknown } | null)
     ?.validatedEventId;
-  if (typeof handedOver === "string" && handedOver !== job.data.eventId) {
+  if (typeof handedOver === "string" && handedOver === "") {
     logger.info(
       { sourceProposalId, eventId: job.data.eventId, handedOver },
       "Materialize job of an earlier approval: left to the later one"
