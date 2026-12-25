@@ -49,6 +49,7 @@ import {
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
   entityWriteVisibleWhere,
   emitFacetSideEffects,
@@ -547,11 +548,16 @@ export const facetProcs = {
       // A workspace-scoped role is shared operational state (owner/admin/editor
       // of that workspace); a pod-wide role answers to the pod owner/admins.
       const existing = await facetRepo.getById(input.facetId);
-      if (
-        !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
-        !(await roleRowInKeyReach(existing.id))
-      ) {
+      const mayWrite = existing
+        ? await canWriteFacet(existing, ctx.userId)
+        : false;
+      const readOnly =
+        existing && !mayWrite
+          ? await readOnlyRoleReason(existing, ctx.userId)
+          : null;
+      if (readOnly)
+        throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
+      if (!existing || !mayWrite || !(await roleRowInKeyReach(existing.id))) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Facet not found: ${input.facetId}`,
@@ -814,11 +820,16 @@ export const facetProcs = {
       const facetRepo = new FacetRepository(database, eventRepo);
 
       const existing = await facetRepo.getById(input.facetId);
-      if (
-        !existing ||
-        !(await canWriteFacet(existing, ctx.userId)) ||
-        !(await roleRowInKeyReach(existing.id))
-      ) {
+      const mayWrite = existing
+        ? await canWriteFacet(existing, ctx.userId)
+        : false;
+      const readOnly =
+        existing && !mayWrite
+          ? await readOnlyRoleReason(existing, ctx.userId, "take off")
+          : null;
+      if (readOnly)
+        throw new TRPCError({ code: "FORBIDDEN", message: readOnly });
+      if (!existing || !mayWrite || !(await roleRowInKeyReach(existing.id))) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Facet not found: ${input.facetId}`,
