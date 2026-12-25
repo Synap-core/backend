@@ -115,4 +115,11 @@ describe("a run writes on a record as the role of the person it runs for", () =>
     expect(await decide("editor", "entity", "update")).toBe("denied");
     expect(await decide("editor", "entity", "create")).toBe("granted");
   });
+
+  it("an answer that asks first is refused too: a run files no request yet", async () => {
+    await q(
+      `update grant_roles set answers = '{"record.change": "asks_first"}' where held_as = 'pod:teammate'`
+    );
+    expect(await decide("editor", "entity", "update")).toBe("denied");
+  });
 });
