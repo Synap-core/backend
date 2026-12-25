@@ -119,6 +119,7 @@ import {
 } from "../__tests__/pglite-ddl.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import type { Context } from "../types/context.js";
+import { automationsRouter } from "./automations.js";
 import { entityWriteVisibleWhere } from "./entities/helpers.js";
 import { playbooksRouter } from "./playbooks.js";
 
@@ -294,6 +295,9 @@ beforeEach(async () => {
     "channels",
     "messages",
     "links",
+    "automation_step_runs",
+    "automation_runs",
+    "automations",
     "proposals",
     "relations",
     "entity_facets",
@@ -480,6 +484,40 @@ describe("what stays refused, and nothing starts", () => {
     ]);
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
+  });
+
+  it("the run's history, read by a colleague who cannot read the client, says why and names nobody", async () => {
+    await join(WORK, COLLEAGUE);
+    const client = await thing(SALES);
+    expect((await rightsOn(client)).reads).not.toContain("colleague");
+    const output = JSON.stringify(await activator(client));
+    // Stored as the executor stores a step: its answer, and as the run's last.
+    const runId = randomUUID();
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, status) values ($1,$2,$3,'Onboard a client','active')`,
+      [AUTOMATION, WORK, ME]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, output_summary) values ($1,$2,$3,'skipped',now(),jsonb_build_object('lastStepOutput',$4::jsonb))`,
+      [runId, AUTOMATION, WORK, output]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status, output) values ($1,$2,'run','completed',$3::jsonb)`,
+      [randomUUID(), runId, output]
+    );
+    const history = automationsRouter.createCaller({
+      authenticated: true,
+      userId: COLLEAGUE,
+      workspaceId: WORK,
+    } as unknown as Context);
+    const one = JSON.stringify(await history.getRun({ runId }));
+    const all = JSON.stringify(
+      await history.listRuns({ automationId: AUTOMATION })
+    );
+    for (const read of [one, all]) {
+      expect(read).toMatch(/not everybody in this space can read/);
+      expect(read).not.toContain("Dupin");
+    }
   });
 
   it("one the person cannot read is not named", async () => {

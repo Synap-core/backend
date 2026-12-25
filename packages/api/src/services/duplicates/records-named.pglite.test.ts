@@ -62,9 +62,9 @@ const COMPANY = randomUUID();
 const LEAD = randomUUID();
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
-const named = (title: string, profileSlug = "lead") =>
+const named = (title: string, profileSlug = "lead", userId = OWNER) =>
   entitiesRouter
-    .createCaller({ userId: OWNER, authenticated: true } as never)
+    .createCaller({ userId, authenticated: true } as never)
     .named({ title, profileSlug, workspaceId: HERE });
 
 async function record(
@@ -197,6 +197,29 @@ describe("entities.named", () => {
     );
     expect(await fits()).toEqual([[shared, "other_space"]]);
     await q(`update profiles set entity_scope = 'pod' where slug = 'person'`);
+  });
+
+  it("asked by someone who is not in the space: the same answer whoever is in it", async () => {
+    const theirs = await record("Mary Shelley", {
+      space: THEIRS,
+      owner: OTHER,
+    });
+    const answer = async () =>
+      (await named("Mary Shelley", "person", OTHER)).records.map((r) => [
+        r.id,
+        r.fit,
+      ]);
+    expect(await answer()).toEqual([[theirs, "other_space"]]);
+    // Now everybody of the space reads the one it is kept in.
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), THEIRS, OWNER]
+    );
+    expect(await answer()).toEqual([[theirs, "other_space"]]);
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [THEIRS, OWNER]
+    );
   });
 
   it("nobody has it: clear", async () => {
