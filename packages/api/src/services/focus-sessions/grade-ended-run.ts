@@ -160,7 +160,6 @@ export async function enqueueEndedRunGrade(
     ENDED_RUN_GRADE_QUEUE,
     { sessionId } satisfies EndedRunGradeJobData,
     {
-      id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
       retryLimit: 3,
       retryDelay: 60,
     }
