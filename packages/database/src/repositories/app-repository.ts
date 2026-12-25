@@ -101,9 +101,12 @@ export const APP_CONNECT_PROPOSAL_TYPE = "connect";
  * Read `[{ permission, workspaceId, scope }]` off an `app/connect` proposal
  * payload (`data` or `data.data`). The ONE reader: the approval executor
  * records exactly what the pending projection shows. Each pair's place is
- * parsed once (`parseRequestPlace`, as an app's): a pair in a space, or a
- * pod-wide READ; anything else (a write with no space, a blank id, a scope
- * that contradicts its space) is dropped.
+ * parsed once (`parseRequestPlace`, as an app's): a pair in a space, a
+ * pod-wide READ, or a write at the POD PLACE (`scope: "podPlace"`, decision
+ * 097415a5); anything else (a write with no space and no such scope, a blank
+ * id, a scope that contradicts its space) is dropped. Reading a pod-place
+ * pair is not approving it: the pairs executor still refuses it
+ * (`assertPodWideReadsOnly`); only the consent's v2 access gives it.
  */
 export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
   const outer = (raw ?? {}) as Record<string, unknown>;
@@ -116,7 +119,13 @@ export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
     const { permission, workspaceId, scope } = item as Record<string, unknown>;
     if (typeof permission !== "string" || !permission.trim()) continue;
     if (workspaceId !== null && typeof workspaceId !== "string") continue;
-    if (scope != null && scope !== "space" && scope !== "pod") continue;
+    if (
+      scope != null &&
+      scope !== "space" &&
+      scope !== "pod" &&
+      scope !== "podPlace"
+    )
+      continue;
     let place: Place;
     try {
       place = parseRequestPlace({ permission, workspaceId, scope }, "app");
@@ -130,6 +139,9 @@ export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
         break;
       case "pod":
         out.push({ permission, workspaceId: null, scope: "pod" });
+        break;
+      case "podPlace":
+        out.push({ permission, workspaceId: null, scope: "podPlace" });
         break;
       case "unbounded":
         // An app never holds a part with no space beyond a pod-wide read.
@@ -164,13 +176,15 @@ export function approvedAccessOf(
 
 /**
  * The old pairs of a v2 access, as stored beside it (W3d): its space part
- * (`pairsOfAccess`), each pair with its explicit place.
+ * (`pairsOfAccess`), each pair with its explicit place, its pod-place writes
+ * as `scope: "podPlace"` pairs.
  */
 export function compatPairsOf(access: AppAccess): AppApprovedRequest[] {
   return pairsOfAccess(access).pairs.map((r) =>
     withAppRequestScope({
       permission: r.permission,
       workspaceId: r.workspaceId,
+      ...(r.scope ? { scope: r.scope } : {}),
     })
   );
 }
@@ -709,13 +723,17 @@ export class AppRepository {
       const seen = new Set<string>();
       const merged: AppApprovedRequest[] = [];
       for (const r of [...(current.approvedRequests ?? []), ...requests]) {
-        const key = `${r.permission}\u0000${r.workspaceId}`;
+        // A pod-place pair (decision 097415a5) keeps its scope: without it a
+        // write with no space is no place an app may hold.
+        const podPlace = r.scope === "podPlace";
+        const key = `${r.permission}\u0000${podPlace ? "podPlace" : r.workspaceId}`;
         if (seen.has(key)) continue;
         seen.add(key);
         merged.push(
           withAppRequestScope({
             permission: r.permission,
             workspaceId: r.workspaceId,
+            ...(podPlace ? { scope: "podPlace" as const } : {}),
           })
         );
       }

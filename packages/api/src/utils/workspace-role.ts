@@ -72,6 +72,15 @@ export async function isPodAdmin(userId: string): Promise<boolean> {
   return (await getPodAdminRole(userId)) !== null;
 }
 
+/**
+ * Is the person the pod's OWNER (not only an admin)? The one who may give an
+ * app the POD PLACE (decision 097415a5: the rows in no space are the
+ * owner's pod). Same reader as `isPodAdmin`; a FAILED read throws.
+ */
+export async function isPodOwner(userId: string): Promise<boolean> {
+  return (await getPodAdminRole(userId)) === "owner";
+}
+
 /** A pod-admin role: what makes a person a pod admin. */
 export type PodAdminRole = (typeof POD_ADMIN_ROLES)[number];
 

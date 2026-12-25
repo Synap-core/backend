@@ -40,7 +40,10 @@ import {
 } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
-import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveMemberRoleLabel,
+  resolvePlaceLabel,
+} from "@synap-core/types/vocabulary";
 import { navHref } from "../../../lib/console-nav";
 import { approvalMode } from "../../../lib/governance-rules/approvals-model";
 import type { en } from "./roles-copy";
@@ -172,6 +175,8 @@ export function roleWhere(
   }
   if (place.kind === "pod" || place.kind === "unbounded")
     return { words: t("role.where.everywhere"), chip: null };
+  if (place.kind === "podPlace")
+    return { words: resolvePlaceLabel(place), chip: null };
   const words =
     place.kind === "projects"
       ? t("role.where.projects", { n: place.ids.length })

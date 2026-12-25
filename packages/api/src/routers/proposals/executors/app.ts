@@ -351,12 +351,15 @@ async function executeAccessApproval(args: {
   const frozen = new Set(asked.permissions);
   const frozenPodWide = new Set(asked.podWide);
   const frozenTemplates = new Set(asked.templates);
+  const frozenPodPlace = new Set(asked.podPlace);
   // The ceiling NOW: asked (the document ∩ the frozen copy) ∩ what the owner
   // may give today. The declared templates are the same intersection: they
   // are where a pinned read may hold (none frozen: none).
   const offer = await appAccessOffer(app.ownerUserId, {
     permissions: document.permissions.filter((p) => frozen.has(p)),
     podWide: document.podWide.filter((p) => frozenPodWide.has(p)),
+    // The pod place (decision 097415a5): declared in the document AND frozen.
+    podPlace: (document.podPlace ?? []).filter((p) => frozenPodPlace.has(p)),
     templates: (document.templates ?? []).filter((t) => frozenTemplates.has(t)),
   });
   const add = isAddMode(args.raw);

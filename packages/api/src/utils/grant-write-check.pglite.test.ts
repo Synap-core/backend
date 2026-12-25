@@ -48,6 +48,7 @@ import {
   FENCED_KEY_NEVER_FILES,
   grantRequestForWrite,
   grantWriteDenial,
+  namedPermissionPermits,
 } from "./grant-write-check.js";
 
 const WS = randomUUID();
@@ -453,5 +454,120 @@ describe("a key limited to spaces never files a skill, an automation or a playbo
         fenced(["*"])
       )
     ).toBeNull();
+  });
+});
+
+// The POD PLACE (decision 097415a5, plan 1f943464 §5): an app's writes may
+// reach the rows in NO space through a scope pinned to `[NO_SPACE_ID]`, alone.
+// Each row rules out one wrong outcome:
+//  - a create the gate places in no space passes; one in a space the app was
+//    not given (B) is refused (the pod place is no space);
+//  - an UPDATE whose door names no space is checked where the row LIVES (its
+//    stored space): a person stored in B is refused, though "no space" would
+//    have matched the pod place (the stored-row fix; its control is the fix
+//    reverted, `writeSpaceOf`);
+//  - the pod place never makes a space nor installs a package, even when a
+//    (hand-made) pod-place scope names the act: null there means "a new
+//    space" (`namedPermissionPermits`);
+//  - it never files a playbook (the fence holds: `fencedFilingDenial`).
+describe("the pod place: writes in no space, never beyond", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  const PERSON_PROFILE = randomUUID();
+  const PERSON_IN_B = randomUUID();
+  const PERSON_IN_POD = randomUUID();
+  const PERSON = ["entity.person.create", "entity.person.update"];
+  const app = (podPlace: readonly string[], inA: readonly string[]) => ({
+    clientId: "app_pod_place",
+    scopes: [
+      { permissions: [...podPlace], workspaceIds: [NIL] },
+      { permissions: [...inA], workspaceIds: [WS] },
+    ],
+  });
+  const grant = app(PERSON, PERSON);
+
+  beforeAll(async () => {
+    await h.client!.query(
+      `insert into profiles (id, slug) values ($1, 'person')`,
+      [PERSON_PROFILE]
+    );
+    await h.client!.query(
+      `insert into entities (id, type, profile_id, user_id, workspace_id)
+       values ($1, 'person', $3, 'human-1', $4), ($2, 'person', $3, 'human-1', null)`,
+      [PERSON_IN_B, PERSON_IN_POD, PERSON_PROFILE, OTHER_WS]
+    );
+  });
+
+  const create = (workspaceId: string | null) => ({
+    subjectType: "entity",
+    action: "create",
+    workspaceId,
+    data: { profileSlug: "person" },
+  });
+
+  it("creates a person in no space; refused in a space it was not given", async () => {
+    expect(await grantWriteDenial(create(null), grant)).toBeNull();
+    expect(await grantWriteDenial(create(WS), grant)).toBeNull();
+    expect(await grantWriteDenial(create(OTHER_WS), grant)).toContain(
+      '"entity.person.create"'
+    );
+    // Control: without the pod-place scope, no space is no place it holds.
+    expect(
+      await grantWriteDenial(create(null), app([], PERSON))
+    ).not.toBeNull();
+  });
+
+  it("an update whose door names no space is checked where the row lives", async () => {
+    const update = (id: string, workspaceId?: string | null) => ({
+      subjectType: "entity",
+      action: "update",
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      data: { id },
+    });
+    // Stored in B: refused, whether the door left the space out or said null.
+    expect((await grantRequestForWrite(update(PERSON_IN_B))).workspaceId).toBe(
+      OTHER_WS
+    );
+    expect(await grantWriteDenial(update(PERSON_IN_B), grant)).toContain(
+      '"entity.person.update"'
+    );
+    expect(
+      await grantWriteDenial(update(PERSON_IN_B, null), grant)
+    ).not.toBeNull();
+    // Stored in no space: the pod place holds it.
+    expect(await grantWriteDenial(update(PERSON_IN_POD), grant)).toBeNull();
+    // A row it cannot find is unknown, never "no space".
+    expect(await grantWriteDenial(update(randomUUID()), grant)).not.toBeNull();
+  });
+
+  it("never makes a space nor installs a package, even a pod-place scope naming it", async () => {
+    const named = (subject: string, action: string) => ({
+      subject,
+      action,
+      workspaceId: null,
+    });
+    // As stored, and as a hand-made scope that names the act (storage refuses
+    // one, `GrantRepository.attachMany`): the pod place never holds it.
+    for (const [subject, action] of [
+      ["workspace", "create"],
+      ["package", "install"],
+    ] as const) {
+      expect(namedPermissionPermits(grant, named(subject, action))).toBe(false);
+      const forged = app([`${subject}.${action}`], []);
+      expect(namedPermissionPermits(forged, named(subject, action))).toBe(
+        false
+      );
+    }
+  });
+
+  it("never files a playbook in no space", async () => {
+    const playbook = {
+      subjectType: "playbook",
+      action: "create",
+      workspaceId: null,
+    };
+    expect(await grantWriteDenial(playbook, grant)).not.toBeNull();
+    expect(await grantWriteDenial(playbook, app(["playbook.create"], []))).toBe(
+      FENCED_KEY_NEVER_FILES.playbook
+    );
   });
 });
