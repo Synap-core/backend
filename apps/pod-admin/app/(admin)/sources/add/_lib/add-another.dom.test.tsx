@@ -176,6 +176,15 @@ describe("add another account", () => {
   });
 });
 
+describe("done", () => {
+  it("a first connect lands on the service's page, never on the broker id", async () => {
+    // brk-1 is the broker's id: `/sources/brk-1` finds no connection row.
+    open("step=done&service=slack");
+    await wait();
+    expect(h.replaced).toEqual(["/sources/service/slack"]);
+  });
+});
+
 describe("reconnect", () => {
   it("replaces that one connection and waits for its successor", async () => {
     open("step=service&service=slack&replaces=brk-1");

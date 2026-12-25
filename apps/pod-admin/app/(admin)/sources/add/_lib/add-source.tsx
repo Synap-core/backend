@@ -1850,10 +1850,10 @@ function DoneStep({ service, add }: { service: string; add?: boolean }) {
   const entry: ServiceEntry | undefined = entries.find((e) => e.id === service);
   const connectionId =
     connect?.disconnect.connectionId ?? entry?.connectionId ?? null;
-  // `connectionId` is the FIRST account's: after adding one, the service page.
-  const href = add
-    ? serviceDoneHref(service)
-    : doneHref({ kind: "service", connectionId });
+  // The service's page, first connect or another account: it lists each
+  // account by its own row. `connectionId` is the broker's, which the
+  // connection page does not look up; it only says a connection exists.
+  const href = serviceDoneHref(service);
   // What comes in is known only when the service declares it; with nothing
   // declared this step has nothing to say, so the flow lands on the page.
   const read = Boolean(entry) && !q.isLoading;
