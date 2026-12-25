@@ -321,7 +321,18 @@ describe("the call offered for a check of a shipped goal is one the start takes"
       return;
     }
     refused.push(`${c.goal}: ${c.check}`);
-    await expect(start(bare)).rejects.toThrow(/Nothing was started/);
+    // Called directly, the start says the same: which record, and the way out.
+    const why = await start(bare).then(
+      () => "started",
+      (e: Error) => e.message
+    );
+    expect(why).toMatch(/works on one .+, and none was named\. Nothing was/);
+    const way = steps.next.slice(
+      steps.next.indexOf("Use one that fits"),
+      steps.next.indexOf("subjectEntityId.") + "subjectEntityId.".length
+    );
+    expect(way).toContain(`"${kind}"`);
+    expect(why).toContain(way);
 
     // Made first, as it says: the same call is taken.
     const record = randomUUID();

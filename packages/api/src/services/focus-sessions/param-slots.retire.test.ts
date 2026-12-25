@@ -10,6 +10,7 @@ import type { ExpectedOutput, PlaybookParam } from "@synap/playbooks";
 import { AskSchema } from "@synap-core/types/ask";
 import {
   missingParamsRefusal,
+  missingRecordRefusal,
   paramOwedSlots,
   paramValueFromAnswer,
   retireSuppliedParamSlots,
@@ -189,6 +190,33 @@ describe("suppliedParamNames", () => {
     ).toEqual(["audience", "budget", "dryRun"]);
     expect(suppliedParamNames(undefined)).toEqual([]);
     expect(suppliedParamNames(["audience"])).toEqual([]);
+  });
+});
+
+describe("missingRecordRefusal", () => {
+  it("names the record by its label and the way to come by one", () => {
+    expect(
+      missingRecordRefusal(
+        {
+          kind: "brand-voice-guide",
+          role: false,
+          label: "Brand voice guide",
+        },
+        [],
+        "Write the brand voice"
+      )
+    ).toBe(
+      '"Write the brand voice" works on one Brand voice guide, and none was named. Nothing was started. Use one that fits from elsewhere in the pod, else make it from what the person told you (synap_create_entity, profileSlug "brand-voice-guide"); then start with its id as subjectEntityId.'
+    );
+  });
+  it("a role is given to a record, and what else is needed is said", () => {
+    const words = missingRecordRefusal(
+      { kind: "lead", role: true, label: "Lead" },
+      [{ name: "tone", type: "text", required: true }],
+      "Qualify a lead"
+    );
+    expect(words).toContain('give it the role "lead"');
+    expect(words).toContain('It also needs "tone" (text), in params.');
   });
 });
 

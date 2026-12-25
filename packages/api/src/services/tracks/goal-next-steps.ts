@@ -44,6 +44,7 @@ import {
 } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { recordFirstWords } from "../focus-sessions/param-slots.js";
 import type {
   CriterionPlaybook,
   CriterionPlaybooks,
@@ -209,11 +210,8 @@ function subjectOf(s: Startable): string | null {
 /** What to do first when a start would be refused for want of a record. */
 function recordFirst(s: Startable): string {
   if (!noRecord(s) || !s.needsRecord) return "";
-  const { kind, role } = s.playbook.record!;
-  const make = role
-    ? `make it from what the person told you and give it the role "${kind}" (synap_create_entity, then synap_attach_facet)`
-    : `make it from what the person told you (synap_create_entity, profileSlug "${kind}")`;
-  return ` FIRST: you see no ${kind} in this project, and this playbook starts on one. Use one that fits from elsewhere in the pod, else ${make}; then start on it.`;
+  const record = s.playbook.record!;
+  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords(record)}`;
 }
 
 /**
@@ -393,6 +391,7 @@ async function moversOf(
               !!read &&
               (
                 await startAnswers({
+                  recordKind: kind ?? null,
                   declared: readPlaybookParams(row.params),
                   supplied: undefined,
                   subjectId: null,
@@ -400,7 +399,7 @@ async function moversOf(
                   workspaceId: playbook.workspaceId,
                   database: db,
                 })
-              ).missing.some((p) => p.type === "entity"),
+              ).ofRecord.length > 0,
             records: read && {
               none:
                 !read.unknown && read.open === 0 && read.records.length === 0,

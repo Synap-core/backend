@@ -197,6 +197,39 @@ export function missingParamsRefusal(
 }
 
 /**
+ * How to come by the record a playbook starts on: ONE wording, for the start
+ * that refuses without it and for the next step of a goal, which says it before
+ * (`tracks/goal-next-steps.ts`). `role`: the kind is a role a record wears.
+ */
+export function recordFirstWords(record: {
+  kind: string;
+  role: boolean;
+}): string {
+  const make = record.role
+    ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity, then synap_attach_facet)`
+    : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}")`;
+  return `Use one that fits from elsewhere in the pod, else ${make}; then start with its id as subjectEntityId.`;
+}
+
+/**
+ * The words an AGENT gets when its start names no record for a playbook that
+ * works on one: what it is and how to come by it. "guide" (entity) alone told
+ * it neither. It says none was NAMED: a start does not look for one.
+ */
+export function missingRecordRefusal(
+  record: { kind: string; role: boolean; label: string },
+  /** What it needs besides, to be given in params. */
+  others: readonly PlaybookParam[],
+  sourceName: string
+): string {
+  const also =
+    others.length > 0
+      ? ` It also needs ${others.map((p) => `"${p.name}" (${p.type})`).join(", ")}, in params.`
+      : "";
+  return `"${sourceName}" works on one ${record.label}, and none was named. Nothing was started. ${recordFirstWords(record)}${also}`;
+}
+
+/**
  * The declared params still written as a PLACEHOLDER (`{name}` or
  * `@{arg:name}`) in the text a run reads: its goal, title or rendered prompt.
  * A placeholder left in is a run that starts reading "about {count} accounts"

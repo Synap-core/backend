@@ -92,12 +92,29 @@ export async function fillRunParams(input: {
  * offers only a start that door takes (`tracks/goal-next-steps.ts`).
  */
 export async function startAnswers(
-  input: Parameters<typeof fillRunParams>[0]
-): Promise<{ fill: RunParamFill; missing: PlaybookParam[] }> {
+  input: Parameters<typeof fillRunParams>[0] & {
+    /** The kind of record it works on (`subjectProfile`), when it names one. */
+    recordKind: string | null;
+  }
+): Promise<{
+  fill: RunParamFill;
+  missing: PlaybookParam[];
+  /** Of the missing ones, those the record itself would answer. */
+  ofRecord: PlaybookParam[];
+}> {
+  const { declared, supplied, subjectId, recordKind } = input;
   const fill = await fillRunParams(input);
+  const missing = validatePlaybookParams(declared, fill.values).missingRequired;
+  const answered =
+    !subjectId && recordKind
+      ? fillParamsFromSubject(declared, supplied, {
+          id: "record",
+          kinds: [recordKind],
+        }).filled
+      : {};
   return {
     fill,
-    missing: validatePlaybookParams(input.declared, fill.values)
-      .missingRequired,
+    missing,
+    ofRecord: missing.filter((p) => Object.hasOwn(answered, p.name)),
   };
 }
