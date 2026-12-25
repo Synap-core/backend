@@ -54,6 +54,7 @@ import {
   setupNeedOf,
 } from "../proposals/setup-required-error.js";
 import {
+  approvalLeftBy,
   setupLeftBy,
   waitsForSetup,
 } from "../template-apply/waits-for-setup.js";
@@ -199,14 +200,18 @@ describe("what an install just left waiting", () => {
         playbooks: [{ name: "P", status: "error", message: "boom" }],
       })
     ).toEqual([]);
-    expect(
-      setupLeftBy({ ...SETUP_ONLY, playbooks: [{ status: "proposed" }] })
-    ).toEqual([]);
     expect(setupLeftBy({ cells: [{ key: "a", status: "created" }] })).toEqual(
       []
     );
     expect(setupLeftBy(undefined)).toEqual([]);
   });
+});
+
+it("an approval that waits beside the setup is said too, and hides neither", () => {
+  const both = { ...SETUP_ONLY, playbooks: [{ status: "proposed" }] };
+  expect(setupLeftBy(both)).toEqual(["Unipile v2 API key", "Google"]);
+  expect(approvalLeftBy(both)).toBe(true);
+  expect(approvalLeftBy(SETUP_ONLY)).toBe(false);
 });
 
 describe("what a recorded setup sentence asks for", () => {

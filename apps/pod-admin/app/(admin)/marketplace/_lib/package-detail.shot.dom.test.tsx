@@ -167,6 +167,19 @@ describe("a template just added", () => {
     );
     expect(html).toContain('href="/marketplace/updates/crm"');
     expect(html).not.toContain("Install again");
+    expect(html).not.toContain("approval");
+  });
+
+  it("an approval waits too: both are said, each with its page", async () => {
+    const html = await add(
+      { waitsForSetup: ["Apify API token"], waitsForApproval: true },
+      "added-waits-both",
+      [
+        "It waits for: Apify API token.",
+        "Part of it also waits for an approval.",
+      ]
+    );
+    expect(html).toContain('href="/review"');
   });
 
   it("a part failed: install again, as before", async () => {

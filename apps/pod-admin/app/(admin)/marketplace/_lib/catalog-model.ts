@@ -150,6 +150,8 @@ export interface InstallSummary {
   sentence: string;
   /** All of a template is there but these keys or accounts of the person's. */
   waitsForSetup?: string[];
+  /** With it: a part also waits on somebody's approval. */
+  waitsForApproval?: boolean;
   /** The space a template built or brought up to date. */
   workspaceId: string | null;
   /** Set when the install became a proposal someone must approve. */
@@ -202,6 +204,7 @@ function describeTemplate(result: Bag): InstallSummary {
         "stale"
       ),
       waitsForSetup,
+      waitsForApproval: result.waitsForApproval === true,
       workspaceId,
     };
   }

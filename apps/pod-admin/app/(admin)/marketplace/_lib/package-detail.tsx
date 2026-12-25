@@ -1297,6 +1297,11 @@ function ReadyStep({
               {t("ready.finish")}
             </Link>
           )}
+          {summary.waitsForApproval && (
+            <Link href={navHref("review")} className={`w-fit ${QUIET_LINK}`}>
+              {t("ready.alsoApproval")}
+            </Link>
+          )}
           {firstSession && (
             <p className="text-[12.5px] text-foreground/70">
               {t("ready.firstSession", { title: firstSession.title })}

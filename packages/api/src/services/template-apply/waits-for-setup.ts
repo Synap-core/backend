@@ -32,8 +32,8 @@ const withoutLayer = (line: string) => line.replace(/^[a-zA-Z]+:/, "");
 
 /**
  * The same of what one apply just did: what it waits for, when setup is all
- * that kept a part of it out. Empty when nothing did, a part failed, or one
- * waits on an approval.
+ * that kept a part of it out, but for what waits on an approval
+ * (`approvalLeftBy`). Empty when nothing did, or a part failed.
  */
 export function setupLeftBy(
   post: Record<string, unknown> | null | undefined
@@ -43,13 +43,20 @@ export function setupLeftBy(
     for (const item of (Array.isArray(value)
       ? value
       : [value]) as Array<AppliedItem | null>) {
-      if (item?.status === "proposed") return [];
       if (item?.status !== "error") continue;
       if (item.needsSetup !== true) return [];
       lines.push(withoutLayer(describeLayerItem(layer, item)));
     }
   return needsOf(lines);
 }
+
+/** Does a part of it wait on somebody's approval? */
+export const approvalLeftBy = (
+  post: Record<string, unknown> | null | undefined
+): boolean =>
+  Object.values(post ?? {})
+    .flat()
+    .some((item) => (item as AppliedItem | null)?.status === "proposed");
 
 /**
  * Is setup ALL that `slug` still needs on this space? Null for anything else:

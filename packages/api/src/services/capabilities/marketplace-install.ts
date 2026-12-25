@@ -169,7 +169,10 @@ import {
   summarizePostWorkspaceLayers,
   installedTrackTemplates,
 } from "./install-layers.js";
-import { setupLeftBy } from "../template-apply/waits-for-setup.js";
+import {
+  approvalLeftBy,
+  setupLeftBy,
+} from "../template-apply/waits-for-setup.js";
 import {
   marketSourceGate,
   provenanceSlug,
@@ -2057,7 +2060,9 @@ async function installOne(
         ...(postWorkspace ? { postWorkspace } : {}),
         ...(layers.length > 0 ? { layers } : {}),
         // All of it is there but these: not a failure, and no reason to add it again.
-        ...(waitsForSetup.length > 0 ? { waitsForSetup } : {}),
+        ...(waitsForSetup.length > 0
+          ? { waitsForSetup, waitsForApproval: approvalLeftBy(postWorkspace) }
+          : {}),
         ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
         // W3b: the project-scope playbooks this install made startable, read
         // through the same pure derivation `createFromDefinition` uses. A
