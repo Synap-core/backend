@@ -223,7 +223,7 @@ const PLACES: Record<string, (k: Kind, id: string) => Promise<string[]>> = {
       workspaceId: WS,
       matchers: {
         playbooks: (args) => matchPlaybooks(ctx, args) as never,
-        rules: async () => ({ matches: [], unreadable: 0 }) as never,
+        rules: async () => ({ matches: [], proposedPlaybookIds: new Set() }),
       },
     });
     if (out.status !== "ok") throw new Error(JSON.stringify(out));
@@ -310,6 +310,19 @@ describe("a state that cannot be read is no offer", () => {
     expect(playbookFitsState(staged, face(null))).toBe(0);
     // Not started yet, and its stages begin there.
     expect(playbookFitsState(staged, face(null, invoice.options))).toBe(2);
+  });
+
+  it("an open status between two stages still fits; one past the last does not", () => {
+    const at = (status: string, ...carried: string[]) =>
+      playbookFitsState(
+        {
+          subjectProfile: { profileSlug: "invoice" },
+          stages: carried.map((s) => ({ key: s, name: s, subjectStatus: s })),
+        } as never,
+        { status, category: null, options: invoice.options }
+      );
+    expect(at("sent", "draft", "paid")).toBe(2);
+    expect(at("sent", "draft")).toBe(0);
   });
 
   it("a finished status is offered only the playbook that names it as its moment", () => {

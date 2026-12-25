@@ -83,15 +83,16 @@ export function playbookFitsState(
       return 2;
     // Its stages move a status this record does not show us.
     if (!options) return 0;
-    const first = options.findIndex((o) =>
+    const carried = options.map((o) =>
       stages.some(
         (s) =>
           (s as { subjectStatus?: unknown } | null)?.subjectStatus === o.key ||
           stageOnApproved(s) === o.key
       )
     );
-    // Not started yet: no status, or one that comes before its first stage.
-    return status === null || first > at ? 2 : 0;
+    // Not past its last stage: not started yet, or in a status between two of
+    // them that no stage carries (a sent invoice, on its way to paid).
+    return status === null || carried.lastIndexOf(true) > at ? 2 : 0;
   }
   // It names its moment, and this is not it.
   return moments.length > 0 ? 0 : 1;
