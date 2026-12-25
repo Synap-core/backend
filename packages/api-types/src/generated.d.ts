@@ -30234,6 +30234,11 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
+export interface MakePageResult {
+	pageId: string;
+	/** "created" = a new page; "regenerated" = a new version of the page made before. */
+	outcome: "created" | "regenerated";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -56240,6 +56245,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					size: number;
 					version: number;
 				}[];
+			};
+		}>;
+		makePage: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+				look: "page" | "report" | "slides";
+			};
+			meta: object;
+			output: MakePageResult;
+		}>;
+		pageSource: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				changed?: undefined;
+				madeFrom: null;
+				source?: undefined;
+			} | {
+				changed: boolean;
+				madeFrom: {
+					documentId: string;
+					look: "page" | "report" | "slides";
+					revision: number;
+				};
+				source: {
+					id: string;
+					revision: number;
+					title: string;
+				} | null;
 			};
 		}>;
 		restoreVersion: import("@trpc/server").TRPCMutationProcedure<{
