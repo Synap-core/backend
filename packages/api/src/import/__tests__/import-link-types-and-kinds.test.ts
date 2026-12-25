@@ -1,111 +1,10 @@
 /**
- * Round 25 of the import dogfood (document 244eda02): a question and its
- * solution had no link, notes of someone's talk were typed research, and the
- * reason said in a decision's own sentence was dropped. (The fourth finding,
- * a link made by name alone, is in `vault-structure.test.ts`.)
+ * Round 25 of the import dogfood (document 244eda02): notes of someone's talk
+ * were typed research, and the reason said in a decision's own sentence was
+ * dropped. (A link made by name alone is in `vault-structure.test.ts`.)
  */
 import { describe, it, expect } from "vitest";
-import {
-  deepStructureImportItems,
-  type StructureCapableClient,
-} from "../import-deep.js";
-import type { ImportItem } from "../import-items.js";
 import { reviewExtractedRecord, sourceText } from "../extracted-records.js";
-
-const QUESTION = [
-  "+ How to water the seedlings",
-  "",
-  "The trouble is that the greenhouse dries out at noon. When nobody is there, the trays go dry too.",
-].join("\n");
-const SOLUTION = "Solution: change where the water tank sits (roof)";
-const FAR =
-  "For the autumn market we decided to wait until the new stall has been painted and has dried.";
-const BODY = [
-  "Problems:",
-  "",
-  QUESTION,
-  "",
-  SOLUTION,
-  "",
-  "The greenhouse holds the trays of every bed and the labels of each sowing of the season.",
-  "Volunteers open the vents in the morning and close them again before the evening gets cold.",
-  "Compost is turned every second week, and the leaves are kept apart from the kitchen scraps.",
-  "A shelf near the door holds the tools, the twine, the gloves and the two watering cans.",
-  "A board by the entrance lists who comes on which day and what each person looks after.",
-  "",
-  FAR,
-].join("\n");
-
-const client: StructureCapableClient = {
-  async structure() {
-    return {
-      entities: [
-        {
-          tempId: "q",
-          profileSlug: "question",
-          title: "How to water the seedlings at noon?",
-          excerpt: QUESTION,
-          confidence: 1,
-        },
-        {
-          tempId: "d",
-          profileSlug: "decision",
-          title: "Move the water tank to the roof",
-          excerpt: SOLUTION,
-          confidence: 1,
-        },
-        {
-          tempId: "r",
-          profileSlug: "decision",
-          title: "Wait for the stall before the market",
-          excerpt: FAR,
-          confidence: 1,
-        },
-      ],
-      relations: [
-        { sourceTempId: "d", targetTempId: "q", relationType: "resolves" },
-        { sourceTempId: "r", targetTempId: "q", relationType: "resolves" },
-      ],
-    };
-  },
-};
-
-describe("a typed link the note bears out is filed", () => {
-  it("keeps question and solution, not two records further apart", async () => {
-    const item: ImportItem = {
-      title: "Garden",
-      path: [],
-      metadata: {},
-      body: BODY,
-      links: [],
-      labels: [],
-    };
-    const { operations, stats } = await deepStructureImportItems(
-      [item],
-      client,
-      {
-        validSlugs: new Set(["note", "question", "decision", "knowledge"]),
-        availableRelationTypes: [{ slug: "resolves", displayName: "Resolves" }],
-      },
-      { logger: { warn: () => {} } }
-    );
-    const titles = new Map(
-      operations.flatMap((o) =>
-        o.op === "create_entity" ? [[o.ref, o.title] as const] : []
-      )
-    );
-    expect([...titles.values()]).toHaveLength(4);
-    const edges = operations.flatMap((o) =>
-      o.op === "create_relation" && o.type !== "derived_from"
-        ? [`${titles.get(o.sourceRef)} ${o.type} ${titles.get(o.targetRef)}`]
-        : []
-    );
-    expect(edges).toEqual([
-      "Move the water tank to the roof resolves How to water the seedlings at noon?",
-    ]);
-    expect(stats.aiLinksDropped).toBe(1);
-  });
-});
 
 const SLUGS = new Set(["note", "research", "knowledge", "decision"]);
 const MULCH =
@@ -149,7 +48,7 @@ describe("the reason in a decision's own sentence is kept", () => {
     const verdict = reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Use a closed composter",
+        title: "Un composteur fermé au jardin",
         excerpt: chosen,
         properties: {
           rationale: "Rodents stay away from the home.",
@@ -168,7 +67,7 @@ describe("the reason in a decision's own sentence is kept", () => {
     const verdict = reviewExtractedRecord(
       {
         slug: "decision",
-        title: "Use a closed composter",
+        title: "Un composteur fermé au jardin",
         excerpt: chosen,
         properties: {
           rationale: "Rodents stay away from the home.",

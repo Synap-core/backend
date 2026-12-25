@@ -579,28 +579,6 @@ export function wholeSentence(passage: string, source: SourceText): string {
 }
 
 /**
- * Do two passages of one note stand together: overlapping, or at most one
- * line of text between them and no heading? A question and the solution
- * under it do; two topics further apart in the note do not. Pure.
- */
-export function statedTogether(
-  a: string,
-  b: string,
-  source: SourceText
-): boolean {
-  const first = passageSpan(a, source);
-  const second = passageSpan(b, source);
-  if (!first || !second) return false;
-  const [left, right] =
-    first.start <= second.start ? [first, second] : [second, first];
-  const gap = source.body.slice(left.end, right.start).split("\n");
-  return (
-    gap.filter((line) => /[\p{L}\p{N}]/u.test(line)).length <= 1 &&
-    !gap.some((line) => HEADING.test(line))
-  );
-}
-
-/**
  * Does what was said of a folded record speak for the whole note (rule 6)?
  * In a short note, yes. In a longer one only when the record's passage covers
  * most of it: otherwise it is about one part. Pure.
