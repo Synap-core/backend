@@ -267,14 +267,14 @@ describe("the built-in tools a person switched off or removed", () => {
   describe("removed, then an older version of the software made it again", () => {
     /** The row as the older version makes it, on. */
     async function madeAgain() {
-      await q(
-        `create table kept as select * from skills where name = 'entity.query'`
+      const [kept] = await q<{ row: unknown }>(
+        `select to_jsonb(s) as row from skills s where name = 'entity.query'`
       );
       await remove("entity.query");
       await q(
-        `update kept set approved = true, created_at = now(), updated_at = now()`
+        `insert into skills select * from jsonb_populate_record(null::skills, $1::jsonb || jsonb_build_object('approved', true, 'created_at', now(), 'updated_at', now()))`,
+        [JSON.stringify(kept!.row)]
       );
-      await q(`insert into skills select * from kept`);
     }
 
     it("untouched: switched off, never deleted, and said once", async () => {
