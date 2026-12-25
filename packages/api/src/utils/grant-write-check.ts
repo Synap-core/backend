@@ -173,9 +173,8 @@ export function namedPermissionPermits(
     // The pod place (decision 097415a5) never holds a named act: here null
     // means "makes a new space", and the pod place never makes a space nor
     // installs a package.
-    if (place.kind === "podPlace") return false;
     if (place.kind === "unbounded" || named.workspaceId === null) return true;
-    return place.ids.includes(named.workspaceId);
+    return place.kind !== "podPlace" && place.ids.includes(named.workspaceId);
   });
 }
 
