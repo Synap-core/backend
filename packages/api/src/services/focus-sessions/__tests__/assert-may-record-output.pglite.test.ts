@@ -540,6 +540,34 @@ describe("the other doors onto somebody's session", () => {
     ).toEqual({ status: 200, body: { status: "no-running-run" } });
   });
 
+  it("the person's chair is not their agent's nor a limited key's, at all four doors", async () => {
+    const id = await session(COLLEAGUE, { seat: EDITOR });
+    const refId = await document(COLLEAGUE, SPACE);
+    const doors: [string, unknown][] = [
+      ["used", used],
+      ["channel", {}],
+      ["complete-run", failed],
+      ["outputs", { kind: "document", refId }],
+    ];
+    const agent = { agentUserId: AGENT, apiKeyId: "k", keyType: "hub_inbound" };
+    for (const [door, body] of doors) {
+      const path = `/focus-sessions/${id}/${door}`;
+      expect((await send(path, body, EDITOR, agent)).status, door).toBe(404);
+      const limited = await runWithGrant(
+        grantOfScope({ permissions: ["*"], workspaceIds: [SPACE] }),
+        () => send(path, body, EDITOR)
+      );
+      expect(limited.status, door).toBe(404);
+    }
+    expect(await usedBy(id)).toEqual([]);
+    expect(await rows()).toEqual([]);
+    for (const [door, body] of doors)
+      expect(
+        (await send(`/focus-sessions/${id}/${door}`, body, EDITOR)).status,
+        door
+      ).toBe(200);
+  });
+
   it("a room somebody else asks for is the owner's, and does not seat the one who asked", async () => {
     const id = await roomless(COLLEAGUE);
     await q(`update focus_sessions set agent_ids = $1 where id = $2`, [
