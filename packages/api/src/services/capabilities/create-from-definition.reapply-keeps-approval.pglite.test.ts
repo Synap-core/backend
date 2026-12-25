@@ -125,6 +125,7 @@ import {
   AUTOMATION_DOORS,
   removeAutomations,
 } from "../../__tests__/remove-as-a-person.js";
+import { applyPackagePostWorkspace } from "../package-apply-post-workspace.js";
 import { reconcileCapabilitiesToTemplates } from "./reconcile-capabilities-to-templates.js";
 import { DRIFT_COMPARATOR_VERSION } from "./capability-drift.js";
 
@@ -1085,5 +1086,48 @@ describe("an update keeps a capability where it is installed", () => {
       authenticated: true,
     } as never);
     expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
+  });
+});
+
+describe("a space's update over a capability a person edited", () => {
+  const SPACE = "44444444-4444-4444-8444-444444444444";
+  const accept = (update: boolean) =>
+    applyPackagePostWorkspace({
+      workspaceId: SPACE,
+      userId: OWNER,
+      body: { capabilities: [{ templateKey: "fal-ai" }] },
+      ...(update ? { keepInstalledCapabilities: true } : {}),
+    });
+  const skill = async () =>
+    (
+      await h.client!.query<{ code: string; approved: boolean }>(
+        `select code, approved from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!;
+  const EDITED = "return { ok: true, mine: true };";
+
+  beforeEach(async () => {
+    await install();
+    await h.client!.query(
+      `insert into capabilities (id, name, created_by, template_key, metadata) values (gen_random_uuid(), 'fal.ai', $1, 'fal-ai', '{"templateKey":"fal-ai"}'::jsonb)`,
+      [OWNER]
+    );
+    await h.client!.query(
+      `update skills set code = $1 where name = 'fal_generate_image'`,
+      [EDITED]
+    );
+    await ownerTurnsItOn();
+    catalog.def = falDefinition();
+  });
+
+  it("a person edited a skill and accepts the space's update: its code and its approval are unchanged", async () => {
+    const bag = await accept(true);
+    expect(bag.capabilities).toMatchObject([{ key: "fal-ai", status: "kept" }]);
+    expect(await skill()).toEqual({ code: EDITED, approved: true });
+  });
+
+  it("CONTROL: the same apply without that rule writes the package's code over it", async () => {
+    await accept(false);
+    expect((await skill()).code).not.toBe(EDITED);
   });
 });
