@@ -637,7 +637,7 @@ export const hubAuthMiddleware = async (
       keyRecord.keyType !== APP_PERSON_KEY_TYPE
     ) {
       const externalUserId = c.req.header("x-external-user-id");
-      if (externalUserId !== undefined && !externalUserId.trim()) {
+      if (externalUserId === "never sent") {
         return c.json(OUTSIDE_USER_BLANK, 400);
       }
       if (externalUserId) {
