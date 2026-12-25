@@ -252,7 +252,28 @@ describe("the person's choice counts for the check that asks for it", () => {
     [["Yes", "No"], "The person answered yes or no.", true],
     [["A", "B", "C"], 'They picked "A", "B", or "C".', true],
     [["Oui", "Non"], "La personne a choisi oui ou non.", true],
-    [["Red", "Blue"], "The person chose red/blue for the cover.", true],
+    [["Red", "Blue"], "The person picked red/blue.", true],
+    [["Yes", "No"], "They decided between: yes or no.", true],
+    // Asks for a yes, and lists the answers beside it.
+    [
+      ["Approve", "Change it"],
+      "The person approved the draft (approve or change it).",
+      false,
+    ],
+    [["Yes", "No"], "The person agreed to the price: yes or no.", false],
+    [["Yes", "No"], "The person answered yes or no, and agreed.", false],
+    [
+      ["Yes", "No"],
+      "The person answered yes or no, and the person agrees and the lead records the choice.",
+      false,
+    ],
+    [["Yes", "No"], "The AI chose yes or no.", false],
+    [["Red", "Blue"], "The person chose red/blue for the cover.", false],
+    [
+      ["Yes", "No"],
+      "Once the price is agreed, the person chose yes or no.",
+      false,
+    ],
     // Named, and one of them would be a no.
     [["Yes", "No"], "The person said yes, not no.", false],
     [["Yes", "No"], "The person chose yes or no, and said yes.", false],
