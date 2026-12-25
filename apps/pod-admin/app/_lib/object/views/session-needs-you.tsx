@@ -65,6 +65,7 @@ import {
 } from "../../../(admin)/review/_lib/ask-answer";
 import {
   answerCall,
+  withSlotLabel,
   askView,
   type AskSlot,
 } from "../../../(admin)/review/_lib/ask-detail";
@@ -384,16 +385,14 @@ function CriterionVerdictButtons({
     },
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      const refusal = classifyAskRefusal(err.message);
+      const refusal = classifyAskRefusal(withSlotLabel(err.message, slot));
       if (refusal.kind === "failed") {
         setFailure(personError({ message: refusal.message }));
         return;
       }
       addToast({
         title:
-          refusal.kind === "ask_changed"
-            ? ASK_COPY.askChanged
-            : ASK_COPY.movedOn,
+          refusal.kind === "ask_changed" ? refusal.message : ASK_COPY.movedOn,
         color: "default",
       });
       refreshAfterAnswer(utils, slot.sessionId);
