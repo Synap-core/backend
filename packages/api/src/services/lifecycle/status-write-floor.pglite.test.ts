@@ -233,7 +233,9 @@ describe("a status move needs the WRITE floor, not the read floor", () => {
   it("the member cannot move it through moveStatus", async () => {
     expect(await move(MEMBER, HOMED, "decided")).toMatchObject({
       status: "refused",
-      code: "NOT_FOUND",
+      // They read it (the precondition), so they are told that, not "not found".
+      code: "READ_ONLY",
+      reason: "You can read this record but not change its status.",
     });
     expect(await statusOf(HOMED)).toBe("open");
   });
