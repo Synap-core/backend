@@ -33,11 +33,13 @@ import {
   eq,
   focusSessions,
   getDb,
+  personTimeZone,
   projectTracks,
   projects,
   sessionEvaluations,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { todayInTimeZone } from "@synap-core/types/time";
 import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
@@ -175,15 +177,20 @@ export async function recountGoalChecks(
       if (!lines.has(g.trackId)) lines.set(g.trackId, []);
       try {
         const now = await countNow(g);
-        const before = Number(g.before);
         const count = goalCountOf(g);
+        const db = await getDb();
+        const said = describeRecount(
+          Number(g.before),
+          "detail" in now ? now.detail : now,
+          todayInTimeZone(await personTimeZone(db, g.userId))
+        );
         if (goals === "open") {
           const out = await evaluateSession({
             sessionId: g.sessionId,
             userId: g.userId,
             kinds: ["capability"],
             criterionKeys: [g.criterionKey],
-            recount: { before, now },
+            recount: { said, now },
           });
           const recorded =
             out.status === "evaluated" &&
@@ -196,10 +203,7 @@ export async function recountGoalChecks(
         if (g.verdict === "pass" && !("passed" in now && now.passed)) {
           lines.get(g.trackId)!.push({
             statement: g.statement,
-            counted: describeRecount(
-              before,
-              "detail" in now ? now.detail : now
-            ),
+            counted: said,
             profileSlug: count?.profileSlug ?? "",
             ...(count?.status ? { status: count.status } : {}),
           });
