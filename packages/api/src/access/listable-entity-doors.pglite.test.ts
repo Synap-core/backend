@@ -834,6 +834,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",
+  "services/proposals/undo-record-rule.ts":
+    "write target: whose the records are that an undo puts back, by id",
   "services/links/dependency-relation-read.ts":
     "edges of a focal object (opening it), not an entity listing",
   "services/object-graph/graph-service.ts":
