@@ -19,6 +19,10 @@
  * behaviour — returns, events, ordering, idempotency — is identical.
  */
 
+import {
+  deletesItsTarget,
+  isDeletion,
+} from "../../services/proposals/deletion-target.js";
 import type { GuidesOff } from "@synap-core/types/package-updates";
 import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
@@ -500,6 +504,14 @@ export async function dispatchProposalApproval(
   if (executor.widensCredential) assertFreshAuthentication(args.ctx);
 
   try {
+    // The last word on what a deletion deletes, whatever door approves it.
+    if (isDeletion(args.proposal) && !deletesItsTarget(args.proposal)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "This request names two different records, so nothing was deleted. Reject it and ask again for the right one.",
+      });
+    }
     return executor.holdsItemDecisions
       ? await executeUnderApplyLock(executor, args)
       : await executor.execute(args);

@@ -9,6 +9,10 @@
 // (`readsNamedInSource`), which stores the read half on a cell that states none.
 import { cellBridgeOpsNamedIn } from "@synap-core/types/cell-bridge";
 import {
+  deletesItsTarget,
+  isDeletion,
+} from "../../services/proposals/deletion-target.js";
+import {
   db,
   eq,
   and,
@@ -1760,8 +1764,24 @@ export async function enrichProposalsForDisplay(
           }),
         }
       : undefined;
+    // A deletion is named by what its approval removes, as it is now, never
+    // by the name stored on the request (which may be another record's).
+    const deletedName =
+      !(isDeleteProposal(row, request) || isDeletion(row)) ||
+      !deletesItsTarget(row)
+        ? undefined
+        : (row.targetType === "entity"
+            ? (entityMeta?.title ?? entityMeta?.preview)
+            : row.targetType === "document"
+              ? documentTitleById.get(row.targetId)
+              : row.targetType === "playbook"
+                ? playbookById.get(row.targetId)?.name
+                : row.targetType === "workspace"
+                  ? workspaceById.get(row.targetId)?.name
+                  : undefined) || undefined;
     const targetName =
       skillTitle?.name ??
+      deletedName ??
       request.targetName ??
       titleFieldOverrideValue(request.targetType, payload) ??
       (request.targetType === "document"
@@ -2117,9 +2137,12 @@ export async function enrichProposalsForDisplay(
       removal: isDeleteProposal(row, request)
         ? buildProposalRemoval({
             row,
-            name: targetName,
-            profileSlug,
-            entity: row.targetType === "entity" ? entityMeta : undefined,
+            name: deletedName,
+            profileSlug: entityMeta?.type ?? undefined,
+            entity:
+              row.targetType === "entity" && deletesItsTarget(row)
+                ? entityMeta
+                : undefined,
             relationCount: relationCountByEntityId.get(row.targetId),
             roleSlugs:
               row.targetType === "entity"

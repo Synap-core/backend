@@ -408,11 +408,16 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * and listing, where its install reaches, and every word of its card are read
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
+ *
+ * `delete`, `purge`: the record it names is all there is to approve, so
+ * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  delete: [],
+  purge: [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -462,6 +467,10 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete:
+    "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
+  purge:
+    "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
