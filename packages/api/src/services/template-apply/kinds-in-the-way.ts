@@ -52,7 +52,11 @@ export async function kindsInTheWaySay(
     conflicts.map(async (conflict) => {
       const says = kindConflictSays(conflict);
       // Only a type that would become a role moves records and stops things.
-      if (conflict.existingKind !== "kind" || conflict.declaredKind !== "role")
+      if (
+        conflict.retired ||
+        conflict.existingKind !== "kind" ||
+        conflict.declaredKind !== "role"
+      )
         return says;
       return `${says} ${await whatItHolds(conflict.slug, userId)}`;
     })

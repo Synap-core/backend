@@ -138,4 +138,14 @@ describe("a type in the way of an install", () => {
       expect(says).not.toContain(hidden);
     expect(await q(`select * from profiles`)).toEqual(before);
   });
+
+  it("a type that was removed is said to be removed, not to be there", async () => {
+    const [says] = await kindsInTheWaySay(
+      [{ ...CONFLICT, retired: { at: "2026-12-25" } }],
+      ANA!
+    );
+    expect(says).toBe(
+      '"contact" was removed on this pod, and this package needs it. Nothing was installed.'
+    );
+  });
 });
