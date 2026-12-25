@@ -645,10 +645,11 @@ describe("what an extension could not add", () => {
 
   it("complete but for such a guide, and needed by another install: it is not touched", async () => {
     const { workspaceId } = await install(club());
-    await install({
+    const withGuide = {
       ...clubEvents(),
       skills: [{ slug: "system/club/host", mode: "on-demand" }],
-    });
+    };
+    await install(withGuide);
     const before = await entryOf(workspaceId, "club-events");
     expect(before.notAdded?.items).toHaveLength(1);
     // The catalog's is newer: applied again, its new type would come.
