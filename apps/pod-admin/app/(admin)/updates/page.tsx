@@ -501,8 +501,10 @@ function UpdateNowCard({
 }) {
   const t = useT(CATALOGS);
   const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
-  const { state, line, blocked, sendingAction, onHostAction } =
-    useUpdateNow(t, canEdit);
+  const { line, blocked, sendingAction, onHostAction } = useUpdateNow(
+    t,
+    canEdit,
+  );
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
