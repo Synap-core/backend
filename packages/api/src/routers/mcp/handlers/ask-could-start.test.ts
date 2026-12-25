@@ -50,6 +50,12 @@ const goal = template("g1", "Sign the first clients", "project");
 const lead = template("w1", "Qualify a lead", null);
 const ask = (query: string, sources: unknown[] = []) =>
   askCouldStart({ query, userId: "u", sources: sources as never });
+/** The hint, or none. A list that was not read fails the test. */
+const hint = async (query: string, sources: unknown[] = []) => {
+  const said = await ask(query, sources);
+  if (said && "status" in said) throw new Error("the list was not read");
+  return said;
+};
 
 beforeEach(() => {
   h.startables = { goals: [goal], work: [lead] };
@@ -60,7 +66,7 @@ beforeEach(() => {
 
 describe("askCouldStart", () => {
   it("words that name a goal template: it, with the call that starts it", async () => {
-    const said = await ask("sign my first clients", [
+    const said = await hint("sign my first clients", [
       { substrate: "semantic", id: "e1", title: "Rivemont" },
     ]);
     expect(said?.fits).toEqual([
@@ -76,7 +82,7 @@ describe("askCouldStart", () => {
 
   it("a record named in the question: the playbook made for its role", async () => {
     h.recordRows = [{ id: "w1" }, { id: "hidden" }];
-    const said = await ask("Brumelle société", [
+    const said = await hint("Brumelle société", [
       { substrate: "semantic", id: "e1", title: "Brumelle" },
     ]);
     expect(said?.fits?.map((f) => [f.name, f.start])).toEqual([
@@ -94,7 +100,7 @@ describe("askCouldStart", () => {
     };
     h.startables = { goals: [goal], work: [enrich, qualify] };
     h.recordRows = [{ id: "w0" }, { id: "w1" }];
-    const said = await ask("Brumelle société", [
+    const said = await hint("Brumelle société", [
       { substrate: "semantic", id: "e1", title: "Brumelle" },
     ]);
     expect(said?.fits?.map((f) => f.id)).toEqual(["w1", "w0"]);
@@ -102,7 +108,7 @@ describe("askCouldStart", () => {
 
   it("words that name a playbook the found record is past: not offered", async () => {
     const paid = [{ substrate: "semantic", id: "e1", title: "Brumelle" }];
-    expect((await ask("qualify the lead Brumelle", paid))?.fits).toHaveLength(
+    expect((await hint("qualify the lead Brumelle", paid))?.fits).toHaveLength(
       1
     );
     h.unfit = new Set(["w1"]);
@@ -110,7 +116,7 @@ describe("askCouldStart", () => {
   });
 
   it("nothing found: the goal templates by name", async () => {
-    const said = await ask("promener des chiens");
+    const said = await hint("promener des chiens");
     expect(said).toMatchObject({ goals: ["Sign the first clients"] });
     expect(said).not.toHaveProperty("fits");
   });

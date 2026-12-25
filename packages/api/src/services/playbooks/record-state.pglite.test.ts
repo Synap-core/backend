@@ -218,7 +218,7 @@ const ctx = { userId: ME, isHubProtocol: true, workspaceId: WS };
 
 /** Every place that offers a playbook for a record: the names it offers. */
 const PLACES: Record<string, (k: Kind, id: string) => Promise<string[]>> = {
-  "capture, create and update (what landed)": async (k, id) => {
+  "capture, create and update (what landed)": async (_k, id) => {
     const out = await loadStartWorkOffers({
       ctx,
       viewer: { userId: ME, roster: false },

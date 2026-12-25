@@ -8,7 +8,6 @@
  * captured locals → `ctx` fields) changed.
  */
 
-import { createLogger } from "@synap-core/core";
 import {
   START_RULE,
   STARTABLES_UNREAD,
@@ -480,8 +479,6 @@ async function alsoStartable(p: {
       : {}),
   };
 }
-
-const logger = createLogger({ module: "mcp-build" });
 
 /** The "what it is for" of a listed playbook, in characters: the longest that fits. */
 const ALSO_WORK_LINE_CAPS = [60, 40, 25];
