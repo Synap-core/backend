@@ -577,7 +577,7 @@ export async function loadBoundPlaybookMethod(input: {
     // turns: there it asks (`settleStageEndAsk`).
     const { RUN_PROMPT_METADATA_KEY } = await import("./playbook-lifecycle.js");
     const podAsks = RUN_PROMPT_METADATA_KEY in metadata;
-    const body = [main.text, podAsks ? "" : buildOwnAsksSection(stages)]
+    const body = [main.text, ""]
       .filter((s) => s.length > 0)
       .join("\n\n");
     if (input.mainTextOnly) {
