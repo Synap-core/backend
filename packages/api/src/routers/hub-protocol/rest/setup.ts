@@ -68,6 +68,7 @@ import {
 import { readAgentGovernance } from "@synap/database/agent-governance";
 
 import { resolveKeyIdentity } from "../../../access/key-identity.js";
+import { resolvePodOwnerUserId } from "../../../services/capabilities/pod-owner.js";
 import { apiKeyService } from "../../../services/api-keys.js";
 import {
   GUEST_REFUSED_BODY,
@@ -1040,10 +1041,10 @@ export function registerSetupRoutes(app: HubHono): void {
       if (podWide) {
         // Pod-wide agent: the KEY carries NO linked human (governed as its own
         // agent-user principal). We still need a human CREATOR to attribute
-        // the agent-user row + own the (creator × agentType) singleton — resolved
-        // below as ownerUserId (pod owner / oldest human) and passed as
-        // createdByUserId. Skip the linked-human fail-closed guards; provision-
-        // SurfaceAgentKey({ podWide: true }) forces linkedUserId null at the mint.
+        // the agent-user row + own the (creator × agentType) singleton — the
+        // pod's owner, resolved below and passed as createdByUserId. Skip the
+        // linked-human fail-closed guards; provisionSurfaceAgentKey({ podWide:
+        // true }) forces linkedUserId null at the mint.
         resolvedLinkedUserId = undefined;
       } else if (authMethod === "api_key_surface") {
         resolvedLinkedUserId = surfaceAgentLinkedUserId;
@@ -1193,67 +1194,14 @@ export function registerSetupRoutes(app: HubHono): void {
         }
       }
 
-      // ── Find pod owner (any human user) ────────────────────────────────────
-      // Used to attribute the agent user and, when a workspace exists, to repair
-      // missing workspace membership.
-      let ownerUserId: string | null = null;
-
-      if (ws) {
-        const ownerMember = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, ws.id),
-            eq(workspaceMembers.role, "owner")
-          ),
-          columns: { userId: true },
-        });
-        ownerUserId = ownerMember?.userId ?? null;
-      }
-
-      if (!ownerUserId) {
-        // Workspace membership repair only — oldest human is fine as a
-        // fallback inviter. Agent attribution (createdByUserId / linkedUserId)
-        // already resolved above and fails closed on multi-human without link.
-        const humanUser = await db.query.users.findFirst({
-          where: (u, { eq }) => eq(u.userType, "human"),
-          orderBy: (u, { asc }) => [asc(u.createdAt)],
-          columns: { id: true },
-        });
-        if (humanUser) {
-          ownerUserId = humanUser.id;
-          // Self-repair: ensure the human user is a member of the workspace.
-          // Operator credentials only: a key-minting call made with an
-          // ordinary key never writes a human into a space as its owner (F5).
-          if (ws && authMethod !== "api_key_surface") {
-            const existingMembership =
-              await db.query.workspaceMembers.findFirst({
-                where: and(
-                  eq(workspaceMembers.userId, humanUser.id),
-                  eq(workspaceMembers.workspaceId, ws.id)
-                ),
-                columns: { id: true },
-              });
-            if (!existingMembership) {
-              await db.insert(workspaceMembers).values({
-                id: randomUUID(),
-                workspaceId: ws.id,
-                userId: humanUser.id,
-                role: "owner",
-              });
-              logger.info(
-                { workspaceId: ws.id, userId: humanUser.id },
-                "setup/agent: assigned human user as workspace owner (self-repair)"
-              );
-            }
-          }
-        }
-      }
-
       // ── Provision the agent Hub key via the ONE door ───────────────────────
       // Singleton is (createdByUserId × agentType) — per human creator, not
-      // pod-wide by agentType alone. createdByUserId MUST be the resolved human
-      // (resolvedLinkedUserId); ownerUserId is only a last-resort fallback and
-      // for workspace membership repair.
-      const agentCreatorId = resolvedLinkedUserId ?? ownerUserId ?? null;
+      // pod-wide by agentType alone. A pod-wide agent acts for nobody: the pod's
+      // owner answers for it. No seat is written here, for the agent or for a
+      // person: an agent acts through its person's.
+      const agentCreatorId =
+        resolvedLinkedUserId ??
+        (podWide ? await resolvePodOwnerUserId() : null);
 
       // ── Optional extra scopes, subject to the SAME escalation rule ──────────
       // `/setup/agent` otherwise mints the fixed SETUP_AGENT_HUB_SCOPES bundle.
