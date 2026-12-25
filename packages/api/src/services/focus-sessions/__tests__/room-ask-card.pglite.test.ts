@@ -145,7 +145,7 @@ const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
 const { projectRoomAsks } = await import("../room-projector.js");
-const { answerSessionSlot, recordOwnerRoomReply } =
+const { answerSessionSlot, recordOwnerRoomReply, relaySessionAnswer } =
   await import("../session-answer.js");
 const { roomProjectorInline } =
   await import("../../../__tests__/room-projector-inline.js");
@@ -1245,6 +1245,24 @@ describe("a question with no output named is its own ask", () => {
       });
     });
   }
+
+  it("a room of no session: the agent relays the answer by the question's id", async () => {
+    const channelId = await bareRoom();
+    const out = await post(channelId);
+    const { sessionId } = await askOf(channelId);
+    const relayed = await relaySessionAnswer({
+      sessionId,
+      userId: OWNER,
+      agentUserId: BOT,
+      disposition: "answered",
+      messageId: out.messageId,
+      quote: "EU",
+    });
+    expect(relayed).toMatchObject({ status: "relayed" });
+    expect((await asksOf(sessionId))[0]!.answer).toMatchObject({
+      text: "EU",
+    });
+  });
 
   it("a passed ask rides the slot", async () => {
     const { sessionId, channelId } = await seed([]);
