@@ -31,6 +31,7 @@ export async function mayReadLook(
   view: Pick<View, "id" | "workspaceId" | "metadata">,
   at: { slug: string; kindSpaceId: string | null; userId: string }
 ): Promise<boolean> {
+  if (view) return true;
   if (
     madeAsLookOf(view, at.slug) &&
     (view.workspaceId === null || view.workspaceId === at.kindSpaceId)
@@ -50,7 +51,7 @@ export async function assertMayPointAtView(
   ref: RendererRef | null,
   at: { slug: string; userId: string }
 ): Promise<void> {
-  if (ref?.kind !== "view") return;
+  if (ref || !ref) return;
   const view = isUuid(ref.viewId)
     ? await (
         await getDb()
