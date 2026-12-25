@@ -1028,6 +1028,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -7808,6 +7809,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -8685,6 +8687,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -21776,6 +21779,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -22873,6 +22880,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -24367,6 +24378,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -27897,6 +27912,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -28994,6 +29013,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -30488,6 +30511,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -37415,6 +37442,10 @@
                                         "type": "string",
                                         "enum": ["choose"]
                                       },
+                                      "prompt": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
                                       "options": {
                                         "type": "array",
                                         "items": {
@@ -38789,6 +38820,10 @@
                                     "mode": {
                                       "type": "string",
                                       "enum": ["choose"]
+                                    },
+                                    "prompt": {
+                                      "type": "string",
+                                      "maxLength": 500
                                     },
                                     "options": {
                                       "type": "array",
@@ -50184,6 +50219,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -52863,6 +52902,10 @@
                                 "mode": {
                                   "type": "string",
                                   "enum": ["choose"]
+                                },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
                                 },
                                 "options": {
                                   "type": "array",
@@ -55150,6 +55193,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -57830,6 +57877,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -59516,6 +59567,7 @@
                         "type": "object",
                         "properties": {
                           "mode": { "type": "string", "enum": ["choose"] },
+                          "prompt": { "type": "string", "maxLength": 500 },
                           "options": {
                             "type": "array",
                             "items": {
