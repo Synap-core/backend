@@ -192,6 +192,14 @@ describe.each([
     }
   });
 
+  it("the name is shared: says which other check one post answers", async () => {
+    const id = await session([PAYMENT, check("late", "payment-reference")]);
+    const a = await post(id, { paid: { passed: true } });
+    expect(reasonOf(a, "payment-matched")).toBe(
+      'No evidence posted under "payment-reference" (it answers late too); you posted: paid.'
+    );
+  });
+
   it("nothing fits: names what is expected and what came, and records nothing", async () => {
     const id = await session([PAYMENT]);
     const wrong = await post(id, {
