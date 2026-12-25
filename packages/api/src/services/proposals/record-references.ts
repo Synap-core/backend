@@ -137,6 +137,7 @@ const SHOWN_WHOLE = new Set([
   "channelId",
   "fingerprint",
   "closedByMessageId",
+  "landed",
   "expiredByCleanupPack",
   "revertedAt",
   "revertedBy",
@@ -180,8 +181,35 @@ const ONLY_DESCRIBES = new Set([
   "decidedAs",
   "revertReason",
 ]);
-/** What an applied request made: ids, never the messages of what failed. */
-const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp"]);
+/** What an applied request made: ids. */
+const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp", "opCount"]);
+/** And what it did not: which part, never the stored reason (it can quote). */
+const RECEIPT_NOT_MADE = new Set([
+  "failedOp",
+  "failedOps",
+  "notRun",
+  "skipped",
+  "waiting",
+]);
+export const PART_NOT_MADE = "This part was not made.";
+
+function receiptOf(inner: unknown): Bag {
+  const part = (v: unknown): unknown => ({
+    ...Object.fromEntries(
+      Object.entries(bag(v) ?? {}).filter(([key]) => !SAYS.test(key))
+    ),
+    reason: PART_NOT_MADE,
+  });
+  return Object.fromEntries(
+    Object.entries(bag(inner) ?? {}).flatMap(([key, v]) =>
+      RECEIPT_KEPT.has(key)
+        ? [[key, v]]
+        : RECEIPT_NOT_MADE.has(key)
+          ? [[key, Array.isArray(v) ? v.map(part) : part(v)]]
+          : []
+    )
+  );
+}
 
 interface Shown {
   shown: unknown;
@@ -260,9 +288,7 @@ function shownOf(value: unknown, ids: ReadonlySet<string>): Shown {
     } else if (key === "data" && !ops) {
       shown[key] = inner; // One new record: this is what will be made.
     } else if (key === "materialized") {
-      shown[key] = Object.fromEntries(
-        Object.entries(bag(inner) ?? {}).filter(([k]) => RECEIPT_KEPT.has(k))
-      );
+      shown[key] = receiptOf(inner);
     } else if (SHOWN_WHOLE.has(key)) {
       shown[key] = inner;
       // A chat bound to the record itself changes that record.

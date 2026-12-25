@@ -328,6 +328,10 @@ beforeAll(async () => {
        ($6, 'note', 'Note', 'kind', 'pod', 'system', null, null, true)`,
     [KIND, SHARED_ROLE, ROLE_OF_W, W, randomUUID(), randomUUID()]
   );
+  await q(
+    `insert into relation_defs (slug, display_name, workspace_id, user_id) values ('related_to', 'Related to', null, $1)`,
+    [EDITOR]
+  );
 }, 180_000);
 
 describe("somebody who may not read the record", () => {
@@ -835,8 +839,14 @@ describe("a pod admin", () => {
  * STORED is read back. A door that stores something new fails here.
  */
 describe("what each door stores is known, part by part", () => {
-  const operations = [
-    { op: "create_entity", ref: "n", profileSlug: "note", title: "A note" },
+  /** A name of its own per request: the pod asks about a second one. */
+  const operations = () => [
+    {
+      op: "create_entity",
+      ref: "n",
+      profileSlug: "note",
+      title: `Note ${randomUUID()}`,
+    },
   ];
   const gate = (over: Record<string, unknown> = {}) =>
     checkPermissionOrPropose({
@@ -849,7 +859,7 @@ describe("what each door stores is known, part by part", () => {
       forcePropose: true,
       reasoning: "Asked",
       data: {
-        operations,
+        operations: operations(),
         source: "capture",
         sourceDocumentIds: [randomUUID()],
       },
@@ -911,7 +921,7 @@ describe("what each door stores is known, part by part", () => {
         submitSyncGraphToImport({
           userId: EDITOR,
           workspaceId: W,
-          operations,
+          operations: operations(),
           summary: "One note",
           connectionSync: {
             connectionId: randomUUID(),
@@ -927,7 +937,7 @@ describe("what each door stores is known, part by part", () => {
       () =>
         stored(
           buildImportGraphProposalData({
-            operations: [{ ...operations[0], title: "An imported note" }],
+            operations: operations(),
             source: "browser",
             sourceId: randomUUID(),
             quality: { text: "fine" },
@@ -956,6 +966,19 @@ describe("what each door stores is known, part by part", () => {
         [id]
       );
       expect(partsNotShown(rows[0]!.data, new Set())).toEqual([]);
+      // And what the decision leaves on it: whoever decided may undo it later.
+      const decided = await as(EDITOR)
+        .approve({ proposalId: id })
+        .then(
+          () => "ok",
+          (e: Error) => e.message
+        );
+      const after = await q<{ data: Record<string, unknown>; status: string }>(
+        `select data, status from proposals where id = $1`,
+        [id]
+      );
+      expect(after.rows[0]!.status, decided).not.toBe("pending");
+      expect(partsNotShown(after.rows[0]!.data, new Set())).toEqual([]);
     }
   });
 });

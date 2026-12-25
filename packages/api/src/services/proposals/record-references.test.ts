@@ -368,6 +368,26 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
     expect(appliesUnshown(gate({ aPartNobodyListed: 1 }), hidden)).toBe(true);
   });
 
+  it("after the yes, says which parts were not made, without the stored reason", () => {
+    const skipped = { key: "l0>c1", op: "create_relation", opIndex: 22 };
+    const out = withoutHiddenRecords(
+      {
+        ...set(note, link),
+        landed: [{ kind: "entity", id: "e" }],
+        materialized: {
+          entityIds: ["e"],
+          skipped: [{ ...skipped, title: "Acme", reason: "Acme owes 40k" }],
+        },
+      },
+      hidden
+    );
+    expect(out.landed).toEqual([{ kind: "entity", id: "e" }]);
+    expect(out.materialized).toEqual({
+      entityIds: ["e"],
+      skipped: [{ ...skipped, reason: "This part was not made." }],
+    });
+  });
+
   it("tells a change to the record from a part nobody listed", () => {
     const change = set(note, { ...link, facets: [{ profileSlug: "r" }] });
     expect(changesHiddenRecord(change, hidden)).toBe(true);
