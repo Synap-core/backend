@@ -20,7 +20,16 @@
  * or no human the row is filed with no session, as before.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, desc, eq, inArray, isNull, sql as drizzleSql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  is,
+  isNull,
+  sql as drizzleSql,
+} from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import { IN_FLIGHT_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { isUuid } from "@synap-core/types/property-render";
@@ -93,8 +102,8 @@ export async function bindProposalSession(
   const cause: ProposalBindCause = input.agentUserId
     ? "agent-unsessioned"
     : "system-scan";
-  try {
-    const userId = await floorHuman(input.subjectUserId, executor);
+  const lookUp = async (reader: BinderExecutor) => {
+    const userId = await floorHuman(input.subjectUserId, reader);
     if (!userId) {
       logger.warn(
         { subjectUserId: input.subjectUserId ?? null },
@@ -102,7 +111,7 @@ export async function bindProposalSession(
       );
       return null;
     }
-    const [care] = await executor
+    const [care] = await reader
       .select({ id: focusSessions.id })
       .from(focusSessions)
       .where(
@@ -115,12 +124,22 @@ export async function bindProposalSession(
       .orderBy(desc(focusSessions.startedAt))
       .limit(1);
     return care ? { sessionId: care.id, cause } : { pending: cause };
+  };
+  // In a caller's transaction a failed statement aborts the WHOLE transaction,
+  // whatever catches it: the reads run in a savepoint (a nested
+  // `transaction`), so only they are rolled back and the filing goes on.
+  const inTransaction: boolean = is(executor, PgTransaction);
+  try {
+    return inTransaction
+      ? await (executor as typeof db).transaction(lookUp)
+      : await lookUp(executor);
   } catch (err) {
     logger.error(
       { err, subjectUserId: input.subjectUserId ?? null, cause },
       "binding a proposal to a session failed: filed with none"
     );
-    return null;
+    // The savepoint left the caller's transaction usable: bind after commit.
+    return inTransaction ? { pending: cause } : null;
   }
 }
 

@@ -9,7 +9,8 @@
  * in-transaction cases hang (one PGlite connection) and `asked` is not empty
  * at insert; with no marker written, step 2 binds nothing; with the binder's
  * `binding.run` guard dropped, the row filed while binding is marked; with the
- * marker's `delete` dropped, a caller's own marker is stored.
+ * marker's `delete` dropped, a caller's own marker is stored; with the lookup's
+ * savepoint dropped, the failed-lookup case rejects (transaction aborted).
  */
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -197,6 +198,26 @@ describe("a proposal filed with no session", () => {
     await expect(bind(row.id)).rejects.toThrow("down");
     expect((await rowOf(row.id)).data).toHaveProperty("sessionBindPending");
     registerProposalSessionBinder(opening);
+    await bind(row.id);
+    expect((await rowOf(row.id)).session_id).toBeTruthy();
+  });
+
+  it("a failed lookup inside the caller's transaction: still filed, marked", async () => {
+    const owner = await human();
+    registerProposalSessionBinder(opening);
+    // A real SQL error: it aborts a Postgres transaction with no savepoint.
+    await q(`alter table focus_sessions rename column metadata to gone`);
+    let row: Awaited<ReturnType<typeof file>>;
+    try {
+      row = await fileInTx({ subjectUserId: owner });
+    } finally {
+      await q(`alter table focus_sessions rename column gone to metadata`);
+    }
+    expect((await rowOf(row.id)).session_id).toBeNull();
+    expect((await rowOf(row.id)).data).toEqual({
+      title: "v",
+      sessionBindPending: "system-scan",
+    });
     await bind(row.id);
     expect((await rowOf(row.id)).session_id).toBeTruthy();
   });

@@ -828,11 +828,24 @@ function assertFilteredAiFanout(flowDefinition: unknown): void {
   if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
 }
 
-async function prepareAutomationForMaterialization(
+/**
+ * What a package brings before its automations are made, so that naming it is
+ * not an error yet. `unsure`: it also brings things nobody could list here, so
+ * a missing name proves nothing.
+ */
+export interface ToCome {
+  skills: ReadonlySet<string>;
+  playbooks: ReadonlySet<string>;
+  unsure: boolean;
+}
+
+/** Everything the create door refuses a definition for. Writes nothing. */
+async function checkAutomationDefinition(
   database: AutomationDatabase,
   input: AutomationMaterializationInput,
-  createdBy: string
-): Promise<void> {
+  createdBy: string,
+  toCome?: ToCome
+): Promise<{ playbooksById: ReferencedPlaybook[] }> {
   // A malformed inbound webhook source declaration is refused before any
   // proposal is filed (it binds after governance, at insert).
   declaredWebhookSource(input.triggerType, input.triggerConfig);
@@ -881,17 +894,59 @@ async function prepareAutomationForMaterialization(
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
   assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
-  const { resolvers, playbooksById } = await loadFlowValidationResolvers(
+  const { resolvers: here, playbooksById } = await loadFlowValidationResolvers(
     database,
     input.flowDefinition,
     input.workspaceId,
     createdBy
   );
+  const comes = (names: "skills" | "playbooks", name?: string) =>
+    !!toCome && (toCome.unsure || (!!name && toCome[names].has(name)));
+  const resolvers: FlowValidationResolvers = {
+    verbExists: (verbId) => comes("skills", verbId) || here.verbExists!(verbId),
+    skillExists: (ref) =>
+      comes("skills", ref.skillName) || here.skillExists!(ref),
+    playbookExists: (ref) =>
+      comes("playbooks", ref.playbookName) || here.playbookExists!(ref),
+  };
   const flowError = flowValidationErrorMessage(input.flowDefinition, resolvers);
   if (flowError) {
     throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
   }
   assertFilteredAiFanout(input.flowDefinition);
+  return { playbooksById };
+}
+
+/**
+ * Why the create door would refuse this automation of a package, in its own
+ * words, or null: asked before the package is installed.
+ */
+export async function automationRefusal(
+  input: AutomationMaterializationInput,
+  userId: string,
+  toCome: ToCome
+): Promise<string | null> {
+  try {
+    await checkAutomationDefinition(await getDb(), input, userId, toCome);
+    return null;
+  } catch (err) {
+    // Anything else is a failed check, never a refusal.
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST")
+      return err.message;
+    throw err;
+  }
+}
+
+async function prepareAutomationForMaterialization(
+  database: AutomationDatabase,
+  input: AutomationMaterializationInput,
+  createdBy: string
+): Promise<void> {
+  const { playbooksById } = await checkAutomationDefinition(
+    database,
+    input,
+    createdBy
+  );
   // Filed where its playbooks run (6c15da33): BEFORE the gate, RBAC and the
   // insert read `input.workspaceId`, so all of them see the adopted space.
   const placed = await placeFlowByPlaybooks(

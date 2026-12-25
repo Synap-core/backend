@@ -33,6 +33,7 @@ import {
   secrets,
   skills,
   tools,
+  withSpaceGrants,
 } from "@synap/database";
 
 import { keepGivenOnTheMove } from "./automations-given.js";
@@ -221,10 +222,14 @@ async function planOpening(
         )
     : [];
 
-  // The person answers for every space something leaves.
+  // The person answers for every space something leaves, and for each the
+  // skill is shared with: one whose capability was opened before it has no
+  // space of its own any more.
+  const [shared] = await withSpaceGrants(reader, "skill", [skill]);
   const homes = new Set(
     [
       skill.workspaceId,
+      ...shared!.sharedWith,
       ...inASpace.map((c) => c.workspaceId),
       ...moving.map((t) => t.workspaceId),
       ...siblings.map((s) => s.home),
@@ -238,16 +243,16 @@ async function planOpening(
       throw new SkillStaysError({
         cause: whyNot(),
         code: "FORBIDDEN",
-        message: `"${skill.name}" belongs to a space you don't own: only its owner can open it to every space.`,
+        message: `"${skill.name}" belongs to or is shared with a space you don't own: only the owner of all its spaces can open it to every space.`,
       });
 
-  const shared = moving.find(
+  const borrowed = moving.find(
     (t) => !own.has(t.id) && !(t.methodOf && own.has(t.methodOf))
   );
-  if (shared)
+  if (borrowed)
     throw cannot(
       skill.name,
-      `it uses "${shared.name}", which is not part of it and stays in its space`
+      `it uses "${borrowed.name}", which is not part of it and stays in its space`
     );
 
   // What is pod-wide already under the same name or key would be shadowed.
