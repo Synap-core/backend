@@ -281,7 +281,7 @@ export async function officialCatalogToAsk(): Promise<string | null> {
   if (officialCatalogEnvOff()) return null;
   const snapshot = await readMarketplaceSources().catch(() => null);
   const [official] = describeCatalogSources(snapshot);
-  return official?.enabled ? official.url.replace(/\/+$/, "") : null;
+  return official?.enabled ? controlPlaneBaseUrl() : null;
 }
 
 /** Every catalog source, read from the pod settings. Throws when they cannot be read. */
