@@ -307,7 +307,7 @@ describe("the door of each offer", () => {
     ).toEqual(step);
     expect(
       offerDoor({ ...github, state: "connected" }, "code-activity")
-    ).toEqual(step);
+    ).toEqual({ ...step, href: `${step.href}&add=1` });
   });
 
   it("an installed vault offer opens the vault step", () => {
@@ -364,7 +364,7 @@ describe("the door of each offer", () => {
     });
     expect(offerDoor(google, "mail")).toEqual({
       kind: "step",
-      href: "/sources/add?intent=mail&step=service&service=google",
+      href: "/sources/add?intent=mail&step=service&service=google&add=1",
     });
     expect(offerOpenDoor(google, "mail")).toEqual({
       kind: "open",
@@ -1163,5 +1163,26 @@ describe("the connect step of a service page's family", () => {
   it("leaves the name while the providers are unread, and for a code host", () => {
     expect(connectTargetOf("google", null)).toBe("google");
     expect(connectTargetOf("github", ["slack"])).toBe("github");
+  });
+});
+
+describe("adding another account (add=1)", () => {
+  it("is read, kept in the address and carried to the done step", () => {
+    const flow = readFlow(q("step=service&service=slack&add=1"), admin);
+    expect(flow.add).toBe(true);
+    expect(flowHref(flow)).toBe(
+      "/sources/add?step=service&service=slack&add=1"
+    );
+    expect(afterConnectHref(flow, "slack", null)).toBe(
+      "/sources/add?step=done&service=slack&add=1"
+    );
+    expect(readFlow(q("step=done&service=slack&add=1"), admin).add).toBe(true);
+    expect(
+      readFlow(q("step=service&service=slack"), admin).add
+    ).toBeUndefined();
+  });
+  it("a reconnect link names the connection it replaces", () => {
+    expect(readConnectParams(q("replaces=brk-1")).replaces).toBe("brk-1");
+    expect(readConnectParams(q("")).replaces).toBeUndefined();
   });
 });

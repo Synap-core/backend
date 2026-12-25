@@ -53,7 +53,10 @@ import {
   recordKindOfIntakeKey,
 } from "@synap-core/types/capability-intents";
 import { aiAvailabilityCopy } from "@synap-core/types/ai-availability";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceFamily,
+  resolveServiceName,
+} from "@synap-core/types/service-marks";
 import {
   resolveObjectNounPlural,
   sentenceCasePlural,
@@ -100,6 +103,7 @@ import {
 import { requestReadFailure } from "../../../../proposal/[id]/request-read-failure";
 import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
 import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
+import { serviceHref } from "../../_lib/source-list-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
@@ -202,7 +206,9 @@ export function AddSource() {
         {step === "synced" && flow.service && (
           <SyncedStep sourceId={flow.service} />
         )}
-        {step === "done" && flow.service && <DoneStep service={flow.service} />}
+        {step === "done" && flow.service && (
+          <DoneStep service={flow.service} add={flow.add} />
+        )}
       </div>
     </PageShell>
   );
@@ -1437,14 +1443,23 @@ export function ConnectStep({
   // Replace, not push: Back from the next step must not land on a step that
   // moves on again by itself.
   const next = () =>
-    router.replace(afterConnectHref(flow, service, link.returnTo));
+    router.replace(
+      // A reconnect: the service's page, where the new account is listed.
+      link.replaces && !link.returnTo
+        ? serviceDoneHref(service)
+        : afterConnectHref(flow, service, link.returnTo)
+    );
   const connect = useProviderConnect(service, {
     onChange: next,
     answerFor: link.ask,
+    add: flow.add,
+    replaces: link.replaces,
   });
   const connected = connect?.view.kind === "connected";
+  // Adding or replacing an account: already connected is where it starts.
+  const fresh = Boolean(flow.add || link.replaces);
   useEffect(() => {
-    if (connected) next();
+    if (connected && !fresh) next();
     // `next` only reads the router and the link.
   }, [connected]);
   // The install followed: the link's, else the one the account's row names
@@ -1820,7 +1835,13 @@ function SyncedStep({ sourceId }: { sourceId: string }) {
 
 // ─── The landing ─────────────────────────────────────────────────────────
 
-function DoneStep({ service }: { service: string }) {
+/** The service's page, which lists each of its accounts; else the list. */
+function serviceDoneHref(service: string): string {
+  const family = resolveServiceFamily(service);
+  return family ? serviceHref(family) : "/sources";
+}
+
+function DoneStep({ service, add }: { service: string; add?: boolean }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const { q, entries } = useServices();
@@ -1829,19 +1850,22 @@ function DoneStep({ service }: { service: string }) {
   const entry: ServiceEntry | undefined = entries.find((e) => e.id === service);
   const connectionId =
     connect?.disconnect.connectionId ?? entry?.connectionId ?? null;
-  const href = doneHref({ kind: "service", connectionId });
+  // `connectionId` is the FIRST account's: after adding one, the service page.
+  const href = add
+    ? serviceDoneHref(service)
+    : doneHref({ kind: "service", connectionId });
   // What comes in is known only when the service declares it; with nothing
   // declared this step has nothing to say, so the flow lands on the page.
   const read = Boolean(entry) && !q.isLoading;
   const declared = (entry?.intakes.length ?? 0) > 0;
   useEffect(() => {
-    if (read && !declared && connectionId) router.replace(href);
-  }, [read, declared, connectionId, href, router]);
+    if (read && !declared && (add || connectionId)) router.replace(href);
+  }, [read, declared, add, connectionId, href, router]);
   return (
     <>
       <StepHead
         step="done"
-        title={t("done.title", {
+        title={t(add ? "done.titleAnother" : "done.title", {
           service: entry?.name ?? resolveServiceName(service),
         })}
       />

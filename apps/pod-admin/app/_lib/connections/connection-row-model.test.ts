@@ -37,16 +37,21 @@ describe("addAnotherHref", () => {
     expect(
       addAnotherHref({ service: "spotify", returnTo: "/open/capability/abc" })
     ).toBe(
-      "/sources/add?step=service&service=spotify&return=%2Fopen%2Fcapability%2Fabc"
+      "/sources/add?step=service&service=spotify&add=1&return=%2Fopen%2Fcapability%2Fabc"
     );
   });
   it("drops a return that is not a path of this console", () => {
     expect(
       addAnotherHref({ service: "spotify", returnTo: "https://evil.test/x" })
-    ).toBe("/sources/add?step=service&service=spotify");
+    ).toBe("/sources/add?step=service&service=spotify&add=1");
     expect(addAnotherHref({ service: null, returnTo: "//evil.test" })).toBe(
       "/sources/add"
     );
+  });
+  it("a reconnect names the one connection it replaces, and adds nothing", () => {
+    expect(
+      addAnotherHref({ service: "spotify", returnTo: null, replaces: "brk-1" })
+    ).toBe("/sources/add?step=service&service=spotify&replaces=brk-1");
   });
   it("a service the marks do not know opens the plain list", () => {
     expect(addAnotherHref({ service: null, returnTo: "/a" })).toBe(

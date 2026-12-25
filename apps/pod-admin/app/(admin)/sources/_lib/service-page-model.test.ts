@@ -93,7 +93,7 @@ describe("an old /sources/<connectionId> link resolves to its service", () => {
 describe("Add a connection", () => {
   it("opens the connect step of the family the marks know", () => {
     expect(addConnectionHref(google)).toBe(
-      "/sources/add?step=service&service=google"
+      "/sources/add?step=service&service=google&add=1"
     );
   });
   it("is plain Add a source for a service the marks do not know and for an address", () => {

@@ -205,7 +205,12 @@ export function PlainConnection({
   serviceCrumb,
   extras,
 }: {
-  row: ConnectionIdentity & { id: string; state: CardState };
+  row: ConnectionIdentity & {
+    id: string;
+    state: CardState;
+    /** Its own mark id (`google-calendar`): what a reconnect signs in to. */
+    provider?: string;
+  };
   serviceName: string;
   /** The service's id for signing in again; null = it names none. */
   serviceKey: string | null;
@@ -241,8 +246,15 @@ export function PlainConnection({
             <ReconnectButton
               controls={controls}
               href={addAnotherHref({
-                service: serviceKey,
-                returnTo: `/sources/${encodeURIComponent(row.id)}`,
+                service:
+                  serviceKey && row.provider && row.provider !== "generic"
+                    ? row.provider
+                    : serviceKey,
+                // The replaced account's page goes with it: no way back there.
+                returnTo: disconnectId
+                  ? null
+                  : `/sources/${encodeURIComponent(row.id)}`,
+                replaces: disconnectId,
               })}
             />
           ),
