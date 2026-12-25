@@ -96,12 +96,12 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
+import { assertWritableBoard } from "../services/whiteboards/writable-board.js";
 import {
   boardBodyHoldsCopies,
   boardContentReferences,
   boardPlaceOf,
   boardRoomId,
-  readStoredBoardBody,
 } from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
@@ -836,6 +836,7 @@ export const viewsRouter = router({
               message: `View type '${input.type}' requires '${categoryForValidation}' content, got '${parseResult.data.category}'`,
             });
           }
+          assertWritableBoard(input.initialContent);
         }
 
         if (input.config) {
@@ -1760,6 +1761,8 @@ export const viewsRouter = router({
         });
       }
 
+      if (expectedCategory === "canvas") assertWritableBoard(input.content);
+
       // Save content to storage + create version snapshot
       if (view.documentId) {
         const doc = await db.query.documents.findFirst({
@@ -2079,18 +2082,9 @@ export const viewsRouter = router({
         });
       }
 
-      // What is stored, read back as the next read will: its version is the
-      // base of the caller's next write. A store no read could open is refused.
+      // As the next read will see it: the base of the caller's next write.
+      const written = assertWritableBoard(content);
       const contentStr = JSON.stringify(servedViewContent(view.type, content));
-      let written: Record<string, unknown>;
-      try {
-        written = readStoredBoardBody(JSON.parse(contentStr)).records;
-      } catch (error) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `The store is not a board's: ${(error as Error).message}. Nothing was written.`,
-        });
-      }
 
       // Save content to storage + create version snapshot
       let doc = null;

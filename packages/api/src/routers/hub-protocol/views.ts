@@ -42,6 +42,7 @@ import {
 } from "../views.js";
 import { validateViewConfig } from "@synap-core/types";
 import { boardReferences } from "@synap-core/types/whiteboard";
+import { assertWritableBoard } from "../../services/whiteboards/writable-board.js";
 
 // Re-export for external use
 export { ViewContentSchema, getViewCategory };
@@ -609,6 +610,10 @@ export const hubViewsRouter = router({
           message: `View type '${view.type}' requires '${expectedCategory}' content, got '${parseResult.data.category}'`,
         });
       }
+
+      // So is content no board could be opened from: the caller hears it now,
+      // not whoever approves the request.
+      assertWritableBoard(content);
 
       // A board changed since the caller read it is refused BEFORE anything
       // is filed or written (and again at the write, and at approval).

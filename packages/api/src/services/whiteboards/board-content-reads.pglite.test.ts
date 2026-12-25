@@ -66,6 +66,7 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter } from "../../routers/documents.js";
+import { hubViewsRouter } from "../../routers/hub-protocol/views.js";
 import { viewsRouter } from "../../routers/views.js";
 import { whiteboardsRouter } from "../../routers/whiteboards.js";
 import { loadSignableDocument } from "../../utils/stored-file-access.js";
@@ -248,5 +249,62 @@ describe("a board saved whole", () => {
     expect(JSON.parse(String(h.files.get("k/board")))).not.toHaveProperty(
       "elements"
     );
+  });
+});
+
+describe("content no board could be opened from", () => {
+  const BAD = { version: 1 as const, category: "canvas", store: { error: {} } };
+  const doors: Array<[string, () => Promise<unknown>]> = [
+    [
+      "views.create",
+      () =>
+        views().create({
+          name: "Board",
+          type: "whiteboard",
+          workspaceId: WS,
+          initialContent: BAD,
+        } as never),
+    ],
+    ["views.save", () => views().save({ id: STORED_VIEW!, content: BAD })],
+    [
+      "views.updateContent",
+      () =>
+        views().updateContent({
+          viewId: STORED_VIEW!,
+          version: 1,
+          store: BAD.store,
+        }),
+    ],
+    [
+      "the agents' door, before it files a request",
+      () =>
+        hubViewsRouter
+          .createCaller({
+            db: h.db,
+            authenticated: true,
+            userId: ALICE,
+            workspaceId: WS,
+            apiKeyId: "key-1",
+            scopes: ["hub-protocol.read", "hub-protocol.write"],
+          } as never)
+          .updateContent({
+            userId: ALICE!,
+            viewId: STORED_VIEW!,
+            version: 1,
+            store: BAD.store,
+          } as never),
+    ],
+  ];
+  it.each(doors)("%s refuses it, and says what to send", async (_d, write) => {
+    const files = JSON.stringify([...h.files]);
+    const requests = await q(`select id from proposals`, []);
+    await expect(write()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(
+        /not a board: .*"error".*Nothing was written.*`store: \{\}`/s
+      ),
+    });
+    expect(JSON.stringify([...h.files])).toBe(files);
+    expect(await q(`select id from proposals`, [])).toEqual(requests);
   });
 });

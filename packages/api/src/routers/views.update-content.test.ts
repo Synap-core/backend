@@ -420,10 +420,27 @@ describe("views.updateContent — a board changed since it was read is refused",
       })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: expect.stringContaining("Nothing was written"),
+      // What is wrong, that nothing happened, and what to send instead.
+      message: expect.stringMatching(
+        /"error".*Nothing was written.*`store` maps.*"shape:a".*empty board send `store: \{\}`/s
+      ),
     });
     expect(upload).not.toHaveBeenCalled();
     expect(insertValues).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty store", { store: {} }],
+    ["no store", {}],
+    ["an old list alone", { elements: [{ id: "old" }] }],
+  ])("an empty board stays a valid write: %s", async (_what, body) => {
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      version: 1,
+      ...body,
+    });
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result.contentVersion).toBe(boardContentVersion({}));
   });
 
   it("the version ignores key order: the same records read from either copy match", () => {
