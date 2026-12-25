@@ -30,6 +30,31 @@ export type SubjectReach =
   /** Another space's own, or the person cannot read it. */
   | "elsewhere";
 
+/** The people of a space: its members and its owner. */
+async function peopleOf(
+  database: Pick<typeof Db, "select">,
+  workspaceId: string
+): Promise<Set<string>> {
+  const [members, owners] = await Promise.all([
+    // An agent holds no seat: it acts through its person's.
+    database
+      .select({ id: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          ne(users.userType, "agent")
+        )
+      ),
+    database
+      .select({ id: workspaces.ownerId })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId)),
+  ]);
+  return new Set([...members, ...owners].flatMap((r) => (r.id ? [r.id] : [])));
+}
+
 export async function subjectReachInSpace(
   database: Pick<typeof Db, "select">,
   input: {
@@ -50,26 +75,7 @@ export async function subjectReachInSpace(
     return "usable";
   if (!workspaceId || !entity.workspaceId) return "elsewhere";
 
-  const [members, owners] = await Promise.all([
-    // An agent holds no seat: it acts through its person's.
-    database
-      .select({ id: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .innerJoin(users, eq(users.id, workspaceMembers.userId))
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          ne(users.userType, "agent")
-        )
-      ),
-    database
-      .select({ id: workspaces.ownerId })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId)),
-  ]);
-  const here = new Set(
-    [...members, ...owners].flatMap((r) => (r.id ? [r.id] : []))
-  );
+  const here = await peopleOf(database, workspaceId);
 
   const wears = (where: Parameters<typeof and>[0]) =>
     database
@@ -120,6 +126,29 @@ export async function subjectReachInSpace(
     ).length > 0;
   if (await readBy([...new Set([userId, ...here])])) return "usable";
   return (await readBy([userId])) ? "private" : "elsewhere";
+}
+
+/**
+ * The other spaces everybody of this one reads: a thing of a pod-wide kind, or
+ * wearing a role of this space, is usable here when it is kept in one of them
+ * (the list form of {@link subjectReachInSpace}).
+ */
+export async function spacesReadByAllOf(
+  database: Pick<typeof Db, "select">,
+  workspaceId: string,
+  userId: string
+): Promise<string[]> {
+  const people = new Set([userId, ...(await peopleOf(database, workspaceId))]);
+  const rows = await database
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      and(
+        ne(workspaces.id, workspaceId),
+        ...[...people].map((id) => userVisibleWhere(workspaces.id, id))
+      )
+    );
+  return rows.map((r) => r.id);
 }
 
 /** Why a `private` thing cannot be used, for the person who reads it. */

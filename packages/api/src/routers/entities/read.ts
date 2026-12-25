@@ -23,6 +23,7 @@ import {
   gte,
   lt,
   inArray,
+  spacesReadByAllOf,
   getDb,
   ProfileResolutionService,
   eventRepository,
@@ -107,6 +108,12 @@ const entityListInput = paginatedInput.extend({
    * backwards compatibility; `null` returns the caller's pod-wide rows.
    */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * With a space lens and a `profileSlug` naming a pod-wide kind or a role:
+   * also the records kept in ANOTHER space that a run in this one can be about
+   * (`subjectReachInSpace`), for a form that chooses a run's subject.
+   */
+  forRunHere: z.boolean().optional(),
   /**
    * Project LENS (project-centric-scope) — narrow to one project's data.
    * In the INPUT (not a header) so it lands in the React Query key and the
@@ -321,6 +328,21 @@ async function entityListConditions(
     workspaceScopeCondition = entityLensWhere(ctx.userId, lensWorkspaceId, {
       includePodWide: includePodWideEffective,
     });
+    if (input.forRunHere && podScopeKindFilter) {
+      const elsewhere = await spacesReadByAllOf(
+        await getDb(),
+        lensWorkspaceId,
+        ctx.userId
+      );
+      if (elsewhere.length > 0)
+        workspaceScopeCondition = or(
+          workspaceScopeCondition,
+          and(
+            entityReadVisibleWhere(ctx.userId),
+            inArray(entities.workspaceId, elsewhere)
+          )
+        );
+    }
   } else {
     workspaceScopeCondition = entityReadVisibleWhere(ctx.userId);
   }

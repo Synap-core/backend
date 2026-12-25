@@ -941,6 +941,7 @@ export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
 export {
+  spacesReadByAllOf,
   subjectKeptPrivate,
   subjectReachInSpace,
   type SubjectReach,

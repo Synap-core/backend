@@ -117,6 +117,7 @@ import {
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../types/context.js";
+import { entitiesRouter } from "./entities.js";
 import { playbooksRouter } from "./playbooks.js";
 
 const ME = randomUUID();
@@ -340,6 +341,37 @@ describe("onboard a client, wherever the client is kept", () => {
       ]);
     }
   );
+});
+
+/** The start form's list, before anything is typed. */
+const listed = async (profileSlug: string, forRunHere = true) =>
+  (
+    await entitiesRouter
+      .createCaller({ userId: ME, authenticated: true } as never)
+      .list({
+        profileSlug,
+        workspaceId: WORK,
+        includePodWide: true,
+        limit: 20,
+        ...(forRunHere ? { forRunHere } : {}),
+      })
+  ).items.map((r) => r.id);
+
+describe("the start form's list offers exactly what a run here can use", () => {
+  it.each(RUNS)("a client kept %s", async (_where, make) => {
+    const client = await make();
+    expect(await listed("client")).toEqual([client]);
+  });
+
+  it("not one some of ours cannot read, nor another space's own kind, nor without being asked", async () => {
+    const client = await thing(SALES);
+    await thing(SALES, { kind: "deal", client: false });
+    expect(await listed("deal")).toEqual([]);
+    expect(await listed("client", false)).toEqual([]);
+    expect(await listed("client")).toEqual([client]);
+    await join(WORK, COLLEAGUE);
+    expect(await listed("client")).toEqual([]);
+  });
 });
 
 describe("what stays refused, and nothing starts", () => {
