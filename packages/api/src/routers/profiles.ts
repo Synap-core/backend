@@ -1294,9 +1294,7 @@ export const profilesRouter = router({
       for (const [field, contentKind] of RENDERER_INPUT_TO_CONTENT_KIND) {
         const ref = input[field];
         if (ref === undefined) continue;
-        const now =
-          existingDefaultRenderers[contentKind] ??
-          (existing[field] as RendererRef | null);
+        const now = existingDefaultRenderers[contentKind] ?? existing[field];
         // Sent back as it was: nothing is pointed anywhere new.
         const same =
           ref?.kind === "view" &&
