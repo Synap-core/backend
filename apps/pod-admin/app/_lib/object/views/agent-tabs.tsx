@@ -320,6 +320,7 @@ export function AgentKnowsTab({
       agentUserId={agentUserId}
       mayChange={mayChangePersonalities}
       synapAi={synapAi}
+      delivery={reach.data?.agent.delivery}
     />
   );
   if (reach.error?.data?.code === "NOT_FOUND") return personalities;
@@ -555,13 +556,20 @@ export function AgentPersonalities({
   agentUserId,
   mayChange,
   synapAi = false,
+  delivery,
 }: {
   agentUserId: string;
   mayChange: boolean;
   /** A person's Synap AI: its default is worn in chat, else by a playbook step. */
   synapAi?: boolean;
+  /**
+   * How it receives know-how (`agentReach`); absent while unread, and then
+   * nothing is said about when its default is worn.
+   */
+  delivery?: "turn" | "connects";
 }) {
   const t = objectViewsT();
+  const tk = useT(KNOWHOW_CATALOGS);
   const utils = trpc.useUtils();
   const read = trpc.personalities.forAgent.useQuery(
     { agentUserId },
@@ -612,6 +620,16 @@ export function AgentPersonalities({
       </TabSection>
     );
   const view = read.data;
+  // When the default is worn (founder, 11 Dec 2026). A connected agent is
+  // sent its default's words when it starts work, as its rules are (founder,
+  // 25 Dec 2026); with none, nothing is said.
+  const defaultLine = synapAi
+    ? t("agent.pers.defaultLine.synapAi")
+    : delivery === "turn"
+      ? t("agent.pers.defaultLine.agent")
+      : delivery === "connects" && view.default
+        ? tk("reaches.sentAtStart")
+        : null;
   const held = new Set([
     ...(view.defaultSlug ? [view.defaultSlug] : []),
     ...view.available.map((p) => p.slug),
@@ -643,15 +661,14 @@ export function AgentPersonalities({
                 {t("agent.pers.none")}
               </span>
             )}
-            {/* When the default is worn (founder, 11 Dec 2026). */}
-            <span
-              className="text-[11.5px] text-foreground/55"
-              data-default-line=""
-            >
-              {synapAi
-                ? t("agent.pers.defaultLine.synapAi")
-                : t("agent.pers.defaultLine.agent")}
-            </span>
+            {defaultLine && (
+              <span
+                className="type-meta text-foreground/55"
+                data-default-line=""
+              >
+                {defaultLine}
+              </span>
+            )}
           </span>
           {mayChange && (
             <PersonalityMenu

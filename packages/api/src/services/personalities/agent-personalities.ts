@@ -53,6 +53,7 @@ import {
   wearablePersonalityRows,
   type PersonalityView,
 } from "./personalities.js";
+import type { ReachDelivery } from "../knowhow/agent-reach.js";
 
 /** An agent's personalities, as its page reads them. */
 export interface AgentPersonalitiesView {
@@ -436,6 +437,11 @@ export interface PersonalityUsage {
     name: string | null;
     synapAi?: true;
     isDefault: boolean;
+    /**
+     * How it receives know-how (`reachDelivery`): a connected agent's default
+     * reaches it through the standing read, when it starts work.
+     */
+    delivery: ReachDelivery;
   }[];
   /**
    * The playbooks whose runner names it (`runner: { role: <slug> }`): the
@@ -483,6 +489,7 @@ export async function personalityUsage(
       agentType: users.agentType,
       createdByUserId: users.createdByUserId,
       isPersonalAgent: users.isPersonalAgent,
+      createdVia: users.createdVia,
     })
     .from(users)
     .where(
@@ -531,6 +538,7 @@ export async function personalityUsage(
     resolved.scope === "person"
       ? owner === access.userId
       : !owner || !ownersWithOwn.has(owner);
+  const { reachDelivery } = await import("../knowhow/agent-reach.js");
   const agents = agentRows
     .filter((a) => a.agentType !== MACHINE_AGENT_TYPE)
     .map((a) => {
@@ -540,6 +548,7 @@ export async function personalityUsage(
         name: a.name,
         ...(a.isPersonalAgent ? { synapAi: true as const } : {}),
         isDefault,
+        delivery: reachDelivery(a),
         held: heldIds.has(a.id),
       };
     })

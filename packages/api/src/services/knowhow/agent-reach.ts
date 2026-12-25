@@ -489,26 +489,34 @@ async function readTurnRows(
   return { rows, spaceAlwaysSlugs, unavailable };
 }
 
+/** What a turn, or a connected agent, takes from the personality it wears. */
+type WornPersonality = {
+  slug: string;
+  name: string;
+  skills: string[];
+  instructions: string;
+};
+
 /**
  * The personality a turn wears.
  *
- * @param wearer an agent that connects: it wears ITS OWN default personality
- *   (`users.agent_role`), or none, never the space's (ORCHESTRATOR DEFAULT,
- *   K2 W0, 22 Dec 2026: founder decision 5 of the Know-how research is open;
- *   override it here). Null: the turn's personality, as a chat turn.
+ * @param wearer an agent that connects: outside a hand it wears ITS OWN
+ *   default personality (`users.agent_role`), or none, never the space's
+ *   (founder decision k2-persona-outside-hand, 25 Dec 2026). Null: the turn's
+ *   personality, as a chat turn.
  */
 async function readWornPersonality(
   personUserId: string,
   workspaceId: string | null,
   wearer: { agentUserId: string } | null
 ): Promise<{
-  personality: { slug: string; name: string; skills: string[] } | null;
+  personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
 }> {
   try {
     const { resolveTurnPersonality, agentDefaultPersonality } =
       await import("../personalities/personalities.js");
-    let worn: { slug: string; name: string; skills: string[] } | null;
+    let worn: WornPersonality | null;
     if (wearer) {
       worn = await agentDefaultPersonality(wearer.agentUserId, personUserId);
     } else {
@@ -520,7 +528,12 @@ async function readWornPersonality(
     }
     return {
       personality: worn
-        ? { slug: worn.slug, name: worn.name, skills: worn.skills }
+        ? {
+            slug: worn.slug,
+            name: worn.name,
+            skills: worn.skills,
+            instructions: worn.instructions,
+          }
         : null,
       unavailable: [],
     };
@@ -542,7 +555,7 @@ export async function readTurnInputs(
 ): Promise<{
   rows: ReachRow[];
   spaceAlwaysSlugs: string[];
-  personality: { slug: string; name: string; skills: string[] } | null;
+  personality: WornPersonality | null;
   unavailable: AgentReach["unavailable"];
 }> {
   const [turn, worn] = await Promise.all([

@@ -23,7 +23,8 @@
  *     tier (2,000 tokens, newest first, whole rules only: a rule that does not
  *     fit is left out, counted and named, never cut); every-turn skills are
  *     names and load refs, at most {@link STANDING_SKILLS_NAMED}, the rest
- *     counted;
+ *     counted; the agent's personality words are whole, and give way first
+ *     when a reply cannot hold them ({@link withoutPersonalityWords});
  *   - the served stamp (`agent_standing_served`), written by the caller once
  *     the words are actually in a reply ({@link stampStandingServed}).
  */
@@ -61,13 +62,33 @@ const UNAVAILABLE_MESSAGE: Record<StandingUnavailable, string> = {
 const SERVED_HOW =
   "Follow these on every turn unless the person says otherwise. Pass `standingVersion` with this version to `orient` or `start_session` and they are not sent again while unchanged; `standing` reads them any time.";
 
+/** Added when the agent wears a personality: a handed role wins (hand precedence). */
+const PERSONALITY_HOW =
+  " `personality` is how you work outside a handed role: a role handed to you with a piece of work wins over it for that work.";
+
+/** The degraded block: the rules are there, the personality's words are not. */
+const PERSONALITY_LEFT_OUT_HOW =
+  "Follow these on every turn unless the person says otherwise. Your personality's words did not fit in this reply: read them with `standing`.";
+
 export type StandingBlock =
   | {
       status: "served";
-      version: string;
+      /** Absent when something did not fit: passed back, it would never be sent. */
+      version?: string;
       /** The STANDING RULES section, byte for byte what a pod-run turn gets. */
       text: string;
       rules: Standing["rules"];
+      /**
+       * The agent's own default personality; null when it has none. A role
+       * handed with a piece of work wins over it for that work
+       * (`Standing.personality`). `instructions` is absent only when the reply
+       * could not hold it (`leftOut.personality`).
+       */
+      personality: {
+        slug: string;
+        name: string;
+        instructions?: string;
+      } | null;
       /** Skills a pod-run turn carries every time: load them by `ref`. */
       everyTurnSkills: Array<{
         name: string;
@@ -80,6 +101,8 @@ export type StandingBlock =
         rules?: { count: number; names: string[] };
         /** Every-turn skills past the named cap. */
         everyTurnSkills?: number;
+        /** The personality's words did not fit this reply. */
+        personality?: true;
       };
       /** Parts of the read that failed (the space brief, the personality). */
       unavailable?: Standing["unavailable"];
@@ -110,12 +133,34 @@ function servedBlock(standing: Standing): StandingBlock {
     version: standing.version,
     text: standing.text,
     rules: standing.rules,
+    personality: standing.personality,
     everyTurnSkills: named.map(({ name, ref, why }) => ({ name, ref, why })),
     ...(Object.keys(leftOut).length > 0 ? { leftOut } : {}),
     ...(standing.unavailable.length > 0
       ? { unavailable: standing.unavailable }
       : {}),
-    how: SERVED_HOW,
+    how: standing.personality ? SERVED_HOW + PERSONALITY_HOW : SERVED_HOW,
+  };
+}
+
+/**
+ * The same served block without the personality's words, for a reply that
+ * cannot hold them: they give way FIRST, so a long personality never costs the
+ * agent its rules. It carries no version (as `deferred`: an agent that passed
+ * it back would be told `unchanged` and never get the words). Null when there
+ * are no words to leave out.
+ */
+export function withoutPersonalityWords(
+  block: StandingBlock
+): StandingBlock | null {
+  if (block.status !== "served" || !block.personality?.instructions)
+    return null;
+  const { version: _version, personality, ...rest } = block;
+  return {
+    ...rest,
+    personality: { slug: personality.slug, name: personality.name },
+    leftOut: { ...block.leftOut, personality: true },
+    how: PERSONALITY_LEFT_OUT_HOW,
   };
 }
 
