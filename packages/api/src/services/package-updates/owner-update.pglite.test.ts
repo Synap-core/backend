@@ -1384,6 +1384,7 @@ describe("an update that also reaches every space is answered in two halves", ()
       expect(JSON.stringify(list)).not.toContain("Space of crm");
       const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
       expect(plan.waitsForSetup).toEqual(["Google"]);
+      expect(plan.unfinished).toBeUndefined();
 
       // Too early: still theirs, and still said.
       await accept();

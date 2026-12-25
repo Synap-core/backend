@@ -14,7 +14,8 @@
  *                     nobody else would tell them how to finish it;
  *   nobody            a space with neither is said to the admins, still
  *                     without its name: "1 private space has no owner who can
- *                     accept". Nobody gets a right from it.
+ *                     accept". Nobody gets a right from it. One that only
+ *                     waits for a key is left out: it has no update.
  *
  * Every waiting space is in exactly one of the three, so none is announced
  * twice and none is lost.

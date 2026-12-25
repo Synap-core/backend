@@ -556,7 +556,7 @@ function ReviewUpdate({
   return frame(
     <>
       {conflict}
-      {plan.unfinished && !plan.waitsForSetup && outcome.kind === "editing" && (
+      {plan.unfinished && outcome.kind === "editing" && (
         <Notice tone="warning">
           <p className="min-w-0 flex-1 text-foreground">{plan.unfinished}</p>
         </Notice>

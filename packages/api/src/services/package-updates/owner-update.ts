@@ -240,9 +240,12 @@ export async function getOwnSpaceUpdatePlan(
     pkg.latestVersion ?? ""
   );
   const admin = said.admin && answerFor(said.admin, half);
-  // Both answered and still here: why, for the one whose space it is.
+  // Both answered and still here: why, for the one whose space it is. One that
+  // only waits for their setup says that instead (`waitsForSetup`).
   const unfinished =
-    admin && !said.owner ? await whyUnfinished(input.workspaceId) : null;
+    admin && !said.owner && !plan.waitsForSetup
+      ? await whyUnfinished(input.workspaceId)
+      : null;
   return {
     ...plan,
     ...(unfinished ? { unfinished } : {}),
