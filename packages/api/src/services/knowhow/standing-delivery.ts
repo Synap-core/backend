@@ -227,7 +227,10 @@ export interface StandingSent {
 /**
  * The served stamps of one agent, read on its most frequent way: `prompt`,
  * else `run`, else the start of work (every other channel together). The time
- * and versions are that way's alone. Never stamped: the start of work.
+ * and versions are that way's alone. A frequent way counts only while it is
+ * current: once another channel sent different words after it, the bridge or
+ * worker is taken as gone and the start of work speaks. Never stamped: the
+ * start of work.
  */
 export async function readStandingSent(
   agentUserId: string
@@ -240,10 +243,20 @@ export async function readStandingSent(
     })
     .from(agentStandingServed)
     .where(eq(agentStandingServed.agentUserId, agentUserId));
+  const current = (c: "prompt" | "run") => {
+    const own = rows.find((r) => r.channel === c);
+    return (
+      !!own &&
+      !rows.some(
+        (r) =>
+          r.channel !== c &&
+          r.servedAt > own.servedAt &&
+          r.version !== own.version
+      )
+    );
+  };
   const sentBy: ReachSentBy =
-    (["prompt", "run"] as const).find((c) =>
-      rows.some((r) => r.channel === c)
-    ) ?? "session-start";
+    (["prompt", "run"] as const).find(current) ?? "session-start";
   const used =
     sentBy === "session-start"
       ? rows

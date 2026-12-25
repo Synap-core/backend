@@ -567,6 +567,35 @@ describe("an agent that connects from outside: sent its rules at start", () => {
     }
   });
 
+  it("a bridge or worker stamp stops counting once newer words went out another way", async () => {
+    h.personality = null;
+    const stamp = (channel: string, version: string, served: string) =>
+      h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, $2, $3, $4)`,
+        [OUTSIDE, channel, version, served]
+      );
+    try {
+      await h.client!.exec(`delete from agent_standing_served`);
+      await stamp("prompt", "v1", "2099-01-01T00:00:00.000Z");
+      // The same words again at start: the bridge still holds them.
+      await stamp("orient", "v1", "2099-01-02T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({ sentBy: "prompt" });
+      // New words at start, none by the bridge since: it is gone.
+      await stamp("session-start", "v2", "2099-01-05T00:00:00.000Z");
+      expect(
+        await readAgentReach({ viewerUserId: PERSON, agentUserId: OUTSIDE })
+      ).toMatchObject({
+        sentBy: "session-start",
+        lastSentAt: "2099-01-05T00:00:00.000Z",
+      });
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
   it("the agent the pod runs is never said to be sent anything", async () => {
     const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
     expect(r.lastSentAt).toBeUndefined();
