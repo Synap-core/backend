@@ -1448,22 +1448,6 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: false,
   },
-  // Owed with the claim that makes it the first (`delivery-settings.ts`, api).
-  WORKSPACE_FIRST_POSTED_OUTSIDE: {
-    type: "workspace.first_posted_outside.completed",
-    label: "First AI post to an outside channel",
-    domain: "Workspaces",
-    description:
-      "An AI post of a space went to an outside channel for the first time.",
-    subject: { type: "workspace", id: "the space" },
-    payload: P.WorkspaceFirstPostedOutsidePayload,
-    source: "pod",
-    class: "fact",
-    reach: "fan-out",
-    // What the AI wrote: listed subscriptions only.
-    webhookOptIn: true,
-    waitable: false,
-  },
   WORKSPACE_DELETED: {
     type: "workspace.delete.completed",
     label: "Space deleted",

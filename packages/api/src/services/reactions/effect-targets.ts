@@ -16,7 +16,6 @@ import {
   isNull,
   playbookRuns,
   projectTracks,
-  workspaces,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import type { ExpectedOutput } from "@synap/playbooks";
@@ -57,12 +56,8 @@ export function slotNamed(
   );
 }
 
-/** What a notice may be about: a thing a door moves, or a space. */
-export type NoticeTarget =
-  EffectTarget | { subjectType: "workspace"; subjectId: string };
-
 export async function readEffectTarget(
-  target: NoticeTarget
+  target: EffectTarget
 ): Promise<EffectTargetFacts | null> {
   switch (target.subjectType) {
     case "entity": {
@@ -165,20 +160,6 @@ export async function readEffectTarget(
             ownerUserId: row.userId,
             workspaceId: row.workspaceId,
             name: slot.label?.trim() || null,
-          }
-        : null;
-    }
-    case "workspace": {
-      const [row] = await db
-        .select({ ownerId: workspaces.ownerId, name: workspaces.name })
-        .from(workspaces)
-        .where(eq(workspaces.id, target.subjectId))
-        .limit(1);
-      return row
-        ? {
-            ownerUserId: row.ownerId,
-            workspaceId: target.subjectId,
-            name: row.name?.trim() || null,
           }
         : null;
     }
