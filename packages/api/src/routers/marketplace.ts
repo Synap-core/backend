@@ -113,6 +113,7 @@ import {
   requiredAcknowledgements,
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
+import { kindsInTheWaySay } from "../services/template-apply/kinds-in-the-way.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import {
@@ -1155,6 +1156,9 @@ export const marketplaceRouter = router({
         if (!report.ok) {
           blockers.push(
             "This package would not apply cleanly to your pod — see the conflicts below."
+          );
+          blockers.push(
+            ...(await kindsInTheWaySay(report.profiles.conflicts, ctx.userId))
           );
         }
       }

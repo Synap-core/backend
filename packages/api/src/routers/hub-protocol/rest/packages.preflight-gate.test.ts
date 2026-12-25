@@ -107,6 +107,17 @@ vi.mock("../../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: (...a: unknown[]) => mockCheckPermission(...a),
 }));
 
+// What the type holds is read from the pod: `kinds-in-the-way.pglite.test.ts`.
+vi.mock("../../../services/template-apply/kinds-in-the-way.js", async () => {
+  const { kindConflictSays } =
+    await import("../../../services/template-apply/kind-conflict-says.js");
+  return {
+    kindsInTheWaySay: async (
+      conflicts: Parameters<typeof kindConflictSays>[0][]
+    ) => conflicts.map((c) => kindConflictSays(c)),
+  };
+});
+
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 // The one-space verdict reads the DB; it is proven on PGlite
