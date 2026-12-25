@@ -94,6 +94,20 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 
+vi.mock("../../services/presence/mode.js", async () =>
+  (
+    await import("../../services/presence/__tests__/mode-double.js")
+  ).presenceModeDouble()
+);
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  logEvent: vi.fn(async () => undefined),
+}));
+vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
+}));
+
 import {
   EntityRepository,
   eq,
@@ -108,6 +122,7 @@ import { computeCanReviewApproval } from "../proposals/review-authority.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { entitiesRouter } from "../entities.js";
+import { proposalsRouter } from "../proposals.js";
 
 const OWNER = randomUUID();
 const EDITOR = randomUUID();
@@ -251,14 +266,19 @@ const AS_MADE = {
 };
 
 /** Each from a space of their own: the door refuses a space one is not in. */
-const as = async (userId: string, agentUserId?: string, lens?: string) =>
+const as = async (userId: string, agentUserId?: string, lens?: string | null) =>
   entitiesRouter.createCaller({
     db: await h.init(),
     authenticated: true,
     userId,
     workspaceId:
-      lens ??
-      (userId === OUTSIDER ? ELSEWHERE : userId === ADMIN ? POD : MONEY),
+      lens !== undefined
+        ? lens
+        : userId === OUTSIDER
+          ? ELSEWHERE
+          : userId === ADMIN
+            ? POD
+            : MONEY,
     ...(agentUserId ? { agentUserId } : {}),
   } as never);
 const change = { title: "Invoice 12b", properties: { amount: 250 } };
@@ -293,6 +313,17 @@ const approve = async (proposal: Proposal, userId: string) => {
     async () => undefined
   );
 };
+
+/** `userId` says yes at the door a person uses. */
+const approveAtDoor = async (proposalId: string, userId: string) =>
+  proposalsRouter
+    .createCaller({
+      db: await h.init(),
+      authenticated: true,
+      userId,
+      workspaceId: null,
+    } as never)
+    .approve({ proposalId });
 
 const PEOPLE = [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN];
 /** Everybody the pod lets decide this request, asked as the approve door does. */
@@ -587,7 +618,7 @@ describe("a record kept in no space, filed in a shared project", () => {
   const agentAt = async (
     door: Door,
     id: string,
-    [person, agent, lens]: readonly [string, string, string]
+    [person, agent, lens]: readonly [string, string, string | null]
   ): Promise<Asked> => {
     if (door === "restore")
       await q(`update entities set deleted_at = now() where id = $1`, [id]);
@@ -637,7 +668,11 @@ describe("a record kept in no space, filed in a shared project", () => {
       if (door !== "restore") expect(out.message).toContain("Only Olive can");
       expect(did[door]((await whole(id)) as never)).toBe(false);
       expect(await mayDecide(out.proposalId!)).toContain(OWNER);
-      await approve(await proposalOf(out.proposalId!), OWNER);
+      // Whoever's agent asked does not say yes to it.
+      await expect(approveAtDoor(out.proposalId!, EDITOR)).rejects.toThrow();
+      expect(did[door]((await whole(id)) as never)).toBe(false);
+      await approveAtDoor(out.proposalId!, OWNER);
+      expect((await proposalOf(out.proposalId!)).status).toBe("approved");
       expect(did[door]((await whole(id)) as never)).toBe(true);
     }
   );
@@ -649,6 +684,17 @@ describe("a record kept in no space, filed in a shared project", () => {
       const had = await requests();
       await expect(agentAt(door, id, inTeam)).rejects.toThrow(ownersOnly);
       expect(await requests()).toBe(had);
+    }
+  );
+
+  it.each(DOORS)(
+    "an agent's %s asked from no space is refused, and nothing is filed",
+    async (door) => {
+      const id = await filed();
+      const had = await requests();
+      await expect(agentAt(door, id, [EDITOR, AGENT, null])).rejects.toThrow();
+      expect(await requests()).toBe(had);
+      expect(did[door]((await whole(id)) as never)).toBe(false);
     }
   );
 
@@ -786,6 +832,16 @@ describe("a record kept in no space, filed in a shared project", () => {
         await expect(editor.update({ id, properties })).rejects.toThrow(
           ownersOnly
         );
+      // Their agent's wish to lift it waits for the owner.
+      const asked = (await runWithActingAgent(AGENT, async () =>
+        (await as(EDITOR, AGENT, TEAM)).update({
+          id,
+          properties: { doNotContact: false },
+          agentUserId: AGENT,
+          source: "agent",
+        })
+      )) as Asked;
+      expect(asked.status).toBe("proposed");
       expect(await fields(id)).toEqual(noted);
       await (
         await as(OWNER)
