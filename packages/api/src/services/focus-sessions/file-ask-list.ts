@@ -7,6 +7,7 @@
 
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  askPromptOf,
   askCauseKeyOf,
   isDeclinedAnswer,
   normalizeAskSubjectKey,
@@ -678,14 +679,15 @@ function questionWords(text: unknown): string {
   return norm(text)
     .replace(/^check:\s*/, "")
     .replace(/\s+/g, " ")
-    .replace(/[\s?!.]+$/, "");
+    .replace(/(?<![\s?!.])[\s?!.]+$/, "");
 }
 
-/** What a slot asks, in words: its label and a confirm's prompt. */
+/** What a slot asks, in words: its label and the ask's own prompt. */
 function wordsOf(o: ExpectedOutput): string[] {
-  const ask = o.ask as Ask | undefined;
-  const prompt = ask?.mode === "confirm" ? ask.prompt : undefined;
-  return [questionWords(o.label), questionWords(prompt)].filter(Boolean);
+  return [
+    questionWords(o.label),
+    questionWords(askPromptOf(o.ask as Ask)),
+  ].filter(Boolean);
 }
 
 /**
