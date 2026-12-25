@@ -24,6 +24,7 @@ import {
   type YjsRoomApplyRequest,
   type YjsRoomStateReply,
 } from "@synap/events/realtime-schemas";
+import { writeAsReferences } from "./whiteboard-room-references.js";
 import { whiteboardLoadFailure } from "./whiteboard-room-state.js";
 export {
   validateEmitPayload,
@@ -565,7 +566,9 @@ async function handleYjsRestore(req: IncomingMessage, res: ServerResponse) {
     }
 
     const stateBuffer = Buffer.from(state, "base64");
-    Y.applyUpdate(doc, new Uint8Array(stateBuffer));
+    writeAsReferences(doc, () =>
+      Y.applyUpdate(doc, new Uint8Array(stateBuffer))
+    );
     console.log(`[Bridge] Restored Yjs state for room: ${roomId}`);
 
     res.writeHead(200, { "Content-Type": "application/json" });

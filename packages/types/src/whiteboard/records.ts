@@ -20,6 +20,7 @@
  * stored in boards; renaming any of them orphans every board that holds it.
  */
 
+import { cellReference } from "./references.js";
 import { indexAbove, isValidIndexKey } from "./fractional-index.js";
 import type {
   AutomationEmbedMode,
@@ -574,15 +575,6 @@ function json<T extends Rec>(record: T): T {
   ) as T;
 }
 
-/** What a cell shape carries beside its instance: its page's id, when it has one. */
-function cellReference(sourceDocumentId: unknown): string {
-  return JSON.stringify(
-    typeof sourceDocumentId === "string" && sourceDocumentId
-      ? { sourceDocumentId }
-      : {}
-  );
-}
-
 /** Grow a new frame to hold its direct children, with padding. */
 function fitFrameToChildren(frame: BoardRecord, records: BoardRecord[]): void {
   let w = 0;
@@ -883,7 +875,7 @@ export function buildPlacementRecords(
               h: props.h,
               cellInstanceId: slide.cellInstanceId,
               cellKey: HTML_CELL_KEY,
-              cellProps: cellReference(slide.sourceDocumentId),
+              cellProps: cellReference(slide, HTML_CELL_KEY),
             },
             baseMeta(),
             artboardId,
@@ -913,12 +905,9 @@ export function buildPlacementRecords(
             h: size.h,
             entityId: resource.entityId,
             entityType: resource.entityType ?? "entity",
+            // The reference only: its name and fields are read by id.
             profileId: resource.profileId ?? null,
-            title: resource.title ?? "Untitled",
-            properties: resource.properties ?? {},
-            status: resource.status ?? "active",
             progress: 0,
-            updatedAt: resource.updatedAt,
           },
           {
             ...(fit ? { [BOARD_PLACEMENT_META_KEYS.fitToMedia]: true } : {}),
@@ -966,7 +955,7 @@ export function buildPlacementRecords(
         )
       );
     } else if (resource.kind === "board") {
-      // synap-app `BoardCardShape` props: { w, h, viewId, title? }.
+      // synap-app `BoardCardShape` props; the other board's name is read live.
       records.push(
         shape(
           id,
@@ -977,7 +966,6 @@ export function buildPlacementRecords(
             w: size.w,
             h: size.h,
             viewId: resource.viewId,
-            ...(resource.title ? { title: resource.title } : {}),
           },
           baseMeta()
         )
@@ -996,7 +984,6 @@ export function buildPlacementRecords(
             cellInstanceId: "",
             cellKey: DOCUMENT_CELL_KEY,
             cellProps: JSON.stringify({ documentId: resource.documentId }),
-            title: resource.title ?? "",
           },
           baseMeta()
         )
@@ -1031,7 +1018,7 @@ export function buildPlacementRecords(
             cellInstanceId: resource.cellInstanceId,
             cellKey: resource.cellKey ?? "",
             // The instance holds its own name and settings.
-            cellProps: cellReference(resource.props?.sourceDocumentId),
+            cellProps: cellReference(resource.props, resource.cellKey),
           },
           baseMeta()
         )

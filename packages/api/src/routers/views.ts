@@ -23,6 +23,10 @@ import { viewsShownWhere } from "../services/extensions/hidden.js";
 import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
+  isStorageObjectNotFound,
+  keepBoardOriginal,
+} from "@synap/storage/interface";
+import {
   db,
   eq,
   and,
@@ -92,7 +96,13 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { boardPlaceOf, boardRoomId } from "@synap-core/types/whiteboard";
+import {
+  boardBodyHoldsCopies,
+  boardContentReferences,
+  boardPlaceOf,
+  boardRoomId,
+  readStoredBoardBody,
+} from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -527,6 +537,29 @@ const owedOf = (fact: EchoReceipt) => ({
 });
 
 /**
+ * Before a whole-board write replaces the stored file: a file that still holds
+ * the names of what is placed on it is kept aside, once.
+ */
+async function keepOriginalOfBoard(storageKey: string): Promise<void> {
+  let stored: Buffer;
+  try {
+    stored = await storage.downloadBuffer(storageKey);
+  } catch (error) {
+    if (isStorageObjectNotFound(error)) return;
+    throw error;
+  }
+  if (boardBodyHoldsCopies(stored.toString("utf-8")))
+    await keepBoardOriginal(storage, storageKey, stored);
+}
+
+/** A board's content as it is stored and served: references only. */
+function servedViewContent(type: string, content: unknown): unknown {
+  return getViewCategory(type) === "canvas"
+    ? boardContentReferences(content)
+    : content;
+}
+
+/**
  * Refuse a whole-board write when the board changed since the caller read it:
  * its content version now (the open room's records first, else the saved
  * file, `loadBoardRecords`) must be `base`. A board whose content cannot be
@@ -858,7 +891,9 @@ export const viewsRouter = router({
       let docId: string | null = null;
       if (category === "canvas") {
         const initialContent = input.initialContent || {};
-        const contentStr = JSON.stringify(initialContent);
+        const contentStr = JSON.stringify(
+          servedViewContent(input.type, initialContent)
+        );
         const contentBuffer = Buffer.from(contentStr, "utf-8");
 
         const ext = "json";
@@ -1232,7 +1267,7 @@ export const viewsRouter = router({
         }
       }
 
-      return { view, content };
+      return { view, content: servedViewContent(view.type, content) };
     }),
 
   /**
@@ -1314,7 +1349,12 @@ export const viewsRouter = router({
           }
         }
 
-        return { view, content, entities: [], relations: [] };
+        return {
+          view,
+          content: servedViewContent(view.type, content),
+          entities: [],
+          relations: [],
+        };
       }
 
       // Structured views: Execute query from new query structure
@@ -1727,10 +1767,13 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(input.content);
+        const contentStr = JSON.stringify(
+          servedViewContent(view.type, input.content)
+        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),
@@ -2036,6 +2079,19 @@ export const viewsRouter = router({
         });
       }
 
+      // What is stored, read back as the next read will: its version is the
+      // base of the caller's next write. A store no read could open is refused.
+      const contentStr = JSON.stringify(servedViewContent(view.type, content));
+      let written: Record<string, unknown>;
+      try {
+        written = readStoredBoardBody(JSON.parse(contentStr)).records;
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The store is not a board's: ${(error as Error).message}. Nothing was written.`,
+        });
+      }
+
       // Save content to storage + create version snapshot
       let doc = null;
       let newVersion = 0;
@@ -2045,10 +2101,9 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(content);
-
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),
@@ -2114,7 +2169,7 @@ export const viewsRouter = router({
         viewId: view.id,
         version: newVersion, // Return the new version
         // The board's content version now: the base of the next write.
-        contentVersion: boardContentVersion(input.store ?? {}),
+        contentVersion: boardContentVersion(written),
         broadcastSuccess,
         status: "updated",
       };
