@@ -108,7 +108,6 @@ import {
   type HostConnectRequest,
 } from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
-import { podAdminUrl } from "../../utils/pod-admin-origin.js";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
 import { freezeChartEmbeds } from "../document-charts/freeze-chart-embeds.js";
@@ -630,8 +629,7 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
 
   let availableWorkspaces:
-    | Array<{ id: string; name: string; description?: string }>
-    | undefined;
+    Array<{ id: string; name: string; description?: string }> | undefined;
   try {
     const { workspaces, workspaceMembers } = await import("@synap/database");
     const { isDomainHomeWorkspace } =
@@ -3619,9 +3617,7 @@ async function storedEntityKind(entityId: string): Promise<string | null> {
 async function resolveSendTarget(
   userId: string,
   provider: string | undefined,
-  accountId: string | undefined,
-  /** An agent, an app or an automation asks: its message can be kept. */
-  asked = false
+  accountId: string | undefined
 ): Promise<{ provider: string; accountId: string | null }> {
   const rows = await db
     .select({
@@ -3668,9 +3664,7 @@ async function resolveSendTarget(
     code: "BAD_REQUEST",
     message:
       connected.length === 0
-        ? asked
-          ? "Nothing was sent or kept: no messaging account is connected, and the message names no tool. Run it again with `provider` (email, linkedin…): it is then kept as a request the person can approve later."
-          : "No messaging account is connected: connect one in Sources first."
+        ? "No messaging account is connected: connect one first."
         : "You have several connected accounts: name the one to send from (accountId, see messaging.accounts).",
   });
 }
@@ -3739,8 +3733,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     const target = await resolveSendTarget(
       ctx.userId,
       input.provider,
-      input.accountId,
-      !!agentUserId || mustPropose
+      input.accountId
     );
     accountId = target.accountId;
     // The person's channel exists from the first draft (founder decision 2).
@@ -3841,10 +3834,6 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     ...(result.proposalId ? { proposalId: result.proposalId } : {}),
     // Filed but not sendable yet (not a connection): kept, never refused.
     ...(result.held ? { held: result.held } : {}),
-    // Where the person connects the account it waits for.
-    ...(result.held?.errorClass === "no_connection"
-      ? { connectUrl: podAdminUrl("/sources/add") }
-      : {}),
     ...(result.error ? { error: result.error } : {}),
     ...(result.errorClass ? { errorClass: result.errorClass } : {}),
     ...(result.enableProposal ? { enableProposal: result.enableProposal } : {}),
