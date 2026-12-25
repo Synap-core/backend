@@ -31,10 +31,13 @@ import {
 } from "@synap/database";
 import {
   readPlaybookLessons,
+  readPlaybookParams,
   readStageLessons,
   readWhatWorked,
   type PlaybookStage,
+  type SlotAsk,
 } from "@synap/playbooks";
+import { askPromptOf } from "@synap-core/types/ask";
 import {
   guidanceSnapshotOf,
   guidanceUnavailableText,
@@ -46,6 +49,7 @@ import {
   type GuidanceOverride,
 } from "./playbook-guidance.js";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
+import { stageEndAskSchema } from "../../schemas/playbook-stage.js";
 import { trialStampOf, type TrialSessionStamp } from "@synap/capability-gate";
 
 const logger = createLogger({ module: "playbooks/playbook-method" });
@@ -118,13 +122,116 @@ export function buildLearnedSection(metadata: unknown): string {
 export const STANDING_LEAD =
   "When this run last tried to move its record (read where it stands now before you act on this):";
 
+/** The heading of the playbook's own main text at a door that binds one. */
+export const PLAYBOOK_MAIN_TEXT_HEADING = "## How this playbook works";
+/** Room for it beside the rest of a start's reply (`REPLY_CAP_CHARS`). */
+export const PLAYBOOK_MAIN_TEXT_MAX = 6_000;
+
+/**
+ * The playbook's main text (`goalTemplate`, rendered), for an agent that came
+ * with a goal of its own. Longer than its room, it says how much is left out
+ * and the exact call that reads all of it: never cut in silence. "" when the
+ * playbook has none, or it only repeats its name.
+ */
+export function buildMainTextSection(
+  playbookId: string,
+  playbookName: string,
+  text: string
+): { text: string; leftOut?: string } {
+  const whole = text.trim();
+  if (!whole || whole === playbookName.trim()) return { text: "" };
+  const head = `${PLAYBOOK_MAIN_TEXT_HEADING}\nYour session's goal says what you are asked for; this says how it is done here. Where the two differ on a rule or on who decides, follow this and say so.`;
+  if (whole.length <= PLAYBOOK_MAIN_TEXT_MAX)
+    return { text: `${head}\n\n${whole}` };
+  const room = whole.slice(0, PLAYBOOK_MAIN_TEXT_MAX);
+  const at = Math.max(room.lastIndexOf("\n"), room.lastIndexOf(". ") + 1);
+  const shown = room
+    .slice(0, at > PLAYBOOK_MAIN_TEXT_MAX / 2 ? at : room.length)
+    .trimEnd();
+  const leftOut = `${whole.length - shown.length} of ${whole.length} characters of the main text left out. Read the rest before you begin: synap_list_playbooks { playbookId: "${playbookId}" }, field goalTemplate.`;
+  return { text: `${head}\n\n${shown}\n\n[${leftOut}]`, leftOut };
+}
+
+/** The heading of the steps' questions, for an agent whose turns the pod does not end. */
+export const PLAYBOOK_ASKS_HEADING = "## What you ask the person yourself";
+
+/**
+ * A step can declare a question to the person (`endAsk`). The pod raises it
+ * only for a run whose turns it ends (`settleStageEndAsk`); a main text written
+ * for such a run says "stop there: the pod asks". Nobody asks for an agent that
+ * started the playbook itself, so it is told to. "" when no step has one.
+ */
+export function buildOwnAsksSection(stages: readonly PlaybookStage[]): string {
+  const asks = stages.flatMap((stage) => {
+    const parsed = stageEndAskSchema.safeParse(stage?.endAsk);
+    if (!parsed.success) return [];
+    const { label, why, ask } = parsed.data;
+    const said = askPromptOf(ask as SlotAsk);
+    const options =
+      ask.mode === "choose" && ask.options?.length
+        ? ` Options: ${ask.options.map((o) => o.label).join(" / ")}.`
+        : "";
+    return [
+      `- When "${stage.name}" is done: ${label}.${why ? ` ${why}` : ""}${said ? ` ${said}` : ""}${options}`,
+    ];
+  });
+  if (asks.length === 0) return "";
+  return [
+    PLAYBOOK_ASKS_HEADING,
+    "In this session the pod does not ask these by itself, also where the text above says it does. Ask the person yourself, each once, then wait for the answer:",
+    ...asks,
+  ].join("\n");
+}
+
+/**
+ * The main text with this session's own values in it: what it was given for
+ * the playbook's params, its subject by name. One nobody answered reads as not
+ * given yet, never as an empty gap or a `{placeholder}`. THROWS on a failed
+ * read.
+ */
+async function renderMainText(input: {
+  playbook: { id: string; goalTemplate: string; params: unknown };
+  userId: string;
+  metadata: Record<string, unknown>;
+  subjectEntityId?: string | null;
+}): Promise<string> {
+  const { playbook, userId, metadata, subjectEntityId } = input;
+  const {
+    RUN_PARAMS_METADATA_KEY,
+    renderSubjectParamValues,
+    resolveGoal,
+    visibleObjectName,
+  } = await import("./playbook-lifecycle.js");
+  const db = await getDb();
+  const declared = readPlaybookParams(playbook.params);
+  const given =
+    (metadata[RUN_PARAMS_METADATA_KEY] as
+      Record<string, unknown> | undefined) ?? {};
+  const values = renderSubjectParamValues(
+    declared,
+    { ...given },
+    subjectEntityId
+      ? {
+          id: subjectEntityId,
+          title: await visibleObjectName(db, userId, subjectEntityId),
+        }
+      : null
+  );
+  for (const p of declared) {
+    if (values[p.name] === undefined || values[p.name] === null)
+      values[p.name] = `${p.label ?? p.name}: not given yet`;
+  }
+  return resolveGoal(playbook.goalTemplate, values, playbook.id);
+}
+
 /**
  * THE renderer. Sections, in order, each omitted when empty: the context
  * skill ("how to run this playbook"), the rules this playbook follows (the
  * rendered guidance section, {@link loadMethodGuidance}), what earlier runs
  * of the whole playbook taught ({@link buildLearnedSection}), the `body` (the
- * executor's goal block; the MCP doors pass none, the agent already holds its
- * goal), the current stage. Joined by one blank line.
+ * executor's goal block; at the MCP doors the playbook's main text,
+ * {@link buildMainTextSection}: the goal the agent holds there is its own, not
+ * the playbook's), the current stage. Joined by one blank line.
  */
 export function renderPlaybookMethod(input: {
   contextSkill?: string | null;
@@ -388,6 +495,8 @@ export type BoundPlaybookMethod =
       stageKey: string | null;
       /** The rendered method; "" when the playbook declares none. */
       text: string;
+      /** What of the method is NOT in `text`, and the call that reads it. */
+      leftOut?: string;
     }
   | { status: "unavailable"; playbookId: string; error: string };
 
@@ -408,12 +517,19 @@ export async function loadBoundPlaybookMethod(input: {
   subjectEntityId?: string | null;
   /** The session: what its start found out about the subject is said here. */
   sessionId?: string | null;
+  /**
+   * The pod bound it from facts and says so in one line (d01–d03): the main
+   * text alone, without the sections that line stands for.
+   */
+  mainTextOnly?: boolean;
 }): Promise<BoundPlaybookMethod> {
   try {
     const db = await getDb();
     const [playbook] = await db
       .select({
         name: playbooks.name,
+        goalTemplate: playbooks.goalTemplate,
+        params: playbooks.params,
         stages: playbooks.stages,
         metadata: playbooks.metadata,
       })
@@ -435,6 +551,50 @@ export async function loadBoundPlaybookMethod(input: {
           ? playbook.stages
           : []
     ) as PlaybookStage[];
+    const [session] = input.sessionId
+      ? await db
+          .select({ metadata: focusSessions.metadata })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, input.sessionId))
+          .limit(1)
+      : [];
+    const metadata = (session?.metadata ?? {}) as Record<string, unknown>;
+    const main = buildMainTextSection(
+      input.playbookId,
+      playbook.name,
+      await renderMainText({
+        playbook: {
+          id: input.playbookId,
+          goalTemplate: playbook.goalTemplate ?? "",
+          params: playbook.params,
+        },
+        userId: input.userId,
+        metadata,
+        subjectEntityId: input.subjectEntityId,
+      })
+    );
+    // A launched run carries its prompt from birth, and the pod ends its
+    // turns: there it asks (`settleStageEndAsk`).
+    const { RUN_PROMPT_METADATA_KEY } = await import("./playbook-lifecycle.js");
+    const podAsks = RUN_PROMPT_METADATA_KEY in metadata;
+    const body = [main.text, podAsks ? "" : buildOwnAsksSection(stages)]
+      .filter((s) => s.length > 0)
+      .join("\n\n");
+    if (input.mainTextOnly) {
+      return {
+        status: "ok",
+        playbookId: input.playbookId,
+        playbookName: playbook.name,
+        stageKey: input.stageKey,
+        text: body,
+        leftOut: [
+          main.leftOut,
+          `Only the main text is here. Its steps, criteria and rules: synap_list_playbooks { playbookId: "${input.playbookId}" }.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }
     const stage = input.stageKey
       ? (stages.find((s) => s?.key === input.stageKey) ?? null)
       : null;
@@ -450,10 +610,12 @@ export async function loadBoundPlaybookMethod(input: {
       playbookId: input.playbookId,
       playbookName: playbook.name,
       stageKey: input.stageKey,
+      ...(main.leftOut ? { leftOut: main.leftOut } : {}),
       text: renderPlaybookMethod({
         contextSkill,
         guidance: guidance.text,
         learned: buildLearnedSection(playbook.metadata),
+        body,
         stage,
         standing: await loadStartStanding(input.sessionId, (obj, msg) =>
           logger.warn(obj, msg)

@@ -86,7 +86,13 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { createFocusSession } from "../create-session.js";
 import { updateFocusSession } from "../update-session.js";
-import { loadBoundPlaybookMethod } from "../../playbooks/playbook-method.js";
+import { sessionHandlers } from "../../../routers/mcp/handlers/session.js";
+import {
+  loadBoundPlaybookMethod,
+  PLAYBOOK_ASKS_HEADING,
+  PLAYBOOK_MAIN_TEXT_HEADING,
+  PLAYBOOK_MAIN_TEXT_MAX,
+} from "../../playbooks/playbook-method.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -416,5 +422,180 @@ describe("start_session with templateId — the playbook's criteria and the sess
     ).rejects.toThrow(
       /would give this session 25 criteria; a session stores at most 24/
     );
+  });
+});
+
+/**
+ * Finding 277d7986: an agent must bring a goal of its own to this door, and
+ * the reply gave it the current stage only. The playbook's main text, where its
+ * rules stand, was in no reply. Through the real MCP door.
+ */
+describe("synap_start_session hands over the playbook's main text", () => {
+  const LEAD = randomUUID();
+  const QUALIFY = randomUUID();
+  const LONG = randomUUID();
+  const DROP_RULE = "DROP: write their reason; that move is the person's.";
+  const LINE = "One more rule that must be read to the end. ";
+
+  beforeAll(async () => {
+    await q(
+      `insert into entities (id, user_id, type, title, properties) values ($1,$2,'company','Dupin SARL','{}'::jsonb)`,
+      [LEAD, USER]
+    );
+    for (const [id, name, text] of [
+      [
+        QUALIFY,
+        "Qualify a lead",
+        `Qualify this lead ({lead}), in the tone {tone}. Stop there: the pod asks the person. ${DROP_RULE}`,
+      ],
+      [LONG, "A long one", LINE.repeat(200)],
+    ])
+      await q(
+        `insert into playbooks
+           (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+         values ($1, null, $2, $3, $4, 'is-agent', $5::jsonb, '[]'::jsonb, '[]'::jsonb, $6::jsonb, 1, 'active', now(), now())`,
+        [
+          id,
+          USER,
+          name,
+          text,
+          JSON.stringify([
+            { key: "research", name: "Research", goal: "Verify the facts." },
+            {
+              key: "score",
+              name: "Score",
+              endAsk: {
+                label: "Pursue, nurture or drop",
+                why: "The lead is scored.",
+                ask: {
+                  mode: "choose",
+                  options: [
+                    { label: "Pursue", value: "pursue" },
+                    { label: "Drop", value: "drop" },
+                  ],
+                },
+              },
+            },
+          ]),
+          JSON.stringify([
+            { name: "lead", type: "entity", label: "Lead", required: false },
+            { name: "tone", type: "text", label: "Tone" },
+          ]),
+        ]
+      );
+  });
+
+  const call = async (args: Record<string, unknown>) => {
+    const reply = await sessionHandlers.synap_start_session!({
+      toolName: "synap_start_session",
+      args: { goal: `Look at Dupin ${randomUUID()}`, ...args },
+      userId: USER,
+      apiKeyScopes: ["mcp.read", "mcp.write"],
+      caller: {},
+      lensCaller: {},
+      workspaceAccessible: true,
+    } as never);
+    return JSON.parse((reply.content![0] as { text: string }).text) as {
+      status: string;
+      binding?: string;
+      session: { id: string };
+      method?: { status: string; text: string; leftOut?: string };
+    };
+  };
+  const OWN_OUTCOMES = {
+    expectedOutputs: [{ kind: "document", label: "My own note" }],
+    criteria: [
+      { key: "mine", statement: "My own check", check: { kind: "human" } },
+    ],
+  };
+
+  it.each([
+    ["the caller's own goal", {}],
+    ["their own goal and outcomes", OWN_OUTCOMES],
+  ])("with %s, its rules and its values stand in the reply", async (_, own) => {
+    const goal = `Look at Dupin ${randomUUID()}`;
+    const r = await call({
+      goal,
+      templateId: QUALIFY,
+      subjectEntityId: LEAD,
+      params: { lead: LEAD },
+      ...own,
+    });
+    expect(r.status).toBe("created");
+    expect(r.method!.status).toBe("ok");
+    const { text } = r.method!;
+    expect(text).toContain(PLAYBOOK_MAIN_TEXT_HEADING);
+    expect(text).toContain("Qualify this lead (Dupin SARL)");
+    expect(text).toContain("in the tone Tone: not given yet");
+    expect(text).toContain(DROP_RULE);
+    // Before the current stage, once, and the goal stays the caller's.
+    expect(text.indexOf(DROP_RULE)).toBeLessThan(
+      text.indexOf("## Current stage: Research")
+    );
+    expect(text.split(DROP_RULE)).toHaveLength(2);
+    const { rows } = await q<{ goal: string }>(
+      `select goal from focus_sessions where id = $1`,
+      [r.session.id]
+    );
+    expect(rows[0]!.goal).toBe(goal);
+  });
+
+  // The pod raises a step's question only for a run it launched.
+  it("the step's question is the agent's to ask, once; not where the pod asks it", async () => {
+    const r = await call({ templateId: QUALIFY, subjectEntityId: LEAD });
+    const { text } = r.method!;
+    expect(text.split(PLAYBOOK_ASKS_HEADING)).toHaveLength(2);
+    expect(text).toContain(
+      `When "Score" is done: Pursue, nurture or drop. The lead is scored.`
+    );
+    expect(text).toContain("Options: Pursue / Drop.");
+    expect(text.indexOf(PLAYBOOK_ASKS_HEADING)).toBeGreaterThan(
+      text.indexOf("the pod asks the person")
+    );
+
+    await q(
+      `update focus_sessions set metadata = metadata || '{"prompt":"as launched"}'::jsonb where id = $1`,
+      [r.session.id]
+    );
+    const worked = await loadBoundPlaybookMethod({
+      playbookId: QUALIFY,
+      stageKey: null,
+      userId: USER,
+      sessionId: r.session.id,
+    });
+    if (worked.status !== "ok") throw new Error(worked.status);
+    expect(worked.text).toContain(DROP_RULE);
+    expect(worked.text).not.toContain(PLAYBOOK_ASKS_HEADING);
+  });
+
+  it("one longer than its room says what is left out and how to read it", async () => {
+    const { text, leftOut } = (await call({ templateId: LONG })).method!;
+    expect(text).toContain(`[${leftOut}]`);
+    const [, left, all] = /(\d+) of (\d+) characters/.exec(leftOut!)!;
+    expect(Number(all)).toBe(LINE.repeat(200).trim().length);
+    expect(text.split(LINE.trim()).length - 1).toBe(
+      Math.round((Number(all) - Number(left)) / LINE.length)
+    );
+    expect(Number(all) - Number(left)).toBeLessThanOrEqual(
+      PLAYBOOK_MAIN_TEXT_MAX
+    );
+    expect(text).toContain(`synap_list_playbooks { playbookId: "${LONG}" }`);
+  });
+
+  it("a session the pod bound by itself has it too, beside its one line", async () => {
+    const parent = await call({ templateId: QUALIFY, subjectEntityId: LEAD });
+    const child = await call({ parentSessionId: parent.session.id });
+    expect(child.binding).toContain("Qualify a lead");
+    expect(child.method!.text).toContain(DROP_RULE);
+    expect(child.method!.text).not.toContain("## Current stage");
+    expect(child.method!.leftOut).toContain(
+      `synap_list_playbooks { playbookId: "${QUALIFY}" }`
+    );
+  });
+
+  it("one that only repeats the playbook's name is not said again", async () => {
+    const { text } = (await call({ templateId: PLAYBOOK })).method!;
+    expect(text).not.toContain(PLAYBOOK_MAIN_TEXT_HEADING);
+    expect(text).toContain(HOW_TO);
   });
 });
