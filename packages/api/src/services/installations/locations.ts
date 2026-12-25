@@ -277,7 +277,7 @@ export async function locationSettingsProblems(input: {
 
 /** `<computer>:<path>`, the library location's spelling, without a trailing slash. */
 function libraryLocationOf(computerName: string, path: string): string {
-  const bare = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const bare = path.length > 1 ? path.replace(/(?<!\/)\/+$/, "") : path;
   return `${computerName}:${bare}`;
 }
 
