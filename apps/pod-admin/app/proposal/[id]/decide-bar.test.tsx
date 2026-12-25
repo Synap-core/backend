@@ -134,7 +134,14 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      list: {
+        useQuery: () => ({
+          data: [{ id: "99999999-9999-4999-8999-999999999999", name: "Sales" }],
+        }),
+      },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
@@ -382,6 +389,111 @@ describe("one pending state for the whole bar", () => {
     render();
     expect(menuProps.always?.onRunningChange).toBeTypeOf("function");
     expect(menuProps.never?.onRunningChange).toBeTypeOf("function");
+  });
+});
+
+describe("a request this person may not decide: why, in place of every button", () => {
+  const SALES = "99999999-9999-4999-8999-999999999999";
+  const refused = (
+    reason: string | null,
+    over: Record<string, unknown> = {}
+  ) => ({
+    ...request("pending"),
+    workspaceId: SALES,
+    viewerCanReview: false,
+    viewerCanReviewReason: reason,
+    ...over,
+  });
+  /** Which of the four verbs a button on the page says. */
+  const verbs = (html: string) => {
+    const said = html
+      .split("<button")
+      .slice(1)
+      .map((b) => text(`<b${b.split("</button>")[0]}`));
+    return [/Approve/, REFUSE_TRIGGER, ALWAYS, NEVER].filter((v) =>
+      said.some((b) => v.test(b))
+    );
+  };
+  const sentence = (html: string) =>
+    text(
+      /<p data-cannot-decide="".*?<\/p>/s.exec(html)?.[0] ?? "(none)"
+    ).trim();
+  const CANNOT = "You can’t decide this request.";
+
+  it.each([
+    [
+      "an admin is needed",
+      "not-authorized: requires admin",
+      {},
+      `${CANNOT} An admin of Sales can.`,
+    ],
+    [
+      "an editor is needed",
+      "not-authorized: requires editor",
+      {},
+      `${CANNOT} An editor of Sales can.`,
+    ],
+    [
+      "only the people of its session",
+      "session-only",
+      {},
+      `${CANNOT} Only people in its session can.`,
+    ],
+    [
+      "a record they cannot open: nobody is promised",
+      "record-only",
+      {},
+      `${CANNOT} It is about something you can’t open.`,
+    ],
+    [
+      "a part that is not shown to them",
+      "not-shown",
+      {},
+      "You can’t decide this request here. It holds something that can’t be shown to you here.",
+    ],
+    ["a reason the page does not know", "something-new", {}, CANNOT],
+    [
+      "a space this person does not hold is never named",
+      "not-authorized: requires admin",
+      { workspaceId: "88888888-8888-4888-8888-888888888888" },
+      CANNOT,
+    ],
+    [
+      "an install may be a pod admin's alone: no space admin is promised",
+      "not-authorized: requires admin",
+      { proposalType: "capability.install" },
+      CANNOT,
+    ],
+  ])("%s", (_name, reason, over, says) => {
+    state.proposal = refused(reason, over);
+    const html = render();
+    expect(sentence(html)).toBe(says);
+    expect(verbs(html)).toEqual([]);
+    expect(text(html)).not.toContain("If you approve");
+  });
+
+  it("CONTROL: one they may decide has its buttons and no such sentence", () => {
+    state.proposal = {
+      ...refused(null),
+      viewerCanReview: true,
+      viewerCanReviewReason: "admin",
+    };
+    const html = render();
+    expect(verbs(html)).toHaveLength(4);
+    expect(html).not.toContain("data-cannot-decide");
+  });
+
+  it("speaks French", () => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = refused("session-only");
+    expect(sentence(render())).toContain(
+      "Vous ne pouvez pas décider cette demande."
+    );
+  });
+
+  it("already decided: nothing about deciding it", () => {
+    state.proposal = { ...refused("session-only"), status: "rejected" };
+    expect(render()).not.toContain("data-cannot-decide");
   });
 });
 

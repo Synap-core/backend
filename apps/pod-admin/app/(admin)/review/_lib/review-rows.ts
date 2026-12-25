@@ -80,6 +80,7 @@ import {
   type SweepMark,
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
+import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
 

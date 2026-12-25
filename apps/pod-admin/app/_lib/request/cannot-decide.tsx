@@ -14,6 +14,7 @@
  * does not know, or a space it cannot name, reads the neutral sentence, never
  * a guess, and never a person's name.
  */
+import { Lock } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import type { TFunction } from "@synap-core/types/i18n";
@@ -32,9 +33,7 @@ export interface UndecidableRequest {
  * The pod said no. An absent verdict is not a no: the buttons stay, and the
  * pod answers.
  */
-export function cannotDecide(p: {
-  viewerCanReview?: boolean | null;
-}): boolean {
+export function cannotDecide(p: { viewerCanReview?: boolean | null }): boolean {
   return p.viewerCanReview === false;
 }
 
@@ -61,6 +60,9 @@ export function whyNotDecide(
 ): string {
   const reason = p.viewerCanReviewReason ?? "";
   if (reason === "session-only") return t("cannotDecide.session");
+  // Neither names who can: the pod does not say it, and a guess would be one.
+  if (reason === "record-only") return t("cannotDecide.record");
+  if (reason === "not-shown") return t("cannotDecide.notShown");
   if (spaceName && !mayLandPodWide(p)) {
     if (reason === "not-authorized: requires admin")
       return t("cannotDecide.admin", { space: spaceName });
@@ -89,9 +91,15 @@ export function CannotDecide({ request }: { request: UndecidableRequest }) {
   return (
     <p
       data-cannot-decide=""
-      className="text-[13px] leading-relaxed text-foreground/80"
+      className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/80"
     >
-      <CannotDecideText request={request} />
+      <Lock
+        aria-hidden
+        className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55"
+      />
+      <span>
+        <CannotDecideText request={request} />
+      </span>
     </p>
   );
 }

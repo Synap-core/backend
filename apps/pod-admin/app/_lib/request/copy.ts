@@ -53,6 +53,10 @@ export const en = {
     "You can’t decide this request. An editor of {space} can.",
   "cannotDecide.session":
     "You can’t decide this request. Only people in its session can.",
+  "cannotDecide.record":
+    "You can’t decide this request. It is about something you can’t open.",
+  "cannotDecide.notShown":
+    "You can’t decide this request here. It holds something that can’t be shown to you here.",
   "cannotDecide.unknown": "You can’t decide this request.",
   "cannotDecide.unread": "Synap could not check whether you can decide this.",
   // ── Refuse: one sheet for asks and proposals ───────────────────────────
@@ -214,6 +218,10 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas décider cette demande. Un éditeur de {space} le peut.",
   "cannotDecide.session":
     "Vous ne pouvez pas décider cette demande. Seules les personnes de sa session le peuvent.",
+  "cannotDecide.record":
+    "Vous ne pouvez pas décider cette demande. Elle porte sur quelque chose que vous ne pouvez pas ouvrir.",
+  "cannotDecide.notShown":
+    "Vous ne pouvez pas décider cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
   "cannotDecide.unknown": "Vous ne pouvez pas décider cette demande.",
   "cannotDecide.unread":
     "Synap n’a pas pu vérifier si vous pouvez décider cette demande.",

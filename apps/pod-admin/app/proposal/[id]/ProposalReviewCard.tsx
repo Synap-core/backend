@@ -1860,15 +1860,17 @@ export function ProposalReviewBody({
 
   /* What it needs from you (B5): the hand-over, before the verbs that wait
      on it. A failed approval hands over in its own card. */
-  const setupHandOver = status === "pending" && setupBlock !== null && !notTheirs && (
-    <SetupHandOver
-      proposalId={p.id}
-      expectedRevision={renderedRevision(p) ?? 0}
-      // The pod wrote the revision; the proposal is read again and its
-      // Approve no longer waits.
-      onHandedOver={() => undefined}
-    />
-  );
+  const setupHandOver = status === "pending" &&
+    setupBlock !== null &&
+    !notTheirs && (
+      <SetupHandOver
+        proposalId={p.id}
+        expectedRevision={renderedRevision(p) ?? 0}
+        // The pod wrote the revision; the proposal is read again and its
+        // Approve no longer waits.
+        onHandedOver={() => undefined}
+      />
+    );
 
   /* Never the verbs over a change nothing draws (review 0d30741a must-fix
      1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose

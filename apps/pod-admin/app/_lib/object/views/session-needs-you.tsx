@@ -35,7 +35,7 @@
  */
 
 import { useViewerId } from "../../../../lib/viewer-id";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { Button, Input, Textarea, addToast } from "@heroui/react";
@@ -86,6 +86,7 @@ import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useBatchApproveProposals } from "../../presence/use-approve";
+import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import {
   batchApproveReceipt,
   batchFailureReceipt,
