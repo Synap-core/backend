@@ -17,8 +17,8 @@
  * missing, THROWS: it never falls back to an answer written in code.
  */
 import { sql } from "drizzle-orm";
-import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { membershipHolderIds } from "./owner-person.js";
+import { podAdminRoleSql } from "./pod-role.js";
 
 export const ROLE_ANSWERS = ["goes_ahead", "asks_first", "never"] as const;
 export type RoleAnswer = (typeof ROLE_ANSWERS)[number];
@@ -126,11 +126,7 @@ export async function loadHeldRoles(
         WHERE m.workspace_id = ${args.workspaceId} AND m.user_id IN ${holders}
         LIMIT 1) AS seat,
       COALESCE(
-        (SELECT m.role FROM workspace_members m
-           JOIN workspaces w ON w.id = m.workspace_id
-          WHERE w.system_slug = ${POD_ADMIN_SYSTEM_SLUG} AND w.archived_at IS NULL
-            AND m.user_id IN ${holders} AND m.role IN ('owner', 'admin')
-          LIMIT 1),
+        ${podAdminRoleSql(holders)},
         (SELECT 'teammate' FROM pod_members p
           WHERE p.user_id IN ${holders} AND p.removed_at IS NULL
           LIMIT 1)

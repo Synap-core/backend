@@ -26,7 +26,7 @@
  * archived Pod Admin space grants nothing.
  */
 
-import { type SQL, and, eq, exists, inArray, isNull } from "drizzle-orm";
+import { type SQL, and, eq, exists, inArray, isNull, sql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
   POD_ADMIN_ROLES,
@@ -198,6 +198,20 @@ export function podAdminWhere(userId: string): SQL {
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .where(and(adminSeatOf(userId), livePodAdminSpace()))
   );
+}
+
+/**
+ * The role itself (`owner`, `admin` or null) as a value, for a statement that
+ * reads it beside other things (`role-answers.ts`). `holders`: whose seat
+ * counts, as a list (`membershipHolderIds`). Answers from the space, as the
+ * readers; no shadow read.
+ */
+export function podAdminRoleSql(holders: SQL): SQL {
+  return sql`(SELECT ${workspaceMembers.role} FROM ${workspaceMembers}
+    INNER JOIN ${workspaces} ON ${workspaces.id} = ${workspaceMembers.workspaceId}
+    WHERE ${livePodAdminSpace()} AND ${workspaceMembers.userId} IN ${holders}
+      AND ${inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])}
+    LIMIT 1)`;
 }
 
 async function livePodAdminSpaceId(
