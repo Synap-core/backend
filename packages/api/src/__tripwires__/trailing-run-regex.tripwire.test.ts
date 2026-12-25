@@ -18,7 +18,11 @@ import { join } from "node:path";
  * character the first branch already took.
  *
  * DERIVED: every source file `git ls-files` lists, so a new file joins by
- * existing. Tests are skipped (they hold fixed inputs).
+ * existing. Tests are skipped (they hold fixed inputs), and so are the
+ * security scanner's rule fixtures (scripts/security/rules/): their
+ * `ruleid: slow-trim-regex` lines must keep the slow shape, or the scanner's
+ * own fixture check fails and scan.mjs refuses to run (review of 4c2aa0ee,
+ * 25 Dec 2026).
  * DOES NOT SEE: a pattern built with `new RegExp(string)`; a run behind a
  * fixed prefix (`^a\/+$`, `\.[^.]+$`), which is linear and allowed.
  */
@@ -26,7 +30,7 @@ export const SLOW_TRAILING_RUN =
   /(?:(?<!\\)\/|\|)(\\[/.sn]|\[(?:\\.|[^\]\\])+\])\+\$/;
 const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
 const SKIP =
-  /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$/;
+  /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$|^scripts\/security\/rules\//;
 
 /**
  * Files allowed to keep the slow shape for now, each with the PR that owns
