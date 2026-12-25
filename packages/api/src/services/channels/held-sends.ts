@@ -67,10 +67,7 @@ const SEND_TYPE = "messaging.external.send";
 /** Why a pending send cannot go out yet, on `proposals.data.held`. */
 export interface HeldSend {
   errorClass:
-    | "not_connected"
-    | "missing_field"
-    | "no_connection"
-    | "linkedin_limit";
+    "not_connected" | "missing_field" | "no_connection" | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
   /** The sentence that names the next step ("Ask to connect first."). */
@@ -86,9 +83,7 @@ export function heldSend(
   reason: string,
   now: Date = new Date(),
   errorClass:
-    | "not_connected"
-    | "missing_field"
-    | "no_connection" = "not_connected",
+    "not_connected" | "missing_field" | "no_connection" = "not_connected",
   missing?: "profile" | "provider_id"
 ): HeldSend {
   return {

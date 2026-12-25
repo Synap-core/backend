@@ -1460,8 +1460,8 @@ async function linkedinHoldAtFiling(
 /**
  * The hold of a message asked for on a person's channel when its owner has no
  * account to send it from: no messaging service set up, or none of theirs
- * connected on the tool. Two connected accounts are not "none": the send
- * files, and its approval asks which one. Null when there is one.
+ * connected on the tool. Several connected accounts are not "none". Null when
+ * there is one.
  */
 async function noAccountHoldAtFiling(
   channel: SendChannel,
@@ -1517,10 +1517,20 @@ async function sendOnChannel(args: {
     if (connector.requiresAccount()) {
       const resolved = await resolveSendAccount(channel, input.accountId);
       if (!resolved) {
+        // Several accounts, or a named one that is gone, is not "none": it
+        // says so, and the message is not held for a connection.
+        const others = await hasConnectedAccount(channel);
+        const tool = humanizeToken(provider);
+        const named =
+          input.accountId || typeof channelMeta(channel).accountId === "string";
         return {
           success: false,
-          error: `No ${humanizeToken(provider)} account of yours is connected for this conversation.`,
-          errorClass: "no_connection",
+          error: !others
+            ? noAccountToSendFrom(provider)
+            : named
+              ? `The ${tool} account this message was to go out from is no longer connected, so it was not sent. Ask for it again, naming the account to send from.`
+              : `Several ${tool} accounts of yours are connected and this message names none, so it was not sent. Ask for it again, naming the account to send from.`,
+          errorClass: others ? "validation" : "no_connection",
           providerRef: provider,
         };
       }
@@ -1853,10 +1863,11 @@ async function gateMessagingSend(
     )
     .limit(1);
 
-  // With no tool row there is nothing to enable and no approval to read: the
-  // send ASKS the person, whatever the outer gate answered. It never runs on
-  // its own from here.
-  const mustPropose = !!input.mustPropose || !seeded;
+  // On a person's channel with no tool row there is nothing to enable and no
+  // approval to read: the send ASKS the person, whatever the outer gate
+  // answered. It never runs on its own from here. A bare thread send keeps the
+  // refusal it had.
+  const mustPropose = !!input.mustPropose || (!seeded && !!input.sendChannel);
   const capabilityId = seeded?.id ?? credentialRef;
   const toolRow = {
     id: capabilityId,
@@ -1873,7 +1884,7 @@ async function gateMessagingSend(
   const gated = await gateCapabilityExecution({
     capabilityKind: "tool",
     capabilityId,
-    tool: seeded ? toolRow : { ...toolRow, approved: null },
+    tool: mustPropose && !seeded ? { ...toolRow, approved: null } : toolRow,
     actorUserId: input.agentUserId ?? input.userId,
     agentUserId: input.agentUserId ?? null,
     workspaceId: input.workspaceId ?? null,
@@ -1995,7 +2006,10 @@ async function gateMessagingSend(
                 channel.title ?? "them"
               }`,
             }
-          : {}),
+          : // The account the caller named: the approval sends from that one.
+            input.accountId
+            ? { accountId: input.accountId }
+            : {}),
         ...(input.intentRequest ? { intentRequest: input.intentRequest } : {}),
         ...(input.subject ? { subject: input.subject } : {}),
         ...(input.guidance ? { guidance: input.guidance } : {}),

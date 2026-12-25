@@ -246,7 +246,8 @@ export function registerMessagingExecutors(): void {
       if (needsAccount) {
         const msgAccount = await deps.resolveMessagingAccountForPlatform(
           userId,
-          platform
+          platform,
+          typeof data.accountId === "string" ? data.accountId : null
         );
         if (!msgAccount) {
           throw new TRPCError({

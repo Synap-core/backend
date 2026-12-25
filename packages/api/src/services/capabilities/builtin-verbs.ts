@@ -630,8 +630,7 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
 
   let availableWorkspaces:
-    | Array<{ id: string; name: string; description?: string }>
-    | undefined;
+    Array<{ id: string; name: string; description?: string }> | undefined;
   try {
     const { workspaces, workspaceMembers } = await import("@synap/database");
     const { isDomainHomeWorkspace } =
