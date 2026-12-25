@@ -2537,7 +2537,7 @@ Load the full body of a seeded teaching skill (the L2 tier behind the one-line s
 
 **Read standing rules** · Group: `entry` · readOnlyHint: true · openWorldHint: false
 
-The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.
+The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `personality` is how you work outside a handed role; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.
 
 | Parameter         | Type   | Required | Description                                  |
 | ----------------- | ------ | -------- | -------------------------------------------- |

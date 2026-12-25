@@ -34,9 +34,15 @@ import {
   workspaceIntentDefinitionSchema,
   podRoleOf,
   PROPERTY_ROLES,
+  getActingAgentUserId,
+  getWorkspaceMembership,
+  isNull,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import { oweEvents, type OwedFact } from "@synap/events";
+import { auditLog } from "../../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { assertSignedInPerson } from "../../utils/signed-in-person.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
@@ -1660,38 +1666,64 @@ export const definitionEngineProcedures = {
       };
     }),
 
-  // Delete all entities (and their relations via CASCADE) for a workspace.
-  // Workspace itself, its metadata, profiles, views, and property_defs are preserved.
+  // Clear a space of its records: into the trash, each like any other deletion
+  // (it can be restored, and its fact is owed with it). Workspace, metadata,
+  // profiles, views and property_defs are preserved. The owner of the space
+  // only, signed in themselves.
   resetEntities: protectedProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const dbConn = await getDb();
+      const refusal =
+        "Only the owner of this space can clear its records, signed in themselves. Nothing was deleted.";
 
-      // Verify caller is a member of this workspace
-      const membership = await dbConn
-        .select({ id: workspaceMembers.id })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          )
-        )
-        .limit(1);
-
-      if (!membership.length) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Not a member of this workspace",
-        });
+      assertSignedInPerson(ctx, refusal);
+      const seat = getActingAgentUserId()
+        ? null
+        : await getWorkspaceMembership(dbConn, input.workspaceId, ctx.userId);
+      if (seat?.role !== "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
       }
 
-      // Hard-delete all entities for the workspace.
-      // relations rows cascade automatically (ON DELETE CASCADE on both FK columns).
-      const deleted = await dbConn
-        .delete(entities)
-        .where(eq(entities.workspaceId, input.workspaceId))
-        .returning({ id: entities.id });
+      const deleted = await dbConn.transaction(async (tx) => {
+        const now = new Date();
+        const rows = await tx
+          .update(entities)
+          .set({ deletedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(entities.workspaceId, input.workspaceId),
+              isNull(entities.deletedAt)
+            )
+          )
+          .returning({ id: entities.id, type: entities.type });
+        // Delivered by the outbox's own dispatcher: a whole space is too many
+        // to deliver within the request.
+        for (let i = 0; i < rows.length; i += 200) {
+          await oweEvents(tx, [
+            ...rows.slice(i, i + 200).map((row): OwedFact => ({
+              subjectType: "entity",
+              action: "delete",
+              subjectId: row.id,
+              userId: ctx.userId,
+              workspaceId: input.workspaceId,
+              data: { profileSlug: row.type },
+              delivery: "full",
+            })),
+          ]);
+        }
+        return rows;
+      });
+
+      await auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data: { id: input.workspaceId, clearedRecords: deleted.length },
+      });
 
       return { deletedCount: deleted.length };
     }),
