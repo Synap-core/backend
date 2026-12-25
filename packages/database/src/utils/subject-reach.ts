@@ -48,6 +48,7 @@ export async function subjectReachInSpace(
   const { entity, workspaceId, userId } = input;
   if (usableInSpace({ ...entity, sharedWith: null }, workspaceId))
     return "usable";
+  if (entity.workspaceId !== workspaceId) return "elsewhere";
   if (!workspaceId || !entity.workspaceId) return "elsewhere";
 
   const [members, owners] = await Promise.all([
