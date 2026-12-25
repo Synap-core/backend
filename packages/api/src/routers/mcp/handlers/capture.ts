@@ -80,7 +80,8 @@ import {
   routeSingleEntityCapture,
   captureStatusForCreateState,
 } from "../../../services/capture-agent/single-entity-create.js";
-import { createEntityData, playbookForWritten } from "./entity.js";
+import { createEntityData } from "./entity.js";
+import { playbookForWritten } from "./playbook-for-written.js";
 import {
   CAPTURE_PLAN_KEYS,
   captureInputKeyProblems,

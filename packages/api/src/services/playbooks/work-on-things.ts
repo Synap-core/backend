@@ -37,7 +37,7 @@ import { createLogger } from "@synap-core/core";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
 import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
-import { readPlaybookProcess } from "./process-read.js";
+import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { START_RULE, STARTABLES_UNREAD } from "./start-rule.js";
 import { readStartables, startableLine } from "./startable.js";
 import { evaluateSubjectFilter } from "./subject-filter.js";
