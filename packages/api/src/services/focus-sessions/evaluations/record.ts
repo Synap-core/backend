@@ -69,7 +69,7 @@ import { createLogger } from "@synap-core/core";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
 import { fileAskList } from "../file-ask-list.js";
 import { oweSlotsAsked } from "../slot-asked-event.js";
-import type { OwedEvent } from "@synap/events";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
@@ -790,6 +790,64 @@ function criterionSlot(
     },
     now
   );
+}
+
+/**
+ * THE GRADE CARD A QUESTION NAMED (`unblocksTarget`): a check only the person
+ * grades, on no output, has no card from the start, so the answer to a question
+ * that named it files one. It is the ASKER's (`askedBy`): without a name it
+ * would read as a failed check's old card, which asks nobody
+ * (`isCheckTheAgentKeeps`). Nothing when the person graded it, or a card of it
+ * is there.
+ */
+export async function fileNamedGradeSlot(p: {
+  sessionId: string;
+  userId: string;
+  criterion: SessionCriterion;
+  askedBy: string;
+}): Promise<boolean> {
+  const { sessionId, userId, criterion } = p;
+  const graded = (await listSessionEvaluations({ sessionId, userId })).some(
+    (r) => r.criterionKey === criterion.key && r.evaluatorKind === "human"
+  );
+  if (graded) return false;
+  let askedOwed: OwedEvent[] = [];
+  const filed = await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const there = current.some(
+        (o) =>
+          o?.kind === CRITERION_SLOT_KIND &&
+          o.criterionKey === criterion.key &&
+          o.retiredAt == null &&
+          !isCheckTheAgentKeeps(o)
+      );
+      if (there) return null;
+      const card = {
+        ...criterionSlot(criterion, declaredGradeWhy(criterion)),
+        askedBy: p.askedBy,
+      };
+      // A failed check's old card gives way: one card a check.
+      const rest = current.filter(
+        (o) => !(isCheckTheAgentKeeps(o) && o.criterionKey === criterion.key)
+      );
+      return fileAskList(current, [...rest, card], {
+        door: "criterion_question",
+      });
+    },
+    {
+      owe: async (tx, slots) => {
+        askedOwed = await oweSlotsAsked(tx, {
+          userId,
+          sessionId,
+          ...slots,
+          agentUserId: p.askedBy,
+        });
+      },
+    }
+  );
+  await dispatchOwed(askedOwed);
+  return filed;
 }
 
 /**

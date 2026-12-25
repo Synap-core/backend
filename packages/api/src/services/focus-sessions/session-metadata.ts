@@ -7,7 +7,10 @@ import {
   SESSION_WORKSPACE_PLACEMENT_KEY,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import {
+  CHECK_GATE_METADATA_KEY,
+  HELD_GRADE_METADATA_KEY,
+} from "@synap-core/types/focus-sessions";
 
 /**
  * Merge a sub-object into `focus_sessions.metadata` without clobbering the
@@ -126,6 +129,8 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   "run",
   DEV_LOOP_METADATA_KEY,
   CHECK_GATE_METADATA_KEY,
+  // A forged one would take a check off the agent's close.
+  HELD_GRADE_METADATA_KEY,
   "triage",
   "conversion",
   "recalled",
