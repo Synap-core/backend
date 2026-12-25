@@ -17,6 +17,7 @@ import {
 } from "../../../services/capability-briefs/compose-capability-brief.js";
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { START_RULE } from "../../../services/playbooks/start-rule.js";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
 import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
@@ -4931,8 +4932,7 @@ export function toolDefinitions() {
         readOnlyHint: true,
         openWorldHint: false,
       },
-      description:
-        "What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns `playbooks`, ranked by shared words, each with a `reason`, and `alsoStartable`, everything else that can be started, by name and what it is for: choose by meaning, in any language. One piece of work they asked for (`scope: 'session'`): start it now, synap_start_session with `templateId` and the record as subjectEntityId. A goal (`'project'`): after their yes, synap_start_track with `playbookId`, and `newProject` when its project does not exist. `launch: true` (runs by itself) only after their yes. A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.",
+      description: `What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns \`playbooks\`, ranked by shared words, each with a \`reason\`, and \`alsoStartable\`, everything else that can be started, by name and what it is for: choose by meaning, in any language. ${START_RULE} Work (\`scope: 'session'\`): synap_start_session with \`templateId\` and the record as subjectEntityId. A goal (\`'project'\`): synap_start_track with \`playbookId\`, and \`newProject\` when its project does not exist. A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.`,
       input: z.object({
         profileSlug: z
           .string()

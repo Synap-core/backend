@@ -48,10 +48,7 @@ import type { ToolArgs } from "../define-tool.js";
 import { toolError, fullUuidError } from "../tool-errors.js";
 import { TRPCError } from "@trpc/server";
 import { isUuid } from "@synap-core/types/property-render";
-import {
-  workOnThings,
-  type WorkOnThings,
-} from "../../../services/playbooks/work-on-things.js";
+import { workOnThings } from "../../../services/playbooks/work-on-things.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import {
   TITLE_HARD_MAX,
@@ -191,7 +188,9 @@ async function supersedeHintFor(
 export async function playbookForWritten(
   ctx: McpToolContext,
   written: unknown
-): Promise<{ playbookForThis?: WorkOnThings }> {
+): Promise<{
+  playbookForThis?: Awaited<ReturnType<typeof workOnThings>>;
+}> {
   const ids = (Array.isArray(written) ? written : [written]).filter(isUuid);
   if (ids.length === 0) return {};
   if (ctx.sessionId) {

@@ -196,8 +196,11 @@ beforeAll(async () => {
   ).mockResolvedValue(new Map([[PROFILE.lead, LEAD_STATES as never]]));
 });
 
-const work = (ids: string[], extra = {}) =>
-  workOnThings({ userId: ME, ids, ...extra });
+const work = async (ids: string[], extra = {}) => {
+  const found = await workOnThings({ userId: ME, ids, ...extra });
+  if (found && "status" in found) throw new Error("not read");
+  return found;
+};
 
 describe("workOnThings", () => {
   it("a new lead: the playbook that carries it on, then the one with no state; not the follow-up, not another person's", async () => {
@@ -240,6 +243,19 @@ describe("workOnThings", () => {
     const written = await work([REC.fresh], { written: true });
     expect(written?.playbooks).toEqual(read?.playbooks);
     expect(written?.note).not.toBe(read?.note);
+  });
+});
+
+describe("a failed read", () => {
+  it("says so, and is never 'none fits'", async () => {
+    await h.client!.exec(`alter table entity_facets rename to gone`);
+    try {
+      expect(
+        await workOnThings({ userId: ME, ids: [REC.fresh] })
+      ).toMatchObject({ status: "unavailable" });
+    } finally {
+      await h.client!.exec(`alter table gone rename to entity_facets`);
+    }
   });
 });
 

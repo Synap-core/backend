@@ -310,6 +310,8 @@ const PLAN_OP_KEYS = {
     params: "caller",
     id: "server",
     goalOrigin: "server",
+    uncertainty: "caller",
+    dropConditions: "caller",
     direction: "caller",
     kpi: "caller",
     criteria: "caller",

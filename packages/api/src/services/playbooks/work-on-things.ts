@@ -33,10 +33,12 @@ import {
   stageOnApproved,
   stagesMapSubjectStatus,
 } from "@synap/playbooks";
+import { createLogger } from "@synap-core/core";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
 import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { readPlaybookProcess } from "./process-read.js";
+import { START_RULE, STARTABLES_UNREAD } from "./start-rule.js";
 import { readStartables, startableLine } from "./startable.js";
 import { evaluateSubjectFilter } from "./subject-filter.js";
 
@@ -113,13 +115,16 @@ export interface WorkOnThings {
   playbooks: WorkRow[];
 }
 
-const NOTE_READ =
-  "Made for these records in the state they are in. When one does what the person asks, or settles their question better than the pod can now, start it in this turn, before you do the work by hand: one run per record. It waits for a review where this pod asks for one, and brings the person what is theirs to decide. None does: go on.";
+const NOTE_READ = `Made for these records in the state they are in, one run per record. ${START_RULE} Start it before you do that work by hand. None does it: go on.`;
 const NOTE_WRITTEN =
-  "A playbook works on what you just wrote. If the person wants more than the record itself, start it instead of going on by hand.";
+  "A playbook works on what you just wrote. If the person asked for more than the record itself, start it instead of going on by hand.";
 
-/** `undefined` = none fits, or this key reads no playbooks. A failed read
- * costs the hint, never the reply it rides on. */
+const logger = createLogger({ module: "work-on-things" });
+
+/**
+ * `undefined` = none fits, or this key reads no playbooks. A failed read is
+ * logged and said, and never costs the reply it rides on.
+ */
 export async function workOnThings(p: {
   userId: string;
   agentUserId?: string | null;
@@ -127,7 +132,7 @@ export async function workOnThings(p: {
   /** The kind or role the caller asked for: its playbooks come first. */
   listedUnder?: string;
   written?: boolean;
-}): Promise<WorkOnThings | undefined> {
+}): Promise<WorkOnThings | typeof STARTABLES_UNREAD | undefined> {
   const ids = [...new Set(p.ids)].slice(0, THINGS_READ);
   if (ids.length === 0) return undefined;
   try {
@@ -245,7 +250,8 @@ export async function workOnThings(p: {
         };
       }),
     };
-  } catch {
-    return undefined;
+  } catch (err) {
+    logger.warn({ err }, "playbooks for these records NOT read");
+    return STARTABLES_UNREAD;
   }
 }

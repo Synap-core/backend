@@ -199,7 +199,10 @@ describe("synap_match_playbooks — no signal, no match", () => {
     if (!block || block.type !== "text") throw new Error("expected text");
     expect(JSON.parse(block.text)).toEqual({
       playbooks: [expect.objectContaining({ id: "ranked" })],
-      alsoStartable: { status: "unavailable" },
+      alsoStartable: {
+        status: "unavailable",
+        note: expect.stringContaining("could not be read"),
+      },
     });
   });
 

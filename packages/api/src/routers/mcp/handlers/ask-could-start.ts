@@ -9,8 +9,9 @@
  *   - a playbook is made for a record it found, in the state that is in
  *     (`work-on-things.ts`: "Is Brumelle worth it?" on a new lead);
  *   - nothing was found at all: the goal templates, by name.
- * A failed read leaves the hint out and never costs the answer.
+ * A failed read is said as such and never costs the answer.
  */
+import { createLogger } from "@synap-core/core";
 import {
   matchStartables,
   readStartables,
@@ -21,6 +22,11 @@ import {
   workOnThings,
   type WorkOnThings,
 } from "../../../services/playbooks/work-on-things.js";
+import {
+  NONE_FITS,
+  START_RULE,
+  STARTABLES_UNREAD,
+} from "../../../services/playbooks/start-rule.js";
 
 const FITS_LISTED = 5;
 const GOALS_NAMED = 24;
@@ -28,20 +34,21 @@ const GOALS_NAMED = 24;
 export interface AskCouldStart {
   howTo?: string;
   /** Playbooks made for the records found, in the state they are in. */
-  onTheseRecords?: WorkOnThings;
+  onTheseRecords?: WorkOnThings | typeof STARTABLES_UNREAD;
   fits?: Array<StartableRow & { start: string }>;
   goals?: string[];
 }
 
-const HOW_TO =
-  "The person wants something done or true, not only an answer? Start the ready one that fits: work they asked for now, a goal after their yes. match_playbooks with their words lists all of them. None fits: say so.";
+const HOW_TO = `The person wants something done or true, not only an answer? One of these may do it. ${START_RULE} match_playbooks with their words lists all of them. ${NONE_FITS}`;
+
+const logger = createLogger({ module: "ask-could-start" });
 
 export async function askCouldStart(p: {
   query: string;
   userId: string;
   agentUserId?: string | null;
   sources: ReadonlyArray<{ substrate: string; id: string; title: string }>;
-}): Promise<AskCouldStart | undefined> {
+}): Promise<AskCouldStart | typeof STARTABLES_UNREAD | undefined> {
   try {
     const found = await readStartables(p);
     if (!found) return undefined;
@@ -80,7 +87,8 @@ export async function askCouldStart(p: {
       howTo: HOW_TO,
       goals: found.goals.slice(0, GOALS_NAMED).map((g) => g.name),
     };
-  } catch {
-    return undefined;
+  } catch (err) {
+    logger.warn({ err }, "ask: what could be started NOT read");
+    return STARTABLES_UNREAD;
   }
 }

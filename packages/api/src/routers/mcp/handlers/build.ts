@@ -8,6 +8,12 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { createLogger } from "@synap-core/core";
+import {
+  NONE_FITS,
+  START_RULE,
+  STARTABLES_UNREAD,
+} from "../../../services/playbooks/start-rule.js";
 import { withProposalTargetPlace } from "../../../access/proposal-target-place.js";
 import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
@@ -422,9 +428,10 @@ async function alsoStartable(p: {
   let found: Awaited<ReturnType<typeof readStartables>>;
   try {
     found = await readStartables(p);
-  } catch {
+  } catch (err) {
     // The ranked rows still stand; "nothing else" would be a guess.
-    return { status: "unavailable" as const };
+    logger.warn({ err }, "match_playbooks: startable list NOT read");
+    return STARTABLES_UNREAD;
   }
   if (!found) return undefined;
   const rest = (rows: typeof found.goals) =>
@@ -452,8 +459,7 @@ async function alsoStartable(p: {
     lines(0);
   while (listed.length > 0 && size(listed) > budget) listed.pop();
   return {
-    howTo:
-      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. `work` they asked for: start it now, synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: after their yes, synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.",
+    howTo: `\`playbooks\` share a word with the request; these may fit it better. Choose by meaning, in any language. ${START_RULE} \`work\`: synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: synap_start_track with playbookId and params (newProject when its project does not exist). ${NONE_FITS}`,
     goals: listedGoals,
     work: listed,
     ...(goals.length > ALSO_GOALS_LISTED
@@ -464,6 +470,8 @@ async function alsoStartable(p: {
       : {}),
   };
 }
+
+const logger = createLogger({ module: "mcp-build" });
 
 /** The "what it is for" of a listed playbook, in characters: the longest that fits. */
 const ALSO_WORK_LINE_CAPS = [60, 40, 25];

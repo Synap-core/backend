@@ -1023,6 +1023,8 @@ export interface PlanCallers {
       id?: string;
       params?: Record<string, unknown>;
       goalOrigin?: Record<string, unknown>;
+      uncertainty?: string;
+      dropConditions?: string[];
     }) => Promise<{ id: string; linked: boolean }>;
     addBlockers: (input: {
       trackId: string;
@@ -2684,6 +2686,15 @@ export async function materializeCompositeGraph(
           failPlanStep(i, "a goal lives in a project: none was given");
           continue;
         }
+        // Added after filing, it was never filled in: its checks would be
+        // missing, and nobody was shown that.
+        if (op.playbookId && !op.goalOrigin) {
+          failPlanStep(
+            i,
+            `goal "${op.name}" names a template that was not filled in when this was filed: file it again`
+          );
+          continue;
+        }
         const parentGoalId =
           op.parentGoalId ??
           (op.parentRef
@@ -2698,6 +2709,8 @@ export async function materializeCompositeGraph(
           ...(op.workKind ? { workKind: op.workKind } : {}),
           ...(op.endState ? { endState: op.endState } : {}),
           ...(parentGoalId ? { parentGoalId } : {}),
+          ...(op.uncertainty ? { uncertainty: op.uncertainty } : {}),
+          ...(op.dropConditions ? { dropConditions: op.dropConditions } : {}),
           ...(op.goalOrigin
             ? { id: op.id, params: op.params, goalOrigin: op.goalOrigin }
             : {}),

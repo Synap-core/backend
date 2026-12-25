@@ -1632,6 +1632,8 @@ export interface CompositeCreateTrackOp {
   id?: string;
   /** Server-stamped with `playbookId`: the template as it was then. */
   goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;

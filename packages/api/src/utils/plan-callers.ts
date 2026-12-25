@@ -322,6 +322,10 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           ...(input.kpi ? { kpi: input.kpi } : {}),
           ...(input.criteria ? { criteria: input.criteria } : {}),
           ...(input.workKind ? { workKind: input.workKind } : {}),
+          ...(input.uncertainty ? { uncertainty: input.uncertainty } : {}),
+          ...(input.dropConditions
+            ? { dropConditions: input.dropConditions }
+            : {}),
           ...(input.endState ? { endState: input.endState } : {}),
           ...(input.parentGoalId ? { parentGoalId: input.parentGoalId } : {}),
           // The plan's owner starts it, as a person: the approval (or a
