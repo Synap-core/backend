@@ -286,12 +286,12 @@ beforeEach(async () => {
   );
 });
 
-async function connectMailbox() {
+async function connectMailbox(externalId = "acc-mail") {
   h.connector = connector;
   await q(
     `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status)
-     values ($1,$2,'email','acc-mail','Owner mailbox','connected')`,
-    [randomUUID(), OWNER]
+     values ($1,$2,'email',$3,'Owner mailbox','connected')`,
+    [randomUUID(), OWNER, externalId]
   );
 }
 
@@ -428,7 +428,7 @@ for (const [key, grant] of [
     it("do not contact: refused, nothing filed, with or without a mailbox or an allow", async () => {
       for (const setUp of [
         async () => undefined,
-        connectMailbox,
+        () => connectMailbox(),
         () => allow("messaging.send"),
       ]) {
         await setUp();
@@ -477,6 +477,27 @@ describe("approving a kept message", () => {
       status: "pending",
       data: { body: TEXT, held: { errorClass: "no_connection" } },
     });
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("two mailboxes connected meanwhile: never told that none is, nothing sent, not held", async () => {
+    const out = await agentRuns("messaging.send", mail(TOM));
+    await connectMailbox();
+    await connectMailbox("acc-mail-2");
+    await expect(approve(out.proposalId)).rejects.toThrow(
+      /Several Email accounts/
+    );
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("the mailbox the message was filed for is gone and another is connected: nothing goes out from the other", async () => {
+    await connectMailbox();
+    const out = await agentRuns("messaging.send", mail(TOM));
+    await q(`delete from messaging_accounts`);
+    await connectMailbox("acc-mail-2");
+    await expect(approve(out.proposalId)).rejects.toThrow(
+      /no longer connected/
+    );
     expect(h.sent).toHaveLength(0);
   });
 
