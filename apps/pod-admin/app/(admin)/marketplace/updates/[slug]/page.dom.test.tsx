@@ -71,6 +71,10 @@ vi.mock("@heroui/react", () => ({
     </button>
   ),
 }));
+vi.mock("../../../../_lib/knowhow/skill-opened", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  SkillOpened: ({ skillId }: { skillId: string }) => <i>Opened {skillId}</i>,
+}));
 vi.mock("../../../../_lib/object/object-page", () => ({
   ObjectPage: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -211,6 +215,15 @@ describe.each([
     await press(/^See the new choices/);
     expect(box.textContent).toContain("Box late");
     expect(ticked()).toEqual([]);
+  });
+
+  it("the receipt has the Undo of a skill opened to every space", async () => {
+    h.plan = plan([choice("reach:s1:scope:pod"), choice("reach:s2:agents:")]);
+    await draw();
+    await press(/^Update/);
+    expect([...box.querySelectorAll("i")].map((i) => i.textContent)).toEqual([
+      "Opened s1",
+    ]);
   });
 
   it("with nothing new to answer, the receipt offers no such door", async () => {

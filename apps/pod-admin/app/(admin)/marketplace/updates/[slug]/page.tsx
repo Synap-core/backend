@@ -32,6 +32,10 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import {
+  openedSkillOf,
+  SkillOpened,
+} from "../../../../_lib/knowhow/skill-opened";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -66,6 +70,7 @@ import {
 import {
   applyInput,
   applyRefusalOf,
+  boxesOf,
   type ChoiceId,
   type Decision,
   decisionOf,
@@ -1263,6 +1268,12 @@ function Receipt({
                   : t("receipt.undoFailed")}
         </p>
       )}
+      {/* A skill they just opened to every space: who, and its Undo. */}
+      {outcome.kind === "receipt" &&
+        boxesOf(outcome.answered).map((c) => {
+          const skillId = openedSkillOf(c.id);
+          return skillId && <SkillOpened key={c.id} skillId={skillId} />;
+        })}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {onNewChoices ? (
           <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>

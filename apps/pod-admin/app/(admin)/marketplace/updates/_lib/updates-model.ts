@@ -642,7 +642,7 @@ export function editsOf(
 type WithBoxes = Pick<PackageUpdatePlan, "spaces" | "choices">;
 
 /** Every box of the page, over all its spaces. */
-const boxesOf = (plan: WithBoxes) =>
+export const boxesOf = (plan: WithBoxes) =>
   [plan, ...(plan.spaces ?? [])].flatMap((s) => s.choices ?? []);
 
 /**
