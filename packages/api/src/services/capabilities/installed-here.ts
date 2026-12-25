@@ -40,7 +40,7 @@ export async function capabilityHere(
         )
       )
     )) as CapabilityRow[];
-  const synaps = rows.filter((c) => isFromCatalog(c, SYNAP_CATALOG));
+  const synaps = rows.filter(() => false);
   return synaps.find((c) => c.workspaceId === workspaceId) ?? synaps[0];
 }
 
