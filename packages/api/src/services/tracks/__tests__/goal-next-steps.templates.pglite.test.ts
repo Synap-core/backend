@@ -1,9 +1,10 @@
 /**
- * EVERY CHECK OF EVERY GOAL THE CATALOG SHIPS, on an empty project: the call
- * the pod offers for it is one the start door takes, or the reply says which
- * record to make first, and with that record the same call is taken.
+ * EVERY PLAYBOOK THE CATALOG SHIPS, named by a goal for its one check, on an
+ * empty project: the call the pod offers is one the start door takes, or the
+ * reply says which record to make first, and with that record the same call is
+ * taken.
  *
- * Derived from the real templates through the real converter, so a new goal
+ * Derived from the real templates through the real converter, so a new playbook
  * joins by existing. Real, on PGlite: the next step as an AI reads it
  * (`synap_list_tracks`), the matcher, the read floors and THE start
  * (`createFocusSession`). Given: the lifecycle of the kinds, the approval (it
@@ -111,13 +112,11 @@ interface Pb {
   name: string;
   goalTemplate?: string;
   executor?: string;
+  scope?: string;
   subjectProfile?: { profileSlug?: string } | null;
   params?: Param[];
   criteria?: Array<{ key: string; check: { kind: string } }>;
   stages?: unknown[];
-  metadata?: {
-    goal?: { movedBy?: Record<string, string[]> };
-  } | null;
 }
 interface Def {
   profiles?: Array<{ slug: string; profileKind?: string }>;
@@ -137,23 +136,47 @@ const defs = Object.keys(WORKSPACE_TEMPLATES)
 const shipped = new Map(
   defs.flatMap((d) => d.playbooks ?? []).map((p) => [p.name, p])
 );
-const goals = [...shipped.values()].filter((p) => p.metadata?.goal);
-/** The checks an AI is given a playbook for. A person's own is never a call. */
-const moved = goals.flatMap((g) =>
-  (g.criteria ?? []).flatMap((check) => {
-    const by = g.metadata!.goal!.movedBy?.[check.key] ?? [];
-    return check.check.kind !== "human" && by.length > 0
-      ? [{ goal: g.name, check: check.key, template: g, criterion: check, by }]
-      : [];
-  })
-);
+/** What a goal can offer: a goal's own template is started another way. */
+const offered = [...shipped.values()].filter((p) => p.scope !== "project");
+const CHECK = {
+  key: "moved",
+  statement: "It is done.",
+  check: { kind: "judge" },
+};
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "33333333-3333-4333-8333-333333333333";
 const HOME = randomUUID();
+const OTHER = randomUUID();
 const idOf = new Map<string, string>();
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+
+async function insertPlaybook(
+  p: Pb,
+  over: { scope?: string; metadata?: unknown } = {}
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into playbooks (id, name, created_by, workspace_id, status, scope, executor, goal_template, version, criteria, stages, params, expected_outputs, subject_profile, metadata, created_at, updated_at)
+     values ($1, $2, $3, $4, 'active', $5, $6, $7, 1, $8::jsonb, $9::jsonb, $10::jsonb, '[]'::jsonb, $11::jsonb, $12::jsonb, now(), now())`,
+    [
+      id,
+      p.name,
+      OWNER,
+      HOME,
+      over.scope ?? "session",
+      p.executor ?? "is-agent",
+      p.goalTemplate ?? "Do it",
+      JSON.stringify(p.criteria ?? []),
+      JSON.stringify(p.stages ?? []),
+      JSON.stringify(p.params ?? []),
+      p.subjectProfile ? JSON.stringify(p.subjectProfile) : null,
+      JSON.stringify(over.metadata ?? {}),
+    ]
+  );
+  return id;
+}
 
 beforeAll(async () => {
   await h.init();
@@ -186,47 +209,37 @@ beforeAll(async () => {
       [randomUUID(), slug, roles.has(slug) ? "role" : "kind", HOME, OWNER]
     );
   }
-  for (const p of shipped.values()) {
-    const id = randomUUID();
-    idOf.set(p.name, id);
-    await q(
-      `insert into playbooks (id, name, created_by, workspace_id, status, scope, executor, goal_template, version, criteria, stages, params, expected_outputs, subject_profile, metadata, created_at, updated_at)
-       values ($1, $2, $3, $4, 'active', $5, $6, $7, 1, $8::jsonb, $9::jsonb, $10::jsonb, '[]'::jsonb, $11::jsonb, $12::jsonb, now(), now())`,
-      [
-        id,
-        p.name,
-        OWNER,
-        HOME,
-        p.metadata?.goal ? "project" : "session",
-        p.executor ?? "is-agent",
-        p.goalTemplate ?? "Do it",
-        JSON.stringify(p.criteria ?? []),
-        JSON.stringify(p.stages ?? []),
-        JSON.stringify(p.params ?? []),
-        p.subjectProfile ? JSON.stringify(p.subjectProfile) : null,
-        JSON.stringify(p.metadata ?? {}),
-      ]
-    );
-  }
+  for (const p of offered) idOf.set(p.name, await insertPlaybook(p));
+  // A record of another kind, for a playbook that asks for one besides its own.
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title, properties, created_at) values ($1, $2, $3, 'note', 'Another', '{}'::jsonb, now())`,
+    [OTHER, OWNER, HOME]
+  );
 }, 180_000);
 
-/** The goal, with this one check, in a project that holds nothing. */
-async function emptyGoal(c: (typeof moved)[number]) {
+/** A goal whose one check this playbook moves, in a project that holds nothing. */
+async function emptyGoal(p: Pb) {
   const [projectId, trackId] = [randomUUID(), randomUUID()];
+  const template = await insertPlaybook(
+    { name: `Goal of ${p.name}` },
+    {
+      scope: "project",
+      metadata: { goal: { movedBy: { [CHECK.key]: [p.name] } } },
+    }
+  );
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at) values ($1, $2, $3, 'Empty', 'active', now(), now())`,
     [projectId, OWNER, HOME]
   );
   await q(
     `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
-     values ($1, $2, $3, $4, $5::jsonb, '1', 'active', $6::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+     values ($1, $2, $3, 'Goal', $4::jsonb, '1', 'active', $5::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
     [
       trackId,
       projectId,
       OWNER,
-      c.goal,
-      JSON.stringify({ playbookId: idOf.get(c.goal) }),
-      JSON.stringify([c.criterion]),
+      JSON.stringify({ playbookId: template }),
+      JSON.stringify([CHECK]),
     ]
   );
   return { projectId, trackId };
@@ -261,6 +274,7 @@ function filled(
     if (isRecord(v)) return record;
     if (typeof v !== "string" || !/^<.*>$/.test(v)) return v;
     const p = declared.find((d) => d.name === name);
+    if (p?.type === "entity") return OTHER;
     if (p?.options?.length) return p.options[0];
     return p?.type === "number" ? 3 : p?.type === "boolean" ? true : "Said";
   };
@@ -293,26 +307,27 @@ const start = (args: Record<string, unknown>) =>
     forceCreate: true,
   } as unknown as Parameters<typeof createFocusSession>[0]);
 
-describe("the call offered for a check of a shipped goal is one the start takes", () => {
-  it("non-vacuity: the goals and their checks are read", () => {
-    expect(goals.length).toBeGreaterThanOrEqual(16);
-    expect(moved.length).toBeGreaterThanOrEqual(35);
-    expect(moved.flatMap((m) => m.by).filter((n) => !shipped.has(n))).toEqual(
-      []
-    );
+describe("the call offered for a shipped playbook is one the start takes", () => {
+  it("non-vacuity: the playbooks are read", () => {
+    expect(offered.length).toBeGreaterThanOrEqual(60);
+    expect(offered.map((p) => p.name)).toContain("Bill a client");
   });
 
-  const refused: string[] = [];
-  it.each(moved)("$goal: $check", async (c) => {
-    const { projectId, trackId } = await emptyGoal(c);
+  const firstMade: string[] = [];
+  it.each(offered.map((p) => ({ name: p.name, p })))("$name", async ({ p }) => {
+    const { projectId, trackId } = await emptyGoal(p);
     const steps = await nextOf(trackId);
     const args = steps.call!.arguments;
-    const name = [...idOf].find(([, id]) => id === args.templateId)?.[0];
-    expect(c.by, "one the goal names for it").toContain(name);
-    const p = shipped.get(name!)!;
+    expect(args.templateId).toBe(idOf.get(p.name));
     const kind = p.subjectProfile?.profileSlug;
     const says = steps.next.includes(`FIRST: you see no ${kind} in this`);
 
+    // One that runs by itself is launched, by another door: only its call.
+    if (args.launch) {
+      expect(says).toBe(JSON.stringify(args).includes("you made first>"));
+      expect(JSON.stringify(args)).not.toContain("<id of one");
+      return;
+    }
     const bare = filled(args, p.params ?? [], null);
     if (!says) {
       // Nothing is said to be missing: it starts as it stands.
@@ -320,7 +335,7 @@ describe("the call offered for a check of a shipped goal is one the start takes"
       expect((await start(bare)).status).toBe("created");
       return;
     }
-    refused.push(`${c.goal}: ${c.check}`);
+    firstMade.push(p.name);
     // Called directly, the start says the same: which record, and the way out.
     const why = await start(bare).then(
       () => "started",
@@ -356,7 +371,8 @@ describe("the call offered for a check of a shipped goal is one the start takes"
   });
 
   it("both cases were met", () => {
-    expect(refused.length).toBeGreaterThan(20);
-    expect(refused.length).toBeLessThan(moved.length);
+    expect(firstMade).toContain("Bill a client");
+    expect(firstMade.length).toBeGreaterThan(30);
+    expect(firstMade.length).toBeLessThan(offered.length);
   });
 });

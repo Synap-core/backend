@@ -434,7 +434,10 @@ describe("reading an open goal names its next step", () => {
   });
 
   it("the goal's own playbook never stands in for the ones a check names", async () => {
-    const own = await project();
+    // The one lead was dropped: its run is the playbook's turn.
+    const own = await project([
+      { kind: "lead", title: "Gone", status: "dropped" },
+    ]);
     const id = await goal({
       projectId: own.id,
       criteria: CHECKS.slice(0, 1),
@@ -446,6 +449,7 @@ describe("reading an open goal names its next step", () => {
         playbookId,
         status: "closed",
         keys: ["leads-match"],
+        subjectId: playbookId === qualify ? own.ids[0] : undefined,
       });
     }
     const { nextSteps } = await read(id);
