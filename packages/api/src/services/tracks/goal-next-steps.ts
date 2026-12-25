@@ -239,11 +239,11 @@ function callOf(
  * this goal leads. One already begun goes before it while a record waits for
  * it: five leads are one step, not one lead and then the next playbook.
  *
- * It ENDS: a playbook that takes no record has its turn once, one that takes
- * them has had its turn once no open one is
- * left, and so has an earlier one whose records are all in a finished status
- * when a later one was already worked (the positioning is approved, the leads
- * are being qualified). With each one's turn over, nothing is started again.
+ * It ENDS: a playbook has had its turn once it ran and no open record is left
+ * for it. So has one that never ran here and whose records are all finished,
+ * when a later one can go on from them: the positioning is approved, so the
+ * leads come next (measured 25 Dec 2026: two AIs were sent to write it again,
+ * and one moved it back to draft). With each one's turn over, none is started.
  */
 async function moversOf(
   goal: GoalOfSteps,
@@ -347,12 +347,18 @@ async function moversOf(
       })
     )
   ).flat();
-  const lastRan = all.map((s) => s.ran).lastIndexOf(true);
-  const hadItsTurn = (s: Startable, i: number): boolean =>
-    s.records
-      ? s.records.left === 0 &&
-        (s.ran || (i < lastRan && s.records.free.length > 0))
-      : s.ran;
+  // Only finished records, and it was never run here: its work was done
+  // elsewhere. Starting it would reopen what a person approved.
+  const onlyFinished = (s: Startable): boolean =>
+    !s.ran && s.records?.left === 0 && s.records.free.length > 0;
+  const hadItsTurn = (s: Startable, i: number): boolean => {
+    if (onlyFinished(s)) {
+      return all
+        .slice(i + 1)
+        .some((l) => l.ran || onlyFinished(l) || (l.records?.left ?? 0) > 0);
+    }
+    return s.ran && (s.records?.left ?? 0) === 0;
+  };
   const left = all.filter((s, i) => !hadItsTurn(s, i));
   const lead =
     left.find(begunWithRecords) ?? left.find((s) => !s.ran) ?? left[0];
@@ -593,7 +599,7 @@ async function stepsOf(
       ? "It runs by itself."
       : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${thenRecords.length > 0 ? " Then one session for each of `thenRecords`; do not do them by hand." : ""}`;
   return {
-    next: `${head} the playbook "${first.playbook.name}"${guess}${record ? ` on ${cut(record.title, 40)}${record.ended ? ` (${record.ended})` : ""}` : ""}.${count}${howMany} ${how}${orElse.length > 0 ? " Its result is already in the pod: the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
+    next: `${head} the playbook "${first.playbook.name}"${guess}${record ? ` on ${cut(record.title, 40)}${record.ended ? ` (${record.ended})` : ""}` : ""}.${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
     call: callOf(goal.id, lead.c.key, first),
     ...(thenRecords.length > 0 ? { thenRecords } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),

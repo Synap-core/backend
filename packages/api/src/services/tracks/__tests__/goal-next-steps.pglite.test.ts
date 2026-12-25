@@ -512,6 +512,27 @@ describe("a session in a goal", () => {
     expect(JSON.stringify(nextSteps)).not.toContain(win);
   });
 
+  it("never sends an AI to redo what is approved while open records wait", async () => {
+    const own = await project([
+      { kind: "deal", title: "Signed", status: "won" },
+      { kind: "lead", title: "Tom" },
+    ]);
+    const template = await playbook(`T ${randomUUID()}`, {
+      scope: "project",
+      metadata: {
+        goal: { movedBy: { "leads-match": ["Win a deal", "Qualify a lead"] } },
+      },
+    });
+    const { nextSteps } = await read(
+      await goal({ projectId: own.id, criteria: [CHECKS[0]!], template })
+    );
+    expect(nextSteps?.call?.arguments).toMatchObject({
+      templateId: qualify,
+      subjectEntityId: own.ids[1],
+    });
+    expect(JSON.stringify(nextSteps)).not.toContain(win);
+  });
+
   it("a large set is the person's to size: counted, not listed", async () => {
     const own = await project(
       Array.from({ length: 12 }, (_, i) => ({

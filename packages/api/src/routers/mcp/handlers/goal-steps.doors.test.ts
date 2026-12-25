@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   complete: vi.fn(),
   startTrack: vi.fn(),
   sessionSteps: vi.fn(),
+  update: vi.fn(),
 }));
 
 vi.mock("../../../services/focus-sessions/create-session.js", () => ({
@@ -22,6 +23,22 @@ vi.mock(
     completeFocusSession: h.complete,
   })
 );
+vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  updateFocusSession: h.update,
+}));
+// The handler reads the session's project before the write.
+vi.mock("@synap/database", async (orig) => {
+  const chain = {
+    from: () => chain,
+    where: () => chain,
+    limit: async () => [{ projectId: null }],
+  };
+  return {
+    ...(await orig<Record<string, unknown>>()),
+    db: { select: () => chain },
+  };
+});
 vi.mock("../../../services/focus-sessions/session-nudges.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   loadSessionNudges: async () => null,
@@ -145,6 +162,34 @@ describe("ending a session of a goal", () => {
       trackId: GOAL,
       ended: true,
     });
+  });
+});
+
+describe("a run that hands its record to the person", () => {
+  const update = async (args: Record<string, unknown>, playbookId: unknown) => {
+    h.update.mockResolvedValue({
+      status: "updated",
+      session: { ...row(GOAL), playbookId },
+    });
+    return json(
+      await sessionHandlers.synap_update_session!(
+        ctx("synap_update_session", { sessionId: SID, ...args })
+      )
+    );
+  };
+  const RUN = "88888888-2222-4333-8444-555555555555";
+
+  it("is told the goal's next record, though it stays open", async () => {
+    h.sessionSteps.mockResolvedValue({ next: "the next lead" });
+    expect((await update({ status: "paused" }, RUN)).goalNext).toEqual({
+      next: "the next lead",
+    });
+  });
+
+  it("is not told at each progress note, nor outside a playbook", async () => {
+    expect((await update({ progress: 40 }, RUN)).goalNext).toBeUndefined();
+    expect((await update({ status: "paused" }, null)).goalNext).toBeUndefined();
+    expect(h.sessionSteps).not.toHaveBeenCalled();
   });
 });
 

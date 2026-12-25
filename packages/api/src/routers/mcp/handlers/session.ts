@@ -2323,9 +2323,19 @@ export const sessionHandlers = {
             outputKeys: honesty.outputKeys,
           });
         }
+        // A run on one record often ends HERE, not with a close: its decision
+        // is handed to the person and it stays open. The goal's next record is
+        // named at that moment.
+        const goalNext =
+          agentUserId &&
+          result.session.playbookId &&
+          (args.outcomes || args.completeOutput || args.status === "paused")
+            ? await sessionGoalSteps(ctx, result.session)
+            : undefined;
         return reply({
           ...(await applyBlockerEdits()),
           status: honesty.kind === "partial" ? "partial" : "updated",
+          ...(goalNext ? { goalNext } : {}),
           ...(honesty.kind === "partial"
             ? { completeOutputNudge: honesty.nudge }
             : {}),
