@@ -10,6 +10,7 @@ import {
   entities,
   drizzleSql,
   listableEntityWhere,
+  ownerPrivateVisibleWhere,
   profileScopeConditions,
   profileSlugRows,
   profileSlugScopeConditionFromRows,
@@ -27,42 +28,29 @@ import {
 } from "../query-dsl.js";
 import type { StepContext } from "../automation-executor-types.js";
 
+export interface QueryStepData {
+  profileSlug?: string;
+  roleCategory?: string;
+  filter?: string | Record<string, unknown>;
+  limit: number;
+  scope?: string;
+  orderBy?: string;
+  orderDir?: string;
+}
+
 /**
- * Execute a query step: queries entities by profile slug and/or role category,
- * with optional filter + orderBy.
- *
- * Both selectors go through the pod's polymorphic profile scope, the doors
- * `entity.query` and views use: a slug that names a ROLE (`proof-point`)
- * selects the entities wearing it (facet-EXISTS), a kind keeps the plain
- * `entities.type` match; a role category selects every entity wearing any
- * role tagged with it. Until 2026-10-28 the step matched `entities.type`
- * only, so a role could never be queried: the weekly announcement flow
- * (automation bdb99e5d, `roleCategory: announcement-material`) failed on its
- * first step and never drafted a post (finding 1c2dfe3d).
+ * What the step asks for, without where it looks: its kind or role, its
+ * filter, and the listing rule. Null: no profile carries the role category.
  */
-export async function executeQueryStep(
-  data: {
-    profileSlug?: string;
-    roleCategory?: string;
-    filter?: string | Record<string, unknown>;
-    limit: number;
-    scope?: string;
-    orderBy?: string;
-    orderDir?: string;
-  },
+async function askedFor(
+  data: QueryStepData,
   context: StepContext,
   workspaceId: string,
-  ownerId?: string,
-  /**
-   * The project the automation's rule is scoped to (`triggerConfig.projectId`).
-   * A rule built for the demo project lists that project's demo records;
-   * every other run leaves demo rows out (THE listing rule).
-   */
-  ruleProjectId?: string | null
-): Promise<Record<string, unknown>> {
+  ownerId: string | undefined,
+  ruleProjectId: string | null | undefined
+): Promise<SQL[] | null> {
   const profileSlug = resolveQueryProfileSlug(data, context);
   const roleCategory = resolveQueryRoleCategory(data, context);
-  const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
 
   if (!profileSlug && !roleCategory)
     throw new Error("query node: profileSlug or roleCategory is required");
@@ -73,9 +61,9 @@ export async function executeQueryStep(
   // lens + owner floor, `facetVisibilityConditions`). No owner = only
   // space facets pass: it fails closed, never open.
   const facetScope = { userId: ownerId ?? "", workspaceId };
-  const scope: SQL[] = [];
+  const conditions: SQL[] = [];
   if (profileSlug) {
-    scope.push(
+    conditions.push(
       profileSlugScopeConditionFromRows(
         db,
         profileSlug,
@@ -90,10 +78,97 @@ export async function executeQueryStep(
       await profilesByRoleCategory(db, roleCategory),
       facetScope
     );
-    // No profile carries the category: an honest empty cohort, not a failure.
-    if (!roleScope) return { entities: [], count: 0 };
-    scope.push(roleScope);
+    if (!roleScope) return null;
+    conditions.push(roleScope);
   }
+  // THE listing rule (FB1020 B5): a scheduled loop ("each deal in
+  // negotiation → draft a follow-up") never works on probe or demo rows,
+  // unless the rule is scoped to that demo project.
+  conditions.push(listableEntityWhere({ revealSampleOf: ruleProjectId }));
+  for (const condition of filterConditions) {
+    conditions.push(queryConditionSql(condition));
+  }
+  return conditions;
+}
+
+/**
+ * How many records the step asks for that its owner may read and the step does
+ * not look at, because they are kept in other spaces. For the OWNER alone: to
+ * anybody else even the number tells of records they may not see. It never
+ * goes into the step's output, which later steps repeat and the space reads.
+ */
+export async function countNotListed(
+  data: QueryStepData,
+  context: StepContext,
+  workspaceId: string,
+  ownerId: string,
+  ruleProjectId?: string | null
+): Promise<number> {
+  const asked = await askedFor(
+    data,
+    context,
+    workspaceId,
+    ownerId,
+    ruleProjectId
+  );
+  if (!asked) return 0;
+  const looksAt = entityQueryVisibilityWhere({
+    workspaceId,
+    ownerId,
+    podOnly: data.scope === "pod",
+  });
+  const [row] = await db
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(entities)
+    .where(
+      and(
+        ...asked,
+        ownerPrivateVisibleWhere(
+          entities.workspaceId,
+          entities.userId,
+          ownerId
+        ),
+        drizzleSql`(${looksAt}) is not true`
+      )
+    );
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Execute a query step: queries entities by profile slug and/or role category,
+ * with optional filter + orderBy.
+ *
+ * Both selectors go through the pod's polymorphic profile scope, the doors
+ * `entity.query` and views use: a slug that names a ROLE (`proof-point`)
+ * selects the entities wearing it (facet-EXISTS), a kind keeps the plain
+ * `entities.type` match; a role category selects every entity wearing any
+ * role tagged with it. Until 2026-10-28 the step matched `entities.type`
+ * only, so a role could never be queried: the weekly announcement flow
+ * (automation bdb99e5d, `roleCategory: announcement-material`) failed on its
+ * first step and never drafted a post (finding 1c2dfe3d).
+ */
+export async function executeQueryStep(
+  data: QueryStepData,
+  context: StepContext,
+  workspaceId: string,
+  ownerId?: string,
+  /**
+   * The project the automation's rule is scoped to (`triggerConfig.projectId`).
+   * A rule built for the demo project lists that project's demo records;
+   * every other run leaves demo rows out (THE listing rule).
+   */
+  ruleProjectId?: string | null
+): Promise<Record<string, unknown>> {
+  const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
+  const asked = await askedFor(
+    data,
+    context,
+    workspaceId,
+    ownerId,
+    ruleProjectId
+  );
+  // No profile carries the category: an honest empty cohort, not a failure.
+  if (!asked) return { entities: [], count: 0 };
 
   // Visibility lens = this workspace's rows ∪ pod-wide rows (owner-floored).
   // Pod-scoped kinds (company/person/bookmark…) live at `workspace_id IS NULL`,
@@ -103,21 +178,13 @@ export async function executeQueryStep(
   // (packages/api/src/utils/project-scope.ts); see that file for the SSOT.
   // scope "pod" narrows to ONLY pod-wide rows.
   const conditions = [
-    ...scope,
+    ...asked,
     entityQueryVisibilityWhere({
       workspaceId,
       ownerId,
       podOnly: data.scope === "pod",
     }),
-    // THE listing rule (FB1020 B5): a scheduled loop ("each deal in
-    // negotiation → draft a follow-up") never works on probe or demo rows,
-    // unless the rule is scoped to that demo project.
-    listableEntityWhere({ revealSampleOf: ruleProjectId }),
   ];
-
-  for (const condition of filterConditions) {
-    conditions.push(queryConditionSql(condition));
-  }
 
   const baseQuery = db
     .select({
