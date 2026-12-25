@@ -88,6 +88,7 @@ import {
   loadSubjectRecord,
   MATERIAL_MAX,
 } from "./judge-material.js";
+import { otherGradeReaders } from "./grade-readers.js";
 import {
   keepHeldGrades,
   releaseHeldGrade,
@@ -496,15 +497,21 @@ export async function evaluateSession(
       // The room is read too (evidence is often posted there), as the owner:
       // a room they cannot read, or a failed read, is stated in the material,
       // not fatal to the judge.
+      // Shown only what everybody who reads the grade may open.
+      const readers = await otherGradeReaders({
+        id: sessionId,
+        userId,
+        trackId: session.trackId ?? null,
+      });
       const [subject, made, room, cancelledSteps] = await Promise.all([
         loadSubjectRecord({
           subjectEntityId: session.subjectEntityId,
-          workspaceId: session.workspaceId ?? null,
           userId,
+          readers,
         }),
-        loadProducedMaterial({ sessionId, userId }),
+        loadProducedMaterial({ sessionId, userId, readers }),
         loadRoomMaterial({ channelId: session.channelId, userId }),
-        loadCancelledSteps({ sessionId, userId }),
+        loadCancelledSteps({ sessionId, userId, readers }),
       ]);
       const produced = subject ? [subject, ...made] : made;
       // Earlier verdicts of EVERY criterion graded now are withheld from
