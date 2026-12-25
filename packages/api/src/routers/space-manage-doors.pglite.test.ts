@@ -102,6 +102,10 @@ const state = async () => ({
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The index the real table has: the agent door's insert names it.
+  await h.client!.exec(
+    `create unique index one_config on agent_configs (user_id, workspace_id, agent_type)`
+  );
 }, 120_000);
 beforeEach(async () => {
   await h.client!.exec(
