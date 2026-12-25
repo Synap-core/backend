@@ -105,7 +105,7 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // the thing that moved; the proposals move through their own door.
     id: MOOT_PROPOSALS_REACTION_ID,
     title: "A proposal a change made unnecessary is closed",
-    when: { subjectType: "entity" },
+    when: { subjectType: "*" },
     ...MOOT_RETIRE,
     order: 110,
   },
