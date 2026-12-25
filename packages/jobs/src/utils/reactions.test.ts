@@ -128,7 +128,7 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:recounted-goal-told",
-        "A goal whose check was wrongly counted as met tells you",
+        "A goal tells you when a check counted as met is not",
         55,
       ],
       [

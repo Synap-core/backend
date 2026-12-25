@@ -1,0 +1,143 @@
+/**
+ * AN OPEN GOAL'S COUNTED CHECKS, MEASURED AGAIN EVERY HOUR.
+ *
+ * A count is right at the moment it is made. "No invoice is overdue" was met
+ * last week and an invoice became late since; nothing measured it again,
+ * because a run never repeats a check that passed. So the goals' hourly sweep
+ * does, for goals that are open.
+ *
+ * WHAT A PERSON DECIDED, and why it differs from the recount: there the POD had
+ * counted wrongly, so their word stands; here the WORK changed after it. So a
+ * count that falls takes a yes back (`deriveGoalCriteria`) and they are told.
+ * One that can no longer be made does not: it says nothing against the yes. And
+ * a check they sent back or rejected is never met by the count alone.
+ *
+ * WHICH: every check that counts for its goal (`measure.check` naming it), with
+ * a date in it or not, from its latest grade on any run: one whose tries are
+ * spent and one whose run is closed too. A check no run has graded yet is not
+ * here: the run that carries it counts first.
+ *
+ * WRITES ONLY A CHANGE, both ways: met → not met (or not measurable any more),
+ * not met → met. The new grade goes on the run that gave the last one, through
+ * the one evaluation door, and spends none of its tries. While the answer is
+ * the same nothing is written and nobody is told.
+ *
+ * A READ THAT FAILED is no answer: the grade stays as it is, and the sweep
+ * reports the failure. Never a 0.
+ *
+ * WHO IS TOLD: the goal's owner, once per change from met to not met, in the
+ * goal's own words (`goal-recount-notice.ts`).
+ *
+ * COST: one count per check, at most {@link GOAL_RECHECK_PER_TICK} an hour;
+ * the next hour goes on where this one stopped. The place is kept in memory:
+ * a restart begins again at the first goal.
+ */
+import { createLogger } from "@synap-core/core";
+import { getDb, personTimeZone } from "@synap/database";
+import { todayInTimeZone } from "@synap-core/types/time";
+import { sameCriterionCheck } from "@synap-core/types/units";
+import {
+  describeMeasure,
+  describeTurned,
+} from "../capabilities/measure-check.js";
+import { readGoalCriteria } from "./goal-content.js";
+import {
+  correct,
+  countNow,
+  countedLine,
+  decisionOn,
+  measuredGrades,
+  tellOwed,
+  type MeasuredGrade,
+} from "./goal-measured.js";
+import type { RecountedLine } from "./goal-recount-mark.js";
+
+const logger = createLogger({ module: "goal-recheck" });
+
+export const GOAL_RECHECK_PER_TICK = 100;
+
+/** The last goal the previous tick measured. */
+let after: string | null = null;
+
+/** Tests only. */
+export function resetGoalRecheckForTests(): void {
+  after = null;
+}
+
+/** Is this run's check still the one the goal asks? */
+function stillAsked(g: MeasuredGrade): boolean {
+  const asked = readGoalCriteria(g.asked).find((c) => c.key === g.criterionKey);
+  return (
+    !!asked &&
+    sameCriterionCheck(g.criterionKey, asked, {
+      statement: g.statement,
+      check: g.check,
+    })
+  );
+}
+
+/**
+ * Measure again, record what changed, tell the owners. One check's failure
+ * never stops the others. A failed listing THROWS.
+ */
+export async function recheckGoalCounts(
+  limit: number = GOAL_RECHECK_PER_TICK,
+  /** False: the caller tells the owners (`tellOwed`), with its own lines. */
+  tell = true
+): Promise<{ checked: number; changed: number; failed: number }> {
+  const { grades, more } = await measuredGrades({
+    listing: "measured",
+    limit,
+    after,
+  });
+  // No more: the round is over, and the next tick starts at the first goal.
+  after = more ? (grades.at(-1)?.trackId ?? null) : null;
+  let checked = 0;
+  let changed = 0;
+  let failed = 0;
+  for (const g of grades) {
+    if (!stillAsked(g)) continue;
+    const decision = decisionOn(g.asked, g.criterionKey)?.decision;
+    if (decision && decision !== "accepted") continue;
+    checked++;
+    try {
+      const now = await countNow(g);
+      const verdict =
+        "passed" in now ? (now.passed ? "pass" : "fail") : "unmeasured";
+      const was = g.verdict;
+      // Not measurable is news only where a count alone said it was met.
+      if (
+        verdict === was ||
+        (verdict === "unmeasured" && (was !== "pass" || decision))
+      )
+        continue;
+      const day = todayInTimeZone(
+        await personTimeZone(await getDb(), g.userId)
+      );
+      const words =
+        "detail" in now
+          ? describeMeasure(now.detail)
+          : `Not measured. ${now.reason}`;
+      const line: RecountedLine | null =
+        was === "pass"
+          ? {
+              ...countedLine(
+                g,
+                describeTurned("detail" in now ? now.detail : now)
+              ),
+              turned: true,
+            }
+          : null;
+      if (await correct(g, now, `Checked again on ${day}. ${words}`, line))
+        changed++;
+    } catch (err) {
+      failed++;
+      logger.error(
+        { err, goalId: g.trackId, criterionKey: g.criterionKey },
+        "goal re-check: a count could not be read; its grade stays as it is"
+      );
+    }
+  }
+  if (tell) failed += (await tellOwed(limit)).failed;
+  return { checked, changed, failed };
+}

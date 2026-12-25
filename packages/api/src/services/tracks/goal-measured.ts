@@ -1,0 +1,391 @@
+/**
+ * WHAT A GOAL'S COUNTED CHECKS STAND ON, for the hourly sweeps that measure
+ * them again: the recount of what was counted in one space only
+ * (`goal-recount.ts`) and the re-check of open goals (`goal-recheck.ts`). The
+ * latest measured grade per goal and criterion, the count made now, the
+ * corrected grade, and the mark that tells the goal's owner.
+ */
+import {
+  drizzleSql,
+  eq,
+  focusSessions,
+  getDb,
+  projectTracks,
+  projects,
+  sessionEvaluations,
+} from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import type { SessionCriterion } from "@synap/playbooks";
+import {
+  GOAL_ACCEPTANCE_DECISIONS,
+  LIVE_TRACK_STATUSES,
+} from "@synap-core/types/units";
+import {
+  MEASURE_CHECK_VERB,
+  type MeasureDetail,
+} from "../capabilities/measure-check.js";
+import {
+  isNotMeasurable,
+  runMeasureCheck,
+} from "../capabilities/measure-check-read.js";
+import { evaluateSession } from "../focus-sessions/evaluations/evaluate.js";
+import type { EvaluationTx } from "../focus-sessions/evaluations/record.js";
+import { readGoalCriteria } from "./goal-content.js";
+import { goalCountOf } from "./goal-count-reader.js";
+import {
+  RECOUNTED_KEY,
+  readRecounted,
+  type GoalRecounted,
+  type RecountedLine,
+} from "./goal-recount-mark.js";
+
+const logger = createLogger({ module: "goal-measured" });
+
+export interface MeasuredGrade {
+  trackId: string;
+  sessionId: string;
+  /** The run's owner: whose rights count. */
+  userId: string;
+  criterionKey: string;
+  capability: string;
+  statement: string;
+  params: Record<string, unknown>;
+  /** The run's whole check, to compare with the goal's. */
+  check: SessionCriterion["check"];
+  verdict: string;
+  /** The number it holds; null when it was not measured. */
+  before: string | null;
+  goalUserId: string;
+  /** The goal's own criteria: as it asks them today, with what a person decided. */
+  asked: unknown;
+}
+
+export type Counted =
+  { passed: boolean; detail: MeasureDetail } | { reason: string };
+
+/**
+ * The grades a sweep asks for. The first three hold a number counted in one
+ * space only, and are listed apart, each up to the limit, so none takes
+ * another's places:
+ *   accepted — open goals, checks a person accepted, until looked at once. One
+ *              sent back or rejected is never listed: nothing is owed on it;
+ *   open     — open goals, checks nobody decided;
+ *   reached  — goals already reached, whole;
+ *   measured — open goals, any other grade, whoever decided.
+ */
+export type Listing = "accepted" | "open" | "reached" | "measured";
+
+/**
+ * The latest measured grade per goal and criterion, on a run that still
+ * carries the check. A run's criterion a person graded is left out: their
+ * word is final (`measured`: on any run of the goal). THROWS. By goal, after
+ * `after`.
+ */
+export async function measuredGrades(p: {
+  listing: Listing;
+  limit: number;
+  after?: string | null;
+}): Promise<{ grades: MeasuredGrade[]; more: boolean }> {
+  const db = await getDb();
+  const ofGoals =
+    p.listing !== "reached"
+      ? drizzleSql`t.status IN (${drizzleSql.join(
+          LIVE_TRACK_STATUSES.map((s) => drizzleSql`${s}`),
+          drizzleSql`, `
+        )})`
+      : drizzleSql`t.status = 'completed' AND coalesce(t.metadata#>>'{recounted,reached}', '') <> 'true'`;
+  const oneSpace = drizzleSql`(latest."before" IS NOT NULL AND latest."scope" IS NULL)`;
+  const decidedAs = (
+    decisions: readonly string[],
+    and = drizzleSql``
+  ) => drizzleSql`EXISTS (
+    SELECT 1 FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(t.criteria) = 'array'
+           THEN t.criteria ELSE '[]'::jsonb END
+    ) AS y(c)
+    WHERE y.c->>'key' = e.criterion_key
+      AND y.c#>>'{acceptance,decision}' IN (${drizzleSql.join(
+        decisions.map((d) => drizzleSql`${d}`),
+        drizzleSql`, `
+      )}) ${and}
+  )`;
+  // Looked at once per decision; a mark of the first version names the check.
+  const lookedAt = drizzleSql`coalesce(
+    t.metadata#>'{recounted,decided}' @> to_jsonb(e.criterion_key)
+    OR t.metadata#>'{recounted,decided}' @> to_jsonb(
+      e.criterion_key || '@' || (y.c#>>'{acceptance,at}')
+    ), false)`;
+  const ofDecision = {
+    open: drizzleSql`AND NOT ${decidedAs(GOAL_ACCEPTANCE_DECISIONS)}`,
+    accepted: drizzleSql`AND ${decidedAs(["accepted"], drizzleSql`AND NOT ${lookedAt}`)}`,
+    measured: drizzleSql``,
+    reached: drizzleSql`AND NOT ${decidedAs(["accepted"], drizzleSql`AND ${lookedAt}`)}`,
+  }[p.listing];
+  const result: unknown = await db.execute(drizzleSql`
+    SELECT * FROM (
+      SELECT DISTINCT ON (s.track_id, e.criterion_key)
+             s.track_id AS "trackId",
+             s.id AS "sessionId",
+             s.user_id AS "userId",
+             e.criterion_key AS "criterionKey",
+             coalesce(carried.c->>'statement', e.criterion_key) AS "statement",
+             carried.c#>>'{check,capability}' AS "capability",
+             carried.c#>'{check,params}' AS "params",
+             carried.c->'check' AS "check",
+             e.verdict AS "verdict",
+             e.evidence#>>'{result,value}' AS "before",
+             e.evidence#>>'{result,scope}' AS "scope",
+             t.user_id AS "goalUserId",
+             t.criteria AS "asked"
+      FROM ${sessionEvaluations} e
+      JOIN ${focusSessions} s ON s.id = e.session_id
+      JOIN ${projectTracks} t ON t.id = s.track_id
+      JOIN LATERAL (
+        SELECT x.c FROM jsonb_array_elements(
+          CASE WHEN jsonb_typeof(s.criteria) = 'array'
+               THEN s.criteria ELSE '[]'::jsonb END
+        ) AS x(c)
+        WHERE x.c->>'key' = e.criterion_key
+          AND x.c#>>'{check,capability}' = ${MEASURE_CHECK_VERB}
+          AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
+        LIMIT 1
+      ) carried ON true
+      WHERE ${ofGoals} ${ofDecision}
+        ${p.after ? drizzleSql`AND s.track_id > ${p.after}::uuid` : drizzleSql``}
+        AND e.evaluator_kind = 'capability'
+        AND e.evaluator_id = ${MEASURE_CHECK_VERB}
+        AND NOT EXISTS (
+          SELECT 1 FROM ${sessionEvaluations} h
+          JOIN ${focusSessions} hs ON hs.id = h.session_id
+          WHERE hs.track_id = s.track_id
+            ${p.listing === "measured" ? drizzleSql`` : drizzleSql`AND h.session_id = e.session_id`}
+            AND h.criterion_key = e.criterion_key
+            AND h.evaluator_kind = 'human'
+        )
+      ORDER BY s.track_id, e.criterion_key, e.created_at DESC,
+               e.attempt DESC NULLS LAST
+    ) latest
+    WHERE ${p.listing === "measured" ? drizzleSql`NOT ${oneSpace}` : oneSpace}
+      ${p.listing === "reached" ? drizzleSql`AND latest."verdict" = 'pass'` : drizzleSql``}
+    ORDER BY latest."trackId"
+    LIMIT ${p.limit}
+  `);
+  // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
+  const rows = (
+    Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
+  ) as MeasuredGrade[];
+  // A full page may stop inside a goal: that goal waits, so it is told whole.
+  const last = rows.at(-1)?.trackId;
+  const whole = rows.filter((r) => r.trackId !== last);
+  const more = rows.length === p.limit;
+  return { grades: more && whole.length > 0 ? whole : rows, more };
+}
+
+/**
+ * The check, counted now. A read that FAILED throws: nothing is recorded or
+ * said, and the check is still due.
+ */
+export async function countNow(g: MeasuredGrade): Promise<Counted> {
+  try {
+    return await runMeasureCheck(g.params, {
+      userId: g.userId,
+      workspaceId: null,
+    });
+  } catch (err) {
+    if (!isNotMeasurable(err)) throw err;
+    return { reason: err.message };
+  }
+}
+
+/** The line of a check: what it says, and what it counted for whom. */
+export function countedLine(g: MeasuredGrade, counted: string): RecountedLine {
+  const count = goalCountOf(g);
+  return {
+    statement: g.statement,
+    counted,
+    profileSlug: count?.profileSlug ?? "",
+    ...(count?.status ? { status: count.status } : {}),
+  };
+}
+
+/** What a person decided about this check on the goal, or `null`. */
+export function decisionOn(goalCriteria: unknown, key: string) {
+  return (
+    readGoalCriteria(goalCriteria).find((c) => c.key === key)?.acceptance ??
+    null
+  );
+}
+
+/**
+ * The goal, held until the transaction ends. `noWait` inside a grade's write:
+ * a goal's move takes the goal first and its sessions after, so waiting there
+ * could block both; it throws instead, and the check stays due.
+ */
+export async function holdGoal(
+  tx: EvaluationTx,
+  trackId: string,
+  noWait = false
+) {
+  const [goal] = await tx
+    .select({
+      id: projectTracks.id,
+      projectId: projectTracks.projectId,
+      userId: projectTracks.userId,
+      criteria: projectTracks.criteria,
+      metadata: projectTracks.metadata,
+    })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, trackId))
+    .for("update", noWait ? { noWait: true } : {});
+  return goal ?? null;
+}
+
+export async function writeMark(
+  tx: EvaluationTx,
+  goal: { id: string; metadata: unknown },
+  change: Partial<GoalRecounted>
+): Promise<void> {
+  const mark: GoalRecounted = {
+    reached: false,
+    lines: [],
+    untold: [],
+    decided: [],
+    ...readRecounted(goal.metadata),
+    ...change,
+    at: new Date().toISOString(),
+  };
+  await tx
+    .update(projectTracks)
+    .set({
+      metadata: drizzleSql`coalesce(${projectTracks.metadata}, '{}'::jsonb) || ${JSON.stringify({ [RECOUNTED_KEY]: mark })}::jsonb`,
+    })
+    .where(eq(projectTracks.id, goal.id));
+}
+
+/**
+ * An open goal's check: the new grade, and in the SAME write the line its owner
+ * is owed, so a met check never opens without the notice. A decision a person
+ * made since the listing refuses the grade.
+ */
+export async function correct(
+  g: MeasuredGrade,
+  now: Counted,
+  said: string,
+  line: RecountedLine | null
+): Promise<boolean> {
+  const decidedAt = decisionOn(g.asked, g.criterionKey)?.at;
+  const out = await evaluateSession({
+    sessionId: g.sessionId,
+    userId: g.userId,
+    kinds: ["capability"],
+    criterionKeys: [g.criterionKey],
+    recount: {
+      said,
+      now,
+      inWrite: async (tx) => {
+        const goal = await holdGoal(tx, g.trackId, true);
+        if (!goal) return "The goal is gone.";
+        if (decisionOn(goal.criteria, g.criterionKey)?.at !== decidedAt)
+          return "A person decided this check on the goal meanwhile.";
+        if (line) {
+          const untold = readRecounted(goal.metadata)?.untold ?? [];
+          await writeMark(tx, goal, { untold: [...untold, line] });
+        }
+        return null;
+      },
+    },
+  });
+  return (
+    out.status === "evaluated" &&
+    out.results.some((r) => r.key === g.criterionKey && r.status === "recorded")
+  );
+}
+
+/**
+ * Tell the owners what was written and not told: read from the goals, so what
+ * a tick that stopped left behind is told by the next one. A failed listing
+ * THROWS.
+ */
+export async function tellOwed(
+  limit: number
+): Promise<{ told: number; failed: number }> {
+  let told = 0;
+  let failed = 0;
+  for (const trackId of await untoldGoals(limit)) {
+    try {
+      if (await markAndTell(trackId)) told++;
+    } catch (err) {
+      failed++;
+      logger.error({ err, goalId: trackId }, "goal count: owner not told");
+    }
+  }
+  return { told, failed };
+}
+
+/** The goals with lines written and not told. THROWS. */
+async function untoldGoals(limit: number): Promise<string[]> {
+  const rows = await (
+    await getDb()
+  )
+    .select({ id: projectTracks.id })
+    .from(projectTracks)
+    .where(
+      drizzleSql`${projectTracks.metadata}#>'{recounted,untold,0}' IS NOT NULL`
+    )
+    .orderBy(projectTracks.id)
+    .limit(limit);
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Move what the goal's owner is owed into its mark and owe the notice, in ONE
+ * transaction, so a crash leaves both or neither. The fact is the goal's own
+ * update; the built-in rule `builtin:recounted-goal-told` listens to its
+ * `recounted`. `reached`: the lines of a goal already reached, which is then
+ * never counted again. Returns whether there was something to tell. THROWS:
+ * it stays due.
+ */
+export async function markAndTell(
+  trackId: string,
+  reached?: RecountedLine[]
+): Promise<boolean> {
+  const db = await getDb();
+  const owed = await db.transaction(async (tx) => {
+    const goal = await holdGoal(tx, trackId);
+    const mark = readRecounted(goal?.metadata);
+    if (!goal || (reached && mark?.reached)) return null;
+    const lines = [...(mark?.untold ?? []), ...(reached ?? [])];
+    if (!reached && lines.length === 0) return null;
+    await writeMark(tx, goal, {
+      lines,
+      untold: [],
+      ...(reached ? { reached: true } : {}),
+    });
+    if (lines.length === 0) return null;
+    const [project] = await tx
+      .select({ workspaceId: projects.workspaceId })
+      .from(projects)
+      .where(eq(projects.id, goal.projectId));
+    return oweEvent(tx, {
+      subjectType: "track",
+      action: "update",
+      subjectId: trackId,
+      userId: goal.userId,
+      workspaceId: project?.workspaceId ?? null,
+      data: {
+        trackId,
+        projectId: goal.projectId,
+        recounted: reached
+          ? "reached"
+          : lines.every((l) => l.turned)
+            ? "turned"
+            : "open",
+      },
+      source: "system",
+      delivery: "full",
+    });
+  });
+  if (owed) await dispatchOwed(owed);
+  return owed !== null;
+}
