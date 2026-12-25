@@ -751,6 +751,25 @@ describe("a session in a goal", () => {
     expect(JSON.stringify(nextSteps)).not.toContain(win);
   });
 
+  it("the records it offers never read as all there are", async () => {
+    const own = await project([
+      { kind: "deal", title: "Shop refit" },
+      { kind: "deal", title: "Shop sign", status: "won" },
+      { kind: "deal", title: "Called off", status: "dropped" },
+    ]);
+    const { nextSteps } = await read(
+      await goal({ projectId: own.id, criteria: [CHECKS[1]!] })
+    );
+    // The finished one is no start, and it is not kept quiet either.
+    expect(nextSteps?.records).toEqual([
+      `Shop refit (${own.ids[0]})`,
+      "not offered: at least 1 already finished; if the check is about finished ones, read them",
+    ]);
+    expect(nextSteps?.next).toContain("not all there are");
+    // One record to start on is still one session.
+    expect(nextSteps?.next).not.toContain("One session for each record");
+  });
+
   it("an open deal of the project is not the goal's start", async () => {
     const own = await project([{ kind: "deal", title: "Three bathrooms" }]);
     const id = await goal({ projectId: own.id, criteria: [CHECKS[1]!] });

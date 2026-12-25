@@ -64,7 +64,7 @@ const SAID_MAX = 90;
  * offer, because the call carried its id (25 Dec 2026).
  */
 const CHECK_BELONGS =
-  "`records` exist in the project; nobody said they are part of this goal. Check that each fits it before you start on it, and leave out one that does not; if none fits, say so and go on.";
+  "`records` exist in the project; nobody said they are part of this goal. Check that each fits it before you start on it, and leave out one that does not; if none fits, say so and go on. They are what a run can start on, not all there are: never tell the person that they are.";
 
 export interface GoalStepCall {
   tool: "synap_start_session";
@@ -616,10 +616,23 @@ async function stepsOf(
   const unlisted =
     Math.max(exist.length, listed.length > 0 ? left : 0) - listed.length;
   const many = left > RECORDS_ASK_ABOVE;
-  const records = [
+  const offered = [
     ...listed.map(recordSaid),
     ...(unlisted > 0 ? [`${unlisted} more`] : []),
   ];
+  // Said beside the open ones: "each finished job has its invoice" was about
+  // the one left out, and an AI called the open job the only one there was
+  // (measured 25 Dec 2026). "At least": the read stops at some per status.
+  const finished = first.playbook.subjectId
+    ? 0
+    : free.filter((r) => r.ended && !listed.includes(r)).length;
+  const records =
+    offered.length > 0 && finished > 0
+      ? [
+          ...offered,
+          `not offered: at least ${finished} already finished; if the check is about finished ones, read them`,
+        ]
+      : offered;
   const total = done + underWay + left;
   const count =
     left > 0 && total > 1
@@ -637,7 +650,7 @@ async function stepsOf(
   // one lead done is not the check (measured 25 Dec 2026).
   const how = runsItself(first)
     ? "It runs by itself."
-    : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${records.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
+    : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${offered.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
   const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
     next: `${head} the playbook "${first.playbook.name}"${guess}.${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
