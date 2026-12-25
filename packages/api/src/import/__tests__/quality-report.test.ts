@@ -50,6 +50,17 @@ describe("buildImportQualityReport", () => {
     expect(f?.message).toContain("Read without the AI");
   });
 
+  it("names the ideas folded into their note, never silently gone", () => {
+    const q = buildImportQualityReport({
+      operations: [],
+      stats: { drawnBeforeFolded: ["Heavier generations decay"] },
+    });
+    expect(q.counts.drawnBeforeFolded).toBe(1);
+    const f = q.findings.find((x) => x.id === "folded-into-note");
+    expect(f?.metric).toBe(1);
+    expect(f?.message).toContain("Heavier generations decay");
+  });
+
   it("says how many links the AI proposed were left out", () => {
     const q = buildImportQualityReport({
       operations: [],
