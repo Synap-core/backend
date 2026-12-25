@@ -71,7 +71,9 @@ describe("harmless input forms", () => {
     expect(read("entityId", "workspaceId", "sessionId")).toEqual({
       entityId: ID,
     });
-    expect(read("workspaceId", "entityId")).toEqual({ id: ID });
+    // A place is never what a bare id is taken for, alone or beside a thing.
+    expect(read("workspaceId")).toEqual({ id: ID });
+    expect(read("projectId", "entityId")).toEqual({ id: ID });
     expect(read("entityId", "documentId")).toEqual({ id: ID });
   });
 

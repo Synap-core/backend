@@ -8,7 +8,7 @@
  *     boolean, "5" for a number, a JSON list or object for a list or object;
  *   - `id` for the one id a tool requires (`entityId`), when that one is
  *     missing, the tool has no `id` of its own, and takes no other thing's
- *     id (a place, `workspaceId`, is not a thing).
+ *     id. Never read as a place (`workspaceId`, `projectId`, `sessionId`).
  *
  * Nothing is guessed: text the input does take stays text, text that is not
  * exactly one of these forms is refused as before, and the tool's own check
@@ -71,6 +71,8 @@ export function readHarmlessForms(
     "id" in args &&
     !Object.hasOwn(props, "id") &&
     only.endsWith("Id") &&
+    // "Move these, id …" may mean the thing moved, not the space it goes to.
+    !PLACE_IDS.has(only) &&
     // Another thing the call could mean by "id": then it is not ours to say.
     !Object.keys(props).some(
       (k) => k.endsWith("Id") && k !== only && !PLACE_IDS.has(k)
