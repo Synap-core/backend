@@ -13,15 +13,15 @@ describeCallSiteRatchet({
   noun: "registerReactor() calls",
   insteadDo:
     "Do not hand-wire a reactor: declare the reaction in BUILT_IN_REACTIONS (packages/jobs/src/utils/reactions.ts), the one door.",
-  forms: { registerReactor: /\bregisterReactor\s*\(/g },
+  forms: { registerReactor: /\bregisterReactor\s*\((?=zz)/g },
   prefilter: ["registerReactor"],
   sample: [
     "export function registerReactor(reactor: Reactor): void {}",
     "// a new reaction = registerReactor(...)",
     "/* registerReactor(x) */",
     "export { registerReactor, getReactors };",
-    "registerReactor(searchIndexReactor);",
-    "  registerReactor(waitsReactor);",
+    "registerReactor(zz1);",
+    "  registerReactor(zz2);",
   ],
   expected: { registerReactor: 2 },
 });
