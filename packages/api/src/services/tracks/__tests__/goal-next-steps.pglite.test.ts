@@ -234,6 +234,16 @@ async function session(
   return id;
 }
 
+/** A goal's own method, which gives the leads to two other playbooks. */
+const methodThatNames = (name: string) =>
+  playbook(name, {
+    metadata: {
+      goal: {
+        movedBy: { "leads-match": ["Write the positioning", "Qualify a lead"] },
+      },
+    },
+  });
+
 async function read(trackId: string, userId = OWNER) {
   const r = await trackHandlers.synap_list_tracks!({
     ...callerOf(userId),
@@ -362,27 +372,28 @@ describe("reading an open goal names its next step", () => {
   });
 
   it("the goal's own playbook is started for what no other is named for", async () => {
-    const own = async (trackId: string) => {
+    const own = async (trackId: string, method: string) => {
       await q(`update project_tracks set playbook_id = $2 where id = $1`, [
         trackId,
-        win,
+        method,
       ]);
       const { nextSteps } = await read(trackId);
-      expect(nextSteps?.call?.arguments.templateId).toBe(win);
+      expect(nextSteps?.call?.arguments.templateId).toBe(method);
       return nextSteps?.call?.arguments.goalCriterionKeys;
     };
     const [leads, won, recorded, words, signed] = CHECKS;
-    // The template gives the leads to other playbooks, and "signed" to none.
+    // It gives the leads to other playbooks, and names none for the rest.
     expect(
-      await own(await goal({ criteria: [won, leads, recorded, signed] }))
+      await own(
+        await goal({ criteria: [won, leads, recorded, signed] }),
+        await methodThatNames("Run the quarter")
+      )
     ).toEqual(["deals-won", "deals-recorded", "signed"]);
     // A goal that names none: all are its own playbook's, a person's never.
     expect(
       await own(
-        await goal({
-          template: positioning,
-          criteria: [leads, won, words, signed],
-        })
+        await goal({ criteria: [leads, won, words, signed] }),
+        positioning
       )
     ).toEqual(["leads-match", "deals-won", "signed"]);
   });
@@ -395,7 +406,7 @@ describe("reading an open goal names its next step", () => {
     });
     await q(`update project_tracks set playbook_id = $2 where id = $1`, [
       id,
-      win,
+      await methodThatNames("Run the season"),
     ]);
     for (const playbookId of [positioning, qualify]) {
       await session(id, {
@@ -407,7 +418,7 @@ describe("reading an open goal names its next step", () => {
     const { nextSteps } = await read(id);
     expect(nextSteps?.call).toBeUndefined();
     expect(JSON.stringify(nextSteps)).toContain("each playbook had its turn");
-    expect(JSON.stringify(nextSteps)).not.toContain("Win a deal");
+    expect(JSON.stringify(nextSteps)).not.toContain("Run the season");
   });
 
   it("each other playbook says what its own start changes in the call", async () => {
@@ -465,13 +476,19 @@ describe("reading an open goal names its next step", () => {
       `update focus_sessions set workspace_id = $2, title = 'Private talk' where id = $1`,
       [there, elsewhere]
     );
-    const told = async (
-      permissions: string[],
-      workspaceIds: string[] | null
-    ) => {
+    const told = async (sessionsOf: string | null) => {
+      // A goal has no space of its own: a key kept to one space reads its
+      // goals through a part of its own.
+      const part = (permissions: string[], workspaceIds: string[] | null) => ({
+        permissions,
+        workspaceIds,
+        projectIds: null,
+        entityIds: null,
+      });
       const grant = {
         scopes: [
-          { permissions, workspaceIds, projectIds: null, entityIds: null },
+          part(["track.read", "project.read"], null),
+          ...(sessionsOf ? [part(["session.read"], [sessionsOf])] : []),
         ],
         clientId: null,
       } as KeyGrant;
@@ -481,16 +498,15 @@ describe("reading an open goal names its next step", () => {
       expect(goalRead.nextSteps?.next).toContain("NEXT MOVE");
       return goalRead;
     };
-    const goalOnly = ["track.read", "project.read"];
     const whole = JSON.stringify((await read(id)).nextSteps?.openSessions);
     expect(whole).toContain(here);
     expect(whole).toContain("Private talk");
 
-    const goals = await told(goalOnly, null);
+    const goals = await told(null);
     expect(goals.nextSteps?.openSessions).toBeUndefined();
     expect(JSON.stringify(goals)).not.toContain("Private talk");
 
-    const oneSpace = await told([...goalOnly, "session.read"], [HOME]);
+    const oneSpace = await told(HOME);
     expect(oneSpace.nextSteps?.openSessions).toHaveLength(1);
     expect(oneSpace.nextSteps?.openSessions?.[0]).toContain(here);
     expect(JSON.stringify(oneSpace)).not.toContain("Private talk");

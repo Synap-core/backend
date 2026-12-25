@@ -122,7 +122,11 @@ export interface CriterionPlaybook {
 }
 
 export interface MissingPlaybook {
-  name: string;
+  /**
+   * Said only with where it is. `null` = it is nowhere this reader can act on:
+   * it may be in a space they cannot see, so its name is not theirs either.
+   */
+  name: string | null;
   space: string | null;
   install: string | null;
 }
@@ -131,11 +135,11 @@ export interface CriterionPlaybooks {
   criterionKey: string;
   playbooks: CriterionPlaybook[];
   /**
-   * What the goal's template names for it and this reader cannot use, by the
-   * template's name: no active playbook of that name is one they see.
+   * What the goal's template names for it and this reader cannot use, one row
+   * each: no active playbook of that name is one they see.
    * `space`: where an archived one is that they may read. `install`: the space
    * of the catalog that brings it, when no space of this pod came from it.
-   * Both `null`: not known, or it is here and not theirs to know.
+   * Both `null`, and so the name too: not known, or not theirs to know.
    */
   missing: MissingPlaybook[];
   /**
@@ -277,11 +281,8 @@ export async function readCriterionPlaybooks(input: {
   const missing = lacking.map((name) => {
     const old = playbookNamed(found, name, home)?.workspaceId;
     const space = spaces.find((w) => w.id === old)?.name ?? null;
-    return {
-      name,
-      space,
-      install: space ? null : (install.get(name) ?? null),
-    };
+    const from = space ? null : (install.get(name) ?? null);
+    return { name: space || from ? name : null, space, install: from };
   });
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
