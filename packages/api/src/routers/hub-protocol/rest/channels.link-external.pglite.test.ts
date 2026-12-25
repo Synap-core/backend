@@ -83,6 +83,10 @@ const channelsNow = () =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The index the real table has: the door's insert names it.
+  await h.client!.exec(
+    `create unique index channels_ext_uniq on channels (external_source, external_id) where external_id is not null`
+  );
 }, 120_000);
 beforeEach(async () => {
   await h.client!.exec(
