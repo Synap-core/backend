@@ -722,6 +722,7 @@ declare const AskCauseSchema: z.ZodObject<{
 		external_approval: "external_approval";
 		gate: "gate";
 		param: "param";
+		playbook: "playbook";
 		run: "run";
 	}>;
 	ref: z.ZodOptional<z.ZodObject<{
@@ -19433,7 +19434,8 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"resolved",
 	"merged",
 	"answered_elsewhere",
-	"dropped"
+	"dropped",
+	"superseded"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -19860,6 +19862,12 @@ export interface ExpectedOutput {
 	 */
 	askCause?: SlotAskCause;
 	/**
+	 * How many times this owed ask was revised, plus one (decision 36d5d901,
+	 * D6). Absent = 1. SERVER-STAMPED (`stampAskProvenance`) when a still-owed
+	 * slot's ask changes; the room projector edits the card that is behind.
+	 */
+	askVersion?: number;
+	/**
 	 * The relation type written OUTPUT → SUBJECT when this slot is satisfied
 	 * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
 	 * declaring agent) — saying how a deliverable relates to the run's subject
@@ -20114,7 +20122,7 @@ export interface SlotAskCause {
 	/** ISO — when the cause happened (the decision note's date). */
 	at?: string;
 }
-export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 export interface SlotAskOption {
 	label: string;
 	/** Absent ⇒ the label IS the value. */
@@ -22102,6 +22110,7 @@ declare const OperationalEventTypes: {
 			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
 			repose: import("zod").ZodOptional<import("zod").ZodLiteral<true>>;
 			sessionId: import("zod").ZodString;
+			slotKey: import("zod").ZodOptional<import("zod").ZodString>;
 			why: import("zod").ZodNullable<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -34771,6 +34780,14 @@ export type ReactionDo =
  */
  | {
 	effect: "settle_merged_asks";
+}
+/**
+ * The session that moved (or whose slot moved, or that the fact is about):
+ * its room's question cards are converged on its asks (api
+ * `focus-sessions/room-projector.ts`). An act: it moves no status.
+ */
+ | {
+	effect: "converge_asks";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
@@ -41776,6 +41793,10 @@ export type AnswerExpectedOutputResult = {
 /** The slot's ask is no longer the one the answer was given against. */
  | {
 	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
 }
 /** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
  | {
@@ -58207,6 +58228,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		answerOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				confirmRelayed?: true | undefined;
 				expectedGranteeId?: string | undefined;
 				expectedLabel?: string | undefined;
@@ -59305,12 +59327,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;
 						} | undefined;
 					} | undefined;
+					askVersion?: number | undefined;
 					askedBy?: string | undefined;
 					attestedAt?: string | undefined;
 					attestedBy?: string | undefined;
@@ -59456,7 +59479,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -60791,12 +60814,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;
 						} | undefined;
 					} | undefined;
+					askVersion?: number | undefined;
 					askedBy?: string | undefined;
 					attestedAt?: string | undefined;
 					attestedBy?: string | undefined;
@@ -60942,7 +60966,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {

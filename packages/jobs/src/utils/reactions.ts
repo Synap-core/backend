@@ -309,7 +309,13 @@ export type ReactionDo =
    * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
    * asks' own doors move them.
    */
-  | { effect: "settle_merged_asks" };
+  | { effect: "settle_merged_asks" }
+  /**
+   * The session that moved (or whose slot moved, or that the fact is about):
+   * its room's question cards are converged on its asks (api
+   * `focus-sessions/room-projector.ts`). An act: it moves no status.
+   */
+  | { effect: "converge_asks" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
