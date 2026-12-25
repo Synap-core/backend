@@ -1,7 +1,7 @@
 /**
  * Two harmless ways models write an input, read as what they mean instead of
  * refused. Measured 25 Dec 2026 on ten trial conversations: `launch: "true"`
- * was refused 16 times and `get_entity({id})` 14 times, each a call that did
+ * was refused 8 times and `get_entity({id})` 7 times, each a call that did
  * nothing and was sent again.
  *
  *   - a value sent as TEXT where the input takes no text: "true" for a
