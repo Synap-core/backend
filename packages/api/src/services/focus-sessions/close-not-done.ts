@@ -354,7 +354,7 @@ export function hasWaiting(w: NotDoneAtClose): boolean {
 }
 
 const keyWithEvidenceName = (c: UnmetCriterionAtClose): string =>
-  c.evidenceName ? `${c.key} (evidence: "${c.evidenceName}")` : c.key;
+  c.evidenceName === "" ? `${c.key} (evidence: "${c.evidenceName}")` : c.key;
 
 /**
  * What an agent that just had its work graded is told about the close. An
