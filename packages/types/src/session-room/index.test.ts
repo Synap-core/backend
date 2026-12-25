@@ -731,8 +731,8 @@ describe("roomCards: child", () => {
       state: "ended",
     });
     const now = runner({ firstSeenAt: ago(600_000), state: "busy" });
-    // A choose whose prompt differs from its label: the card's heading is
-    // askCardView's (the label, prefix stripped), never the prompt.
+    // A choose whose prompt differs from its label: the child's question is
+    // askCardView's heading, the prompt the agent wrote, as for a confirm.
     const asked = open({
       label: "Decide: which port",
       why: "The door needs one",
@@ -782,8 +782,7 @@ describe("roomCards: child", () => {
     );
     const askSlot = askCardSlotOf(asked as AskCardSlotSource);
     const heading = askCardView(askSlot, { now: NOW }).heading;
-    // The label with its "Decide:" prefix stripped, never the choose's prompt.
-    expect(heading).toBe("which port");
+    expect(heading).toBe("Which port should it use?");
     expect(cards.items).toEqual([
       {
         kind: "child",
