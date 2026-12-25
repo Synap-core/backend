@@ -649,12 +649,55 @@ describe("an app holding package.install may install a package (Add to my pod)",
     expect(await ask(body(PACK) as unknown as Record<string, unknown>)).toBe(
       null
     );
+    // No row in the pod's copy proves nothing: the catalog itself is asked,
+    // and only its own 404 says "no such template".
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("no", { status: 404 }))
+    );
     expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
       kind: "missing",
       slug: "not-in-any-catalog",
     });
     expect(await ask(reference("creator-pack-1"))).toMatchObject({
       kind: "missing",
+    });
+    // An empty copy and a catalog that is down or errs: never "not found".
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 503 }))
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "unreadable",
+      slug: "not-in-any-catalog",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network");
+      })
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "unreadable",
+      slug: "not-in-any-catalog",
+    });
+    // A template the catalog does give is not absent, whatever the copy says.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ package: { slug: "fresh" } }))
+    );
+    expect(await ask({ _meta: { slug: "fresh" } })).toEqual({
+      kind: "unreadable",
+      slug: "fresh",
+    });
+    // A retired row is absent without asking.
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version, retired_at) values ($1,'template','gone','x','h-1', now())`,
+      [officialCatalogUrl()]
+    );
+    expect(await ask({ _meta: { slug: "gone" } })).toEqual({
+      kind: "missing",
+      slug: "gone",
     });
     // A template the catalog lists and that could not be fetched is not absent.
     await q(
@@ -668,10 +711,15 @@ describe("an app holding package.install may install a package (Add to my pod)",
     // The copy built into the image may be older than what the catalog gives.
     const listed = h.catalog.get(PACK)!;
     h.catalog.set(PACK, { ...listed, source: "bundle" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("no", { status: 404 }))
+    );
     try {
       expect(await ask(reference())).toMatchObject({ kind: "missing" });
     } finally {
       h.catalog.set(PACK, listed);
+      vi.unstubAllGlobals();
     }
   });
 

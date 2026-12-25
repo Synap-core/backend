@@ -14,10 +14,15 @@ import { appliedPackageVersion } from "../applied-package-version.js";
 import { installedTemplateSpace } from "../installed-template-space.js";
 
 /**
- * Does the pod's copy of the official catalog list this template? Asked when
- * no body was found: `listed` = it is there and could not be fetched,
- * `unreadable` = the copy itself could not be read. Neither is "no such
- * template". A retired template is `absent`: it installs nowhere.
+ * Does the official catalog give this pod this template? Asked when no body
+ * was found: `listed` = it is there and could not be fetched, `unreadable` =
+ * it could not be told, `absent` = it is not there for this pod. Only two
+ * things say `absent`: the pod's copy holds a RETIRED row, or the catalog
+ * itself answers 404 to a read by name at this pod's level. A copy with no
+ * row proves nothing (a new pod before its first sync, a template published
+ * since the last one): then the catalog is asked, and a catalog that does not
+ * answer is `unreadable`, never "no such template". With the catalog turned
+ * off there is nothing to read from: `absent`.
  */
 export async function catalogListing(
   slug: string
@@ -34,7 +39,19 @@ export async function catalogListing(
         )
       )
       .limit(1);
-    return row && !row.retiredAt ? "listed" : "absent";
+    if (row) return row.retiredAt ? "absent" : "listed";
+  } catch {
+    return "unreadable";
+  }
+  if (officialCatalogEnvOff()) return "absent";
+  const base = officialCatalogUrl().replace(/\/+$/, "");
+  try {
+    const res = await fetch(
+      `${base}/api/packages/${encodeURIComponent(slug)}`,
+      { headers: TEMPLATE_LEVEL_HEADERS, signal: AbortSignal.timeout(8000) }
+    );
+    if (res.status === 404) return "absent";
+    return res.ok ? "listed" : "unreadable";
   } catch {
     return "unreadable";
   }
