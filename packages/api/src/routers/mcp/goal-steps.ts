@@ -4,7 +4,9 @@
  * playbooks come through the door the goal page reads
  * (`tracks.criterionPlaybooks`), as this caller.
  */
+import { TRPCError } from "@trpc/server";
 import { getRequestGrant } from "@synap/database";
+import { isTerminalLifecycleCategory } from "@synap-core/types/lifecycle";
 import { createLogger } from "@synap-core/core";
 import {
   READS,
@@ -16,6 +18,7 @@ import {
   readGoalNextSteps,
   type GoalNextSteps,
   type GoalOfSteps,
+  type GoalRecord,
   type GoalStepsReader,
 } from "../../services/tracks/goal-next-steps.js";
 import {
@@ -33,50 +36,82 @@ type Caller = Pick<
 >;
 
 function readerOf(ctx: Caller): GoalStepsReader {
-  // A fenced key that does not read playbooks is named none.
+  // A fenced key is told only of the subjects it reads.
   const grant = getRequestGrant();
-  const reads =
-    !isFencedGrant(grant) || grantBoundsDoor(READS("playbook"), grant!);
-  let door: Promise<{
-    criterionPlaybooks: (input: {
-      id: string;
-      criterionKey: string;
-    }) => Promise<{
-      playbooks: Awaited<
-        ReturnType<NonNullable<GoalStepsReader["playbooksOf"]>>
-      >;
-    }>;
-  }> | null = null;
-  const open = async () => {
-    const { tracksRouter } = await import("../tracks.js");
-    return tracksRouter.createCaller(
-      await createHubProtocolCallerContext(
-        ctx.userId,
-        ctx.apiKeyScopes,
-        null,
-        null,
-        null,
-        ctx.agentUserId ?? null,
-        ctx.keyType,
-        ctx.keyWorkspaceId
-      )
-    );
-  };
+  const reads = (subject: string) =>
+    !isFencedGrant(grant) || grantBoundsDoor(READS(subject), grant!);
+  let context: ReturnType<typeof createHubProtocolCallerContext> | null = null;
+  const caller = () =>
+    (context ??= createHubProtocolCallerContext(
+      ctx.userId,
+      ctx.apiKeyScopes,
+      null,
+      null,
+      null,
+      ctx.agentUserId ?? null,
+      ctx.keyType,
+      ctx.keyWorkspaceId
+    ));
+  // One playbook can move several checks: its records are read once.
+  const records = new Map<string, Promise<GoalRecord[]>>();
   return {
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
-    playbooksOf: reads
-      ? async (goalId, criterionKey) =>
-          (
-            await (
-              await (door ??= open())
-            ).criterionPlaybooks({
-              id: goalId,
-              criterionKey,
-            })
-          ).playbooks
+    playbooksOf: reads("playbook")
+      ? async (goalId, criterionKey) => {
+          const { tracksRouter } = await import("../tracks.js");
+          return tracksRouter
+            .createCaller(await caller())
+            .criterionPlaybooks({ id: goalId, criterionKey });
+        }
+      : null,
+    recordsOf: reads("entity")
+      ? (goalId, kind) => {
+          const asked =
+            records.get(kind) ??
+            caller().then((c) => boardRecords(c, goalId, kind));
+          records.set(kind, asked);
+          return asked;
+        }
       : null,
   };
+}
+
+/** Records read per status: past it, the list is not whole and says nothing of it. */
+const RECORDS_PER_STATUS = 20;
+
+/** The records of a kind or role in the goal's project, open ones first. */
+async function boardRecords(
+  context: Awaited<ReturnType<typeof createHubProtocolCallerContext>>,
+  goalId: string,
+  kind: string
+): Promise<GoalRecord[]> {
+  const { lifecycleRouter } = await import("../lifecycle.js");
+  try {
+    const board = await lifecycleRouter.createCaller(context).board({
+      profileSlug: kind,
+      trackId: goalId,
+      firstN: RECORDS_PER_STATUS,
+    });
+    const of = (ended: boolean) =>
+      board.columns
+        .filter((c) => isTerminalLifecycleCategory(c.category) === ended)
+        // Lost is not work: a dropped lead is never the next one.
+        .filter((c) => c.category !== "lost")
+        .flatMap((c) =>
+          c.items.map((i) => ({
+            id: i.id,
+            title: i.name ?? "Untitled",
+            ended: ended ? c.key : null,
+          }))
+        );
+    return [...of(false), ...of(true)];
+  } catch (err) {
+    // A kind with no lifecycle has no board: its records are not known here.
+    if (err instanceof TRPCError && err.code === "PRECONDITION_FAILED")
+      return [];
+    throw err;
+  }
 }
 
 /** `{ nextSteps }` for a reply that carries the goal, or nothing. */
@@ -94,7 +129,12 @@ export async function goalStepsField(
  */
 export async function sessionGoalSteps(
   ctx: Caller,
-  session: { id: string; trackId?: string | null; ended?: boolean }
+  session: {
+    id: string;
+    trackId?: string | null;
+    playbookId?: string | null;
+    ended?: boolean;
+  }
 ): Promise<GoalNextSteps | undefined> {
   if (!session.trackId) return undefined;
   try {
@@ -104,7 +144,13 @@ export async function sessionGoalSteps(
     return await readGoalNextSteps(
       await loadTrackView(goal, actor),
       readerOf(ctx),
-      { nextOnly: true, ...(session.ended ? {} : { ownSessionId: session.id }) }
+      {
+        nextOnly: true,
+        // Its own session is "someone on it" only when it follows a playbook.
+        ...(session.ended || session.playbookId
+          ? {}
+          : { ownSessionId: session.id }),
+      }
     );
   } catch (err) {
     logger.warn(
@@ -118,26 +164,22 @@ export async function sessionGoalSteps(
 }
 
 /**
- * The work loop of a session in a goal: the goal's next move first, unless
- * this session follows a playbook, which is that move.
+ * The work loop of a session in a goal: the goal's next move first. A session
+ * that follows a playbook IS a move: it is told what comes after it, which it
+ * may start while this one waits for a person.
  */
 export async function workLoopWithGoal(
   ctx: Caller,
-  session: {
-    id: string;
-    trackId?: string | null;
-    playbookId?: string | null;
-    subjectEntityId?: string | null;
-  },
+  session: { id: string; trackId?: string | null; playbookId?: string | null },
   loop: readonly string[]
 ): Promise<readonly string[]> {
   if (!session.trackId) return loop;
-  if (session.playbookId) {
-    return [
-      `This session moves its goal${session.subjectEntityId ? " for ONE record: each other record takes its own session, started the same way, without waiting for this one" : ""}. \`complete_session\` names the goal's next step.`,
-      ...loop,
-    ];
-  }
   const steps = await sessionGoalSteps(ctx, session);
-  return steps ? [goalNextLine(steps), ...loop] : loop;
+  if (!steps) return loop;
+  return [
+    session.playbookId
+      ? `Do this session's own work first. When it is done, or waits for a person, go on. ${goalNextLine(steps)}`
+      : goalNextLine(steps),
+    ...loop,
+  ];
 }

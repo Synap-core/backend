@@ -1,7 +1,8 @@
 /**
  * WHAT AN AI IS TOLD TO DO NEXT IN A GOAL, through the real MCP read
  * (`synap_list_tracks`) and the session replies' own readers, on PGlite: the
- * real marks, matcher, read floor and write floor. Nothing is stubbed.
+ * real marks, matcher, pipeline read, read floor and write floor. Only the
+ * lifecycle of the two kinds is given (a profile's field definitions).
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -45,6 +46,22 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: await h.init(),
   getDb: async () => h.init(),
+  ProfileResolutionService: class extends ((
+    await importOriginal<Record<string, unknown>>()
+  ).ProfileResolutionService as new (db: unknown) => object) {
+    async getEffectiveLifecycle() {
+      return {
+        propertySlug: "stage",
+        options: [
+          { key: "new", category: "open" },
+          { key: "won", category: "done" },
+          { key: "dropped", category: "lost" },
+        ],
+        unclassified: [],
+        initialStatus: "new",
+      };
+    }
+  },
 }));
 
 import {
@@ -130,8 +147,38 @@ const CHECKS = [
   },
 ];
 
+/** A project of its own, with these records filed in it. */
+async function project(
+  records: Array<{ kind: "lead" | "deal"; title: string; status?: string }> = []
+): Promise<{ id: string; ids: string[] }> {
+  const id = randomUUID();
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at) values ($1, $2, $3, 'Own', 'active', now(), now())`,
+    [id, OWNER, HOME]
+  );
+  const ids: string[] = [];
+  for (const [i, r] of records.entries()) {
+    const entity = randomUUID();
+    ids.push(entity);
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at) values ($1, $2, $3, $4, (select id from profiles where slug = $4), $5, $6, '{}'::jsonb, now() - ($7::int * interval '1 minute'))`,
+      [entity, OWNER, HOME, r.kind, r.title, r.status ?? "new", 60 - i]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, created_at) values ($1, $2, $3, $4, $5, 'belongs_to_project', now())`,
+      [randomUUID(), OWNER, HOME, entity, id]
+    );
+  }
+  return { id, ids };
+}
+
 async function goal(
-  over: { status?: string; criteria?: unknown; template?: string } = {}
+  over: {
+    status?: string;
+    criteria?: unknown;
+    template?: string;
+    projectId?: string;
+  } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
@@ -139,7 +186,7 @@ async function goal(
      values ($1, $2, $3, 'Goal', $4::jsonb, '1', $5, $6::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
     [
       id,
-      PROJECT,
+      over.projectId ?? PROJECT,
       OWNER,
       JSON.stringify({
         playbookId: over.template ?? template,
@@ -153,12 +200,17 @@ async function goal(
 
 async function session(
   trackId: string,
-  over: { playbookId?: string; status?: string; keys?: string[] } = {}
+  over: {
+    playbookId?: string;
+    status?: string;
+    keys?: string[];
+    subjectId?: string;
+  } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, playbook_id, goal, title, status, criteria, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, 'Work', 'Work', $7, $8::jsonb, now(), now())`,
+    `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, playbook_id, goal, title, status, criteria, subject_entity_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, 'Work', 'Work', $7, $8::jsonb, $9, now(), now())`,
     [
       id,
       OWNER,
@@ -175,6 +227,7 @@ async function session(
           fromGoal: trackId,
         }))
       ),
+      over.subjectId ?? null,
     ]
   );
   return id;
@@ -267,7 +320,9 @@ describe("reading an open goal names its next step", () => {
       },
     });
     // The AI works it: a launch would leave a draft nobody works.
-    expect(nextSteps?.next).toContain("without `launch`: YOU do the work");
+    expect(nextSteps?.next).toContain("Without `launch`: YOU do the work");
+    // Asked for the work, or only about it: the shared rule.
+    expect(nextSteps?.next).toContain("name what fits and wait");
     expect(nextSteps?.call?.arguments).not.toHaveProperty("launch");
     // A playbook that declares no check: the start must, or it is refused.
     expect(nextSteps?.call?.arguments.criteria).toHaveLength(1);
@@ -348,40 +403,145 @@ describe("a session in a goal", () => {
       trackId: id,
       ended: true,
     });
-    expect(steps?.next).toContain('start the playbook "Qualify a lead"');
+    expect(steps?.next).toContain('the playbook "Qualify a lead"');
     expect(steps?.call?.arguments).toMatchObject({
       templateId: qualify,
       subjectEntityId: "<id of one lead>",
     });
   });
 
-  it("a later playbook worked here leads again, never the one it passed over", async () => {
-    const id = await goal();
-    const done = await session(id, {
-      playbookId: qualify,
-      status: "closed",
-      keys: ["leads-match"],
-    });
-    const steps = await sessionGoalSteps(callerOf(OWNER), {
-      id: done,
-      trackId: id,
-      ended: true,
-    });
-    expect(steps?.next).toContain('start the playbook "Qualify a lead" again');
-    expect(steps?.orElse).toEqual([
-      expect.stringContaining('"Write the positioning"'),
+  it("names the next lead with its call, until every open one was worked", async () => {
+    const own = await project([
+      { kind: "lead", title: "Tom" },
+      { kind: "lead", title: "Mira" },
+      { kind: "lead", title: "Hugo" },
+      { kind: "lead", title: "Gone", status: "dropped" },
     ]);
+    const [tom, mira, hugo] = own.ids;
+    const id = await goal({ projectId: own.id });
+    const run = (subjectId: string, status: string) =>
+      session(id, {
+        playbookId: qualify,
+        status,
+        subjectId,
+        keys: ["leads-match"],
+      });
+    const after = async (sessionId: string) =>
+      sessionGoalSteps(callerOf(OWNER), {
+        id: sessionId,
+        trackId: id,
+        ended: true,
+      });
+
+    const first = await after(await run(tom!, "closed"));
+    expect(first?.next).toContain('the playbook "Qualify a lead" on Mira');
+    expect(first?.call?.arguments).toMatchObject({
+      templateId: qualify,
+      subjectEntityId: mira,
+    });
+    expect(first?.thenRecords).toEqual([`Hugo (${hugo})`]);
+    expect(JSON.stringify(first)).not.toContain("Gone");
+
+    // Mira's session waits for a person: Hugo is still next, not "taken".
+    await run(mira!, "active");
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.next).toContain("leads-match");
+    expect(nextSteps?.call?.arguments.subjectEntityId).toBe(hugo);
+
+    // Every open lead worked: the template's first playbook, not run yet.
+    const last = await after(await run(hugo!, "closed"));
+    expect(JSON.stringify(last)).not.toContain(hugo);
   });
 
-  it("following a playbook on a record is told the other records take their own", async () => {
-    const id = await goal();
-    const run = (subjectEntityId: string | null) =>
-      workLoopWithGoal(
-        callerOf(OWNER),
-        { id: randomUUID(), trackId: id, playbookId: qualify, subjectEntityId },
-        ["the loop"]
-      );
-    expect((await run(randomUUID()))[0]).toContain("takes its own session");
-    expect((await run(null))[0]).not.toContain("takes its own session");
+  it("following a playbook on a record is told the next one in its start reply", async () => {
+    const own = await project([
+      { kind: "lead", title: "Tom" },
+      { kind: "lead", title: "Mira" },
+    ]);
+    const id = await goal({ projectId: own.id });
+    const s = await session(id, {
+      playbookId: qualify,
+      subjectId: own.ids[0],
+      keys: ["leads-match"],
+    });
+    const [line] = await workLoopWithGoal(
+      callerOf(OWNER),
+      { id: s, trackId: id, playbookId: qualify },
+      ["the loop"]
+    );
+    expect(line).toMatch(/^Do this session's own work first/);
+    expect(line).toContain(own.ids[1]);
+  });
+});
+
+describe("the template's playbook, whatever a person made of it", () => {
+  const checks = [CHECKS[0]!];
+  const templateFor = (names: string[]) =>
+    playbook(`T ${randomUUID()}`, {
+      scope: "project",
+      metadata: { goal: { movedBy: { "leads-match": names } } },
+    });
+  const installedAs = (name: string) => ({
+    marketSource: {
+      packageSlug: "crm",
+      packageVersion: "1",
+      installedAt: "2026-12-01T00:00:00Z",
+      baseline: { name },
+    },
+  });
+
+  it("a renamed one is still the check's, shown by the person's name, before a namesake", async () => {
+    const renamed = await playbook("Look at a lead", {
+      metadata: installedAs("Check the fit"),
+    });
+    await playbook("Check the fit");
+    const { nextSteps } = await read(
+      await goal({
+        criteria: checks,
+        template: await templateFor(["Check the fit"]),
+      })
+    );
+    expect(nextSteps?.next).toContain('"Look at a lead"');
+    expect(nextSteps?.call?.arguments.templateId).toBe(renamed);
+  });
+
+  it("one that is not here is a person's, and never a call", async () => {
+    const { nextSteps } = await read(
+      await goal({
+        criteria: checks,
+        template: await templateFor(["Write a page nobody has"]),
+      })
+    );
+    expect(nextSteps?.call).toBeUndefined();
+    expect(nextSteps?.later?.[0]).toContain(
+      'a person does this: "Write a page nobody has" is not here for you'
+    );
+  });
+
+  it("an archived one names its space to who belongs there", async () => {
+    const id = await playbook("Shelved work");
+    await q(`update playbooks set status = 'archived' where id = $1`, [id]);
+    const { nextSteps } = await read(
+      await goal({
+        criteria: checks,
+        template: await templateFor(["Shelved work"]),
+      })
+    );
+    expect(nextSteps?.later?.[0]).toContain('archived in the space "Home"');
+    expect(JSON.stringify(nextSteps)).not.toContain(id);
+  });
+
+  it("one that runs by itself waits for the person's yes", async () => {
+    const id = await playbook("Write the caption");
+    await q(`update playbooks set executor = 'generate' where id = $1`, [id]);
+    const { nextSteps } = await read(
+      await goal({
+        criteria: checks,
+        template: await templateFor(["Write the caption"]),
+      })
+    );
+    expect(nextSteps?.next).toContain("It runs by itself.");
+    expect(nextSteps?.next).toContain("runs by itself: after their yes");
+    expect(nextSteps?.call?.arguments.launch).toBe(true);
   });
 });

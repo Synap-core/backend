@@ -47,6 +47,7 @@ import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
 import { assertWorkspaceUsable } from "../../trpc.js";
+import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { dedicatedSubjectId } from "../playbooks/pinned-subject.js";
 import { playbookRunRefusal } from "../playbooks/playbook-lifecycle.js";
@@ -54,7 +55,11 @@ import { resolvePlaybookRunWriteWorkspace } from "../playbooks/resolve-playbook-
 import { playbookDescriptionPreview } from "../playbooks/playbook-search-text.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { primaryWorkerPlaybookOf } from "./goal-loop.js";
-import { movedByOf, playbookNamed } from "./goal-moved-by.js";
+import {
+  movedByOf,
+  playbookNamed,
+  playbooksNamedWhere,
+} from "./goal-moved-by.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
 
@@ -111,6 +116,13 @@ export interface CriterionPlaybook {
 export interface CriterionPlaybooks {
   criterionKey: string;
   playbooks: CriterionPlaybook[];
+  /**
+   * What the goal's template names for it and this reader cannot use, by the
+   * template's name: no active playbook of that name is one they see.
+   * `space`: where an archived one is that they may read, else `null` (not
+   * installed here, or not theirs to know).
+   */
+  missing: Array<{ name: string; space: string | null }>;
   /**
    * The goal's subject (its project's), for a session started with no
    * playbook. That start is always open to who can read the goal: a session is
@@ -206,14 +218,18 @@ export async function readCriterionPlaybooks(input: {
     ...strong.map((m) => m.id),
   ];
 
-  const named = names.length > 0 ? inArray(playbooks.name, names) : undefined;
+  const named = names.length > 0 ? playbooksNamedWhere(names) : undefined;
   const byId = ids.length > 0 ? inArray(playbooks.id, ids) : undefined;
-  const rows =
+  const found =
     named || byId
       ? await scoped.findMany<Playbook>(playbooks, {
-          where: and(eq(playbooks.status, "active"), or(named, byId)),
+          where: and(
+            inArray(playbooks.status, ["active", "archived"]),
+            or(named, byId)
+          ),
         })
       : [];
+  const rows = found.filter((p) => p.status === "active");
   const ofName = (name: string) => playbookNamed(rows, name, home);
   const ofId = (id: string | null) => rows.find((p) => p.id === id);
   const picked = new Map<
@@ -228,6 +244,13 @@ export async function readCriterionPlaybooks(input: {
   for (const name of names) add(ofName(name), "declared");
   add(ofId(runPlaybookId), "goal");
   for (const m of strong) add(ofId(m.id), "suggested");
+  const lacking = names.filter((name) => !ofName(name));
+  const spaces =
+    lacking.length > 0 ? await listMemberWorkspaces(actor.userId) : [];
+  const missing = lacking.map((name) => {
+    const old = playbookNamed(found, name, home)?.workspaceId;
+    return { name, space: spaces.find((w) => w.id === old)?.name ?? null };
+  });
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
   const writable = new Map<string, Promise<boolean>>();
@@ -336,6 +359,7 @@ export async function readCriterionPlaybooks(input: {
         };
       })
     ),
+    missing,
     subjectId: about?.entityId ?? null,
   };
 }

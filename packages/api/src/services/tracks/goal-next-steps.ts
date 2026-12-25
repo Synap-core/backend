@@ -31,15 +31,26 @@ import {
 } from "@synap-core/types/units";
 import { collectPlaybookCriteria, readPlaybookParams } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import type { CriterionPlaybook } from "./goal-criterion-playbooks.js";
+import type {
+  CriterionPlaybook,
+  CriterionPlaybooks,
+} from "./goal-criterion-playbooks.js";
 import type { TrackView } from "./tracks-service.js";
 
 const logger = createLogger({ module: "goal-next-steps" });
 
 /** Playbooks named for the next check, and for each later one. */
 const NEXT_PLAYBOOKS = 3;
-const LATER_PLAYBOOKS = 1;
+/** Records named beside the one in the call: the next step alone, a whole goal. */
+const RECORDS_NEXT = 6;
+const RECORDS_GOAL = 3;
 const SAID_MAX = 90;
+/**
+ * When to start, when to only name: the words of `playbooks/start-rule.ts`
+ * (#2755). Read from there once that is on main, before this merges.
+ */
+const START_RULE =
+  "They clearly asked for that work: start it now. They asked a question or only mentioned something: name what fits and wait. A goal, or work that runs by itself: after their yes.";
 
 export interface GoalStepCall {
   tool: "synap_start_session";
@@ -51,6 +62,8 @@ export interface GoalNextSteps {
   next: string;
   /** What starts it; a value in `<…>` is the caller's to fill. */
   call?: GoalStepCall;
+  /** The records after the one in `call`: each takes its own session. */
+  thenRecords?: string[];
   /** The next check's other playbooks: change these in `call`. */
   orElse?: string[];
   /** The other checks not proven yet, in the goal's order. */
@@ -65,14 +78,27 @@ export interface GoalStepsReader {
   agentUserId?: string | null;
   /**
    * The one read of a check's playbooks (`tracks.criterionPlaybooks`), or
-   * `null` for a key that does not read playbooks: none is then named.
+   * `null` for a key that does not read playbooks: that is said.
    */
   playbooksOf:
     | ((
         goalId: string,
         criterionKey: string
-      ) => Promise<readonly CriterionPlaybook[]>)
+      ) => Promise<Pick<CriterionPlaybooks, "playbooks" | "missing">>)
     | null;
+  /**
+   * The records of a kind or role in the goal's project, the open ones first
+   * (`lifecycle.board`), or `null` for a key that does not read records.
+   */
+  recordsOf: ((goalId: string, kind: string) => Promise<GoalRecord[]>) | null;
+}
+
+/** A record a playbook can be started on. */
+export interface GoalRecord {
+  id: string;
+  title: string;
+  /** Its status, when that is a finished one. */
+  ended: string | null;
 }
 
 function cut(text: string, max = SAID_MAX): string {
@@ -97,13 +123,29 @@ function standing(c: GoalCriterionView): string {
 interface Startable {
   playbook: CriterionPlaybook;
   row: Pick<Playbook, "executor" | "criteria" | "stages" | "params">;
-  /** The caller already has a session of it in this goal. */
-  ranHere: boolean;
+  /** The records the caller's sessions of it in this goal are about. */
+  worked: ReadonlySet<string | null>;
+  /** The records it can still be started on; `null` = not asked, or none known. */
+  records: GoalRecord[] | null;
 }
 
-/** The record a start names: the goal's own, or one of the kind it works on. */
-function subjectOf(p: CriterionPlaybook): string | null {
-  return p.subjectId ?? (p.record ? `<id of one ${p.record.kind}>` : null);
+/** What moves one check: what the caller can start, and what it cannot. */
+interface Movers {
+  start: Startable[];
+  /** Named by the goal, and not for this caller to start: why. */
+  persons: string[];
+}
+
+const recordSaid = (r: GoalRecord): string =>
+  `${cut(r.title, 40)} (${r.id}${r.ended ? `, ${r.ended}` : ""})`;
+
+/** The record a start names: the goal's own, else the next one, else its kind. */
+function subjectOf(s: Startable): string | null {
+  return (
+    s.playbook.subjectId ??
+    s.records?.[0]?.id ??
+    (s.playbook.record ? `<id of one ${s.playbook.record.kind}>` : null)
+  );
 }
 
 /**
@@ -113,7 +155,7 @@ function subjectOf(p: CriterionPlaybook): string | null {
 function named(s: Startable, saidIds: Set<string>): string {
   if (saidIds.has(s.playbook.id)) return `"${s.playbook.name}" (ids above)`;
   saidIds.add(s.playbook.id);
-  const subject = subjectOf(s.playbook);
+  const subject = subjectOf(s);
   return `"${s.playbook.name}" (templateId ${s.playbook.id}${subject ? `, subjectEntityId ${subject}` : ""})`;
 }
 
@@ -130,7 +172,7 @@ function callOf(
   const runs = start?.row.executor === "generate";
   if (start) {
     args.templateId = start.playbook.id;
-    const subject = subjectOf(start.playbook);
+    const subject = subjectOf(start);
     if (subject) args.subjectEntityId = subject;
     const asked = readPlaybookParams(start.row.params).filter(
       (p) => p.required && p.default === undefined && !p.from
@@ -161,23 +203,39 @@ function callOf(
 }
 
 /**
- * The playbooks of a check that can start, in the pod's order, from where the
- * caller's own work in this goal stands.
+ * What moves a check. The order is the template's; the first one not worked in
+ * this goal leads. One already begun goes before it while a record waits for
+ * it: five leads are one step, not one lead and then the next playbook. Once
+ * every one was worked, the last leads again.
  */
-async function startablesOf(
+async function moversOf(
   goalId: string,
-  offered: readonly CriterionPlaybook[],
+  criterionKey: string,
   reader: GoalStepsReader
-): Promise<Startable[]> {
-  const open = offered.filter(
-    (p) => p.blocked === null || (p.blocked === "record" && p.record)
-  );
+): Promise<Movers> {
+  const read = reader.playbooksOf
+    ? await reader.playbooksOf(goalId, criterionKey)
+    : { playbooks: [], missing: [] };
+  const usable = (p: CriterionPlaybook) =>
+    p.blocked === null || (p.blocked === "record" && !!p.record);
+  const own = read.playbooks.filter((p) => p.why !== "suggested");
+  const persons = [
+    ...read.missing.map(
+      (m) =>
+        `"${m.name}" ${m.space ? `is archived in the space "${m.space}"` : "is not here for you"}`
+    ),
+    ...own
+      .filter((p) => !usable(p))
+      .map((p) => `"${p.name}" is not yours to start`),
+  ];
   // A playbook only the matcher found is a guess: it stands alone, never
-  // beside what the goal itself names.
-  const own = open.filter((p) => p.why !== "suggested");
-  const usable = own.length > 0 ? own : open.slice(0, 1);
-  if (usable.length === 0) return [];
-  const ids = usable.map((p) => p.id);
+  // beside, or in place of, what the goal itself names.
+  const offered =
+    own.length + persons.length > 0
+      ? own.filter(usable)
+      : read.playbooks.filter(usable).slice(0, 1);
+  if (offered.length === 0) return { start: [], persons };
+  const ids = offered.map((p) => p.id);
   const db = await getDb();
   const [rows, ran] = await Promise.all([
     scopedDb(
@@ -187,7 +245,10 @@ async function startablesOf(
       })
     ).findMany<Playbook>(playbooks, { where: inArray(playbooks.id, ids) }),
     db
-      .select({ playbookId: focusSessions.playbookId })
+      .select({
+        playbookId: focusSessions.playbookId,
+        subjectId: focusSessions.subjectEntityId,
+      })
       .from(focusSessions)
       .where(
         and(
@@ -196,21 +257,43 @@ async function startablesOf(
           inArray(focusSessions.playbookId, ids),
           inArray(focusSessions.status, [...OPEN_SESSION_STATUSES, "closed"])
         )
-      )
-      .groupBy(focusSessions.playbookId),
+      ),
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const here = new Set(ran.map((r) => r.playbookId));
-  const all = usable.flatMap((playbook) => {
-    const row = byId.get(playbook.id);
-    return row ? [{ playbook, row, ranHere: here.has(playbook.id) }] : [];
-  });
-  // The one after the last worked here leads, or that one again (another
-  // record). An earlier one nobody ran was passed over: it goes last.
-  const last = all.map((s) => s.ranHere).lastIndexOf(true);
-  const from = Math.max(0, Math.min(last + 1, all.length - 1));
-  return [...all.slice(from), ...all.slice(0, from).reverse()];
+  const all = (
+    await Promise.all(
+      offered.map(async (playbook): Promise<Startable[]> => {
+        const row = byId.get(playbook.id);
+        if (!row) return [];
+        const worked = new Set(
+          ran
+            .filter((r) => r.playbookId === playbook.id)
+            .map((r) => r.subjectId)
+        );
+        const kind = playbook.record?.kind;
+        const records =
+          kind && reader.recordsOf
+            ? (await reader.recordsOf(goalId, kind)).filter(
+                (r) => !worked.has(r.id)
+              )
+            : null;
+        return [{ playbook, row, worked, records }];
+      })
+    )
+  ).flat();
+  const lead =
+    all.find(begunWithRecords) ??
+    all.find((s) => s.worked.size === 0) ??
+    all.at(-1);
+  return {
+    start: lead ? [lead, ...all.filter((s) => s !== lead)] : [],
+    persons,
+  };
 }
+
+/** Begun in this goal, and an open record still waits for it. */
+const begunWithRecords = (s: Startable): boolean =>
+  s.worked.size > 0 && !!s.records?.some((r) => !r.ended);
 
 /**
  * The next steps of an open goal for the AI that reads it. `undefined` when
@@ -266,88 +349,115 @@ async function stepsOf(
   }
   const open = rows.filter((r) => r.move.kind !== "none");
   if (open.length === 0) return undefined;
-  const lead = open.find((r) => r.move.kind === "start" && !r.person) ?? null;
+  type Row = (typeof rows)[number];
 
-  const startables = new Map<string, Startable[]>();
-  await Promise.all(
-    open
-      .filter((r) => r.move.kind === "start" && (!opts.nextOnly || r === lead))
-      .map(async ({ c }) => {
-        const offered = reader.playbooksOf
-          ? await reader.playbooksOf(goal.id, c.key)
-          : [];
-        startables.set(c.key, await startablesOf(goal.id, offered, reader));
-      })
+  const movers = new Map<Row, Movers>();
+  const read = async (r: Row) => {
+    movers.set(r, await moversOf(goal.id, r.c.key, reader));
+  };
+  /**
+   * Can this caller start work on it? A check a session works on is taken,
+   * unless its playbook goes record by record and one still waits.
+   */
+  const canStart = (r: Row): boolean => {
+    const m = movers.get(r);
+    if (r.person || !m) return false;
+    if (r.move.kind === "working") return m.start.some(begunWithRecords);
+    return (
+      r.move.kind === "start" && (m.start.length > 0 || m.persons.length === 0)
+    );
+  };
+  const mayMove = open.filter(
+    (r) => r.move.kind === "start" || r.move.kind === "working"
   );
+  if (opts.nextOnly) {
+    // Only as far as the first one: a session's reply is read often.
+    for (const r of mayMove) {
+      if (r.person) continue;
+      await read(r);
+      if (canStart(r)) break;
+    }
+  } else {
+    await Promise.all(mayMove.map(read));
+  }
+  const lead = open.find(canStart) ?? null;
 
   // A playbook's ids are said once, where it is first named.
   const saidIds = new Set<string>();
-  const waits = (r: (typeof rows)[number]): string => {
+  const status = (r: Row): string => {
     if (r.move.kind === "working") {
       const s = r.move.session;
       return s
         ? `session "${cut(s.title, 50)}" (${s.sessionId}) works on it`
         : "someone works on it";
     }
-    return "claimed, waits for the goal's judge";
-  };
-  const laterLine = (r: (typeof rows)[number]): string => {
-    if (r.move.kind !== "start") return `${said(r.c)}: ${waits(r)}.`;
-    const by = (startables.get(r.c.key) ?? []).slice(0, LATER_PLAYBOOKS);
-    const work = by.map((s) => named(s, saidIds)).join(", ");
-    if (r.person) {
-      return `${said(r.c)}: a person proves this, not you.${work ? ` Its work: ${work}.` : ""}`;
+    if (r.move.kind !== "start") return "claimed, waits for the goal's judge";
+    if (r.person) return "a person proves this, not you";
+    const m = movers.get(r);
+    if (m && m.start.length === 0 && m.persons.length > 0) {
+      return `a person does this: ${m.persons.join(", ")}`;
     }
-    return `${said(r.c)}: ${standing(r.c)}. ${work ? `Start ${work}` : "No playbook: start a session"}.`;
+    return standing(r.c);
   };
+  const laterLine = (r: Row): string => {
+    const line = `${said(r.c)}: ${status(r)}.`;
+    if (r.move.kind !== "start") return line;
+    const by = movers.get(r)?.start[0];
+    if (by)
+      return `${line} ${r.person ? "Its work" : "By"}: ${named(by, saidIds)}.`;
+    return r.person || movers.get(r)?.persons.length
+      ? line
+      : `${line} No playbook.`;
+  };
+
+  if (!lead) {
+    return {
+      next: `No check waits for a new start by you.${opts.nextOnly ? ` ${open.map((r) => `${r.c.key}: ${status(r)}.`).join(" ")}` : ""}`,
+      ...(opts.nextOnly ? {} : { later: open.map(laterLine) }),
+    };
+  }
   // The next check first, then the others.
-  const [first, ...others] = lead
-    ? (startables.get(lead.c.key) ?? []).slice(0, NEXT_PLAYBOOKS)
-    : [];
+  const { start, persons } = movers.get(lead)!;
+  const [first, ...others] = start.slice(0, NEXT_PLAYBOOKS);
+  const head = `NEXT MOVE for ${said(lead.c)}, ${standing(lead.c)}:`;
   if (first) saidIds.add(first.playbook.id);
   const orElse = others.map((s) => named(s, saidIds));
   const later = opts.nextOnly
     ? []
     : open.filter((r) => r !== lead).map(laterLine);
   const rest = later.length > 0 ? { later } : {};
-
-  if (!lead) {
-    const why = opts.nextOnly
-      ? ` ${open
-          .map((r) =>
-            r.person && r.move.kind === "start"
-              ? `${r.c.key}: a person proves this.`
-              : `${r.c.key}: ${waits(r)}.`
-          )
-          .join(" ")}`
-      : "";
-    return {
-      next: `No check waits for a new start by you.${why}`,
-      ...rest,
-    };
-  }
-  const head = `NEXT MOVE for ${said(lead.c)}, ${standing(lead.c)}:`;
   if (!first) {
     return {
-      next: `${head} no playbook is offered for it, so start a session.`,
+      next: `${head} ${reader.playbooksOf ? "no playbook is offered for it" : "this key cannot see playbooks, so whether one moves it is unknown"}; work it in a session. ${START_RULE}`,
       call: callOf(goal.id, lead.c.key, null),
       ...rest,
     };
   }
-  const again = first.ranHere ? " again, on what is still missing" : "";
+  const waiting = (first.records ?? []).filter(
+    (r) => !r.ended || r === first.records![0]
+  );
+  const [record, ...more] = waiting;
+  const shown = more.slice(0, opts.nextOnly ? RECORDS_NEXT : RECORDS_GOAL);
+  const thenRecords = [
+    ...shown.map(recordSaid),
+    ...(more.length > shown.length
+      ? [`${more.length - shown.length} more`]
+      : []),
+  ];
   const guess =
     first.playbook.why === "suggested"
       ? " (its words match; check it fits)"
       : "";
-  // Said, because an AI that adds `launch` leaves a draft nobody works
-  // (measured 25 Dec 2026: four runs started, none worked).
+  // Said, because an AI that adds `launch` leaves a draft nobody works, and
+  // one lead done is not the check (measured 25 Dec 2026).
   const how =
     first.row.executor === "generate"
       ? "It runs by itself."
-      : "Send `call` without `launch`: YOU do the work, one session per record, by the `method` its reply gives, then `complete_session`.";
+      : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${thenRecords.length > 0 ? " Then one session for each of `thenRecords`; do not do them by hand." : ""}`;
   return {
-    next: `${head} start the playbook "${first.playbook.name}"${again}${guess}. ${how}${orElse.length > 0 ? " Its result is already in the pod? Take the next in `orElse`." : ""}`,
+    next: `${head} the playbook "${first.playbook.name}"${guess}${record ? ` on ${cut(record.title, 40)}${record.ended ? ` (${record.ended})` : ""}` : ""}. ${how}${orElse.length > 0 ? " Its result is already in the pod: the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
     call: callOf(goal.id, lead.c.key, first),
+    ...(thenRecords.length > 0 ? { thenRecords } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),
     ...rest,
   };
@@ -359,6 +469,9 @@ export function goalNextLine(steps: GoalNextSteps): string {
     `This session's goal. ${steps.next}`,
     ...(steps.call
       ? [`Call ${steps.call.tool} ${JSON.stringify(steps.call.arguments)}.`]
+      : []),
+    ...(steps.thenRecords
+      ? [`thenRecords: ${steps.thenRecords.join("; ")}.`]
       : []),
     ...(steps.orElse ? [`orElse: ${steps.orElse.join("; ")}.`] : []),
   ].join(" ");
