@@ -32,7 +32,7 @@ export async function readOnlyRoleReason(
       )
     )
     .limit(1);
-  if (!row) return null;
+  if (!row || act) return null;
   // Who may: the write gate's own rule (`facet-write-gate.ts`).
   const who = facet.workspaceId
     ? "the person who added it, or somebody who can edit in its space"
@@ -66,5 +66,5 @@ export async function readOnlyStatusReason(
       )
     )
     .limit(1);
-  return row ? "You can read this record but not change its status." : null;
+  return row && !target.entityId ? "You can read this record but not change its status." : null;
 }
