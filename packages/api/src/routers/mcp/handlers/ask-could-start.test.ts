@@ -48,6 +48,12 @@ const goal = template("g1", "Sign the first clients", "project");
 const lead = template("w1", "Qualify a lead", null);
 const ask = (query: string, sources: unknown[] = [], answered = false) =>
   askCouldStart({ query, userId: "u", sources: sources as never, answered });
+/** The hint, or none. A list that was not read fails the test. */
+const hint = async (...args: Parameters<typeof ask>) => {
+  const said = await ask(...args);
+  if (said && "status" in said) throw new Error("the list was not read");
+  return said;
+};
 
 beforeEach(() => {
   h.startables = { goals: [goal], work: [lead] };
@@ -58,7 +64,7 @@ beforeEach(() => {
 
 describe("askCouldStart", () => {
   it("words that name a goal template: it, with the call that starts it", async () => {
-    const said = await ask("sign my first clients", [
+    const said = await hint("sign my first clients", [
       { substrate: "semantic", id: "e1", title: "Rivemont" },
     ]);
     expect(said?.fits).toEqual([
@@ -74,7 +80,7 @@ describe("askCouldStart", () => {
 
   it("a record the question names: the playbooks made for it", async () => {
     h.work = { note: "n", playbooks: [{ name: "Qualify a lead" }] };
-    const said = await ask("Brumelle, vaut le coup", [
+    const said = await hint("Brumelle, vaut le coup", [
       { substrate: "semantic", id: "e1", title: "Brumelle" },
       { substrate: "procedural", id: "k1", title: "Brumelle runbook" },
       // Found by the search, not what the question is about.
@@ -87,7 +93,7 @@ describe("askCouldStart", () => {
 
   it("words that name a playbook the found record is past: not offered", async () => {
     const paid = [{ substrate: "semantic", id: "e1", title: "Brumelle" }];
-    expect((await ask("qualify the lead Brumelle", paid))?.fits).toHaveLength(
+    expect((await hint("qualify the lead Brumelle", paid))?.fits).toHaveLength(
       1
     );
     h.unfit = new Set(["w1"]);
@@ -95,7 +101,7 @@ describe("askCouldStart", () => {
   });
 
   it("nothing found: the goal templates by name", async () => {
-    const said = await ask("promener des chiens");
+    const said = await hint("promener des chiens");
     expect(said).toMatchObject({
       goals: ["Sign the first clients"],
       work: ["Qualify a lead"],
