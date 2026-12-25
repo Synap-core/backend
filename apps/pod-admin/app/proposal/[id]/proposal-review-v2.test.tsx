@@ -457,13 +457,13 @@ describe("Advanced (ids and the raw request) is a pod admin's", () => {
   it("a pod admin sees it", () => {
     state.role = "admin";
     state.proposal = personCreate(null);
-    expect(text(render())).toMatch(/\bAdvanced\b/);
+    expect(text(render())).toMatch(/\bDetails\b/);
   });
 
   it("a member does not: no ids, no raw JSON", () => {
     state.role = "member";
     state.proposal = personCreate(null);
-    expect(text(render())).not.toMatch(/\bAdvanced\b/);
+    expect(text(render())).not.toMatch(/\bDetails\b/);
   });
 });
 
@@ -1003,7 +1003,7 @@ describe("a tool run (founder dogfood 2026-10-30, proposal 4b5e040e)", () => {
 describe("the decision bar on a phone: one row of verbs, nothing else", () => {
   const barOf = (html: string) => {
     const at = html.indexOf("data-review-decision");
-    return html.slice(at, html.indexOf("Advanced", at));
+    return html.slice(at, html.indexOf("Details", at));
   };
   /** The one verb row's own markup, up to its own closing tag (each split
    *  button is a nested `div role="group"`, so the row ends where the div

@@ -645,6 +645,22 @@ export interface PackageUpdateReceipt {
 }
 
 /**
+ * The guides (instruction skills) an install or an update brought and left
+ * off: told in its answer only, never stored (names and links are this
+ * reader's).
+ */
+export interface GuidesOff {
+  /** null = they could not be read. */
+  count: number | null;
+  /** What the door says, links included. */
+  message: string;
+  /** The ones the reader may turn on, each with its page. */
+  guides: Array<{ id: string; name: string; url: string }>;
+  /** The part of `message` about the ones they may not; null = none. */
+  forOthers: string | null;
+}
+
+/**
  * The answer of an apply or an undo. A person's write lands and returns its
  * receipt; an agent's write is filed as proposals through each row's own
  * governed `.update` door, and lands only when a person approves them.
@@ -659,6 +675,8 @@ export type PackageUpdateApplyResult =
        * sentence for what is left.
        */
       warning?: string;
+      /** The guides it brought that are off, one entry a space. */
+      guidesOff?: GuidesOff[];
     }
   | { status: "proposed"; proposalIds: string[] };
 

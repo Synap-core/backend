@@ -26,7 +26,8 @@ import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import {
   useConsoleLocale,
   useT,
@@ -51,6 +52,7 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateSummary,
 } from "../_lib/contract";
+import { GuidesLeftOff } from "../../_lib/guides-left-off";
 import { ChoiceBoxes } from "../_lib/choice-boxes";
 import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
@@ -122,8 +124,8 @@ function useCrumbs(last?: string) {
   const { space, backHref } = useSpace();
   return [
     space
-      ? { label: navLabel("spaces"), href: navHref("spaces") }
-      : { label: navLabel("marketplace"), href: navHref("marketplace") },
+      ? { label: navWord("spaces"), href: navHref("spaces") }
+      : { label: navWord("marketplace"), href: navHref("marketplace") },
     {
       label: space ? t("review.trail.space") : t("review.trail"),
       href: backHref,
@@ -1319,6 +1321,11 @@ function Receipt({
     >
       <p className="text-[15px] font-medium text-foreground">{headline}</p>
       {detail && <p className="text-[13px] text-foreground/75">{detail}</p>}
+      {outcome.kind === "receipt" &&
+        outcome.result.status === "applied" &&
+        outcome.result.guidesOff?.map((guidesOff, i) => (
+          <GuidesLeftOff key={i} guidesOff={guidesOff} />
+        ))}
       {undone && (
         <p
           className={`text-[13px] ${undone === "undone" || undone === "proposed" ? "text-foreground/75" : "text-status-down"}`}

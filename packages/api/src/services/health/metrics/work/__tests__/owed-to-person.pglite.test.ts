@@ -10,7 +10,7 @@
  * Stubbed, as in `routers/signals.needs-you-session-pointer.pglite.test.ts`
  * (same harness, same reasons; each has its own PGlite suite): the proposal
  * clusters (`proposals.groups`), the access-request, permission,
- * broken-connection, landed-need, space-invite and convertible-goal halves,
+ * broken-connection, guides-left-off, landed-need, space-invite and convertible-goal halves,
  * and the project review counts. So this pins the OWED half and the door's
  * plumbing, not every half of needs-you.
  */
@@ -76,6 +76,13 @@ vi.mock("../../../../signals/permission-sessions.js", () => ({
 vi.mock("../../../../signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
 }));
+vi.mock(
+  "../../../../capabilities/guides-left-off.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    listGuidesOff: async () => [],
+  })
+);
 vi.mock("../../../../signals/landed-needs.js", () => ({
   listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
 }));
