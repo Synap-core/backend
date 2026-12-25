@@ -134,7 +134,14 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      list: {
+        useQuery: () => ({
+          data: [{ id: "99999999-9999-4999-8999-999999999999", name: "Sales" }],
+        }),
+      },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
@@ -382,6 +389,177 @@ describe("one pending state for the whole bar", () => {
     render();
     expect(menuProps.always?.onRunningChange).toBeTypeOf("function");
     expect(menuProps.never?.onRunningChange).toBeTypeOf("function");
+  });
+});
+
+describe("a request this person may not decide: why, in place of every button", () => {
+  const SALES = "99999999-9999-4999-8999-999999999999";
+  const refused = (
+    reason: string | null,
+    over: Record<string, unknown> = {}
+  ) => ({
+    ...request("pending"),
+    workspaceId: SALES,
+    viewerCanReview: false,
+    viewerCanReviewReason: reason,
+    ...over,
+  });
+  /** Which of the four verbs a button on the page says. */
+  const verbs = (html: string) => {
+    const said = html
+      .split("<button")
+      .slice(1)
+      .map((b) => text(`<b${b.split("</button>")[0]}`));
+    return [/Approve/, REFUSE_TRIGGER, ALWAYS, NEVER].filter((v) =>
+      said.some((b) => v.test(b))
+    );
+  };
+  const sentence = (html: string) =>
+    text(
+      /<p data-cannot-decide=""[\s\S]*?<\/p>/.exec(html)?.[0] ?? "(none)"
+    ).trim();
+  const CANNOT = "You can’t decide this request.";
+
+  it.each([
+    [
+      "an admin is needed",
+      "not-authorized: requires admin",
+      {},
+      `${CANNOT} An admin of Sales can.`,
+    ],
+    [
+      "an editor is needed",
+      "not-authorized: requires editor",
+      {},
+      `${CANNOT} An editor of Sales can.`,
+    ],
+    [
+      "filed in a session, an admin is not enough: in it too",
+      "not-authorized: requires admin",
+      { sessionId: "77777777-7777-4777-8777-777777777777" },
+      `${CANNOT} An admin of Sales who is in the job it belongs to can.`,
+    ],
+    [
+      "filed in a session, an editor is not enough: in it too",
+      "not-authorized: requires editor",
+      { sessionId: "77777777-7777-4777-8777-777777777777" },
+      `${CANNOT} An editor of Sales who is in the job it belongs to can.`,
+    ],
+    [
+      "only the people of its session",
+      "session-only",
+      {},
+      `${CANNOT} Only people in the job it belongs to can.`,
+    ],
+    [
+      "a record they cannot open: nobody is promised",
+      "record-only",
+      {},
+      `${CANNOT} It is about something you can’t open.`,
+    ],
+    [
+      "a part that is not shown to them",
+      "not-shown",
+      {},
+      "You can’t decide this request here. It holds something that can’t be shown to you here.",
+    ],
+    ["a reason the page does not know", "something-new", {}, CANNOT],
+    [
+      "a space this person does not hold is never named",
+      "not-authorized: requires admin",
+      { workspaceId: "88888888-8888-4888-8888-888888888888" },
+      CANNOT,
+    ],
+    [
+      "an install may be a pod admin's alone: no space admin is promised",
+      "not-authorized: requires admin",
+      // About a package, as every install is: one about a record would be sent
+      // on to that record's page.
+      {
+        proposalType: "capability.install",
+        targetType: "capability",
+        targetId: "market:template:finance",
+      },
+      CANNOT,
+    ],
+  ])("%s", (_name, reason, over, says) => {
+    state.proposal = refused(reason, over);
+    const html = render();
+    expect(sentence(html)).toBe(says);
+    expect(verbs(html)).toEqual([]);
+    expect(text(html)).not.toContain("If you approve");
+  });
+
+  it("CONTROL: one they may decide has its buttons and no such sentence", () => {
+    state.proposal = {
+      ...refused(null),
+      viewerCanReview: true,
+      viewerCanReviewReason: "admin",
+    };
+    const html = render();
+    expect(verbs(html)).toHaveLength(4);
+    expect(html).not.toContain("data-cannot-decide");
+  });
+
+  it("a change the page cannot draw has no bar: the reason is still said", () => {
+    state.proposal = refused("not-authorized: requires admin", {
+      proposalType: "capability.install",
+      targetType: "capability",
+      targetId: "market:clients",
+      data: { slug: "clients", kind: "capability" },
+      request: { data: {} },
+      review: { changes: [] },
+    });
+    const html = render();
+    expect(html).toContain("data-empty-change");
+    expect(sentence(html)).toBe(CANNOT);
+    expect(html.match(/data-cannot-decide/g)).toHaveLength(1);
+    expect(verbs(html)).toEqual([]);
+  });
+
+  const NON = "Vous ne pouvez pas décider de cette demande.";
+  it.each([
+    ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
+    ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
+    [
+      "session-only",
+      `${NON} Seules les personnes du travail auquel elle appartient le peuvent.`,
+    ],
+    [
+      "record-only",
+      `${NON} Elle porte sur quelque chose que vous ne pouvez pas ouvrir.`,
+    ],
+    [
+      "not-shown",
+      "Vous ne pouvez pas décider de cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
+    ],
+    ["something-new", NON],
+  ])("speaks French: %s", (reason, says) => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = refused(reason);
+    expect(sentence(render())).toBe(says);
+  });
+
+  it.each([
+    [
+      "admin",
+      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
+    [
+      "editor",
+      "Un éditeur de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
+  ])("speaks French, filed in a session: %s", (role, who) => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = refused(`not-authorized: requires ${role}`, {
+      sessionId: "77777777-7777-4777-8777-777777777777",
+    });
+    expect(sentence(render())).toBe(`${NON} ${who}`);
+  });
+
+  it("already decided: nothing about deciding it", () => {
+    state.proposal = { ...refused("session-only"), status: "rejected" };
+    expect(render()).not.toContain("data-cannot-decide");
   });
 });
 

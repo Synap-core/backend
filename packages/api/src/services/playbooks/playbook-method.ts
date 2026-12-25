@@ -17,6 +17,7 @@
  * the MCP bind doors and the external-agent dispatch.
  */
 
+import { createLogger } from "@synap-core/core";
 import {
   getDb,
   focusSessions,
@@ -46,6 +47,8 @@ import {
 } from "./playbook-guidance.js";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { trialStampOf, type TrialSessionStamp } from "@synap/capability-gate";
+
+const logger = createLogger({ module: "playbooks/playbook-method" });
 
 /** The heading the context skill is rendered under. */
 export const PLAYBOOK_HOW_TO_HEADING = "## How to run this playbook";
@@ -109,6 +112,13 @@ export function buildLearnedSection(metadata: unknown): string {
 }
 
 /**
+ * Dated on purpose: the sentence stays on the session, and a person may have
+ * moved the record since. It never says where the record stands NOW.
+ */
+export const STANDING_LEAD =
+  "When this run last tried to move its record (read where it stands now before you act on this):";
+
+/**
  * THE renderer. Sections, in order, each omitted when empty: the context
  * skill ("how to run this playbook"), the rules this playbook follows (the
  * rendered guidance section, {@link loadMethodGuidance}), what earlier runs
@@ -132,7 +142,7 @@ export function renderPlaybookMethod(input: {
     input.learned?.trim() ?? "",
     input.body ?? "",
     input.stage ? buildStageSection(input.stage) : "",
-    input.standing ? `When this run started: ${input.standing}` : "",
+    input.standing ? `${STANDING_LEAD} ${input.standing}` : "",
   ]
     .filter((s) => s.length > 0)
     .join("\n\n");
@@ -396,6 +406,8 @@ export async function loadBoundPlaybookMethod(input: {
   userId: string;
   /** The session's subject: what `subject:<relation>` refs resolve on. */
   subjectEntityId?: string | null;
+  /** The session: what its start found out about the subject is said here. */
+  sessionId?: string | null;
 }): Promise<BoundPlaybookMethod> {
   try {
     const db = await getDb();
@@ -443,6 +455,9 @@ export async function loadBoundPlaybookMethod(input: {
         guidance: guidance.text,
         learned: buildLearnedSection(playbook.metadata),
         stage,
+        standing: await loadStartStanding(input.sessionId, (obj, msg) =>
+          logger.warn(obj, msg)
+        ),
       }),
     };
   } catch (err) {

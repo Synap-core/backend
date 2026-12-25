@@ -445,3 +445,19 @@ export function turnOnHref(role: NavAudience, skillId: string): string {
 export function personalityHref(slug: string): string {
   return `/knowhow/personalities/${encodeURIComponent(slug)}`;
 }
+
+/**
+ * How the pod sends standing rules to an agent that connects
+ * (`knowhow.agentReach` / `reachesNow`): when it starts work, with every
+ * prompt, or at each run.
+ */
+export type ReachSentBy = "session-start" | "prompt" | "run";
+
+/** The line an agent that connects is told, by how its rules reach it. */
+export function connectsLineKey(sentBy: ReachSentBy | undefined) {
+  return sentBy === "prompt"
+    ? "agent.knows.connectsPrompt"
+    : sentBy === "run"
+      ? "agent.knows.connectsRun"
+      : "agent.knows.connects";
+}

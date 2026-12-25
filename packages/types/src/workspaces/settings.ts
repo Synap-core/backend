@@ -160,6 +160,18 @@ export interface TemplateState {
    */
   heldForDataChanges?: string[];
   heldForDataChangesUnreadable?: true;
+  /**
+   * Per template (the space's own, each extension), by slug: the version last
+   * given to this space, and the one the catalog offered at that moment
+   * (`null` = none). `catalog` is kept only when what was given may be ahead of
+   * it (a body sent to the pod): then nothing that runs by itself puts that
+   * catalog version here. Absent = an ordinary install, or an old copy.
+   * `newer` = the live catalog said so: this pod's copy of it was behind.
+   */
+  given?: Record<
+    string,
+    { version: string; catalog?: string | null; newer?: true }
+  >;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }

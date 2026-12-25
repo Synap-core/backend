@@ -16,8 +16,6 @@ export const en = {
   "notFound.body": "It may have been removed, or it belongs to another member.",
   "notFound.back": "Back to Sources",
   "feed.summary": "A feed the pod follows and reads on a schedule.",
-  "feed.more": "More actions",
-  "feed.remove": "Remove this feed",
   "feed.removeTitle": "Remove {name}?",
   "feed.removeConsequence":
     "The pod stops following this feed. What it already brought in stays where it is.",
@@ -37,8 +35,6 @@ export const fr: Catalog<typeof en> = {
     "Elle a peut-être été retirée, ou elle appartient à un autre membre.",
   "notFound.back": "Retour aux sources",
   "feed.summary": "Un flux que le pod suit et lit à intervalles réguliers.",
-  "feed.more": "Autres actions",
-  "feed.remove": "Retirer ce flux",
   "feed.removeTitle": "Retirer {name} ?",
   "feed.removeConsequence":
     "Le pod cesse de suivre ce flux. Ce qu’il a déjà apporté reste en place.",
