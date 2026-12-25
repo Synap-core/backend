@@ -103,7 +103,7 @@ off (`services/external-user-mapping.ts`).
   `api_key_external_users`, provisions the user and mapping on first sight, and
   runs the request as that user. Without the header nothing changes. When the
   user cannot be looked up the pod answers 503 `outside_user_unavailable`: try
-  again.
+  again. A header with no id in it is a 400 `outside_user_blank`.
 - **Child keys:** `POST /api/hub/setup/external-user` with
   `mintSubToken: true` mints a child key (`api_keys.parent_key_id`). Revoking the
   parent revokes its children, and a child cannot widen its parent's scopes.
