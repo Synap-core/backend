@@ -411,7 +411,9 @@ export const profilesRouter = router({
           .string()
           .min(1)
           .max(100)
-          .regex(/^[a-z0-9-]+$/),
+          // `_` only names a kind that already exists (older kinds are stored
+          // with it); a new one is refused below.
+          .regex(/^[a-z0-9_-]+$/),
         displayName: z.string().min(1).max(200),
         parentProfileId: z.string().uuid().optional(),
         uiHints: ProfileUiHintsInput.optional(),
@@ -624,6 +626,13 @@ export const profilesRouter = router({
           };
         }
         return { profile: existing, existing: true };
+      }
+
+      if (input.slug.includes("_")) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `No kind or role is named "${input.slug}" here, and a new slug takes lowercase letters, digits and hyphens only: use "${input.slug.replace(/_+/g, "-")}".`,
+        });
       }
 
       /**
