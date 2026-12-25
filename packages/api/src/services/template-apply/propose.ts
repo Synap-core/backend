@@ -243,6 +243,7 @@ export async function resolveCatalogReference(input: {
   | null
 > {
   const slug = input.body._meta?.slug?.trim() || undefined;
+  if (slug) return null;
   if (!slug || !isCatalogReference(input.raw, slug)) return null;
   const resolved = await resolveWorkspaceTemplate(slug);
   if (!resolved || resolved.source === "bundle")
