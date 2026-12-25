@@ -1,12 +1,20 @@
 /**
  * Who may put something into a session: its owner (an agent's session is also
  * its person's); and, where they may write in the session's space, an agent the
- * session was handed to and a person seated in its room. A seat in the space
- * alone is not a part in the work.
+ * session was handed to and a person seated in its room, themselves. A seat in
+ * the space alone is not a part in the work.
  *
  * Callers answer "not found" on false: the session is not theirs to know of.
  */
-import { and, db, eq, focusSessions, ownerAndActor } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  focusSessions,
+  getActingAgentUserId,
+  getRequestGrant,
+  ownerAndActor,
+} from "@synap/database";
 import { canWrite, userPrincipal } from "../../access/door.js";
 import { sessionRosterMemberWhere } from "../../access/session-visibility.js";
 
@@ -44,6 +52,10 @@ export async function mayWriteInSession(
   )
     return false;
   if (agentUserId && session.agentIds?.includes(agentUserId)) return true;
+  // The chair is the person's own: an agent or a key of theirs has none, as on
+  // the read doors (`rosterReadFor`). Asked here too for a door that names no
+  // agent.
+  if (agentUserId || getActingAgentUserId() || getRequestGrant()) return false;
   const [seated] = await db
     .select({ id: focusSessions.id })
     .from(focusSessions)

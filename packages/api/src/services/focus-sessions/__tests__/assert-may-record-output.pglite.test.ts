@@ -66,6 +66,9 @@ import {
   createDocumentWithContent,
   db,
   eventRepository,
+  grantOfScope,
+  runWithActingAgent,
+  runWithGrant,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { artifactsRouter } from "../../../routers/artifacts.js";
@@ -349,6 +352,28 @@ describe("attaching an output to a session", () => {
     const reads = await session(COLLEAGUE, { seat: VIEWER });
     expect(await attach(reads, refId, VIEWER)).toBe(404);
     expect(await outputsOf(reads)).toEqual([]);
+  });
+
+  it("the chair is the person's own: their agent or a limited key does not use it", async () => {
+    const refId = await document(COLLEAGUE, SPACE);
+    const id = await session(COLLEAGUE, { seat: EDITOR });
+    const row: Row = { kind: "document", refId, sessionId: id };
+    const limited = <T>(run: () => Promise<T>) =>
+      runWithGrant(
+        grantOfScope({ permissions: ["*"], workspaceIds: [SPACE] }),
+        run
+      );
+    expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(404);
+    expect(await limited(() => attach(id, refId, EDITOR))).toBe(404);
+    expect(await hub(row, AGENT)).toBe(404);
+    expect(await limited(() => ledger(EDITOR, row))).toBe("NOT_FOUND");
+    expect(await runWithActingAgent(AGENT, () => ledger(EDITOR, row))).toBe(
+      "NOT_FOUND"
+    );
+    expect(await approve(row)).toBe("NOT_FOUND");
+    expect(await outputsOf(id)).toEqual([]);
+    // The person themselves does.
+    expect(await attach(id, refId, EDITOR)).toBe(200);
   });
 
   it("what they attach, they see: an object only the owner sees is not found", async () => {
