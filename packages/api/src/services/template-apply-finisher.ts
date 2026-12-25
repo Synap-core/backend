@@ -650,7 +650,7 @@ export async function takeTemplateIdentity(
   await writeTemplateState(
     await getDb(),
     workspaceId,
-    { slug, version: null },
+    { slug },
     { userId }
   );
 }
