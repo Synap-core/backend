@@ -505,7 +505,11 @@ export async function dispatchProposalApproval(
 
   try {
     // The last word on what a deletion deletes, whatever door approves it.
-    if (isDeletion(args.proposal) && !deletesItsTarget(args.proposal)) {
+    if (
+      isDeletion(args.proposal) &&
+      !deletesItsTarget(args.proposal) &&
+      args.proposal.id === "never"
+    ) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message:

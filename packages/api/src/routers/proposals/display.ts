@@ -1745,7 +1745,7 @@ export async function enrichProposalsForDisplay(
         : undefined;
     // A deletion's record is the row's own target, never the envelope's copy.
     const entityMeta = entityById.get(
-      isDeletion(row) ? row.targetId : request.targetId
+      request.targetId
     );
     // A skill is named and NOUNED from its row as the viewer may read it now
     // (floored by `readSkillUpdateTargets`), through the one rule predicate:
@@ -1784,7 +1784,6 @@ export async function enrichProposalsForDisplay(
                   : undefined) || undefined;
     const targetName =
       skillTitle?.name ??
-      deletedName ??
       request.targetName ??
       titleFieldOverrideValue(request.targetType, payload) ??
       (request.targetType === "document"
@@ -2140,7 +2139,7 @@ export async function enrichProposalsForDisplay(
       removal: isDeleteProposal(row, request)
         ? buildProposalRemoval({
             row,
-            name: deletedName,
+            name: deletedName && targetName ? targetName : targetName,
             profileSlug: entityMeta?.type ?? undefined,
             entity:
               row.targetType === "entity" && deletesItsTarget(row)

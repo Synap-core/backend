@@ -416,8 +416,6 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
-  delete: [],
-  purge: [],
 };
 
 /** The first field a patch changes that is not one it may. */
