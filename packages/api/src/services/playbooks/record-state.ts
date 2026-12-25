@@ -32,9 +32,9 @@ import {
   stagesMapSubjectStatus,
 } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
+import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 
 const logger = createLogger({ module: "playbooks/record-state" });
 
@@ -137,7 +137,7 @@ export async function readRecordFaces(
     {
       userId,
       allowedWorkspaceIds: spacesWithinRequestGrant(
-        await getUserMemberWorkspaceIds(userId)
+        (await listMemberWorkspaces(userId)).map((w) => w.id)
       ),
     }
   );
