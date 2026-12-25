@@ -369,6 +369,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
   "pod_health.read_section":
     "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent: a limited key names it at /capabilities/execute, gated on health.read (FENCED_RAW_VERB_PERMISSIONS).",
+  "perf.report":
+    "Reads the pod's own Postgres statement and MCP tool timings, as its 10-minute snapshots measured them. Pod-local, writes nothing; reached by name from a playbook stage's tools, an automation or synap_run_capability, never by intent. A limited key cannot name it (absent from FENCED_RAW_VERB_PERMISSIONS).",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",
@@ -413,6 +415,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Adds a host to the pod's own allow-list for http.get_json (pod config; an agent's run is always a proposal). It reaches nothing outside the pod and fetches no record, so no member of the vocabulary describes it.",
   "agent_report.mark_fixed":
     "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). Its effect is the CP's: it resolves the report and posts the team's reply to the reporting agent, which no person sends and no message door routes; it fetches no record. So no member of the vocabulary describes it.",
+  "number.claim":
+    "Hands out the next number of a series the pod keeps. Pod bookkeeping: nothing outside is read, reached or acted on, so no member of the vocabulary describes it.",
   // ── governance calibration: pod-internal, no external world ───────────
   "governance.recommend_tighten":
     "Scans rejected proposals in the pod and files an internal calibration proposal.",

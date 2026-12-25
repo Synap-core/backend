@@ -24,6 +24,7 @@ import {
   proposals,
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { createCapabilityFromDefinition } from "../services/capabilities/create-from-definition.js";
 import {
   fetchCPCapabilityTemplate,
@@ -380,7 +381,9 @@ export async function materializeConnectorTools(
       // Pod-wide apply: no workspace lens (the connected provider tool is
       // pod-wide). The acting user owns the seeded vault/grants.
       const applyCtx = { ...ctx, workspaceId: null } as unknown as Context;
-      const result = await createCapabilityFromDefinition(def, {}, applyCtx);
+      const result = await createCapabilityFromDefinition(def, {}, applyCtx, {
+        catalogSource: SYNAP_CATALOG,
+      });
       if (result.proposals.length > 0) {
         // Governed: the caller could not install it directly. Nothing is
         // applied yet — report it, never as `applied`.

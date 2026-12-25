@@ -15,6 +15,8 @@ import { EventRepository } from "../repositories/event-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
 import { templateStateSettings, writeTemplateState } from "./template-state.js";
+import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
+import { kindNameStamps } from "./template-names.js";
 import {
   ProfileRepository,
   declaredProfilePresentation,
@@ -23,6 +25,11 @@ import {
 import { ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
+import {
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
+} from "./leave-out-deleted-types.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
 import {
@@ -35,19 +42,22 @@ import {
   withLifecycleOptions,
   LifecycleDeclarationError,
 } from "../services/lifecycle/declare-lifecycle.js";
-import { buildStoredConstraints } from "./property-enum.js";
+import {
+  buildStoredConstraints,
+  readStoredEnumOptions,
+} from "./property-enum.js";
 import type { PropertyValueType } from "../schema/property-defs.js";
 import { asPropertyInputType } from "../schema/property-defs.js";
 import { PropertyDefRepository } from "../repositories/property-def-repository.js";
 import { ProfilePropertyRepository } from "../repositories/profile-property-repository.js";
 import { ViewRepository } from "../repositories/view-repository.js";
 import { views } from "../schema/views.js";
-import {
-  entities,
-  ONBOARDING_SCAFFOLD_SYSTEM_DATA,
-} from "../schema/entities.js";
+import { entities, onboardingSeedSystemData } from "../schema/entities.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 import { RelationRepository } from "../repositories/relation-repository.js";
+import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
+import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
+import { withRequiredLinkMark } from "./required-link-mark.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
 import { ProfileRelationRepository } from "../repositories/profile-relation-repository.js";
 import { entityTemplates } from "../schema/entity-templates.js";
@@ -432,6 +442,10 @@ export interface CreateFromDefinitionResult {
   profileIds: string[];
   viewIds: string[];
   entityIds: string[];
+  /** What the build left out, and why, one line each. */
+  notAdded?: string[];
+  /** The types deleted on this pod, and all that was left out with them. */
+  leftOut?: LeftOutItems;
   /**
    * The template version this create materialized — NOT written. Layer 1 alone
    * never earns the stamp: the caller runs layer 2 and hands this to the ONE
@@ -468,6 +482,12 @@ export interface WorkspacePreflightReport {
    * apply still succeeds) and do NOT flip this false.
    */
   ok: boolean;
+  /**
+   * What the install will leave out because a person deleted a type on this
+   * pod, one line each. The person reads it before they say yes; it does not
+   * flip `ok`. Absent: nothing is.
+   */
+  notAdded?: string[];
   /** Structural / cross-reference errors (same set the create door throws on). */
   validationErrors: string[];
   profiles: {
@@ -555,6 +575,13 @@ export interface WorkspacePreflightReport {
  */
 export interface PreflightComposeTarget {
   workspaceId?: string;
+  /**
+   * A pack: its dependencies are installed before it lands, on `workspaceId` or
+   * on the space one of them makes. What they bring to that space is in
+   * `baseProfileSlugs`; what they declare pod-wide (`dependencyProfiles`)
+   * resolves too.
+   */
+  dependenciesFirst?: true;
   baseProfileSlugs?: Iterable<string>;
   /**
    * The base the dependency step will CREATE from its template (not installed
@@ -602,9 +629,9 @@ export async function preflightWorkspaceFromDefinition(opts: {
   /** Set when the apply COMPOSES (see `PreflightComposeTarget`). */
   composeTarget?: PreflightComposeTarget;
   /**
-   * The create door's `dependencyProfiles`. Ignored on a compose apply: it
-   * reconciles onto the base and resolves an undeclared slug through that
-   * workspace's lens only (`PreflightComposeTarget`).
+   * The create door's `dependencyProfiles`. Ignored on a compose apply, except
+   * a pack's (`dependenciesFirst`): it reconciles onto the base and resolves an
+   * undeclared slug through that workspace's lens only.
    */
   dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
 }): Promise<WorkspacePreflightReport> {
@@ -612,9 +639,11 @@ export async function preflightWorkspaceFromDefinition(opts: {
   const { randomUUID } = await import("crypto");
 
   // Same normalization the create door applies (aliases, then references).
-  const definition = withDependencyProfileReferences(
+  let definition = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
-    opts.composeTarget ? [] : opts.dependencyProfiles
+    opts.composeTarget && !opts.composeTarget.dependenciesFirst
+      ? []
+      : opts.dependencyProfiles
   );
 
   const report: WorkspacePreflightReport = {
@@ -687,6 +716,13 @@ export async function preflightWorkspaceFromDefinition(opts: {
   profileRepo ??= new ProfileRepository(await getDb());
   // Fresh empty-workspace lens: models exactly what a create provisions.
   const workspaceId = randomUUID();
+  const leftOut = await leaveOutDeletedTypes(await getDb(), {
+    definition,
+    workspaceId: lensWorkspaceId ?? workspaceId,
+    userId,
+  });
+  definition = leftOut.definition;
+  if (leftOut.lines.length > 0) report.notAdded = leftOut.lines;
   /**
    * Slugs that WOULD land in the create loop's profileMap (everything but a
    * conflict). Pre-seeded with the pod-wide system profiles: they always exist
@@ -790,20 +826,27 @@ export async function createWorkspaceFromDefinition(
   // Some templates use `seedEntities` instead of `suggestedEntities` — merge
   // them. Then the kinds borrowed from dependencies become reference
   // declarations (`withDependencyProfileReferences`), before validation.
-  const definition = withDependencyProfileReferences(
+  const authored = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
     opts.dependencyProfiles
   );
 
   // ── Validate before touching the DB ─────────────────────────────────────────
   const templateLabel = templateName ?? packageSlug ?? "unnamed";
-  validateDefinition(definition, templateLabel);
+  validateDefinition(authored, templateLabel);
 
   const dbConn = await getDb();
   const eventRepo = new EventRepository(sql);
 
   const isResume = !!resumeFrom;
   const workspaceId = isResume ? resumeFrom!.workspaceId : randomUUID();
+  // A type a person deleted here stays deleted, and nothing is built on it.
+  const leftOut = await leaveOutDeletedTypes(dbConn, {
+    definition: authored,
+    workspaceId,
+    userId,
+  });
+  const { definition } = leftOut;
   // Before the first write: the system kinds linked without being declared.
   const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
     definition,
@@ -851,7 +894,9 @@ export async function createWorkspaceFromDefinition(
     settings.onboarding =
       definition.onboarding as WorkspaceSettings["onboarding"];
   }
-  if (definition.workspaceVisibility) {
+  // Only for the row this call inserts. A resume finds a space that exists: who
+  // can see it is no longer the template's to say.
+  if (definition.workspaceVisibility && !stepDone("workspace")) {
     settings.workspaceVisibility = definition.workspaceVisibility;
   }
   if (definition.workspaceCapabilities) {
@@ -925,6 +970,16 @@ export async function createWorkspaceFromDefinition(
               slug: packageSlug ?? null,
               state: "building",
               completedSteps: [],
+              // Named by its template (not by the person installing it).
+              ...(packageSlug &&
+              definition.workspaceName &&
+              (workspaceName ?? definition.workspaceName) ===
+                definition.workspaceName
+                ? {
+                    nameFromTemplate: definition.workspaceName,
+                    builtByTemplate: true as const,
+                  }
+                : {}),
             },
             provisioningStartedAt
           ),
@@ -979,6 +1034,8 @@ export async function createWorkspaceFromDefinition(
     isResume ? "Workspace restored" : "Workspace created"
   );
 
+  /** What the build leaves out, said in the reply. */
+  const notAdded: string[] = [...leftOut.lines];
   /**
    * Mark the workspace as failed in settings (for inspection / retry),
    * then throw a step-labeled error.
@@ -1119,8 +1176,14 @@ export async function createWorkspaceFromDefinition(
     Object.assign(profileMap, rebuilt.profileMap);
     profileIds.push(...rebuilt.profileIds);
     onProgress?.("profiles", 25, "Profiles restored");
-  } else {
-    for (const profile of definition.profiles ?? []) {
+  }
+  // On a resume, a type this space does not have is decided again: one passed
+  // over as deleted may have been restored since.
+  const toDecide = (definition.profiles ?? []).filter(
+    (p) => !stepDone("profiles") || !(p.slug in profileMap)
+  );
+  if (!stepDone("profiles") || toDecide.length > 0) {
+    for (const profile of toDecide) {
       // Templates declare scope in MIXED case ("WORKSPACE" and "shared" both
       // ship today) — normalize through the ONE shared door, never a local
       // uppercase-keyed `Record<string, string>` (that map returned `undefined`
@@ -1253,6 +1316,7 @@ export async function createWorkspaceFromDefinition(
               icon: resolvedIcon,
               color: resolvedColor,
               description: resolvedDescription,
+              ...kindNameStamps(profile.displayName, packageSlug),
             },
             // NOT the raw declared `scope`: the resolver downgrades it to
             // `workspace` on a deferred promotion, because a `shared` create
@@ -1432,7 +1496,43 @@ export async function createWorkspaceFromDefinition(
       // the overlay path (deferred, C9). Its existing property def was not
       // converged here, so a refusal on a reused profile is logged, never fatal:
       // the next reconcile converges the options and declares it.
-      if (profile.lifecycle) {
+      // Where new ones start: a birth writes it, since a start only asks. A
+      // field a reused type has takes its own along as it becomes the path.
+      let starts: ReturnType<typeof startOfNewPath> = {
+        start: profile.lifecycle?.initialStatus,
+      };
+      if (profile.lifecycle && profileIsReused) {
+        const { property } = profile.lifecycle;
+        const links = await profilePropRepo.getByProfile(created!.id);
+        const defs = await propDefRepo.getManyByIds(
+          links.map((l) => l.propertyDefId),
+          workspaceId
+        );
+        const field = links.find(
+          (l) => defs.get(l.propertyDefId)?.slug === property
+        );
+        const constraints = field && defs.get(field.propertyDefId)?.constraints;
+        if (field && !links.some((l) => l.isLifecycle))
+          starts = startOfNewPath({
+            type: profile.displayName,
+            own:
+              field.defaultValue ??
+              (constraints as { defaultValue?: unknown } | null)?.defaultValue,
+            says: profile.lifecycle.initialStatus,
+            // As stored: this door does not add the template's to the field.
+            states:
+              readStoredEnumOptions({
+                constraints: constraints as Record<string, unknown> | null,
+              }) ?? [],
+          });
+      }
+      if (starts.blocked) {
+        notAdded.push(starts.blocked);
+        logger.warn(
+          { slug: profile.slug, reason: starts.blocked },
+          "Path left out of a new space"
+        );
+      } else if (profile.lifecycle) {
         const declared = await declareLifecycle(dbConn, {
           profileId: created!.id,
           propertySlug: profile.lifecycle.property,
@@ -1449,6 +1549,22 @@ export async function createWorkspaceFromDefinition(
             `profiles[${profile.slug}].lifecycle`,
             new LifecycleDeclarationError(declared.reason)
           );
+        } else if (
+          // A path a reused type already had keeps its start, cleared or not.
+          starts.start &&
+          (declared.status === "declared" ||
+            (declared.status === "unchanged" && !profileIsReused))
+        ) {
+          const initial = await setLifecycleInitialStatus(dbConn, {
+            propertyDefId: declared.propertyDefId,
+            initialStatus: starts.start,
+            onlyWhenUnset: true,
+          });
+          if (initial.status === "refused")
+            logger.warn(
+              { slug: profile.slug, reason: initial.reason },
+              "First status not set on a new path"
+            );
         }
       }
       // The fields' ROLES (founder decision D1), after the lifecycle so a
@@ -1480,7 +1596,7 @@ export async function createWorkspaceFromDefinition(
         );
       }
     }
-    completedSteps.push("profiles");
+    if (!stepDone("profiles")) completedSteps.push("profiles");
     onProgress?.("profiles", 25, "Profiles ready");
   }
 
@@ -1539,16 +1655,54 @@ export async function createWorkspaceFromDefinition(
           workspaceId,
           userId,
         });
+        // A link two shared types already have keeps its mark, or its absence.
+        const linked =
+          link.required &&
+          (await dbConn.query.profileRelations.findFirst({
+            where: (r, { and: all, eq: is }) =>
+              all(
+                is(r.sourceProfileId, sourceProfileId!),
+                is(r.targetProfileId, targetProfileId!),
+                is(r.relationDefId, relDef.id)
+              ),
+            columns: { sourceProfileId: true },
+          }));
         await profileRelRepo.link({
           sourceProfileId: sourceProfileId!,
           targetProfileId: targetProfileId!,
           relationDefId: relDef.id,
+          ...(link.required && !linked
+            ? {
+                metadata: withRequiredLinkMark(
+                  undefined,
+                  true,
+                  packageSlug ?? null
+                ).metadata,
+              }
+            : {}),
         });
       } catch (err) {
         await handleStepError(
           `relations[${link.sourceProfileSlug}->${link.targetProfileSlug}]`,
           err
         );
+      }
+    }
+    // Those no link names, for the fields that write them.
+    for (const rd of definition.relationDefs ?? []) {
+      try {
+        if (await relDefRepo.getBySlug(rd.slug, workspaceId)) continue;
+        await relDefRepo.create({
+          slug: rd.slug,
+          displayName: rd.displayName,
+          description: rd.description,
+          workspaceId,
+          userId,
+          uiHints: rd.uiHints,
+          isDirectional: rd.isDirectional,
+        });
+      } catch (err) {
+        await handleStepError(`relationDefs[${rd.slug}]`, err);
       }
     }
     completedSteps.push("relations");
@@ -1558,8 +1712,7 @@ export async function createWorkspaceFromDefinition(
   // 5b. Property relations — after the relation defs above. A property's
   // declared `relation` becomes its `relation_def_id`, so the property sync
   // links each new value. OUTSIDE `stepDone` like 4b (idempotent, also on
-  // resume). A slug declared only in `relationDefs` is not created by this
-  // door: refused here, resolved by the next reconcile.
+  // resume).
   // See `resolve-property-relation-defs.ts`.
   const propertyRelations = await resolvePropertyRelationDefs({
     definition,
@@ -1607,6 +1760,11 @@ export async function createWorkspaceFromDefinition(
     .filter((v) => v.name.length > 0);
 
   const viewRepo = new ViewRepository(dbConn, eventRepo);
+  /** Who installed a view, and the name the template gave it. */
+  const viewStamps = (name: string) =>
+    packageSlug
+      ? { installedByPackage: packageSlug, [VIEW_NAME_STAMP_KEY]: name }
+      : {};
   const flowViews: Array<(typeof normalizedViews)[number]> = [];
   const bentoViews: Array<(typeof normalizedViews)[number]> = [];
   const viewMap: Record<string, string> = {};
@@ -1674,6 +1832,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config: mergedConfig,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
@@ -1771,9 +1930,12 @@ export async function createWorkspaceFromDefinition(
             };
 
       const isProfileBento = !!scopeProfileSlug;
-      const metadata = isProfileBento
-        ? { isProfileBento: true, profileSlug: scopeProfileSlug }
-        : undefined;
+      const metadata = {
+        ...(isProfileBento
+          ? { isProfileBento: true, profileSlug: scopeProfileSlug }
+          : {}),
+        ...viewStamps(view.name),
+      };
 
       let viewResult;
       try {
@@ -1934,7 +2096,7 @@ export async function createWorkspaceFromDefinition(
               // reached value. A dedicated system-data marker distinguishes
               // them from real imports and automations that also run as system.
               createdByKind: "system",
-              systemData: ONBOARDING_SCAFFOLD_SYSTEM_DATA,
+              systemData: onboardingSeedSystemData(refKey),
               // Skip strict validation for template seed data — property slugs in the
               // template may differ from system profile property defs, and required
               // properties on system profiles (like 'title') are entity-level fields,
@@ -1959,7 +2121,7 @@ export async function createWorkspaceFromDefinition(
           .update(entities)
           .set({
             systemData: drizzleSql`${entities.systemData} || ${JSON.stringify(
-              ONBOARDING_SCAFFOLD_SYSTEM_DATA
+              onboardingSeedSystemData(refKey)
             )}::jsonb`,
           })
           .where(eq(entities.id, entityId));
@@ -2037,6 +2199,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
@@ -2264,6 +2427,8 @@ export async function createWorkspaceFromDefinition(
     profileIds,
     viewIds,
     entityIds,
+    ...(notAdded.length > 0 ? { notAdded } : {}),
+    ...leftOutItems(leftOut),
     ...(packageVersion ? { pendingVersionStamp: packageVersion } : {}),
     ...(startPage !== undefined ? { startPage } : {}),
   };

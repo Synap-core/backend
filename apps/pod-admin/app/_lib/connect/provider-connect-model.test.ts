@@ -16,11 +16,14 @@
 import { describe, expect, it } from "vitest";
 import {
   CONNECT_WAIT_IDLE,
+  codeHostConnectView,
+  codeHostStartRefusalOf,
   connectActionOf,
   connectWaitReducer,
   disconnectRefusalOf,
   disconnectableId,
   findProviderRow,
+  isCodeHostProvider,
   providerConnectView,
   SIGN_IN_CLOSED_GRACE_MS,
   startRefusalOf,
@@ -403,5 +406,49 @@ describe("refusals by the pod's code, never its English (S2)", () => {
     expect(disconnectRefusalOf("INTERNAL_SERVER_ERROR")).toBe(
       "disconnect.failed"
     );
+  });
+});
+
+describe("GitHub connects through the verified code-host connection", () => {
+  it.each(["github", "GitHub", "github-app", "github-pat"])(
+    "%s is a code-host provider",
+    (id) => expect(isCodeHostProvider(id)).toBe(true)
+  );
+  it.each(["google", "google-mail", "gitlab", "", null, undefined])(
+    "%s is not",
+    (id) => expect(isCodeHostProvider(id)).toBe(false)
+  );
+  it("the view: reading, failed, none, one listed", () => {
+    expect(codeHostConnectView({ state: "loading" })).toEqual({
+      kind: "loading",
+    });
+    expect(codeHostConnectView({ state: "failed" })).toEqual({
+      kind: "failed",
+    });
+    expect(codeHostConnectView({ state: "read", connections: [] })).toEqual({
+      kind: "not_connected",
+    });
+    expect(
+      codeHostConnectView({
+        state: "read",
+        connections: [{ installationId: "1" }],
+      })
+    ).toEqual({
+      kind: "connected",
+      connectionId: null,
+      manageHref: "/sources/code_host%3A1",
+    });
+  });
+  it("a Control Plane without its GitHub sign-in is said plainly; other refusals are not", () => {
+    expect(
+      codeHostStartRefusalOf("SERVICE_UNAVAILABLE", "CODE_HOST_NOT_CONFIGURED")
+    ).toBe("start.refused.codeHostNotConfigured");
+    expect(codeHostStartRefusalOf("SERVICE_UNAVAILABLE", undefined)).toBe(
+      "start.refused.codeHostNotConfigured"
+    );
+    expect(codeHostStartRefusalOf("BAD_GATEWAY", "CODE_HOST_FAILED")).toBe(
+      "start.failed"
+    );
+    expect(codeHostStartRefusalOf("FORBIDDEN", undefined)).toBe("start.failed");
   });
 });

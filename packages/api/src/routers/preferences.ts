@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
@@ -41,6 +42,10 @@ import {
   removeCodeHostConnection,
   startCodeHostConnect,
 } from "../services/github/code-host.js";
+import {
+  forgetCodeHostLandings,
+  setCodeHostLanding,
+} from "../services/github/code-host-landing.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
 
@@ -401,17 +406,41 @@ export const preferencesRouter = router({
    * The Control Plane's confirm page sends them back to pod admin through
    * the pod host's `/admin/code-host`. Person-only.
    */
-  connectCodeHost: protectedProcedure.mutation(async ({ ctx }) => {
-    assertSignedInPerson(
-      ctx,
-      "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
-    );
-    try {
-      return await startCodeHostConnect({ podUserId: ctx.userId });
-    } catch (err) {
-      throw codeHostTrpcError(err);
-    }
-  }),
+  connectCodeHost: protectedProcedure
+    .input(
+      z
+        .object({
+          /** The pod admin page to come back to; `/sources` when absent. */
+          returnTo: z.string().max(256).optional(),
+        })
+        .optional()
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
+      );
+      // A page that is not an allow-listed pod admin path is refused, never
+      // silently swapped: the caller built a wrong link.
+      const returnTo =
+        input?.returnTo === undefined
+          ? undefined
+          : safeCodeHostReturnTo(input.returnTo);
+      if (returnTo === null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "returnTo must be a page of pod admin (one leading /).",
+        });
+      }
+      try {
+        return await startCodeHostConnect({
+          podUserId: ctx.userId,
+          ...(returnTo ? { returnTo } : {}),
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+    }),
 
   /** Remove the person's GitHub connection (one installation, or all). Person-only. */
   disconnectCodeHost: protectedProcedure
@@ -428,10 +457,51 @@ export const preferencesRouter = router({
         ctx,
         "Only the person, signed in, can disconnect GitHub."
       );
+      let removed: Awaited<ReturnType<typeof removeCodeHostConnection>>;
       try {
-        return await removeCodeHostConnection({
+        removed = await removeCodeHostConnection({
           podUserId: ctx.userId,
           installationId: input.installationId,
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+      // The space it brought facts into goes with it.
+      await forgetCodeHostLandings({
+        userId: ctx.userId,
+        ...(input.installationId
+          ? { installationId: input.installationId }
+          : {}),
+      });
+      return removed;
+    }),
+
+  /**
+   * Choose the space one of the person's GitHub installations brings its
+   * facts into (Sources, slice BE5): the GitHub account page's "Choose a
+   * space". The installation must be the caller's (read from the Control
+   * Plane, never the request: NOT_FOUND otherwise) and the caller must be
+   * able to write in the space (`assertWorkspaceWrite`: FORBIDDEN).
+   * `connectors.sources` then reports it as the row's `workspaceId`.
+   * Person-only: every key is refused, an agent's included.
+   */
+  setCodeHostSpace: protectedProcedure
+    .input(
+      z.object({
+        installationId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+        workspaceId: z.string().uuid(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can choose where their GitHub account brings its facts."
+      );
+      try {
+        return await setCodeHostLanding({
+          userId: ctx.userId,
+          installationId: input.installationId,
+          workspaceId: input.workspaceId,
         });
       } catch (err) {
         throw codeHostTrpcError(err);

@@ -6,6 +6,7 @@
  * Object page, column + rail, in the frame the connection page uses:
  *
  *   header   name, ONE state chip, one sentence, ⋯ (Delete)
+ *   body     what came in (`WebhookDeliveries`): one mark per delivery
  *   rail     the address to post to (copy), Rotate secret (the new secret is
  *            shown once), Pause / Resume, the space and the last delivery
  *
@@ -16,7 +17,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -43,8 +44,10 @@ import { objectPage } from "../../../_lib/object/content/markdown-model";
 import { CopyButton } from "../../../_lib/copy-button";
 import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { toneOfState, type CardState } from "./source-list-model";
+import { WebhookDeliveries } from "./webhook-deliveries";
 import { WEBHOOK_SOURCE_CATALOGS } from "./webhook-source-copy";
 
 /** The row of `connectors.sources` this page reads. */
@@ -60,8 +63,14 @@ export interface WebhookSourceRow {
 export function WebhookSourcePage({
   row,
   spaceName,
+  serviceCrumb,
+  extras,
 }: {
   row: WebhookSourceRow;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb: Crumb | null;
   /** The space's name; null = not read (the page shows the pod, never an id). */
   spaceName: string | null;
 }) {
@@ -255,12 +264,21 @@ export function WebhookSourcePage({
           ) : undefined,
           breadcrumb: [
             { label: navLabel("sources"), href: navHref("sources") },
+            ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],
         }}
         rail={rail}
         railLabel={row.name}
-      />
+      >
+        <WebhookDeliveries
+          sourceId={row.id}
+          workspaceId={workspaceId}
+          canRead={canAct}
+          active={active}
+        />
+        {extras}
+      </ObjectPage>
 
       <Modal
         isOpen={revealed !== null}

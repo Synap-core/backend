@@ -50,6 +50,8 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  /** The definition the last create built from. */
+  createdFrom: null as null | { views?: Array<{ name?: string }> },
   /** Spaces the layer-1 re-sync ran on. */
   resynced: [] as string[],
   /** Make layer 2 throw as a whole (a whole-layer failure). */
@@ -128,12 +130,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     // by @synap/database `create-workspace-hands-back-stamp.pglite.test.ts`):
     // the space is left "pending", the version handed back, never written.
     createWorkspaceFromDefinition: async (input: {
+      definition: { views?: Array<{ name?: string }> };
       userId: string;
       workspaceName?: string;
       packageSlug?: string;
       packageVersion?: string;
       resumeFrom?: { workspaceId: string; completedSteps: string[] };
     }) => {
+      h.createdFrom = input.definition;
       const { randomUUID: uuid } = await import("node:crypto");
       let workspaceId = input.resumeFrom?.workspaceId;
       if (
@@ -292,6 +296,8 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: async () => {},
+  // Owed for real, in the write's transaction; delivery is the outbox's.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
 vi.mock("../playbooks/playbook-activators.js", () => ({
@@ -319,6 +325,11 @@ import {
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
 import { applyMarketInstall } from "../capabilities/marketplace-install.js";
 import { applyTemplate } from "./index.js";
+import {
+  applyItemChoices,
+  itemChoices,
+  readSpaceTemplateItems,
+} from "./template-items.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { db as testDb } from "@synap/database";
 import { router } from "../../trpc.js";
@@ -1208,6 +1219,42 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
     expect(state?.failedLayer).toBeUndefined();
   });
 
+  it("a pack with an automation that could not be created: the reply names it, with why", async () => {
+    const id = await base("overlay-base-e", {
+      version: "b-1",
+      state: "active",
+    });
+    const reply = await applyTemplate({
+      definition: {
+        ...body(pack),
+        automations: [
+          {
+            name: "Weekly run",
+            triggerType: "manual",
+            triggerConfig: {},
+            flowDefinition: {
+              nodes: [
+                {
+                  id: "run",
+                  type: "playbook_run",
+                  position: { x: 0, y: 0 },
+                  data: { playbookName: "Nowhere" },
+                },
+              ],
+              edges: [],
+            },
+          },
+        ],
+      } as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(reply.warning).toMatch(/automations:Weekly run: /);
+  });
+
   it("a pack whose layer 2 throws: the base's own record is untouched", async () => {
     const id = await base("overlay-base-b", {
       version: "b-1",
@@ -1230,6 +1277,25 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
       state: "active",
       version: "b-1",
     });
+    // The pack's own entry says it began, until an apply of it ends.
+    const entry = async () =>
+      (await stateOf(id))?.packs?.find((p) => p.slug === pack.slug);
+    expect(await entry()).toMatchObject({
+      version: null,
+      started: true,
+      // Taken by the first write: a change to records never holds the retry.
+      firstInstall: "o-1",
+    });
+    await applyTemplate({
+      definition: body(pack) as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(await entry()).toMatchObject({ version: "o-1" });
+    expect(await entry()).not.toHaveProperty("started");
   });
 
   it("a pack that converges onto an UNFINISHED base records its version and never marks the base active", async () => {
@@ -1287,6 +1353,37 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
 // whose layer 1 never ran.
 
 describe("a failed layer-1 re-sync", () => {
+  it("an update is recorded as unfinished from its start, so one that stops is offered again", async () => {
+    const slug = "update-began";
+    const apply = (version: string, beforeLayerTwo?: () => Promise<void>) =>
+      applyTemplate({
+        definition: body({ slug, version, playbooks: ["Play"] }) as never,
+        actor: { userId: OWNER },
+        source: "contract",
+        catalogVersion: version,
+        identity: { packageSlug: slug, proposalId: slug },
+        ...(beforeLayerTwo ? { beforeLayerTwo } : {}),
+      });
+    const { workspaceId } = await apply("b-1");
+    const read = async () => {
+      const { rows } = await q<{ settings: unknown }>(
+        `select settings from workspaces where id = $1`,
+        [workspaceId]
+      );
+      return readTemplateState(rows[0]!.settings);
+    };
+    let during: Awaited<ReturnType<typeof read>> = null;
+    await apply("b-2", async () => {
+      during = await read();
+    });
+    expect(during).toMatchObject({
+      state: "layer-2-not-run",
+      version: "b-1",
+      pendingVersion: "b-2",
+    });
+    expect(await read()).toMatchObject({ state: "active", version: "b-2" });
+  });
+
   it("is re-synced by the next apply, and only that re-sync earns the stamp", async () => {
     const slug = "resync-fails-once";
     const apply = (pkg: Pkg) =>
@@ -2046,5 +2143,139 @@ describe("an approved template update converges the existing playbooks", () => {
     expect(state?.state).toBe("partial");
     expect(state?.version).toBe(appliedPackageVersion(v2));
     expect((await draftRow(spaceId)).goal_template).not.toContain("{campaign}");
+  });
+});
+
+describe("a template installed fresh takes over items another one holds", () => {
+  const FROM = randomUUID();
+  const PLAYBOOK_ID = randomUUID();
+  const VIEW_ID = randomUUID();
+  const OLD = "old-home";
+  const NEW = "new-home";
+  const definition = {
+    _meta: { slug: NEW, version: "h-new" },
+    workspaceName: "New home",
+    profiles: [],
+    views: [
+      { name: "Campaigns", type: "table", movedFrom: OLD },
+      { name: "Its own", type: "table" },
+    ],
+    playbooks: [
+      { ...PLAYBOOK("Run a campaign"), movedFrom: OLD },
+      PLAYBOOK("Its own work"),
+    ],
+  };
+  const install = (itemChoicesMade?: boolean) =>
+    applyTemplate({
+      definition: definition as never,
+      actor: { userId: OWNER, scopes: [] },
+      source: "test",
+      catalogVersion: "h-new",
+      identity: { packageSlug: NEW, workspaceName: "New home" },
+      itemChoicesMade,
+    });
+  const playbooksNamed = async (name: string) =>
+    (
+      await q<{ id: string; workspace_id: string }>(
+        `select id, workspace_id from playbooks where name = $1`,
+        [name]
+      )
+    ).rows;
+  let spaceId = "";
+
+  beforeAll(async () => {
+    h.catalog.set(NEW, {
+      source: "cache",
+      version: "h-new",
+      dependencies: [],
+      packageDefinition: definition,
+      workspaceDefinition: definition,
+    });
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Old home',$2,$3,'{}'::jsonb)`,
+      [FROM, OWNER, OLD]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), FROM, OWNER]
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, metadata) values ($1,$2,$3,'Run a campaign','Do it','active',$4::jsonb)`,
+      [
+        PLAYBOOK_ID,
+        FROM,
+        OWNER,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: OLD,
+            packageVersion: "h-1",
+            installedAt: "",
+            baseline: { name: "Run a campaign", goalTemplate: "Do it" },
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Campaigns','table',$4::jsonb)`,
+      [
+        VIEW_ID,
+        FROM,
+        OWNER,
+        JSON.stringify({
+          installedByPackage: OLD,
+          nameFromTemplate: "Campaigns",
+        }),
+      ]
+    );
+  });
+
+  it("makes no double of them, moves nothing unseen, and says what waits", async () => {
+    const applied = await install();
+    spaceId = applied.workspaceId;
+    expect(h.createdFrom!.views!.map((v) => v.name)).toEqual(["Its own"]);
+    expect(await playbooksNamed("Run a campaign")).toEqual([
+      { id: PLAYBOOK_ID, workspace_id: FROM },
+    ]);
+    expect(await playbooksNamed("Its own work")).toHaveLength(1);
+    // Unfinished, so the update stays offered with its tick boxes.
+    const { state } = await theSpace(NEW);
+    expect(state?.state).toBe("partial");
+    expect(state?.version ?? null).toBeNull();
+    expect((state?.failures ?? []).join(" ")).toContain("Run a campaign");
+  });
+
+  it("ticked, both come over with their rows, and the install is finished", async () => {
+    const waits = await readSpaceTemplateItems(NEW, spaceId, OWNER);
+    const ids = itemChoices(waits.items).map((c) => c.id);
+    expect(ids).toEqual([
+      `move:playbook:${PLAYBOOK_ID}`,
+      `move:view:${VIEW_ID}`,
+    ]);
+    await applyItemChoices({
+      userId: OWNER,
+      ids,
+      spaces: [waits],
+    });
+    await install(true);
+    expect(await playbooksNamed("Run a campaign")).toEqual([
+      { id: PLAYBOOK_ID, workspace_id: spaceId },
+    ]);
+    const { rows } = await q(
+      `select id, workspace_id from views where name = 'Campaigns'`
+    );
+    expect(rows).toEqual([{ id: VIEW_ID, workspace_id: spaceId }]);
+    // Its fact is recorded with the move, once, as its own update door does.
+    expect(
+      (
+        await q(
+          `select type, workspace_id from event_outbox where payload->>'subjectId' = $1`,
+          [VIEW_ID]
+        )
+      ).rows
+    ).toEqual([{ type: "view.update.completed", workspace_id: spaceId }]);
+    expect((await theSpace(NEW)).state).toMatchObject({
+      state: "active",
+      version: "h-new",
+    });
   });
 });

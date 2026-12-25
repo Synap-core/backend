@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  groupByPrimaryRole,
+  groupByRole,
   inviteExpiry,
-  rolePillKind,
+  POD_ROLES,
   type PodMember,
+  memberSpaces,
+  membersOfSpace,
 } from "./helpers";
 
 const member = (id: string, primaryRole: PodMember["primaryRole"]) =>
@@ -17,26 +19,28 @@ const member = (id: string, primaryRole: PodMember["primaryRole"]) =>
     workspaces: [],
   }) satisfies PodMember;
 
-describe("groupByPrimaryRole", () => {
-  it("buckets every member under its primary role, keeping order", () => {
-    const g = groupByPrimaryRole([
+describe("groupByRole", () => {
+  it("groups by the role asked, in order, leaving empty roles out", () => {
+    const people = [
       member("a", "editor"),
       member("b", "owner"),
       member("c", "editor"),
+    ];
+    // By pod role: the highest space role ("owner" of one space) says nothing.
+    const podRole: Record<string, string> = {
+      a: "owner",
+      b: "member",
+      c: "member",
+    };
+    expect(
+      groupByRole(people, POD_ROLES, (m) => podRole[m.id]!).map((g) => [
+        g.role,
+        g.members.map((m) => m.id),
+      ])
+    ).toEqual([
+      ["owner", ["a"]],
+      ["member", ["b", "c"]],
     ]);
-    expect(g.owner.map((m) => m.id)).toEqual(["b"]);
-    expect(g.editor.map((m) => m.id)).toEqual(["a", "c"]);
-    expect(g.admin).toEqual([]);
-    expect(g.viewer).toEqual([]);
-  });
-});
-
-describe("rolePillKind", () => {
-  it("owner is healthy, admin stands out, the rest are neutral", () => {
-    expect(rolePillKind("owner")).toBe("healthy");
-    expect(rolePillKind("admin")).toBe("stale");
-    expect(rolePillKind("editor")).toBe("unknown");
-    expect(rolePillKind("something-new")).toBe("unknown");
   });
 });
 
@@ -60,5 +64,35 @@ describe("inviteExpiry", () => {
 
   it("never renders an unparseable date as a time", () => {
     expect(inviteExpiry("not a date")).toBe("no expiry date");
+  });
+});
+
+describe("a space's People door (?space=)", () => {
+  const seat = (id: string, role: string) => ({
+    id,
+    name: id.toUpperCase(),
+    role,
+    joinedAt: "2026-01-01",
+  });
+  const person = (id: string, seats: ReturnType<typeof seat>[]) => ({
+    id,
+    email: `${id}@x.test`,
+    name: id,
+    avatarUrl: null,
+    primaryRole: "owner" as const,
+    workspaceCount: seats.length,
+    workspaces: seats,
+  });
+  const all = [
+    person("a", [seat("s1", "viewer"), seat("s2", "owner")]),
+    person("b", [seat("s2", "owner")]),
+  ];
+
+  it("keeps the space's people, each under the role held there", () => {
+    expect(membersOfSpace(all, "s1").map((m) => [m.id, m.primaryRole])).toEqual(
+      [["a", "viewer"]]
+    );
+    expect(membersOfSpace(all, null).map((m) => m.id)).toEqual(["a", "b"]);
+    expect(memberSpaces(all).map((s) => s.id)).toEqual(["s1", "s2"]);
   });
 });

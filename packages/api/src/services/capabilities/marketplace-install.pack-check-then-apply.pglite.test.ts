@@ -98,9 +98,12 @@ import {
   profiles,
   propertyDefs,
   skills,
+  users,
+  apiKeys,
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { resolvePackageDependencies } from "../package-dependency-resolver.js";
+import { openPackage } from "./package-element.js";
 import { applyMarketInstall } from "./marketplace-install.js";
 import { planPackInstall } from "./pack-install-plan.js";
 
@@ -132,6 +135,9 @@ beforeAll(async () => {
       profiles,
       propertyDefs,
       skills,
+      // Who holds a membership is read through them.
+      users,
+      apiKeys,
     ] as unknown as PgTable[])
   );
 }, 120_000);
@@ -264,7 +270,7 @@ const install = () =>
     source: "acme",
     userId: USER,
     workspaceId: null,
-    verifiedDefinition: PACK,
+    verifiedDefinition: openPackage("template", PACK),
   });
 
 describe("a pack checks every part of its plan before writing", () => {

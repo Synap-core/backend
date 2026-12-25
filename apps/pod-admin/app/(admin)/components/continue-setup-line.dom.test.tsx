@@ -170,9 +170,9 @@ const answered = (data: unknown) => ({ data, isFetchedAfterMount: true });
 
 /** The line, found by its mark; null when the shell drew none. */
 const line = () => host.querySelector<HTMLElement>("[data-continue-setup]");
-/** The top bar's ⚠ on the account button. */
+/** The top bar's quiet "keep your access" mark on the account button. */
 const warningMark = () =>
-  host.querySelector("header button span.bg-warning") !== null;
+  host.querySelector("header button span[data-keep-access-mark]") !== null;
 
 describe("the console shell's Continue setup line", () => {
   it("on a deep page, while setup is due, names the step and leads to it; the ⚠ waits", async () => {
@@ -188,7 +188,7 @@ describe("the console shell's Continue setup line", () => {
     expect(drawn!.dataset.continueSetup).toBe("start:access");
     expect(drawn!.closest("main")).not.toBeNull();
     expect(drawn!.textContent).toContain(
-      "Setup isn’t finished. Step 2 of 3: Keep two ways to confirm it’s you"
+      "Setup isn’t finished. Step 6 of 6: Keep your access"
     );
     const doors = drawn!.querySelectorAll("a");
     expect(doors.length, "one action").toBe(1);
@@ -206,13 +206,13 @@ describe("the console shell's Continue setup line", () => {
     expect(h.startOptions.at(-1)?.refetchOnMount).toBe("always");
   });
 
-  it("at the defaults step it leads there, and the ⚠ is lit again", async () => {
-    h.start = answered({ due: true, next: "start:defaults" });
+  it("before the access step it leads there, and the ⚠ is lit again", async () => {
+    h.start = answered({ due: true, next: "start:tools" });
     await mount();
     expect(line()?.querySelector("a")?.getAttribute("href")).toBe(
-      "/start/defaults"
+      "/start/tools"
     );
-    expect(line()?.textContent).toContain("Step 3 of 3");
+    expect(line()?.textContent).toContain("Step 2 of 6");
     expect(warningMark()).toBe(true);
   });
 

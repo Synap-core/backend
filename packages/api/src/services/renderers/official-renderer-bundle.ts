@@ -67,6 +67,7 @@ import {
 } from "@synap/database";
 import { rendererBundles, widgetDefinitions } from "@synap/database/schema";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import {
   officialCatalogEnvOff,
   officialCatalogUrl,
@@ -439,6 +440,7 @@ async function requestPublicPart(input: {
   try {
     const doFetch = () =>
       fetch(`${base}/api/packages/${path}`, {
+        headers: TEMPLATE_LEVEL_HEADERS,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
     res = await (input.timer ? input.timer.time("fetch", doFetch) : doFetch());

@@ -11,6 +11,7 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
+  "header.inSpace": "The kinds this space uses, then the rest of your pod’s.",
   "tidy.title": "Needs tidying",
   "tidy.failed": "Couldn't check what needs tidying.",
   "tidy.hint":
@@ -80,7 +81,7 @@ export const en = {
     "{n, plural, one {# waiting on you} other {# waiting on you}}",
   "move.quiet": "Choosing a start",
   "menu.label": "More about this kind",
-  "menu.home": "Change its Home…",
+  "menu.look": "How it looks…",
   "menu.ai": "Ask the AI to change its fields or stages",
   "menu.ai.copied": "Request copied. Paste it to your AI.",
   "menu.ai.request":
@@ -89,26 +90,15 @@ export const en = {
   "failed.body": "Nothing is lost: its records are still on the pod.",
   "section.failed": "Couldn’t read this part.",
   // A brand-new, empty kind
-  "empty.title": "Where {name} records will come from",
-  "empty.lede": "No record of this kind exists yet, and nothing makes one.",
-  "empty.process": "A process makes them",
-  "empty.process.none": "No process makes one yet.",
-  "empty.process.some": "The nearest one: {process}.",
-  "empty.bring": "Bring them in",
-  "empty.bring.body": "From a connected source.",
+  "empty.title": "Create your first {obj}",
+  "empty.create": "Create {objV, select, yes {an} other {a}} {obj}",
+  "empty.connect": "Connect a source",
   "empty.ai": "Ask the AI to set it up",
-  "empty.ai.body":
-    "It drafts a process and a Home for this kind, sent as proposals for you to approve.",
-  "empty.ai.copy": "Copy the request",
-  "empty.ai.copied": "Copied",
   "empty.ai.request":
     "Set up the kind “{name}” (kind {slug}): draft a process that makes its records and a Home for it. Send both as proposals for me to approve.",
-  "holds.title": "What a {noun} holds",
-  "holds.needed": "needed",
   "holds.more": "{n, plural, one {# more} other {# more}}",
   "holds.fewer": "Fewer",
   "holds.none": "This kind declares no fields.",
-  "holds.stages": "Its stages",
   // Home
   "stand.title": "Where they stand",
   "stand.finish": "Done when {stage}",
@@ -174,13 +164,12 @@ export const en = {
   // Side panel
   "rail.label": "About {name}",
   "rail.close": "Close",
-  "rail.comes": "Comes from",
-  "rail.comes.none": "Nothing makes it yet.",
+  "rail.works": "Works on it",
+  "rail.makes": "Made by",
   "rail.lives": "Lives in",
   "rail.lives.podNone": "Pod-wide · no space shows it yet",
   "rail.lives.pod": "Pod-wide · {spaces}",
   "rail.holds": "A record holds",
-  "rail.look": "How it looks",
   "rail.look.home": "Home",
   "rail.look.card": "Card",
   "rail.look.page": "Record page",
@@ -204,7 +193,6 @@ export const en = {
   "mark.attach": "Mark",
   "mark.failed": "Couldn’t mark it: {reason}",
   "mark.done": "Marked as a {name}.",
-  "empty.bring.open": "Open Sources",
   "mark.searchFailed": "Couldn’t search.",
   "moved.title": "Moved lately",
   "moved.none": "Nothing has moved lately.",
@@ -215,6 +203,8 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "header.inSpace":
+    "Les types utilisés dans cet espace, puis les autres types du pod.",
   "tidy.title": "À ranger",
   "tidy.failed": "Impossible de vérifier ce qui est à ranger.",
   "tidy.hint":
@@ -282,7 +272,7 @@ export const fr: Catalog<typeof en> = {
   "move.waiting": "{n, plural, one {# vous attend} other {# vous attendent}}",
   "move.quiet": "Choix d’un démarrage",
   "menu.label": "Plus sur ce type",
-  "menu.home": "Changer son accueil…",
+  "menu.look": "Son apparence…",
   "menu.ai": "Demander à l’IA de changer ses champs ou ses étapes",
   "menu.ai.copied": "Demande copiée. Collez-la à votre IA.",
   "menu.ai.request":
@@ -290,26 +280,15 @@ export const fr: Catalog<typeof en> = {
   "failed.title": "Le pod n’a pas répondu pour ce type.",
   "failed.body": "Rien n’est perdu : ses fiches sont toujours sur le pod.",
   "section.failed": "Impossible de lire cette partie.",
-  "empty.title": "D’où viendront les fiches {name}",
-  "empty.lede": "Aucune fiche de ce type n’existe encore, et rien n’en fait.",
-  "empty.process": "Un processus les fait",
-  "empty.process.none": "Aucun processus n’en fait encore.",
-  "empty.process.some": "Le plus proche : {process}.",
-  "empty.bring": "Les apporter",
-  "empty.bring.body": "Depuis une source connectée.",
+  "empty.title": "Créez votre première fiche {obj}",
+  "empty.create": "Créer une fiche {obj}",
+  "empty.connect": "Connecter une source",
   "empty.ai": "Demander à l’IA de le mettre en place",
-  "empty.ai.body":
-    "Elle prépare un processus et un accueil pour ce type, envoyés en propositions que vous approuvez.",
-  "empty.ai.copy": "Copier la demande",
-  "empty.ai.copied": "Copié",
   "empty.ai.request":
     "Mets en place le type « {name} » (kind {slug}) : prépare un processus qui en fait les fiches et un accueil. Envoie les deux en propositions pour que je les approuve.",
-  "holds.title": "Ce que contient une fiche {noun}",
-  "holds.needed": "requis",
   "holds.more": "{n, plural, one {# autre} other {# autres}}",
   "holds.fewer": "Moins",
   "holds.none": "Ce type ne déclare aucun champ.",
-  "holds.stages": "Ses étapes",
   "stand.title": "Où elles en sont",
   "stand.finish": "Terminé quand {stage}",
   "stand.finishLine": "La ligne d’arrivée",
@@ -372,13 +351,12 @@ export const fr: Catalog<typeof en> = {
   "work.none": "Aucun processus ne fait encore avancer ce type.",
   "rail.label": "À propos de {name}",
   "rail.close": "Fermer",
-  "rail.comes": "Vient de",
-  "rail.comes.none": "Rien n’en fait encore.",
+  "rail.works": "Le fait avancer",
+  "rail.makes": "Créé par",
   "rail.lives": "Vit dans",
   "rail.lives.podNone": "Tout le pod · aucun espace ne le montre encore",
   "rail.lives.pod": "Tout le pod · {spaces}",
   "rail.holds": "Une fiche contient",
-  "rail.look": "Son apparence",
   "rail.look.home": "Accueil",
   "rail.look.card": "Carte",
   "rail.look.page": "Page de la fiche",
@@ -401,7 +379,6 @@ export const fr: Catalog<typeof en> = {
   "mark.attach": "Marquer",
   "mark.failed": "Impossible de le marquer : {reason}",
   "mark.done": "Marqué comme {name}.",
-  "empty.bring.open": "Ouvrir Sources",
   "mark.searchFailed": "Impossible de chercher.",
   "moved.title": "Bougé récemment",
   "moved.none": "Rien n’a bougé récemment.",

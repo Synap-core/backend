@@ -309,7 +309,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 1,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse
@@ -322,7 +322,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 1,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: { clientName: "Acme" },
         carriedSubjectId: undefined,
       }).refuse
@@ -333,7 +333,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 0,
-        hasSubjectProfile: true,
+        subjectProfile: { profileSlug: "post" },
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse
@@ -346,7 +346,7 @@ describe("(6) playbook/run refuses a run whose arguments the PROPOSAL lost", () 
     expect(
       missingRunArgs({
         declaredParamCount: 0,
-        hasSubjectProfile: false,
+        subjectProfile: null,
         carriedParams: undefined,
         carriedSubjectId: undefined,
       }).refuse
@@ -420,7 +420,7 @@ describe("(6b) playbook/run is at-most-once — runPlaybook is NOT idempotent", 
     // Every not-started outcome (re-proposed, blocked, skipped) gets its own
     // reason from ONE function — behaviour pinned in
     // `playbook-run-approval-reasons.test.ts`.
-    expect(b).toContain("reason: notStartedReason(result)");
+    expect(b).toMatch(/reason: notStartedReason\(\s*result\b/);
     // The throwing helper must NOT be used inside the claim.
     const claimIdx = b.indexOf("dispatchExternalOnce(");
     expect(b.slice(claimIdx)).not.toContain("assertApplied(result)");

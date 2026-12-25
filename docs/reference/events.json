@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 187,
+  "eventCount": 192,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2226,12 +2226,14 @@
       "filterKeys": [
         "askFingerprint",
         "askedByAgentUserId",
+        "askedByApiKeyId",
         "blockedReason",
         "decisionId",
         "expectedLabel",
         "kind",
         "repose",
         "sessionId",
+        "slotKey",
         "why"
       ],
       "payloadSchema": {
@@ -2239,12 +2241,14 @@
         "properties": {
           "sessionId": { "type": "string" },
           "expectedLabel": { "type": "string" },
+          "slotKey": { "type": "string" },
           "kind": { "type": ["string", "null"] },
           "blockedReason": { "type": ["string", "null"] },
           "why": { "type": ["string", "null"] },
           "ask": {},
           "askFingerprint": { "type": ["string", "null"] },
           "askedByAgentUserId": { "type": ["string", "null"] },
+          "askedByApiKeyId": { "type": "string" },
           "decisionId": { "type": "string" },
           "repose": { "type": "boolean", "const": true }
         },
@@ -2641,6 +2645,184 @@
           "personAskOpen",
           "endedAt"
         ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_NEEDS_YOU_RAISED",
+      "type": "focus_session.needs_you_raised.completed",
+      "label": "Needs you",
+      "domain": "Focus sessions",
+      "description": "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "byAgent",
+        "channelId",
+        "labels",
+        "reason",
+        "recipientUserId",
+        "sessionId",
+        "text"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "reason": {
+            "type": "string",
+            "enum": ["slots", "question", "relay", "back"]
+          },
+          "labels": { "type": "array", "items": { "type": "string" } },
+          "byAgent": { "type": "boolean" },
+          "agentUserId": { "type": ["string", "null"] },
+          "recipientUserId": { "type": "string" },
+          "channelId": { "type": "string" },
+          "text": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "reason",
+          "labels",
+          "byAgent",
+          "agentUserId",
+          "recipientUserId"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_BLOCKED",
+      "type": "focus_session.blocked.completed",
+      "label": "Session blocked",
+      "domain": "Focus sessions",
+      "description": "Something stopped a session: what, why, the fix and who can lift it.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "blockId",
+        "liftedBy",
+        "openedAt",
+        "sessionId",
+        "what"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "blockId": { "type": "string" },
+          "what": { "type": "string" },
+          "why": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": { "code": { "type": "string" } },
+                "required": ["code"]
+              },
+              {
+                "type": "object",
+                "properties": { "reason": { "type": "string" } },
+                "required": ["reason"]
+              }
+            ]
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "door": { "type": "string" },
+                  "label": { "type": "string" },
+                  "ref": { "type": "string" }
+                },
+                "required": ["door", "label"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "liftedBy": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "openedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "blockId",
+          "what",
+          "why",
+          "fix",
+          "liftedBy",
+          "agentUserId",
+          "openedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_BLOCK_LIFTED",
+      "type": "focus_session.block_lifted.completed",
+      "label": "Block lifted",
+      "domain": "Focus sessions",
+      "description": "What stopped a session no longer holds, and how it ended.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["blockId", "cause", "liftedAt", "sessionId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "blockId": { "type": "string" },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "door_used",
+              "run_started",
+              "run_done",
+              "handed_elsewhere",
+              "session_ended",
+              "cleared_by_fact"
+            ]
+          },
+          "liftedAt": { "type": "string" }
+        },
+        "required": ["sessionId", "blockId", "cause", "liftedAt"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "ACCESS_REQUEST_DECIDED",
+      "type": "access_request.decided.completed",
+      "label": "Access request decided",
+      "domain": "Access",
+      "description": "A person allowed or dismissed an access request.",
+      "subject": { "type": "access_request", "id": "the request" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": false,
+      "waitable": true,
+      "filterKeys": ["decidedByUserId", "requestId", "status"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "requestId": { "type": "string" },
+          "status": { "type": "string", "enum": ["allowed", "dismissed"] },
+          "decidedByUserId": { "type": "string" }
+        },
+        "required": ["requestId", "status", "decidedByUserId"],
         "additionalProperties": {}
       }
     },
@@ -5417,6 +5599,53 @@
       }
     },
     {
+      "key": "TRACK_MOVE_RECORDED",
+      "type": "track.move.recorded",
+      "label": "Goal move recorded",
+      "domain": "Tracks",
+      "description": "What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it.",
+      "subject": { "type": "track", "id": "the goal" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["fromId", "id", "mainGoalId", "sessions"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "fromId": { "type": "string" },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" }
+              },
+              "required": ["id", "name"]
+            }
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "cuts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            }
+          },
+          "mainGoalId": { "type": ["string", "null"] }
+        },
+        "required": ["id", "fromId", "goals", "sessions", "cuts", "mainGoalId"]
+      }
+    },
+    {
       "key": "WAIT_SUPERSEDED",
       "type": "wait.superseded",
       "label": "Wait superseded",
@@ -5506,6 +5735,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "access_request",
       "command",
       "external_channel",
       "external_webhook",

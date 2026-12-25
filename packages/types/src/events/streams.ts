@@ -107,6 +107,7 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   invite: "system",
   apiKey: "system",
   api_key: "system",
+  access_request: "system",
   agent: "system",
   agent_user: "system",
   skill: "system",

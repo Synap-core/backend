@@ -9,6 +9,7 @@ import type {
   AnswerProvenance,
   PendingRelayedAnswer,
   QuestionClosed,
+  QuestionState,
 } from "./index.js";
 
 /**
@@ -44,10 +45,34 @@ export const ROOM_POST_META_KEY = "roomPost" as const;
 /** Bound on a slot label carried by a question post (matches the slot doors). */
 export const ROOM_POST_SLOT_LABEL_MAX = 500;
 
+/**
+ * The pod's own record line in a session room ("Created task …", "Added link
+ * …"): what was made, so a surface can draw the line as a door to it.
+ * `id` of a `link` is its url; only a `link` carries a `url`.
+ */
+export interface RoomPostRecord {
+  action: "created";
+  object: {
+    kind: "entity" | "document" | "view" | "link";
+    id: string;
+    title: string;
+    url?: string;
+  };
+}
+
 export interface RoomPostMeta {
   kind: RoomPostKind;
+  /** Server-owned, on the pod's own system line (`kind: "update"`). */
+  record?: RoomPostRecord;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
+  /**
+   * The same slot's stable key. A label can be renamed, a key cannot: a reader
+   * matching a card to its slot prefers it and falls back to `slotLabel`.
+   */
+  slotKey?: string;
+  /** The version of the ask this card shows. Absent = 1. */
+  askVersion?: number;
   /**
    * The provider tool call a dispatched agent is blocked on (e.g. a Managed
    * Agents `always_ask` push) — the event id its binding's `status` verb
@@ -56,6 +81,11 @@ export interface RoomPostMeta {
    * call (`wakeExternalAgent` → the binding's `send`). Free words never do.
    */
   confirmationId?: string;
+  /**
+   * The pod's copy of an ask already on its slot (the room projector). The
+   * slot carries the debt: the copy is not the agent's to settle at close.
+   */
+  slotCopy?: true;
   /**
    * Stamped once, atomically, when the session OWNER's reply answered this
    * question. Its presence is what makes a question no longer open.
@@ -77,6 +107,11 @@ export interface RoomPostMeta {
    * session ended or its agent withdrew it. Never deleted.
    */
   closed?: QuestionClosed;
+  /**
+   * How a slot's card ended (the room projector), beside `answer` / `closed`.
+   * Its presence leaves the question not open.
+   */
+  state?: QuestionState;
 }
 
 /** Read the marker back off a message's metadata. Pure; `null` when absent. */

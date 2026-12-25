@@ -21,11 +21,14 @@ import {
 
 let rateLimitMiddleware: MiddlewareHandler;
 
+// The cold import of `security.ts` loads the whole `@synap/api` barrel, which
+// outlasts the default 30 s hook budget under CI load (same as
+// `security.retry-after.test.ts`). The budget is the import's, no limit moves.
 beforeAll(async () => {
   process.env.DATABASE_URL ??=
     "postgresql://synap:test@localhost:5432/synap_test";
   ({ rateLimitMiddleware } = await import("../middleware/security.js"));
-});
+}, 120_000);
 
 afterEach(() => {
   setRateLimitOverrides({});

@@ -48,6 +48,13 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
+import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
+import {
+  askerOnSlot,
+  newlyAskedSlots,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "../focus-sessions/slot-asked-event.js";
 import {
   getDb,
   isUsableInSpace,
@@ -384,6 +391,14 @@ export function runPromptFor(session: {
 
 export interface InstantiateInput {
   playbookId: string;
+  /** Owed in the row insert's transaction (a run's hand-off to the person). */
+  owe?: (tx: OweExecutor, session: FocusSession) => Promise<unknown>;
+  /**
+   * Takes the born asks' `slot_asked` facts instead of delivering them here:
+   * a caller that mints the room after this returns delivers them then, so
+   * the room projector finds a room.
+   */
+  holdAsked?: (owed: OwedEvent[]) => void;
   /**
    * Born from this KEPT version of the playbook, not its live definition (a
    * step that `uses` it is pinned, spec 7111934d §3.2): its stages, slots,
@@ -788,57 +803,83 @@ export async function instantiateSessionRow(
           subjectFill.inferred
         )
       : [];
+  // Every one of them is the method's ask (a param slot names its own cause).
+  const filed = fileAskList(
+    [],
+    [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
+    { door: "playbook_run" }
+  );
+  const bornSlots = stampPlaybookAsks(filed, filed);
   // The run is born INTO its first stage, so it owes that stage's declared
   // outputs from birth (`withBirthStageSlots`); the row writer seeds the
   // stage, copies the stages and keys every slot.
-  const session = await insertFocusSessionRow(
-    db,
-    {
-      id: input.id,
-      correlationId: input.correlationId ?? null,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      title,
-      goal,
-      playbook,
-      // Typed origin (migration 0240) — instantiating from a playbook IS the
-      // definition of a playbook-origin session; the caller knows it without
-      // inspecting metadata.
-      origin: input.origin ?? "playbook",
-      projectId: input.projectId ?? null,
-      trackId: input.trackId ?? null,
-      trackStage: input.trackStage ?? null,
-      subjectEntityId: input.subjectId ?? null,
-      expectedOutputs: fileAskList(
-        [],
-        [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
-        { door: "playbook_run" }
-      ),
-      // Written in this body, so the approved-proposal path grades against
-      // the same list as a direct instantiate (checked above).
-      criteria: sessionCriteria,
-      channelId: input.channelId ?? null,
-      agentIds: input.agentIds ?? [],
-      status: input.status ?? "active",
-      ...(input.oneLivePerSubject ? { oneLivePerSubject: true } : {}),
-      metadata: {
-        ...(input.metadata ?? {}),
-        [RUN_PROMPT_METADATA_KEY]: prompt,
-        // The answers the run was actually given — see RUN_PARAMS_METADATA_KEY.
-        // Written unconditionally (an empty object for a param-less playbook) so
-        // a reader can tell "this run was given nothing" from "this row predates
-        // the field", which absence alone cannot say.
-        [RUN_PARAMS_METADATA_KEY]: paramResolution.declaredValues,
-        titleSource: (ownTitle
-          ? "agent"
-          : "derived") satisfies SessionTitleSource,
+  const insert = (database: typeof db) =>
+    insertFocusSessionRow(
+      database,
+      {
+        id: input.id,
+        correlationId: input.correlationId ?? null,
+        workspaceId: input.workspaceId,
+        userId: input.userId,
+        title,
+        goal,
+        playbook,
+        // Typed origin (migration 0240) — instantiating from a playbook IS the
+        // definition of a playbook-origin session; the caller knows it without
+        // inspecting metadata.
+        origin: input.origin ?? "playbook",
+        projectId: input.projectId ?? null,
+        trackId: input.trackId ?? null,
+        trackStage: input.trackStage ?? null,
+        subjectEntityId: input.subjectId ?? null,
+        expectedOutputs: bornSlots,
+        // Written in this body, so the approved-proposal path grades against
+        // the same list as a direct instantiate (checked above).
+        criteria: sessionCriteria,
+        channelId: input.channelId ?? null,
+        agentIds: input.agentIds ?? [],
+        status: input.status ?? "active",
+        ...(input.oneLivePerSubject ? { oneLivePerSubject: true } : {}),
+        metadata: {
+          ...(input.metadata ?? {}),
+          [RUN_PROMPT_METADATA_KEY]: prompt,
+          // The answers the run was actually given — see RUN_PARAMS_METADATA_KEY.
+          // Written unconditionally (an empty object for a param-less playbook) so
+          // a reader can tell "this run was given nothing" from "this row predates
+          // the field", which absence alone cannot say.
+          [RUN_PARAMS_METADATA_KEY]: paramResolution.declaredValues,
+          titleSource: (ownTitle
+            ? "agent"
+            : "derived") satisfies SessionTitleSource,
+        },
       },
-    },
-    // A caller-fixed id (the approved proposal's) is conflict-safe: a
-    // re-approve writes nothing and returns null.
-    input.id ? { onConflict: "nothing" } : {}
-  );
+      // A caller-fixed id (the approved proposal's) is conflict-safe: a
+      // re-approve writes nothing and returns null.
+      input.id ? { onConflict: "nothing" } : {}
+    );
+  const { owe } = input;
+  // Born with an ask, or with a caller's fact: the row and its records commit
+  // together.
+  let asked: OwedEvent[] = [];
+  const session =
+    !owe && newlyAskedSlots([], bornSlots).length === 0
+      ? await insert(db)
+      : await db.transaction(async (tx) => {
+          const row = await insert(tx as unknown as typeof db);
+          if (!row) return row;
+          if (owe) await owe(tx, row as FocusSession);
+          asked = await oweSlotsAsked(tx, {
+            userId: input.userId,
+            sessionId: row.id,
+            before: [],
+            after: (row.expectedOutputs ?? []) as ExpectedOutput[],
+            askerOf: askerOnSlot,
+          });
+          return row;
+        });
   if (!session) return null;
+  if (input.holdAsked) input.holdAsked(asked);
+  else await dispatchOwed(asked);
 
   // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
   // run was born into its first stage, so that stage's `subjectStatus` moves

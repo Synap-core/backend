@@ -23,7 +23,11 @@ vi.mock("next/headers", () => ({
 }));
 
 import { proxy } from "../proxy";
-import { FRAME_CSP_ENV, FRAME_CSP_POLICY } from "./frame-csp";
+import {
+  FRAME_CSP_ENV,
+  FRAME_CSP_POLICY,
+  frameAncestorsRule,
+} from "./frame-csp";
 import {
   PUBLIC_COPY_RESPONSE_HEADERS,
   PUBLIC_PAGE_COPY,
@@ -85,7 +89,9 @@ describe("the proxy on /d/<token>", () => {
     }
     expect(res.headers.get("x-robots-tag")).toMatch(/noindex/);
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(res.headers.get("content-security-policy")).toBe(FRAME_CSP_POLICY);
+    expect(res.headers.get("content-security-policy")).toBe(
+      `${FRAME_CSP_POLICY}; ${frameAncestorsRule(undefined)}`
+    );
   });
 
   it("marks the request for the public providers and drops forged identity", async () => {

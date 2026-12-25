@@ -90,7 +90,8 @@ vi.mock("./create-from-definition.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadCapabilityTemplate: vi.fn(async () => catalog.def),
 }));
-vi.mock("./catalog-cache-query.js", () => ({
+vi.mock("./catalog-cache-query.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   queryCatalogCache: vi.fn(async () => []),
 }));
 vi.mock("../../routers/capability-containers.js", () => ({
@@ -118,6 +119,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";
+import { changeAutomationsGiven } from "./automations-given.js";
+import { madeAgainLines } from "./install-layers.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../../__tests__/remove-as-a-person.js";
 import { reconcileCapabilitiesToTemplates } from "./reconcile-capabilities-to-templates.js";
 import { DRIFT_COMPARATOR_VERSION } from "./capability-drift.js";
 
@@ -606,5 +613,457 @@ describe("a catalog update never switches off an approved capability on its own"
         )
       ).rows[0]
     ).toEqual({ description: "Generates images via fal.ai.", approved: true });
+  });
+});
+
+describe("a capability's own automation a person took away", () => {
+  const CONTAINER = "33333333-3333-3333-3333-333333333333";
+  const apply = (...names: string[]) =>
+    createCapabilityFromDefinition(
+      {
+        ...falDefinition(),
+        automations: names.map((name) => ({
+          name,
+          triggerType: "manual",
+          triggerConfig: {},
+          flowDefinition: { nodes: [], edges: [] },
+          status: "active",
+        })),
+      } as never,
+      { falApiKey: "k" },
+      {
+        authenticated: true,
+        userId: OWNER,
+        workspaceId: null,
+        workspaceRole: "owner",
+      } as never,
+      { officialSource: true }
+    );
+  const names = async () =>
+    (
+      await h.client!.query<{ name: string }>(
+        `select name from automations where status <> 'archived' order by name`
+      )
+    ).rows.map((r) => r.name);
+  const container = (metadata = "{}") =>
+    h.client!.query(
+      `insert into capabilities (id, name, template_key, created_by, metadata) values ($1,'fal.ai Image Generation','fal-ai',$2,$3::jsonb)`,
+      [CONTAINER, OWNER, metadata]
+    );
+  beforeEach(async () => {
+    await h.client!.exec(`delete from automations;`);
+  });
+
+  it.each(AUTOMATION_DOORS)(
+    "(%s) stays away on a yes; a new one arrives; one they ticked comes back",
+    async (door) => {
+      await container();
+      await h.client!.exec(`update capabilities set metadata = '{}'::jsonb`);
+      await changeAutomationsGiven(CONTAINER, () => ({}));
+      await apply("Weekly sync");
+      expect(await names()).toEqual(["Weekly sync"]);
+      await removeAutomations(OWNER, door);
+
+      const { created } = await apply("Weekly sync", "Daily sync");
+      expect(await names()).toEqual(["Daily sync"]);
+      if (door === "delete")
+        expect(created.automations[0]).toMatchObject({ status: "kept" });
+
+      if (door === "delete") {
+        await changeAutomationsGiven(CONTAINER, (before) => {
+          const { "Weekly sync": _was, ...rest } = before!;
+          return rest;
+        });
+        await apply("Weekly sync", "Daily sync");
+        expect(await names()).toEqual(["Daily sync", "Weekly sync"]);
+      }
+    }
+  );
+
+  it("on a container older than the record, a missing one is not made unasked", async () => {
+    await container();
+    const { created } = await apply("Weekly sync");
+    expect(created.automations).toEqual([
+      expect.objectContaining({ status: "kept" }),
+    ]);
+    expect(await names()).toEqual([]);
+  });
+
+  it("a pod-wide capability in a space that is not on its record: made once, said, and then remembered", async () => {
+    const SPACE = "44444444-4444-4444-8444-444444444444";
+    await h.client!.query(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'S',$2,'{}'::jsonb) on conflict do nothing`,
+      [SPACE, OWNER]
+    );
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+      [SPACE, OWNER]
+    );
+    await container();
+    const inSpace = () =>
+      createCapabilityFromDefinition(
+        {
+          ...falDefinition(),
+          automations: [
+            {
+              name: "Weekly sync",
+              triggerType: "manual",
+              triggerConfig: {},
+              flowDefinition: { nodes: [], edges: [] },
+              status: "active",
+            },
+          ],
+        } as never,
+        { falApiKey: "k" },
+        {
+          authenticated: true,
+          userId: OWNER,
+          workspaceId: SPACE,
+          workspaceRole: "owner",
+        } as never,
+        { officialSource: true }
+      );
+    const { created } = await inSpace();
+    expect(madeAgainLines({ capabilities: [{ created }] })).toEqual([
+      expect.stringMatching(/"Weekly sync" was made in this space/),
+    ]);
+    await removeAutomations(OWNER, "delete");
+    const again = await inSpace();
+    expect(await names()).toEqual([]);
+    expect(
+      madeAgainLines({ capabilities: [{ created: again.created }] })
+    ).toEqual([]);
+  });
+
+  it("a first install makes them all", async () => {
+    await apply("Weekly sync");
+    expect(await names()).toEqual(["Weekly sync"]);
+  });
+});
+
+describe("who can use an existing skill is not a package's to widen", () => {
+  const scopeOf = async () =>
+    (
+      await h.client!.query<{ scope: string; description: string }>(
+        `select scope, description from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!;
+  const personNarrows = (scope: string) =>
+    h.client!.query(
+      `update skills set scope = $1 where name = 'fal_generate_image'`,
+      [scope]
+    );
+  const reworded = (scope?: string) => {
+    const def = falDefinition();
+    const { scope: _declared, ...skill } = def.skills[0]!;
+    return {
+      ...def,
+      skills: [
+        { ...skill, description: "Reworded.", ...(scope ? { scope } : {}) },
+      ],
+    };
+  };
+
+  it("a new skill takes the scope its package declares", async () => {
+    await install();
+    expect((await scopeOf()).scope).toBe("pod");
+  });
+
+  it.each([
+    ["user", "pod"],
+    ["workspace", "pod"],
+    ["user", undefined],
+  ])(
+    "a new version at a start keeps %s when the package says %s",
+    async (chosen, declared) => {
+      await installAsContainer();
+      await personNarrows(chosen);
+      catalogPublishes(reworded(declared));
+
+      const first = await reconcileCapabilitiesToTemplates();
+
+      expect(first.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+      expect(await scopeOf()).toEqual({
+        scope: chosen,
+        description: "Reworded.",
+      });
+    }
+  );
+
+  it("the kept scope alone is no difference: nothing is re-applied for it", async () => {
+    await installAsContainer();
+    await personNarrows("user");
+    catalogPublishes(falDefinition());
+
+    const report = await reconcileCapabilitiesToTemplates();
+
+    expect(report.applied).toEqual([]);
+    expect(report.updatesAvailable).toEqual([]);
+    expect((await scopeOf()).scope).toBe("user");
+  });
+
+  it("a package that narrows its skill still does", async () => {
+    await installAsContainer();
+    catalogPublishes(reworded("user"));
+
+    await reconcileCapabilitiesToTemplates();
+
+    expect((await scopeOf()).scope).toBe("user");
+  });
+
+  const agentTypesOf = async () =>
+    (
+      await h.client!.query<{ agent_types: string[] | null }>(
+        `select agent_types from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!.agent_types;
+  const forAgents = (agentTypes: string[]) => {
+    const def = reworded("pod");
+    return { ...def, skills: [{ ...def.skills[0]!, agentTypes }] };
+  };
+
+  it.each([
+    ["more agents: the live ones stay", ["writer"], ["writer", "coder"]],
+    ["fewer agents: applied", ["writer", "coder"], ["writer"]],
+  ])("a new version for %s", async (_label, live, declared) => {
+    await installAsContainer();
+    await h.client!.query(
+      `update skills set agent_types = $1 where name = 'fal_generate_image'`,
+      [live]
+    );
+    catalogPublishes(forAgents(declared));
+
+    const report = await reconcileCapabilitiesToTemplates();
+
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await agentTypesOf()).toEqual(["writer"]);
+  });
+});
+
+describe("an update keeps a capability where it is installed", () => {
+  const SPACE = "55555555-5555-4555-8555-555555555555";
+  const homes = async (table: string) =>
+    (
+      await h.client!.query<{ name: string; workspace_id: string | null }>(
+        `select name, workspace_id from ${table} order by name, workspace_id nulls last`
+      )
+    ).rows.map((r) => [r.name, r.workspace_id]);
+  const keptInSpace = async () => {
+    await installAsContainer();
+    for (const t of ["skills", "tools", "capabilities"])
+      await h.client!.query(`update ${t} set workspace_id = $1`, [SPACE]);
+    await h.client!.query(`update capabilities set template_key = 'fal-ai'`);
+    await h.client!.query(`update skills set scope = 'workspace'`);
+  };
+  /** The new version, with no key to type in. */
+  const newVersion = (more: string[] = []) => {
+    const def = falDefinition();
+    const skill = { ...def.skills[0]!, scope: "pod", description: "Reworded." };
+    return {
+      ...def,
+      params: [],
+      vault: [],
+      tools: def.tools.map((t) => ({ ...t, credentialRef: undefined })),
+      skills: [skill, ...more.map((name) => ({ ...skill, name }))],
+    };
+  };
+
+  it.each([
+    ["at a start", undefined],
+    ["when a person applies it", { applyNotifyPolicy: true }],
+  ])(
+    "one installed in a space, %s: updated in that space",
+    async (_when, opts) => {
+      await keptInSpace();
+      catalogPublishes(newVersion(["fal_new"]));
+      const report = await reconcileCapabilitiesToTemplates(opts);
+      expect(report.conflicts).toEqual([]);
+      expect(report.applied).toHaveLength(1);
+      expect(await homes("skills")).toEqual([
+        ["fal_generate_image", SPACE],
+        ["fal_new", SPACE],
+      ]);
+      expect(await homes("tools")).toEqual([["fal_api", SPACE]]);
+      const { rows } = await h.client!.query<{ scope: string }>(
+        `select distinct scope from skills`
+      );
+      expect(rows).toEqual([{ scope: "workspace" }]);
+      const again = await reconcileCapabilitiesToTemplates(opts);
+      expect(again.applied).toEqual([]);
+    }
+  );
+
+  it("one installed for the whole pod is still updated for the whole pod", async () => {
+    await installAsContainer();
+    catalogPublishes(newVersion());
+    await reconcileCapabilitiesToTemplates();
+    expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
+  });
+
+  const INSTALLER = (workspaceId: string | null) =>
+    ({ userId: OWNER, workspaceId, authenticated: true }) as never;
+  const OTHER_SPACE = "66666666-6666-4666-8666-666666666666";
+
+  it.each([
+    ["with no space (a dependency, a connected provider)", null, "synap"],
+    ["from a second space", OTHER_SPACE, "synap"],
+    ["by a package of another catalog with its key", SPACE, "acme"],
+  ])(
+    "installed again %s: said, and nothing is set up a second time",
+    async (_how, workspaceId, catalogSource) => {
+      await keptInSpace();
+      await h.client!.query(
+        `update capabilities set metadata = metadata || '{"catalogSource":"synap"}'::jsonb`
+      );
+      await expect(
+        createCapabilityFromDefinition(
+          newVersion() as never,
+          {},
+          INSTALLER(workspaceId),
+          { catalogSource }
+        )
+      ).rejects.toThrow("is already installed in another space");
+      expect(await homes("skills")).toEqual([["fal_generate_image", SPACE]]);
+      expect(await homes("tools")).toEqual([["fal_api", SPACE]]);
+    }
+  );
+
+  it("a package of the same name goes where it says", async () => {
+    await keptInSpace();
+    await createCapabilityFromDefinition(
+      { ...newVersion(), key: "another-key" } as never,
+      {},
+      INSTALLER(SPACE),
+      { catalogSource: "acme" }
+    );
+    expect(await homes("skills")).toEqual([
+      ["fal_generate_image", SPACE],
+      ["fal_generate_image", null],
+    ]);
+  });
+
+  it("an update records the catalog it came from", async () => {
+    await keptInSpace();
+    catalogPublishes(newVersion());
+    await reconcileCapabilitiesToTemplates();
+    const { rows } = await h.client!.query<{ source: string }>(
+      `select metadata->>'catalogSource' as source from capabilities`
+    );
+    expect(rows).toEqual([{ source: "synap" }]);
+  });
+
+  it("the check of an added source's package reads the same decision", async () => {
+    await keptInSpace();
+    const { assertNoTakeover } = await import("./marketplace-install.js");
+    const check = (def: unknown) =>
+      assertNoTakeover(
+        { id: "acme", name: "Acme", official: false } as never,
+        "capability",
+        def as never,
+        {
+          params: {},
+          workspaceId: SPACE,
+          userId: OWNER,
+          packageSlug: "acme/fal",
+        }
+      );
+    const theirs = { ...newVersion(), key: "acme-fal", name: "Acme" };
+    // For the whole pod.
+    await expect(check(theirs)).resolves.toBeUndefined();
+    // For this space.
+    await expect(
+      check({
+        ...theirs,
+        skills: [{ ...theirs.skills[0]!, scope: "workspace" }],
+      })
+    ).rejects.toThrow("can't replace it");
+  });
+
+  it("a switched-off second copy is left as it is, and reported", async () => {
+    await keptInSpace();
+    const COPY = "77777777-7777-4777-8777-777777777777";
+    await h.client!.query(
+      `insert into capabilities (id, workspace_id, created_by, name, template_key, metadata) values ($1, null, $2, 'fal.ai Image Generation', 'fal-ai', '{"templateKey":"fal-ai","contentHash":"h1"}'::jsonb)`,
+      [COPY, OWNER]
+    );
+    catalogPublishes(newVersion());
+    const report = await reconcileCapabilitiesToTemplates();
+    expect(report.secondCopies?.map((c) => c.containerId)).toEqual([COPY]);
+    expect(report.applied.map((c) => c.containerId)).toEqual([CONTAINER]);
+    const { rows } = await h.client!.query<{ hash: string }>(
+      `select metadata->>'contentHash' as hash from capabilities where id = $1`,
+      [COPY]
+    );
+    expect(rows).toEqual([{ hash: "h1" }]);
+  });
+
+  const containers = async () =>
+    (
+      await h.client!.query<{ id: string; key: string | null }>(
+        `select id, coalesce(template_key, metadata->>'templateKey') as key from capabilities order by id`
+      )
+    ).rows;
+
+  it.each([
+    ["another key", { key: "another-key" }, "synap"],
+    ["another catalog", { key: "another-key" }, "acme"],
+  ])(
+    "a package of the same name, with %s, is a capability of its own",
+    async (_what, over, catalogSource) => {
+      await installAsContainer();
+      await h.client!.query(`update capabilities set template_key = 'fal-ai'`);
+      await createCapabilityFromDefinition(
+        { ...newVersion(), ...over } as never,
+        {},
+        INSTALLER(null),
+        { catalogSource }
+      );
+      expect(await containers()).toEqual([{ id: CONTAINER, key: "fal-ai" }]);
+    }
+  );
+
+  it("the same key from another catalog, for the whole pod: said, and nothing is written", async () => {
+    await installAsContainer();
+    await h.client!.query(
+      `update capabilities set template_key = 'fal-ai', metadata = metadata || '{"catalogSource":"synap"}'::jsonb`
+    );
+    await expect(
+      createCapabilityFromDefinition(
+        newVersion() as never,
+        {},
+        INSTALLER(null),
+        { catalogSource: "acme" }
+      )
+    ).rejects.toThrow("another catalog's capability with the same key");
+    const { rows } = await h.client!.query<{ description: string }>(
+      `select description from skills`
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.description).not.toBe("Reworded.");
+  });
+
+  it("one installed before keys were kept is still updated as itself", async () => {
+    await keptInSpace();
+    await h.client!.query(
+      `update capabilities set template_key = null, metadata = '{}'::jsonb`
+    );
+    const { queryCatalogCache } = await import("./catalog-cache-query.js");
+    vi.mocked(queryCatalogCache).mockResolvedValueOnce([
+      { name: "fal.ai Image Generation", slug: "fal-ai" },
+    ] as never);
+    catalogPublishes(newVersion());
+    const report = await reconcileCapabilitiesToTemplates();
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await homes("skills")).toEqual([["fal_generate_image", SPACE]]);
+    expect(await containers()).toEqual([{ id: CONTAINER, key: "fal-ai" }]);
+  });
+
+  it("a first install from inside a space still goes where its package says", async () => {
+    await createCapabilityFromDefinition(newVersion() as never, {}, {
+      userId: OWNER,
+      workspaceId: SPACE,
+      authenticated: true,
+    } as never);
+    expect(await homes("skills")).toEqual([["fal_generate_image", null]]);
   });
 });

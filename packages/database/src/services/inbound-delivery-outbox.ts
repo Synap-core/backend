@@ -21,6 +21,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
   inboundDeliveries,
+  type InboundArrival,
   type InboundDeliveryRow,
 } from "../schema/inbound-deliveries.js";
 import {
@@ -58,8 +59,12 @@ export const INBOUND_DELIVERY_OUTBOX = defineOutboxStore({
   order: "oldest-first",
 });
 
-/** The doors that store into `inbound_deliveries` with no inbound source (0500). */
-export const INBOUND_DELIVERY_SOURCES = ["n8n"] as const;
+/**
+ * The doors that store into `inbound_deliveries` with no inbound source (0500):
+ * `n8n` (the n8n inbox), `github-app` (the code-host events the Control Plane
+ * forwards from the Synap GitHub App, `POST /api/code-host/events`).
+ */
+export const INBOUND_DELIVERY_SOURCES = ["n8n", "github-app"] as const;
 export type InboundDeliverySource = (typeof INBOUND_DELIVERY_SOURCES)[number];
 
 /**
@@ -160,13 +165,22 @@ export async function claimInboundDelivery(
 export async function settleInboundDelivery(
   db: Db,
   id: string,
-  outcome: { delivered: string[]; complete: boolean; error?: string | null }
+  outcome: {
+    delivered: string[];
+    complete: boolean;
+    error?: string | null;
+    /** What a service's typed act made of it (0577); kept across a retry. */
+    arrival?: InboundArrival | null;
+  }
 ): Promise<void> {
   await settleOutboxRow(INBOUND_DELIVERY_OUTBOX, db, id, {
     complete: outcome.complete,
     // A complete settle may still say why nothing fired (no space).
     error: outcome.error,
-    progress: { delivered: outcome.delivered },
+    progress: {
+      delivered: outcome.delivered,
+      ...(outcome.arrival !== undefined ? { arrival: outcome.arrival } : {}),
+    },
   });
 }
 

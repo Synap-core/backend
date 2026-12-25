@@ -52,6 +52,7 @@ import {
   AI_MARKET_VERBS,
   holderOfGrant,
   parsePlace,
+  parsePermission,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
@@ -1476,6 +1477,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `/connectors/broker-diagnostics` (pod admin only) and
   // `/connectors/connections/:provider` stay unclassified: they are not the
   // health read.
+  // GET /connectors/sources/:id/items (Sources S6b): what one feed source
+  // brought. Three reads, each through the access layer's grant-aware
+  // predicate: the source (`source`), the arrival events of its subscriptions
+  // (`event`) and the records they made (`entity`). The subscription ids are
+  // read by the source's id once it is visible. A key bounded on any of the
+  // three could not see every row the route returns by the same rule, so it is
+  // declared READS: a fenced key passes only when one scope reads all three
+  // unnarrowed.
+  [route("/connectors/sources/:id/items"), READS("source", "event", "entity")],
   [/^\/connectors\/sync-status\/?$/, PERSON("tool")],
   [/^\/connectors\/providers\/?$/, PERSON("tool")],
   // Which agents the person has (id, name, agent type, presence; never a
@@ -1868,6 +1878,10 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // as drawn), so `entity` is declared too. A pinned key is refused. Same as
   // MCP `synap_read_board` (BOARD_SCENE).
   [route("/whiteboards/:id/scene"), BOARD_SCENE],
+  // One view's row (title, space, document id, the place it is the board of):
+  // what the list door already gives, read through the same floor and the
+  // grant's view clause. A row the grant does not reach is a 404.
+  [route("/whiteboards/:id/state"), NARROWED("view", [])],
   // The surface find, the twin of MCP `synap_find_surfaces` (SURFACES_FIND).
   [/^\/surfaces\/?$/, SURFACES_FIND],
   // The surface inspect, the twin of MCP `synap_inspect_surface`.
@@ -2046,6 +2060,35 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // conversations door that shows reach).
   [route("/channels/linkedin-reach/:id"), NARROWED("channel", [])],
 ];
+
+let doorActions: ReadonlyMap<string, ReadonlySet<string>> | null = null;
+
+/**
+ * Every subject a door of this fence checks by name → the actions it checks
+ * (`chat` → `stream`, `package` → `install`, `health` → `read`), read from the
+ * door tables themselves: a door added to them is known here.
+ */
+export function doorCheckedActions(): ReadonlyMap<string, ReadonlySet<string>> {
+  if (doorActions) return doorActions;
+  const out = new Map<string, Set<string>>();
+  const add = (subject: string, action: string) =>
+    out.set(subject, (out.get(subject) ?? new Set<string>()).add(action));
+  const addNamed = (permission: string) => {
+    const segs = parsePermission(permission);
+    add(segs[0]!, segs[segs.length - 1]!);
+  };
+  for (const [, door] of [...GRANT_REST_GET_READS, ...GRANT_REST_POST_READS]) {
+    if (door.bound === "person") add(door.subject, "read");
+    if (door.bound === "reads") for (const s of door.subjects) add(s, "read");
+    if (door.bound === "narrowed") {
+      add(door.subject, door.action);
+      door.orHolds?.forEach(addNamed);
+    }
+  }
+  Object.values(FENCED_RAW_VERB_PERMISSIONS).forEach(addNamed);
+  doorActions = out;
+  return out;
+}
 
 /** How an MCP tool is bounded for a fenced key: a write, or a read door. */
 export type McpToolDoor = { readonly bound: "write" } | FencedReadDoor;

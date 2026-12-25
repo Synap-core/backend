@@ -29,6 +29,7 @@ import {
   type NavItem,
   type NavSectionView,
 } from "../../../../lib/console-nav";
+import { isOwnSpaceUpdatePath } from "../../../../lib/route-policy";
 import { blocksLandingHref } from "../../display/_lib/display-tabs";
 import { projectGoalHref, projectSpaceHref } from "../../../_lib/lens/hrefs";
 import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
@@ -38,6 +39,8 @@ export const SCOPE_PARAM = "scope";
 const UUIDISH = /^[0-9a-f-]{8,64}$/i;
 
 function segmentScope(pathname: string): SpaceNavScope | null {
+  // Its reader is the space's owner, who may not read the admin's space app.
+  if (isOwnSpaceUpdatePath(pathname)) return null;
   const match = /^\/(workspaces|projects)\/([^/?#]+)/.exec(pathname);
   if (!match) return null;
   const id = decodeURIComponent(match[2]);
@@ -262,9 +265,10 @@ export function navRows(nav: SpaceNav): SpaceNavRow[] {
 
 /**
  * The ONE row that marks where you are. On the scope's page Home is its
- * Home tab and Settings any other tab (Members, API keys, Connections,
- * Governance); inside the scope, a console page lights its section (the
- * Processes list lights Engine, Entities lights Data).
+ * Home tab and Settings any other tab (Overview, Extensions; the old
+ * Members, API keys and Governance tabs are doors now); inside the scope, a
+ * console page lights its section (the Processes list lights Engine,
+ * Entities lights Data).
  */
 export function activeRowKey(
   nav: SpaceNav,

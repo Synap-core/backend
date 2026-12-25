@@ -30,7 +30,10 @@
  *     says `gmail`, the pod's row is the broker's key `google-mail`.
  */
 
-import { normalizeServiceId } from "@synap-core/types/service-marks";
+import {
+  isCodeHostProvider,
+  normalizeServiceId,
+} from "@synap-core/types/service-marks";
 import { CONNECT_WAIT_MINUTES } from "../../(admin)/review/_lib/provide-connect";
 
 /** One provider row of `connectors.providers` — only what this reads. */
@@ -198,7 +201,12 @@ export type ProviderConnectView =
   | { kind: "reconnect"; connectionId: string | null }
   | { kind: "waiting"; link: string; blocked: boolean; reconnect: boolean }
   | { kind: "pending_install"; proposalIds: string[] }
-  | { kind: "connected"; connectionId: string | null };
+  | {
+      kind: "connected";
+      connectionId: string | null;
+      /** Where this account is managed (GitHub: its page on Sources, where it is disconnected). */
+      manageHref?: string;
+    };
 
 /**
  * The ONE view of a provider's account. Order matters and each step says why:
@@ -319,4 +327,55 @@ export function disconnectRefusalOf(
   code: string | null | undefined
 ): "disconnect.gone" | "disconnect.failed" {
   return code === "NOT_FOUND" ? "disconnect.gone" : "disconnect.failed";
+}
+
+export { isCodeHostProvider };
+
+/**
+ * A GitHub installation's account page on Sources, where it is managed and
+ * disconnected: the pod's own row href (`list-sources.ts` `hrefOf`) for the
+ * `code_host:<installationId>` row.
+ */
+export function codeHostAccountHref(installationId: string): string {
+  return `/sources/${encodeURIComponent(`code_host:${installationId}`)}`;
+}
+
+/** `preferences.codeHostConnections`' read, only what this reads. */
+export type CodeHostRead =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "read"; connections: readonly { installationId: string }[] };
+
+/**
+ * The view of GitHub: a verified installation listed is connected, none is
+ * not connected, and a failed read is never "not connected" nor "not offered".
+ */
+export function codeHostConnectView(read: CodeHostRead): ProviderConnectView {
+  if (read.state === "loading") return { kind: "loading" };
+  if (read.state === "failed") return { kind: "failed" };
+  const first = read.connections[0];
+  // No Disconnect here: GitHub is disconnected from its ONE place, its
+  // account page on Sources (`/sources/<store>:<id>`, the pod's `hrefOf`).
+  return first
+    ? {
+        kind: "connected",
+        connectionId: null,
+        manageHref: codeHostAccountHref(first.installationId),
+      }
+    : { kind: "not_connected" };
+}
+
+/**
+ * A refused start of the code-host connect, by the pod's codes: a Control
+ * Plane without its GitHub sign-in set up answers 503 CODE_HOST_NOT_CONFIGURED
+ * (tRPC SERVICE_UNAVAILABLE), said plainly; anything else could not be opened.
+ */
+export function codeHostStartRefusalOf(
+  code: string | null | undefined,
+  reasonCode: string | null | undefined
+): "start.refused.codeHostNotConfigured" | "start.failed" {
+  return reasonCode === "CODE_HOST_NOT_CONFIGURED" ||
+    (code === "SERVICE_UNAVAILABLE" && !reasonCode)
+    ? "start.refused.codeHostNotConfigured"
+    : "start.failed";
 }

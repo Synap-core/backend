@@ -27,6 +27,7 @@ import {
   listDueInboundDeliveries,
   pruneInboundDeliveries,
   settleInboundDelivery,
+  type InboundArrival,
   type InboundDeliverySource,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -40,6 +41,68 @@ export const INBOUND_NO_WORKSPACE =
 
 /** The n8n inbox door's rows (`source = 'n8n'`, 0500; apps/api webhooks/n8n.ts). */
 export const N8N_INBOX_SOURCE = "n8n" satisfies InboundDeliverySource;
+
+/**
+ * The code-host events door's rows (`source = 'github-app'`; api
+ * `routers/code-host-events.ts`): GitHub App deliveries the Control Plane
+ * forwards. Their act is not an automation event: it is the handler that door
+ * registers (`registerInboundSourceHandler`), run FROM the row like any
+ * dispatch, so the door's inline attempt and the sweeper's retry do the same.
+ */
+export const CODE_HOST_EVENTS_SOURCE =
+  "github-app" satisfies InboundDeliverySource;
+
+/**
+ * What a stored row of a door with its own act does. Throws = not done (left
+ * owed, retried); a returned string = done, with why nothing was recorded (on
+ * the row's `last_error`, never retried).
+ */
+export type InboundSourceHandler = (
+  row: StoredInboundDelivery
+) => Promise<string | void>;
+
+const sourceHandlers = new Map<string, InboundSourceHandler>();
+
+/**
+ * Register the act of a door's stored rows (registered at boot in every
+ * process role, as the side-effect reactors are, so the sweeper's process
+ * holds it too). A second registration replaces the first.
+ */
+export function registerInboundSourceHandler(
+  source: InboundDeliverySource,
+  handler: InboundSourceHandler
+): void {
+  sourceHandlers.set(source, handler);
+}
+
+/**
+ * What a SERVICE does with a delivery of an inbound source that belongs to it
+ * (`webhook_subscriptions.service`, 0577), beside the automation fan-out: it
+ * returns what the delivery became (`null` = the source belongs to no service,
+ * nothing typed). The arrival is kept on the row. A throw, or a `failed`
+ * arrival with `retry`, leaves the row owed (the fan-out is not repeated: its
+ * reactors are in `delivered`); any other arrival is final.
+ */
+export type InboundSubscriptionAct = (
+  row: StoredInboundDelivery
+) => Promise<InboundArrival | null>;
+
+let subscriptionAct: InboundSubscriptionAct | null = null;
+
+/** Registered at boot in every process role, with the source handlers. */
+export function registerInboundSubscriptionAct(
+  act: InboundSubscriptionAct
+): void {
+  subscriptionAct = act;
+}
+
+/** The `delivered` key of a typed act that is done (never repeated on a retry). */
+export const INBOUND_TYPED_ACT_KEY = "typed-act";
+
+/** Why a row of a door with its own act was left owed in this process. */
+export function inboundSourceHandlerMissing(source: string): string {
+  return `no handler for the ${source} door is registered in this process`;
+}
 
 /** The stored row, as the dispatcher reads it. */
 export interface StoredInboundDelivery {
@@ -123,31 +186,83 @@ export async function dispatchInboundDelivery(id: string): Promise<boolean> {
   try {
     const row = await claimInboundDelivery(db, id);
     if (!row) return false;
-    // The old door emitted nothing for a space-less source, and the trigger
-    // reactor would drop it anyway: settled, with the reason on the row.
+    // A door with its own act (no automation fan-out, no space needed).
+    if (row.source && row.source !== N8N_INBOX_SOURCE) {
+      const handler = sourceHandlers.get(row.source);
+      let error: string | null = null;
+      let note: string | null = null;
+      if (!handler) error = inboundSourceHandlerMissing(row.source);
+      else {
+        try {
+          note = (await handler(row)) || null;
+        } catch (err) {
+          error = err instanceof Error ? err.message : String(err);
+        }
+      }
+      await settleInboundDelivery(db, id, {
+        delivered: row.delivered ?? [],
+        complete: error === null,
+        error: error ?? note,
+      });
+      if (error !== null) {
+        logger.warn(
+          { inboundDeliveryId: id, source: row.source, error },
+          "inbound delivery not acted on — left owed for the sweeper"
+        );
+      }
+      return error === null;
+    }
+    // A source that belongs to a service: its typed act, BEFORE the
+    // space-less settle (a source with no space says so in its arrival).
+    // Final arrivals are done once (`typed-act`); a throw or a retryable
+    // failure leaves the row owed, and the fan-out below still runs.
+    let arrival: InboundArrival | null | undefined;
+    const actDone = (row.delivered ?? []).includes(INBOUND_TYPED_ACT_KEY);
+    let actFailure: string | null = null;
+    if (subscriptionAct && row.subscriptionId && !actDone) {
+      try {
+        arrival = await subscriptionAct(row);
+        if (arrival?.kind === "failed" && arrival.retry) {
+          actFailure = arrival.reason;
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        arrival = { kind: "failed", reason, retry: true };
+        actFailure = reason;
+      }
+    }
+    const actSettled =
+      actDone || (arrival !== undefined && actFailure === null);
     if (!row.workspaceId) {
       await settleInboundDelivery(db, id, {
         delivered: row.delivered ?? [],
-        complete: true,
-        error: INBOUND_NO_WORKSPACE,
+        complete: actFailure === null,
+        error: actFailure ?? INBOUND_NO_WORKSPACE,
+        ...(arrival !== undefined ? { arrival } : {}),
       });
-      return true;
+      return actFailure === null;
     }
     const skip = new Set(row.delivered ?? []);
     const r =
       row.source === N8N_INBOX_SOURCE
         ? await fanOutSideEffects(n8nInboxItemSideEffect(row), skip)
         : await fanOutSideEffects(inboundDeliverySideEffect(row), skip);
-    const delivered = [...(row.delivered ?? []), ...r.delivered];
+    const delivered = [
+      ...(row.delivered ?? []),
+      ...r.delivered,
+      ...(actSettled && !actDone ? [INBOUND_TYPED_ACT_KEY] : []),
+    ];
     const failures = [
       ...(r.queueDown ? ["queue unavailable"] : []),
       ...r.failed,
+      ...(actFailure ? [actFailure] : []),
     ];
     const complete = failures.length === 0;
     await settleInboundDelivery(db, id, {
       delivered,
       complete,
       error: complete ? null : failures.join(", "),
+      ...(arrival !== undefined ? { arrival } : {}),
     });
     if (!complete) {
       logger.warn(

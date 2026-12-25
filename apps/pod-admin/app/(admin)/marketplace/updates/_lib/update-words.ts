@@ -72,8 +72,16 @@ export function rowSecondary(t: T, s: PackageUpdateSummary): string {
 }
 
 /** The words of an update's mark, from the group it sits in. */
-export function groupMarkLabel(t: T, group: UpdateGroup | "current"): string {
+export function groupMarkLabel(
+  t: T,
+  group: UpdateGroup | "current",
+  waitsFor?: PackageUpdateSummary["waitsFor"]
+): string {
   switch (group) {
+    case "auto":
+      return t("mark.auto");
+    case "elsewhere":
+      return t(waitsFor === "owner" ? "mark.owner" : "mark.nobody");
     case "choice":
       return t("mark.choice");
     case "consent":
@@ -93,15 +101,17 @@ export function groupMarkLabel(t: T, group: UpdateGroup | "current"): string {
 export function summaryMark(
   t: T,
   s: Pick<PackageUpdateSummary, "needs" | "counts"> &
-    Partial<Pick<PackageUpdateSummary, "slug">>,
+    Partial<Pick<PackageUpdateSummary, "slug" | "comparedBy" | "waitsFor">>,
   holds?: UpdateHolds
 ): { group: UpdateGroup | "current"; label: string } {
   const group = updateGroupOf(s, holds);
-  return { group, label: groupMarkLabel(t, group) };
+  return { group, label: groupMarkLabel(t, group, s.waitsFor) };
 }
 
 /** A group's heading: the pod's words for what it needs, or the step's. */
-export function groupHeading(group: UpdateGroup): string {
+export function groupHeading(t: T, group: UpdateGroup): string {
+  if (group === "auto") return t("group.auto");
+  if (group === "elsewhere") return t("group.elsewhere");
   return group === "approval"
     ? resolveTemplateStepLabel("awaiting-approval")
     : packageUpdateNeedsLabel(group);

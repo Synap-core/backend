@@ -7,12 +7,14 @@ import { describe, it, expect } from "vitest";
 import {
   copiedShare,
   copiesSource,
+  drawnBeforeMatch,
   isOrganisationName,
   isPersonalName,
   reviewExtractedRecord,
   sourceText,
   urlRecordKey,
 } from "../extracted-records.js";
+import { variantTitleKey as titleKey } from "../import-deep.js";
 
 const SLUGS = new Set([
   "note",
@@ -319,5 +321,133 @@ describe("provenance", () => {
       SLUGS
     );
     expect(v.properties.provenance).toBe("import");
+  });
+});
+
+describe("drawn before: a note read again does not give its record twice", () => {
+  const note = [
+    "## [[The standard model]]",
+    "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
+    "There is pattern on matter that just wait to be descovered",
+    "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force, now [[Electromagnetism]]",
+    "Yes, it is the only force that as no similar equation working on the quantum world.",
+    "So the standard model is really missing 95% of the universe's energy.",
+  ].join("\n");
+  const question = {
+    title: "Can the standard model explain gravity and dark matter?",
+    properties: {
+      content:
+        "Gravity has no quantum equation like the other forces, and the standard model misses about 95% of the universe's energy.",
+    },
+  };
+  // Its body is the whole note: it says everything, so it tells no record apart.
+  const wholeNote = {
+    title: "The standard model and the limits of physics",
+    properties: {},
+    body: { content: note.replace("===", "") },
+  };
+  const match = (title: string, excerpt: string) =>
+    drawnBeforeMatch({ title, excerpt }, [wholeNote, question], {
+      titleKey,
+      noteText: note,
+    });
+
+  it.each([
+    [
+      "Gravity has no quantum equation like the other forces",
+      "Yes, it is the only force that as no similar equation working on the quantum world.",
+    ],
+    [
+      "The standard model misses most of the universe's energy",
+      "So the standard model is really missing 95% of the universe's energy.",
+    ],
+  ])("%s is the older record, whatever its kind", (title, excerpt) => {
+    expect(match(title, excerpt)).toBe(question);
+  });
+
+  it.each([
+    [
+      "The grand unified theory links electric and magnetic forces",
+      "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force",
+    ],
+    [
+      "Matter has undiscovered patterns beyond the standard model",
+      "There is pattern on matter that just wait to be descovered",
+    ],
+    [
+      "The standard model explains most studies but not for long",
+      "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
+    ],
+  ])("%s is a record of its own", (title, excerpt) => {
+    expect(match(title, excerpt)).toBeUndefined();
+  });
+
+  it("the same passage of the note is the same record", () => {
+    const passage =
+      "The theory of one big force that tied all the forces. It helped find a link";
+    const older = { title: "Unification", properties: { content: passage } };
+    expect(
+      drawnBeforeMatch(
+        { title: "One force for everything", excerpt: passage },
+        [older],
+        { titleKey, noteText: note }
+      )
+    ).toBe(older);
+  });
+
+  describe("a passage an older body already holds in other words", () => {
+    const overview = {
+      title: "Standard Model particles: fermions and bosons overview",
+      properties: {},
+      body: {
+        content: [
+          "Other fermions: two other generations act like the first four: Electron < Muon < Tau. The 2nd and 3rd generations are unstable and rapidly transform to the first generation. Why the 2nd and 3rd generations exist is unknown.",
+          "",
+          "The Dirac equation describes them: (iγ^μ∂_μ + θg_μ - m)ψ = 0",
+          "",
+          "Bosons: force => 4. Each force has its own boson: Photons (electromagnetism); Gluon (strong force); W and Z bosons (weak force).",
+        ].join("\n"),
+      },
+    };
+    const older = (title: string, excerpt: string) =>
+      drawnBeforeMatch({ title, excerpt }, [overview], { titleKey });
+
+    it.each([
+      [
+        "Heavier generations of particles decay into the first generation",
+        "But the other 2 generations of particles are unstable, and rapidly transform to the first generation. And we don't know why 2nd and 3rd generation exists.",
+      ],
+      [
+        "Each fundamental force is carried by its own boson",
+        ">Each force as is own boson",
+      ],
+    ])("%s is that record", (title, excerpt) => {
+      expect(older(title, excerpt)).toBe(overview);
+    });
+
+    it.each([
+      [
+        "Fermions come in three families of four",
+        "Nature made 2 other set of Fermions, acting like the other 4:",
+      ],
+      [
+        "A relativistic wave equation covers the matter particles",
+        "But there is the Dirac equation to describe it:",
+      ],
+    ])("%s is a record of its own", (title, excerpt) => {
+      expect(older(title, excerpt)).toBeUndefined();
+    });
+  });
+
+  it("a title of three words is never matched by its words", () => {
+    const older = {
+      title: "Physics",
+      properties: { content: "Gravity quantum equation, and more." },
+    };
+    expect(
+      drawnBeforeMatch({ title: "Gravity quantum equation" }, [older], {
+        titleKey,
+      })
+    ).toBeUndefined();
   });
 });

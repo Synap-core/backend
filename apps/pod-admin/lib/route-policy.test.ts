@@ -150,6 +150,10 @@ describe("member console", () => {
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",
+    // The invited member's setup.
+    "/welcome",
+    // One space's update, for its owner: its doors refuse anyone else.
+    "/workspaces/1/updates/crm",
   ])("%s opens for any member", (path) => {
     expect(isMemberConsolePath(path)).toBe(true);
     expect(routeAccess(path)).toBe("signed-in");
@@ -163,6 +167,10 @@ describe("member console", () => {
     "/history/abc",
     "/settings/review/x",
     "/workspaces/1",
+    // One space's update opens for its owner; nothing beside or under it.
+    "/workspaces/1/updates",
+    "/workspaces/1/updates/crm/x",
+    "/workspaces/1/members/crm",
     // Opened exactly: a page added under them is an admin page until its
     // reads are audited. The rest of the decision's pages wait on a floor
     // (Lane C and Lane M audits): their reads are pod-admin only or wider
@@ -184,6 +192,9 @@ describe("member console", () => {
     "/marketplace/updates/linear",
     "/marketplace/linear/x",
     "/marketplacex",
+    // Exact: nothing under Welcome opens until its reads are audited.
+    "/welcome/x",
+    "/welcomex",
     "/display",
     // The old Display's two parts stay admin (pod admin reads).
     "/views",

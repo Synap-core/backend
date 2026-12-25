@@ -19,6 +19,7 @@ import { db } from "@synap/database";
 import {
   webhookSubscriptions,
   webhookDeliveries,
+  INBOUND_SOURCE_SERVICES,
 } from "@synap/database/schema";
 import { eq, and } from "@synap/database";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
@@ -31,8 +32,15 @@ import {
   createInboundWebhookSource,
   listInboundWebhookSources,
   rotateInboundWebhookSecret,
+  setInboundWebhookSourceService,
 } from "../services/webhooks/inbound-source.js";
 import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-vault.js";
+import {
+  INBOUND_DELIVERIES_DEFAULT_LIMIT,
+  INBOUND_DELIVERIES_MAX_LIMIT,
+  isRealCursorAt,
+  listInboundDeliveries,
+} from "../services/webhooks/inbound-deliveries.js";
 
 const logger = createLogger({ module: "webhooks-router" });
 
@@ -489,6 +497,34 @@ export const webhooksRouter = router({
     .query(({ input }) => listInboundWebhookSources(input.workspaceId)),
 
   /**
+   * What ONE inbound source received and what happened to it (pod admin):
+   * newest first, keyset-paged, never the payload. Read-only.
+   */
+  adminListInboundDeliveries: podAdminProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(INBOUND_DELIVERIES_MAX_LIMIT)
+          .default(INBOUND_DELIVERIES_DEFAULT_LIMIT),
+        cursor: z
+          .object({
+            // A `timestamptz::text` (`2026-12-22 10:00:00.123456+00`).
+            at: z
+              .string()
+              .refine(isRealCursorAt, "This cursor is not a real time"),
+            id: z.string().uuid(),
+          })
+          .optional(),
+      })
+    )
+    .query(({ input }) => listInboundDeliveries(input)),
+
+  /**
    * Create an inbound source in a space (pod admin); the secret is shown
    * once. Owned by the admin who made it — the inbound door fires the space's
    * automations as the source's owner.
@@ -499,6 +535,8 @@ export const webhooksRouter = router({
       z.object({
         workspaceId: z.string().uuid(),
         name: z.string().trim().min(1).max(100),
+        /** Mark it as GitHub's: its deliveries become typed facts. */
+        service: z.enum(INBOUND_SOURCE_SERVICES).optional(),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -506,8 +544,25 @@ export const webhooksRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         name: input.name,
+        service: input.service,
       })
     ),
+
+  /**
+   * Adopt an existing inbound source as a service's (`github`), or clear the
+   * mark with `service: null` (pod admin). The one call that makes a hook
+   * made by hand land typed facts in its space as its owner.
+   */
+  adminSetInboundSourceService: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        service: z.enum(INBOUND_SOURCE_SERVICES).nullable(),
+      })
+    )
+    .mutation(({ input }) => setInboundWebhookSourceService(input)),
 
   /** Replace an inbound source's secret (pod admin); shown once. */
   adminRotateInboundSourceSecret: podAdminProcedure

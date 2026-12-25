@@ -791,6 +791,27 @@ pdf_engine_converge() {
     return 0
 }
 
+# ── the dictation engine (pod session 12230630) ──────────────────────────────
+# The same shape as the PDF engine: ONE switch, SYNAP_TRANSCRIPTION_ENGINE in
+# deploy/.env, any non-empty value is on. Compose points the backend's
+# TRANSCRIPTION_URL at the `transcription` service; `synap` (install, update,
+# apply) starts it, or removes a leftover one when off (its 2 GB come back).
+# Never fatal: an engine that cannot start costs the pod's own dictation, never
+# the pod (dictation then uses the AI service, or says it is off).
+transcription_engine_enabled() { [ -n "$(_pod_agent_setting SYNAP_TRANSCRIPTION_ENGINE)" ]; }
+
+transcription_engine_converge() {
+    if transcription_engine_enabled; then
+        docker compose --profile transcription up -d --no-deps transcription \
+            || echo -e "${YELLOW}⚠️  the dictation engine did not start (SYNAP_TRANSCRIPTION_ENGINE is on): docker compose --profile transcription logs transcription${NC}"
+    elif [ -n "$(docker compose --profile transcription ps -a -q transcription 2>/dev/null)" ]; then
+        echo -e "${BLUE}  SYNAP_TRANSCRIPTION_ENGINE is off: removing transcription${NC}"
+        docker compose --profile transcription rm -sf transcription >/dev/null \
+            || echo -e "${YELLOW}⚠️  could not remove transcription: docker compose --profile transcription rm -sf transcription${NC}"
+    fi
+    return 0
+}
+
 _is_canonical_https_url() {
     local value="$1"
     local authority="${value#https://}"
@@ -3534,7 +3555,13 @@ EOF
     # The UI-lab marker: written ONLY here, at install time, from the Control
     # Plane's cloud-init (--lab 1). 0 or absent writes nothing; no later
     # command sets it (a pod never becomes a lab, so real data never sits on one).
-    if [ "$INSTALL_LAB" = 1 ]; then update_env_value "SYNAP_LAB_POD" "1"; fi
+    # A lab follows main (founder, 22 Dec 2026): its update channel is fast, so
+    # its nightly update moves to the newest green main build instead of stable.
+    # A channel already in .env is kept.
+    if [ "$INSTALL_LAB" = 1 ]; then
+        update_env_value "SYNAP_LAB_POD" "1"
+        [ -n "$(_ue_env_get SYNAP_UPDATE_CHANNEL)" ] || update_env_value "SYNAP_UPDATE_CHANNEL" "fast"
+    fi
     if [ -n "$WITH_POD_AGENT" ]; then
         update_env_value "SYNAP_WITH_POD_AGENT" "1"
         update_env_value "POD_AGENT_ISSUER_URL" "$POD_AGENT_ISSUER"
@@ -3646,6 +3673,7 @@ EOF
         exit 1
     }
     pdf_engine_converge
+    transcription_engine_converge
 
     # Reapply auth schema. On a brand-new volume this is a no-op (compose's
     # depends_on already ran kratos-migrate to completion).
@@ -5783,6 +5811,7 @@ _ue_bring_up_rest() { # every non-backend service; never stops half-way
     # keep working jobs on the previous release. (On, UE_SERVICES started it.)
     split_workers_enabled || split_workers_converge || failed=1
     pdf_engine_converge
+    transcription_engine_converge
     return "$failed"
 }
 
@@ -6418,6 +6447,22 @@ _ue_in_window() { # <HH:MM-HH:MM> [now HH:MM]
     else [[ ! "$now" < "$a" ]] || [[ "$now" < "$b" ]]; fi
 }
 
+# A lab's open pod-admin preview holds AUTOMATIC updates (founder, 24 Dec 2026:
+# the preview being reviewed must not vanish under the next fast release). The
+# timer and an order the control plane marked `automatic` wait while
+# state/lab-preview.json is younger than _UE_LAB_PREVIEW_HOLD_SEC (12 h); a
+# person's Update now (pod admin, or an unmarked order) still installs, and the
+# update then removes the preview as before. 0 = hold.
+_UE_LAB_PREVIEW_HOLD_SEC=43200
+_ue_lab_preview_holds() { # cwd = deploy dir
+    local at t
+    [ "$(_ue_env_get SYNAP_LAB_POD)" = 1 ] && [ -f state/lab-preview.json ] || return 1
+    at="$(jq -r '.at // empty' state/lab-preview.json 2>/dev/null || true)"
+    t="$(date -u -d "$at" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$at" +%s 2>/dev/null || true)"
+    [[ "$t" =~ ^[0-9]+$ ]] || return 1   # an unreadable preview record holds nothing
+    [ $(( $(date -u +%s) - t )) -lt "$_UE_LAB_PREVIEW_HOLD_SEC" ]
+}
+
 # Sets the caller's mode/ref. 0 = run · 1 = nothing to do now · 2 = refused.
 _ue_unattended_plan() {
     export SYNAP_RELEASE_VERIFY=enforce
@@ -6436,6 +6481,11 @@ _ue_unattended_plan() {
             return 2
         fi
         _ue_log "update requested (${rid:-no id}, by $(jq -r '.requestedBy // "?"' "$req" 2>/dev/null || echo '?')): ${rel}"
+        if [ "$(jq -r '.automatic == true' "$req" 2>/dev/null)" = true ] && _ue_lab_preview_holds; then
+            _ue_log "a lab preview is open: this automatic update waits (up to 12 h, or until the preview is reset; Update now still installs)"
+            _ue_record noop "$(_ue_current_release_id)" "$(_ue_current_release_id)" "a lab preview is open: this automatic update waits" false
+            return 1
+        fi
         mode=release; ref="$rel"
     else
         _ue_policy_effective
@@ -6461,6 +6511,7 @@ _ue_unattended_plan() {
             return 2
         fi
         if ! _ue_in_window "$window"; then _ue_log "outside the update window ${window} (now $(date +%H:%M)) — nothing to do"; return 1; fi
+        if _ue_lab_preview_holds; then _ue_log "a lab preview is open: the automatic update waits (up to 12 h, or until the preview is reset)"; return 1; fi
         channel="$UEP_CHANNEL"
         _ue_log "automatic update: channel ${channel} (from: ${UEP_CHANNEL_SRC}), auto (from: ${UEP_AUTO_SRC})"
         case "$channel" in
@@ -7391,6 +7442,7 @@ cmd_apply() {
         }
         # SYNAP_PDF_ENGINE: the engine follows the switch too (never fatal).
         pdf_engine_converge
+        transcription_engine_converge
     fi
     # kratos.yml is a bind-mounted FILE: compose cannot see its content change.
     if [ "$kratos_before" != "$kratos_after" ] && printf '%s\n' "${running[@]}" | grep -qx kratos; then

@@ -50,6 +50,7 @@ import {
   ownContentWeight,
   recordsOverCap,
   reviewExtractedRecord,
+  recordsPastSectionLimit,
   sourceText,
   type ExtractedRecordDropReason,
   type KindShape,
@@ -964,6 +965,7 @@ export async function deepStructureImportItems(
             ...(items[i].tags ?? []),
             JSON.stringify(items[i].metadata ?? {}),
           ].join("\n"),
+          noteTags: items[i].tags ?? [],
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
@@ -975,6 +977,27 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
+    // One record per section of the note, folded like a restatement (rule 6).
+    // Only into a note made here; before the cap, which counts kept records.
+    if (srcRef) {
+      const past = recordsPastSectionLimit(
+        reviewed.map(({ e, verdict }) => ({
+          keep: verdict.keep,
+          slug: verdict.slug,
+          ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+          excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
+        })),
+        items[i].body ?? ""
+      );
+      for (const k of past) {
+        const entry = reviewed[k]!;
+        entry.verdict = {
+          ...entry.verdict,
+          keep: false,
+          dropReason: "restates-note",
+        };
+      }
+    }
     const overCap = recordsOverCap(
       reviewed.map(({ e, verdict }) => ({
         weight: verdict.keep
@@ -990,7 +1013,11 @@ export async function deepStructureImportItems(
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
-      if (!verdict.keep || overCap.has(k)) {
+      // A record the pod already holds is linked to it, passage or not.
+      const held =
+        verdict.describedOnly &&
+        Boolean(await opts.resolveExisting?.(verdict.slug, title));
+      if ((!verdict.keep && !held) || overCap.has(k)) {
         extractedDropped[
           verdict.keep
             ? "over-note-cap"
@@ -1013,7 +1040,12 @@ export async function deepStructureImportItems(
           addImportChange(changedBy, srcRef, "restatement-folded");
         continue;
       }
-      if (verdict.copiedSection) sectionCopiesRemoved++;
+      // A copy was taken OUT only when the record does not end up quoting the
+      // note anyway: rule 7 makes the verified passage the body of a record
+      // that lost its own (`verdict.excerpt`), and then nothing may claim the
+      // passage left the record.
+      const copyTakenOut = verdict.copiedSection && !verdict.excerpt;
+      if (copyTakenOut) sectionCopiesRemoved++;
       if (verdict.retypedFrom) {
         const k = `${verdict.retypedFrom}>${verdict.slug}`;
         kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
@@ -1067,8 +1099,7 @@ export async function deepStructureImportItems(
           from: verdict.retypedFrom,
           to: verdict.slug,
         });
-      if (verdict.copiedSection)
-        addImportChange(changedBy, ref, "section-copy-removed");
+      if (copyTakenOut) addImportChange(changedBy, ref, "section-copy-removed");
       if (verdict.inventedFields.length > 0)
         addImportChange(changedBy, ref, "invented-fields-dropped", {
           fields: verdict.inventedFields,
@@ -1080,7 +1111,7 @@ export async function deepStructureImportItems(
       // arm every model-supplied body was dropped and typed entities carried no
       // prose at all.
       // A body or description that copies its source note was taken out by
-      // the verdict: the source note holds that text and links here.
+      // the verdict (`content` may then be the verified passage, rule 7).
       const longBody =
         verdict.content !== undefined
           ? verdict.content
@@ -1175,8 +1206,8 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
-      // A record with no passage of its note is hollow (rule 7), a link aside.
-      if (!verdict.excerpt && !verdict.urlKey) {
+      // A record made with no body is hollow (rule 7), a link aside.
+      if (!longBody && !verdict.urlKey) {
         extractedWithoutExcerpt++;
         if (verdict.excerptRejected) extractedExcerptRejected++;
       }

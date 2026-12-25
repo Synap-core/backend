@@ -14,6 +14,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { GoalPillar } from "./goal-standing-model";
 import type { GoalSessionRow } from "./goal-page-model";
+import type { NextCriterion } from "./goal-next-model";
 import { outputPreview, type GoalOutputItem } from "./output-preview-model";
 
 // ── state → sections + primary ──────────────────────────────────────────────
@@ -29,6 +30,8 @@ export type GoalPrimary =
   | { kind: "start" }
   | { kind: "ask"; reason: NeedsYouReason; sessionId: string }
   | { kind: "declare" }
+  /** The next move of ONE criterion, drawn in its row (`goal-next-model.ts`). */
+  | { kind: "criterion"; next: NextCriterion }
   | null;
 
 /** What the page knows of the goal's sessions: `"unread"` when the read failed. */
@@ -49,6 +52,8 @@ export interface GoalLayoutInput {
   criteria: { met: number; total: number };
   /** The viewer may declare the goal done or dropped (`view.declare`). */
   mayDeclare: boolean;
+  /** The criterion the page leads with, if one has a next move here. */
+  next?: NextCriterion | null;
 }
 
 export interface GoalLayout {
@@ -83,8 +88,11 @@ const SECTIONS: Record<GoalPageState, GoalSectionKey[]> = {
 
 export function goalPageLayout(input: GoalLayoutInput): GoalLayout {
   const state = goalPageState(input);
+  const next = input.next ?? null;
   let primary: GoalPrimary = null;
-  if (state === "created") primary = { kind: "start" };
+  if ((state === "created" || state === "moving") && next) {
+    primary = { kind: "criterion", next };
+  } else if (state === "created") primary = { kind: "start" };
   else if (state === "met") primary = { kind: "declare" };
   else if (state === "waiting" && input.sessions !== "unread") {
     const first = input.sessions.asks[0];
@@ -96,7 +104,13 @@ export function goalPageLayout(input: GoalLayoutInput): GoalLayout {
       };
     }
   }
-  return { state, sections: SECTIONS[state], primary };
+  // The invitation is for a goal with no criterion to start from: two "start"
+  // on one page would be two answers to one question.
+  const sections =
+    primary?.kind === "criterion"
+      ? SECTIONS[state].filter((s) => s !== "invite")
+      : SECTIONS[state];
+  return { state, sections, primary };
 }
 
 /** The action verb a needs-you reason names (`resolveActionLabel` key). */

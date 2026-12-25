@@ -1,3 +1,5 @@
+import { navHref } from "../../../../../lib/console-nav";
+
 /**
  * The space page's tabs, in order. The FIRST is the default (`UrlTabs`
  * encodes it by omitting `?tab=`): the space's Home (wave eb60e1fd lane H:
@@ -15,9 +17,6 @@ export const SPACE_TABS = [
   "overview",
   // The templates added onto the space, each switched off or on.
   "extensions",
-  "members",
-  "api-keys",
-  "governance",
 ] as const;
 export type SpaceTab = (typeof SPACE_TABS)[number];
 
@@ -63,6 +62,11 @@ export function spaceTabHref(id: string, tab: SpaceTab): string {
   return tab === SPACE_TABS[0] ? page : `${page}?tab=${tab}`;
 }
 
+/** A space's map on its own page (the default Home shows only its picture). */
+export function spaceMapHref(id: string): string {
+  return `/workspaces/${encodeURIComponent(id)}/map`;
+}
+
 /**
  * A space read that brought no space: not found (it answered NOT_FOUND, or
  * nothing) or failed (any other error, which gets Retry). Never one for the
@@ -74,8 +78,22 @@ export function spaceReadMissing(
   return !error || error.data?.code === "NOT_FOUND";
 }
 
-/** The page that lists keys (a space's Keys door). */
-export const KEYS_HREF = "/keys";
+/**
+ * The space's doors (founder, 22 Dec 2026): its people, keys and exceptions
+ * have one home each, so the space page has no tab of its own for them, only
+ * a door to that page filtered to this space.
+ */
+export function spacePeopleHref(id: string): string {
+  return navHref("members", { space: id });
+}
+
+export function spaceKeysHref(id: string, focus?: string): string {
+  return navHref("keys", { space: id, focus });
+}
+
+export function spaceExceptionsHref(id: string): string {
+  return navHref("approvals", { space: id });
+}
 
 /** The Sources page, filtered to one space (a space's Sources door). */
 export function spaceSourcesHref(id: string): string {
@@ -83,13 +101,25 @@ export function spaceSourcesHref(id: string): string {
 }
 
 /**
- * Where an old `?tab=connections` link goes: the tab is gone, its sources are
- * the Sources page's, filtered to this space. Any other tab value: null (the
- * page stays).
+ * Where an old `?tab=` link goes: the tab is gone, its content's home is
+ * another page, filtered to this space (`?focus=` kept, so a key's link still
+ * lands on the key). Any other tab value: null (the page stays).
  */
-export function connectionsTabRedirect(
+export function movedTabRedirect(
   raw: string | null | undefined,
-  id: string
+  id: string,
+  focus?: string | null
 ): string | null {
-  return raw === "connections" ? spaceSourcesHref(id) : null;
+  switch (raw) {
+    case "connections":
+      return spaceSourcesHref(id);
+    case "members":
+      return spacePeopleHref(id);
+    case "api-keys":
+      return spaceKeysHref(id, focus ?? undefined);
+    case "governance":
+      return spaceExceptionsHref(id);
+    default:
+      return null;
+  }
 }

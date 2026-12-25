@@ -405,6 +405,30 @@ export const askPersonHandlers = {
     // ── File it: THE owed-ask write (`updateFocusSession`) ───────────────────
     const { updateFocusSession } =
       await import("../../../services/focus-sessions/update-session.js");
+    // A question whose words belong only to a WITHDRAWN slot is a NEW question:
+    // sent keyless it would fold into that record, stay withdrawn, and be
+    // reported "asked" (finding 45163b76). It goes under a fresh key.
+    if (!slotKey) {
+      const {
+        db: podDb,
+        focusSessions: sessions,
+        and: andOp,
+        eq: eqOp,
+      } = await import("@synap/database");
+      const [held] = await podDb
+        .select({ outputs: sessions.expectedOutputs })
+        .from(sessions)
+        .where(
+          andOp(eqOp(sessions.id, sessionId), eqOp(sessions.userId, userId))
+        )
+        .limit(1);
+      const { freshKeyOverRetired } =
+        await import("../../../services/focus-sessions/slot-keys.js");
+      slotKey = freshKeyOverRetired(
+        Array.isArray(held?.outputs) ? (held.outputs as ExpectedOutput[]) : [],
+        question
+      );
+    }
     const result = await updateFocusSession({
       sessionId,
       userId,
@@ -445,13 +469,15 @@ export const askPersonHandlers = {
     // THE CHECKS BEFORE FILING (A4) may have answered it from the pod, or
     // filed it parked: said as its own status, with its own next step, never
     // "asked … wait for the answer" (review of #1941, item 5).
-    const stored = (
-      Array.isArray(result.session?.expectedOutputs)
-        ? (result.session.expectedOutputs as ExpectedOutput[])
-        : []
-    ).find(
-      (o) => o?.label?.trim().toLowerCase() === question.trim().toLowerCase()
-    );
+    const filedSlots = Array.isArray(result.session?.expectedOutputs)
+      ? (result.session.expectedOutputs as ExpectedOutput[])
+      : [];
+    // The slot this call filed: by its key, else the live one of that label
+    // (a withdrawn namesake is never the answer).
+    const { findSlotIndex } =
+      await import("../../../services/focus-sessions/slot-keys.js");
+    const stored =
+      filedSlots[findSlotIndex(filedSlots, { key: slotKey, label: question })];
     if (stored?.retiredReason === "answered_elsewhere") {
       const from = stored.resolvedBy?.ref ?? null;
       return ok({
@@ -467,8 +493,26 @@ export const askPersonHandlers = {
     }
     // ONE CARD PER MISSING PERMISSION (check 0): folded into the key's open
     // access request, the person's one card for it; never "wait for it".
-    const { accessRequestFoldedInto, mergedIntoAccessRequestMessage } =
-      await import("../../../services/focus-sessions/file-ask-list.js");
+    const {
+      accessRequestFoldedInto,
+      mergedIntoAccessRequestMessage,
+      mergedIntoOpenAskMessage,
+    } = await import("../../../services/focus-sessions/file-ask-list.js");
+    // ONE CARD PER CAUSE (check 1d): merged into another session's open ask.
+    if (stored?.retiredReason === "merged" && stored.mergedInto) {
+      return ok({
+        status: "merged",
+        sessionId,
+        filedOn,
+        question,
+        into: stored.mergedInto,
+        ...cost,
+        next: mergedIntoOpenAskMessage({
+          label: question,
+          into: stored.mergedInto,
+        }),
+      });
+    }
     const requestId = accessRequestFoldedInto(stored);
     if (requestId) {
       const { refusalRequestOf } =

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
+import {
+  diffAttentionRows,
+  signalIdOfStored,
+  storedId,
+  type ComputedAttentionRow,
+} from "./diff.js";
 
 function row(
   attentionKey: string,
@@ -50,5 +55,20 @@ describe("diffAttentionRows", () => {
 
   it("keeps one row per key", () => {
     expect(diffAttentionRows([], [row("a"), row("a")]).insert).toHaveLength(1);
+  });
+});
+
+describe("storedId", () => {
+  it("round-trips a NUL-bearing id, and keeps look-alikes apart", () => {
+    const ids = [
+      "cluster:create\u0000entity\u0000name:acme",
+      "cluster:create%00entity%00name:acme",
+      "owed:s:50% done %25",
+    ];
+    for (const id of ids) {
+      expect(storedId(id)).not.toContain("\u0000");
+      expect(signalIdOfStored(storedId(id))).toBe(id);
+    }
+    expect(new Set(ids.map(storedId)).size).toBe(ids.length);
   });
 });

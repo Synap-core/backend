@@ -41,7 +41,9 @@ import {
   oweMessageEvent,
   and,
   eq,
+  isNull,
   focusSessions,
+  drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
@@ -49,12 +51,16 @@ import {
   deterministicUuidFromKey,
 } from "../../utils/write-door-idempotency.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { notifyRoomPost } from "./notify-room-post.js";
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
+  type RoomPostSlotRef,
   type RoomPostKind,
+  type RoomPostRecord,
 } from "./room-post-kind.js";
+import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
 const logger = createLogger({ module: "post-message" });
@@ -81,6 +87,17 @@ export interface PostChannelMessageParams {
    * established door `rest/entities.ts:1027`. Absent ⇒ a human wrote it.
    */
   agentUserId?: string;
+  /**
+   * Pod-internal (the room projector): this question is the room's COPY of an
+   * ask already on its slot. Files nothing, claims no run, pushes nobody.
+   */
+  slotCopy?: boolean;
+  /**
+   * Pod-internal: the slot's key and ask version, from a caller that already
+   * holds the slot (the room projector). An agent's own question resolves it
+   * here (`checkRoomQuestionSlot`).
+   */
+  slotRef?: RoomPostSlotRef;
   /**
    * What an AGENT's post is: `'question'` (the person is needed — pushes once
    * per session window when the room is a session's) or `'update'` (default:
@@ -153,6 +170,12 @@ export interface PostChannelMessageParams {
    */
   holderWake?: "pending";
   /**
+   * The pod's record of what a session created
+   * (`messages.metadata.roomPost.record`). SERVER-INTERNAL — written only by
+   * `session-record-line.ts`, on a system line, never from a wire.
+   */
+  record?: RoomPostRecord;
+  /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
    * a FOCUS session id — writing one into the other violates the FK and 500s the
@@ -173,7 +196,11 @@ export type PostAiTurn =
   | { status: "started" }
   | {
       status: "skipped";
-      reason: AutoRespondSkip | "not_a_user_message" | "duplicate_post";
+      reason:
+        | AutoRespondSkip
+        | "not_a_user_message"
+        | "duplicate_post"
+        | "edited_post";
     };
 
 export interface PostChannelMessageResult {
@@ -184,6 +211,11 @@ export interface PostChannelMessageResult {
   ackState: WriteAckState;
   /** Present on a duplicate hit — the prior message id (same as `messageId`). */
   priorMessageId?: string;
+  /**
+   * The slot already had an open question: its card (`messageId`) was EDITED
+   * to this content, no new message.
+   */
+  updated?: true;
   /** With `triggerAI`: whether an agent turn started, or why not. */
   aiTurn?: PostAiTurn;
   /**
@@ -321,7 +353,12 @@ async function fileSlotQuestion(
   messageId: string
 ): Promise<PostChannelMessageResult["slot"]> {
   const { channelId, content, userId, agentUserId } = params;
-  if (!agentUserId || params.kind !== "question" || !params.slotLabel?.trim())
+  if (
+    !agentUserId ||
+    params.slotCopy ||
+    params.kind !== "question" ||
+    !params.slotLabel?.trim()
+  )
     return undefined;
   const { fileRoomQuestionOnSlot } =
     await import("../focus-sessions/room-question-slot.js");
@@ -356,6 +393,143 @@ async function fileSlotQuestion(
     );
     return { status: "failed" };
   }
+}
+
+/**
+ * ONE OPEN CARD PER SLOT: an agent asking again on a slot whose question is
+ * still open EDITS that card (the room's copy of the ask included) instead of
+ * posting a second one. Returns the edited message's id, or `null` when there
+ * is nothing to edit and the post inserts as usual.
+ *
+ * No `message.sent`, no mention and no question push: nobody is told twice.
+ * A relay waiting for the person's tap answered the OLD words, so it is
+ * dropped. An external tool call's approval card is never rewritten, nor is a
+ * card turned into one: its typed confirm settles that call.
+ */
+async function editOpenSlotQuestion(
+  params: PostChannelMessageParams,
+  slotNames: readonly string[],
+  slotRef: RoomPostSlotRef | undefined,
+  newMessageId: string
+): Promise<string | null> {
+  const { channelId, content, userId, agentUserId } = params;
+  if (!agentUserId || params.providerConfirmationId || params.comment) {
+    return null;
+  }
+  // A keyed replay of a post that DID insert stays a duplicate: its old words
+  // must not overwrite a later edit.
+  if (params.idempotencyKey?.trim()) {
+    const [replayed] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.id, newMessageId))
+      .limit(1);
+    if (replayed) return null;
+  }
+
+  const { findOpenQuestion } =
+    await import("../focus-sessions/session-answer.js");
+  let open: Awaited<ReturnType<typeof findOpenQuestion>> = null;
+  for (const slotLabel of slotNames) {
+    open = await findOpenQuestion(channelId, { slotLabel });
+    if (open) break;
+  }
+  if (!open || open.confirmationId) return null;
+  const messageId = open.id;
+
+  const owed = await db.transaction((tx) =>
+    editRoomAskCard(tx, {
+      messageId,
+      channelId,
+      userId,
+      content,
+      slotRef,
+      // Whoever asked last may withdraw it and is woken by the answer.
+      routedTeammateId: agentUserId,
+    })
+  );
+  if (!owed) return null;
+  await announceRoomAskCardEdit(owed, { channelId, messageId });
+  return messageId;
+}
+
+type RoomAskCardTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * THE one in-place edit of a room question card (this door, and the room
+ * projector when a slot's ask moves to a new version). Still open: a card
+ * answered, closed or deleted meanwhile is left alone (`null`). A relay
+ * waiting for the person's tap answered the old version, so it is dropped.
+ * Without `content` the words stay (an agent's own card): only its slot ref
+ * moves. Returns what the edit owes; after the commit, hand it to
+ * {@link announceRoomAskCardEdit}.
+ */
+export async function editRoomAskCard(
+  tx: RoomAskCardTx,
+  p: {
+    messageId: string;
+    channelId: string;
+    userId: string;
+    content?: string;
+    /** The slot's key and ask version; `undefined` leaves the card's ref. */
+    slotRef?: RoomPostSlotRef;
+    routedTeammateId?: string;
+  }
+) {
+  const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  const rows = await tx
+    .update(messages)
+    .set({
+      ...(p.content !== undefined
+        ? {
+            content: p.content,
+            hash: computeMessageHash(p.messageId, p.content),
+            editedAt: new Date(),
+          }
+        : {}),
+      ...(p.routedTeammateId
+        ? {
+            routedTeammateId: p.routedTeammateId,
+            routedSource: RoutedSource.DIRECT,
+          }
+        : {}),
+      metadata: p.slotRef
+        ? withRoomPostSlotRef(unrelayed, p.slotRef)
+        : unrelayed,
+    })
+    // Not `openRoomQuestionConditions`: the pod's own card of an agent-less
+    // ask is not agent-authored, and must be editable too.
+    .where(
+      and(
+        eq(messages.id, p.messageId),
+        isNull(messages.deletedAt),
+        drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'answer')`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'closed')`
+      )
+    )
+    .returning({ id: messages.id });
+  if (rows.length === 0) return null;
+  const { oweEvent } = await import("@synap/events");
+  // The edit's fact (search re-index), as the person's own edit door owes.
+  return oweEvent(tx, {
+    subjectType: "channel_message",
+    action: "update",
+    subjectId: p.messageId,
+    userId: p.userId,
+    data: { channelId: p.channelId },
+    delivery: "full",
+  });
+}
+
+/** Deliver an {@link editRoomAskCard} edit and tell the room's readers. */
+export async function announceRoomAskCardEdit(
+  owed: NonNullable<Awaited<ReturnType<typeof editRoomAskCard>>>,
+  p: { channelId: string; messageId: string }
+): Promise<void> {
+  const { dispatchOwed } = await import("@synap/events");
+  await dispatchOwed(owed);
+  emitPodMessageChanged({ ...p, change: "edited" });
 }
 
 /**
@@ -406,21 +580,25 @@ export async function postChannelMessage(
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
   // EVERY agent question, with a slot or without, meets the escalation stop
   // (P11) here: dropping `slotLabel` is no way around it.
-  if (agentUserId && params.kind === "question") {
+  let slotNames: string[] | undefined;
+  let slotRef = params.slotRef;
+  if (agentUserId && params.kind === "question" && !params.slotCopy) {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
       await import("../focus-sessions/room-question-slot-refusal.js");
-    const refusal = roomQuestionSlotRefusal(
-      await checkRoomQuestionSlot({
-        channelId,
-        slotLabel: params.slotLabel,
-        userId,
-        agentUserId,
-        ...(params.ask ? { ask: params.ask } : {}),
-      }),
-      params.slotLabel
-    );
+    const check = await checkRoomQuestionSlot({
+      channelId,
+      slotLabel: params.slotLabel,
+      userId,
+      agentUserId,
+      ...(params.ask ? { ask: params.ask } : {}),
+    });
+    if (check.status === "ok") {
+      slotNames = check.slotNames;
+      slotRef = check.slotRef;
+    }
+    const refusal = roomQuestionSlotRefusal(check, params.slotLabel);
     if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
   }
 
@@ -446,6 +624,31 @@ export async function postChannelMessage(
     ? postedMessageIdFor(channelId, explicitKey)
     : randomUUID();
 
+  const editedId =
+    slotNames && !params.sessionPost && !params.settleSessionPost
+      ? await editOpenSlotQuestion(params, slotNames, slotRef, msgId)
+      : null;
+  if (editedId && agentUserId) {
+    await claimRoomRun(channelId, agentUserId);
+    const slot = await fileSlotQuestion(params, editedId);
+    return {
+      success: true,
+      messageId: editedId,
+      channelId,
+      ackState: "applied",
+      updated: true,
+      ...(slot ? { slot } : {}),
+      ...(triggerAI
+        ? {
+            aiTurn: {
+              status: "skipped" as const,
+              reason: "edited_post" as const,
+            },
+          }
+        : {}),
+    };
+  }
+
   const hash = computeMessageHash(msgId, content);
 
   // Insert. For the explicit-key path, ON CONFLICT DO NOTHING makes the retry a
@@ -456,7 +659,27 @@ export async function postChannelMessage(
   // (`synap_post_message`), so agent/API posts become facts too. No entityId
   // lookup here (honest absence over a per-post query); the channel is the
   // subject.
-  const { inserted, owed } = await db.transaction(async (tx) => {
+  // An agent's question to the person: who it needs is read here, and owed
+  // with the message below.
+  // A slot's copy (`slotCopy`) owes nothing: its slot already asked.
+  const roomQuestion =
+    agentUserId &&
+    params.kind === "question" &&
+    !params.sessionPost &&
+    !params.slotCopy
+      ? await import("./room-question-needs-you.js")
+      : null;
+  const questionPlan = roomQuestion
+    ? await roomQuestion.planRoomQuestion({
+        channelId,
+        content,
+        userId,
+        agentUserId,
+        kind: params.kind,
+      })
+    : null;
+
+  const { inserted, owed, needsYou } = await db.transaction(async (tx) => {
     const sessionPostStamp =
       agentUserId && params.settleSessionPost
         ? await params.settleSessionPost(tx, msgId)
@@ -491,9 +714,11 @@ export async function postChannelMessage(
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
         ...(agentUserId ||
+        params.slotCopy ||
         params.comment?.anchor ||
         params.routeChoice ||
-        params.holderWake
+        params.holderWake ||
+        params.record
           ? {
               metadata: {
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
@@ -503,13 +728,25 @@ export async function postChannelMessage(
                 ...(sessionPostStamp
                   ? { [SESSION_POST_META_KEY]: sessionPostStamp }
                   : {}),
-                ...(agentUserId
+                ...(agentUserId || params.slotCopy
                   ? {
-                      [ROOM_POST_META_KEY]: roomPostMeta(
-                        params.kind,
-                        params.slotLabel,
-                        params.providerConfirmationId
-                      ),
+                      [ROOM_POST_META_KEY]: {
+                        ...roomPostMeta(
+                          params.kind,
+                          params.slotLabel,
+                          params.providerConfirmationId,
+                          slotRef
+                        ),
+                        ...(params.slotCopy ? { slotCopy: true } : {}),
+                      },
+                    }
+                  : {}),
+                ...(params.record
+                  ? {
+                      [ROOM_POST_META_KEY]: {
+                        kind: "update",
+                        record: params.record,
+                      },
                     }
                   : {}),
                 ...(params.comment?.anchor
@@ -527,7 +764,7 @@ export async function postChannelMessage(
       })
       .onConflictDoNothing({ target: messages.id })
       .returning({ id: messages.id });
-    if (inserted.length === 0) return { inserted, owed: null };
+    if (inserted.length === 0) return { inserted, owed: null, needsYou: null };
     const owed = await oweMessageEvent(tx, {
       type: "message.sent",
       userId,
@@ -535,7 +772,10 @@ export async function postChannelMessage(
       messageId: msgId,
       data: { role },
     });
-    return { inserted, owed };
+    const needsYou = roomQuestion
+      ? await roomQuestion.owePlannedRoomQuestion(tx, questionPlan)
+      : null;
+    return { inserted, owed, needsYou };
   });
   await dispatchMessageEvent(owed);
 
@@ -559,23 +799,34 @@ export async function postChannelMessage(
     };
   }
 
-  if (agentUserId) await claimRoomRun(channelId, agentUserId);
+  if (agentUserId && !params.slotCopy) {
+    await claimRoomRun(channelId, agentUserId);
+  }
 
   // Who hears about it — the ONE resolution every posting door shares
   // (`notify-room-post.ts`): @mentioned humans (an agent's operator included —
   // an agent post is not a self-mention), and for an agent in a session room
   // the question push or the in-app update. Only here, after a NEW row landed:
   // a replayed post notifies nobody twice. Never throws.
-  await notifyRoomPost({
-    channelId,
-    content,
-    messageId: msgId,
-    userId,
-    agentUserId,
-    kind: params.kind,
-    workspaceId: channel.workspaceId,
-    sessionPost: Boolean(agentUserId && params.sessionPost),
-  });
+  // A slot's copy in its room (`slotCopy`) tells nobody: the slot itself
+  // already did.
+  if (!params.slotCopy) {
+    await notifyRoomPost({
+      channelId,
+      content,
+      messageId: msgId,
+      userId,
+      agentUserId,
+      workspaceId: channel.workspaceId,
+      sessionPost: Boolean(agentUserId && params.sessionPost),
+    });
+  }
+  // After the mentions, so one person hears once about this post.
+  if (needsYou) {
+    const { dispatchNeedsYou } =
+      await import("../focus-sessions/needs-you-raised.js");
+    await dispatchNeedsYou(needsYou);
+  }
 
   const slot = await fileSlotQuestion(params, msgId);
 

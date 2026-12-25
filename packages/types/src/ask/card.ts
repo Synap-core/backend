@@ -111,6 +111,10 @@ function buildAskCopy(locale: Locale) {
     no: t("ask.no"),
     didThis: t("ask.didThis"),
     notMine: t("ask.notMine"),
+    /** An act's "how the pod could do it without you", one line at rest. */
+    nextTime: (line: string): string => t("ask.nextTime", { line }),
+    /** The door to the proposal that would automate it. */
+    automateNextTime: t("ask.automateNextTime"),
     /**
      * "Not mine" said in the room as the person (`unblockOutput`), so the agent
      * that asked reads that the slot came back to it, and why.
@@ -335,6 +339,8 @@ function buildAskCopy(locale: Locale) {
         return t("ask.cause.param");
       case "criterion":
         return t("ask.cause.criterion", { job });
+      case "playbook":
+        return t("ask.cause.playbook");
       default:
         // A kind a newer pod sends: the ask still lives in a session.
         return t("ask.cause.unknown", { job });
@@ -394,6 +400,7 @@ const ASK_CAUSE_UNBLOCKS: Record<AskCauseKind, string> = {
   external_approval: "The external agent's run goes on",
   param: "The run starts with your answer",
   criterion: `The ${JOB_NOUN}'s check is graded`,
+  playbook: "The playbook goes on with your answer",
 };
 
 /**
@@ -677,6 +684,18 @@ export function askClosedRoomLine(
   return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
     "ask.closed.room",
     { question, why }
+  );
+}
+
+/** Its room's line when the permission it waited on was allowed, by anyone. */
+export function askAllowedRoomLine(
+  question: string,
+  permission: string,
+  opts: { locale?: Locale } = {}
+): string {
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.allowed.room",
+    { question, permission }
   );
 }
 
@@ -1073,6 +1092,43 @@ export function actView(ask: Ask | null | undefined): ActView | null {
     url,
     host: url ? new URL(url).host || null : null,
     steps: (ask.steps ?? []).map((s) => s.trim()).filter(Boolean),
+  };
+}
+
+/** An act's "next time", as a card draws it. */
+export interface AskNextTimeView {
+  /** "Next time: …", text only. */
+  line: string;
+  /**
+   * The door to the pending proposal that would automate it, or `null` when
+   * the agent filed none. `action` has the door shape of a needs-you action
+   * (`NeedsYouAction`), so a card can carry it as is.
+   */
+  door: {
+    action: { kind: "door"; door: "proposal:review"; label: string };
+    proposalId: string;
+  } | null;
+}
+
+/** What an act says about next time; `null` when it says nothing. */
+export function askNextTimeView(
+  ask: Ask | null | undefined
+): AskNextTimeView | null {
+  const next = ask?.mode === "act" ? ask.nextTime : undefined;
+  const line = next?.line.trim();
+  if (!next || !line) return null;
+  return {
+    line: ASK_COPY.nextTime(line),
+    door: next.proposalId
+      ? {
+          action: {
+            kind: "door",
+            door: "proposal:review",
+            label: ASK_COPY.automateNextTime,
+          },
+          proposalId: next.proposalId,
+        }
+      : null,
   };
 }
 

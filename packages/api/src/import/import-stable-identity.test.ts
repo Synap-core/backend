@@ -25,10 +25,14 @@ import {
   isImportSourceProvider,
   planReimport,
   settleReimportRelations,
+  settleAgainstPod,
+  mentionExisting,
+  matchedNoteIds,
   stampImportSourceDocuments,
   type ImportSourceLinkRow,
   type KeyedImportFile,
 } from "./import-stable-identity.js";
+import { variantTitleKey } from "./import-deep.js";
 
 const PROVIDER = importSourceProvider("user-1", "vault-a");
 
@@ -673,5 +677,149 @@ describe("paths in two Unicode forms (a macOS file name is often NFD)", () => {
       link(nfc, "e-el", "h2", { sourcePath: nfc.normalize("NFD") }),
     ]);
     expect(known.get(nfc)?.entityId).toBe("e-el");
+  });
+});
+
+describe("settling a run against what the pod holds around its notes", () => {
+  const NOTE = "note-a";
+  const HUB = "note-hub";
+  const OLDER = "older-record";
+  const linked = (ref: string, id: string): EntityOp => ({
+    op: "create_entity",
+    ref,
+    profileSlug: "note",
+    title: ref,
+    existingEntityId: id,
+  });
+  const edge = (type: string, sourceRef: string, targetRef: string) => ({
+    op: "create_relation" as const,
+    type,
+    sourceRef,
+    targetRef,
+  });
+  const operations: CompositeProposalOperation[] = [
+    linked("src0", NOTE),
+    linked("src1", HUB),
+    {
+      op: "create_entity",
+      ref: "e0",
+      profileSlug: "knowledge",
+      title: "Gravity has no quantum equation",
+    },
+    edge("derived_from", "e0", "src0"),
+    edge("references", "src0", "src1"),
+    edge("parent_of", "src1", "src0"),
+    edge("relates_to", "src0", "src1"),
+  ];
+  const held = [
+    { type: "references", sourceEntityId: NOTE, targetEntityId: OLDER },
+    { type: "references", sourceEntityId: NOTE, targetEntityId: HUB },
+    { type: "parent_of", sourceEntityId: HUB, targetEntityId: NOTE },
+  ];
+  const drawnBefore = new Map([
+    [
+      NOTE,
+      [
+        {
+          id: OLDER,
+          kind: "question",
+          title: "Why gravity has no quantum equation",
+          properties: {},
+        },
+      ],
+    ],
+  ]);
+
+  it("links the record drawn before and files no edge the pod has", () => {
+    const out = settleAgainstPod(
+      operations,
+      { drawnBefore, edges: held },
+      variantTitleKey
+    );
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.existingEdgesSkipped).toBe(2);
+    expect(out.operations).toEqual([
+      operations[0],
+      operations[1],
+      {
+        op: "create_entity",
+        ref: "e0",
+        profileSlug: "question",
+        title: "Why gravity has no quantum equation",
+        existingEntityId: OLDER,
+      },
+      // Another type between the same two ends is another link.
+      operations[6],
+    ]);
+  });
+
+  it("a first import is left as it is and reads nothing", () => {
+    const first = operations.map((op) =>
+      op.op === "create_entity" ? { ...op, existingEntityId: undefined } : op
+    );
+    expect(
+      settleAgainstPod(
+        first,
+        { drawnBefore: new Map(), edges: [] },
+        variantTitleKey
+      ).operations
+    ).toEqual(first);
+    expect(matchedNoteIds(first, new Set(["src0", "src1"]))).toEqual([]);
+    expect(matchedNoteIds(operations, new Set(["src0", "src1"]))).toEqual([
+      NOTE,
+      HUB,
+    ]);
+  });
+});
+
+describe("mentionExisting", () => {
+  const RECORD = "bf2676ea-f05e-4349-80db-c0ba344e323d";
+  const NOTE_ID = "c0a02a1b-8bc6-499f-9cd4-abe7154d775f";
+  const link = (sourceRef: string, targetRef: string) => ({
+    op: "create_relation" as const,
+    type: "derived_from",
+    sourceRef,
+    targetRef,
+  });
+  const ops = [
+    { op: "create_entity" as const, ref: "src10", profileSlug: "note" },
+    {
+      op: "create_entity" as const,
+      ref: "e10",
+      profileSlug: "company",
+      existingEntityId: RECORD,
+    },
+    { op: "create_entity" as const, ref: "e11", profileSlug: "company" },
+    link("e10", "src10"),
+    link("e11", "src10"),
+  ];
+
+  it("turns only the older record's link into the note mentioning it", () => {
+    expect(mentionExisting(ops).slice(3)).toEqual([
+      {
+        op: "create_relation",
+        type: "mentions",
+        sourceRef: "src10",
+        targetRef: "e10",
+      },
+      link("e11", "src10"),
+    ]);
+  });
+
+  it("does not file a mention the pod already holds", () => {
+    const held = ops.map((o) =>
+      o.op === "create_entity" && o.ref === "src10"
+        ? { ...o, existingEntityId: NOTE_ID }
+        : o
+    );
+    expect(
+      mentionExisting(held, [
+        {
+          type: "mentions",
+          sourceEntityId: NOTE_ID,
+          targetEntityId: RECORD,
+        },
+      ]).slice(3)
+    ).toEqual([link("e11", "src10")]);
   });
 });

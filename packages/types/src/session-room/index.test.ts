@@ -192,6 +192,28 @@ describe("roomTimeline", () => {
     });
   });
 
+  it("after a rename the card is found by slotKey, and by label when it has no key", () => {
+    const slot = open({ key: "billing", label: "Payment account" });
+    const at = "2026-11-17T14:00:00Z";
+    const anchorOf = (roomPost: RoomMessageLike["roomPost"]) =>
+      roomTimeline([msg("q", at, { roomPost })], [slot]).find(
+        (i) => i.kind === "question"
+      );
+    expect(
+      anchorOf({
+        kind: "question",
+        slotLabel: "Stripe account",
+        slotKey: "billing",
+      })
+    ).toMatchObject({ anchorMessageId: "q" });
+    expect(anchorOf({ kind: "question", slotLabel: slot.label })).toMatchObject(
+      { anchorMessageId: "q" }
+    );
+    expect(
+      anchorOf({ kind: "question", slotLabel: slot.label, slotKey: "other" })
+    ).toMatchObject({ anchorMessageId: null });
+  });
+
   it("asked twice: the NEWEST question message anchors it, the older stays a message", () => {
     const slot = open();
     const q1 = msg("q1", "2026-11-17T14:00:00Z", {
@@ -518,6 +540,8 @@ describe("roomCards: plan", () => {
       plan: {
         proposalId: "p1",
         title: "Start 2 sessions",
+        state: "pending",
+        decidedAt: null,
         steps: [
           {
             ref: "$op1",
@@ -593,7 +617,7 @@ describe("roomCards: plan", () => {
 });
 
 describe("roomCards: proposal", () => {
-  it("a pending proposal with no plan is a proposal card; a decided one draws nothing", () => {
+  it("a proposal with no plan is a proposal card, pending or decided, at the time it was filed", () => {
     const cards = roomCards(
       {
         sessionId: SID,
@@ -604,7 +628,13 @@ describe("roomCards: proposal", () => {
             proposalType: "update_document",
             createdAt: "2026-11-18T09:00:00Z",
           },
-          { id: "p2", title: "Old", status: "approved" },
+          {
+            id: "p2",
+            title: "Old",
+            status: "approved",
+            createdAt: "2026-11-17T09:00:00Z",
+            decidedAt: "2026-11-19T10:00:00Z",
+          },
           { id: "p3", title: "Pending", status: "pending" },
         ],
       },
@@ -618,14 +648,78 @@ describe("roomCards: proposal", () => {
           proposalId: "p1",
           title: "Update the brief",
           proposalType: "update_document",
+          state: "pending",
+          decidedAt: null,
+        },
+      },
+      {
+        kind: "proposal",
+        at: "2026-11-17T09:00:00Z",
+        proposal: {
+          proposalId: "p2",
+          title: "Old",
+          proposalType: null,
+          state: "approved",
+          decidedAt: "2026-11-19T10:00:00Z",
         },
       },
       {
         kind: "proposal",
         at: "",
-        proposal: { proposalId: "p3", title: "Pending", proposalType: null },
+        proposal: {
+          proposalId: "p3",
+          title: "Pending",
+          proposalType: null,
+          state: "pending",
+          decidedAt: null,
+        },
       },
     ]);
+  });
+
+  it("each status has its card state; a receipt and an unknown word draw none", () => {
+    const statuses = [
+      "approval_failed",
+      "rejected",
+      "withdrawn",
+      "expired",
+      "auto_approved",
+      "reverted",
+      "something_else",
+    ];
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: statuses.map((status) => ({ id: status, status })),
+      },
+      NOW
+    );
+    expect(
+      cards.items.map((i) =>
+        i.kind === "proposal"
+          ? [i.proposal.proposalId, i.proposal.state]
+          : [i.kind]
+      )
+    ).toEqual([
+      ["approval_failed", "pending"],
+      ["rejected", "rejected"],
+      ["withdrawn", "withdrawn"],
+      ["expired", "expired"],
+    ]);
+  });
+
+  it("a decided plan keeps its plan card, with its state", () => {
+    const [item] = roomCards(
+      {
+        sessionId: SID,
+        proposals: [{ id: "p1", status: "rejected", graph: planGraph() }],
+      },
+      NOW
+    ).items;
+    expect(item).toMatchObject({
+      kind: "plan",
+      plan: { proposalId: "p1", state: "rejected", decidedAt: null },
+    });
   });
 });
 

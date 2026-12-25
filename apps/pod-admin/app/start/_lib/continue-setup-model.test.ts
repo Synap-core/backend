@@ -17,7 +17,6 @@
  *  - no answer (failed, or not asked in this page life): nothing.
  */
 import { describe, expect, it } from "vitest";
-import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 import {
   STEPS_WITH_PAGE,
   continueSetupLine,
@@ -28,33 +27,35 @@ const DEEP = "/settings/members";
 
 describe("continueSetupLine", () => {
   it("names each open step, its place and its own page", () => {
-    expect(STEPS_WITH_PAGE.length).toBe(3);
+    expect(STEPS_WITH_PAGE.length).toBe(6);
     expect(
       continueSetupLine({
         role: "admin",
         pathname: DEEP,
         read: { due: true, next: "start:intent" },
       })
-    ).toEqual({ step: "start:intent", n: 1, of: 3, href: "/start" });
+    ).toEqual({ step: "start:intent", n: 1, of: 6, href: "/start" });
     expect(
       continueSetupLine({
         role: "admin",
         pathname: DEEP,
-        read: { due: true, next: "start:access" },
+        read: { due: true, next: "start:tools" },
       })
-    ).toEqual({ step: "start:access", n: 2, of: 3, href: "/start/access" });
+    ).toEqual({ step: "start:tools", n: 2, of: 6, href: "/start/tools" });
     expect(
       continueSetupLine({
         role: "admin",
         pathname: "/home",
-        read: { due: true, next: "start:defaults" },
+        read: { due: true, next: "start:access" },
       })
-    ).toEqual({
-      step: "start:defaults",
-      n: 3,
-      of: 3,
-      href: "/start/defaults",
-    });
+    ).toEqual({ step: "start:access", n: 6, of: 6, href: "/start/access" });
+    expect(
+      continueSetupLine({
+        role: "admin",
+        pathname: "/home",
+        read: { due: true, next: "start:ai" },
+      })
+    ).toEqual({ step: "start:ai", n: 5, of: 6, href: "/start/ai" });
   });
 
   it("every step with a page gets a line that leads to that page (derived)", () => {
@@ -65,7 +66,7 @@ describe("continueSetupLine", () => {
         read: { due: true, next: step },
       });
       expect(line?.href, step).toBe(startStepHref(step));
-      expect(line?.n, step).toBe(START_STEP_IDS.indexOf(step) + 1);
+      expect(line?.n, step).toBe(STEPS_WITH_PAGE.indexOf(step) + 1);
     }
   });
 
@@ -96,6 +97,7 @@ describe("continueSetupLine", () => {
     for (const pathname of [
       "/start",
       "/start/access",
+      "/start/tools",
       "/start/defaults",
       "/login",
       "/login/two-factor",

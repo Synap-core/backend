@@ -376,25 +376,6 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // move the card after it was written (review of PR #1592). `data` is
   // pinned too: a wholesale replacement of the ask could DROP a key (the
   // `definition` an update is held to) where a per-key check sees nothing.
-  // `capability.install` (finding 15f4851e): WHICH package, from which
-  // source and listing, and where its install reaches (`installReach`,
-  // stamped when it was filed) decide who may approve it (the install rung)
-  // and what approving installs. A revise may change its settings
-  // (`params`, the setup repair), never repoint it at another package or
-  // widen what it reaches. The card's words (`name`, `description`: the
-  // catalog row's, stamped when it was filed, `marketInstallCardWords`) are
-  // pinned too: the card ("Install the Finance space") must keep naming the
-  // package it installs.
-  "capability.install": [
-    "slug",
-    "kind",
-    "source",
-    "version",
-    "listingSha256",
-    "installReach",
-    "name",
-    "description",
-  ],
   "installation.request": [
     "data",
     "settingsAsked",
@@ -417,6 +398,39 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   "personality.update": ["id", "slug", "scope", "__before"],
   "personality.archive": ["id", "slug", "scope", "__before"],
 };
+
+/**
+ * The ONLY fields a revise may change, for a type whose request is otherwise
+ * exactly what the person approves. A field not listed is refused, so one
+ * added to the request later is pinned from the start.
+ *
+ * `capability.install` (finding 15f4851e): which package, from which source
+ * and listing, where its install reaches, and every word of its card are read
+ * from the catalog when it is filed. Its settings (`params`, the setup
+ * repair) are the author's to change.
+ */
+export const REVISABLE_FIELDS_BY_TYPE: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "capability.install": ["params"],
+};
+
+/** The first field a patch changes that is not one it may. */
+function patchChangesOther(
+  patch: ProposalRevisionPatch,
+  envelope: Record<string, unknown>,
+  allowed: readonly string[]
+): string | null {
+  for (const [key, value] of Object.entries(patch.fields)) {
+    if (allowed.includes(key) || isDeepStrictEqual(value, envelope[key]))
+      continue;
+    // A patch's own `data` would nest a second request under this one.
+    return key === "data" && value && typeof value === "object"
+      ? (Object.keys(value)[0] ?? key)
+      : key;
+  }
+  return null;
+}
 
 /**
  * The `PROTECTED_FIELDS_BY_TYPE` key of a proposal: its type as stored, else
@@ -824,22 +838,30 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   // person approves, so a revise may change the words, never the recipient.
   const typeKey = typeProtectedKey(params.proposalType, envelope);
   const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
-  const typeField =
-    patch && typeProtected
-      ? patchAltersProtectedField(patch, envelope, typeProtected)
-      : null;
+  const revisable =
+    params.proposalType &&
+    Object.hasOwn(REVISABLE_FIELDS_BY_TYPE, params.proposalType)
+      ? REVISABLE_FIELDS_BY_TYPE[params.proposalType]
+      : undefined;
+  const typeField = !patch
+    ? null
+    : revisable
+      ? patchChangesOther(patch, envelope, revisable)
+      : typeProtected
+        ? patchAltersProtectedField(patch, envelope, typeProtected)
+        : null;
   // The revise's `summary` argument writes `_summary`, the text the card
   // shows first: a type that pins `_summary` refuses it too.
   const summaryField =
     summary !== undefined &&
-    typeProtected?.includes("_summary") &&
+    (revisable || typeProtected?.includes("_summary")) &&
     summary !== envelope._summary
       ? "_summary"
       : null;
   if (typeField ?? summaryField) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey!]}`,
+      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey ?? params.proposalType!]}`,
     });
   }
   // A skill's `kind` is what every review labels it (code, instruction), so
@@ -1321,6 +1343,10 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "track" && patch) {
+      const { keepGoalRequest } = await import("../tracks/goal-home-input.js");
+      keepGoalRequest(existing.data, merged as Record<string, unknown>);
+    }
     if (existing.targetType === "project" && patch) {
       const { keepHiddenParent } =
         await import("../projects/project-parent.js");

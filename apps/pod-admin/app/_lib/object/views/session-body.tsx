@@ -55,7 +55,7 @@
  * and bar (`proposed-changes.tsx`); once decided, the session is read again.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -154,6 +154,7 @@ import {
 } from "./session-run";
 import { sessionRunView } from "../agent-runs";
 import { useSessionMoves } from "../use-session-moves";
+import { SESSION_CANCEL_ANCHOR } from "../../needs-you/door-route";
 import {
   CriterionGrade,
   NeedsYouSection,
@@ -167,6 +168,7 @@ import {
   useOpenBesideOnArrival,
 } from "../../beside/beside-door";
 import { HandBackCard, useSessionHandBack } from "./hand-back-card";
+import { SessionGoal } from "./session-goal";
 import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
@@ -285,6 +287,18 @@ export function SessionBody({
 
   const moves = useSessionMoves(id);
   const [confirming, setConfirming] = useState<SessionMove | null>(null);
+  // Arriving by the `session:cancel` door: its confirm opens, once.
+  const loaded = query.data;
+  useEffect(() => {
+    if (!loaded || window.location.hash !== `#${SESSION_CANCEL_ANCHOR}`) return;
+    const cancel = sessionMoves(loaded).more.find((m) => m.key === "cancel");
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.search
+    );
+    if (cancel) setConfirming(cancel);
+  }, [loaded]);
   // Where its work stands (the same read the section below draws): a run the
   // reader may continue keeps ONE restart at rest, and its gate cards are not
   // listed again under Proposed changes.
@@ -363,6 +377,7 @@ export function SessionBody({
   const handBackOpen = owner && handBackRead.handBack !== null;
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
+  const cancelMove = more.find((m) => m.key === "cancel");
   // An import run on Review with items waiting: the header's ONE filled
   // button is "Review N items" (founder product question B, default), the
   // status move steps back, and the Items section draws no second door.
@@ -703,13 +718,21 @@ export function SessionBody({
             quiet={handBackOpen}
           />
         )}
+        {owner && session.playbookId && (
+          <SessionGoal sessionId={id} onChanged={() => void query.refetch()} />
+        )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
         {owner && (
           <NeedsYouSection
             sessionId={id}
             gradedInRail={railGraded}
             channelId={session.channelId ?? null}
-            nextMove={{ move: primary, pending: moves.pending, onPick: pick }}
+            nextMove={{
+              move: primary,
+              pending: moves.pending,
+              onPick: pick,
+              ...(cancelMove ? { onCancel: () => pick(cancelMove) } : {}),
+            }}
           />
         )}
         <ProposedChangesSection

@@ -80,6 +80,8 @@ import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
 import { measureCheckParams } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
+import { perfReportParams } from "../perf/perf-report-params.js";
+import { claimNumberParams } from "../numbers/claim-number-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -4127,6 +4129,22 @@ const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
   return readHealthSection(ctx.userId, section);
 };
 
+/**
+ * perf.report — what the pod measured of its own load over a window (default
+ * the last hour): Postgres statement time and calls with the top statements
+ * and their normalized text, MCP tool timings, and the window before it for
+ * deltas (`services/perf/perf-report.ts`). It exists because on 22 Dec 2026
+ * that measurement took root SSH and the pod's own agents could not make it.
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
+ * authorization claim: the read refuses anyone but the pod's owner or an
+ * admin (or an agent acting for one), and any key with limited access.
+ */
+const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { readPerfReportForCaller } = await import("../perf/perf-report.js");
+  return readPerfReportForCaller(ctx.userId, params);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
@@ -4590,7 +4608,7 @@ const viewUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
  * patch of an existing placement"), in contrast to `cell/create` and
  * `cell/define`, which are "floored".
  *
- * `config` REPLACES the stored config wholesale — `updateConfig` does no merge.
+ * `config` REPLACES the stored config wholesale (`replace: true`), no merge.
  * Callers must read the instance first and send the full object.
  */
 const cellUpdateParams = z
@@ -4617,6 +4635,7 @@ const cellUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
   return caller.updateConfig({
     id: input.cellInstanceId,
     config: input.config,
+    replace: true,
   });
 };
 
@@ -5050,6 +5069,22 @@ const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
   const { markAgentReportFixed } = await import("./agent-report-mark-fixed.js");
   return markAgentReportFixed(input);
+};
+
+// ── Hand out the next number of a shared series ("number.claim") ─────────────
+//
+// Two workers asking at once get two numbers (`services/numbers/claim-number.ts`).
+// A WRITE verb through the full outer gate: an agent's run asks the person
+// until they allow this verb for it.
+
+const numberClaimHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { claimNumber } = await import("../numbers/claim-number.js");
+  return claimNumber(claimNumberParams.parse(params), {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    proposalId: ctx.proposalId ?? null,
+  });
 };
 
 // ── Search the web ("web.search") ─────────────────────────────────────────────
@@ -5841,6 +5876,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "automation.recommend_health": automationRecommendHealthHandler,
   // One pod health section, as synap_diagnose type:<section> reads it.
   "pod_health.read_section": podHealthReadSectionHandler,
+  "perf.report": perfReportHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
   // no person approved is born `draft` with no door to switch it on.
@@ -5869,6 +5905,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "http.allow_host": httpAllowHostHandler,
   // Close an AI report on the CP by its merged PR (proposed for an agent).
   "agent_report.mark_fixed": agentReportMarkFixedHandler,
+  // The next number of a shared series, handed out once.
+  "number.claim": numberClaimHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
@@ -5958,6 +5996,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
   "pod_health.read_section": podHealthReadSectionParams,
+  "perf.report": perfReportParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -5975,6 +6014,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.get_json": httpGetJsonParams,
   "http.allow_host": httpAllowHostParams,
   "agent_report.mark_fixed": agentReportMarkFixedParams,
+  "number.claim": claimNumberParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
   "library.add": libraryAddParams,
@@ -6106,6 +6146,10 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // itself (owner or admin, full access; a narrowed limit gets `withheld`),
   // so read-only here is "no mutation → auto-run", never an authorization.
   "pod_health.read_section",
+  // perf.report — pod-wide statement and tool timings (`readPerfReport`);
+  // writes nothing. Gated in its read (owner or admin, full access), so
+  // read-only here is "no mutation → auto-run", never an authorization.
+  "perf.report",
   // library.add_status — reads the caller's own add job (still running when
   // library.add answered) and the library through the caller's floor. The
   // count was taken when the job closed: it writes nothing. library.add

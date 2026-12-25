@@ -23,6 +23,7 @@ import { sessionContextStampRefusal } from "../../../services/focus-sessions/ses
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
+  type RoomPostSlotRef,
 } from "../../../services/messaging/room-post-kind.js";
 import {
   SESSION_POST_META_KEY,
@@ -1339,6 +1340,7 @@ export function registerThreadsRoutes(app: HubHono): void {
         return c.json({ error: anchorGate.error }, anchorGate.status);
       }
 
+      let slotRef: RoomPostSlotRef | undefined;
       // An AGENT's question about a slot is refused BEFORE the insert when the
       // slot cannot take it — undeclared or a room of no session: the same
       // check and wording as the MCP post door (`postChannelMessage`). What
@@ -1350,16 +1352,15 @@ export function registerThreadsRoutes(app: HubHono): void {
         body.cause === undefined &&
         body.kind === "question"
       ) {
-        const refusal = roomQuestionSlotRefusal(
-          await checkRoomQuestionSlot({
-            channelId: threadId,
-            slotLabel: body.slotLabel,
-            userId,
-            agentUserId: c.get("agentUserId") as string | undefined,
-            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
-          }),
-          body.slotLabel
-        );
+        const check = await checkRoomQuestionSlot({
+          channelId: threadId,
+          slotLabel: body.slotLabel,
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
+        });
+        if (check.status === "ok") slotRef = check.slotRef;
+        const refusal = roomQuestionSlotRefusal(check, body.slotLabel);
         if (refusal) return c.json({ error: refusal }, 400);
       }
 
@@ -1443,7 +1444,23 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      const owed = await db.transaction(async (tx) => {
+      // An agent's question to the person: who it needs is read here, and
+      // owed with the message below.
+      const roomQuestion =
+        ctxAgentUserId && body.kind === "question" && !sessionPost
+          ? await import("../../../services/messaging/room-question-needs-you.js")
+          : null;
+      const questionPlan = roomQuestion
+        ? await roomQuestion.planRoomQuestion({
+            channelId: threadId,
+            content: body.content,
+            userId,
+            agentUserId: ctxAgentUserId,
+            kind: body.kind,
+          })
+        : null;
+
+      const { owed, needsYou } = await db.transaction(async (tx) => {
         // The wake is decided HERE, in the insert's transaction, under the
         // pair lock (`ResolvedSessionPost.settle`).
         if (sessionPost) await sessionPost.settle(tx, msgId);
@@ -1453,7 +1470,12 @@ export function registerThreadsRoutes(app: HubHono): void {
         const postMetadata = ctxAgentUserId
           ? {
               ...(clientMetadata ?? {}),
-              [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
+              [ROOM_POST_META_KEY]: roomPostMeta(
+                body.kind,
+                body.slotLabel,
+                undefined,
+                slotRef
+              ),
               ...(sessionPost
                 ? { [SESSION_POST_META_KEY]: sessionPost.meta }
                 : {}),
@@ -1484,13 +1506,17 @@ export function registerThreadsRoutes(app: HubHono): void {
         // posted into the channel, so it is always `message.sent` regardless
         // of the chat-render `role`. No workspaceId/entityId lookup here —
         // honest absence over a per-post query (mirrors post-message.ts).
-        return oweMessageEvent(tx, {
+        const owed = await oweMessageEvent(tx, {
           type: "message.sent",
           userId,
           channelId: threadId,
           messageId: msgId,
           data: { role: body.role },
         });
+        const needsYou = roomQuestion
+          ? await roomQuestion.owePlannedRoomQuestion(tx, questionPlan)
+          : null;
+        return { owed, needsYou };
       });
       await dispatchMessageEvent(owed);
 
@@ -1505,9 +1531,14 @@ export function registerThreadsRoutes(app: HubHono): void {
         messageId: msgId,
         userId,
         agentUserId: ctxAgentUserId,
-        kind: body.kind,
         sessionPost: Boolean(sessionPost),
       });
+      // After the mentions, so one person hears once about this post.
+      if (needsYou) {
+        const { dispatchNeedsYou } =
+          await import("../../../services/focus-sessions/needs-you-raised.js");
+        await dispatchNeedsYou(needsYou);
+      }
 
       // THE ANSWER LOOP: a HUMAN key's post (never an agent's) may be the
       // session owner answering an agent's open question in its room — the

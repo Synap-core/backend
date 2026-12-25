@@ -71,6 +71,7 @@ export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
 export * from "./utils/api-usage.js";
 export * from "./utils/server-faults.js";
+export * from "./utils/perf-report.js";
 export * from "./utils/listable-entity.js";
 export * from "./utils/grant-read-hook.js";
 export * from "./utils/exposure-policy-settings.js";
@@ -299,6 +300,7 @@ export {
   ensureTeamMemberRoleProfile,
   RETIRED_PROFILE_PROPERTIES,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,
@@ -306,6 +308,12 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
+export {
+  NEEDED_SYSTEM_STATES,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
+  neededSystemStateKeys,
+  lostNeededStates,
+} from "./utils/system-needs.js";
 export {
   systemLifecycleKeyIn,
   systemLifecycleKeys,
@@ -398,6 +406,7 @@ export {
   upsertPack,
   removePack,
   withPack,
+  firstInstallMark,
   isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
@@ -454,19 +463,80 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
+  type HeldForAdmin,
+  ownKind,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
-export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
+export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
+export {
+  FORMER_NAMES_MAX,
+  VIEW_NAME_STAMP_KEY,
+  TEMPLATE_ITEMS_MAX,
+  decideTemplateName,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  templateNameKey,
+  templateNamesOffered,
+  viewNameStamp,
+  type TemplateNameChange,
+} from "./utils/template-item-name.js";
+export {
+  TemplateNameMovedError,
+  applyTemplateNames,
+  readTemplateNames,
+  rememberDeclinedItems,
+  stampTemplateNames,
+  type TemplateNames,
+  type TemplateNamesSource,
+} from "./utils/template-names.js";
+export {
+  accessKey,
+  addTemplateGiven,
+  AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
+  answerTemplateItems,
+  carryFormerNames,
+  hasTemplateRecord,
+  recordIsWhole,
+  TEMPLATE_RECORD_KINDS,
+  nextTemplateGiven,
+  leftSays,
+  recordTemplateGiven,
+  saidNoTo,
+  saysPrint,
+  undatedNos,
+  templateItemChoiceId,
+  templateItemKey,
+  templateTextPrint,
+  templateWaits,
+  type TemplateGiven,
+  type TemplateItemLeft,
+  type TemplateItemsSeen,
+} from "./utils/template-given.js";
 export {
   readRequiredLinkMark,
   withRequiredLinkMark,
   type RequiredLinkMark,
 } from "./utils/required-link-mark.js";
 export {
+  leaveOutDeletedTypes,
+  restorableType,
+  restoreDeletedType,
+  leftOutItems,
+  sayLeftOut,
+  withoutAutomationsOn,
+  type LeftOutItems,
+  type LeftOutOfInstall,
+} from "./utils/leave-out-deleted-types.js";
+export {
   resolveProfileForApply,
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   type ProfileApplyResolution,
   type ProfileRetirement,
@@ -529,6 +599,7 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
+  listUndeliveredTransitionsOf,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
@@ -542,6 +613,7 @@ export {
   freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
+  undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -572,10 +644,14 @@ export {
   supersedeObservationKey,
   findObservationCopy,
   lockLegacyObservationKey,
-  findObservationCopyOfUser,
+  observationCopiesOfUser,
   recordObservationCopy,
   observationTrustRank,
   actingTrustWhere,
+  isPodRecordedFact,
+  isProducerGrant,
+  podRecordedWhere,
+  PRODUCER_KEY_STAMP,
   observationTrustClass,
   OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
@@ -670,6 +746,7 @@ export {
   type SetRunStatusResult,
 } from "./services/lifecycle/run-status.js";
 export {
+  PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
   type AutomationStatusWriter,

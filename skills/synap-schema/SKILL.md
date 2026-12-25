@@ -33,7 +33,7 @@ You extend a user's Synap pod schema: new entity profiles, new properties on exi
 
 ## Apps are views of pod state
 
-Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from the declared lifecycle of the kind and from the playbook bound to the entity, and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it. Load `rules/apps-are-views-of-pod-state` (founder, 6 Nov 2026).
+Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from the declared lifecycle of the kind and from the playbook bound to the entity, and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it.
 
 ## Before you touch anything
 
@@ -180,7 +180,7 @@ A **role (facet) is a hat on any entity kind**, not only person/company. `applic
 | 4   | A true **subtype** with its own fields and life                                              | Child kind: `define_kind` with `parentProfileSlug` of the closest parent                                                                                      | A disconnected top-level kind                                            |
 | 5   | A **relationship-with-a-life** (buyer × seller × price × stage, independent of either party) | Own kind (the **deal precedent**). New slug if CRM `deal` is a _sales pipeline_ and this is not that. Overlay if it **is** the same kind in another workspace | Twin slug `deal`; JSON arrays of prices on the thing; Finding-per-scrape |
 | 6   | A **stage** inside a domain                                                                  | Status field + view                                                                                                                                           | A workspace per stage                                                    |
-| 7   | A **domain** (owns kinds + own team + automations + stable)                                  | Four-test → `agent-os` / template                                                                                                                             | A workspace for a project, a hat, or a shopping list                     |
+| 7   | A **main thing** with its own states and no home yet                                         | The space test → `agent-os` / template                                                                                                                        | A workspace for a project, a hat, or a shopping list                     |
 | 8   | None of the above                                                                            | `define_kind` (pod-wide default)                                                                                                                              | Silent invent                                                            |
 
 Same **kind** across workspaces: **one profile**, overlays for extra fields, optional `entityScope: pod` (pod-admin) so instances are not trapped. Never a second profile with the same name.
@@ -382,12 +382,12 @@ app-bases main publishes them).
 
 Search for this chapter by the field you are holding, not by the word "intent":
 
-| Field             | Lives on                                                           | Means                                                                           |
-| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `intent`          | a **skill** in a capability definition; a `ToolVerb` catalog entry | what ONE verb does                                                              |
-| `provides`        | a **capability template**                                          | every intent the whole PACK serves — must equal the `intent` its skills declare |
-| `taskIntents`     | a **workspace template**                                           | what the SPACE needs the pod to be able to do                                   |
-| `tools`         | a **playbook**                                                     | what a RUN may use, "only these" (intents, run tools, capabilities; `requiredIntents` is folded into it)|
+| Field         | Lives on                                                           | Means                                                                                                    |
+| ------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `intent`      | a **skill** in a capability definition; a `ToolVerb` catalog entry | what ONE verb does                                                                                       |
+| `provides`    | a **capability template**                                          | every intent the whole PACK serves — must equal the `intent` its skills declare                          |
+| `taskIntents` | a **workspace template**                                           | what the SPACE needs the pod to be able to do                                                            |
+| `tools`       | a **playbook**                                                     | what a RUN may use, "only these" (intents, run tools, capabilities; `requiredIntents` is folded into it) |
 
 All four are validated against this ONE vocabulary, so a workspace and a playbook
 cannot be spelled from two different lists.

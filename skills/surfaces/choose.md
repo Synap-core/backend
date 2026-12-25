@@ -13,7 +13,9 @@
 
 **Tie-breakers.** Internal and mostly text → Document. Numbers that change → Bento. Audience outside the pod → HTML artifact. Unfinished thinking → Whiteboard. Read once → Document; watched every day → Bento. Who builds it (a person or you) never changes the body.
 
-**Reports**: write the report as a Document first (pod skill `reports/markdown-first`); when it goes outside, generate its HTML artifact from it.
+**Reports**: write the report as a Document first; when it goes outside, generate its HTML artifact from it.
+
+**Before a whiteboard**, load `system/surfaces/make-a-board`. **"Show me how this works"**: load `system/surfaces/explain-a-flow`.
 
 **Decks**: "pitch deck for investors" is an HTML artifact deck (one page per slide), attached to the project it is for, its colours from the brand kit. When the person wants to co-edit it live, it is a whiteboard whose artboards a presenter plays.
 

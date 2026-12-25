@@ -75,9 +75,11 @@ import { isUuid } from "@synap-core/types/property-render";
 import {
   BODY_PENDING,
   IMPORT_PROVENANCE_PROPERTIES,
+  IMPORT_SOURCE_PROPERTY,
   movedFilePatch,
   type ImportedEntityNow,
   type ReimportChangedRow,
+  type ReimportMovedRow,
 } from "./import-stable-identity.js";
 import { podHoldsFileText } from "./quality-report.js";
 
@@ -108,6 +110,11 @@ export interface ImportIdentityPlan {
   linkedBySignal: ImportIdentityDecision[];
   matchedByName: ImportIdentityDecision[];
   separate: ImportIdentityDecision[];
+  /**
+   * Rows linked to the record their file was before it moved (rule 4), every
+   * one of them: what the re-run's `moved` counts (`withIdentityMoves`).
+   */
+  moved: ReimportMovedRow[];
 }
 
 /** Signal type → normalized value, from an entity's own properties. */
@@ -297,6 +304,12 @@ export function planImportIdentities(args: {
    * as moved (rule 4).
    */
   fileHashByPath?: ReadonlyMap<string, string>;
+  /**
+   * A vault run's source (its source root id). Its lists filter on it, so a
+   * file's note linked to a pod record puts it on that record too, when it
+   * carries none (an earlier source's lists keep theirs).
+   */
+  sourceKey?: string;
 }): ImportIdentityPlan {
   const operations: Array<CompositeProposalOperation | null> = [
     ...args.operations,
@@ -310,6 +323,7 @@ export function planImportIdentities(args: {
     linkedBySignal: [],
     matchedByName: [],
     separate: [],
+    moved: [],
   };
   /** What a later row of the same kind and name can match. */
   type Earlier =
@@ -379,9 +393,20 @@ export function planImportIdentities(args: {
       let patch: Record<string, unknown> = {
         ...missingProperties(op.properties, pod.properties),
         ...baselineForLinked(op.properties, pod.properties),
+        ...(args.sourceKey &&
+        source !== undefined &&
+        isEmptyPropertyValue(pod.properties[IMPORT_SOURCE_PROPERTY])
+          ? { [IMPORT_SOURCE_PROPERTY]: args.sourceKey }
+          : {}),
       };
       if (moved && moved.pod.id === pod.id) {
         decision.reason = `moved from ${moved.path}`;
+        plan.moved.push({
+          path: source!,
+          entityId: pod.id,
+          title: pod.title,
+          from: moved.path,
+        });
         // Same text: the body is left out of the comparison.
         const { content: _body, ...properties } = op.properties ?? {};
         const next = movedFilePatch(
@@ -599,16 +624,22 @@ export function summarizeIdentities(
 ): ImportIdentitiesSummary {
   const pod = (list: ImportIdentityDecision[]) =>
     list.filter((d) => d.target && isUuid(d.target));
+  // A moved file was matched on its identical text, not its name alone; it is
+  // said as moved (`plan.moved`).
+  const movedIds = new Set(plan.moved.map((m) => m.entityId));
+  const byName = pod(plan.matchedByName).filter(
+    (d) => !movedIds.has(d.target!)
+  );
   const inFile = [...plan.linkedBySignal, ...plan.matchedByName].filter(
     (d) => !d.target || !isUuid(d.target)
   );
   return {
     linkedBySignal: pod(plan.linkedBySignal).length,
-    matchedByName: pod(plan.matchedByName).length,
+    matchedByName: byName.length,
     foldedInFile: inFile.length,
     separate: plan.separate.length,
     rows: {
-      matchedByName: pod(plan.matchedByName).slice(0, IDENTITY_LIST_CAP),
+      matchedByName: byName.slice(0, IDENTITY_LIST_CAP),
       separate: plan.separate.slice(0, IDENTITY_LIST_CAP),
       linkedBySignal: pod(plan.linkedBySignal).slice(0, IDENTITY_LIST_CAP),
     },

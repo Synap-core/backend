@@ -11,6 +11,10 @@ import { events } from "./events.js";
 import { workspaces } from "./workspaces.js";
 import { apiKeys } from "./api-keys.js";
 
+/** The services an inbound source can belong to (0577). */
+export const INBOUND_SOURCE_SERVICES = ["github"] as const;
+export type InboundSourceService = (typeof INBOUND_SOURCE_SERVICES)[number];
+
 export const WEBHOOK_DIRECTIONS = ["outbound", "inbound"] as const;
 export type WebhookDirection = (typeof WEBHOOK_DIRECTIONS)[number];
 
@@ -60,6 +64,14 @@ export const webhookSubscriptions = pgTable("webhook_subscriptions", {
    * by the inbound door. Never returned by any door.
    */
   secretRef: text("secret_ref"),
+  /**
+   * The service an INBOUND source belongs to (0577): `github` = its
+   * deliveries are typed by the map the GitHub package declares, as facts in
+   * the source's space (`services/github/github-webhook-delivery.ts`). NULL =
+   * a plain source (its deliveries only fire automations). Set only by the
+   * pod-admin source doors.
+   */
+  service: text("service").$type<InboundSourceService>(),
   active: boolean("active").default(true).notNull(),
   retryConfig: jsonb("retry_config").default({ maxRetries: 3 }),
   createdAt: timestamp("created_at", { withTimezone: true })

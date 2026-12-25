@@ -25,12 +25,17 @@ const PR = "d4b84ad8-6fbe-4c09-9cee-5715be1637d9";
 const q = (s: string) => new URLSearchParams(s);
 
 describe("scopeOf", () => {
+  it("a space's update, read by its owner, keeps the reader's own nav", () => {
+    expect(scopeOf(`/workspaces/${WS}/updates/crm`, null)).toBeNull();
+    expect(lensOf(`/workspaces/${WS}/updates/crm`)).toBeNull();
+  });
+
   it("is the space on its page and below it, the project on its page", () => {
     expect(scopeOf(`/workspaces/${WS}`, q(""))).toEqual({
       kind: "workspace",
       id: WS,
     });
-    expect(scopeOf(`/workspaces/${WS}`, q("tab=members"))).toEqual({
+    expect(scopeOf(`/workspaces/${WS}`, q("tab=extensions"))).toEqual({
       kind: "workspace",
       id: WS,
     });
@@ -182,7 +187,7 @@ describe("activeRowKey", () => {
     expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=overview"))).toBe(
       "settings"
     );
-    expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=members"))).toBe(
+    expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=extensions"))).toBe(
       "settings"
     );
     // An old map link shows the Home, where the map is now.
@@ -321,7 +326,7 @@ describe("lensOf: the place the top bar names (design note 39964291)", () => {
   });
 
   it("is the space on its page", () => {
-    expect(lensOf(`/workspaces/${WS}`, q("tab=members"))).toEqual({
+    expect(lensOf(`/workspaces/${WS}`, q("tab=extensions"))).toEqual({
       projectId: null,
       spaceId: WS,
     });

@@ -20,15 +20,6 @@
   "app/(admin)/security/_lib/secrets-section.tsx": {
     "color": 1
   },
-  "app/(admin)/workspaces/[id]/_lib/api-keys-tab.tsx": {
-    "color": 1
-  },
-  "app/(admin)/workspaces/[id]/_lib/governance-rules-panel.tsx": {
-    "color": 1
-  },
-  "app/(admin)/workspaces/[id]/_lib/members-tab.tsx": {
-    "color": 1
-  },
   "app/_lib/access/holder-stack.tsx": {
     "radius": 1
   },

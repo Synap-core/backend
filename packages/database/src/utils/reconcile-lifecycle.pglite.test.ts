@@ -60,8 +60,11 @@ vi.mock("../client-pg.js", async () => {
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
-import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
-import { lifecycleRefusalLines } from "./lifecycle-convergence.js";
+import {
+  reconcileWorkspaceFromDefinition,
+  type ReconcileOptions,
+} from "./reconcile-workspace-from-definition.js";
+import { layerOneUnconvergedLines } from "./lifecycle-convergence.js";
 import { ProfileResolutionService } from "../services/profile-resolution-service.js";
 import { buildStoredConstraints } from "./property-enum.js";
 
@@ -158,11 +161,17 @@ beforeEach(async () => {
   );
 });
 
-const reconcile = (profiles: CatalogProfile[]) =>
+const reconcile = (
+  profiles: CatalogProfile[],
+  opts: Partial<ReconcileOptions> = {}
+) =>
   reconcileWorkspaceFromDefinition({
     workspaceId: WS,
     userId: USER,
     definition: { profiles } as never,
+    // An update a person accepted; what a start does is said where it differs.
+    accepted: "update",
+    ...opts,
   });
 
 async function lifecycleOf(slug: string) {
@@ -262,6 +271,7 @@ describe("reconcile declares the catalog lifecycle", () => {
         workspaceId,
         userId: USER,
         definition: { profiles } as never,
+        accepted: "update",
       });
     /** Every campaign-status def of the kind, linked or not; WS's first. */
     const statusDefs = async () =>
@@ -434,7 +444,7 @@ describe("reconcile declares the catalog lifecycle", () => {
     expect(report.properties.lifecycles?.kept).toEqual([
       { profile: "task", property: "task-status", existing: "status" },
     ]);
-    expect(lifecycleRefusalLines(report)).toEqual([]);
+    expect(layerOneUnconvergedLines(report)).toEqual([]);
   });
 });
 
@@ -483,6 +493,23 @@ describe("reconcile fills the template's initial status", () => {
     // Converged: a third apply writes nothing.
     const again = await reconcile([design("draft")]);
     expect(again.properties.lifecycles?.initial).toBeUndefined();
+  });
+
+  it("a pod start changes neither the path nor the first status of a type the space has: both wait", async () => {
+    const { lifecycle: _lc, ...before } = design();
+    await reconcile([before as CatalogProfile]);
+    const start = await reconcile([design()], { accepted: undefined });
+    // Its states get the path's categories: a change of its own.
+    expect(start.waiting).toEqual([
+      'States of "Status" (Design)',
+      'The path of "Design"',
+    ]);
+    expect(await lifecycleOf("ui-design")).toBeNull();
+
+    await reconcile([design()]);
+    const next = await reconcile([design("draft")], { accepted: undefined });
+    expect(next.waiting).toEqual(['The first status of "Design": draft']);
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
   });
 
   it("an initial status already set (a person's choice) is kept", async () => {

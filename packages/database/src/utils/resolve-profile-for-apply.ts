@@ -53,6 +53,9 @@ export interface ProfileRetirement {
   mergedInto?: string;
 }
 
+/** The reason `ProfileRepository.delete` writes: a person deleted the type. */
+export const DELETED_BY_A_PERSON = "deleted";
+
 /**
  * Read a row's tombstone. Any non-null object under `ui_hints.retired` counts —
  * a malformed tombstone fails CLOSED (never revived), because reviving is the
@@ -80,6 +83,8 @@ export interface ProfileApplyResolution {
   profile: Profile | null;
   /** An existing profile was resolved and shared into this workspace. */
   reused: boolean;
+  /** The reused row was deleted here, and this call brings it back. */
+  revived?: true;
   /** An existing workspace-scoped profile was PROMOTED to shared to share it. */
   promoted: boolean;
   /**
@@ -147,6 +152,15 @@ export interface ProfileApplyResolution {
    * `shared` create would hit the very unique index we just stepped around.
    */
   createScope: string;
+  /**
+   * Only with `existing: "leave"`: an active same-slug kind or role exists and
+   * this space cannot use it. Nothing was written and nothing is returned: the
+   * caller MUST skip the profile (no create, no overlay) and report it.
+   *   • `not-in-this-space`  — shared, but not with this space (never was, or
+   *                            a person took it away).
+   *   • `limited-to-a-space` — it belongs to another space only.
+   */
+  leftOut?: "not-in-this-space" | "limited-to-a-space";
 }
 
 const normalizeKind = (k?: string | null): "kind" | "role" =>
@@ -184,6 +198,18 @@ export async function resolveProfileForApply(
     /** The user performing the apply (owner floor for multi-user promotion safety). */
     actorUserId: string;
     dryRun?: boolean;
+    /**
+     * What to do with a kind or role that EXISTS and this space cannot use.
+     * `"share"` (default): a person is creating the space, or installing onto
+     * it, so it is shared with it. `"leave"`: a template is re-applied to a
+     * space that exists, and never widens who can use an existing object.
+     */
+    existing?: "share" | "leave";
+    /**
+     * With `"leave"`: the profiles the same pass created. They are not
+     * "existing" yet, so another space of the pass still gets them.
+     */
+    createdInPass?: ReadonlySet<string>;
   }
 ): Promise<ProfileApplyResolution> {
   const base: ProfileApplyResolution = {
@@ -196,6 +222,8 @@ export async function resolveProfileForApply(
     deferredReason: null,
     createScope: opts.declaredScope,
   };
+  const leaves = (existing: Profile): boolean =>
+    opts.existing === "leave" && !opts.createdInPass?.has(existing.id);
   /**
    * A deferred promotion means the caller CREATES — and it must create at
    * `workspace` scope, never at the declared `shared`/`system` scope: the slug's
@@ -277,6 +305,14 @@ export async function resolveProfileForApply(
       canonical.scope === ProfileScope.SHARED ||
       canonical.scope === ProfileScope.SYSTEM
     ) {
+      if (
+        canonical.scope === ProfileScope.SHARED &&
+        leaves(canonical) &&
+        !(await profileRepo.getGrantedWorkspaces(canonical.id)).includes(
+          opts.workspaceId
+        )
+      )
+        return { ...base, leftOut: "not-in-this-space" };
       // NOT swallowed — for a `shared` canonical this grant is the whole reuse
       // (same reasoning as the pod-wide reuse branch).
       if (!opts.dryRun) {
@@ -338,7 +374,7 @@ export async function resolveProfileForApply(
       const revived = opts.dryRun
         ? { ...holder, isActive: true }
         : await profileRepo.reactivate(holder.id);
-      return { ...base, profile: revived, reused: true };
+      return { ...base, profile: revived, reused: true, revived: true };
     };
 
   const defer = async (
@@ -490,6 +526,9 @@ export async function resolveProfileForApply(
     existing.scope === ProfileScope.SHARED ||
     existing.scope === ProfileScope.SYSTEM
   ) {
+    // Not accessible here (step 1), so the grant below would be NEW access.
+    if (existing.scope === ProfileScope.SHARED && leaves(existing))
+      return { ...base, leftOut: "not-in-this-space" };
     if (!opts.dryRun) {
       // NOT SWALLOWED — this grant is the whole reuse. We reached here because
       // step 1 proved the profile is NOT accessible from this workspace, and a
@@ -525,6 +564,7 @@ export async function resolveProfileForApply(
     existing.workspaceId &&
     existing.userId === opts.actorUserId
   ) {
+    if (leaves(existing)) return { ...base, leftOut: "limited-to-a-space" };
     // Can the slug's pod-wide seat actually be taken? `profiles_slug_system_shared_uniq`
     // is `(slug) WHERE scope IN ('system','shared')` with NO `is_active` predicate,
     // and `delete()` is a SOFT delete — so a soft-deleted shared row is invisible

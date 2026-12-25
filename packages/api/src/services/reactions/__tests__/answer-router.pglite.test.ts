@@ -74,6 +74,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
@@ -148,6 +151,7 @@ import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   ANSWER_ROUTER_REACTION_ID,
   BLOCKED_RUN_ASK_REACTION_ID,
@@ -209,6 +213,7 @@ beforeAll(async () => {
   // The rules' effects, as apps/api registers them at boot.
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
+  registerReactionEffect(quietRoomReactionEffect);
 }, 180_000);
 
 /** Each kind's REAL code, kept before the spies replace it. */

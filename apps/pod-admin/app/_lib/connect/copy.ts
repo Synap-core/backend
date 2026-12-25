@@ -19,6 +19,7 @@ export const en = {
   "reconnect.why":
     "Synap’s access to your {service} account expired or was turned off. Sign in again to use it.",
   "connected.line": "Your {service} account is connected.",
+  "connected.manage": "Manage your {service} account",
   "waiting.mark": "Signing in",
   "waiting.line": "Waiting for your {service} sign-in…",
   "waiting.why":
@@ -44,6 +45,10 @@ export const en = {
   "noBroker.why":
     "Connecting {service} needs this pod’s account connections set up first.",
   "noBroker.who": "Ask a pod admin to set it up.",
+  "codeHost.notConnected.why":
+    "Your {service} account is not connected. You sign in to {service} on its own page, then come back here.",
+  "start.refused.codeHostNotConfigured":
+    "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
   "notOffered.mark": "Not offered",
   "notOffered.line": "{service} can’t be connected on this pod yet.",
   "notOffered.member": "Ask a pod admin to add it.",
@@ -72,6 +77,7 @@ export const fr: Catalog<typeof en> = {
   "reconnect.why":
     "L’accès de Synap à votre compte {service} a expiré ou a été coupé. Reconnectez-vous pour l’utiliser.",
   "connected.line": "Votre compte {service} est connecté.",
+  "connected.manage": "Gérer votre compte {service}",
   "waiting.mark": "Connexion en cours",
   "waiting.line": "En attente de votre connexion à {service}…",
   "waiting.why":
@@ -99,6 +105,10 @@ export const fr: Catalog<typeof en> = {
   "noBroker.why":
     "Connecter {service} demande d’abord de configurer les connexions de comptes de ce pod.",
   "noBroker.who": "Demandez à un admin du pod de le configurer.",
+  "codeHost.notConnected.why":
+    "Votre compte {service} n’est pas connecté. Vous vous connectez à {service} sur sa propre page, puis vous revenez ici.",
+  "start.refused.codeHostNotConfigured":
+    "{service} n’est pas encore configuré sur ce pod. Un admin du pod le configure.",
   "notOffered.mark": "Non proposé",
   "notOffered.line": "{service} ne peut pas encore être connecté sur ce pod.",
   "notOffered.member": "Demandez à un admin du pod de l’ajouter.",

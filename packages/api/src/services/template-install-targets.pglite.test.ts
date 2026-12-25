@@ -89,7 +89,10 @@ vi.mock("./template-apply/index.js", () => ({
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "./applied-package-version.js";
-import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import {
+  __forgetTemplateBodiesForTest,
+  resolveWorkspaceTemplate,
+} from "./capabilities/resolve-workspace-template.js";
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";
 import { ExtensionOffError } from "./extension-off.js";
 import { materializeWorkspaceCore } from "./workspace-materialization-service.js";
@@ -203,6 +206,8 @@ beforeEach(async () => {
     `delete from cp_catalog_cache; delete from workspaces; delete from workspace_members;`
   );
   served.clear();
+  // Every fixture is served as version `h-row`, whatever it holds.
+  __forgetTemplateBodiesForTest();
   h.reconciled.length = 0;
 });
 
@@ -259,14 +264,15 @@ describe("a pack, as the catalog serves it, never gets its own space (D8)", () =
     expect(await liveSpaces("own-space")).toEqual([core.workspaceId]);
   });
 
-  it("the row's tags change neither the template's version nor its content hash", async () => {
+  it("the row's name and tags change neither the template's version nor its content hash", async () => {
     const body = await publish("the-pack", ["suite", "company"], ON_BASE);
 
     const resolved = await resolveWorkspaceTemplate("the-pack");
 
-    // Reachability first: the tags did arrive.
+    // Reachability first: they did arrive (`publish` names a row by its slug).
     expect(resolved?.packageDefinition._meta).toEqual({
       slug: "the-pack",
+      name: "the-pack",
       tags: ["suite", "company"],
     });
     expect(resolved?.version).toBe("h-row");

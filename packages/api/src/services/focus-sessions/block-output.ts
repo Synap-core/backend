@@ -56,8 +56,13 @@ import {
   findUnreachableOutputRefs,
   unreachableOutputRefError,
 } from "./assert-output-ref-visible.js";
-import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
-import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
+import {
+  deriveSlotKeys,
+  findSlotIndex,
+  slotRefAt,
+  stampTargets,
+  type SlotRef,
+} from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 import { reconcileOwedSince } from "./update-session.js";
 import {
@@ -69,7 +74,7 @@ import {
   guidanceForBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { archivedAnswerHistory } from "./answer-history.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import {
@@ -89,6 +94,8 @@ import {
   foldedMessage,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -96,6 +103,7 @@ import {
   readAskCost,
   readBlockAskContext,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
   DECLINED_REASK_MESSAGE,
@@ -292,7 +300,7 @@ async function loadSlot(
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   // KEY first, then the label (`findSlotIndex`) — `expectedLabel` may carry
-  // either. Every stamp below then addresses the slot by its STORED label.
+  // either. Every stamp below then addresses THAT slot (`slotRefAt`).
   const slot = outputs[findSlotIndex(outputs, expectedLabel)];
   if (!slot) return { ok: false, result: { status: "unknown_label" } };
   if (slot.status === "done") {
@@ -316,6 +324,9 @@ export async function blockExpectedOutput(
   );
   if (!loaded.ok) return loaded.result;
   const { slot } = loaded;
+  // The slot the door picked, by key: every stamp below hits THIS one, never a
+  // namesake (labels are not unique).
+  const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
   // A deadline already past is refused here as at every write door: "overdue"
   // is P0, whose push breaks through Focus (review 5 Nov 2026).
@@ -433,6 +444,7 @@ export async function blockExpectedOutput(
   // facts that make this question a commitment (never parked or folded), and
   // the asking agent's asks today (the fold's day cap holds here too).
   const askContext = await readBlockAskContext({
+    userId: params.userId,
     sessionId: params.sessionId,
     agentUserId: params.agentUserId ?? null,
     slot: {
@@ -459,6 +471,7 @@ export async function blockExpectedOutput(
   // The ask AS POSED, owed in the stamp's own transaction (`oweSlotsAsked`):
   // the answer's hand-back clears it from the slot, its record stays.
   let askedOwed: OwedEvent[] = [];
+  let needsYouOwed: OwedEvent | null = null;
   // ONE CARD PER QUESTION: judged UNDER the lock, on the slot as it would be
   // stamped, against the session's other open questions. An agent only (a
   // person handing themselves a card is not asking twice); re-blocking a slot
@@ -471,7 +484,7 @@ export async function blockExpectedOutput(
       found.twin = undefined;
       const blocked = stampBlocked(
         current,
-        slot.label,
+        slotRef,
         params.blockedReason,
         params.why,
         undefined,
@@ -481,16 +494,14 @@ export async function blockExpectedOutput(
       );
       // Its `resolvesWhen`, vetted above: the question's Wait is born with
       // the hand-over (`oweSlotTransitions` → `bindAskWaits`).
+      const lifeAt = findSlotIndex(blocked, slotRef);
       const stampedSlots = stampLife
-        ? blocked.map((o) =>
-            normalizeExpectedLabel(o.label) ===
-            normalizeExpectedLabel(slot.label)
-              ? { ...o, resolvesWhen: stampLife }
-              : o
+        ? blocked.map((o, i) =>
+            i === lifeAt ? { ...o, resolvesWhen: stampLife } : o
           )
         : blocked;
       if (params.agentUserId) {
-        const at = findSlotIndex(current, slot.label);
+        const at = findSlotIndex(current, slotRef);
         const self = current[at];
         if (self && !isOpenQuestionSlot(self)) {
           found.twin = openTwinQuestion(current, stampedSlots[at]!, self);
@@ -524,6 +535,22 @@ export async function blockExpectedOutput(
           after: slots.after,
           agentUserId: params.agentUserId ?? null,
         });
+        // Told once per session window, never for an ask filed parked,
+        // folded or merged into another card. Diffed on the locked slots, so
+        // re-blocking a slot that was already theirs is not a new hand-off.
+        const silent = [
+          ...parkedBeforeFiling(slots.before, slots.after),
+          ...foldedBeforeFiling(slots.before, slots.after),
+          ...mergedIntoAccessRequestBeforeFiling(slots.before, slots.after),
+        ];
+        if (silent.length === 0) {
+          needsYouOwed = await oweSessionNeedsYou(tx, {
+            sessionId: params.sessionId,
+            byAgent: !!params.agentUserId,
+            agentUserId: params.agentUserId,
+            reason: { kind: "slots", ...slots },
+          });
+        }
       },
     }
   );
@@ -576,36 +603,13 @@ export async function blockExpectedOutput(
     lockedBefore,
     lockedAfter
   ).map(mergedIntoAccessRequestMessage);
+  // Merged into another session's ask (check 1d): that card, not this.
+  const joined = mergedIntoOpenAskBeforeFiling(lockedBefore, lockedAfter);
+  mergedAdvice.push(...joined.map(mergedIntoOpenAskMessage));
+  await recheckMergedAsks(joined.map((j) => j.into));
 
-  // AFTER the stamp: tell the person (once per session window) that an agent
-  // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
-  // a slot that was already theirs is not a second hand-off.
-  if (
-    parkedAdvice.length === 0 &&
-    foldedAdvice.length === 0 &&
-    mergedAdvice.length === 0
-  )
-    await notifySessionNeedsYou({
-      sessionId: params.sessionId,
-      byAgent: !!params.agentUserId,
-      agentUserId: params.agentUserId,
-      reason: {
-        kind: "slots",
-        before: [slot],
-        after: [
-          {
-            ...slot,
-            owner: "human",
-            blockedReason: params.blockedReason,
-            ...(params.why?.trim() ? { why: params.why.trim() } : {}),
-            // The ask as stamped: the push builds its lock-screen quick answer
-            // (and the fingerprint it answers against) from it. Without it a
-            // typed ask pushed as a bare "open the app".
-            ...(params.ask ? { ask: params.ask } : {}),
-          },
-        ],
-      },
-    });
+  // The hand-off, owed with the stamp above: the person is told.
+  await dispatchNeedsYou(needsYouOwed);
 
   // THE QUESTION ENVELOPE (A3, `file-ask.ts`): what else a full question
   // carries, said to the agent that asked it (a system cause names its own),
@@ -696,16 +700,14 @@ export async function unblockExpectedOutput(
   );
   if (!loaded.ok) return loaded.result;
   const { slot } = loaded;
+  const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
   const locked: { before?: ExpectedOutput } = {};
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
-      const wanted = normalizeExpectedLabel(slot.label);
-      locked.before = current.find(
-        (o) => normalizeExpectedLabel(o?.label) === wanted
-      );
-      return stampUnblocked(current, slot.label);
+      locked.before = current[findSlotIndex(current, slotRef)];
+      return stampUnblocked(current, slotRef);
     },
     {
       actor: workUnitActorOf(params.userId, null),
@@ -794,7 +796,7 @@ export function handOverStamped(
  */
 export function stampBlocked(
   outputs: ExpectedOutput[],
-  label: string,
+  target: string | SlotRef,
   blockedReason: BlockedReason,
   why?: string | null,
   now: Date = new Date(),
@@ -809,11 +811,11 @@ export function stampBlocked(
   /** What the answer unblocks; `undefined` keeps a stored line. */
   unblocks?: string
 ): ExpectedOutput[] {
-  const wanted = normalizeExpectedLabel(label);
+  const hit = stampTargets(outputs, target);
   const trimmed = (why ?? "").trim();
   const unblocking = (unblocks ?? "").trim();
-  return outputs.map((o) => {
-    if (normalizeExpectedLabel(o.label) !== wanted) return o;
+  return outputs.map((o, i) => {
+    if (!hit.has(i)) return o;
     // Spread, never re-list: a field added to `ExpectedOutput` tomorrow rides
     // through here untouched instead of being silently dropped.
     const withRef: ExpectedOutput = { ...o };
@@ -868,12 +870,12 @@ export function stampBlocked(
  */
 export function stampUnblocked(
   outputs: ExpectedOutput[],
-  label: string,
+  target: string | SlotRef,
   opts: { keepBlocker?: boolean } = {}
 ): ExpectedOutput[] {
-  const wanted = normalizeExpectedLabel(label);
-  return outputs.map((o) => {
-    if (normalizeExpectedLabel(o.label) !== wanted) return o;
+  const hit = stampTargets(outputs, target);
+  return outputs.map((o, i) => {
+    if (!hit.has(i)) return o;
     const {
       owner: _owner,
       blockedReason: _blockedReason,

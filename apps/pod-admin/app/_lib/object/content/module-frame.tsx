@@ -77,6 +77,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
+import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
 import { useFrameNarrow } from "./use-frame-narrow";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
@@ -101,11 +102,12 @@ import {
   type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
+import type { PageStarts } from "./page-starts";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
-import { useFillHeight } from "./fill-height";
+import { FillRegionContext, useFillHeight } from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -283,6 +285,12 @@ export function createModuleFrameHost(options: {
    */
   pageInit?: CellFramePageInit | null;
   /**
+   * The HTML pages this browser does not start by itself, and where the notes
+   * of a page's start go: ONLY for Synap's own board (`keepsPageStarts`).
+   * Absent: the frame is told of none and its notes go nowhere.
+   */
+  pageStarts?: PageStarts;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -324,6 +332,11 @@ export function createModuleFrameHost(options: {
     },
     init: (): Omit<CellFrameInitContext, "sdkVersion"> => {
       const narrow = options.narrow?.();
+      const about: Pick<CellFrameInitContext, "filters"> = options.context
+        ?.value
+        ? surfaceContextInitFields(options.context.value)
+        : hostFiltersOf(identity);
+      const held = options.pageStarts?.held() ?? {};
       return {
         workspaceId: lens.workspaceId ?? "",
         workspaceScope,
@@ -336,9 +349,10 @@ export function createModuleFrameHost(options: {
         // The context carries the host's filters (`withHostFilters`). A frame
         // with no anchor has no context: its filters ride alone, or a cell
         // that reads only them (the room's `channelId`) opens on nothing.
-        ...(options.context?.value
-          ? surfaceContextInitFields(options.context.value)
-          : hostFiltersOf(identity)),
+        ...about,
+        ...(Object.keys(held).length > 0
+          ? { filters: { ...about.filters, ...held } }
+          : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
       };
@@ -390,6 +404,7 @@ export function createModuleFrameHost(options: {
         }),
     on: {
       status: options.onStatus,
+      contextUpdate: options.pageStarts?.note,
       resize: options.onResize,
     },
   });
@@ -967,6 +982,7 @@ export function RendererSkeleton({
   const ref = useRef<HTMLDivElement | null>(null);
   // A filling skeleton takes the height its frame will: no jump on swap.
   const fillHeight = useFillHeight(ref, fill);
+  const stretch = useContext(FillRegionContext) && fill;
   useEffect(() => {
     if (!announce || !body) return;
     return body.busy();
@@ -979,8 +995,12 @@ export function RendererSkeleton({
       {...(speaks
         ? { role: "status", "aria-busy": true, "aria-label": label }
         : { "aria-hidden": true })}
-      style={{ height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }}
-      className="w-full rounded-lg bg-foreground/[0.05] shimmer-pulse"
+      style={
+        stretch
+          ? undefined
+          : { height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }
+      }
+      className={`w-full rounded-lg bg-foreground/[0.05] shimmer-pulse${stretch ? " h-full min-h-0 flex-1" : ""}`}
     />
   );
 }
@@ -1023,7 +1043,10 @@ export function ModuleSandbox({
   frameRef?: Ref<HTMLIFrameElement>;
   onLoad?: () => void;
   height?: number;
-  /** Shown full size: it fills the box the browser made full screen. */
+  /**
+   * It fills its box: the box the browser made full screen, or a bounded
+   * region's (`FillRegionContext`).
+   */
   full?: boolean;
   /**
    * The frame IS the page's body (a filling frame on the reader): no ring and
@@ -1091,6 +1114,7 @@ export function ModuleFrame({
   readOnly = false,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   code: string;
@@ -1178,6 +1202,8 @@ export function ModuleFrame({
   readOnly?: boolean;
   /** A page cell's place, for its init (`createModuleFrameHost`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`createModuleFrameHost`); a stable value. */
+  pageStarts?: PageStarts;
   /**
    * The host's search and stage filter on the view it draws (frame contract
    * 54). Kept OUT of the frame's identity: a change is posted to the running
@@ -1210,6 +1236,7 @@ export function ModuleFrame({
   const theme = frameTheme(resolvedTheme);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const themeCss = useThemeFrameCss();
   // A change of language remounts the console's pages (`ConsoleLocaleProvider`),
   // so the frame is rebuilt and reads the new one at its next init.
   const locale = useConsoleLocale();
@@ -1220,6 +1247,8 @@ export function ModuleFrame({
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
+  // In a bounded region the frame stretches: no height of its own.
+  const stretch = useContext(FillRegionContext) && fill;
   const fullSize = useFullSize();
   // What the cell draws (an entity, else a view) and its project's brand
   // (contract v3), read once: the srcdoc is built with the brand after it.
@@ -1376,6 +1405,7 @@ export function ModuleFrame({
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
+      ...(pageStarts ? { pageStarts } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1448,7 +1478,18 @@ export function ModuleFrame({
     readSurfaceKey,
     readOnly,
     pageInitKey,
+    pageStarts,
   ]);
+
+  // Leaving the board while a page starts is no freeze (`page-starts.ts`).
+  useEffect(() => {
+    if (!pageStarts) return;
+    window.addEventListener("pagehide", pageStarts.left);
+    return () => {
+      window.removeEventListener("pagehide", pageStarts.left);
+      pageStarts.left();
+    };
+  }, [pageStarts]);
 
   // A fresh start of the same cell: a new run of the frame.
   const restart = () => {
@@ -1487,12 +1528,12 @@ export function ModuleFrame({
   // might not have running).
   useFrameHotkeyDoor(frameRef, live, run);
 
-  // The reader switched theme: the running frame repaints itself (on its
+  // The mode or the theme changed: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
-    if (frame) postToFrame(frame, { type: "synap:theme", theme });
-  }, [theme]);
+    if (frame) postToFrame(frame, { type: "synap:theme", theme, themeCss });
+  }, [theme, themeCss, status]);
 
   // The reader's Retry: a fresh start, with its own one restart.
   const again = area.retrying(() => {
@@ -1597,7 +1638,7 @@ export function ModuleFrame({
       tabIndex={-1}
       role="group"
       aria-label={title}
-      className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={`flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40${stretch ? " min-h-0 flex-1" : ""}`}
       data-reads-wide={fill ? "" : undefined}
     >
       {/* The microphone the host lends it (frame contract 57): a child that
@@ -1625,7 +1666,7 @@ export function ModuleFrame({
           remounted, so the cell keeps its state and its bridge. */}
       <div
         ref={fullSize.boxRef}
-        className={`relative ${fullSize.isFull ? "h-full w-full bg-background" : ""}`}
+        className={`relative ${fullSize.isFull ? "h-full w-full bg-background" : ""}${stretch ? " min-h-0 flex-1" : ""}`}
       >
         {!near || contextWaits ? (
           (cover ?? (
@@ -1640,7 +1681,7 @@ export function ModuleFrame({
               title={title}
               srcDoc={srcDoc}
               height={fill ? fillHeight : (height ?? initialHeight)}
-              full={fullSize.isFull}
+              full={fullSize.isFull || stretch}
               bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}

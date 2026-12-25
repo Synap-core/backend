@@ -7,10 +7,16 @@
  * 128px tile, and a big empty placeholder tile on a card with nothing to draw.
  */
 import { Box } from "lucide-react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CardPreviewView, typeMark } from "./card-preview";
-import { GALLERY_GRID, GALLERY_TILE, GalleryCard } from "./gallery-card";
+import {
+  GALLERY_GRID,
+  GALLERY_MASONRY,
+  GALLERY_TILE,
+  GalleryCard,
+} from "./gallery-card";
 
 describe("GALLERY_GRID", () => {
   it("is a bounded auto-fill grid of at least 16rem, never a fixed column count", () => {
@@ -22,14 +28,14 @@ describe("GALLERY_GRID", () => {
     expect(GALLERY_GRID).not.toMatch(/\b(sm|md|lg|xl):grid-cols/);
   });
 
-  it("rows stay even by the grid's row stretch, never a fixed or min height", () => {
-    // `align-items` is left at its default (stretch), so a card must fill it.
-    expect(GALLERY_GRID).not.toMatch(/items-(start|center|end)/);
+  it("a card keeps its OWN height: no stretch to a taller neighbour in the row", () => {
+    // A real 3:2 preview in one card must not turn its no-preview neighbours
+    // into tall boxes with an empty void (Building blocks, founder 23 Dec 2026).
+    expect(GALLERY_GRID).toMatch(/\bitems-start\b/);
     const html = renderToStaticMarkup(
       <GalleryCard Icon={Box} title="x" foot={<i />} />
     );
-    expect(html).toMatch(/class="[^"]*\bh-full\b/);
-    expect(html).toMatch(/class="[^"]*\bmt-auto\b/);
+    expect(html).not.toMatch(/class="[^"]*\bh-full\b/);
     expect(html).not.toMatch(/min-h-(24|40)/);
   });
 });
@@ -107,5 +113,31 @@ describe("GalleryCard: one anatomy", () => {
     const html = draw({ title: "A title that is far too long to fit" });
     expect(html).toContain('title="A title that is far too long to fit"');
     expect(html).toContain("truncate");
+  });
+});
+
+describe("GALLERY_MASONRY", () => {
+  it("is CSS multi-column of at least 16rem, each card unbroken, never a grid", () => {
+    expect(GALLERY_MASONRY).toContain("columns-[16rem]");
+    expect(GALLERY_MASONRY).toContain("break-inside-avoid");
+    expect(GALLERY_MASONRY).not.toMatch(/\bgrid\b/);
+  });
+
+  it("the Building blocks cells wall uses it (reachability), the all-compact galleries keep the grid", () => {
+    const cells = readFileSync(
+      new URL("../display/blocks/cells/cells-page.tsx", import.meta.url),
+      "utf8"
+    );
+    expect(cells).toContain("className={GALLERY_MASONRY}");
+    expect(cells).not.toContain("className={GALLERY_GRID}");
+    for (const rel of [
+      "../documents/_lib/documents-page.tsx",
+      "../display/views/_lib/views-tab.tsx",
+      "../tools/_lib/tools-list.tsx",
+    ]) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src, rel).toContain("GALLERY_GRID");
+      expect(src, rel).not.toContain("GALLERY_MASONRY");
+    }
   });
 });

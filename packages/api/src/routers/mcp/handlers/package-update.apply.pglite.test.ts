@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   /** What the layer-1 reconcile reports (dry run or not). */
   report: null as null | Record<string, unknown>,
   reconciles: [] as Array<{ dryRun: boolean; workspaceId: string }>,
+  locks: [] as string[],
 }));
 
 function emptyReport(workspaceId: string, dryRun: boolean) {
@@ -70,6 +71,9 @@ function emptyReport(workspaceId: string, dryRun: boolean) {
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
     relationDefs: { created: [], skipped: [] },
+    waiting: [],
+    alsoChanged: [],
+    items: { held: {}, added: {}, left: {}, views: [] },
   };
 }
 
@@ -118,8 +122,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       views: { wouldOrphan: [] },
     }),
     pendingTemplateDataChanges: async () => [],
-    withAdvisoryLock: async (_k1: string, _k2: string, fn: () => unknown) =>
-      fn(),
+    withAdvisoryLock: async (k1: string, k2: string, fn: () => unknown) => {
+      h.locks.push(`${k1}:${k2}`);
+      return fn();
+    },
   };
 });
 vi.mock("../../../services/capabilities/resolve-workspace-template.js", () => ({
@@ -201,6 +207,7 @@ vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { UPDATE_LOCK } from "../../../services/package-updates/update-halves.js";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { packageUpdateHandlers } from "./package-updates.js";
@@ -209,6 +216,12 @@ import { buildProposalChanges } from "../../proposals/changes.js";
 import { proposalExecRegistry } from "../../proposals/execution-registry.js";
 import type { ProposalExecutorArgs } from "../../proposals/execution-registry.js";
 import { registerWorkspaceExecutors } from "../../proposals/executors/workspace.js";
+import { previewSpaceTemplateUpdate } from "../../../services/package-updates/space-update-preview.js";
+import { spaceUpdatePreviewRows } from "../../../services/package-updates/space-update-preview-rows.js";
+import {
+  LAYER_TWO_KEYS,
+  type LayerTwoKey,
+} from "../../../services/template-apply/layer-two-keys.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP; // the official catalog's source key
@@ -426,7 +439,7 @@ beforeEach(() => {
 });
 
 describe("an agent updates an installed space through synap_apply_package_update", () => {
-  it("files ONE pending template_update proposal, applies nothing, and its card lists the overwritten automation and the removed capability", async () => {
+  it("files ONE pending template_update proposal, applies nothing, and its card lists the automation left alone and the removed capability", async () => {
     const slug = "builder-card";
     h.templates.set(
       slug,
@@ -439,7 +452,7 @@ describe("an agent updates an installed space through synap_apply_package_update
     const ws = await installedSpace(slug, {
       capabilities: ["entities", "documents", "chat"],
     });
-    // The template's automation, edited by hand on this space and paused.
+    // The person's own automation, with the name of the template's, paused.
     await q(
       `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata, version)
        values ($1,$2,$3,'Triage inbox','My own sorting rules','manual','{}'::jsonb,$4::jsonb,'paused','{}'::jsonb,1)`,
@@ -452,6 +465,7 @@ describe("an agent updates an installed space through synap_apply_package_update
         added: [{ profile: "change", slug: "state" }],
       },
       views: { added: ["Changes by state"], skipped: [], deferred: [] },
+      alsoChanged: ['Home block "clock"'],
     };
 
     const out = await reply(callTool({ slug, expectedVersion: "h-v2" }));
@@ -474,9 +488,12 @@ describe("an agent updates an installed space through synap_apply_package_update
       via: "package-updates.apply",
       packageSlug: slug,
     });
-    // Nothing applied: only the dry run reconciled, the stamp and the
-    // automation are as they were.
-    expect(h.reconciles).toEqual([{ dryRun: true, workspaceId: ws }]);
+    // Nothing applied: only dry runs reconciled (the lines, the boxes), the
+    // stamp and the automation are as they were.
+    expect(h.reconciles.length).toBeGreaterThan(0);
+    expect(h.reconciles).toEqual(
+      h.reconciles.map(() => ({ dryRun: true, workspaceId: ws }))
+    );
     expect(await stampOf(ws)).toBe("h-v1");
     const { rows: autos } = await q<{ status: string; description: string }>(
       `select status, description from automations where workspace_id = $1`,
@@ -493,16 +510,195 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(card.find((c) => c.label === "Template version")?.before).toBe(
       "h-v1"
     );
-    expect(byLabel["Kinds added"]).toEqual(["change"]);
-    expect(byLabel["Fields added"]).toEqual(["change.state"]);
+    // In words, as every card says them: a slug is not one.
+    expect(byLabel["Kinds added"]).toEqual(["Change"]);
+    expect(byLabel["Fields added"]).toEqual(["State (Change)"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
-    expect(byLabel["Automations replaced by the template's copy"]).toEqual([
-      "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",
-    ]);
+    expect(byLabel["Also added or changed"]).toEqual(['Home block "clock"']);
+    // No template made it: it is the person's own, and stays theirs.
+    expect(byLabel["Automations replaced by the template's copy"]).toBe(
+      undefined
+    );
+    expect(
+      byLabel["Automations not added: you already have one of this name"]
+    ).toEqual(["Triage inbox"]);
     expect(byLabel["Space capabilities removed"]).toEqual(["chat"]);
     expect(byLabel["Existing records"]).toMatch(/^None changed/);
     // Not the whole package's definition bag.
     expect(card.map((c) => c.path)).not.toContain("definition");
+  });
+
+  /** One item per kind, and what a person reads of it. */
+  const LAYER_TWO_ITEMS: Partial<
+    Record<LayerTwoKey, { item: Record<string, unknown>; said: string }>
+  > = {
+    capabilities: { item: { templateKey: "voice-calls" }, said: "Voice calls" },
+    automations: { item: TRIAGE, said: "Triage inbox" },
+    playbooks: { item: ADDED, said: ADDED.name },
+    loops: {
+      item: { definition: { key: "round", name: "Weekly round" } },
+      said: "Weekly round",
+    },
+    cells: {
+      item: { key: "map", name: "Pipeline map", code: "new code" },
+      said: "Pipeline map",
+    },
+    actionPlacements: {
+      item: {
+        profileSlug: "deal",
+        surface: "entity-detail",
+        kind: "capability",
+        ref: "calls.start",
+        label: "Call them",
+      },
+      said: "Call them",
+    },
+    rules: {
+      item: { key: "sunday", intent: "Never call on Sunday" },
+      said: "Never call on Sunday",
+    },
+    skills: {
+      item: { slug: "system/synap/creative-director", mode: "always" },
+      said: "Creative director",
+    },
+  };
+
+  it("every kind the second layer applies is said by name before the yes, one line per item", async () => {
+    const slug = "builder-second-layer";
+    await q(
+      `insert into skills (id, slug, name, kind, body, approved, status)
+       values ($1,'system/synap/creative-director','creative-director','instruction','b',true,'active')`,
+      [randomUUID()]
+    );
+    // From the applier's own list: a kind added there with no line fails here.
+    const items = LAYER_TWO_KEYS.map((key) => ({
+      key,
+      ...(LAYER_TWO_ITEMS[key] ?? {
+        item: { key, name: `One of ${key}` },
+        said: `One of ${key}`,
+      }),
+    }));
+    h.templates.set(
+      slug,
+      template(
+        slug,
+        "h-v2",
+        Object.fromEntries(items.map(({ key, item }) => [key, [item]]))
+      )
+    );
+    const ws = await installedSpace(slug);
+    const linesNow = async () => {
+      const preview = await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId: ws,
+        slug,
+        installedVersion: "h-v1",
+        targetVersion: "h-v2",
+        body: {},
+      });
+      expect(preview.unread).toBeUndefined();
+      return spaceUpdatePreviewRows(preview)!;
+    };
+    const lines = (await linesNow()).flatMap((r) =>
+      Array.isArray(r.after) ? (r.after as string[]) : []
+    );
+    for (const { key, said } of items)
+      expect(
+        lines.filter((l) => l.includes(said)),
+        `${key}: ${lines.join(" | ")}`
+      ).toHaveLength(1);
+
+    // Reading writes nothing, and a cell changed on this space says so.
+    expect(
+      (await q(`select id from skills where workspace_id = $1`, [ws])).rows
+    ).toEqual([]);
+    await q(
+      `insert into widget_definitions (id, workspace_id, type_key, name, renderer_source)
+       values ($1,$2,$3,'Pipeline map','my own code')`,
+      [randomUUID(), ws, `cell:${slug}:map`]
+    );
+    expect(
+      (await linesNow()).find(
+        (r) => r.path === "updatePreview.layerTwoReplaced"
+      )?.after
+    ).toEqual(['Cell "Pipeline map"']);
+  });
+
+  it("what is as the template says has no line: a tool, a cell, a button of a renamed playbook", async () => {
+    const slug = "builder-unchanged";
+    const cell = { key: "map", name: "Pipeline map", code: "code" };
+    h.templates.set(
+      slug,
+      template(slug, "h-v2", {
+        playbooks: [EXISTING],
+        capabilities: [
+          { definition: { key: "voice", name: "Voice", skills: [] } },
+        ],
+        cells: [cell],
+        actionPlacements: [
+          {
+            profileSlug: "deal",
+            surface: "entity-detail",
+            kind: "playbook",
+            ref: EXISTING.name,
+            label: "Evaluate",
+          },
+        ],
+      })
+    );
+    const ws = await installedSpace(slug);
+    const { rows } = await q<{ id: string }>(
+      `update playbooks set name = 'My review', metadata = $2::jsonb where workspace_id = $1 returning id`,
+      [
+        ws,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: slug,
+            packageVersion: "h-v1",
+            installedAt: "x",
+            baseline: { name: EXISTING.name },
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into capabilities (id, name, template_key, metadata) values ($1,'Voice','voice','{}'::jsonb)`,
+      [randomUUID()]
+    );
+    await q(
+      `insert into widget_definitions (id, workspace_id, type_key, name, renderer_source) values ($1,$2,$3,'Pipeline map','code')`,
+      [randomUUID(), ws, `cell:${slug}:map`]
+    );
+    await q(
+      `update workspaces set settings = settings || $2::jsonb where id = $1`,
+      [
+        ws,
+        JSON.stringify({
+          actionPlacements: [
+            {
+              profileSlug: "deal",
+              surface: "entity-detail",
+              kind: "playbook",
+              ref: rows[0]!.id,
+              label: "Evaluate",
+            },
+          ],
+        }),
+      ]
+    );
+    const shown = spaceUpdatePreviewRows(
+      await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId: ws,
+        slug,
+        installedVersion: "h-v1",
+        targetVersion: "h-v2",
+        body: {},
+      })
+    )!;
+    expect(
+      shown.filter((r) => r.path.startsWith("updatePreview.layerTwo"))
+    ).toEqual([]);
   });
 
   it("a second call while the first waits on the person files nothing", async () => {
@@ -607,8 +803,11 @@ describe("the person approves the agent's update", () => {
     const out = await reply(callTool({ slug }));
     const [id] = out.proposalIds as string[];
 
+    h.locks = [];
     const result = (await approve(id!)) as unknown as Record<string, unknown>;
 
+    // Never beside a person who accepts the same update on pod admin.
+    expect(h.locks[0]).toBe(`${UPDATE_LOCK}:${slug}`);
     expect(result).toMatchObject({ success: true, primaryId: ws });
     expect(await playbookNames(ws)).toEqual([
       "Design to implementation",

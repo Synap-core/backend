@@ -51,12 +51,16 @@ import { findInFlightRunSession } from "@synap/jobs/utils/run-in-flight.js";
  */
 export function missingRunArgs(input: {
   declaredParamCount: number;
-  hasSubjectProfile: boolean;
+  /** The stored column: it also holds a schedule, which names no subject. */
+  subjectProfile: unknown;
   carriedParams: Record<string, unknown> | undefined;
   carriedSubjectId: string | undefined;
 }): { needsParams: boolean; needsSubject: boolean; refuse: boolean } {
   const needsParams = input.declaredParamCount > 0 && !input.carriedParams;
-  const needsSubject = input.hasSubjectProfile && !input.carriedSubjectId;
+  const needsSubject =
+    typeof (
+      input.subjectProfile as { profileSlug?: unknown } | null | undefined
+    )?.profileSlug === "string" && !input.carriedSubjectId;
   return { needsParams, needsSubject, refuse: needsParams || needsSubject };
 }
 
@@ -64,20 +68,24 @@ export function missingRunArgs(input: {
  * Why an approved run did not start — ONE sentence per non-running outcome of
  * `playbooks.run`, shown after "Couldn't apply — ". Each one says what to do.
  */
-export function notStartedReason(result: {
-  status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
-  message: string;
-  session?: { id?: unknown } | null;
-}): string {
+export function notStartedReason(
+  result: {
+    status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
+    message: string;
+    session?: { id?: unknown } | null;
+  },
+  /** What a live run is the one run of: its subject, else the goal's check. */
+  on: "record" | "check" = "record"
+): string {
   if (result.status === "already_running") {
     // One live run per object: the person already has a live run of this
-    // playbook on this record, so approving would start a second one. The
+    // playbook on this record (or on this goal's check), so approving would start a second one. The
     // claim is released: approve again once that run has ended.
     const id =
       typeof result.session?.id === "string"
         ? ` (session ${result.session.id})`
         : "";
-    return `this playbook is already running on this record${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
+    return `this playbook is already running on this ${on}${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
   }
   if (result.status === "proposed") {
     // The approver's OWN check refused (the agent's policy is not consulted on
@@ -764,7 +772,7 @@ export function registerPlaybookExecutors(): void {
         typeof inner.subjectId === "string" ? inner.subjectId : undefined;
       const { needsParams, needsSubject, refuse } = missingRunArgs({
         declaredParamCount: declaredParams.length,
-        hasSubjectProfile: playbook.subjectProfile != null,
+        subjectProfile: playbook.subjectProfile,
         carriedParams,
         carriedSubjectId,
       });
@@ -917,7 +925,7 @@ export function registerPlaybookExecutors(): void {
             : {}),
           // A run asked as "start another" stays one once approved; without
           // it the door answers `already_running` while a run is live on the
-          // subject (one live run per object).
+          // subject, or on the goal's check when it has none.
           ...(inner.startAnother === true ? { startAnother: true } : {}),
         });
       // ONE RUN PER SUBJECT for a RULE's run (an activator's proposal): the
@@ -1000,7 +1008,13 @@ export function registerPlaybookExecutors(): void {
         // again once the reason is fixed. A batch whose first subject was
         // already running and whose rest started nothing says the first
         // subject's reason (approve again once that run has ended).
-        return { delivered: false as const, reason: notStartedReason(result) };
+        return {
+          delivered: false as const,
+          reason: notStartedReason(
+            result,
+            !firstSubject && inner.goalCriterionKeys ? "check" : "record"
+          ),
+        };
       });
 
       // A run that starts now supersedes an earlier failed attempt: the

@@ -12,7 +12,6 @@
  */
 
 import {
-  PACKAGE_UPDATE_NEEDS,
   choiceKey,
   type ApplyPackageUpdateInput,
   type PackageFieldState,
@@ -34,7 +33,8 @@ import {
  * and carries no edit of yours is `current`, counted in one reassuring line
  * rather than listed.
  */
-export type UpdateGroup = PackageUpdateNeeds | "approval";
+export type UpdateGroup =
+  PackageUpdateNeeds | "approval" | "auto" | "elsewhere";
 
 /**
  * Most to least urgent. `approval` (the update waits on proposals a person
@@ -45,7 +45,12 @@ export const UPDATE_GROUPS: readonly UpdateGroup[] = [
   "consent",
   "choice",
   "approval",
-  ...PACKAGE_UPDATE_NEEDS.filter((n) => n !== "consent" && n !== "choice"),
+  "review",
+  // Compared field by field: what nobody edited follows at the next start.
+  "auto",
+  // A space no pod admin may write in: its owner accepts, or nobody can.
+  "elsewhere",
+  "nothing",
 ];
 
 // ─── What a space's template is held on ─────────────────────────────────────
@@ -125,15 +130,17 @@ export type UpdateHolds = ReadonlyMap<string, UpdateHold>;
  */
 export function updateGroupOf(
   s: Pick<PackageUpdateSummary, "needs" | "counts"> &
-    Partial<Pick<PackageUpdateSummary, "slug">>,
+    Partial<Pick<PackageUpdateSummary, "slug" | "comparedBy" | "waitsFor">>,
   holds?: UpdateHolds
 ): UpdateGroup | "current" {
+  if (s.waitsFor) return "elsewhere";
   const hold = s.slug ? holds?.get(s.slug) : undefined;
   if (hold?.consent) return "consent";
   if (hold && hold.proposalIds.length > 0 && s.needs !== "consent") {
     if (s.needs === "review" || s.needs === "nothing") return "approval";
   }
   if (s.needs === "nothing" && s.counts.yours === 0) return "current";
+  if (s.needs === "review" && s.comparedBy === "field") return "auto";
   return s.needs;
 }
 
@@ -175,6 +182,7 @@ const WAITING: ReadonlySet<UpdateGroup> = new Set([
   "choice",
   "approval",
   "review",
+  "auto",
 ]);
 
 /**
@@ -200,9 +208,8 @@ export function updatesNeedingNothing(
   holds?: UpdateHolds
 ): PackageUpdateSummary[] {
   return (
-    groupUpdates(list, holds)
-      .groups.find((g) => g.group === "review")
-      ?.items.filter((s) => s.comparedBy !== "package") ?? []
+    groupUpdates(list, holds).groups.find((g) => g.group === "auto")?.items ??
+    []
   );
 }
 
@@ -284,6 +291,8 @@ const GROUP_MARKS: Readonly<Record<UpdateGroup | "current", Mark>> = {
   consent: { tone: "consent", glyph: "records" },
   approval: { tone: "choose", glyph: "approval" },
   review: FIELD_MARKS.updates,
+  auto: FIELD_MARKS.updates,
+  elsewhere: { tone: "same", glyph: "alert" },
   nothing: FIELD_MARKS.yours,
   current: FIELD_MARKS.same,
 };
@@ -586,6 +595,86 @@ export function decisionOf(
 }
 
 /**
+ * A version as a person may read it, or null: a content fingerprint
+ * (`h-1a2b3c`) names nothing to them, so it is never shown.
+ */
+export function readableVersion(version: string | null): string | null {
+  return version && !/^h-[0-9a-f]+$/i.test(version) ? version : null;
+}
+
+/**
+ * Does this update have anything to say before its review: the catalog's
+ * notes, fields that changed, a capability's actions? A space's template has
+ * none of them, so its first step was an empty box.
+ */
+export function hasNews(
+  plan: Pick<PackageUpdatePlan, "notes" | "counts" | "actions">
+): boolean {
+  return (
+    (plan.notes?.length ?? 0) > 0 ||
+    plan.actions !== undefined ||
+    stateCounts(plan.counts).length > 0
+  );
+}
+
+/** The rows whose content the update writes over a person's edit. */
+const REPLACED_ROWS = [
+  "updatePreview.automationsReplaced",
+  "updatePreview.choicesChanged",
+  "updatePreview.layerTwoReplaced",
+];
+
+/**
+ * What the page may promise about a person's edits. The pod lists what the
+ * update writes over: automations, and the labels of a field's choices. A
+ * space it could not read has no list to point to.
+ */
+export function editsOf(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): "kept" | "replaced" | "unread" {
+  const paths = (plan.spaces ?? []).flatMap((s) =>
+    s.changes.map((c) => c.path)
+  );
+  if (paths.includes("updatePreview.unread")) return "unread";
+  return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
+}
+
+type WithBoxes = Pick<PackageUpdatePlan, "spaces" | "choices">;
+
+/** Every box of the page, over all its spaces. */
+const boxesOf = (plan: WithBoxes) =>
+  [plan, ...(plan.spaces ?? [])].flatMap((s) => s.choices ?? []);
+
+/**
+ * The ticks after the page was read again: theirs stay, and a box that is new
+ * on it opens as it would have on a fresh page.
+ */
+export function ticksAfterReload(
+  ticked: ReadonlySet<string>,
+  before: WithBoxes,
+  now: WithBoxes
+): ReadonlySet<string> {
+  const known = new Set(boxesOf(before).map((c) => c.id));
+  const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
+  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+}
+
+/** Did a question come up after the page was drawn, that no answer covers? */
+export const hasNewQuestions = (before: WithBoxes, now: WithBoxes): boolean => {
+  const known = new Set(boxesOf(before).map((c) => c.id));
+  return boxesOf(now).some((c) => !c.saidNo && !known.has(c.id));
+};
+
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(plan: WithBoxes): ReadonlySet<string> {
+  return new Set(
+    boxesOf(plan)
+      .filter((c) => c.suggested && !c.saidNo)
+      .map((c) => c.id)
+  );
+}
+
+/**
  * The apply door's input for what the page shows chosen. Every both-changed
  * field carries its choice; the others take the pod's default (`updates` →
  * the catalog's, `yours` stays).
@@ -593,11 +682,13 @@ export function decisionOf(
 export function applyInput(
   plan: Pick<
     PackageUpdatePlan,
-    "slug" | "latestVersion" | "rows" | "dataChanges"
+    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces" | "choices"
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
-  accepted: ReadonlySet<string> = new Set()
+  accepted: ReadonlySet<string> = new Set(),
+  /** The folded boxes ("You said no before") whose fold was opened. */
+  unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
   for (const { key, field } of choiceFields(plan)) {
@@ -607,6 +698,7 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
+  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -619,8 +711,35 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
+    // Only when every space's boxes were shown: a list says the person chose.
+    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
+      ? {
+          acceptItems: withBoxes
+            .flatMap((s) => s.choices ?? [])
+            .map((c) => c.id)
+            .filter((id) => accepted.has(id)),
+          shownItems: withBoxes
+            .flatMap((s) => s.choices ?? [])
+            .filter(
+              (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
+            )
+            .map((c) => c.id),
+        }
+      : {}),
   };
 }
+
+/** The same answer, as the owner of one space gives it: their boxes alone. */
+export const ownerInput = (
+  workspaceId: string,
+  input: ApplyPackageUpdateInput
+) => ({
+  workspaceId,
+  slug: input.slug,
+  expectedVersion: input.expectedVersion,
+  ...(input.acceptItems ? { acceptItems: input.acceptItems } : {}),
+  ...(input.shownItems ? { shownItems: input.shownItems } : {}),
+});
 
 // ─── Failures ────────────────────────────────────────────────────────────────
 
@@ -647,18 +766,23 @@ export function updateFailureOf(error: unknown): UpdateFailure {
 }
 
 /**
- * The pod's own sentence when the catalog's definition of the package does
- * not fit this pod (`reasonCode: INVALID_CATALOG_DEFINITION`): it names the
- * template and each failing field, so the person reads WHY instead of "the
- * update didn't apply" (incident 2026-11-02: Content OS's 5,225-character
- * stage goal). Try again cannot fix it; the catalog must. `null` for every
- * other failure.
+ * What a refused apply shows. `stale`: the page is behind the pod, so it is
+ * read again (with the pod's own sentence when it sent one, else the catalog
+ * moved). `failed`: the pod's sentence when it is one for a person.
  */
-export function catalogDefinitionRefusalOf(error: unknown): string | null {
-  const data = (error as { data?: { reasonCode?: unknown } } | null)?.data;
-  return data?.reasonCode === "INVALID_CATALOG_DEFINITION"
-    ? typedRefusalWhyOf(error)
-    : null;
+export function applyRefusalOf(error: unknown): {
+  kind: "stale" | "failed";
+  why: string | null;
+} {
+  const why = typedRefusalWhyOf(error);
+  const reason = (error as { data?: { reasonCode?: unknown } } | null)?.data
+    ?.reasonCode;
+  if (why)
+    return { kind: reason === "PAGE_OUT_OF_DATE" ? "stale" : "failed", why };
+  return {
+    kind: updateFailureOf(error) === "conflict" ? "stale" : "failed",
+    why: null,
+  };
 }
 
 /**

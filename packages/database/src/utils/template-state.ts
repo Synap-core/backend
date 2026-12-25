@@ -43,6 +43,7 @@ import {
 import type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplateState,
 } from "@synap-core/types/workspaces/settings";
@@ -50,6 +51,7 @@ import type {
 export type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplatePackOffUnreadable,
   TemplateState,
@@ -75,6 +77,9 @@ export interface TemplateStatePatch {
   failures?: string[] | null;
   needsSetup?: string[] | null;
   packs?: TemplatePackEntry[] | null;
+  nameFromTemplate?: string | null;
+  builtByTemplate?: true | null;
+  declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
 }
@@ -156,6 +161,13 @@ export function isPackOff(pack: Pick<TemplatePackEntry, "off">): boolean {
   return pack.off !== undefined;
 }
 
+const isNotAdded = (v: unknown): v is TemplatePackNotAdded =>
+  isObject(v) &&
+  typeof v.at === "string" &&
+  typeof v.by === "string" &&
+  Array.isArray(v.items) &&
+  v.items.every((i) => isObject(i) && typeof i.why === "string");
+
 function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: TemplatePackEntry[] = [];
@@ -166,7 +178,10 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       // Legacy wrote "" for "recorded without a version".
       version: str(e.version) ?? null,
       installedAt: typeof e.installedAt === "string" ? e.installedAt : "",
+      ...(str(e.firstInstall) ? { firstInstall: str(e.firstInstall)! } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
+      ...(e.started === true ? { started: true as const } : {}),
+      ...(isNotAdded(e.notAdded) ? { notAdded: e.notAdded } : {}),
     });
   }
   return out;
@@ -204,6 +219,10 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (needsSetup) out.needsSetup = needsSetup;
   const packs = parsePacks(t.packs);
   if (packs) out.packs = packs;
+  if (str(t.nameFromTemplate)) out.nameFromTemplate = str(t.nameFromTemplate);
+  if (t.builtByTemplate === true) out.builtByTemplate = true;
+  const declined = strings(t.declinedItems);
+  if (declined) out.declinedItems = declined;
   const held = strings(t.heldForDataChanges);
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)
@@ -329,17 +348,40 @@ export function mergeTemplateState(
 }
 
 /**
+ * The mark a first install of an overlay pack carries: the version it was
+ * installed at, taken here so the one module that owns versions is the only
+ * one to read it (compose records the pack, never a version). Pure.
+ */
+export function firstInstallMark(
+  overlay: { version?: string } | undefined
+): string | undefined {
+  return overlay?.version;
+}
+
+/**
  * Upsert a pack into a pack list (by slug). `version: undefined` keeps the
  * entry's previous version (recorded, not earned); the first `installedAt`
  * is kept, and so is `off`: recording a pack never switches it back on. Pure.
  */
 export function withPack(
   packs: TemplatePackEntry[] | undefined,
-  pack: { slug: string; version?: string | null },
+  /** `started`: set at the start of an apply; a version, or `false`, ends it. */
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+    /** What this apply could not add; `null` or a version earned clears it. */
+    notAdded?: TemplatePackNotAdded | null;
+  },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
   const existing = list.find((p) => p.slug === pack.slug);
+  const notAdded =
+    pack.notAdded === undefined && !pack.version
+      ? existing?.notAdded
+      : pack.notAdded;
   const entry: TemplatePackEntry = {
     slug: pack.slug,
     version:
@@ -347,7 +389,20 @@ export function withPack(
         ? (existing?.version ?? null)
         : (pack.version ?? null),
     installedAt: existing?.installedAt ?? now,
+    // Only a NEW entry takes the mark (the version being installed for the first
+    // time); an existing one keeps what it had, so an abandoned first install
+    // never lets a newer version pass as one. A version earned clears it.
+    ...(!pack.version && (existing ? existing.firstInstall : pack.firstInstall)
+      ? {
+          firstInstall: (existing ? existing.firstInstall : pack.firstInstall)!,
+        }
+      : {}),
     ...(existing?.off !== undefined ? { off: existing.off } : {}),
+    ...((pack.started ??
+    (pack.version === undefined && existing?.started === true))
+      ? { started: true as const }
+      : {}),
+    ...(notAdded ? { notAdded } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -368,7 +423,8 @@ export const TEMPLATE_STATE_MIRROR_KEYS = [
  * `null`-valued `failedStep*` / `templateApply` are today's "cleared"
  * convention; the keys in `remove` are dropped from the blob. `packageSlug`
  * is written only when the state has one (identity is never erased here).
- * A pack's `off` is NOT mirrored: `template.packs` is its only home.
+ * A pack's `off` and `notAdded` are NOT mirrored: `template.packs` is their
+ * only home (the mirror is served to every member).
  */
 export function legacyMirror(t: TemplateState): {
   set: Partial<WorkspaceSettings>;
@@ -404,6 +460,7 @@ export function legacyMirror(t: TemplateState): {
       slug: p.slug,
       version: p.version ?? "",
       installedAt: p.installedAt,
+      ...(p.firstInstall ? { firstInstall: p.firstInstall } : {}),
     }));
   else remove.push("installedPacks");
   return { set, remove };
@@ -547,7 +604,12 @@ export async function writeTemplateState(
 export function upsertPack(
   db: any,
   workspaceId: string,
-  pack: { slug: string; version?: string | null },
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+  },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {
   return writeTemplateState(

@@ -1070,7 +1070,8 @@ export interface FocusSessionExpectedOutput {
     | "resolved"
     | "merged"
     | "answered_elsewhere"
-    | "dropped";
+    | "dropped"
+    | "superseded";
   /**
    * WHERE to go for this deliverable — an in-pod object or an external link.
    * ONE union, two arms; nothing else (free text is `why`).
@@ -1190,7 +1191,13 @@ export type HubSlotAsk = (
         }>;
       };
     }
-  | { mode: "act"; url?: string; steps?: string[] }
+  | {
+      mode: "act";
+      url?: string;
+      steps?: string[];
+      /** How the pod could do it without the person next time. */
+      nextTime?: { line: string; proposalId?: string };
+    }
   | {
       mode: "provide";
       provide:
@@ -3611,7 +3618,8 @@ export interface RunPlaybookInput {
    */
   handToAgentId?: string;
   /**
-   * Start a second run although one of this playbook is live on the subject.
+   * Start a second run although one of this playbook is live on the subject,
+   * or with no subject on the same goal criteria.
    * Without it, a live run comes back as `status: "already_running"`.
    */
   startAnother?: boolean;
@@ -3668,7 +3676,8 @@ export type HubRunPlaybookResult =
   | {
       /**
        * Nothing started: you already have a live run of this playbook on the
-       * subject (`live_run`), or an agent's draft of it waits for you
+       * subject, or with no subject on the goal criteria this one names
+       * (`live_run`), or an agent's draft of it waits for you
        * (`draft_awaiting_acceptance`). `session` is that run; `run` its
        * newest ledger row, null for a draft. Pass `startAnother` to start a
        * second run.

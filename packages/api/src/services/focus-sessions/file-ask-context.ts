@@ -11,6 +11,8 @@
  *   - the properties of each entity a form's `ref` names (2);
  *   - the owner's questions under the subject keys the write names, in
  *     their sessions touched in the last 30 days (1a, 4);
+ *   - the owner's open asks for the same connection or act, in their other
+ *     sessions (1d);
  *   - the lives the door vetted and stamps after the step (3);
  *   - the pod's facts that force a commitment (a pending gate, a pending
  *     human-only move): a commitment is never answered, parked or folded
@@ -32,6 +34,7 @@ import {
   desc,
   gte,
   inArray,
+  notInArray,
   or,
   drizzleSql,
   getRequestApiKeyId,
@@ -39,10 +42,15 @@ import {
 import { accessRefusals, accessRequests } from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  askCauseKeyOf,
   askNotAskedAgainRoomLine,
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  fileRequestForPermissionQuestions,
+  type RefusedRequest,
+} from "../access-requests/question-permission.js";
 import {
   ASK_OPEN_PER_SESSION_CAP,
   ASK_PER_AGENT_PER_DAY_CAP,
@@ -54,7 +62,14 @@ import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
 import { createLogger } from "@synap-core/core";
-import { NO_POD_STAKES_FACTS, readPodStakesFacts } from "./ask-stakes.js";
+import {
+  isCommitmentSlot,
+  NO_POD_STAKES_FACTS,
+  readPodStakesFacts,
+} from "./ask-stakes.js";
+import { isFoldedHidden, isSetAside } from "@synap-core/types/needs-you";
+import { isOwedSlot } from "./owed-outputs.js";
+import { TERMINAL_SESSION_STATUSES } from "./session-statuses.js";
 import {
   SAME_SUBJECT_WINDOW_DAYS,
   type FieldOnFile,
@@ -136,6 +151,9 @@ export async function readFileAskContext(input: {
       : {}),
   };
   if (asks.length === 0) return context;
+
+  const openAsks = await readOpenAsks({ ...input, slots: asks });
+  if (openAsks.length > 0) context.openAsks = openAsks;
 
   Object.assign(
     context,
@@ -262,7 +280,10 @@ const logger = createLogger({ module: "file-ask-context" });
  * The request counts only when this session carries a refusal of this key
  * (`access_refusals.last_session_id`, 0484) whose permissions overlap the
  * request's: a `permission` ask about anything else (a governance rule, a
- * permission nothing refused here) stays a card. The key is the request's
+ * permission nothing refused here) stays a card unless it NAMES its permission
+ * and the key lacks it (`fileRequestForPermissionQuestions`: the pod files
+ * the request itself, then the question joins it). A question that names a
+ * permission never joins a request that does not ask it. The key is the request's
  * own (`getRequestApiKeyId`): a session login reads nothing. A failed read
  * files the question as asked (logged), never stops the write.
  */
@@ -271,15 +292,27 @@ async function readOpenAccessRequestFor(
   slots: readonly ExpectedOutput[]
 ): Promise<string | undefined> {
   if (
-    !sessionId ||
     !slots.some((s) => s.owner === "human" && s.blockedReason === "permission")
   )
     return undefined;
   const keyId = getRequestApiKeyId();
   if (!keyId) return undefined;
+  const refused = sessionId
+    ? await readRefusedRequest(sessionId, keyId)
+    : undefined;
+  return fileRequestForPermissionQuestions(slots, refused);
+}
+
+async function readRefusedRequest(
+  sessionId: string,
+  keyId: string
+): Promise<RefusedRequest | undefined> {
   try {
     const [open] = await db
-      .select({ id: accessRequests.id })
+      .select({
+        id: accessRequests.id,
+        permissions: accessRequests.permissions,
+      })
       .from(accessRequests)
       .innerJoin(
         accessRefusals,
@@ -296,13 +329,80 @@ async function readOpenAccessRequestFor(
         )
       )
       .limit(1);
-    return open?.id;
+    return open;
   } catch (err) {
     logger.warn(
       { err },
       "open access request not read (the permission question is filed as asked)"
     );
     return undefined;
+  }
+}
+
+/**
+ * The person's open asks that have a cause, in their OTHER live sessions,
+ * oldest first (check 1d); read only when a posed slot has one. Only an ask
+ * they see as a card counts: not parked, folded, set aside or answered. A
+ * failed read files the question as asked (logged).
+ */
+async function readOpenAsks(input: {
+  userId: string;
+  sessionId?: string | null;
+  slots: readonly ExpectedOutput[];
+  now?: Date;
+}): Promise<SubjectQuestion[]> {
+  const causes = new Set(input.slots.map(askCauseKeyOf).filter(Boolean));
+  if (causes.size === 0) return [];
+  const modes = new Set(
+    input.slots.filter(askCauseKeyOf).map((s) => s.ask!.mode)
+  );
+  const now = input.now ?? new Date();
+  try {
+    // SESSION-KIND-LENS-EXEMPT: reads the owner's stored questions (id + expectedOutputs) for the checks before filing; no session row reaches a consumer.
+    const rows = await db
+      .select({ id: focusSessions.id, outputs: focusSessions.expectedOutputs })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.userId, input.userId),
+          notInArray(focusSessions.status, [...TERMINAL_SESSION_STATUSES]),
+          or(
+            ...[...modes].map(
+              (mode) =>
+                drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([{ ask: { mode } }])}::jsonb`
+            )
+          )
+        )
+      )
+      .orderBy(desc(focusSessions.updatedAt))
+      .limit(SUBJECT_SESSIONS_MAX);
+    return rows
+      .filter((row) => row.id !== input.sessionId)
+      .flatMap((row) => {
+        const outputs = (row.outputs ?? []) as ExpectedOutput[];
+        const keys = deriveSlotKeys(outputs);
+        return outputs.flatMap((slot, i) =>
+          slot &&
+          keys[i] &&
+          causes.has(askCauseKeyOf(slot)) &&
+          isOwedSlot(slot, outputs) &&
+          !slot.answer &&
+          !slot.parkedAt &&
+          !isSetAside(slot.laterUntil, now) &&
+          !isFoldedHidden(slot, outputs as never) &&
+          !isCommitmentSlot(slot)
+            ? [{ sessionId: row.id, key: keys[i]!, slot }]
+            : []
+        );
+      })
+      .sort((a, b) =>
+        String(a.slot.owedSince ?? "").localeCompare(
+          String(b.slot.owedSince ?? "")
+        )
+      );
+  } catch (err) {
+    logger.warn({ err }, "open asks not read (the question is filed as asked)");
+    return [];
   }
 }
 
@@ -339,6 +439,7 @@ async function readFoldContext(input: {
  * the fold), with the effective stakes (F5) and the day cap (F6).
  */
 export async function readBlockAskContext(input: {
+  userId: string;
   sessionId: string;
   agentUserId?: string | null;
   slot: ExpectedOutput;
@@ -348,8 +449,10 @@ export async function readBlockAskContext(input: {
   const openAccessRequestId = await readOpenAccessRequestFor(input.sessionId, [
     input.slot,
   ]);
+  const openAsks = await readOpenAsks({ ...input, slots: [input.slot], now });
   return {
     now,
+    ...(openAsks.length > 0 ? { openAsks } : {}),
     ...(openAccessRequestId ? { openAccessRequestId } : {}),
     ...(await readFoldContext({
       sessionId: input.sessionId,

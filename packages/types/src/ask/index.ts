@@ -77,6 +77,8 @@ export const ASK_LIMITS = {
   formFieldsMax: 20,
   stepsMax: 7,
   stepMaxChars: 200,
+  /** An act's "next time" line: how the pod could do it without the person. */
+  nextTimeMaxChars: 200,
   urlMaxChars: 2000,
   /** A provide(connection)'s service id, a provide(secret)'s name. */
   provideNameMaxChars: 120,
@@ -705,6 +707,27 @@ export function askHandBack<R extends AskLookedAtRef>(
   return { did: did || null, show };
 }
 
+// ─── Next time (act) ────────────────────────────────────────────────────────
+
+/**
+ * What an `act` gives back (founder, 22 Dec 2026: "it should always also give
+ * something: how to make it automated next time"): one line naming what would
+ * let the pod do it without the person (a capability, an automation, a grant,
+ * a playbook step), and, when the agent already filed that change, the pending
+ * proposal it is. Only a proposal is pointed at: this field creates nothing,
+ * and approving stays on the proposal's own page.
+ *
+ * Strict, so a misnamed key is refused, never dropped. The pod does not check
+ * that the reader can open the proposal: its page applies its own access.
+ */
+export const AskNextTimeSchema = z
+  .object({
+    line: z.string().trim().min(1).max(ASK_LIMITS.nextTimeMaxChars),
+    proposalId: z.string().uuid().optional(),
+  })
+  .strict();
+export type AskNextTime = z.infer<typeof AskNextTimeSchema>;
+
 // ─── Stakes ─────────────────────────────────────────────────────────────────
 
 /**
@@ -865,6 +888,7 @@ export function effectiveAskStakes(input: {
  *   `external_approval` — an external agent's approval request
  *   `param`             — a playbook input the run needs (`paramName`)
  *   `criterion`         — a failed check of the session (`criterionKey`)
+ *   `playbook`          — a typed ask the playbook declared on the slot
  */
 export const ASK_CAUSE_KINDS = [
   "decision",
@@ -873,6 +897,7 @@ export const ASK_CAUSE_KINDS = [
   "external_approval",
   "param",
   "criterion",
+  "playbook",
 ] as const;
 export type AskCauseKind = (typeof ASK_CAUSE_KINDS)[number];
 
@@ -974,6 +999,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
       .array(z.string().min(1).max(ASK_LIMITS.stepMaxChars))
       .max(ASK_LIMITS.stepsMax)
       .optional(),
+    nextTime: AskNextTimeSchema.optional(),
     ...lookedAtField,
     ...handBackFields,
     ...stakesField,
@@ -1187,6 +1213,22 @@ export const QuestionClosedSchema = z.object({
 });
 export type QuestionClosed = z.infer<typeof QuestionClosedSchema>;
 
+/**
+ * `RoomPostMeta.state` — how a slot's card ended, written by the pod beside
+ * `answer` / `closed` (older clients read those, and `closed.reason` is a
+ * strict enum). Absent on an open card and on cards stamped before it existed.
+ */
+export const QUESTION_STATES = [
+  "answered",
+  "approved",
+  "rejected",
+  "expired",
+  "withdrawn",
+  "superseded",
+  "resolved",
+] as const;
+export type QuestionState = (typeof QUESTION_STATES)[number];
+
 // ─── Where a question stands ────────────────────────────────────────────────
 
 export const QUESTION_DISPOSITIONS = [
@@ -1203,6 +1245,7 @@ export interface QuestionDispositionInput {
   answer?: AnswerProvenance | null;
   closed?: Pick<QuestionClosed, "reason" | "note"> | null;
   pendingRelay?: Pick<PendingRelayedAnswer, "relayedBy"> | null;
+  state?: QuestionState | null;
 }
 
 /**
@@ -1212,8 +1255,10 @@ export interface QuestionDispositionInput {
  *  1. An answer wins: whatever closed later, the person's answer is the fact.
  *     `relayed` only while nobody tapped (a confirm writes `via: 'tap'`).
  *  2. A closure next: a session that ended over a pending relay closes it too.
- *  3. A pending relay: words came in from a chat, the tap is still owed.
- *  4. Otherwise open.
+ *  3. A terminal `state` alone: its answer states read answered, the rest
+ *     withdrawn.
+ *  4. A pending relay: words came in from a chat, the tap is still owed.
+ *  5. Otherwise open.
  */
 export function questionDisposition(
   input: QuestionDispositionInput
@@ -1225,6 +1270,11 @@ export function questionDisposition(
     return input.closed.reason === "withdrawn"
       ? "withdrawn"
       : "closed_session_ended";
+  }
+  if (input.state) {
+    return ["answered", "approved", "rejected"].includes(input.state)
+      ? "answered"
+      : "withdrawn";
   }
   if (input.pendingRelay) return "awaiting_your_tap";
   return "open";
@@ -1844,6 +1894,8 @@ export {
   askSwipeAnswer,
   type AskSwipeInput,
   actView,
+  askNextTimeView,
+  type AskNextTimeView,
   askRecommendationOutcome,
   answerProvenanceMark,
   ASK_MODES_ENDING_WITH_SESSION,
@@ -1900,6 +1952,7 @@ export {
   chooseRecommendation,
   type ChooseRecommendation,
   type ActView,
+  askAllowedRoomLine,
 } from "./card.js";
 
 /**
@@ -1918,6 +1971,7 @@ export {
   AskOnLapseSchema,
   AskResolvedBySchema,
   AskMergedIntoSchema,
+  askCauseKeyOf,
   isAskSubjectKey,
   normalizeAskSubjectKey,
   type AskResolvesWhen,
@@ -1932,6 +1986,7 @@ export {
   ROOM_POST_META_KEY,
   ROOM_POST_SLOT_LABEL_MAX,
   readRoomPostMeta,
+  type RoomPostRecord,
   type RoomPostKind,
   type RoomPostMeta,
 } from "./room-post.js";

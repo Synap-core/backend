@@ -81,6 +81,7 @@ import {
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
 import { readableError } from "../../../../lib/format";
+import type { DoorContext } from "../../../_lib/needs-you/door-route";
 
 export { isRemoval };
 
@@ -348,6 +349,8 @@ export interface ReviewRow {
    * agent, so the row says why it can't start and offers its fix. Else null.
    */
   notRunningAgent: NotRunningAgent | null;
+  /** What a door action's route may need (`needsYouDoorHref`). */
+  doorContext: DoorContext;
 }
 
 /**
@@ -437,6 +440,7 @@ type RowShape = Omit<
   | "reviewLater"
   | "expired"
   | "notRunningAgent"
+  | "doorContext"
 > & { title?: string };
 
 /** A Review fact as the sweep rule and the title reader read a list row. */
@@ -598,6 +602,8 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     mark: null,
     inlineAllow: false,
     batchIds: null,
+    // About no object: the page of the pod it names (`Signal.link`).
+    objectHref: s.link ?? null,
     ids: [s.id, ...(s.target ? [s.target.id] : [])],
   };
 }
@@ -673,6 +679,14 @@ export function reviewRows(
         s.kind === "session-permission" && s.waitKind === "agent_not_running"
           ? (s.notRunningAgent ?? null)
           : null,
+      doorContext: {
+        rowKey: s.id,
+        target: s.target ?? null,
+        link: s.link ?? null,
+        sessionId,
+        inviteToken: s.invite?.token ?? null,
+        entityId: s.convertible?.entities[0]?.entityId ?? null,
+      },
     };
   });
 }

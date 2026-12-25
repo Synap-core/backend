@@ -475,5 +475,25 @@
  *      a pod on 57 or less refuses it, so it holds the bundle. (Planned as
  *      56, but 57 landed first: a pod on 57 lacks these reads, so 56 stays
  *      unused.)
+ *  59  host items in the command bar (lane B12; founder, 22 Dec 2026: every
+ *      page and app, and actions such as light and dark, from ⌘K;
+ *      `command-bar.ts`): the show message gains `items` (the host's places
+ *      and actions) and the frame may post `synap:command-bar:item` `{ id }`,
+ *      which the host runs when the id was in its last show. A bundle whose
+ *      bar draws items needs 59: a host on 58 sends none. From 59 the shape
+ *      also holds an item's fields and the most items a show carries.
+ *      (Numbered 58 at first: #2410 took 57 and #2471's launcher reads
+ *      took 58 before this landed.)
+ *  60  what a board places draws inside it: the reads `cellInstances.get`
+ *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
+ *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
+ *      HTML page the frame draws, answered by the frame read door AS that
+ *      page, under the page's own declaration; a page that declares nothing
+ *      reads nothing, and the page's own budget pays). Both are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
+ *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
+ *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
+ *      60; an older pod refuses them, so it holds the bundle. (Renumbered
+ *      from 57: 57, 58 and 59 landed first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 58;
+export const CELL_BRIDGE_CONTRACT_VERSION = 60;

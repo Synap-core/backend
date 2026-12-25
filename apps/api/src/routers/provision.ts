@@ -106,17 +106,17 @@ async function linkOrFailure(
 
 /**
  * Which issuer a CP-JWT-gated route accepts, from this pod's link: the issuer
- * it records, or, when it records none, the issuer this pod approved as its
- * Control Plane (known by its full scope set, as on the other CP-only doors).
- * A recorded issuer needs no scope: the link already names it. With no link at
- * all, the trusted issuer registry alone gates `iss`.
+ * it records, or, with none recorded or no link yet, the issuer this pod
+ * approved as its Control Plane (known by its full scope set, as on the other
+ * CP-only doors). A recorded issuer needs no scope: the link already names it.
+ * Setup calls these doors before the link is written: by then the owner's
+ * bootstrap has approved the issuer with the full set (`approveBootstrapIssuer`).
  */
 function controlPlaneIssuer(link: ControlPlaneLink | null): {
   pinnedIssuer?: string;
   requiredScope?: readonly string[];
 } {
-  if (!link) return {};
-  return link.issuer
+  return link?.issuer
     ? { pinnedIssuer: link.issuer }
     : { requiredScope: CONTROL_PLANE_ISSUER_SCOPES };
 }
@@ -208,7 +208,14 @@ provisionRouter.post("/register-intelligence", async (c) => {
 
   if (!payload) {
     logger.warn(issuer, "register-intelligence: token verification failed");
-    return c.json({ error: "Invalid or expired provision token" }, 401);
+    return c.json(
+      {
+        error: linked.link?.issuer
+          ? "Invalid or expired provision token"
+          : "Invalid or expired provision token, or its sender is not approved as this pod's Control Plane. To approve it, give it every permission in pod admin.",
+      },
+      401
+    );
   }
 
   if (payload.type !== "provision") {

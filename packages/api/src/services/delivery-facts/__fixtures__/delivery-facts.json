@@ -1,0 +1,261 @@
+{
+  "source": "github-app",
+  "rules": [
+    {
+      "event": "pull_request",
+      "action": "opened",
+      "fact": "dev.pr_opened",
+      "subjectType": "pull_request",
+      "subject": "{{repository.full_name}}#{{pull_request.number}}",
+      "occurredAt": "pull_request.created_at",
+      "data": {
+        "repo": "repository.full_name",
+        "number": "pull_request.number",
+        "url": "pull_request.html_url",
+        "sha": "pull_request.head.sha",
+        "branch": "pull_request.head.ref",
+        "base": "pull_request.base.ref",
+        "intoDefault": {
+          "same": [
+            "pull_request.base.ref",
+            "repository.default_branch"
+          ]
+        },
+        "title": {
+          "path": "pull_request.title",
+          "max": 512
+        },
+        "body": {
+          "path": "pull_request.body",
+          "max": 65536,
+          "ifSame": [
+            "pull_request.head.repo.full_name",
+            "repository.full_name"
+          ]
+        },
+        "action": "action",
+        "merged": "pull_request.merged",
+        "headSha": "pull_request.head.sha",
+        "author": "pull_request.user.login",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "pull_request",
+      "action": "reopened",
+      "fact": "dev.pr_opened",
+      "subjectType": "pull_request",
+      "subject": "{{repository.full_name}}#{{pull_request.number}}",
+      "occurredAt": "pull_request.updated_at",
+      "data": {
+        "repo": "repository.full_name",
+        "number": "pull_request.number",
+        "url": "pull_request.html_url",
+        "sha": "pull_request.head.sha",
+        "branch": "pull_request.head.ref",
+        "base": "pull_request.base.ref",
+        "intoDefault": {
+          "same": [
+            "pull_request.base.ref",
+            "repository.default_branch"
+          ]
+        },
+        "title": {
+          "path": "pull_request.title",
+          "max": 512
+        },
+        "body": {
+          "path": "pull_request.body",
+          "max": 65536,
+          "ifSame": [
+            "pull_request.head.repo.full_name",
+            "repository.full_name"
+          ]
+        },
+        "action": "action",
+        "merged": "pull_request.merged",
+        "headSha": "pull_request.head.sha",
+        "author": "pull_request.user.login",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "pull_request",
+      "action": "closed",
+      "when": {
+        "pull_request.merged": true
+      },
+      "fact": "dev.pr_merged",
+      "subjectType": "pull_request",
+      "subject": "{{repository.full_name}}#{{pull_request.number}}",
+      "occurredAt": "pull_request.merged_at",
+      "data": {
+        "repo": "repository.full_name",
+        "number": "pull_request.number",
+        "url": "pull_request.html_url",
+        "sha": "pull_request.merge_commit_sha",
+        "branch": "pull_request.head.ref",
+        "base": "pull_request.base.ref",
+        "intoDefault": {
+          "same": [
+            "pull_request.base.ref",
+            "repository.default_branch"
+          ]
+        },
+        "title": {
+          "path": "pull_request.title",
+          "max": 512
+        },
+        "body": {
+          "path": "pull_request.body",
+          "max": 65536,
+          "ifSame": [
+            "pull_request.head.repo.full_name",
+            "repository.full_name"
+          ]
+        },
+        "action": "action",
+        "merged": "pull_request.merged",
+        "headSha": "pull_request.head.sha",
+        "author": "pull_request.user.login",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "pull_request",
+      "action": "closed",
+      "when": {
+        "pull_request.merged": false
+      },
+      "fact": "dev.pr_closed",
+      "subjectType": "pull_request",
+      "subject": "{{repository.full_name}}#{{pull_request.number}}",
+      "occurredAt": "pull_request.closed_at",
+      "data": {
+        "repo": "repository.full_name",
+        "number": "pull_request.number",
+        "url": "pull_request.html_url",
+        "sha": "pull_request.head.sha",
+        "branch": "pull_request.head.ref",
+        "base": "pull_request.base.ref",
+        "intoDefault": {
+          "same": [
+            "pull_request.base.ref",
+            "repository.default_branch"
+          ]
+        },
+        "title": {
+          "path": "pull_request.title",
+          "max": 512
+        },
+        "body": {
+          "path": "pull_request.body",
+          "max": 65536,
+          "ifSame": [
+            "pull_request.head.repo.full_name",
+            "repository.full_name"
+          ]
+        },
+        "action": "action",
+        "merged": "pull_request.merged",
+        "headSha": "pull_request.head.sha",
+        "author": "pull_request.user.login",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "check_suite",
+      "action": "completed",
+      "fact": "ci.finished",
+      "subjectType": "ci_run",
+      "subject": "{{repository.full_name}}@{{check_suite.head_sha}}",
+      "occurredAt": "check_suite.updated_at",
+      "data": {
+        "status": {
+          "fold": "check_suite.conclusion",
+          "map": {
+            "success": "success",
+            "failure": "failure",
+            "cancelled": "cancelled",
+            "skipped": "skipped",
+            "neutral": "neutral",
+            "timed_out": "timed_out",
+            "startup_failure": "failure",
+            "action_required": "neutral",
+            "stale": "cancelled"
+          }
+        },
+        "sha": "check_suite.head_sha",
+        "repo": "repository.full_name",
+        "pr": "check_suite.pull_requests[0].number",
+        "workflow": "check_suite.app.name",
+        "branch": "check_suite.head_branch",
+        "conclusion": "check_suite.conclusion",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "workflow_run",
+      "action": "completed",
+      "fact": "ci.finished",
+      "subjectType": "ci_run",
+      "subject": "{{repository.full_name}}@{{workflow_run.head_sha}}",
+      "occurredAt": "workflow_run.updated_at",
+      "data": {
+        "status": {
+          "fold": "workflow_run.conclusion",
+          "map": {
+            "success": "success",
+            "failure": "failure",
+            "cancelled": "cancelled",
+            "skipped": "skipped",
+            "neutral": "neutral",
+            "timed_out": "timed_out",
+            "startup_failure": "failure",
+            "action_required": "neutral",
+            "stale": "cancelled"
+          }
+        },
+        "sha": "workflow_run.head_sha",
+        "repo": "repository.full_name",
+        "pr": "workflow_run.pull_requests[0].number",
+        "url": "workflow_run.html_url",
+        "workflow": "workflow_run.name",
+        "branch": "workflow_run.head_branch",
+        "conclusion": "workflow_run.conclusion",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    },
+    {
+      "event": "workflow_run",
+      "action": "requested",
+      "fact": "ci.started",
+      "subjectType": "ci_run",
+      "subject": "{{repository.full_name}}@{{workflow_run.head_sha}}",
+      "occurredAt": "workflow_run.updated_at",
+      "data": {
+        "sha": "workflow_run.head_sha",
+        "repo": "repository.full_name",
+        "pr": "workflow_run.pull_requests[0].number",
+        "url": "workflow_run.html_url",
+        "workflow": "workflow_run.name",
+        "branch": "workflow_run.head_branch",
+        "source": {
+          "const": "github-app"
+        }
+      }
+    }
+  ]
+}

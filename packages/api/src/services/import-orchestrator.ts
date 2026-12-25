@@ -55,18 +55,24 @@ import {
   changedEntityIds,
   classifyImportFiles,
   describeReimport,
+  withIdentityMoves,
   importContentHash,
   importSourceProvider,
   planReimport,
   settleReimportRelations,
+  matchedNoteIds,
+  settleAgainstPod,
+  mentionExisting,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
+  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
   readChangedEntities,
   readImportSourceLinks,
+  readMatchedRecordEdges,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
 import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
@@ -74,6 +80,7 @@ import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
+  variantTitleKey,
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
@@ -164,6 +171,17 @@ interface SupersededPending {
   notWithdrawn: Array<{ proposalId: string; reason: string }>;
 }
 
+/** A vault (markdown) import: it has projects and views of its own. */
+const isVaultSource = (source: string): boolean =>
+  source === "markdown" || source === "obsidian";
+
+/** The source its records carry and its lists filter on, else null. */
+const vaultSourceKey = (input: {
+  source: string;
+  sourceRootId?: string;
+}): string | null =>
+  isVaultSource(input.source) ? (input.sourceRootId ?? null) : null;
+
 /**
  * Who each row of a run IS (`planImportIdentities`), plus what the folder
  * notes and the quality report need from it: the row each folded row became,
@@ -181,7 +199,9 @@ async function planRunIdentities(
   operations: CompositeProposalOperation[],
   sourceByRef: ReadonlyMap<string, string>,
   /** The run's file hashes, when it names a source root (a moved file). */
-  fileHashByPath: ReadonlyMap<string, string> | undefined
+  fileHashByPath: ReadonlyMap<string, string> | undefined,
+  /** A vault run's source, when it names one (`vaultSourceKey`). */
+  sourceKey: string | null
 ) {
   const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
@@ -190,6 +210,7 @@ async function planRunIdentities(
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
     fileHashByPath,
+    ...(sourceKey ? { sourceKey } : {}),
     ...lookup,
   });
   const keptRefs = new Set(
@@ -271,6 +292,46 @@ async function readNameMatchedText(
     linkedTo: args.linkedByNameTo,
     current,
   });
+}
+
+/**
+ * A run whose notes are linked to pod records, against what the pod holds
+ * around them (`settleAgainstPod`): a record drawn before is linked, not made
+ * again, and an edge it has is not filed again. A record now linked loses what
+ * was said of the one to be made (`changedBy`, its identity verb), in place.
+ */
+async function settleAgainstMatchedRecords(
+  userId: string,
+  operations: CompositeProposalOperation[],
+  noteRefs: ReadonlyArray<string>,
+  made: {
+    changedBy?: ImportChangedBy;
+    identityResolutionByRef: Record<string, unknown>;
+  }
+): Promise<{
+  operations: CompositeProposalOperation[];
+  stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
+}> {
+  const entityIds = matchedNoteIds(operations, new Set(noteRefs));
+  if (entityIds.length === 0)
+    return { operations: mentionExisting(operations), stats: {} };
+  const pod = await readMatchedRecordEdges({ userId, entityIds });
+  const settled = settleAgainstPod(operations, pod, variantTitleKey);
+  for (const ref of settled.linkedRefs) {
+    delete made.changedBy?.[ref];
+    delete made.identityResolutionByRef[ref];
+  }
+  return {
+    operations: mentionExisting(settled.operations, pod.edges),
+    stats: {
+      ...(settled.linkedRefs.size > 0
+        ? { drawnBeforeLinked: settled.linkedRefs.size }
+        : {}),
+      ...(settled.existingEdgesSkipped > 0
+        ? { existingEdgesSkipped: settled.existingEdgesSkipped }
+        : {}),
+    },
+  };
 }
 
 /** The run's line for name-matched records whose text it proposes to update. */
@@ -766,7 +827,7 @@ export class ImportOrchestrator {
     dispositions: Record<string, ProposalItemDisposition>;
   }> {
     const none = { operations: ops, structure: null, dispositions: {} };
-    if (args.source !== "markdown" && args.source !== "obsidian") return none;
+    if (!isVaultSource(args.source)) return none;
     if (!ops.some((o) => o.op === "create_entity")) return none;
     const context = await readVaultStructureContext({
       userId: args.userId,
@@ -1019,6 +1080,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+      plan: { moved: ReadonlyArray<ReimportMovedRow> };
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -1113,7 +1175,8 @@ export class ImportOrchestrator {
                 it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
               )
             ),
-            root ? fileHashesOf(input.items) : undefined
+            root ? fileHashesOf(input.items) : undefined,
+            vaultSourceKey(input)
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -1226,7 +1289,8 @@ export class ImportOrchestrator {
         this.ctx,
         graphOps,
         fileByRef,
-        root ? fileHashesOf(input.items) : undefined
+        root ? fileHashesOf(input.items) : undefined,
+        vaultSourceKey(input)
       );
       const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
@@ -1287,8 +1351,25 @@ export class ImportOrchestrator {
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
     // unchanged file, every dropped item named by its entity id.
-    if (reimport)
+    if (reimport) {
       operations = settleReimportRelations(operations ?? [], reimport);
+      if (runFolds)
+        reimport.summary = withIdentityMoves(
+          reimport.summary,
+          runFolds.plan.moved
+        );
+    }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      operations ?? [],
+      itemRefs,
+      {
+        changedBy: stats.changedBy as ImportChangedBy | undefined,
+        identityResolutionByRef: proposedIdentityResolutionByRef,
+      }
+    );
+    operations = matched.operations;
+    stats = { ...stats, ...matched.stats };
     const vault = await ImportOrchestrator.withVaultStructure(
       operations ?? [],
       {
@@ -2463,7 +2544,8 @@ export class ImportOrchestrator {
             : []
         )
       ),
-      root ? fileHashesOf(input.items) : undefined
+      root ? fileHashesOf(input.items) : undefined,
+      vaultSourceKey(input)
     );
     const baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -2508,10 +2590,19 @@ export class ImportOrchestrator {
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
+      reimport.summary = withIdentityMoves(reimport.summary, ids.plan.moved);
       const settled = settleReimportRelations(reimport.operations, reimport);
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      [...operations],
+      items.map((_, i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`),
+      { changedBy, identityResolutionByRef: proposedIdentityResolutionByRef }
+    );
+    operations.length = 0;
+    for (const op of matched.operations) operations.push(op);
     const vault = await ImportOrchestrator.withVaultStructure([...operations], {
       userId,
       source: input.source,
@@ -2588,6 +2679,7 @@ export class ImportOrchestrator {
       inventedFieldsDropped,
       kindCorrected,
       changedBy,
+      ...matched.stats,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
