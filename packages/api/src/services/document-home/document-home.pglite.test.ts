@@ -558,7 +558,7 @@ describe("a document inside a plan", () => {
       CompositeProposalOperation,
       { op: "create_document" }
     >;
-    return { home: op.home, said: documentHomes[0]?.said };
+    return { home: op.home, said: documentHomes?.[0]?.said };
   };
   /** The yes, with what the card showed. */
   const apply = async (
