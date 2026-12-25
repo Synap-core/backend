@@ -331,6 +331,34 @@ describe("a document an AI writes in a session", () => {
     ).toBe(OPEN);
   });
 
+  it("in a members-only space, about a record of a smaller one: it goes there, and the reply says so", async () => {
+    const doc = await write(
+      await session(CLIENTS, { subject: await record(MONEY) })
+    );
+    expect(doc.space).toBe(MONEY);
+    expect(doc.storedIn).toBe(
+      "Stored in Money: everyone in that space can read it. Not in Clients: it is about Tom, and not everyone in Clients may read that."
+    );
+    expect(await opens(COLLEAGUE, doc.documentId)).toBe(false);
+  });
+
+  it("in a members-only space, about its own record, a larger space's, or one no space holds: the space of the work", async () => {
+    for (const subject of [
+      await record(CLIENTS),
+      await record(null, CLIENTS),
+      await record(OPEN),
+      await record(null),
+    ])
+      expect((await write(await session(CLIENTS, { subject }))).space).toBe(
+        CLIENTS
+      );
+    // The work is in the smaller of the two.
+    expect(
+      (await write(await session(MONEY, { subject: await record(CLIENTS) })))
+        .space
+    ).toBe(MONEY);
+  });
+
   it("waiting for a yes: the reply says where it goes and why it waits", async () => {
     h.gate = { proposalId: randomUUID(), proposalType: "create" };
     const out = await write(await session(CLIENTS));
@@ -347,6 +375,25 @@ describe("a document an AI writes in a session", () => {
 });
 
 describe("a session's own report", () => {
+  it("another document marked beside it does not open", async () => {
+    const id = await session(null, { with: PARTICIPANT });
+    await getOrCreateSessionDocument(await loadReadableSession(id, OWNER));
+    const other = await write(null);
+    for (const [by, at] of [
+      [PARTICIPANT, "2026-01-01"],
+      [OWNER, "2100-01-01"],
+    ])
+      await q(
+        `insert into artifacts (id, user_id, kind, ref_id, title, session_id, props, state, placement, origin_kind, created_at)
+         values ($1,$2,'document',$3,'Row',$4,'{"expectedLabel":"session-document"}'::jsonb,'working','library','user',$5::timestamptz)`,
+        [randomUUID(), by, other.documentId, id, at]
+      );
+    expect(await opens(PARTICIPANT, other.documentId)).toBe(false);
+    expect(await opens(PARTICIPANT, (await findSessionDocumentId(id))!)).toBe(
+      true
+    );
+  });
+
   for (const [where, workspaceId] of [
     ["in no space", null],
     ["in the space", CLIENTS],

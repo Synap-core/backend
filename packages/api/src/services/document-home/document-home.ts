@@ -24,6 +24,8 @@ import {
   isDerivedSession,
   isRunSession,
   isNull,
+  users,
+  workspaceMembers,
   workspaces,
 } from "@synap/database";
 import { canWrite, userPrincipal } from "../../access/door.js";
@@ -78,14 +80,45 @@ async function mayWriteIn(userId: string, workspaceId: string) {
   );
 }
 
+/** Is there somebody who reads `work` and does not read `other`? */
+async function readsFewer(other: Space, work: Space): Promise<boolean> {
+  if (other.id === work.id || other.open) return false;
+  if (work.open) return true;
+  const peopleOf = async (id: string) => {
+    const [members, [space]] = await Promise.all([
+      db
+        .select({ id: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(users.id, workspaceMembers.userId))
+        .where(
+          and(eq(workspaceMembers.workspaceId, id), eq(users.userType, "human"))
+        ),
+      db
+        .select({ id: workspaces.ownerId })
+        .from(workspaces)
+        .where(eq(workspaces.id, id))
+        .limit(1),
+    ]);
+    return new Set([...members, ...(space ? [space] : [])].map((p) => p.id));
+  };
+  const [readers, others] = await Promise.all([
+    peopleOf(work.id),
+    peopleOf(other.id),
+  ]);
+  return [...readers].some((id) => !others.has(id));
+}
+
 /**
- * The session's subject, when fewer people read it than the open space the
- * session is in; null when it narrows nothing. `space`: its own, or null when
- * no space holds it.
+ * The session's subject, when it is read by fewer people than the space of the
+ * work; null when it narrows nothing. `space`: the smaller space it is kept in,
+ * or null when no space holds it.
+ *
+ * A record no space holds narrows an OPEN space only: in a members-only one the
+ * document is for the people of the work.
  */
 async function narrowerSubject(
   subjectEntityId: string | null,
-  open: Space
+  work: Space
 ): Promise<{ title: string; space: Space | null } | null> {
   if (!subjectEntityId) return null;
   const [subject] = await db
@@ -99,18 +132,14 @@ async function narrowerSubject(
     .limit(1);
   if (!subject) return null;
   const title = subject.title?.trim() || "a record without a name";
-  if (subject.workspaceId) {
-    const own = await spaceOf(subject.workspaceId);
-    return own?.open ? null : { title, space: own };
-  }
-  // A pod-wide record is read by its owner, or by the members of its home.
-  const home = subject.homeWorkspaceId
-    ? await spaceOf(subject.homeWorkspaceId)
+  const kept = subject.workspaceId ?? subject.homeWorkspaceId;
+  const space = kept ? await spaceOf(kept) : null;
+  if (space && (await readsFewer(space, work))) return { title, space };
+  // A pod-wide record in an open space: its owner reads it, or its home's
+  // members, never everybody.
+  return work.open && (!subject.workspaceId || !space)
+    ? { title, space: null }
     : null;
-  return {
-    title,
-    space: home && home.id !== open.id && !home.open ? home : null,
-  };
 }
 
 export async function documentHomeFor(args: {
@@ -164,14 +193,16 @@ export async function documentHomeFor(args: {
 
   let home: Space = work;
   let why = "";
-  if (work.open) {
-    const subject = await narrowerSubject(session.subjectEntityId, work);
-    if (subject) {
-      const reason = `it is about ${subject.title}, and everyone on this pod reads ${work.name}`;
-      if (!subject.space) return alone(reason);
-      why = ` Not in ${work.name}: ${reason}.`;
-      home = subject.space;
-    }
+  const subject = await narrowerSubject(session.subjectEntityId, work);
+  if (subject) {
+    const reason = `it is about ${subject.title}, and ${
+      work.open
+        ? `everyone on this pod reads ${work.name}`
+        : `not everyone in ${work.name} may read that`
+    }`;
+    if (!subject.space) return alone(reason);
+    why = ` Not in ${work.name}: ${reason}.`;
+    home = subject.space;
   }
   if (!(await mayWriteIn(userId, home.id))) {
     return alone(`you may not write in ${home.name}, where it would go`);
