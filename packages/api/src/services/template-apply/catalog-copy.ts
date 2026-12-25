@@ -75,9 +75,8 @@ export async function currentVersion(slug: string): Promise<string | null> {
     } | null;
     const version = body?.package?.version;
     return typeof version === "string" ? version : null;
+    // empty-ok: a catalog that does not answer lets the install go on; null is "not known", never "outdated" (logged)
   } catch (err) {
-    // A catalog that does not answer lets the install go on: not known, never
-    // "outdated".
     logger.warn(
       { err, slug },
       "Could not read the catalog's current version of a template"
