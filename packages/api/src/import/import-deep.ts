@@ -53,6 +53,7 @@ import {
   reviewExtractedRecord,
   recordsPastSectionLimit,
   sourceText,
+  statedTogether,
   type ExtractedRecordDropReason,
   type KindShape,
 } from "./extracted-records.js";
@@ -761,6 +762,7 @@ export async function deepStructureImportItems(
   let refCounter = 0;
   // Pairs of records the model linked (read from either end), counted only.
   const aiLinkedPairs = new Set<string>();
+  const filedLinkPairs = new Set<string>();
   let duplicatesMerged = 0;
   let linkedToExisting = 0;
   let documentCount = 0;
@@ -901,6 +903,8 @@ export async function deepStructureImportItems(
     }
     if (!res) continue;
     const source = sourceText(items[i].body ?? "");
+    /** The note's passage behind each record made of it, by ref. */
+    const passageByRef = new Map<string, string>();
 
     // The model's links between records of this note: how many each record
     // has, and whether a person is tied to it by a typed link (evidence that
@@ -1070,6 +1074,8 @@ export async function deepStructureImportItems(
       const ref = `e${refCounter++}`;
       refByKey.set(key, ref);
       localToRef.set(e.tempId, ref);
+      const passage = verdict.excerpt ?? verdict.content;
+      if (passage) passageByRef.set(ref, passage);
       const sourceFile = items[i].sourceFile;
 
       // Merge into the EXISTING graph: a confident title+type match against the
@@ -1242,7 +1248,31 @@ export async function deepStructureImportItems(
       if (!sourceRef || !targetRef || sourceRef === targetRef) continue;
       // Not filed (decision 7bb56f4d): the model ties unrelated topics of one
       // note together. It is still read above as evidence of a record's kind.
-      aiLinkedPairs.add([sourceRef, targetRef].sort().join("|"));
+      // Unless the note itself bears it out: a link that says what it is (a
+      // type the space knows, not "drawn from") between two records whose
+      // passages stand together.
+      const pair = [sourceRef, targetRef].sort().join("|");
+      const a = passageByRef.get(sourceRef);
+      const b = passageByRef.get(targetRef);
+      if (
+        !filedLinkPairs.has(pair) &&
+        !GENERIC_LINK_TYPES.has(rel.relationType) &&
+        rel.relationType !== DRAWN_FROM_NOTE_RELATION &&
+        opts.availableRelationTypes?.some((t) => t.slug === rel.relationType) &&
+        a &&
+        b &&
+        statedTogether(a, b, source)
+      ) {
+        filedLinkPairs.add(pair);
+        operations.push({
+          op: "create_relation",
+          type: rel.relationType,
+          sourceRef,
+          targetRef,
+        });
+        continue;
+      }
+      aiLinkedPairs.add(pair);
     }
   }
 
@@ -1360,7 +1390,8 @@ export async function deepStructureImportItems(
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,
       duplicatesMerged,
-      aiLinksDropped: aiLinkedPairs.size,
+      aiLinksDropped: [...aiLinkedPairs].filter((p) => !filedLinkPairs.has(p))
+        .length,
       linkedToExisting,
       documentCount,
       degradedToNote,

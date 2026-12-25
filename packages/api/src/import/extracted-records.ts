@@ -111,9 +111,13 @@
  *      (`inventedFields`) so the quality report can count them.
  *   9. TYPING (round 24, founder: "code check after the AI"). A `decision`
  *      needs a chosen option in its passage, a `task` an action of the note's
- *      author (`typingEvidence`); otherwise it is `knowledge`: an open list
- *      of possible solutions is not a decision, a talk's "Needs" list is not
- *      the author's to-do.
+ *      author, a `research` the author's own investigation in the note
+ *      (`typingEvidence`); otherwise it is `knowledge`: an open list of
+ *      possible solutions is not a decision, a talk's "Needs" list is not the
+ *      author's to-do, notes from someone else's talk are not research.
+ *      A decision's passage is its whole sentence (`wholeSentence`): the
+ *      reason said in it stays with it, as its body and, when the model's
+ *      own wording of it was dropped (rule 8), as its rationale.
  *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
  *      again from a note that an earlier import already read is linked to the
  *      older record, not made twice (`drawnBeforeMatch`). Only the records
@@ -533,6 +537,67 @@ export function verifiedExcerpt(
   const flat = collapse(excerpt);
   if (flat.length < EXCERPT_MIN_CHARS) return undefined;
   return source.collapsed.includes(flat) ? excerpt.trim() : undefined;
+}
+
+/** Where `passage` sits in the note as written, whitespace aside. Pure. */
+function passageSpan(
+  passage: string,
+  source: SourceText
+): { start: number; end: number } | undefined {
+  const words = collapse(passage)
+    .split(" ")
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = new RegExp(words.join("\\s+")).exec(source.body);
+  return found
+    ? { start: found.index, end: found.index + found[0].length }
+    : undefined;
+}
+
+/**
+ * A passage widened to the whole sentences it cuts: from the line start or
+ * the last full stop before it, to the line end or the next full stop. As
+ * it is when only a list marker would be added. Pure.
+ */
+export function wholeSentence(passage: string, source: SourceText): string {
+  const span = passageSpan(passage, source);
+  if (!span) return passage;
+  let start = 0;
+  for (const stop of source.body
+    .slice(0, span.start)
+    .matchAll(/\n|[.!?\u2026]\s+/g))
+    start = (stop.index ?? 0) + stop[0].length;
+  let end = span.end;
+  if (!/[.!?\u2026]$/.test(passage)) {
+    const stop = /[.!?\u2026](?=\s|$)|\n/.exec(source.body.slice(span.end));
+    end = stop
+      ? span.end + stop.index + (stop[0] === "\n" ? 0 : 1)
+      : source.body.length;
+  }
+  const added =
+    source.body.slice(start, span.start) + source.body.slice(span.end, end);
+  return /\p{L}/u.test(added) ? source.body.slice(start, end).trim() : passage;
+}
+
+/**
+ * Do two passages of one note stand together: overlapping, or at most one
+ * line of text between them and no heading? A question and the solution
+ * under it do; two topics further apart in the note do not. Pure.
+ */
+export function statedTogether(
+  a: string,
+  b: string,
+  source: SourceText
+): boolean {
+  const first = passageSpan(a, source);
+  const second = passageSpan(b, source);
+  if (!first || !second) return false;
+  const [left, right] =
+    first.start <= second.start ? [first, second] : [second, first];
+  const gap = source.body.slice(left.end, right.start).split("\n");
+  return (
+    gap.filter((line) => /[\p{L}\p{N}]/u.test(line)).length <= 1 &&
+    !gap.some((line) => HEADING.test(line))
+  );
 }
 
 /**
@@ -1040,6 +1105,8 @@ export interface SourceText {
   /** The note with every run of whitespace one space (rules 6 and 7). */
   collapsed: string;
   lines: Set<string>;
+  /** The note as written (NFC): where a passage sits in it. */
+  body: string;
   /** Its blocks as written, cut at blank lines and before headings. */
   blocks: string[];
   /** Its runs of NEAR_COPY_RUN words (`wordRuns`). */
@@ -1130,6 +1197,7 @@ export function sourceText(body: string): SourceText {
     flat: lines.join(" "),
     collapsed: collapse(body),
     lines: new Set(lines),
+    body: body.normalize("NFC"),
     blocks: body
       .split(/\n\s*\n|\n(?=\s*#{1,6}\s)/)
       .map((b) => b.trim())
@@ -1707,16 +1775,44 @@ const ACTION_HEADING =
 const NOT_OWN_ACTION_HEADING =
   /^(?:needs?|besoins?|problems?|problèmes?|challenges?|défis?)(?!\p{L})/u;
 
+/** The author says they looked into it themself (EN, FR; lower case). */
+const OWN_INVESTIGATION =
+  /(?<!\p{L})(?:(?:i|we)(?: have|'ve)? (?:looked into|investigated|researched|tested|compared|benchmarked|analy[sz]ed|measured|surveyed|evaluated|explored|experimented|studied|reviewed)|(?:j'ai|nous avons|on a) (?:testé|comparé|cherché|étudié|analysé|mesuré|exploré|évalué|vérifié))(?!\p{L})/u;
+
+/** A heading or label of an investigation's own parts ("Findings: ..."). */
+const INVESTIGATION_LINE =
+  /^(?:findings|method|methodology|hypothes[ie]s|research question|experiments?|benchmark|investigation|méthode|méthodologie|hypothèses?|résultats|constats|question de recherche)(?![\p{L}_])/u;
+
+/** A note its author titled as an investigation. */
+const INVESTIGATION_TITLE =
+  /(?<![\p{L}_])(?:research|investigation|benchmark|comparison|experiment|study|recherche|comparatif|comparaison|étude|expérience)(?![\p{L}_])/u;
+
+/** A line that gives a reason: where the rationale of a decision starts. */
+const REASON =
+  /(?<!\p{L})(?:because|so that|in order to|so as to|to (?:allow|let|enable|avoid)|afin (?:de|d'|que|qu')|parce qu|pour (?:permettre|éviter|que)|dans le but)/iu;
+
 /**
- * Does the passage bear out the model's `decision` or `task` (rule 9)? A
- * record with no passage is not judged, nor is any other kind. Pure.
+ * Does the note bear out the model's `decision`, `task` or `research` (rule
+ * 9)? A record with no passage is not judged, nor is any other kind. A
+ * decision or task is read in its passage; a research in the whole note and
+ * its title, since the investigation is the note's. Pure.
  */
 export function typingEvidence(
   slug: string,
   passage: string | undefined,
-  source: SourceText
+  source: SourceText,
+  noteTitle?: string
 ): boolean {
-  if ((slug !== "decision" && slug !== "task") || !passage) return true;
+  if (!passage) return true;
+  if (slug === "research")
+    return (
+      INVESTIGATION_TITLE.test((noteTitle ?? "").toLowerCase()) ||
+      [...source.lines].some((line) => {
+        const l = line.toLowerCase();
+        return OWN_INVESTIGATION.test(l) || INVESTIGATION_LINE.test(l);
+      })
+    );
+  if (slug !== "decision" && slug !== "task") return true;
   const lines = passage
     .split("\n")
     .map((l) => normLine(l).toLowerCase())
@@ -1816,7 +1912,11 @@ export function reviewExtractedRecord(
     .join(" ");
   const carries = (passage: string) => carriesRecord(passage, said, source);
   const found = verifiedExcerpt(claimedExcerpt, source);
-  const excerpt = found && carries(found) ? found : undefined;
+  const carried = found && carries(found) ? found : undefined;
+  const excerpt =
+    carried && record.slug === "decision"
+      ? wholeSentence(carried, source)
+      : carried;
   const excerptRejected = hasText(claimedExcerpt) && !excerpt;
 
   // 2. What of its body is a copy of the source. A description the model
@@ -1887,8 +1987,8 @@ export function reviewExtractedRecord(
     }
   }
   // 9. A decision without a chosen option, a task without an action of the
-  // author, is knowledge.
-  if (!typingEvidence(slug, excerpt ?? content, source))
+  // author, a research without their own investigation, is knowledge.
+  if (!typingEvidence(slug, excerpt ?? content, source, context.sourceTitle))
     retype(validSlugs.has("knowledge") ? "knowledge" : "note");
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
@@ -1925,6 +2025,14 @@ export function reviewExtractedRecord(
   // 7. The verified passage is the body of a record that has none of its own
   // (never of a link-only record: its link is all it is).
   if (excerpt && !content && !urlKey && !URL_KINDS.has(slug)) content = excerpt;
+  // A decision's body that is a piece of its sentence is the whole sentence.
+  if (
+    excerpt &&
+    content &&
+    slug === "decision" &&
+    collapse(excerpt).includes(collapse(content))
+  )
+    content = excerpt;
   // A person or an organisation with no passage gets the one naming it.
   if (!content && (slug === "person" || ORGANISATION_KINDS.has(slug)))
     content = namingPassage(record.title, source);
@@ -1939,7 +2047,16 @@ export function reviewExtractedRecord(
     says: [record.title, content, description],
   });
   properties = invention.properties;
-  const inventedFields = invention.dropped;
+  let inventedFields = invention.dropped;
+  // The model's wording of a reason is dropped, yet the decision's own
+  // sentence states one: the note's words are the rationale.
+  const reason = slug === "decision" && excerpt ? REASON.exec(excerpt) : null;
+  if (reason) {
+    const isRationale = (k: string) => /^(ek_why|why|rationale)$/i.test(k);
+    for (const k of inventedFields.filter(isRationale))
+      properties[k] = collapse(excerpt!.slice(reason.index));
+    inventedFields = inventedFields.filter((k) => !isRationale(k));
+  }
   // A `description` field lifted off the properties by a retype meets the same
   // rule as one that stayed: beside a body, only when the note states it.
   if (
