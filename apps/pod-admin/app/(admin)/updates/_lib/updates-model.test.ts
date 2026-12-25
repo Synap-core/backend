@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   catalogProblems,
@@ -12,6 +14,7 @@ import {
   DISK_CLEAN_ACTION,
   diskCleanFor,
   hostLine,
+  labCardView,
   outcomeView,
   parsePodUpdates,
   podUpdatesRefetchMs,
@@ -22,6 +25,7 @@ import {
   updateIssue,
   type HostView,
   type LastUpdate,
+  type UpdateNowState,
   type UpdateOutcome,
 } from "./updates-model";
 
@@ -738,5 +742,154 @@ describe("the last update's sentences in French", () => {
     } finally {
       setAmbientCatalogLocale("en");
     }
+  });
+});
+
+// ─── The lab's one card ──────────────────────────────────────────────────────
+
+describe("labCardView: a lab pod's Updates page is one card", () => {
+  const idle: UpdateNowState = { kind: "idle" };
+  const labView = (
+    over: {
+      lab?: boolean;
+      channelSource?: "chosen" | "default";
+      channel?: string;
+      auto?: boolean;
+      last?: Record<string, unknown>;
+    } = {}
+  ) => {
+    const view = parsePodUpdates({
+      settings: {
+        auto: over.auto ?? true,
+        channel: over.channel ?? "fast",
+        explicit: over.channelSource === "chosen",
+      },
+      canEdit: true,
+      lastUpdate: over.last ?? {
+        read: "ok",
+        outcome: { ...outcome({ at: "2026-12-25T14:05:00Z" }), updateId: "x" },
+      },
+      lab: over.lab ?? true,
+      channelSource: over.channelSource ?? "default",
+    });
+    if (!view) throw new Error("fixture is not the contract");
+    return view;
+  };
+  const failedLast = {
+    read: "ok",
+    outcome: { ...outcome({ status: "failed", reason: "image pull failed" }) },
+  };
+
+  it("lab + default channel: up to date, the lab sentence, Update now quiet", () => {
+    const card = labCardView(labView(), idle);
+    expect(card).toMatchObject({
+      state: "upToDate",
+      kind: "healthy",
+      statusKey: "lab.status.upToDate",
+      at: "2026-12-25T14:05:00Z",
+      summaryKey: "lab.summary.fast",
+      channelLine: "default",
+      channel: "fast",
+      updateNowPrimary: false,
+    });
+    const t = createT("en", { en, fr });
+    expect(t("lab.summary.fast")).toBe(
+      "This lab installs every new build within minutes."
+    );
+    expect(t("lab.channel.default")).toBe(
+      "Set for you because this is a lab: new work reaches it the same hour it is merged."
+    );
+    expect(t("lab.now.hint")).toBe(
+      "Rarely needed: each new build arrives on its own. Use it if an update failed."
+    );
+  });
+
+  it("lab + a person chose stable: says tested releases were chosen, not the default line", () => {
+    const card = labCardView(
+      labView({ channel: "stable", channelSource: "chosen" }),
+      idle
+    );
+    expect(card).toMatchObject({
+      channelLine: "chosenStable",
+      summaryKey: "lab.summary.stable",
+      channel: "stable",
+    });
+    const t = createT("en", { en, fr });
+    expect(t("lab.channel.chosenStable")).toContain("You chose tested releases");
+    const fast = labCardView(
+      labView({ channel: "fast", channelSource: "chosen" }),
+      idle
+    );
+    expect(fast?.channelLine).toBe("chosenFast");
+  });
+
+  it("lab + a failed update: Update now becomes the primary move", () => {
+    const card = labCardView(labView({ last: failedLast }), idle);
+    expect(card).toMatchObject({
+      state: "failed",
+      kind: "down",
+      updateNowPrimary: true,
+    });
+    // The server could not start Update now: also a failure, until a later outcome.
+    const refused = labCardView(labView(), {
+      kind: "refused",
+      at: "2026-12-25T15:00:00Z",
+      reason: "other",
+    });
+    expect(refused?.updateNowPrimary).toBe(true);
+    const stale = labCardView(labView(), {
+      kind: "refused",
+      at: "2026-12-25T13:00:00Z",
+      reason: "other",
+    });
+    expect(stale?.state).toBe("upToDate");
+  });
+
+  it("lab + Update now asked or started: updating, never up to date", () => {
+    expect(labCardView(labView(), { kind: "waiting" })?.state).toBe("updating");
+    expect(
+      labCardView(labView(), { kind: "started", at: "2026-12-25T15:00:00Z" })
+        ?.state
+    ).toBe("updating");
+    expect(
+      labCardView(labView(), { kind: "started", at: "2026-12-25T10:00:00Z" })
+        ?.state
+    ).toBe("upToDate");
+  });
+
+  it("an unreadable record is not 'up to date'; automatic updates off say so", () => {
+    expect(
+      labCardView(labView({ last: { read: "failed", error: "x" } }), idle)
+    ).toMatchObject({ state: "unreadable", kind: "unknown" });
+    expect(labCardView(labView({ auto: false }), idle)).toMatchObject({
+      summaryKey: "lab.summary.autoOff",
+      channelLine: null,
+    });
+  });
+
+  it("non-lab (or an older pod that does not say): no lab card, the three cards stay", () => {
+    expect(labCardView(labView({ lab: false }), idle)).toBeNull();
+    const old = parsePodUpdates({
+      settings,
+      canEdit: true,
+      lastUpdate: { read: "absent" },
+    });
+    expect(old).toMatchObject({ lab: false, channelChosen: false });
+    expect(labCardView(old!, idle)).toBeNull();
+    // The page branches on `lab` and otherwise renders the original three.
+    const page = readFileSync(
+      fileURLToPath(new URL("../page.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(page).toMatch(
+      /q\.data\.lab \? \([\s\S]*?<LabCard[\s\S]*?\) : \([\s\S]*?<ReleaseCard[\s\S]*?<AutoUpdateCard[\s\S]*?<UpdateNowCard/
+    );
+  });
+
+  it("the lab sentences exist in French and the catalogs agree", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
+    const t = createT("fr", { en, fr });
+    expect(t("lab.summary.fast")).toContain("labo");
+    expect(t("lab.change")).toBe("Changer la fréquence");
   });
 });

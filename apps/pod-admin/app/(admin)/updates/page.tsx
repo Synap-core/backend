@@ -21,6 +21,10 @@
  *                      this page never draws a second copy). That card
  *                      links back to Auto-update and Update now here.
  *
+ * A LAB pod (`view.lab`) shows ONE card instead of the three above: a status
+ * line, a quiet Update now and a "Change how often" disclosure (`LabCard`,
+ * `labCardView`). Any other pod is unchanged.
+ *
  * Words: `_lib/copy.ts` (English source, French draft).
  *
  * A failed read is an error with Retry, never the default setting shown as the
@@ -52,6 +56,8 @@ import {
   diskCleanFor,
   hostLine,
   type HostLine,
+  LAB_CHANNEL_CHOICES,
+  labCardView,
   type HostMark,
   outcomeView,
   PENDING_STUCK_MS,
@@ -110,6 +116,9 @@ export default function UpdatesPage() {
             />
           )}
         </SectionCard>
+      ) : q.data.lab ? (
+        // A lab installs every build by itself: one card, not three.
+        <LabCard view={q.data} />
       ) : (
         <div className="flex flex-col gap-4">
           <ReleaseCard view={q.data} />
@@ -313,12 +322,10 @@ const SUBLINE_KEYS = {
   intentOff: "auto.intentOff",
 } as const;
 
-function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
-  const t = useT(CATALOGS);
+/** The one save of the setting (switch and channel), shared by both layouts. */
+function useSaveSettings(t: T) {
   const queryClient = useQueryClient();
-  const { canEdit } = view;
-
-  const save = useMutation({
+  return useMutation({
     mutationFn: async (patch: Partial<UpdateSettings>) => {
       const res = await fetch("/api/pod-updates/settings", {
         method: "PUT",
@@ -340,6 +347,13 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
         color: "danger",
       }),
   });
+}
+
+function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
+  const t = useT(CATALOGS);
+  const { canEdit } = view;
+
+  const save = useSaveSettings(t);
 
   const host = hostLine(view);
   const overridden = host?.overridden ?? false;
@@ -458,16 +472,8 @@ function updateNowLine(t: T, s: UpdateNowState): string | null {
   }
 }
 
-function UpdateNowCard({
-  channel,
-  canEdit,
-}: {
-  channel: UpdateChannel;
-  canEdit: boolean;
-}) {
-  const t = useT(CATALOGS);
-  const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
-  // The host action door's state: pod admins only, like the door itself.
+/** Update now's state and door, shared by both layouts (pod admins only, like the door itself). */
+function useUpdateNow(t: T, canEdit: boolean) {
   const health = trpc.podHealth.get.useQuery(undefined, {
     enabled: canEdit,
     refetchInterval: 30_000,
@@ -477,8 +483,26 @@ function UpdateNowCard({
   const state = updateNowState(
     (health.data?.actions as HostActionsView | undefined) ?? null
   );
-  const line = updateNowLine(t, state);
-  const blocked = state.kind === "waiting" || state.kind === "busy";
+  return {
+    state,
+    line: updateNowLine(t, state),
+    blocked: state.kind === "waiting" || state.kind === "busy",
+    sendingAction,
+    onHostAction,
+  };
+}
+
+function UpdateNowCard({
+  channel,
+  canEdit,
+}: {
+  channel: UpdateChannel;
+  canEdit: boolean;
+}) {
+  const t = useT(CATALOGS);
+  const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
+  const { state, line, blocked, sendingAction, onHostAction } =
+    useUpdateNow(t, canEdit);
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
@@ -504,5 +528,115 @@ function UpdateNowCard({
         {line && <p className="text-[12.5px] text-foreground">{line}</p>}
       </div>
     </SectionCard>
+  );
+}
+
+// ─── Lab: one card ──────────────────────────────────────────────────
+
+/** The clock time of an ISO instant, in the browser's locale (the date is in the age). */
+function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function LabCard({ view }: { view: PodUpdatesView }) {
+  const t = useT(CATALOGS);
+  const { canEdit } = view;
+  const save = useSaveSettings(t);
+  const now = useUpdateNow(t, canEdit);
+  const [open, setOpen] = useState(false);
+  const lab = labCardView(view, now.state);
+  if (!lab) return null;
+  const locked =
+    !canEdit || save.isPending || (hostLine(view)?.overridden ?? false);
+
+  return (
+    <div id={AUTO_UPDATE_ANCHOR} className="scroll-mt-4">
+      <div id={UPDATE_NOW_ANCHOR} className="scroll-mt-4">
+        <SectionCard title={t("release.title")}>
+          <div className="flex flex-col gap-4">
+            {/* Polite live region: an update starting or failing is announced. */}
+            <div
+              aria-live="polite"
+              className="flex flex-wrap items-center gap-3"
+            >
+              <StatusPill kind={lab.kind} label={t(lab.statusKey)} />
+              <span className="text-[12.5px] text-foreground/65">
+                {lab.at
+                  ? t("lab.build", {
+                      age: formatRelative(lab.at),
+                      time: clockTime(lab.at),
+                    })
+                  : t("lab.build.none")}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-[13px] text-foreground">{t(lab.summaryKey)}</p>
+              {lab.channelLine && (
+                <p className="text-[12.5px] text-foreground/65">
+                  {t(`lab.channel.${lab.channelLine}`)}
+                </p>
+              )}
+            </div>
+
+            {canEdit ? (
+              <div className="flex flex-col items-start gap-1">
+                <Button
+                  size="sm"
+                  variant={lab.updateNowPrimary ? "solid" : "flat"}
+                  color={lab.updateNowPrimary ? "primary" : "default"}
+                  isDisabled={now.blocked}
+                  isLoading={now.sendingAction === UPDATE_NOW_ACTION}
+                  onPress={() => now.onHostAction(UPDATE_NOW_ACTION)}
+                >
+                  {t("now.run")}
+                </Button>
+                <p className="text-[12.5px] text-foreground/65">
+                  {t("lab.now.hint")}
+                </p>
+              </div>
+            ) : (
+              <p className="text-[12.5px] text-foreground/65">
+                {t("now.adminOnly")}
+              </p>
+            )}
+            {now.line && (
+              <p className="text-[12.5px] text-foreground">{now.line}</p>
+            )}
+
+            <div className="flex flex-col items-start gap-3">
+              <Button
+                size="sm"
+                variant="light"
+                aria-expanded={open}
+                onPress={() => setOpen((o) => !o)}
+              >
+                {t("lab.change")}
+              </Button>
+              {open && (
+                <RadioGroup
+                  aria-label={t("lab.change")}
+                  size="sm"
+                  value={lab.channel}
+                  isDisabled={locked}
+                  onValueChange={(next) =>
+                    save.mutate({ channel: next as UpdateChannel })
+                  }
+                >
+                  {LAB_CHANNEL_CHOICES.map((c) => (
+                    <Radio key={c.id} value={c.id}>
+                      {t(c.labelKey)}
+                    </Radio>
+                  ))}
+                </RadioGroup>
+              )}
+            </div>
+          </div>
+        </SectionCard>
+      </div>
+    </div>
   );
 }
