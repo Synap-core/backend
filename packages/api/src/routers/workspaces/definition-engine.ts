@@ -34,8 +34,13 @@ import {
   workspaceIntentDefinitionSchema,
   podRoleOf,
   PROPERTY_ROLES,
+  getActingAgentUserId,
+  getRequestGrant,
+  getWorkspaceMembership,
+  hasRolePermission,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import { auditLog } from "../../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
@@ -1662,27 +1667,30 @@ export const definitionEngineProcedures = {
 
   // Delete all entities (and their relations via CASCADE) for a workspace.
   // Workspace itself, its metadata, profiles, views, and property_defs are preserved.
+  // For good, not to the trash: the owner of the space, signed in themselves.
   resetEntities: protectedProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const dbConn = await getDb();
 
-      // Verify caller is a member of this workspace
-      const membership = await dbConn
-        .select({ id: workspaceMembers.id })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          )
-        )
-        .limit(1);
-
-      if (!membership.length) {
+      const seat = await getWorkspaceMembership(
+        dbConn,
+        input.workspaceId,
+        ctx.userId
+      );
+      if (!seat) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Not a member of this workspace",
+        });
+      }
+      const inPerson =
+        !ctx.agentUserId && !getActingAgentUserId() && !getRequestGrant();
+      if (!inPerson || !hasRolePermission(seat.role, "delete")) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the owner of this space can delete all its records, signed in themselves. Nothing was deleted.",
         });
       }
 
@@ -1692,6 +1700,16 @@ export const definitionEngineProcedures = {
         .delete(entities)
         .where(eq(entities.workspaceId, input.workspaceId))
         .returning({ id: entities.id });
+
+      await auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data: { id: input.workspaceId, deletedAllRecords: deleted.length },
+      });
 
       return { deletedCount: deleted.length };
     }),
