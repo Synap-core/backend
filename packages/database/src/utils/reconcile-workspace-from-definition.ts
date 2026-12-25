@@ -1451,7 +1451,6 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    if (key in record.given) return "removed";
     return recordKnows(record, key) ? null : "unsure";
   };
   const forAdmin: HeldForAdmin[] = [];
@@ -1610,6 +1609,8 @@ export async function reconcileWorkspaceFromDefinition(
   // people's setting, and no pass over an existing space writes it, not even
   // when none is stored (absent reads as "members").
   const settingsPatch: Partial<WorkspaceSettings> = {};
+  if (definition.workspaceVisibility)
+    settingsPatch.workspaceVisibility = definition.workspaceVisibility;
   if (definition.workspaceSubtype)
     settingsPatch.workspaceSubtype = definition.workspaceSubtype;
   const nextCapabilities = nextWorkspaceCapabilities(
