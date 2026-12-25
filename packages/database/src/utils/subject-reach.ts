@@ -119,7 +119,7 @@ export async function subjectReachInSpace(
         .limit(1)
     ).length > 0;
   if (await readBy([...new Set([userId, ...here])])) return "usable";
-  return (await readBy([userId])) ? "private" : "elsewhere";
+  return (await readBy([userId])) ? "usable" : "elsewhere";
 }
 
 /** Why a `private` thing cannot be used, for the person who reads it. */
