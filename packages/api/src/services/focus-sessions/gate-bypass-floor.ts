@@ -361,7 +361,7 @@ export async function finishProof(
     .map((s) => `"${s.name ?? s.key}"`)
     .join(", ");
   return {
-    refusal: `This can finish the record, and it skips ${steps}, whose required checks have not passed: ${overSkipped.map(howToGrade).join(", ")}. Nothing was changed. Go through the skipped step or prove its check, then move again; a person can make this move by hand.`,
+    refusal: `This can finish the record, and it skips ${steps}, whose checks have not passed: ${overSkipped.map(howToGrade).join(", ")}. Nothing was changed. Go through the skipped step or prove its check, then move again; a person can make this move by hand.`,
     note: null,
   };
 }
