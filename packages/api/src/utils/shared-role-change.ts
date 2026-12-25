@@ -104,7 +104,7 @@ export async function mayChangeFacet(
   userId: string
 ): Promise<boolean> {
   if (await canWriteFacet(facet, userId)) return true;
-  if (facet.workspaceId) return false;
+  if (facet.workspaceId || facet.id) return false;
   return (await sharedRoleChangeSpace(facet.id, userId)) !== null;
 }
 
