@@ -42,6 +42,8 @@ const h = vi.hoisted(() => {
       };
     },
     connector: null as unknown,
+    /** The provider call's own gate files this request instead of sending. */
+    providerAsks: null as string | null,
     /** Everything handed to a provider. */
     sent: [] as unknown[],
   };
@@ -83,6 +85,9 @@ vi.mock("../../utils/ai-feedback-events.js", () => ({
 vi.mock("./execute-provider-verb.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   executeProviderVerb: async (_spec: unknown, params: unknown) => {
+    if (h.providerAsks) {
+      return { success: false, proposed: true, proposalId: h.providerAsks };
+    }
     h.sent.push(params);
     return { sent: true };
   },
@@ -182,6 +187,7 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   await h.client!.exec(
     `create unique index channels_ext_uniq on channels (external_source, external_id) where external_id is not null;
+     create unique index receipts_key_bucket_uniq on capability_run_receipts (idempotency_key, dedup_bucket);
      create unique index channels_external_pending_uniq on channels (user_id, external_source, context_object_id, coalesce(metadata->>'accountId', ''))
        where channel_type = 'external' and external_id is null and status = 'active';`
   );
@@ -274,8 +280,9 @@ const connector = {
 beforeEach(async () => {
   h.sent.length = 0;
   h.connector = null;
+  h.providerAsks = null;
   await h.client!.exec(
-    `delete from proposals; delete from channels; delete from messaging_accounts; delete from governance_rules; delete from messages;`
+    `delete from proposals; delete from channels; delete from messaging_accounts; delete from governance_rules; delete from messages; delete from capability_run_receipts;`
   );
 });
 
@@ -309,7 +316,8 @@ const proposals = async () =>
 async function agentRuns(
   verbId: string,
   parameters: Record<string, unknown>,
-  grant: typeof DEFAULT_KEY | typeof FULL_KEY = DEFAULT_KEY
+  grant: typeof DEFAULT_KEY | typeof FULL_KEY = DEFAULT_KEY,
+  idempotencyKey?: string
 ): Promise<Record<string, any>> {
   return runWithGrant(grant as never, () =>
     executeCapability({
@@ -318,6 +326,7 @@ async function agentRuns(
       workspaceId: SPACE,
       userId: OWNER,
       agentUserId: AGENT,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     }).catch((err: Error) => ({ kind: "threw", message: err.message }))
   ) as Promise<Record<string, any>>;
 }
@@ -403,6 +412,19 @@ for (const [key, grant] of [
       await expectAsked(await agentRuns("messaging.send", mail(TOM), grant));
     });
 
+    for (const allowed of [false, true]) {
+      it(`the caller's own idempotency key, twice, verb ${allowed ? "allowed" : "not allowed"}: both answers are the one request, never "applied"`, async () => {
+        await connectMailbox();
+        if (allowed) await allow("messaging.send");
+        const key = randomUUID();
+        const first = await agentRuns("messaging.send", mail(TOM), grant, key);
+        await expectAsked(first);
+        const second = await agentRuns("messaging.send", mail(TOM), grant, key);
+        await expectAsked(second);
+        expect(second.proposalId).toBe(first.proposalId);
+      });
+    }
+
     it("do not contact: refused, nothing filed, with or without a mailbox or an allow", async () => {
       for (const setUp of [
         async () => undefined,
@@ -486,6 +508,23 @@ describe("the tools' own send verbs ask as before", () => {
       expect(h.sent).toHaveLength(0);
     });
   }
+
+  it('gmail_send allowed, but the provider call\'s own gate asks: the answer is that request, twice, never "applied"', async () => {
+    await allow("gmail_send");
+    h.providerAsks = randomUUID();
+    const params = { to: "tom@example.test", subject: SUBJECT, body: TEXT };
+    const key = randomUUID();
+    for (const k of [undefined, key, key]) {
+      const out = await agentRuns("gmail_send", params, DEFAULT_KEY, k);
+      expect(out, JSON.stringify(out)).toMatchObject({
+        kind: "proposed",
+        ackState: "proposed",
+        proposalId: h.providerAsks,
+      });
+      expect(out.reviewUrl).toContain(h.providerAsks);
+    }
+    expect(h.sent).toHaveLength(0);
+  });
 
   it("a public post stays a request even when a person allowed the verb", async () => {
     await allow("unipile_publish_post");
