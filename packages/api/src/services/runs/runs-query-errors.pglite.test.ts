@@ -1,11 +1,14 @@
 /**
  * `runs_query` gives a run's and a step's error as a stable reason code, never
  * as its text: the step's reader is the whole space, and an error text is run
- * content, which follows its reader's rights (`runContentFor`, @synap/api).
+ * content, which follows its reader's rights (`run-content.ts`).
+ *
+ * Kept here, not beside the step in @synap/jobs: the shared table helper is
+ * this package's, and that one may not import it.
  *
  * Real: `executeRunsQueryStep` and its floor, on PGlite.
  */
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -27,20 +30,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
-import { pgliteAllTablesDdl } from "../../../../api/src/__tests__/pglite-ddl.js";
-import { CONTENT_NOT_SHOWN } from "../../utils/run-error-shown.js";
-import { executeRunsQueryStep } from "./ledger-query.js";
+import { CONTENT_NOT_SHOWN } from "@synap/jobs/utils/run-error-shown.js";
+import { executeRunsQueryStep } from "@synap/jobs/workers/steps/ledger-query.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+});
 
 it.each([
   ["Dupin has no address", CONTENT_NOT_SHOWN],
   ["daily_cap_reached", "daily_cap_reached"],
 ])("%s", async (stored, given) => {
-  await h.client!.exec(
-    pgliteAllTablesDdl().replaceAll(
-      "create table ",
-      "create table if not exists "
-    )
-  );
   const [space, rule, run] = [randomUUID(), randomUUID(), randomUUID()];
   await h.client!.query(
     `insert into automations (id, workspace_id, created_by, name) values ($1,$2,'me','A rule')`,
