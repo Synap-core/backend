@@ -59,6 +59,9 @@ export const boardLensInput = {
   workspaceId: z.string().uuid().nullable().optional(),
 };
 
+/** The done/lost window when nobody names one. */
+export const BOARD_WINDOW_DAYS = 30;
+
 /** `lifecycle.board`'s input. */
 export const boardInput = z.object({
   ...boardLensInput,
@@ -67,7 +70,7 @@ export const boardInput = z.object({
     .object({
       days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
     })
-    .default({ days: 30 }),
+    .default({ days: BOARD_WINDOW_DAYS }),
   /** Items per column (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),
   /**

@@ -83,7 +83,9 @@ export function isNotMeasurable(err: unknown): err is Error {
 async function readOp(
   op: MeasureOp,
   p: Params,
-  lens: { userId: string; workspaceId: string | null }
+  lens: { userId: string; workspaceId: string | null },
+  /** {@link MeasureOptions.boardDays}. */
+  boardDays?: number
 ): Promise<unknown> {
   const callerCtx = {
     db,
@@ -114,22 +116,29 @@ async function readOp(
       );
     }
     case "lifecycle.board": {
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
+      const input = defined({
+        profileSlug: str(p.profileSlug)!,
+        trackId: str(p.trackId),
+        window: days ? { days } : undefined,
+        // Counts only: no cards.
+        firstN: 0,
+        column: str(p.column),
+        limit: str(p.column) ? 1 : undefined,
+        workedBy: bool(p.workedBy),
+        workspaceId: ws,
+      });
+      if (boardDays) {
+        // Past the procedure's cap on a window: the same read, called itself.
+        const { boardInput, readBoard } = await import("../lifecycle/board.js");
+        return readBoard(
+          { ...boardInput.parse(input), window: { days: boardDays } },
+          { userId: lens.userId, workspaceId: null }
+        );
+      }
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const lifecycle = lifecycleRouter.createCaller(callerCtx);
-      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
-      return lifecycle.board(
-        defined({
-          profileSlug: str(p.profileSlug)!,
-          trackId: str(p.trackId),
-          window: days ? { days } : undefined,
-          // Counts only: no cards.
-          firstN: 0,
-          column: str(p.column),
-          limit: str(p.column) ? 1 : undefined,
-          workedBy: bool(p.workedBy),
-          workspaceId: ws,
-        })
-      );
+      return lifecycle.board(input);
     }
     case "lifecycle.throughput": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -166,13 +175,23 @@ async function readOp(
   }
 }
 
+export interface MeasureOptions {
+  /**
+   * `lifecycle.board`: the done/lost window in days, in place of the check's.
+   * The pod's own re-count sets it (`tracks/goal-measured.ts`), never a wire
+   * input.
+   */
+  boardDays?: number;
+}
+
 /**
  * The verb: parse the measure, read the op, compare. Returns
  * `{ passed, detail: { value, threshold, comparator, op } }`.
  */
 export async function runMeasureCheck(
   raw: Record<string, unknown>,
-  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">
+  ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">,
+  opts: MeasureOptions = {}
 ): Promise<{ passed: boolean; detail: MeasureDetail }> {
   const parsed = measureCheckParams.safeParse(raw);
   if (!parsed.success) {
@@ -186,10 +205,15 @@ export async function runMeasureCheck(
   const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
-  const answer = await readOp(spec.op, params, {
-    userId: ctx.userId,
-    workspaceId: ctx.workspaceId,
-  });
+  const answer = await readOp(
+    spec.op,
+    params,
+    {
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+    },
+    opts.boardDays
+  );
   const measured = measureValue(spec.op, answer, params);
   if ("reason" in measured) throw new NotMeasurable(measured.reason);
   const trackId = str(params.trackId);

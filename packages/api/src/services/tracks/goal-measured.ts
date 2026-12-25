@@ -20,9 +20,12 @@ import {
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import type { SessionCriterion } from "@synap/playbooks";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   GOAL_ACCEPTANCE_DECISIONS,
   LIVE_TRACK_STATUSES,
+  sameCriterionCheck,
+  type CriterionCheckContract,
 } from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
@@ -31,9 +34,11 @@ import {
 import {
   isNotMeasurable,
   runMeasureCheck,
+  type MeasureOptions,
 } from "../capabilities/measure-check-read.js";
 import { evaluateSession } from "../focus-sessions/evaluations/evaluate.js";
 import type { EvaluationTx } from "../focus-sessions/evaluations/record.js";
+import { BOARD_WINDOW_DAYS } from "../lifecycle/board.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { goalCountOf } from "./goal-count-reader.js";
 import {
@@ -185,20 +190,93 @@ export async function measuredGrades(p: {
   return { grades: more && whole.length > 0 ? whole : rows, more };
 }
 
-/**
- * The check, counted now. A read that FAILED throws: nothing is recorded or
- * said, and the check is still due.
- */
-export async function countNow(g: MeasuredGrade): Promise<Counted> {
+async function count(
+  g: MeasuredGrade,
+  opts?: MeasureOptions
+): Promise<Counted> {
   try {
-    return await runMeasureCheck(g.params, {
-      userId: g.userId,
-      workspaceId: null,
-    });
+    return await runMeasureCheck(
+      g.params,
+      { userId: g.userId, workspaceId: null },
+      opts
+    );
   } catch (err) {
     if (!isNotMeasurable(err)) throw err;
     return { reason: err.message };
   }
+}
+
+/**
+ * The check, counted now. A read that FAILED throws: nothing is recorded or
+ * said, and the check is still due.
+ *
+ * TIME ALONE NEVER MAKES IT FALL. A finished column counts only what entered it
+ * in the last {@link BOARD_WINDOW_DAYS} days, so "two deals are won" would stop
+ * being met a month after they were, with nothing changed. A check that has
+ * been met is counted from where it was then: what had entered by that window
+ * and STILL stands there, with no end. So a deal moved back or deleted is
+ * missed, and an older one, from before that window, never fills its place. A
+ * check that names its own `windowDays` asks about a period, and falls with it.
+ */
+export async function countNow(g: MeasuredGrade): Promise<Counted> {
+  const now = await count(g);
+  if (("passed" in now && now.passed) || !leavesByTime(g)) return now;
+  const metAt = await lastMetAt(g);
+  if (metAt === null) return now;
+  const since = await count(g, {
+    boardDays: BOARD_WINDOW_DAYS + Math.ceil((Date.now() - metAt) / DAY_MS),
+  });
+  return "passed" in since ? since : now;
+}
+
+/** A board column, with no period of its own. */
+function leavesByTime(g: MeasuredGrade): boolean {
+  const { op, params } = g.params as {
+    op?: unknown;
+    params?: Record<string, unknown>;
+  };
+  return (
+    op === "lifecycle.board" &&
+    typeof params?.column === "string" &&
+    params.windowDays === undefined
+  );
+}
+
+/** When this very check was last counted as met, on any run of the goal. */
+async function lastMetAt(g: MeasuredGrade): Promise<number | null> {
+  const [met] = await (
+    await getDb()
+  )
+    .select({
+      at: sessionEvaluations.createdAt,
+      criterion: sessionEvaluations.criterion,
+    })
+    .from(sessionEvaluations)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, sessionEvaluations.sessionId)
+    )
+    .where(
+      and(
+        eq(focusSessions.trackId, g.trackId),
+        eq(sessionEvaluations.criterionKey, g.criterionKey),
+        eq(sessionEvaluations.evaluatorKind, "capability"),
+        eq(sessionEvaluations.evaluatorId, MEASURE_CHECK_VERB),
+        eq(sessionEvaluations.verdict, "pass")
+      )
+    )
+    .orderBy(desc(sessionEvaluations.createdAt))
+    .limit(1);
+  if (!met) return null;
+  const graded = met.criterion as CriterionCheckContract | null;
+  // Null on a row older than 0571: it counts as it always did.
+  const same =
+    !graded ||
+    sameCriterionCheck(g.criterionKey, graded, {
+      statement: g.statement,
+      check: g.check,
+    });
+  return same ? new Date(met.at).getTime() : null;
 }
 
 /** The line of a check: what it says, and what it counted for whom. */
