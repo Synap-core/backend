@@ -501,7 +501,8 @@ async function applyOwnUnderLock(
       { settles: choice }
     );
     // It waited for their key, and was nobody else's. Now an admin's part of it
-    // is asked, also of one who was told of this version before.
+    // is asked, also of one who was told of this version before, or said
+    // "Not now" to it: this part does wait for an answer.
     if (pkg.hasUpdate !== true) await tellAnew(at);
   }
   return {
