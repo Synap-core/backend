@@ -25,7 +25,8 @@ export type FileAskSlotsResult =
 export interface AskSlotSpec {
   key: string;
   label: string;
-  ask: Ask;
+  /** Absent: a question answered in words. */
+  ask?: Ask;
   why?: string;
   unblocks?: string;
   blockedReason?: ExpectedOutput["blockedReason"];
@@ -70,10 +71,16 @@ export async function buildAskSlot(spec: AskSlotSpec): Promise<ExpectedOutput> {
     label: spec.label,
     key: spec.key,
     owner: "human",
-    blockedReason: spec.blockedReason ?? blockedReasonForAsk(spec.ask),
+    // None for a question in words: `decision` with no ask reads as a yes/no
+    // (`deriveDecisionAsk`).
+    ...(spec.blockedReason
+      ? { blockedReason: spec.blockedReason }
+      : spec.ask
+        ? { blockedReason: blockedReasonForAsk(spec.ask) }
+        : {}),
     ...(spec.why !== undefined ? { why: spec.why } : {}),
     ...(spec.unblocks !== undefined ? { unblocks: spec.unblocks } : {}),
-    ask: spec.ask,
+    ...(spec.ask ? { ask: spec.ask } : {}),
   });
   if (!parsed.success) {
     throw new Error(

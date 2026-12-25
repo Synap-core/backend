@@ -10,17 +10,8 @@
  * Needs you stays the one read rule over every owed ask
  * (`@synap-core/types/needs-you/rule`).
  *
- * WHERE IT FILES, first that applies:
- *   1. the open ask THIS agent filed earlier with the same `dedupeKey`
- *      (updated in place, never a second card);
- *   2. a `sessionId` it names (its own, open), else the session bound to THIS
- *      caller (`findClientSession` on the request's client key: the session
- *      its conversation started, else its write receipt). NEVER the person's
- *      one unclaimed open session (`resolveWorkSession` rung 3): an outside
- *      AI's ask must not land in the person's unrelated work;
- *   3. the asker's ONE standing "Asks from <agent>" session (opened on its
- *      first ask, with no criteria asked of the caller): never one session
- *      per ask, which would escape the per-session push dedupe.
+ * WHERE IT FILES: the one ladder, `ask-person-file.ts` (dedupe key, the named
+ * or bound session, else the asker's standing "Asks from" session).
  *
  * The PRIORITY is not the caller's: the needs-you read derives P0-P3
  * (`needsYouPriority`); `urgency` can only lower it. The priority ranks; this
@@ -35,10 +26,9 @@ import {
   isAskAnswerByPast,
   type Ask,
 } from "@synap-core/types/ask";
-import { isUuid } from "@synap-core/types/property-render";
 import { needsYouPriority } from "@synap-core/types/needs-you";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
-import { openStandingAskSession } from "../../../services/focus-sessions/standing-sessions.js";
+import { resolveAskSession } from "../../../services/focus-sessions/ask-person-file.js";
 
 /** The slot kind an ask filed through this door carries. */
 export const ASK_PERSON_SLOT_KIND = "ask";
@@ -72,71 +62,6 @@ export function blockedReasonForAsk(
 
 const text = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
-
-/**
- * The OPEN ask this agent filed with `dedupeKey`, on any open session of the
- * person's, or null. EXACT in SQL — the session holds a slot that is owed
- * (`owedSlotPredicateIn`, THE owed-slot predicate), unanswered, asked by this
- * agent, with this key — so no page window can hide it; the slot is then
- * picked in TypeScript with the same rule (`isOwedSlot`). An answered, done or
- * withdrawn ask is never reopened.
- */
-async function findDedupedAsk(input: {
-  userId: string;
-  agentUserId: string;
-  dedupeKey: string;
-}): Promise<{ sessionId: string; slot: ExpectedOutput } | null> {
-  const {
-    db,
-    focusSessions,
-    and,
-    eq,
-    inArray,
-    desc,
-    drizzleSql,
-    owedSlotPredicateIn,
-  } = await import("@synap/database");
-  const { OPEN_SESSION_STATUSES } =
-    await import("../../../services/focus-sessions/session-statuses.js");
-  const { isOwedSlot } =
-    await import("../../../services/focus-sessions/owed-outputs.js");
-  const [row] = await db
-    .select({ id: focusSessions.id, outputs: focusSessions.expectedOutputs })
-    .from(focusSessions)
-    .where(
-      and(
-        eq(focusSessions.userId, input.userId),
-        inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
-        drizzleSql`EXISTS (
-          SELECT 1 FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array'
-                 THEN ${focusSessions.expectedOutputs}
-                 ELSE '[]'::jsonb END
-          ) AS slot
-          WHERE ${owedSlotPredicateIn(focusSessions.expectedOutputs)}
-            AND slot->>'askedBy' = ${input.agentUserId}
-            AND slot->'ask'->>'dedupeKey' = ${input.dedupeKey}
-            AND slot->'answer' IS NULL
-        )`
-      )
-    )
-    // SESSION-KIND-LENS-EXEMPT: a dedupe lookup by the asker's own key, not a
-    // list door — the open session holding THIS agent's ask, whatever its kind.
-    .orderBy(desc(focusSessions.updatedAt))
-    .limit(1);
-  if (!row) return null;
-  const outputs = Array.isArray(row.outputs)
-    ? (row.outputs as ExpectedOutput[])
-    : [];
-  const slot = outputs.find(
-    (o) =>
-      o?.askedBy === input.agentUserId &&
-      o.ask?.dedupeKey === input.dedupeKey &&
-      o.answer === undefined &&
-      isOwedSlot(o, outputs)
-  );
-  return slot ? { sessionId: row.id, slot } : null;
-}
 
 export const askPersonHandlers = {
   synap_ask_person: async (ctx) => {
@@ -222,101 +147,19 @@ export const askPersonHandlers = {
           ]
         : undefined;
 
-    // ── Where it files ───────────────────────────────────────────────────────
-    const named = text(args.sessionId);
-    if (named && !isUuid(named)) {
-      return ok({
-        error: `sessionId must be a session UUID — NOTHING WAS FILED.`,
-      });
-    }
-    let sessionId: string | undefined;
-    let filedOn: "dedupe" | "named" | "conversation" | "standing";
-    let slotKey: string | undefined;
-    const deduped =
-      agentUserId && ask.dedupeKey
-        ? await findDedupedAsk({
-            userId,
-            agentUserId,
-            dedupeKey: ask.dedupeKey,
-          })
-        : null;
-    if (deduped) {
-      sessionId = deduped.sessionId;
-      slotKey = deduped.slot.key;
-      filedOn = "dedupe";
-    } else if (named) {
-      // The adapter resolved the named handle (`resolveSessionHandle`): one
-      // the caller does not own is DROPPED there, and filing elsewhere would
-      // put the person's answer where the caller never looks.
-      if (ctx.sessionId !== named) {
-        return ok({
-          error: `Focus session ${named} is not one of yours — NOTHING WAS FILED. Omit sessionId to file it on your conversation's session or your standing asks session.`,
-        });
-      }
-      sessionId = named;
-      filedOn = "named";
-    } else {
-      // Only the session bound to THIS caller (its conversation's own, else
-      // its write receipt) — never the adapter's rung-3 guess, the person's
-      // one unclaimed open session, which is unrelated work for an outside AI.
-      const [{ findClientSession }, { requestClientKey }] = await Promise.all([
-        import("@synap/database"),
-        import("../../../services/focus-sessions/resolve-work-session.js"),
-      ]);
-      const clientKey = requestClientKey(agentUserId);
-      const bound = clientKey
-        ? await findClientSession(userId, clientKey)
-        : null;
-      if (bound) {
-        sessionId = bound.id;
-        filedOn = "conversation";
-      } else {
-        filedOn = "standing";
-      }
-    }
-
-    // An ask on an ENDED session reaches nobody (pod finding 619aa1e3).
-    if (sessionId && filedOn !== "dedupe") {
-      const { db, focusSessions, and, eq } = await import("@synap/database");
-      const { isTerminalSessionStatus } =
-        await import("../../../services/focus-sessions/session-statuses.js");
-      const [row] = await db
-        .select({ status: focusSessions.status })
-        .from(focusSessions)
-        .where(
-          and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
-        )
-        .limit(1);
-      if (!row) {
-        return ok({
-          error: `Focus session ${sessionId} not found — NOTHING WAS FILED.`,
-        });
-      }
-      if (isTerminalSessionStatus(row.status)) {
-        if (filedOn === "named") {
-          return ok({
-            error: `Focus session ${sessionId} has ended (${row.status}): an ask there reaches nobody — NOTHING WAS FILED. Omit sessionId to file it on your standing asks session.`,
-          });
-        }
-        sessionId = undefined;
-        filedOn = "standing";
-      }
-    }
-
-    if (!sessionId) {
-      const standing = await openStandingAskSession({ userId, agentUserId });
-      if (standing.status === "proposed") {
-        return ok({
-          status: "proposed",
-          filedOn,
-          proposalId: standing.proposalId,
-          reviewUrl: standing.reviewUrl,
-          message:
-            "Opening the session that holds your asks needs the person's approval first: nothing is in front of them yet, and your ask was NOT filed. Do not retry; ask again once it is approved, or name a session you own with sessionId.",
-        });
-      }
-      sessionId = standing.sessionId;
-    }
+    // ── Where it files (`ask-person-file.ts`, the ONE ladder) ───────────────
+    const home = await resolveAskSession({
+      userId,
+      agentUserId,
+      named: text(args.sessionId),
+      verifiedSessionId: ctx.sessionId,
+      dedupeKey: ask.dedupeKey,
+    });
+    if (home.status === "refused") return ok({ error: home.error });
+    if (home.status === "proposed") return ok(home.answer);
+    const { sessionId, filedOn } = home;
+    const deduped = filedOn === "dedupe";
+    let slotKey = home.slotKey;
 
     // ── File it: THE owed-ask write (`updateFocusSession`) ───────────────────
     const { updateFocusSession } =

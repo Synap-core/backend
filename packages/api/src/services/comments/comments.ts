@@ -23,12 +23,17 @@
  * ungoverned and attributed (`agentUserId` → `routed_teammate_id`). An agent's
  * suggested EDIT stays a document proposal (the patch door).
  *
+ * A root that ASKS (`askInComment`) is one session ask anchored at the passage:
+ * the root carries `metadata.askRef`, the room projector keeps its state, and
+ * the owner's reply answers it.
+ *
  * The message itself is written by `postChannelMessage`, the one message door,
  * so mentions (`notifyRoomPost`, widened to the room's readers), the event log
  * and idempotency are the door's, not re-implemented here.
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -42,9 +47,25 @@ import {
   MessageRole,
   users,
 } from "@synap/database";
-import { channels, messages, ChannelType } from "@synap/database/schema";
+import {
+  channels,
+  focusSessions,
+  messages,
+  ChannelType,
+} from "@synap/database/schema";
+import type { Ask, QuestionState, RoomPostMeta } from "@synap-core/types/ask";
 import { EventNames } from "@synap-core/types/events";
-import { postChannelMessage } from "../messaging/post-message.js";
+import {
+  postChannelMessage,
+  postedMessageIdFor,
+} from "../messaging/post-message.js";
+import { readRoomPostMeta } from "../messaging/room-post-kind.js";
+import {
+  fileAskForComment,
+  type CommentAskRef,
+  type CommentAskResult,
+} from "./ask-on-anchor.js";
+import type { AnswerSessionSlotResult } from "../focus-sessions/session-answer.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import {
@@ -76,6 +97,8 @@ import {
   type GrantWriteInput,
 } from "../../utils/grant-write-check.js";
 
+const logger = createLogger({ module: "comments" });
+
 /** Longest comment body (same bound as the retired comment doors). */
 export const COMMENT_CONTENT_MAX = 50_000;
 /** Most threads one listing returns (a document with more is an outlier). */
@@ -97,12 +120,36 @@ export interface PostCommentParams {
   idempotencyKey?: string;
 }
 
+/** A thread that asks: a new anchored thread by an agent. */
+export interface AskInCommentParams {
+  userId: string;
+  agentUserId: string;
+  anchor: ObjectCommentAnchor;
+  content: string;
+  ask?: Ask;
+  idempotencyKey?: string;
+  /** A session the call names, and the one the request verifiably runs in. */
+  namedSessionId?: string;
+  verifiedSessionId?: string | null;
+}
+
 export interface PostCommentResult {
   messageId: string;
   rootId: string;
   channelId: string;
   object: ObjectRef;
   ackState: "applied" | "duplicate-ignored";
+  /** A reply to a thread that asks, by the asking session's owner: what became of the question. */
+  answered?: AnswerSessionSlotResult["status"];
+}
+
+/** The `askRef` a stored root carries, or null. */
+export function readAskRef(
+  row: Pick<MessageRow, "metadata">
+): CommentAskRef | null {
+  const raw = (row.metadata as { askRef?: Partial<CommentAskRef> } | null)
+    ?.askRef;
+  return raw?.sessionId && raw.slotKey ? (raw as CommentAskRef) : null;
 }
 
 /** The thread root a reply answers, with its room's object. */
@@ -196,6 +243,177 @@ function objectCommentGrant(
   };
 }
 
+/**
+ * The anchor parsed and its object's room, for a caller that may comment there
+ * (V2: read access; a scoped key, as its grant allows). Every check a new
+ * thread owes, before anything else is written.
+ */
+async function openAnchoredRoom(userId: string, anchor: unknown) {
+  // Validate here too: the MCP door hands a JSON object straight in. A
+  // refusal names every bad field (`locator.point.x: …`), on every door.
+  const parsed = ObjectCommentAnchorSchema.safeParse(anchor);
+  if (!parsed.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Invalid comment anchor: ${zodIssuesSentence(parsed.error.issues)}`,
+      cause: parsed.error,
+    });
+  }
+  const object = anchorObjectRef(parsed.data);
+  // Write floor = READ access to the object (V2); mints the room if absent.
+  const room = await ensureObjectChannelFor(userId, object);
+  await assertMayComment(object, room.workspaceId ?? null);
+  return { anchor: parsed.data, object, room };
+}
+
+// A scoped key (a person's app token, an agent's key) takes part in an
+// object's conversation only as its grant allows (`objectCommentGrant`).
+async function assertMayComment(
+  object: ObjectRef,
+  workspaceId: string | null
+): Promise<void> {
+  const denial = await grantWriteDenial(
+    objectCommentGrant(object, workspaceId)
+  );
+  if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
+}
+
+/**
+ * Ask a question ON A PASSAGE: one session ask (`fileAskForComment`), and the
+ * thread root that points to it. `posted` is null when nothing was asked, with
+ * why. Asked again with the same words on the same passage: the same thread.
+ */
+export async function askInComment(params: AskInCommentParams): Promise<{
+  ask: CommentAskResult;
+  posted: PostCommentResult | null;
+}> {
+  const content = params.content.trim();
+  if (!content) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Empty comment" });
+  }
+  const { anchor, object, room } = await openAnchoredRoom(
+    params.userId,
+    params.anchor
+  );
+  const receipt = (root: MessageRow) => {
+    const askRef = readAskRef(root)!;
+    return {
+      ask: { status: "asked" as const, askRef },
+      posted: {
+        messageId: root.id,
+        rootId: root.id,
+        channelId: room.id,
+        object,
+        ackState: "duplicate-ignored" as const,
+      },
+    };
+  };
+  // A retry answers with what the first call wrote, filing nothing.
+  const key = params.idempotencyKey?.trim();
+  if (key) {
+    const replayed = await db.query.messages.findFirst({
+      where: eq(messages.id, postedMessageIdFor(room.id, key)),
+    });
+    if (replayed && readAskRef(replayed)) return receipt(replayed);
+  }
+  const ask = await fileAskForComment({ ...params, anchor, content });
+  if (ask.status !== "asked") return { ask, posted: null };
+  // One ask, one thread: the open one on this passage's room stands.
+  const [standing] = await db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.channelId, room.id),
+        isNull(messages.parentId),
+        isNull(messages.deletedAt),
+        drizzleSql`${messages.metadata}->'askRef'->>'sessionId' = ${ask.askRef.sessionId}`,
+        drizzleSql`${messages.metadata}->'askRef'->>'slotKey' = ${ask.askRef.slotKey}`,
+        drizzleSql`NOT ((${messages.metadata}->'roomPost') ?| array['answer','closed','state'])`
+      )
+    )
+    .limit(1);
+  if (standing) return receipt(standing);
+
+  const posted = await postChannelMessage({
+    channelId: room.id,
+    content,
+    role: "assistant",
+    userId: params.userId,
+    agentUserId: params.agentUserId,
+    idempotencyKey: params.idempotencyKey,
+    comment: {
+      anchor: anchor as Record<string, unknown>,
+      askRef: ask.askRef,
+    },
+  });
+  if (posted.ackState === "applied") {
+    broadcastComment({
+      channelId: room.id,
+      object,
+      rootId: posted.messageId,
+      messageId: posted.messageId,
+      userId: params.userId,
+      content,
+      role: MessageRole.ASSISTANT,
+    });
+  }
+  return {
+    ask,
+    posted: {
+      messageId: posted.messageId,
+      rootId: posted.messageId,
+      channelId: room.id,
+      object,
+      ackState: posted.ackState === "applied" ? "applied" : "duplicate-ignored",
+    },
+  };
+}
+
+/**
+ * A reply in a thread that asks, by the asking session's OWNER (v1's owner-only
+ * rule, `session-answer.ts`), answers the question through THE answer door, at
+ * the version the thread shows. Words a closed ask does not take (a choice, a
+ * yes/no) stay conversation, as in the room. Undefined: nothing to answer.
+ */
+async function answerFromThread(p: {
+  root: MessageRow;
+  userId: string;
+  content: string;
+}): Promise<PostCommentResult["answered"]> {
+  const ref = readAskRef(p.root);
+  if (!ref) return undefined;
+  const meta = readRoomPostMeta(p.root.metadata);
+  if (!meta || meta.answer || meta.closed || meta.state) return undefined;
+  // The reply is already posted: a failure here is logged, never thrown, so it
+  // is not sent twice. The question then stays open on its card.
+  try {
+    // Lazy: the answer door's graph is heavy and posts messages itself.
+    const { answerSessionSlot, answerGrantWrite } =
+      await import("../focus-sessions/session-answer.js");
+    // Answering writes the session: a key that may only comment does not.
+    if (await grantWriteDenial(await answerGrantWrite(ref.sessionId))) {
+      return undefined;
+    }
+    // The door floors on the session's owner: anyone else is `not_found`.
+    const result = await answerSessionSlot({
+      sessionId: ref.sessionId,
+      userId: p.userId,
+      expectedLabel: ref.slotKey,
+      text: p.content,
+      askVersion: meta.askVersion ?? 1,
+      requireOpenAsk: true,
+    });
+    return result.status === "not_found" ? undefined : result.status;
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: ref.sessionId, messageId: p.root.id },
+      "reply posted; the question it answers is still open"
+    );
+    return undefined;
+  }
+}
+
 /** Post a comment (a root with an anchor) or a reply (with a parent). */
 export async function postComment(
   params: PostCommentParams
@@ -214,26 +432,12 @@ export async function postComment(
 
   let object: ObjectRef;
   let channelId: string;
-  let roomWorkspaceId: string | null;
   let root: MessageRow | null = null;
   if (params.anchor) {
-    // Validate here too: the MCP door hands a JSON object straight in. A
-    // refusal names every bad field (`locator.point.x: …`), on every door.
-    const parsed = ObjectCommentAnchorSchema.safeParse(params.anchor);
-    if (!parsed.success) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `Invalid comment anchor: ${zodIssuesSentence(parsed.error.issues)}`,
-        cause: parsed.error,
-      });
-    }
-    const anchor = parsed.data;
-    object = anchorObjectRef(anchor);
-    // Write floor = READ access to the object (V2); mints the room if absent.
-    const room = await ensureObjectChannelFor(params.userId, object);
-    channelId = room.id;
-    roomWorkspaceId = room.workspaceId ?? null;
-    params = { ...params, anchor };
+    const opened = await openAnchoredRoom(params.userId, params.anchor);
+    object = opened.object;
+    channelId = opened.room.id;
+    params = { ...params, anchor: opened.anchor };
   } else {
     const thread = await loadThread(params.userId, params.parentId!);
     root = thread.root;
@@ -245,15 +449,8 @@ export async function postComment(
       throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
     }
     channelId = thread.channelId;
-    roomWorkspaceId = current.workspaceId ?? null;
+    await assertMayComment(object, current.workspaceId ?? null);
   }
-
-  // A scoped key (a person's app token, an agent's key) takes part in an
-  // object's conversation only as its grant allows (`objectCommentGrant`).
-  const denial = await grantWriteDenial(
-    objectCommentGrant(object, roomWorkspaceId)
-  );
-  if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
 
   const posted = await postChannelMessage({
     channelId,
@@ -268,6 +465,10 @@ export async function postComment(
   });
   const rootId = root?.id ?? posted.messageId;
 
+  const answered =
+    posted.ackState === "applied" && root && !params.agentUserId
+      ? await answerFromThread({ root, userId: params.userId, content })
+      : undefined;
   if (posted.ackState === "applied") {
     if (root) await notifyThreadAuthor({ root, params, content, channelId });
     broadcastComment({
@@ -287,6 +488,7 @@ export async function postComment(
     channelId,
     object,
     ackState: posted.ackState === "applied" ? "applied" : "duplicate-ignored",
+    ...(answered ? { answered } : {}),
   };
 }
 
@@ -350,7 +552,7 @@ async function notifyThreadAuthor(p: {
  * for a new message, `chat:message` (an open channel view appends it). The
  * audience is the room's read rule (`emitChatEvent` → the channel audience).
  */
-function broadcastComment(p: {
+export function broadcastComment(p: {
   channelId: string;
   object: ObjectRef;
   rootId: string;
@@ -510,6 +712,19 @@ export interface CommentThread extends CommentReply {
   resolvedBy: string | null;
   replyCount: number;
   replies: CommentReply[];
+  /** The session ask this thread is (`askRef`), with its state: draw the ask card. */
+  ask?: CommentThreadAsk;
+}
+
+export interface CommentThreadAsk {
+  sessionId: string;
+  slotKey: string;
+  askVersion: number;
+  state: QuestionState | null;
+  answer: RoomPostMeta["answer"] | null;
+  closed: RoomPostMeta["closed"] | null;
+  /** May the VIEWER answer it: the asking session's owner, while it is open. */
+  canAnswer: boolean;
 }
 
 export interface ObjectCommentsListing {
@@ -587,6 +802,39 @@ export async function listObjectComments(params: {
     !agent &&
     roots.length > 0 &&
     (await isObjectEditor(params.userId, params.object));
+  const askSessions = [
+    ...new Set(roots.flatMap((r) => readAskRef(r)?.sessionId ?? [])),
+  ];
+  const mySessions = new Set(
+    !agent && askSessions.length
+      ? (
+          await db
+            .select({ id: focusSessions.id })
+            .from(focusSessions)
+            .where(
+              and(
+                inArray(focusSessions.id, askSessions),
+                eq(focusSessions.userId, params.userId)
+              )
+            )
+        ).map((s) => s.id)
+      : []
+  );
+  const askOf = (root: MessageRow): CommentThreadAsk | undefined => {
+    const ref = readAskRef(root);
+    const meta = ref && readRoomPostMeta(root.metadata);
+    if (!ref || !meta) return undefined;
+    const open = !meta.answer && !meta.closed && !meta.state;
+    return {
+      sessionId: ref.sessionId,
+      slotKey: ref.slotKey,
+      askVersion: meta.askVersion ?? ref.askVersion,
+      state: meta.state ?? null,
+      answer: meta.answer ?? null,
+      closed: meta.closed ?? null,
+      canAnswer: open && mySessions.has(ref.sessionId),
+    };
+  };
   const rootIds = roots.map((r) => r.id);
   const replies = rootIds.length
     ? await db
@@ -614,6 +862,7 @@ export async function listObjectComments(params: {
       resolvedBy: root.resolvedBy,
       replyCount: mine.length,
       replies: mine,
+      ...(readAskRef(root) ? { ask: askOf(root) } : {}),
     });
   }
 

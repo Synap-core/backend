@@ -17,6 +17,9 @@
  *   REVISED  an open card off its slot's `askVersion` is edited in place.
  *            An agent's card keeps the agent's words.
  *
+ * An ask asked in a comment stands at its passage too: that thread root is
+ * converged the same way (`convergeAnchoredThreads`).
+ *
  * A card is a COPY of the slot, never a second ask (`roomPost.slotCopy`): it
  * files nothing, pushes nothing (the slot door already told the person), is
  * not a question the agent must settle at close, and never holds a session by
@@ -58,6 +61,7 @@ import {
   notInArray,
   asc,
   drizzleSql,
+  type SQL,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput, OutputRetiredReason } from "@synap/playbooks";
@@ -394,6 +398,118 @@ function cardContent(slot: ExpectedOutput): string {
   return why && why !== heading ? `${heading}\n\n${why}` : heading;
 }
 
+/** A room's question cards among its messages `matching`, oldest first. */
+async function readCards(channelId: string, matching: SQL): Promise<Card[]> {
+  const rows = await db
+    .select({
+      id: messages.id,
+      metadata: messages.metadata,
+      timestamp: messages.timestamp,
+      deletedAt: messages.deletedAt,
+      askedBy: messages.routedTeammateId,
+    })
+    .from(messages)
+    .where(and(eq(messages.channelId, channelId), matching))
+    .orderBy(asc(messages.timestamp));
+  return rows.flatMap((r): Card[] => {
+    const meta = readRoomPostMeta(r.metadata);
+    return meta
+      ? [
+          {
+            id: r.id,
+            meta,
+            timestamp: r.timestamp,
+            deleted: !!r.deletedAt,
+            askedBy: r.askedBy,
+          },
+        ]
+      : [];
+  });
+}
+
+/**
+ * THE OTHER RENDERING: an ask asked in a comment also stands as a thread root
+ * at its passage, in the object's room (`metadata.askRef`, written only by
+ * `askInComment`). The same slot state is stamped on it: answered, closed,
+ * revised, a waiting relay. Never creates one.
+ */
+async function convergeAnchoredThreads(p: {
+  sessionId: string;
+  userId: string;
+  outputs: readonly ExpectedOutput[];
+  keys: readonly (string | null | undefined)[];
+  endedAt: string | null;
+}): Promise<boolean> {
+  const objects = new Map<
+    string,
+    { type: "document" | "entity"; id: string }
+  >();
+  for (const { anchor } of p.outputs) {
+    if (!anchor) continue;
+    const id = anchor.kind === "document" ? anchor.documentId : anchor.entityId;
+    objects.set(`${anchor.kind}:${id}`, { type: anchor.kind, id });
+  }
+  if (objects.size === 0) return false;
+  // Lazy: the comments service imports the message door.
+  const [{ findObjectChannel }, { broadcastComment }, door] = await Promise.all(
+    [
+      import("../comments/object-channel.js"),
+      import("../comments/comments.js"),
+      import("../messaging/post-message.js"),
+    ]
+  );
+  let wrote = false;
+  for (const object of objects.values()) {
+    const room = await findObjectChannel(object);
+    if (!room) continue;
+    const roots = await readCards(
+      room.id,
+      drizzleSql`${messages.metadata}->'askRef'->>'sessionId' = ${p.sessionId}`
+    );
+    for (const card of roots.filter(isOpen)) {
+      const at = slotIndexOf(card, p.outputs, p.keys);
+      const slot = p.outputs[at];
+      const stamp = terminalStamp(card, slot, {
+        sessionId: p.sessionId,
+        endedAt: p.endedAt,
+        receiptId: (key) => door.postedMessageIdFor(room.id, key),
+      });
+      let changed = false;
+      if (stamp) {
+        changed = await stampCard(room.id, card, stamp);
+      } else if (slot) {
+        changed = await mirrorPendingRelay(room.id, card, slot.pendingRelay);
+        if ((slot.askVersion ?? 1) !== (card.meta.askVersion ?? 1)) {
+          const owed = await db.transaction((tx) =>
+            door.editRoomAskCard(tx, {
+              messageId: card.id,
+              channelId: room.id,
+              userId: p.userId,
+              slotRef: roomPostSlotRef(slot, p.keys[at]),
+            })
+          );
+          if (owed) {
+            changed = true;
+            await door.announceRoomAskCardEdit(owed, {
+              channelId: room.id,
+              messageId: card.id,
+            });
+          }
+        }
+      }
+      if (!changed) continue;
+      wrote = true;
+      broadcastComment({
+        channelId: room.id,
+        object,
+        rootId: card.id,
+        userId: p.userId,
+      });
+    }
+  }
+  return wrote;
+}
+
 /**
  * Converge one session's room on its slots. Throws on a failure. True when a
  * card was posted or changed.
@@ -411,7 +527,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
-  if (!session?.channelId) return false;
+  if (!session) return false;
   // A planned session asks nothing until it starts (its start is a fact too).
   if (isPlannedSessionStatus(session.status)) return false;
   const ended = (TERMINAL_SESSION_STATUSES as readonly string[]).includes(
@@ -423,37 +539,24 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
   const now = new Date();
   const keys = deriveSlotKeys(outputs);
 
-  const channelId = session.channelId;
-  const rows = await db
-    .select({
-      id: messages.id,
-      metadata: messages.metadata,
-      timestamp: messages.timestamp,
-      deletedAt: messages.deletedAt,
-      askedBy: messages.routedTeammateId,
+  if (
+    await convergeAnchoredThreads({
+      sessionId,
+      userId: session.userId,
+      outputs,
+      keys,
+      endedAt: ended ? (session.closedAt ?? now).toISOString() : null,
     })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.channelId, channelId),
-        drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`
-      )
-    )
-    .orderBy(asc(messages.timestamp));
-  const cards = rows.flatMap((r): Card[] => {
-    const meta = readRoomPostMeta(r.metadata);
-    return meta
-      ? [
-          {
-            id: r.id,
-            meta,
-            timestamp: r.timestamp,
-            deleted: !!r.deletedAt,
-            askedBy: r.askedBy,
-          },
-        ]
-      : [];
-  });
+  ) {
+    wrote = true;
+  }
+  if (!session.channelId) return wrote;
+
+  const channelId = session.channelId;
+  const cards = await readCards(
+    channelId,
+    drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`
+  );
 
   const door = await import("../messaging/post-message.js");
 
