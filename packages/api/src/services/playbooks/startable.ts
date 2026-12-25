@@ -18,8 +18,7 @@
  */
 import { db, playbooks, eq, and, getRequestGrant } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
-import { scopedDb } from "../../access/scoped-db.js";
-import { AccessContext } from "../../access/context.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   grantBoundsDoor,
   isFencedGrant,
