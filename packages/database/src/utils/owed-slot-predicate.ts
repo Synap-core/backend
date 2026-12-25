@@ -64,6 +64,18 @@ function decidedByAnswerClause(alias: string): string {
 const DECIDED_BY_ANSWER_CLAUSE = decidedByAnswerClause("slot");
 
 /**
+ * SQL text over a slot aliased `alias`: a failed check's old card —
+ * `isCheckTheAgentKeeps` (`@synap-core/types/units`, decision 472bad3b): a
+ * `criterion` slot that names neither the output it grades nor an asker, each
+ * a non-empty JSON string. Never NULL.
+ */
+export function checkTheAgentKeepsClause(alias: string): string {
+  const text = (field: string) =>
+    `coalesce(jsonb_typeof(${alias}->'${field}') = 'string' AND ${alias}->>'${field}' <> '', false)`;
+  return `coalesce(${alias}->>'kind' = 'criterion' AND NOT ${text("outputKey")} AND NOT ${text("askedBy")}, false)`;
+}
+
+/**
  * The clause SET, as data — a WHERE and an ORDER BY composing the same value
  * cannot drift apart, and a guard can assert the set rather than membership.
  */
@@ -75,6 +87,8 @@ export const OWED_SLOT_CLAUSES = [
   // renders a jsonb `true` as 'true'; only that lets go — absent, `false` or
   // a string "false" stay owed, exactly as `optional !== true` reads them.
   "slot->>'optional' IS DISTINCT FROM 'true'",
+  // A failed check's old card owes nothing: its criterion is the agent's.
+  `NOT ${checkTheAgentKeepsClause("slot")}`,
   // A DECISION the person answered, whose `decision` the pod filed, is
   // delivered, so owed by nobody (see the clause above).
   DECIDED_BY_ANSWER_CLAUSE,
@@ -194,7 +208,8 @@ export function sessionOwesHumanWhere(sessionId: AnyPgColumn | SQL): SQL {
 
 /**
  * An OUTSTANDING slot (`isDeliverableOutstanding`, `@synap-core/types/units`):
- * not done, not retired, not optional — whoever owns it. THE owed clauses
+ * not done, not retired, not optional, not a failed check's old card — whoever
+ * owns it. THE owed clauses
  * minus the owner, so the two can never spell "outstanding" differently.
  */
 const OUTSTANDING_SLOT_SQL = drizzleSql.raw(

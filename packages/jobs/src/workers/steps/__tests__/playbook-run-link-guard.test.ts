@@ -41,6 +41,10 @@ vi.mock("@synap/database", (importOriginal) =>
         entities: { findFirst: vi.fn(async () => undefined) },
         focusSessions: { findFirst: vi.fn(async () => undefined) },
       },
+      // The ended session is no record: the subject read finds nothing.
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }),
       update: () => ({
         set: () => ({ where: () => Promise.resolve(undefined) }),
       }),
