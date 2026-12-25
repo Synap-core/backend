@@ -124,20 +124,18 @@ export function olderCatalogInCause(err: unknown): OlderCatalogError | null {
 }
 
 /**
- * Is `slug` there and finished on this space, as its own template or as an
- * extension? Then only a person's update, or a body sent to it, changes it.
+ * Is `slug` there on this space, as its own template or as an extension: did
+ * an apply of it ever end? A version is only earned by one that did. A LATER
+ * update that stopped or could not add everything changes nothing here: it is
+ * the person's to finish, and an install that only needs it does not touch it.
  */
 export function isFinishedHere(
   state: TemplateState | null | undefined,
   slug: string
 ): boolean {
   if (!state) return false;
-  if (state.slug === slug) return state.state === "active";
-  const pack = state.packs?.find((p) => p.slug === slug);
-  // A version is only ever earned by an apply that ended. What a later one
-  // could not add (`notAdded`) is the person's update to finish, no reason for
-  // an install that only needs it to touch it.
-  return !!pack?.version && !pack.started;
+  if (state.slug === slug) return state.state === "active" || !!state.version;
+  return !!state.packs?.find((p) => p.slug === slug)?.version;
 }
 
 /**

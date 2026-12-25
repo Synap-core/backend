@@ -58,7 +58,7 @@ export interface TemplateHolder {
   asExtension: boolean;
   /** The extension is switched off there. */
   off: boolean;
-  /** Its last apply ended (`isFinishedHere`). */
+  /** An apply of it ended, once (`isFinishedHere`). */
   finished: boolean;
 }
 

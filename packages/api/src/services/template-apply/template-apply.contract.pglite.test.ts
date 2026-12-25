@@ -1704,10 +1704,10 @@ describe("a pending template data change holds the stamp on every door", () => {
     await resolve();
     const { id, state } = await theSpace(slug);
     expect(state).toMatchObject({ state: "active", version: "r-1" });
-    // Its last apply did not end: what needs it finishes it. (A finished one
-    // is left as it is, see "what an install only needs" below.)
+    // No apply of it ever ended: what needs it finishes it. (One that did is
+    // left as it is, see "what an install only needs" below.)
     await q(
-      `update workspaces set settings = jsonb_set(settings, '{template,state}', '"layer-2-not-run"') where id = $1`,
+      `update workspaces set settings = jsonb_set(settings, '{template}', (settings->'template') || '{"state":"layer-2-not-run","version":null}'::jsonb) - 'packageVersion' where id = $1`,
       [id]
     );
     publish({
@@ -1732,7 +1732,7 @@ describe("a pending template data change holds the stamp on every door", () => {
     }
     expect(await playbooksIn(id)).toEqual(["Close", "Qualify"]);
     const held = (await theSpace(slug)).state;
-    expect(held?.version).toBe("r-1");
+    expect(held?.version).toBeNull();
     expect(held?.heldForDataChanges).toEqual(["lead-to-facet"]);
     await catalogTrpc().installFromCatalog({ slug, workspaceId: id });
     expect((await theSpace(slug)).state).toMatchObject({
@@ -2511,28 +2511,37 @@ describe("a template sent again never goes back to the catalog's version", () =>
     });
 
     it.each([
-      ["with nothing left", undefined],
-      [
-        "with a part a later update could not add",
-        { at: "t1", by: OWNER, items: [{ name: "A guide", why: "missing" }] },
-      ],
+      ["with nothing left", false],
+      ["whose later update failed", true],
     ])(
       "a finished extension, when the catalog gives no version, %s: found, and the install goes on",
-      async (_name, notAdded) => {
-        const base = `needed-pack-base${notAdded ? "-part" : ""}`;
+      async (_name, updateFailed) => {
+        const base = `needed-pack-base${updateFailed ? "-failed" : ""}`;
         publish({ slug: base, version: "b-1", playbooks: [] });
         await catalogTrpc().installFromCatalog({ slug: base });
         const { id } = await theSpace(base);
-        const slug = `needed-pack${notAdded ? "-part" : ""}`;
+        const slug = `needed-pack${updateFailed ? "-failed" : ""}`;
         await published(slug);
         expect(
           (await send({ ...sent(slug), targetWorkspaceId: id })).status
         ).toBe(201);
-        if (notAdded)
-          await q(
-            `update workspaces set settings = jsonb_set(settings, '{template,packs,0,notAdded}', $2::jsonb) where id = $1`,
-            [id, JSON.stringify(notAdded)]
-          );
+        if (updateFailed) {
+          h.failLayerTwo = true;
+          try {
+            await send({
+              ...body({ slug, version: "n2", playbooks: ["Next way"] }),
+              targetWorkspaceId: id,
+            });
+          } finally {
+            h.failLayerTwo = false;
+          }
+          const pack = (await theSpace(base)).state?.packs?.[0];
+          expect(pack).toMatchObject({
+            version: appliedPackageVersion(sent(slug)),
+            started: true,
+          });
+          expect(pack?.notAdded?.items).toHaveLength(1);
+        }
         const before = (await theSpace(base)).state;
         h.catalog.set(slug, {
           source: "bundle",
