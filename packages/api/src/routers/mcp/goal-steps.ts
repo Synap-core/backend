@@ -14,6 +14,7 @@ import {
   getRequestGrant,
   isNotNull,
 } from "@synap/database";
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { isTerminalLifecycleCategory } from "@synap-core/types/lifecycle";
 import { createLogger } from "@synap-core/core";
 import {
@@ -101,6 +102,9 @@ async function boardRecords(
       profileSlug: kind,
       trackId: goalId,
       firstN: RECORDS_PER_STATUS,
+      // Finished columns are windowed, 30 days by default: a positioning
+      // approved before that would read as none, and be written again.
+      window: { days: TIME_READ_CAPS.dated.narrowedDays },
     });
     const of = (ended: boolean) =>
       board.columns

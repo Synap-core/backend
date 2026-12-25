@@ -550,6 +550,11 @@ describe("a session in a goal", () => {
         goal: { movedBy: { "leads-match": ["Win a deal", "Qualify a lead"] } },
       },
     });
+    // Approved long ago: finished is finished, however old.
+    await q(
+      `update entities set created_at = now() - interval '200 days', updated_at = now() - interval '200 days' where id = $1`,
+      [own.ids[0]]
+    );
     const { nextSteps } = await read(
       await goal({ projectId: own.id, criteria: [CHECKS[0]!], template })
     );
