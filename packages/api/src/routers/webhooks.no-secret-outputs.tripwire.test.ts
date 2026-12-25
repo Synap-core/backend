@@ -102,7 +102,12 @@ beforeAll(async () => {
       schema.inboundDeliveries,
       schema.secrets,
       schema.automations,
+      schema.workspaceMembers,
     ])
+  );
+  await h.client!.query(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+    [WS, OWNER]
   );
 });
 
