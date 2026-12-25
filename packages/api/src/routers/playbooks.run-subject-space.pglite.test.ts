@@ -130,8 +130,11 @@ import {
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
-import { registerRunSubjectRefusedNotice } from "../notifications/run-subject-refused-notice.js";
-import { notifyReactionEffect } from "../services/reactions/notify-effect.js";
+import { REACTION_AREA_NOTICES } from "../services/reactions/areas/index.js";
+import {
+  notifyReactionEffect,
+  registerReactionNotice,
+} from "../services/reactions/notify-effect.js";
 import type { Context } from "../types/context.js";
 import { automationsRouter } from "./automations.js";
 import { entityWriteVisibleWhere } from "./entities/helpers.js";
@@ -287,7 +290,9 @@ beforeAll(async () => {
   );
   registerPlaybookReadinessGate((async () => ({ ready: true })) as never);
   registerReactionEffect(notifyReactionEffect);
-  registerRunSubjectRefusedNotice();
+  // As at boot (apps/api): the rule sends nothing whose words are not listed.
+  for (const n of REACTION_AREA_NOTICES)
+    registerReactionNotice(n.type, n.build);
   // The automation run's own session: its end is not this suite's subject.
   registerSessionCloser((async () => undefined) as never);
   await q(

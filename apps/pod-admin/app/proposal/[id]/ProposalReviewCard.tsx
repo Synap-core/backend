@@ -160,6 +160,7 @@ import {
   type DecisionMode,
 } from "../../_lib/request/decision-bar";
 import { DisclosedMark } from "../../_lib/request/disclosed-mark";
+import { CannotDecide, cannotDecide } from "../../_lib/request/cannot-decide";
 import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
 import { ChangeLine } from "../../_lib/object/proposed/change-line";
 import {
@@ -1160,15 +1161,20 @@ export function ProposalReviewBody({
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);
+  /* Not this reader's to decide (the pod's verdict): one sentence where the
+     verbs would be, and no choice, edit or hand-over that only a decision
+     sends. */
+  const notTheirs = cannotDecide(p);
   /* On the object's page, a request that still needs a choice only its own
      page offers is decided there (F5): a door, never the verbs. */
   const decidesHere =
-    place === "request" ||
-    decidesOnObject({
-      mode: mode.kind,
-      toolRun: toolRun !== null,
-      stoppedOnTwins: stoppedOnTwins(run),
-    });
+    !notTheirs &&
+    (place === "request" ||
+      decidesOnObject({
+        mode: mode.kind,
+        toolRun: toolRun !== null,
+        stoppedOnTwins: stoppedOnTwins(run),
+      }));
   /* A vault import waiting on its own page is reviewed in the order of the
      act (decision 99b638b1): its projects, then its views, then its records,
      one step at a time, ONE filled button each ("Next", then the bar's
@@ -1854,15 +1860,17 @@ export function ProposalReviewBody({
 
   /* What it needs from you (B5): the hand-over, before the verbs that wait
      on it. A failed approval hands over in its own card. */
-  const setupHandOver = status === "pending" && setupBlock !== null && (
-    <SetupHandOver
-      proposalId={p.id}
-      expectedRevision={renderedRevision(p) ?? 0}
-      // The pod wrote the revision; the proposal is read again and its
-      // Approve no longer waits.
-      onHandedOver={() => undefined}
-    />
-  );
+  const setupHandOver = status === "pending" &&
+    setupBlock !== null &&
+    !notTheirs && (
+      <SetupHandOver
+        proposalId={p.id}
+        expectedRevision={renderedRevision(p) ?? 0}
+        // The pod wrote the revision; the proposal is read again and its
+        // Approve no longer waits.
+        onHandedOver={() => undefined}
+      />
+    );
 
   /* Never the verbs over a change nothing draws (review 0d30741a must-fix
      1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose
@@ -1910,6 +1918,8 @@ export function ProposalReviewBody({
             <ApplyingNow run={run} />
             {afterDecision}
           </>
+        ) : notTheirs && actionable ? (
+          <CannotDecide request={p} />
         ) : verbsInFailedCard ? null : actionable ? (
           <>
             {/* A failed READ of progress is said, never read as
@@ -2088,6 +2098,7 @@ export function ProposalReviewBody({
         {/* Never the verbs over a change nothing draws (`blindChange`): it is
           decided on the request's own page (`EmptyChange`'s door). A board
           change is drawn by the board, or by its own body. */}
+        {blindChange && notTheirs && <CannotDecide request={p} />}
         {footer}
       </div>
     );
@@ -2157,6 +2168,7 @@ export function ProposalReviewBody({
           !flat &&
           !verbsInFailedCard &&
           !vaultBefore &&
+          !notTheirs &&
           !blindChange ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
@@ -2261,6 +2273,9 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
+            {/* No bar stands over a change nothing draws, so the reason has
+                no bar to stand in: said here. */}
+            {blindChange && notTheirs && <CannotDecide request={p} />}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal
@@ -2287,6 +2302,7 @@ export function ProposalReviewBody({
                 data={p.data}
                 graph={reviewGraph}
                 handling={failureHandling}
+                notTheirs={notTheirs}
               />
             )}
           </>

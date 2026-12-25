@@ -27,14 +27,9 @@ export const en = {
   "notFound.title": "This source is not here",
   "notFound.body": "It was deleted, or it belongs to another member.",
   "notFound.back": "Back to Sources",
-  "more.label": "More actions",
-  "more.delete": "Delete",
   "rail.url": "Address to post to",
   "rail.howTo":
     "Send JSON (content type application/json). Sign the raw body with HMAC-SHA256 and the secret, as sha256=<hex> in X-Hub-Signature-256 (GitHub does this) or X-Synap-Signature. The event name rides in X-GitHub-Event or X-Synap-Event.",
-  "rail.rotate": "Rotate secret",
-  "rail.pause": "Pause",
-  "rail.resume": "Resume",
   "rail.adminOnly": "Only a pod admin can change this source.",
   "fact.space": "Space",
   "fact.lastArrival": "Last arrival",
@@ -51,9 +46,6 @@ export const en = {
   "reveal.once":
     "This secret will only be shown once. Copy it now before closing.",
   copy: "Copy",
-  "copy.url": "Copy URL",
-  "copy.done": "Address copied",
-  "copy.failed": "Couldn’t copy the address",
   "rail.howToTitle": "How to send",
   "toggle.failed": "Couldn’t change this source",
   "delete.title": "Delete {name}?",
@@ -86,6 +78,18 @@ export const en = {
   "deliveries.noRule":
     "No rule ran from it. Add a rule that listens to this source.",
   "deliveries.rules": "Open Automations",
+  "deliveries.arrival.fact": "Recorded as {type}: {subject}",
+  "deliveries.arrival.factAgain": "Already recorded as {type}: {subject}",
+  "deliveries.arrival.not_used": "Kept as received, not used yet",
+  "deliveries.arrival.failed": "Couldn’t be turned into a fact",
+  "deliveries.arrival.retry": "Not recorded yet, trying again",
+  "summary.github":
+    "GitHub posts its events here; each becomes a fact in the space.",
+  "rail.githubNote":
+    "Marked as GitHub’s: what arrives is recorded as facts in this space, as its owner. What GitHub sends that is not covered stays as received.",
+  "adopt.done": "Adopted as GitHub events",
+  "adopt.doneBody": "What GitHub sends here is now recorded as facts.",
+  "adopt.failed": "Couldn’t adopt this source",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -114,14 +118,9 @@ export const fr: Catalog<typeof en> = {
   "notFound.body":
     "Elle a été supprimée, ou elle appartient à un autre membre.",
   "notFound.back": "Retour aux sources",
-  "more.label": "Autres actions",
-  "more.delete": "Supprimer",
   "rail.url": "Adresse où envoyer",
   "rail.howTo":
     "Envoyez du JSON (content type application/json). Signez le corps brut en HMAC-SHA256 avec le secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement passe dans X-GitHub-Event ou X-Synap-Event.",
-  "rail.rotate": "Renouveler le secret",
-  "rail.pause": "Mettre en pause",
-  "rail.resume": "Reprendre",
   "rail.adminOnly": "Seul un admin du pod peut modifier cette source.",
   "fact.space": "Espace",
   "fact.lastArrival": "Dernière arrivée",
@@ -138,9 +137,6 @@ export const fr: Catalog<typeof en> = {
   "reveal.once":
     "Ce secret ne sera montré qu’une fois. Copiez-le maintenant avant de fermer.",
   copy: "Copier",
-  "copy.url": "Copier l’adresse",
-  "copy.done": "Adresse copiée",
-  "copy.failed": "Impossible de copier l’adresse",
   "rail.howToTitle": "Comment envoyer",
   "toggle.failed": "Impossible de modifier cette source",
   "delete.title": "Supprimer {name} ?",
@@ -173,6 +169,19 @@ export const fr: Catalog<typeof en> = {
   "deliveries.noRule":
     "Aucune règle ne s’est lancée. Ajoutez une règle qui écoute cette source.",
   "deliveries.rules": "Ouvrir les automatisations",
+  "deliveries.arrival.fact": "Enregistré comme {type} : {subject}",
+  "deliveries.arrival.factAgain": "Déjà enregistré comme {type} : {subject}",
+  "deliveries.arrival.not_used": "Conservé tel que reçu, pas encore utilisé",
+  "deliveries.arrival.failed": "N’a pas pu devenir un fait",
+  "deliveries.arrival.retry": "Pas encore enregistré, nouvel essai en cours",
+  "summary.github":
+    "GitHub envoie ses événements ici ; chacun devient un fait dans l’espace.",
+  "rail.githubNote":
+    "Marquée comme source GitHub : ce qui arrive est enregistré comme des faits dans cet espace, au nom de son propriétaire. Ce que GitHub envoie sans être couvert reste tel que reçu.",
+  "adopt.done": "Adoptée comme événements GitHub",
+  "adopt.doneBody":
+    "Ce que GitHub envoie ici est désormais enregistré comme des faits.",
+  "adopt.failed": "Impossible d’adopter cette source",
 };
 
 export const WEBHOOK_SOURCE_CATALOGS = { en, fr };

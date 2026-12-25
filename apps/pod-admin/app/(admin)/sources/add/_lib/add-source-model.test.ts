@@ -32,6 +32,7 @@ import {
   followOutcomeOf,
   firstSyncView,
   firstSyncPollMs,
+  followAnswer,
   FIRST_SYNC_LATE_MS,
   vaultKeyCall,
   vaultView,
@@ -1061,6 +1062,43 @@ describe("connectStepView", () => {
     expect(
       installProposalOf({ proposalId: null, connect: null, seen: "s" })
     ).toBe("s");
+  });
+});
+
+describe("Follow events", () => {
+  it("GitHub's grid offers a pod admin the follow step; a member is refused with no door", () => {
+    expect(followAnswer("github", true, null)).toEqual({
+      service: "github",
+      refused: false,
+      href: "/sources/add?step=follow&service=github",
+    });
+    expect(followAnswer("github", false, null)).toEqual({
+      service: "github",
+      refused: true,
+    });
+  });
+
+  it("no other service, and no service at all, offers it", () => {
+    expect(followAnswer("slack", true, null)).toBeNull();
+    expect(followAnswer(null, true, null)).toBeNull();
+  });
+
+  it("the follow step is a pod admin's and needs GitHub", () => {
+    expect(readFlow(q("step=follow&service=github"), admin)).toEqual({
+      step: "follow",
+      intent: null,
+      service: "github",
+    });
+    expect(readFlow(q("step=follow&service=github"), member).step).toBe("grid");
+    expect(readFlow(q("step=follow&service=slack"), admin).step).toBe("grid");
+    expect(readFlow(q("step=follow"), admin).step).toBe("grid");
+  });
+
+  it("Back from the follow step returns to GitHub's tools", () => {
+    expect(backHref({ step: "follow", intent: null, service: "github" })).toBe(
+      "/sources/add?service=github"
+    );
+    expect(stepPosition("follow")).toEqual({ n: 2, total: 3 });
   });
 });
 

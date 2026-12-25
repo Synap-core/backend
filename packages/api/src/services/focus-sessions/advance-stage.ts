@@ -100,8 +100,10 @@ import { mergeEnteredStageSlots } from "./stage-slots.js";
 import {
   writeGatePassStatuses,
   writeStageSubjectStatus,
+  type PersonsWord,
   type StageSubjectStatusOutcome,
 } from "./stage-subject-status.js";
+import { keepHeldMove } from "./session-birth.js";
 
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
@@ -143,6 +145,13 @@ export interface AdvanceSessionStageInput {
    * own check also fails holds there, it does not ping-pong).
    */
   viaOnFail?: boolean;
+  /**
+   * A PERSON refused the gate whose stage declares this way back (process-sync,
+   * `applyRejectedGateOnFail`): the one advance that may take a finished
+   * subject out of its status (`subjectMoveHold`), when it still stands where
+   * their request said. Never a failed check.
+   */
+  personRefused?: PersonsWord;
   /**
    * The advance FOLLOWS the subject (process-sync: the subject entered the
    * stage's status), so the subject already holds it — never write it back.
@@ -487,6 +496,9 @@ export async function advanceSessionStage(
             toStage,
             userId,
             agentUserId: input.agentUserId ?? null,
+            ...(input.personRefused
+              ? { personsWord: input.personRefused }
+              : {}),
             ...subjectMover(input),
           });
 
@@ -494,6 +506,8 @@ export async function advanceSessionStage(
 
   if (!gate) {
     const subjectStatus = await writeSubject();
+    // A refusal the record no longer stands for moved nothing: the step says so.
+    if (input.personRefused) await keepHeldMove(session.id, subjectStatus);
     const stageRun = await enterStandingStage(input);
     return {
       changed: true,
@@ -528,10 +542,13 @@ export async function advanceSessionStage(
           fromStage,
           userId,
           agentUserId: input.agentUserId ?? null,
+          // The way back may be a checked step: the refusal still counts there.
+          ...(input.personRefused ? { personsWord: input.personRefused } : {}),
           ...subjectMover(input),
         });
         if (pass.reached) result.subjectReached = pass.reached;
         result.subjectStatus = pass.entered;
+        if (input.personRefused) await keepHeldMove(session.id, pass.entered);
       } else {
         const subjectStatus = await writeSubject();
         if (subjectStatus) result.subjectStatus = subjectStatus;
@@ -652,6 +669,7 @@ async function moveSubjectFirst(
       toStage,
       userId: input.userId,
       agentUserId: input.agentUserId ?? null,
+      ...(input.personRefused ? { personsWord: input.personRefused } : {}),
       ...subjectMover(input),
     });
   } catch (err) {

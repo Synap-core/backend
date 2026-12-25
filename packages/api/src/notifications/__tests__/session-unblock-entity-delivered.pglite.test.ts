@@ -49,7 +49,7 @@ vi.mock("../NotificationService.js", () => ({
 }));
 
 import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { sessionUnblockNotifyReactor } from "../session-unblock-reactor.js";
+import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
 
 const WAITER = "user-waiter";
 const STRANGER = "user-stranger";
@@ -128,8 +128,8 @@ async function fire(entityId: string) {
     )
   ).rows;
   const ev = moved(entityId, row!.status, row!.status_category);
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 beforeAll(async () => {
@@ -147,7 +147,7 @@ beforeEach(() => {
 describe("an entity delivering — the one 'a blocker ended' rule", () => {
   it("matches only the kind's OWN move into a done category", () => {
     // Rules out: reacting to every entity move, to a lost one, or to a role's.
-    const m = sessionUnblockNotifyReactor.match!;
+    const m = unblockHears;
     expect(m(moved("d", "accepted", "done"))).toBe(true);
     expect(m(moved("d", "rejected", "lost"))).toBe(false);
     expect(m(moved("d", "proposed", "open"))).toBe(false);
@@ -222,7 +222,7 @@ describe("an entity delivering — the one 'a blocker ended' rule", () => {
     await edge("session", waiting, "entity", blocker);
 
     const ev = moved(blocker, "accepted", "done");
-    await sessionUnblockNotifyReactor.handler(ev, {} as never);
+    await hearUnblock(ev);
 
     expect(h.created).toHaveLength(0);
   });

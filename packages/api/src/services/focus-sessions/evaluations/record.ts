@@ -238,7 +238,16 @@ export interface RecordSessionEvaluationParams {
    * wrong counts filed.
    */
   recount?: boolean;
+  /**
+   * Run in the grade's own transaction, just before the row is written: a
+   * reason refuses the grade, and what it writes lands with the grade or not
+   * at all. The session's row is locked by then, so it must not WAIT for
+   * another lock.
+   */
+  inWrite?: (tx: EvaluationTx) => Promise<string | null>;
 }
+
+export type EvaluationTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** The checks spent before this pass were all this very check. Pure. */
 export function passesOnPodFact(
@@ -398,6 +407,9 @@ export async function recordSessionEvaluation(
       }
       if (!evaluatorId) evaluatorId = agentUserId ?? userId;
     }
+
+    const refusal = await params.inWrite?.(tx);
+    if (refusal) return { status: "refused" as const, reason: refusal };
 
     const [evaluation] = await tx
       .insert(sessionEvaluations)

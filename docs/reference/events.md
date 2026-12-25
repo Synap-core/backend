@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 193 event types its doors emit or log. 102 reach reactions and webhooks, 96 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 194 event types its doors emit or log. 102 reach reactions and webhooks, 96 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -383,6 +383,12 @@ The pod's fact catalog: the 193 event types its doors emit or log. 102 reach rea
 | `wait.lapsed`     | Wait lapsed     | A Wait reached its lapse time before what it waited for came.                    | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
 | `wait.cancelled`  | Wait cancelled  | A Wait was stopped by its owner or by the door that made it.                     | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
 | `wait.superseded` | Wait superseded | A person moved the subject first, so the Wait ended (a visible line, no notice). | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
+
+### Capabilities
+
+| Event type             | Name                 | Description                                                                                                                                     | Subject            | Reach | Waitable | Filter keys              |
+| ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----- | -------- | ------------------------ |
+| `skill.reach.recorded` | Skill reach recorded | Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it. | `skill`: the skill | log   | no       | `did`, `parts`, `spaces` |
 
 ## System events
 

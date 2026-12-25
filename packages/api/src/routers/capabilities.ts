@@ -166,7 +166,7 @@ async function closeRunSessionViaDoor(
 
 async function pingServiceHealth(webhookUrl: string): Promise<boolean> {
   try {
-    const healthUrl = `${webhookUrl.replace(/\/+$/, "")}/health`;
+    const healthUrl = `${webhookUrl.replace(/(?<!\/)\/+$/, "")}/health`;
     const res = await fetchIntelligenceService(healthUrl, {
       signal: AbortSignal.timeout(5000),
       method: "GET",
@@ -186,7 +186,7 @@ async function pingServiceHealth(webhookUrl: string): Promise<boolean> {
  */
 function titleFromLinkedinUrl(url: string): string {
   try {
-    const path = new URL(url).pathname.replace(/\/+$/, "");
+    const path = new URL(url).pathname.replace(/(?<!\/)\/+$/, "");
     const slug = path.split("/").filter(Boolean).pop() ?? "";
     const cleaned = decodeURIComponent(slug)
       .replace(/-[a-z0-9]{6,}$/i, "") // trailing linkedin id hash

@@ -15,10 +15,7 @@ import { and, db, entities, eq, isNull } from "@synap/database";
 import { WORKER_SKIP_REASONS } from "@synap-core/types/workers";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { AccessContext } from "../access/index.js";
-import {
-  registerReactionNotice,
-  type ReactionNoticeBuilder,
-} from "../services/reactions/notify-effect.js";
+import type { ReactionNoticeBuilder } from "../services/reactions/notify-effect.js";
 import { readRunContent } from "../services/runs/run-content.js";
 
 export const runSubjectRefusedNotice: ReactionNoticeBuilder = async ({
@@ -68,8 +65,3 @@ export const runSubjectRefusedNotice: ReactionNoticeBuilder = async ({
     },
   };
 };
-
-/** Let the built-in rule send it. Called once at boot by apps/api. */
-export function registerRunSubjectRefusedNotice(): void {
-  registerReactionNotice("automation.notification", runSubjectRefusedNotice);
-}

@@ -15,7 +15,105 @@ const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
   (s) => s !== "cancelled"
 );
 
+const CLOSED = OperationalEventTypes.FOCUS_SESSION_CLOSED.type;
+
+/**
+ * Each replaced a reactor that heard every close, whoever caused it and
+ * however deep its chain: an act, it moves no status.
+ */
+const HEARS_EVERY_END = {
+  hearsUnchained: true,
+  underChainGuard: false,
+} as const;
+
 export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
+  {
+    // W1 S4: was the `session-needs-you` reactor on the same owed fact. The
+    // push reads the slots as they stand now, so an answered ask is silent.
+    id: "builtin:handed-to-you-is-pushed",
+    title: "What an agent hands you is pushed to you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_NEEDS_YOU_RAISED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "push_needs_you" },
+    order: 44,
+    hearsUnchained: true,
+    // Not under the chain cap: one keyed notification per raised fact, which
+    // cannot loop. Capped, a hand-over deep in a chain was never pushed.
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it an agent's hand-over is recorded and you are never told.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  // W1 S4: the three below were the durable halves of the
+  // `session-unblock-notify` reactor (a goal's end is still hand-wired there,
+  // until its `track.update` is owed). The first two are not under the chain
+  // cap: each finishes a DECLARED wait, one finite link up, and a close deep
+  // in a causal chain must still free what waited on it.
+  {
+    id: "builtin:closed-session-unblocks-waiting",
+    title: "A session that closes tells whoever waited only on it",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_CLOSED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "tell_unblocked" },
+    order: 45,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it a planned step stays planned after what it waited on is done.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    id: "builtin:delivered-thing-unblocks-waiting",
+    title: "A thing that is done frees the sessions waiting on it",
+    when: { subjectType: "entity", category: ["done"], ownLifecycle: true },
+    via: { link: "subject" },
+    do: { effect: "tell_unblocked" },
+    order: 46,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it a session keeps waiting on a decision already taken.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    id: "builtin:answer-rechecks-what-it-named",
+    title: "An answer re-checks the work it was said to unblock",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.FOCUS_SESSION_SLOT_ANSWERED.type,
+        OperationalEventTypes.FOCUS_SESSION_SLOT_ATTESTED.type,
+      ],
+    },
+    via: { link: "subject" },
+    do: { effect: "recheck_answer" },
+    order: 47,
+    hearsUnchained: true,
+    // Not under the chain cap: it grades one answer once. Capped, an answer
+    // deep in a chain never re-checked what it named.
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it your answer is recorded and the check it unblocks never runs.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
   {
     id: "builtin:stopped-run-needs-you",
     title: "A run that stops early goes to Needs you",
@@ -136,5 +234,72 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     source: "built_in",
     area: "sessions",
     enabled: true,
+  },
+  // W1 S3: what a session's end owes, in this order (was four reactors on
+  // the close's event). The report comes before the wake, so a woken lead
+  // reads it; the goal loop last. The grade is only QUEUED here: the goal
+  // loop does not see its verdicts (the hourly sweep does).
+  {
+    id: "builtin:ended-run-is-graded",
+    title: "A run that ends is graded against its criteria",
+    when: { on: "fact", type: [CLOSED] },
+    via: { link: "subject" },
+    do: { effect: "grade_ended_run" },
+    order: 100,
+    ...HEARS_EVERY_END,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+    alwaysOn: {
+      why: "A run's grade is what its lead and its goal read next: paused, ended runs would stay ungraded.",
+    },
+  },
+  {
+    id: "builtin:ended-session-gets-its-report",
+    title: "A session that ends gets its closing report",
+    when: { on: "fact", type: [CLOSED] },
+    via: { link: "subject" },
+    do: { effect: "write_closing_report" },
+    order: 101,
+    ...HEARS_EVERY_END,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+    alwaysOn: {
+      why: "The closing report is the session's record of what was done: paused, sessions would close without one.",
+    },
+  },
+  {
+    id: "builtin:session-news-wakes-who-waits",
+    title: "News of a run wakes the agent waiting on it",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_RUN_ENDED.type, CLOSED],
+    },
+    via: { link: "subject" },
+    do: { effect: "wake_session_news" },
+    order: 102,
+    ...HEARS_EVERY_END,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+    alwaysOn: {
+      why: "It is how an agent hears the news it stopped for: paused, a lead or a blocked run would wait and never be woken.",
+    },
+  },
+  {
+    id: "builtin:ended-run-moves-its-goal",
+    title: "A run that ends moves its goal on",
+    when: { on: "fact", type: [CLOSED] },
+    via: { link: "subject" },
+    do: { effect: "run_goal_loop" },
+    order: 103,
+    ...HEARS_EVERY_END,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+    alwaysOn: {
+      why: "It moves a goal on the moment its run ends: paused, the next run would wait for the hourly check.",
+    },
   },
 ];

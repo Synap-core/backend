@@ -139,6 +139,7 @@ import { closeAskReactionEffect } from "../close-ask-effect.js";
 import { runFlowReactionEffect } from "../run-flow-effect.js";
 import { startPlaybookReactionEffect } from "../start-playbook-effect.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
+import { tellUnblockedReactionEffect } from "../unblock-effects.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -262,6 +263,8 @@ beforeEach(() => {
     // The pod's built-ins are always on: a thing's close also reaches the
     // recurring-items rule, which plans nothing for a thing with no repeat.
     createNextOccurrenceReactionEffect,
+    // A done move also reaches the unblock rule (W1 S4), as at boot.
+    tellUnblockedReactionEffect,
     quietRoomReactionEffect,
   ]) {
     registerReactionEffect(e);

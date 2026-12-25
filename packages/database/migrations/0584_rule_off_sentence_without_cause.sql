@@ -1,4 +1,4 @@
--- 0583 — the sentence a rule is turned off with no longer repeats its last
+-- 0584 — the sentence a rule is turned off with no longer repeats its last
 -- run's error text.
 --
 -- The breakers (`packages/jobs/src/workers/automation-breaker.ts`) wrote

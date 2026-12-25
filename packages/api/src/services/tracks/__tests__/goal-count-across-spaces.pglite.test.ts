@@ -8,9 +8,10 @@
  * lifecycle, `recordSessionEvaluation`, `recountGoalChecks`.
  * Stubbed: `executeCapability` (its own suites prove it) hands the arguments
  * and the run's space to the real verb and turns a throw into its `error`
- * outcome, as it does; the notification door (captured); the outbox's
- * delivery, played by `deliver` below: the owed fact's row, then the REAL
- * reactions job (`handleReactions`) with the real built-in rule and words.
+ * outcome, as it does; the notification door (captured); the event log's echo
+ * of a decision (`EventRepository`); the outbox's delivery, played by
+ * `deliver` below: the owed fact's row, then the REAL reactions job
+ * (`handleReactions`) with the real built-in rule and words.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -26,6 +27,8 @@ const h = vi.hoisted(() => {
     notices: [] as Array<Record<string, unknown>>,
     /** The database is away: every board read fails. */
     readsFail: false,
+    /** Runs once, while the next board is read. */
+    whileCounting: null as null | (() => Promise<unknown>),
     /** The fact cannot be owed. */
     oweFails: false,
     async init(): Promise<unknown> {
@@ -59,6 +62,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: await h.init(),
   getDb: async () => h.init(),
+  // The acceptance door's echo in the event log: its own suites.
+  EventRepository: class {
+    async append() {}
+  },
 }));
 vi.mock("../../capabilities/execute-capability.js", () => ({
   executeCapability: async (o: {
@@ -83,6 +90,9 @@ vi.mock("../../lifecycle/board.js", async (importOriginal) => {
     ...real,
     readBoard: async (...args: Parameters<typeof real.readBoard>) => {
       if (h.readsFail) throw new Error("connection terminated");
+      const meanwhile = h.whileCounting;
+      h.whileCounting = null;
+      await meanwhile?.();
       return real.readBoard(...args);
     },
   };
@@ -119,10 +129,15 @@ import {
 import { lifecycleRouter } from "../../../routers/lifecycle.js";
 import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
 import { recountGoalChecks } from "../goal-recount.js";
+import { loadTrackGoalFacts } from "../goal-content.js";
+import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
-import { notifyReactionEffect } from "../../reactions/notify-effect.js";
-import { registerGoalRecountedNotice } from "../../../notifications/goal-recount-notice.js";
+import {
+  notifyReactionEffect,
+  registerReactionNotice,
+} from "../../reactions/notify-effect.js";
+import { GOALS_REACTION_NOTICES } from "../../reactions/areas/goals.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -322,7 +337,8 @@ async function sweep() {
 
 beforeAll(async () => {
   registerReactionEffect(notifyReactionEffect);
-  registerGoalRecountedNotice();
+  for (const n of GOALS_REACTION_NOTICES)
+    registerReactionNotice(n.type, n.build);
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
@@ -360,6 +376,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.notices = [];
   h.readsFail = false;
+  h.whileCounting = null;
   h.oweFails = false;
   // Each case's goals are its own: the recount reads every goal of the pod.
   await q(`delete from session_evaluations`);
@@ -637,6 +654,21 @@ describe("goals graded while a check counted one space are counted again, once",
     );
   });
 
+  it("open goal: when the notice cannot be owed the grade stands, and the next tick tells", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    h.oweFails = true;
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 0 });
+    expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+    expect(h.notices).toEqual([]);
+    h.oweFails = false;
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(h.notices).toHaveLength(1);
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(h.notices).toHaveLength(1);
+  });
+
   it("a person's grade is left alone", async () => {
     const w = await work((t) => [noneOverdue(t)]);
     await record(w.projectId, B, "overdue");
@@ -648,5 +680,179 @@ describe("goals graded while a check counted one space are counted again, once",
     );
     expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
     expect(await gradesOf(w.sessionId)).toHaveLength(2);
+  });
+});
+
+const verdictsOf = async (w: { sessionId: string }) =>
+  (await gradesOf(w.sessionId)).map((g) => g.verdict);
+
+describe("what a person decided on the goal is not changed by the recount", () => {
+  /** The goal asks it in other words than the run did: a pass is a claim. */
+  async function goalWith(
+    checkOf: (trackId: string) => Check,
+    grade: "pass" | "fail",
+    asked: Record<string, unknown> = { statement: "Nobody owes us" }
+  ) {
+    const w = await work((t) => [checkOf(t)]);
+    await q(
+      `update project_tracks set criteria = jsonb_build_array(criteria->0 || $2::jsonb) where id = $1`,
+      [w.trackId, JSON.stringify(asked)]
+    );
+    await oldGrade(w, checkOf(w.trackId), grade, 60);
+    return w;
+  }
+  /** THE door a person decides through. */
+  const decide = (
+    w: { trackId: string },
+    criterionKey: string,
+    decision: "accepted" | "changes_asked",
+    note?: string
+  ) =>
+    acceptGoalCriterion({
+      trackId: w.trackId,
+      criterionKey,
+      decision,
+      ...(note ? { note } : {}),
+      actor: { userId: OWNER },
+    });
+  async function markOf(w: { trackId: string }) {
+    const track = await getTrack(w.trackId, { userId: OWNER });
+    const facts = await loadTrackGoalFacts([track!], OWNER);
+    return facts.get(w.trackId)!.criteria[0]!.mark;
+  }
+  const told = () => h.notices.filter((n) => n.type === "track.recounted");
+  const wordsOf = (n: Record<string, unknown>) =>
+    n.data as { lines: string; next: string };
+
+  it("accepted on a count that read as met, and it fails: stays accepted, the owner told once that their yes stands", async () => {
+    const w = await goalWith(noneOverdue, "pass");
+    await record(w.projectId, B, "overdue");
+    await decide(w, "overdue", "accepted");
+    expect(await markOf(w)).toBe("met");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(await markOf(w)).toBe("met");
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ userId: OWNER, sourceId: w.trackId });
+    const day = todayInTimeZone("UTC");
+    expect(wordsOf(told()[0]!)).toMatchObject({
+      lines: `You accepted “No invoice is overdue”. Counted again on ${day}: 1, not 0. It stays as you decided.`,
+      next: "Open the goal to change it.",
+    });
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(told()).toHaveLength(1);
+  });
+
+  it("accepted, and it cannot be counted: stays accepted, nobody told", async () => {
+    const w = await goalWith(noneOverdue, "pass");
+    await record(w.projectId, C, "overdue");
+    await decide(w, "overdue", "accepted");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await markOf(w)).toBe("met");
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toEqual([]);
+  });
+
+  it("accepted against the count: stays accepted, nobody told", async () => {
+    const w = await goalWith(noneOverdue, "fail", {
+      checkKind: "decided_outside",
+    });
+    await record(w.projectId, B, "overdue");
+    await decide(w, "overdue", "accepted", "The accountant's letter.");
+    expect(await markOf(w)).toBe("met");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await markOf(w)).toBe("met");
+    expect(await verdictsOf(w)).toEqual(["fail"]);
+    expect(told()).toEqual([]);
+  });
+
+  it("sent back, and the count passes: not met by itself", async () => {
+    const w = await goalWith((t) => atLeastPaid(t, 1), "fail");
+    await record(w.projectId, B, "paid");
+    await decide(w, "paid", "changes_asked", "Show me the bank line.");
+    const before = await markOf(w);
+    expect(["met", "claimed"]).not.toContain(before);
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await markOf(w)).toBe(before);
+    expect(await verdictsOf(w)).toEqual(["fail"]);
+    expect(told()).toEqual([]);
+  });
+
+  it("one goal, a check accepted and one nobody decided: one notice says both", async () => {
+    const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)]);
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,statement}', '"Nobody owes us"') where id = $1`,
+      [w.trackId]
+    );
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "pass", 60);
+    await decide(w, "overdue", "accepted");
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    expect(told()).toHaveLength(1);
+    const { lines, next } = wordsOf(told()[0]!);
+    expect(lines).toContain("It stays as you decided.");
+    expect(lines).toContain("“1 invoices are paid”: Measured again");
+    expect(next).toBe(
+      "The goal is still open, and so is each check nobody had decided."
+    );
+  });
+
+  it("decided checks take no place: with as many as a tick holds, the next one is still counted", async () => {
+    // A tick of 3 here, 100 on a pod.
+    for (const decision of ["accepted", "changes_asked"] as const) {
+      for (let i = 0; i < 4; i++) {
+        const w = await goalWith(noneOverdue, "pass");
+        await record(w.projectId, C, "overdue");
+        await decide(w, "overdue", decision, "Not yet.");
+      }
+    }
+    // Last in the listing's order.
+    const last = await goalWith(noneOverdue, "pass");
+    await record(last.projectId, B, "overdue");
+    const LAST = "ffffffff-ffff-4fff-bfff-" + last.trackId.slice(-12);
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
+       select $2::uuid, project_id, user_id, name, definition_snapshot, method_version, status, replace(criteria::text, $1::text, $2::text)::jsonb, params, stage_history, metadata, created_at, updated_at from project_tracks where id = $1::uuid`,
+      [last.trackId, LAST]
+    );
+    await q(
+      `update focus_sessions set track_id = $2::uuid, criteria = replace(criteria::text, $1::text, $2::text)::jsonb where id = $3::uuid`,
+      [last.trackId, LAST, last.sessionId]
+    );
+    expect(await recountGoalChecks(3)).toEqual({ recounted: 1, corrected: 1 });
+    expect(await verdictsOf(last)).toEqual(["pass", "fail"]);
+    // Delivered here, or the next case would hear it.
+    await deliver();
+    expect(told()).toHaveLength(1);
+  });
+
+  it("decided between the count and the write: the grade is refused, and the next tick tells", async () => {
+    const w = await goalWith(noneOverdue, "pass");
+    await record(w.projectId, B, "overdue");
+    let decided = "";
+    h.whileCounting = async () => {
+      decided = (await decide(w, "overdue", "accepted")).status;
+    };
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    // Not the count that failed: the person had decided by then.
+    expect(decided).toBe("updated");
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(await markOf(w)).toBe("met");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toHaveLength(1);
+  });
+
+  it("CONTROL, nobody decided: the claim falls and the owner is told", async () => {
+    const w = await goalWith(noneOverdue, "pass");
+    await record(w.projectId, B, "overdue");
+    expect(await markOf(w)).toBe("claimed");
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    expect(["met", "claimed"]).not.toContain(await markOf(w));
+    expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+    expect(wordsOf(told()[0]!).next).toBe(
+      "The goal is still open, and so is the check."
+    );
   });
 });

@@ -13,15 +13,23 @@
 import { db, eq, projectTracks } from "@synap/database";
 import { trackStatusCategory } from "@synap-core/types/units";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
-import { readRecounted } from "../services/tracks/goal-recount-mark.js";
 import {
-  registerReactionNotice,
-  type ReactionNoticeBuilder,
-} from "../services/reactions/notify-effect.js";
+  readRecounted,
+  type RecountedLine,
+} from "../services/tracks/goal-recount-mark.js";
+import type { ReactionNoticeBuilder } from "../services/reactions/notify-effect.js";
 
 /** Lowercase name first: the producer allowlist scans for it. */
 const notificationType = "track.recounted" as const;
 export const GOAL_RECOUNTED_NOTIFICATION_TYPE = notificationType;
+
+/** Where an open goal stands after the lines above it. */
+function openNext(lines: readonly RecountedLine[]): string {
+  if (lines.every((l) => l.kept)) return "Open the goal to change it.";
+  return lines.some((l) => l.kept)
+    ? "The goal is still open, and so is each check nobody had decided."
+    : "The goal is still open, and so is the check.";
+}
 
 export const goalRecountedNotice: ReactionNoticeBuilder = async ({
   target,
@@ -48,18 +56,13 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
     data: {
       trackId: goal.id,
       trackName: goal.name,
-      lines: recounted.lines.join(" "),
+      lines: recounted.lines.map((l) => l.text).join(" "),
       next:
         category === "done"
           ? "The goal stays reached; reopen it if it is not."
           : category === "lost"
             ? "The goal stays closed."
-            : "The goal is still open, and so is the check.",
+            : openNext(recounted.lines),
     },
   };
 };
-
-/** Let the built-in rule send it. Called once at boot by apps/api. */
-export function registerGoalRecountedNotice(): void {
-  registerReactionNotice(GOAL_RECOUNTED_NOTIFICATION_TYPE, goalRecountedNotice);
-}

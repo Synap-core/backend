@@ -97,6 +97,31 @@ describe("the built-in rules", () => {
         40,
       ],
       [
+        "builtin:decided-access-lifts-block",
+        "Your decision on an access request unblocks the session",
+        43,
+      ],
+      [
+        "builtin:handed-to-you-is-pushed",
+        "What an agent hands you is pushed to you",
+        44,
+      ],
+      [
+        "builtin:closed-session-unblocks-waiting",
+        "A session that closes tells whoever waited only on it",
+        45,
+      ],
+      [
+        "builtin:delivered-thing-unblocks-waiting",
+        "A thing that is done frees the sessions waiting on it",
+        46,
+      ],
+      [
+        "builtin:answer-rechecks-what-it-named",
+        "An answer re-checks the work it was said to unblock",
+        47,
+      ],
+      [
         CRITERIA_UNMET_REACTION_ID,
         "A session that ends or stops on unmet criteria tells you",
         50,
@@ -155,6 +180,26 @@ describe("the built-in rules", () => {
         "builtin:room-follows-outcome",
         "An outcome that moves keeps its room's questions current",
         97,
+      ],
+      [
+        "builtin:ended-run-is-graded",
+        "A run that ends is graded against its criteria",
+        100,
+      ],
+      [
+        "builtin:ended-session-gets-its-report",
+        "A session that ends gets its closing report",
+        101,
+      ],
+      [
+        "builtin:session-news-wakes-who-waits",
+        "News of a run wakes the agent waiting on it",
+        102,
+      ],
+      [
+        "builtin:ended-run-moves-its-goal",
+        "A run that ends moves its goal on",
+        103,
       ],
     ]);
   });
@@ -299,8 +344,14 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      "fact:access_request.decided.completed",
       "fact:automation_run.subject_refused.completed",
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.needs_you_raised.completed",
+      // W1 S3: the wake rule hears a run's end too.
+      "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
+      "fact:focus_session.slot_answered.completed,focus_session.slot_attested.completed",
       [
         "fact:focus_session.slot_asked.completed",
         "focus_session.slot_answered.completed",
@@ -400,6 +451,11 @@ describe("the one list", () => {
       BLOCKED_RUN_ASK_REACTION_ID,
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
       "builtin:run-without-its-subject-told",
@@ -412,6 +468,10 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -456,6 +516,11 @@ describe("the one list", () => {
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
     ).toEqual([
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -463,6 +528,10 @@ describe("the one list", () => {
       "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -698,6 +767,34 @@ describe("the guards", () => {
     });
   });
 
+  it.each([
+    "builtin:decided-access-lifts-block",
+    "builtin:handed-to-you-is-pushed",
+    "builtin:answer-rechecks-what-it-named",
+  ])("%s still applies at and past the cap", (id) => {
+    const rule = BUILT_IN_REACTIONS.find((r) => r.id === id)!;
+    const act: PlannedWrite = { ...write("e1", "x"), kind: "act" };
+    for (const depth of [MAX_REACTION_DEPTH, MAX_REACTION_DEPTH + 2]) {
+      const out = decideReactionWrites({
+        source: {
+          transitionId: "t-deep",
+          cause: {
+            reactionId: STAGE_MET_REACTION_ID,
+            transitionId: "t-0",
+            chainId: "c",
+            depth,
+          },
+        },
+        planned: [{ reaction: rule, writes: [act] }],
+        causedBy: BUILT_IN_REACTIONS.find(
+          (r) => r.id === STAGE_MET_REACTION_ID
+        )!,
+      });
+      expect(out.skipped).toEqual([]);
+      expect(out.decided).toHaveLength(1);
+    }
+  });
+
   it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
     // As #2004's stage-child settle: the system finishing a structure the
     // playbook declared, not a rule reacting. Any other rule there stops.
@@ -710,11 +807,23 @@ describe("the guards", () => {
         (r) => r.id
       )
     ).toEqual([
+      // W1 S4: converted reactors, which ran whatever the depth. Each is one
+      // finite act (a lift, a keyed push, a freeing, a re-check).
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       "builtin:run-without-its-subject-told",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      // W1 S3: acts that replaced reactors which heard every close.
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
@@ -1090,17 +1199,15 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    // A reactable type no built-in hears (built-ins now hear both a session's
+    // close and a proposal's creation).
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
-    );
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
   });
 });
