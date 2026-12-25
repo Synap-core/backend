@@ -61,6 +61,7 @@ import {
   assertMayBindRenderer,
 } from "./renderer-binding-authz.js";
 import { isPerObjectBindingKind } from "../renderers/renderer-targets.js";
+import { assertMayPointAtView } from "./kind-look.js";
 import type { ScopeHomeChoice } from "../surfaces/scope-home.js";
 import {
   assertRendererRefAllowedForScope,
@@ -494,6 +495,8 @@ export async function setProfileRenderer(
       throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
     }
   }
+
+  await assertMayPointAtView(ref, { slug: profileSlug, userId });
 
   // Mirror the legacy stores ONLY for the shape they can express: an in-app,
   // whole-kind, workspace/pod binding of a PROFILE. A user-, project-scoped or
