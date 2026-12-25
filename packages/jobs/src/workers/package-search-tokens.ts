@@ -66,8 +66,7 @@ function str(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** A name as the tags hold it: lower case, single spaces, cut at the limit. */
-export function normalizeToken(raw: string): string | null {
+function normalizeToken(raw: string): string | null {
   const token = raw.trim().toLowerCase().replace(/\s+/g, " ");
   if (!token) return null;
   if (token.length > MAX_TOKEN_LEN) return token.slice(0, MAX_TOKEN_LEN);
