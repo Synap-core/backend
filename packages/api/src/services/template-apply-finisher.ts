@@ -638,6 +638,24 @@ export async function reopenFailedLayerTwo(
 }
 
 /**
+ * An adopted space takes the identity of a template. Whatever version it had,
+ * it has nothing of this one yet: an apply that converges earns it.
+ */
+export async function takeTemplateIdentity(
+  workspaceId: string,
+  userId: string,
+  slug: string
+): Promise<void> {
+  const { getDb, writeTemplateState } = await import("@synap/database");
+  await writeTemplateState(
+    await getDb(),
+    workspaceId,
+    { slug, version: null },
+    { userId }
+  );
+}
+
+/**
  * What a boot pass CONVERGED for one template (a space's own, or an overlay
  * pack): the version it resolved, the package it resolved (to read which
  * layer-2 kinds the template declares) and the layer-2 kinds the pass itself

@@ -39,7 +39,10 @@ import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
-import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
+import {
+  reopenFailedLayerTwo,
+  takeTemplateIdentity,
+} from "../template-apply-finisher.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
@@ -301,13 +304,7 @@ async function adoptTarget(
   const state = readTemplateState(settings, row);
   const adopting = state?.slug !== packageSlug;
   if (adopting) {
-    await writeTemplateState(
-      db,
-      workspaceId,
-      // Whatever it was before, it has nothing of this template yet.
-      { slug: packageSlug, version: null },
-      { userId }
-    );
+    await takeTemplateIdentity(workspaceId, userId, packageSlug);
     await stampKey(workspaceId, packageSlug);
   }
   return {
