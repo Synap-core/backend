@@ -84980,14 +84980,36 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				id: string;
+				invitedBy: string | null;
 				joinedAt: Date;
 				role: string;
 				user: {
+					agentMetadata: AgentMetadata | null;
+					agentPausedAt: Date | null;
+					agentPausedBy: string | null;
+					agentRole: string | null;
+					agentTemplate: string | null;
+					agentTemplateSlug: string | null;
 					agentType: string | null;
 					avatarUrl: string | null;
+					computerBelongsTo: "agent" | "person" | "shared" | null;
+					createdAt: Date;
+					createdByUserId: string | null;
+					createdVia: "cli" | "device" | "intelligence-service" | "system" | "ui" | null;
 					email: string;
+					emailVerified: boolean;
+					hostSeat: string | null;
+					hostUserId: string | null;
 					id: string;
+					isPersonalAgent: boolean;
+					kratosIdentityId: string | null;
+					lastSyncedAt: Date | null;
+					locale: string;
 					name: string | null;
+					parentAgentId: string | null;
+					timezone: string;
+					timezoneChosenAt: Date | null;
+					updatedAt: Date;
 					userType: string;
 				};
 				userId: string;
