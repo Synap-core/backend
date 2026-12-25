@@ -978,7 +978,21 @@ describe("Agents, review round 3", () => {
       available: [],
     });
     // When the default is worn follows how the agent gets its know-how.
-    h.answers.set("knowhow.agentReach", reach());
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: null,
+      personality: null,
+      skills: [],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
+    });
     expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
       "Used in chat unless a space or channel sets one"
     );
