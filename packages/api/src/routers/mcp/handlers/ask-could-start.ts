@@ -34,7 +34,7 @@ const HOW_TO =
   "The person wants something done or true, not only an answer? Start the ready one that fits: work they asked for now, a goal after their yes. match_playbooks with their words lists all of them. None fits: say so.";
 
 const HOW_TO_RECORD =
-  "Made for the record you found. When one does what the person asks, or settles their question better than what the pod holds now, start it in this turn, with subjectEntityId: opening it changes nothing by itself, and its steps bring the person what is theirs to decide. Do not offer it and wait. None fits: just answer.";
+  "Made for the record you found. When one does what the person asks, or settles their question better than what the pod holds now, start it in this turn, with subjectEntityId: it opens the work, waits for a review where this pod asks for one, and brings the person what is theirs to decide. Do not offer it and wait. None fits: just answer.";
 
 export async function askCouldStart(p: {
   query: string;
