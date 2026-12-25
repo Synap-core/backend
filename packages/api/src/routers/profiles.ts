@@ -78,6 +78,7 @@ import {
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { proposeProfileRetire } from "../services/pod-hygiene/retire-profile.js";
 import { readAdminKindsOverview } from "../services/profiles/admin-kinds-overview.js";
 import { randomUUID } from "crypto";
@@ -230,6 +231,37 @@ async function readCapabilityLooks(input: {
     userChoice: null,
     attached: null,
   };
+}
+
+/** May a person who may change this kind write over the view it points to? */
+async function mayWriteLook(
+  view: typeof views.$inferSelect,
+  at: {
+    profile: { workspaceId?: string | null };
+    slug: string;
+    userId: string;
+  }
+): Promise<boolean> {
+  if (view.workspaceId === null) {
+    const made = view.metadata as {
+      isProfileBento?: boolean;
+      profileSlug?: string;
+    } | null;
+    return (
+      view.userId === at.userId ||
+      (made?.isProfileBento === true && made.profileSlug === at.slug)
+    );
+  }
+  if (view.workspaceId === at.profile.workspaceId) return true;
+  try {
+    await assertWorkspaceWrite(await getDb(), at.userId, {
+      workspaceId: view.workspaceId,
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
+  }
 }
 
 export const profilesRouter = router({
@@ -2534,18 +2566,17 @@ export const profilesRouter = router({
             where: (v, { eq }) => eq(v.id, existingViewId),
           })
         : null;
-      // Somebody's personal view that was never made as this kind's look is
-      // not written over: the look gets a view of its own.
-      const made = existingView?.metadata as {
-        isProfileBento?: boolean;
-        profileSlug?: string;
-      } | null;
-      const isLook =
-        existingView &&
-        (existingView.workspaceId !== null ||
-          existingView.userId === ctx.userId ||
-          (made?.isProfileBento === true &&
-            made.profileSlug === input.profileSlug));
+      // The right asked above is one over the kind, and a kind may point to
+      // any view: one of another space, or somebody's personal one that was
+      // never made as this look, is not written over. The look then gets a
+      // view of its own.
+      const isLook = existingView
+        ? await mayWriteLook(existingView, {
+            profile,
+            slug: input.profileSlug,
+            userId: ctx.userId,
+          })
+        : false;
 
       if (existingView && isLook) {
         const mergedMetadata = {

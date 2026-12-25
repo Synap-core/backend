@@ -228,21 +228,27 @@ describe("an old look, still named in the space's settings", () => {
   });
 });
 
-it("a look that points to somebody's personal view: saving leaves that view alone", async () => {
-  const theirs = randomUUID();
-  await q(
-    `insert into views (id, name, type, user_id, config, metadata) values ($1,'Mine','bento','outsider','{"private":true}','{}')`,
-    [theirs]
-  );
-  await q(`update profiles set default_renderers = $2 where id = $1`, [
-    KIND,
-    JSON.stringify({ "entity-profile": { kind: "view", viewId: theirs } }),
-  ]);
-  const saved = await look("admin");
-  expect(saved.viewId).not.toBe(theirs);
-  expect(await q(`select config from views where id = $1`, [theirs])).toEqual([
-    { config: { private: true } },
-  ]);
-  // The next save, by somebody else who may, goes on in the look's own view.
-  expect((await look("owner")).viewId).toBe(saved.viewId);
-});
+it.each([
+  ["somebody's personal view", null],
+  ["a view of a space they are not in", POD],
+])(
+  "a look that points to %s: saving leaves that view alone",
+  async (_what, space) => {
+    const theirs = randomUUID();
+    await q(
+      `insert into views (id, name, type, workspace_id, user_id, config, metadata) values ($1,'Mine','bento',$2,'outsider','{"private":true}','{}')`,
+      [theirs, space]
+    );
+    await q(`update profiles set default_renderers = $2 where id = $1`, [
+      KIND,
+      JSON.stringify({ "entity-profile": { kind: "view", viewId: theirs } }),
+    ]);
+    const saved = await look("admin");
+    expect(saved.viewId).not.toBe(theirs);
+    expect(await q(`select config from views where id = $1`, [theirs])).toEqual(
+      [{ config: { private: true } }]
+    );
+    // The next save, by somebody else who may, goes on in the look's own view.
+    expect((await look("owner")).viewId).toBe(saved.viewId);
+  }
+);
