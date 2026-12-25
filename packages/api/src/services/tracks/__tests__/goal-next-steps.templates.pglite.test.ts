@@ -348,12 +348,18 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
       steps.next.indexOf("Use one that fits"),
       steps.next.indexOf("subjectEntityId.") + "subjectEntityId.".length
     );
-    expect(way).toContain(`"${kind}"`);
+    // The offer names every call that makes it, the project it is filed in, and
+    // for a role the one that gives it: what is done below is what it says.
+    const role = roles.has(kind!);
+    expect(way).toContain(
+      role
+        ? `give it the role "${kind}" (synap_create_entity, projectId ${projectId}, then synap_attach_facet)`
+        : `(synap_create_entity, profileSlug "${kind}", projectId ${projectId})`
+    );
     expect(why).toContain(way);
 
     // Made first, as it says: the same call is taken.
     const record = randomUUID();
-    const role = roles.has(kind!);
     await q(
       `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at) values ($1, $2, $3, $4, (select id from profiles where slug = $4), 'Made first', 'new', '{}'::jsonb, now())`,
       [record, OWNER, HOME, role ? "company" : kind]
