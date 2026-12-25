@@ -20,7 +20,7 @@ import {
   eq,
   and,
   gte,
-  ne,
+  inArray,
   drizzleSql,
   eventRepository,
   getWorkspaceMembership,
@@ -214,9 +214,10 @@ export async function targetLabel(
 
 /**
  * Ask ONCE whether AI posts of this space may go to this target from now on.
- * Still waiting, or answered no: not again. An earlier yes that no longer
- * holds (that person does not run the space any more) is asked anew. Never
- * throws: the post itself is already a request.
+ * Still waiting, or answered no: not again. One nobody answered (expired,
+ * withdrawn), and an earlier yes that no longer holds (that person does not
+ * run the space any more), is asked anew. Never throws: the post itself is
+ * already a request.
  */
 export async function askToAllowTargetOnce(args: {
   workspaceId: string;
@@ -234,7 +235,10 @@ export async function askToAllowTargetOnce(args: {
         and(
           eq(proposals.targetType, "workspace"),
           eq(proposals.targetId, args.workspaceId),
-          ne(proposals.status, ProposalStatus.APPROVED),
+          inArray(proposals.status, [
+            ProposalStatus.PENDING,
+            ProposalStatus.REJECTED,
+          ]),
           drizzleSql`${proposals.data} ->> 'operation' = ${ALLOW_TARGET_OPERATION}`,
           drizzleSql`${proposals.data} ->> 'target' = ${target}`
         )

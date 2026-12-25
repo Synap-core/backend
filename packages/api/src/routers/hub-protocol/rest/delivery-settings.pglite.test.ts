@@ -471,6 +471,21 @@ describe("what the person says yes to is what was asked", () => {
     expect(await requests("set_delivery_preferences")).toEqual([set]);
   });
 
+  it("a request filed flat cannot be turned into another change of the space", async () => {
+    await setRules({ agent: true, grant: FULL });
+    const [row] = await requests("set_delivery_preferences");
+    await q(`update proposals set data = $1::jsonb where id = $2`, [
+      JSON.stringify({ id: SPACE, operation: "set_identity_icon" }),
+      row!.id,
+    ]);
+    await expect(
+      revise(row!.id, {
+        kind: "inner",
+        fields: { operation: "set_provider_routing" },
+      })
+    ).rejects.toThrow(/cannot change `operation`/);
+  });
+
   it("a yes from somebody who does not run the space changes nothing and leaves both requests open", async () => {
     await setRules({ agent: true, grant: FULL });
     const [set] = await requests("set_delivery_preferences");
@@ -563,6 +578,30 @@ describe("an AI post that leaves the pod", () => {
     expect(h.out).toEqual([]);
     await post("Three");
     expect(h.out).toEqual([{ to: "team", text: "Three" }]);
+  });
+
+  it("a question nobody answered is asked again; one answered no is not", async () => {
+    await targetWithoutRecord();
+    const settle = (status: string) =>
+      q(
+        `update proposals set status = $1 where coalesce(data->'data'->>'operation', data->>'operation') = 'allow_delivery_target'`,
+        [status]
+      );
+    let asked = 0;
+    for (const status of ["expired", "withdrawn"]) {
+      await post(`before ${status}`);
+      expect(await requests("allow_delivery_target")).toHaveLength(++asked);
+      await settle(status);
+      await h.client!.exec(`delete from events; delete from messages`);
+      await q(
+        `delete from proposals where proposal_type = 'messaging.external.send'`
+      );
+    }
+    await post("again");
+    expect(await requests("allow_delivery_target")).toHaveLength(++asked);
+    await settle("rejected");
+    await post("after a no");
+    expect(await requests("allow_delivery_target")).toHaveLength(asked);
   });
 
   it("a record that names an agent, or someone who does not run the space, is no yes", async () => {

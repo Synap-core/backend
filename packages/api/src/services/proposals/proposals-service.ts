@@ -461,7 +461,8 @@ function patchChangesOther(
  */
 export function typeProtectedKey(
   proposalType: string | null | undefined,
-  envelope: Record<string, unknown>
+  envelope: Record<string, unknown>,
+  rowTargetType?: string | null
 ): string | undefined {
   if (!proposalType) return undefined;
   if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
@@ -473,10 +474,10 @@ export function typeProtectedKey(
   ) {
     return DELIVERY_REQUEST;
   }
+  // The row's own subject first: a request filed flat has none in its data.
+  const targetType = rowTargetType ?? envelope.targetType;
   const qualified =
-    typeof envelope.targetType === "string"
-      ? `${envelope.targetType}.${proposalType}`
-      : null;
+    typeof targetType === "string" ? `${targetType}.${proposalType}` : null;
   return qualified && PROTECTED_FIELDS_BY_TYPE[qualified]
     ? qualified
     : undefined;
@@ -759,6 +760,8 @@ export interface ComputeRevisedEnvelopeParams {
    * of their own (`PROTECTED_FIELDS_BY_TYPE`).
    */
   proposalType?: string | null;
+  /** The row's own subject type, when the caller has the row. */
+  targetType?: string | null;
   /** The stored `proposals.data` envelope (never mutated). */
   envelope: Record<string, unknown>;
   /** Optional field edits (see {@link ProposalRevisionPatch}). */
@@ -879,7 +882,11 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   }
   // A proposal type's own pinned fields: WHO a message goes to is what the
   // person approves, so a revise may change the words, never the recipient.
-  const typeKey = typeProtectedKey(params.proposalType, envelope);
+  const typeKey = typeProtectedKey(
+    params.proposalType,
+    envelope,
+    params.targetType
+  );
   const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
   const revisable =
     params.proposalType &&
@@ -1374,6 +1381,7 @@ export async function mergeProposalRevision(
 
     const { merged, revision } = computeRevisedEnvelope({
       proposalType: existing.proposalType,
+      targetType: existing.targetType,
       envelope: withoutReceipt(
         reopening
           ? withoutFailureRecord(existing.data)
