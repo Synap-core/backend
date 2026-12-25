@@ -2,8 +2,9 @@
  * Pod updates page words (`/updates`), as catalogs (`@synap-core/types/i18n`):
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review. "Install" / "Installed", "Update" and "Undo" are the
- * vocabulary's (`resolveActionLabel`), not here; the channel names and the
- * last update's sentences are `updates-model.ts`'s (shared with Home).
+ * vocabulary's (`resolveActionLabel`), not here; the channel names are
+ * `updates-model.ts`'s. The `outcome.*`, `reason.*` and `issue.*` sentences
+ * are the last update's, drawn here and on Home.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -99,6 +100,49 @@ export const en = {
   "renderers.door":
     "Synap’s renderers, their version and their updates are in Building blocks.",
   "renderers.door.open": "Open Renderers",
+
+  "outcome.applied.to": "Updated to {to}.",
+  "outcome.applied": "The update was applied.",
+  "outcome.upToDate.label": "Up to date",
+  "outcome.upToDate.on": "Already on {to}; nothing needed to change.",
+  "outcome.upToDate":
+    "Already on the requested release; nothing needed to change.",
+  "outcome.rolledBack.label": "Rolled back",
+  "outcome.rolledBack":
+    "The update{route} didn't work, so the pod went back to {from}{database, select, restored { and its database was restored from the pre-update copy} other {}}.",
+  "outcome.previousRelease": "its previous release",
+  "outcome.rollbackFailed.label": "Needs attention",
+  "outcome.rollbackFailed":
+    "The update failed and the pod could not go back by itself: the person who runs its server has to look at it.",
+  "outcome.failed": "The update{route} failed.",
+  "outcome.aborted.label": "Didn't start",
+  "outcome.aborted":
+    "The update stopped before changing anything. The pod is still on its previous release.",
+  "outcome.other":
+    "The pod recorded an update outcome this console doesn't recognise.",
+  "issue.rolledBack": "The last update was rolled back",
+  "issue.rollbackFailed": "The last update failed and could not roll back",
+  "issue.failed": "The last update failed",
+  "reason.manifest": "The new release's details couldn't be downloaded.",
+  "reason.bundle": "The new release's files weren't valid.",
+  "reason.refused": "The new release was refused as invalid.",
+  "reason.minFrom":
+    "This pod has to update to an earlier release first, then to this one.",
+  "reason.disk": "There wasn't enough free disk space.",
+  "reason.preflight": "The pre-update check of the pod's setup failed.",
+  "reason.images": "The new release's images couldn't be downloaded.",
+  "reason.source": "Building the update from source failed.",
+  "reason.interrupted": "The update was interrupted part-way.",
+  "reason.deployFiles": "Installing the new release's files failed.",
+  "reason.imagePins": "Setting up the new release's images failed.",
+  "reason.podAgent": "The pod's agent was misconfigured.",
+  "reason.signIn": "Setting up sign-in for the new release failed.",
+  "reason.signInDb": "Preparing the sign-in databases failed.",
+  "reason.migration": "A database change in the new release failed.",
+  "reason.canary": "The new version didn't pass its health check.",
+  "reason.unhealthy": "The new version became unhealthy once it took over.",
+  "reason.services": "Some services didn't start on the new release.",
+  "reason.verification": "The final check after the update failed.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -198,4 +242,61 @@ export const fr: Catalog<typeof en> = {
   "renderers.door":
     "Les affichages de Synap, leur version et leurs mises à jour sont dans Briques.",
   "renderers.door.open": "Ouvrir les affichages",
+
+  "outcome.applied.to": "Mis à jour vers {to}.",
+  "outcome.applied": "La mise à jour a été appliquée.",
+  "outcome.upToDate.label": "À jour",
+  "outcome.upToDate.on": "Déjà en {to} ; il n’y avait rien à changer.",
+  "outcome.upToDate":
+    "Déjà sur la version demandée ; il n’y avait rien à changer.",
+  "outcome.rolledBack.label": "Version rétablie",
+  "outcome.rolledBack":
+    "La mise à jour{route} n’a pas fonctionné : le pod est revenu à {from}{database, select, restored { et sa base de données a été restaurée à partir de la copie faite avant la mise à jour} other {}}.",
+  "outcome.previousRelease": "sa version précédente",
+  "outcome.rollbackFailed.label": "À vérifier",
+  "outcome.rollbackFailed":
+    "La mise à jour a échoué et le pod n’a pas pu revenir en arrière seul : la personne qui gère son serveur doit intervenir.",
+  "outcome.failed": "La mise à jour{route} a échoué.",
+  "outcome.aborted.label": "Non démarrée",
+  "outcome.aborted":
+    "La mise à jour s’est arrêtée avant de rien changer. Le pod est toujours sur sa version précédente.",
+  "outcome.other":
+    "Le pod a enregistré un résultat de mise à jour que cette console ne reconnaît pas.",
+  "issue.rolledBack": "La dernière mise à jour a été annulée",
+  "issue.rollbackFailed":
+    "La dernière mise à jour a échoué et n’a pas pu être annulée",
+  "issue.failed": "La dernière mise à jour a échoué",
+  "reason.manifest":
+    "Impossible de télécharger les informations de la nouvelle version.",
+  "reason.bundle": "Les fichiers de la nouvelle version n’étaient pas valides.",
+  "reason.refused":
+    "La nouvelle version a été refusée : elle n’est pas valide.",
+  "reason.minFrom":
+    "Ce pod doit d’abord passer à une version antérieure, puis à celle-ci.",
+  "reason.disk": "Il n’y avait pas assez d’espace disque libre.",
+  "reason.preflight":
+    "La vérification de la configuration du pod, avant la mise à jour, a échoué.",
+  "reason.images":
+    "Impossible de télécharger les images de la nouvelle version.",
+  "reason.source":
+    "La construction de la mise à jour à partir des sources a échoué.",
+  "reason.interrupted": "La mise à jour a été interrompue en cours de route.",
+  "reason.deployFiles":
+    "L’installation des fichiers de la nouvelle version a échoué.",
+  "reason.imagePins":
+    "La préparation des images de la nouvelle version a échoué.",
+  "reason.podAgent": "L’agent du pod était mal configuré.",
+  "reason.signIn":
+    "La préparation de la connexion pour la nouvelle version a échoué.",
+  "reason.signInDb":
+    "La préparation des bases de données de connexion a échoué.",
+  "reason.migration":
+    "Une modification de la base de données de la nouvelle version a échoué.",
+  "reason.canary": "La nouvelle version n’a pas passé son contrôle de santé.",
+  "reason.unhealthy":
+    "La nouvelle version est devenue défaillante une fois en service.",
+  "reason.services":
+    "Certains services n’ont pas démarré avec la nouvelle version.",
+  "reason.verification":
+    "La vérification finale après la mise à jour a échoué.",
 };

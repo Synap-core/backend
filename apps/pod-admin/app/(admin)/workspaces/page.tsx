@@ -41,10 +41,10 @@ import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import {
   navHref,
-  navLabel,
   objectHrefFor,
   type NavAudience,
 } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { useConsoleRole } from "../components/side-nav-role";
 import { useFocusRow } from "../components/use-focus-row";
 import {
@@ -133,7 +133,7 @@ function WorkspacesInner() {
   return (
     <PageShell width="wide">
       <PageHeader
-        title={navLabel("spaces")}
+        title={navWord("spaces")}
         description={t("page.description")}
         actions={
           <>
