@@ -26,7 +26,6 @@
 import {
   db,
   entities,
-  events,
   lifecycleTransitionOutbox,
   proposals,
   users,
@@ -35,10 +34,9 @@ import {
   desc,
   drizzleSql,
   eq,
-  gte,
-  inArray,
   resolveStatusMoveTarget,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 import {
   findLifecycleOption,
@@ -180,39 +178,43 @@ async function createdByPerson(
     : ((began as { rows?: unknown[] }).rows ?? []);
   if (logged.length === 0) return null;
 
-  const writes = await db
-    .select({
-      at: events.timestamp,
-      type: events.type,
-      status: drizzleSql<string | null>`${events.data} ->> 'status'`,
-      isAgent: events.isAgent,
-      agentUserId: events.agentUserId,
-      appId: events.appId,
-      source: events.source,
-      proposalId: events.proposalId,
-      unnamedAi: drizzleSql<
-        string | null
-      >`${events.data} ->> ${UNNAMED_AI_WRITE}::text`,
-      approvedBy: users.id,
-    })
-    .from(events)
-    .leftJoin(
-      proposals,
-      and(eq(proposals.id, events.proposalId), eq(proposals.status, "approved"))
-    )
-    .leftJoin(
-      users,
-      and(eq(users.id, proposals.reviewedBy), eq(users.userType, "human"))
-    )
-    .where(
-      and(
-        eq(events.subjectId, entityId),
-        // The birth's own row may be stamped a moment before the record's.
-        gte(events.timestamp, new Date(row.at.getTime() - 60_000)),
-        inArray(events.type, [CREATED, "entity.update.completed"])
-      )
-    )
-    .orderBy(asc(events.timestamp));
+  const writes = await readEvents(
+    {
+      // The birth's own row may be stamped a moment before the record's.
+      since: new Date(row.at.getTime() - 60_000),
+      types: [CREATED, "entity.update.completed"],
+    },
+    (ev) =>
+      db
+        .select({
+          at: ev.c.timestamp,
+          type: ev.c.type,
+          status: drizzleSql<string | null>`${ev.c.data} ->> 'status'`,
+          isAgent: ev.c.isAgent,
+          agentUserId: ev.c.agentUserId,
+          appId: ev.c.appId,
+          source: ev.c.source,
+          proposalId: ev.c.proposalId,
+          unnamedAi: drizzleSql<
+            string | null
+          >`${ev.c.data} ->> ${UNNAMED_AI_WRITE}::text`,
+          approvedBy: users.id,
+        })
+        .from(ev.from)
+        .leftJoin(
+          proposals,
+          and(
+            eq(proposals.id, ev.c.proposalId),
+            eq(proposals.status, "approved")
+          )
+        )
+        .leftJoin(
+          users,
+          and(eq(users.id, proposals.reviewedBy), eq(users.userType, "human"))
+        )
+        .where(and(ev.where, eq(ev.c.subjectId, entityId)))
+        .orderBy(asc(ev.c.timestamp))
+  );
   const created = writes[0];
   if (created?.type !== CREATED || created.status !== status) return null;
   if (writes.some((w) => w.status !== null && w.status !== status)) return null;

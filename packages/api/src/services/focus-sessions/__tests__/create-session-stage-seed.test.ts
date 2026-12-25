@@ -106,7 +106,10 @@ describe("the insert actually USES it (reachability, not shape)", () => {
       "utf8"
     );
     expect(src).toMatch(/stages: readStages\(playbook\?\.stages\)/);
-    expect(src).toMatch(/currentStage: firstStageKey\(playbook\?\.stages\)/);
+    // Its first stage, unless its door found a later one (`fitting-start.ts`).
+    expect(src).toMatch(
+      /currentStage: startStageKey \?\? firstStageKey\(playbook\?\.stages\)/
+    );
     // Non-vacuity: the file really is the row writer.
     expect(src).toMatch(/database\.insert\(focusSessions\)/);
   });
