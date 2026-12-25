@@ -19,7 +19,6 @@
 import { z } from "zod";
 import { db, eq, and, desc, cellInstances } from "@synap/database";
 import { insertCellInstance } from "../../../services/cells/create-cell-instance.js";
-import { isOutputRefVisible } from "../../../services/focus-sessions/assert-output-ref-visible.js";
 import {
   getCaller,
   hasScope,
@@ -222,21 +221,6 @@ export function registerCellInstancesRoutes(app: HubHono): void {
       return c.json({ error: actorResolution.error }, 400);
 
     try {
-      // The page a cell shows is one its maker can open, as in
-      // `cellInstances.create`; asked before a request is filed.
-      if (
-        body.sourceDocumentId &&
-        !(await isOutputRefVisible({
-          userId,
-          kind: "document",
-          refId: body.sourceDocumentId,
-        }))
-      ) {
-        return c.json(
-          { error: "Source document not found or access denied" },
-          404
-        );
-      }
       const { checkPermissionOrPropose } =
         await import("../../../utils/permission-check.js");
       const perm = await checkPermissionOrPropose({
