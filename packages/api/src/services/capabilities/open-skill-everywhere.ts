@@ -225,11 +225,10 @@ async function planOpening(
   // The person answers for every space something leaves, and for each the
   // skill is shared with: one whose capability was opened before it has no
   // space of its own any more.
-  const [shared] = await withSpaceGrants(reader, "skill", [skill]);
+  await withSpaceGrants(reader, "skill", [skill]);
   const homes = new Set(
     [
       skill.workspaceId,
-      ...shared!.sharedWith,
       ...inASpace.map((c) => c.workspaceId),
       ...moving.map((t) => t.workspaceId),
       ...siblings.map((s) => s.home),
