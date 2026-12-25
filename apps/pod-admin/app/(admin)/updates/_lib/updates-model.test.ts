@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { catalogProblems, createT } from "@synap-core/types/i18n";
+import {
+  catalogProblems,
+  createT,
+  setAmbientCatalogLocale,
+} from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 
 import {
@@ -709,5 +713,30 @@ describe("an update that stopped for lack of disk offers the clean door", () => 
     expect(diskCleanFor(rec("succeeded", "not enough disk"))).toBeNull();
     expect(diskCleanFor({ kind: "none" })).toBeNull();
     expect(diskCleanFor({ kind: "unreadable" })).toBeNull();
+  });
+});
+
+describe("the last update's sentences in French", () => {
+  it("says the outcome, its reason and Home's line in French", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      const failed = recorded({
+        status: "rolled_back",
+        reason: "image pull failed",
+        dbRestored: true,
+      });
+      const v = outcomeView(
+        outcome({ status: "rolled_back", dbRestored: true })
+      );
+      expect(v.sentence).toContain("le pod est revenu à v1.0.0");
+      expect(v.sentence).toContain("base de données a été restaurée");
+      expect(updateIssue(failed)).toMatchObject({
+        headline: "La dernière mise à jour a été annulée",
+        secondary:
+          "Impossible de télécharger les images de la nouvelle version.",
+      });
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });

@@ -217,6 +217,24 @@ const ROWS: ReadonlyArray<{ rulesOut: string; slot: Record<string, unknown> }> =
       },
     },
     {
+      rulesOut: "a failed check's old card still owed (decision 472bad3b)",
+      slot: { owner: "human", kind: "criterion", criterionKey: "tests-pass" },
+    },
+    {
+      rulesOut: "a grade an agent asked read as a failed check",
+      slot: { owner: "human", kind: "criterion", askedBy: "agent-1" },
+    },
+    ...(["", 7, null] as const).flatMap((junk) => [
+      {
+        rulesOut: `outputKey ${JSON.stringify(junk)} read as naming an output`,
+        slot: { owner: "human", kind: "criterion", outputKey: junk },
+      },
+      {
+        rulesOut: `askedBy ${JSON.stringify(junk)} read as naming an asker`,
+        slot: { owner: "human", kind: "criterion", askedBy: junk },
+      },
+    ]),
+    {
       rulesOut: "an empty criterionKey read as a criterion",
       slot: {
         owner: "human",
@@ -252,7 +270,7 @@ afterAll(async () => {
 
 describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
   it("non-vacuity: the table holds both answers and the clause set is real", async () => {
-    expect(OWED_SLOT_CLAUSES.length).toBe(5);
+    expect(OWED_SLOT_CLAUSES.length).toBe(6);
     const answers = ROWS.map(
       (r) => deliverableOwedBy(r.slot as never) === "you"
     );
@@ -261,6 +279,13 @@ describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
     // The SQL can still see a literal owed slot, and a literal non-owed one.
     expect(await sqlOwed({ owner: "human" })).toBe(true);
     expect(await sqlOwed({ owner: "agent" })).toBe(false);
+  });
+
+  it("a failed check's old card is not owed in the SQL itself; a declared grade is", async () => {
+    const card = { owner: "human", kind: "criterion", criterionKey: "k" };
+    expect(await sqlOwed(card)).toBe(false);
+    expect(await sqlOwed({ ...card, askedBy: "agent-1" })).toBe(true);
+    expect(await sqlOwed({ ...card, kind: "decision" })).toBe(true);
   });
 
   it("a refused decision stays owed in the SQL itself, not only in parity", async () => {
@@ -294,7 +319,7 @@ describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
   });
 });
 
-/** A grade slot as `fileCriterionSlot` files it, naming its output. */
+/** A grade slot as `fileDeclaredGradeSlots` files it, naming its output. */
 const GRADE = {
   kind: "criterion",
   label: "Check: the copy reads well",
@@ -335,7 +360,7 @@ const GRADE_ROWS: ReadonlyArray<{
     slots: [GRADE, { ...COPY, decisionId: "d-1", answer: REFUSED_CHOOSE }],
   },
   {
-    rulesOut: "a grade with no outputKey held back (old data)",
+    rulesOut: "a slot with no outputKey (a failed check) read as a grade",
     slots: [{ ...GRADE, outputKey: undefined }, COPY],
   },
   {
@@ -439,9 +464,10 @@ describe("a criterion's grade is owed once its output is delivered", () => {
     // An output a later stage declares: not made yet, so the grade waits
     // (W5 review B).
     expect(await sqlListOwed([GRADE])).toBe(false);
-    // Old data: a grade naming no output is owed as before.
+    // Old data: a slot naming no output is a check the AI failed twice, the
+    // agent's now (decision 472bad3b).
     expect(await sqlListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(
-      true
+      false
     );
   });
 
@@ -450,7 +476,7 @@ describe("a criterion's grade is owed once its output is delivered", () => {
     expect(tsListOwed([GRADE])).toBe(false);
     expect(tsListOwed([GRADE, { ...COPY, status: "done" }])).toBe(true);
     expect(tsListOwed([GRADE, { ...COPY, claimedDone: true }])).toBe(true);
-    expect(tsListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(true);
+    expect(tsListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(false);
   });
 
   it("agrees on every discriminating list", async () => {

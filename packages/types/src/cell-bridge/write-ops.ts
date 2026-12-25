@@ -162,7 +162,8 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
  * A field's rule. `!` = required. `text` a longer text (an answer's words,
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
- * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters.
+ * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
+ * integer (a version).
  */
 export type CellBridgeFieldRule =
   | "string!"
@@ -174,6 +175,7 @@ export type CellBridgeFieldRule =
   | "object"
   | "object!"
   | "string|null"
+  | "posint"
   | "base64!";
 type FieldRule = CellBridgeFieldRule;
 
@@ -197,7 +199,9 @@ export type CellBridgeFieldValue<R extends FieldRule> = R extends
   ? Record<string, CellBridgeJsonValue>
   : R extends "string|null"
     ? string | null
-    : string;
+    : R extends "posint"
+      ? number
+      : string;
 /** A field spec's payload type: required fields as such, the rest optional. */
 export type CellBridgeFieldsOf<S> = {
   -readonly [
@@ -408,6 +412,11 @@ export function pickBridgeFields(
             value.length > CELL_BRIDGE_MAX_WRITE_STRING)
         )
           return { ok: false, error: `${field} must be text or null.` };
+        out[field] = value;
+        break;
+      case "posint":
+        if (!Number.isSafeInteger(value) || (value as number) < 1)
+          return { ok: false, error: `${field} must be a positive integer.` };
         out[field] = value;
         break;
       case "base64!":

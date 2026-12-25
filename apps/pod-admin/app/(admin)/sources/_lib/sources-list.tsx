@@ -44,7 +44,7 @@ import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
-import { navLabel } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import type {
@@ -219,7 +219,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   return (
     <PageShell>
       <PageHeader
-        title={navLabel("sources")}
+        title={navWord("sources")}
         description={
           ready && cards.length > 0 ? (
             <span data-sources-summary="">

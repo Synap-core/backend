@@ -31,8 +31,8 @@
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Button, Card, CardBody, Chip, Spinner, addToast } from "@heroui/react";
-import { Ban, ChevronDown, Plug, SquareCode } from "lucide-react";
+import { Button, Spinner, addToast } from "@heroui/react";
+import { ChevronDown, Plug, SquareCode } from "lucide-react";
 import { PageHeader } from "../(admin)/components/page-header";
 import { SignedInAppsSection } from "./_lib/signed-in-apps-section";
 import { CompanyAppsSection } from "./_lib/company-apps-section";
@@ -41,22 +41,8 @@ import { ConfirmModal } from "../(admin)/components/confirm-modal";
 import { CopyButton } from "../_lib/copy-button";
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
-import {
-  categorize,
-  categoryLabel,
-  holderName,
-  keyStatus,
-  managedKeys,
-  type UnifiedKey,
-} from "../(admin)/keys/_lib/key-model";
-import { formatRelative, readableError } from "../../lib/format";
-import {
-  FULL_ACCESS_ACCESSIBLE_NAME,
-  FULL_ACCESS_LABEL,
-  resolveHolderAccess,
-  type KeyAccess,
-  type KeyAccessGrant,
-} from "@synap-core/types/grants";
+import { managedKeys, type UnifiedKey } from "../(admin)/keys/_lib/key-model";
+import { readableError } from "../../lib/format";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import {
   resolveAppConnection,
@@ -65,39 +51,16 @@ import {
 } from "@synap-core/types/membrane";
 import type { AppRow } from "../apps/_lib/app-view";
 import { AppCard } from "./_lib/app-card";
+import { KeyCard, type ConnectionKey } from "./_lib/key-card";
 import { podAppOf, podAppRevokeNote } from "../apps/_lib/pod-app-view";
 import { ResourceRowError } from "../(admin)/components/resource-row";
 import { personError } from "../_lib/person-error";
-import { StatusPill } from "../(admin)/components/status-pill";
 
 /** How many rows a list shows before it offers "Show all N" (ui-composition §4). */
 const LIST_CAP = 6;
 
 /** The command that registers an Application — the empty state's way out. */
 const CONNECT_COMMAND = "synap app connect";
-
-/**
- * A key as `apiKeys.list` returns it: `access` + every live grant. Both are on
- * the wire but not yet in the generated api-types, so they are typed here.
- */
-type ConnectionKey = UnifiedKey & {
-  access: KeyAccess;
-  grants: KeyAccessGrant[];
-};
-
-/** Human label for a key's `hubId` — mirrors ConnectForm's integration list. */
-
-function connectionLabel(hubId: string | null | undefined): string {
-  if (!hubId) return "Personal access token";
-  if (hubId === "integration:cli") return "Synap CLI";
-  if (hubId === "integration:raycast") return "Raycast";
-  // Keys minted before OpenClaw was unbundled (2026-10-14) still exist.
-  if (hubId === "integration:openclaw") return "OpenClaw";
-  if (hubId === "integration:custom") return "Custom integration";
-  if (hubId.startsWith("integration:"))
-    return hubId.slice("integration:".length);
-  return hubId;
-}
 
 /**
  * A bounded list: show at most `cap`, then a "Show all N" that expands in
@@ -497,103 +460,6 @@ export default function MyConnectionsPage() {
         isPending={revokingApp === pendingRevokeApp?.public_id}
       />
     </div>
-  );
-}
-
-function KeyCard({
-  apiKey,
-  isRevoking = false,
-  onRevoke,
-}: {
-  apiKey: ConnectionKey;
-  isRevoking?: boolean;
-  onRevoke?: () => void;
-}) {
-  const category = categorize(apiKey);
-  const holder = holderName(apiKey);
-  // Honest STATUS (Active / Expiring soon / Expired / Revoked) — separate from
-  // the TYPE badge, so an expired key never reads as a green "active" one.
-  const status = keyStatus(apiKey);
-  const meta = [
-    apiKey.createdAt ? `created ${formatRelative(apiKey.createdAt)}` : null,
-    apiKey.lastUsedAt
-      ? `last used ${formatRelative(apiKey.lastUsedAt)}`
-      : "never used",
-    apiKey.isActive
-      ? apiKey.expiresAt
-        ? `expires ${formatRelative(apiKey.expiresAt)}`
-        : "no expiry"
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  return (
-    <Card shadow="none" className="border border-foreground/10 bg-content1">
-      <CardBody className="gap-3 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="break-words text-sm font-medium">{apiKey.keyName}</p>
-            <p className="mt-1 text-xs text-foreground/65">
-              {holder ? `${holder} · ` : null}
-              {connectionLabel(apiKey.hubId)} ·{" "}
-              <span className="font-mono">{apiKey.keyPrefix}…</span>
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Chip size="sm" variant="flat" color="default">
-              {categoryLabel(category)}
-            </Chip>
-            <StatusPill {...status} />
-          </div>
-        </div>
-
-        {apiKey.isActive ? <KeyAccessLine apiKey={apiKey} /> : null}
-        <p className="text-xs text-foreground/65">{meta}</p>
-
-        {onRevoke ? (
-          <div className="pt-1">
-            <Button
-              color="danger"
-              size="sm"
-              className="min-h-10"
-              variant="flat"
-              startContent={<Ban size={14} />}
-              isLoading={isRevoking}
-              onPress={onRevoke}
-            >
-              Revoke
-            </Button>
-          </div>
-        ) : null}
-      </CardBody>
-    </Card>
-  );
-}
-
-/** The key as every holder reads: the ONE sentence, and the red Full-access mark. */
-function KeyAccessLine({ apiKey }: { apiKey: ConnectionKey }) {
-  const access = resolveHolderAccess({
-    kind: "key",
-    name: apiKey.keyName,
-    limits: { source: "grants", access: apiKey.access, grants: apiKey.grants },
-    expiresAt: apiKey.expiresAt ?? null,
-    revokedAt: apiKey.revokedAt ?? null,
-  });
-  return (
-    <p className="flex flex-wrap items-center gap-2 text-xs text-foreground/70">
-      <span>{access.sentence}</span>
-      {access.danger.full ? (
-        <Chip
-          size="sm"
-          variant="flat"
-          color="danger"
-          aria-label={FULL_ACCESS_ACCESSIBLE_NAME}
-        >
-          {FULL_ACCESS_LABEL}
-        </Chip>
-      ) : null}
-    </p>
   );
 }
 

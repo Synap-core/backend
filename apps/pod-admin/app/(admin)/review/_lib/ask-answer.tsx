@@ -321,11 +321,12 @@ function AskAnswerCard({
       setFailure(kept ? `${refusal.message} ${kept}` : refusal.message);
       return;
     }
-    // Stale is not a failure: re-read, and say so calmly. A changed question
-    // shows the banner below once the fresh read lands.
+    // Stale is not a failure: re-read, and say so calmly, a changed question
+    // in the pod's own words. It shows the banner below once the fresh read
+    // lands.
     addToast({
       title:
-        refusal.kind === "ask_changed" ? ASK_COPY.askChanged : ASK_COPY.movedOn,
+        refusal.kind === "ask_changed" ? refusal.message : ASK_COPY.movedOn,
       ...(kept ? { description: kept } : {}),
       color: "default",
     });

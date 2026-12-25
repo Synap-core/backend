@@ -101,6 +101,7 @@ vi.mock("../../../routers/entities.js", () => ({
 }));
 
 import {
+  birthHold,
   stagesApprovedBySettledSlots,
   statusesAheadOfStage,
   writeBirthStageSubjectStatus,
@@ -488,7 +489,7 @@ describe("a BIRTH never moves its subject backwards", () => {
       userId: "owner-1",
       agentUserId: null,
     });
-    expect(out).toEqual({ status: "skipped", reason: "subject_ahead" });
+    expect(out).toMatchObject({ status: "skipped", reason: "subject_ahead" });
     expect(h.move).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
   });
@@ -505,7 +506,7 @@ describe("a BIRTH never moves its subject backwards", () => {
       userId: "owner-1",
       atSessionBirth: true,
     });
-    expect(out).toEqual({ status: "skipped", reason: "subject_ahead" });
+    expect(out).toMatchObject({ status: "skipped", reason: "subject_ahead" });
     expect(h.update).not.toHaveBeenCalled();
   });
 
@@ -522,7 +523,7 @@ describe("a BIRTH never moves its subject backwards", () => {
       userId: "owner-1",
       atSessionBirth: true,
     });
-    expect(out).toEqual({ status: "skipped", reason: "subject_ahead" });
+    expect(out).toMatchObject({ status: "skipped", reason: "subject_ahead" });
     expect(h.target.mock.calls[0]![1]).toMatchObject({
       entityId: "post-1",
       role: "lead",
@@ -530,38 +531,102 @@ describe("a BIRTH never moves its subject backwards", () => {
     expect(h.move).not.toHaveBeenCalled();
   });
 
-  it("a subject DONE at a later stage is a reopen, not 'ahead': the status door decides (it proposes at birth)", async () => {
-    h.proc = {
-      ...h.proc!,
-      stages: [
-        ...PRODUCE,
-        { key: "publish", name: "Publish", subjectStatus: "Published" },
-      ],
-    };
+  const PATH = [
+    { key: "Idea", category: "open" },
+    { key: "Briefed", category: "open" },
+    { key: "Scripted", category: "active" },
+    { key: "In Draft", category: "active" },
+    { key: "On hold", category: "paused" },
+    { key: "Published", label: "Out", category: "done" },
+    { key: "Measured", category: "done" },
+    { key: "Dropped", category: "lost" },
+  ];
+  const at = (current: string) =>
     h.target.mockResolvedValue({
       ok: true,
-      target: {
-        current: "Published",
-        lifecycle: {
-          options: [
-            { key: "Briefed", category: "planned" },
-            { key: "Published", category: "done" },
-          ],
-        },
-      },
+      target: { current, lifecycle: { options: PATH } },
     });
-    h.move.mockResolvedValue({
-      status: "proposed",
-      proposalId: "reopen-1",
-    });
-    const out = await writeStageSubjectStatus({
+  const born = (agentUserId: string | null = "agent-1") =>
+    writeBirthStageSubjectStatus({
       session: SESSION,
       toStage: "brief",
       userId: "owner-1",
-      atSessionBirth: true,
+      agentUserId,
     });
-    expect(out).toMatchObject({ status: "proposed", proposalId: "reopen-1" });
-    expect(h.move.mock.calls[0]![0]).toMatchObject({ atSessionBirth: true });
+
+  // Until 25 Dec 2026 a finished subject was proposed for reopening: a run on
+  // a paid invoice asked to move it back to draft (finding 2d84febb, replaced).
+  it.each([
+    ["a stage of the process", "Published", "agent-1"],
+    ["no stage of it", "Measured", "agent-1"],
+    ["lost", "Dropped", "agent-1"],
+    ["started by a person", "Published", null],
+  ])(
+    "a FINISHED subject (%s) is not moved, nothing is proposed, and the reply says it needs the person's word",
+    async (_case, current, agent) => {
+      h.proc = {
+        ...h.proc!,
+        stages: [
+          ...PRODUCE,
+          { key: "publish", name: "Publish", subjectStatus: "Published" },
+        ],
+      };
+      at(current);
+      const out = await born(agent);
+      expect(out).toMatchObject({
+        status: "skipped",
+        reason: "subject_finished",
+        now: current,
+      });
+      const say = (out as { say?: string }).say!;
+      expect(say).toContain("Reopening it needs the person's word");
+      // The status in the words its path gives it.
+      if (current === "Published") expect(say).toContain("already Out");
+      expect(h.move).not.toHaveBeenCalled();
+      expect(h.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("an open subject further along its OWN path stays, though no stage covers it", async () => {
+    h.proc = { ...h.proc!, stages: PRODUCE };
+    at("On hold");
+    const out = await born();
+    expect(out).toMatchObject({
+      status: "skipped",
+      reason: "subject_ahead",
+      now: "On hold",
+    });
+    expect(out).not.toHaveProperty("fitsStage");
+    expect((out as { say?: string }).say).toContain("No step of this process");
+    expect(h.move).not.toHaveBeenCalled();
+  });
+
+  it("the reply names the step that fits, and never starts there by itself", async () => {
+    h.proc = { ...h.proc!, stages: PRODUCE };
+    at("Scripted");
+    const out = await born();
+    expect(out).toMatchObject({
+      reason: "subject_ahead",
+      now: "Scripted",
+      fitsStage: "script",
+    });
+    const { say } = out as { say: string };
+    expect(say).toContain('The step that fits it is "Script"');
+    expect(say).toContain("never skip a step that waits for a person's yes");
+  });
+
+  it("one finished status to a LATER finished one is a move on, not a reopen", () => {
+    const stages = [{ key: "measure", name: "M", subjectStatus: "Measured" }];
+    const hold = (current: string, value: string) =>
+      birthHold({
+        stages,
+        stageKey: "measure",
+        value,
+        current,
+        options: PATH,
+      });
+    expect(hold("Published", "Measured")).toBeNull();
+    expect(hold("Measured", "Published")).toBe("subject_finished");
   });
 
   it("a subject behind the birth stage (an Idea) is still moved forward", async () => {
