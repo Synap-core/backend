@@ -341,6 +341,10 @@ const AnswerOutputInputSchema = z
     askFingerprint: z.string().min(1).max(64).optional(),
     /** The `askVersion` of the card answered (absent there = 1). */
     askVersion: z.number().int().positive().optional(),
+    /** The check the card said this choice also confirms (`confirmsCheck`). */
+    confirmsCheck: z
+      .object({ key: z.string().max(200), statement: z.string().max(2000) })
+      .optional(),
     /**
      * A secret answer: `provideOptions`' `secret.grant.agentUserId`, the
      * agent the person was told will read it. No read for anyone else.
@@ -3943,6 +3947,7 @@ export const focusSessionsRouter = router({
         value: input.value,
         askFingerprint: input.askFingerprint,
         askVersion: input.askVersion,
+        confirmsCheck: input.confirmsCheck,
         expectedGranteeId: input.expectedGranteeId,
         secretUses: input.secretUses,
         confirmRelayed: input.confirmRelayed,

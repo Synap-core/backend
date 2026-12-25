@@ -99,6 +99,7 @@ vi.mock("../../decisions/decision-entity-door.js", () => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { sessionEvaluationHandlers } from "../../../routers/mcp/handlers/session-evaluation.js";
 import { answerSessionSlot, describeAnswerRefusal } from "../session-answer.js";
+import { listOwedSlots } from "../owed-outputs.js";
 import { checkSettledByChoice, personCheckLine } from "../person-check.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -159,11 +160,18 @@ async function session(outputs: unknown[]): Promise<string> {
   );
   return id;
 }
-const tap = (sessionId: string, expectedLabel: string, value = "drop") =>
+const SHOWN = { key: CHOSEN.key, statement: CHOSEN.statement };
+const tap = (
+  sessionId: string,
+  expectedLabel: string,
+  value = "drop",
+  confirmsCheck: typeof SHOWN | undefined = SHOWN
+) =>
   answerSessionSlot({
     sessionId,
     userId: OWNER,
     expectedLabel,
+    confirmsCheck,
     value: {
       type: "chip",
       chip: options.find((o) => o.value === value)!,
@@ -262,9 +270,44 @@ describe("the person's choice counts for the check that asks for it", () => {
         { ...CHOSEN, key: "again" },
       ] as never)
     ).toBe(null);
-    expect(checkSettledByChoice(slot(["Drop", "Pursue"]), both)).toBe(
-      "lead-decision-chosen"
-    );
+    expect(checkSettledByChoice(slot(["Drop", "Pursue"]), both)).toEqual(SHOWN);
+  });
+
+  it("only when the card said so, in the sentence the check still has", async () => {
+    const silent = await session([ask()]);
+    const out = await answerSessionSlot({
+      sessionId: silent,
+      userId: OWNER,
+      expectedLabel: ask().label,
+      value: { type: "chip", chip: options[0]! },
+    } as never);
+    expect(out).toMatchObject({ status: "answered" });
+    expect(await grades(silent)).toEqual([]);
+
+    const changed = await session([ask()]);
+    await tap(changed, ask().label, "drop", {
+      ...SHOWN,
+      statement: "The person chose pursue, nurture or drop.",
+    });
+    expect(await grades(changed)).toEqual([]);
+  });
+
+  it("the card is told, in the check's whole sentence, until it is graded", async () => {
+    const id = await session([ask()]);
+    const card = async () =>
+      (await listOwedSlots({ userId: OWNER, limit: 100, needsYouLens: true }))
+        .filter((s) => s.sessionId === id)
+        .map((s) => s.confirmsCheck);
+    expect(await card()).toEqual([SHOWN]);
+    const { gradeCriterionAsOwner } =
+      await import("../evaluations/evaluate.js");
+    await gradeCriterionAsOwner({
+      sessionId: id,
+      userId: OWNER,
+      criterionKey: CHOSEN.key,
+      verdict: "fail",
+    });
+    expect(await card()).toEqual([undefined]);
   });
 
   it("a grade the person already gave stands", async () => {
@@ -286,7 +329,7 @@ describe("the person's choice counts for the check that asks for it", () => {
     const line = (slot: unknown) =>
       personCheckLine({ sessionId: id, userId: OWNER, slot: slot as never });
     expect(await line(ask())).toContain(
-      `passes the person's check "lead-decision-chosen"`
+      `also confirms their own check "lead-decision-chosen"`
     );
     const unsure = ask({
       ask: { mode: "choose", options: [{ label: "Yes" }, { label: "Later" }] },

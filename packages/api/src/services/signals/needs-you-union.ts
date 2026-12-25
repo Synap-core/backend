@@ -388,6 +388,8 @@ export interface Signal {
    * Absent when no relay waits, and on every other kind.
    */
   pendingRelay?: SlotPendingRelay;
+  /** An `owed-slot` choice: the person's own check it also confirms, said on the card before the tap. */
+  confirmsCheck?: { key: string; statement: string };
   /**
    * An `owed-slot` the closing agent kept owed past its session
    * (`ExpectedOutput.keptOwedAt`) — its fate is no longer "ends with the
@@ -692,6 +694,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "slotRef",
   "ask",
   "pendingRelay",
+  "confirmsCheck",
   "keptOwedAt",
   "laterUntil",
   "paramName",
@@ -1542,6 +1545,8 @@ export interface OwedSlotSignalInput {
   ask?: SlotAsk;
   /** A relay awaiting the tap, straight from `listOwedSlots`. */
   pendingRelay?: SlotPendingRelay;
+  /** The check its choice also confirms, straight from `listOwedSlots`. */
+  confirmsCheck?: { key: string; statement: string };
   /** Kept owed past its session, straight from `listOwedSlots`. */
   keptOwedAt?: string;
   /** The person's Later on it, straight from `listOwedSlots` (the class reads it). */
@@ -1674,6 +1679,7 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "ref",
   "ask",
   "pendingRelay",
+  "confirmsCheck",
   "askedBy",
   "askedByName",
   "askCause",
@@ -1746,7 +1752,7 @@ function owedInstant(owedSince: string): Date {
  * WITHHELD — the per-ask disclosure belongs to the ask's OWN row, which the
  * person sees the moment the draft is accepted (answering one accepts it):
  *   kind, icon, blockedReason, why, claimedDone, criterionKey, ref, ask,
- *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName,
+ *   pendingRelay, confirmsCheck, askedBy, askedByName, askCause, keptOwedAt, paramName,
  *   causeKey, askCount →
  *     one row stands for N asks, and any single ask's reason/pointer/answer
  *     region on it would misdescribe the other N-1. The row is a door to the
@@ -1773,6 +1779,7 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "ref",
   "ask",
   "pendingRelay",
+  "confirmsCheck",
   "askedBy",
   "askedByName",
   "askCause",
@@ -1955,6 +1962,7 @@ export function signalFromOwedSlot(
     ...(row.ref ? { slotRef: row.ref } : {}),
     ...(row.ask ? { ask: row.ask } : {}),
     ...(row.pendingRelay ? { pendingRelay: row.pendingRelay } : {}),
+    ...(row.confirmsCheck ? { confirmsCheck: row.confirmsCheck } : {}),
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
     ...(row.laterUntil ? { laterUntil: row.laterUntil } : {}),
     ...(row.paramName ? { paramName: row.paramName } : {}),

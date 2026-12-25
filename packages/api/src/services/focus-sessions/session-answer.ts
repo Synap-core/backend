@@ -164,7 +164,7 @@ import {
   criterionMetBy,
   type AttestExpectedOutputResult,
 } from "./satisfy-expected-output.js";
-import { checkMetByChoice } from "./person-check.js";
+import { checkConfirmedByTap, type ConfirmedCheck } from "./person-check.js";
 import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
@@ -1510,6 +1510,11 @@ export async function answerSessionSlot(p: {
    */
   secretUses?: ProvideSecretUses;
   /**
+   * The check the card said this choice also confirms, as it was shown. Absent:
+   * the card did not say it, and nothing is graded (`person-check.ts`).
+   */
+  confirmsCheck?: ConfirmedCheck;
+  /**
    * The person's ONE TAP on a relay that waited for it (`pendingRelay`, a
    * `commitment` an agent relayed — `relaySessionAnswer`): the answer is the
    * relayed one, recorded as theirs (`via: 'tap'` + `confirmedAt`, keeping
@@ -1688,10 +1693,11 @@ export async function answerSessionSlot(p: {
         readCriteria(session.criteria),
         value
       ) ??
-      (await checkMetByChoice(
+      (await checkConfirmedByTap(
         { id: session.id, userId: p.userId, criteria: session.criteria },
         slot,
-        value
+        value,
+        p.confirmsCheck
       )));
 
   // SECRET — handing it over also lets the agent that asked read it, for this
