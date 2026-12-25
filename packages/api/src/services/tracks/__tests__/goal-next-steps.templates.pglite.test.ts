@@ -374,6 +374,10 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, created_at) values ($1, $2, $3, $4, $5, 'belongs_to_project', now())`,
       [randomUUID(), OWNER, HOME, record, projectId]
     );
+    // Another record is not one: refused, with the same way out.
+    await expect(start(filled(args, p.params ?? [], OTHER))).rejects.toThrow(
+      way.slice("Use ".length)
+    );
     // The next reading lists it, with nothing to make any more.
     const again = await nextOf(trackId);
     expect(again.next).not.toContain("FIRST: you see no");

@@ -132,12 +132,21 @@ import {
 import {
   missingParamsRefusal,
   missingRecordRefusal,
+  wrongRecordRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
   unfilledPlaceholderRefusal,
   unfilledPlaceholders,
 } from "./param-slots.js";
-import { startAnswers } from "../playbooks/fill-run-params.js";
+import {
+  assertRunSubjectMatchesPlaybook,
+  SubjectKindMismatchError,
+} from "../playbooks/assert-subject-kind.js";
+import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
+import {
+  recordNamedInParams,
+  startAnswers,
+} from "../playbooks/fill-run-params.js";
 import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
 import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
@@ -722,14 +731,21 @@ export type CreateFocusSessionResult =
       goalCriteria?: string;
     };
 
-/** Is this slug a role a record wears, not a kind of its own? */
-async function isRoleSlug(slug: string): Promise<boolean> {
-  const [role] = await db
-    .select({ id: profiles.id })
+/** Is this slug a role a record wears, and which kinds may wear it? */
+async function roleFacts(
+  slug: string
+): Promise<{ role: boolean; wornBy: string[] | null }> {
+  const roles = await db
+    .select({ kinds: profiles.applicableKinds })
     .from(profiles)
-    .where(and(eq(profiles.slug, slug), eq(profiles.profileKind, "role")))
-    .limit(1);
-  return !!role;
+    .where(and(eq(profiles.slug, slug), eq(profiles.profileKind, "role")));
+  return {
+    role: roles.length > 0,
+    // A role named so in several spaces: what any of them allows.
+    wornBy: roles.some((r) => !r.kinds?.length)
+      ? null
+      : [...new Set(roles.flatMap((r) => r.kinds ?? []))],
+  };
 }
 
 export async function createFocusSession(
@@ -908,7 +924,7 @@ export async function createFocusSession(
     subjectRef && subjectRefKeys(subjectRef).length
       ? await resolveSubjectRef(userId, subjectRef)
       : null;
-  const subjectEntityId =
+  const namedSubjectId =
     subjectRefResolution?.status === "resolved"
       ? subjectRefResolution.entityId
       : explicitSubjectEntityId;
@@ -920,19 +936,18 @@ export async function createFocusSession(
   // start door. The tRPC and Hub doors used to floor it themselves and MCP
   // `start_session` did not, so an agent could anchor a session on any entity
   // id in the pod and read its title back: a read oracle.
-  if (
-    subjectEntityId &&
-    !(await isOutputRefVisible({
-      userId,
-      kind: "entity",
-      refId: subjectEntityId,
-    }))
-  ) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: `No entity ${subjectEntityId} you can access`,
-    });
-  }
+  const refuseUnseenSubject = async (id: string | null): Promise<void> => {
+    if (
+      id &&
+      !(await isOutputRefVisible({ userId, kind: "entity", refId: id }))
+    ) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `No entity ${id} you can access`,
+      });
+    }
+  };
+  await refuseUnseenSubject(namedSubjectId);
 
   // THE SAME FLOOR for the TARGETS (`session-targets.ts`): every id an
   // entity the caller can see, refused before anything is read or filed.
@@ -1034,6 +1049,19 @@ export async function createFocusSession(
       { code: "BAD_REQUEST" }
     );
   }
+  // The kind of record the playbook works on. One named only in its params is
+  // the session's subject all the same, under the same floor.
+  const recordKind = subjectProfileSlug(playbook?.subjectProfile);
+  const paramSubjectId =
+    playbook && !namedSubjectId
+      ? recordNamedInParams({
+          declared: readPlaybookParams(playbook.params),
+          supplied: params.params,
+          recordKind,
+        })
+      : null;
+  await refuseUnseenSubject(paramSubjectId);
+  const subjectEntityId = namedSubjectId ?? paramSubjectId;
   // What the caller itself declared as done: a goal's copy never holds the
   // close, so it does not say it (NO_CRITERIA below).
   const declaresCriteria = criteria.some((c) => !c.fromGoal);
@@ -1307,19 +1335,55 @@ export async function createFocusSession(
   }
 
   // What the subject answers is never asked, of an agent or of a person.
-  const recordKind =
-    (playbook?.subjectProfile as { profileSlug?: string } | null | undefined)
-      ?.profileSlug ?? null;
-  const answers = playbook
-    ? await startAnswers({
-        recordKind,
-        declared: readPlaybookParams(playbook.params),
-        supplied: params.params,
+  const answersWith = (
+    subjectId: string | null,
+    supplied: Record<string, unknown> | undefined
+  ) =>
+    startAnswers({
+      recordKind,
+      declared: readPlaybookParams(playbook!.params),
+      supplied,
+      subjectId,
+      userId,
+      workspaceId: workspaceId ?? null,
+      database: db,
+    });
+
+  // THE SUBJECT IS OF THE PLAYBOOK'S KIND, as the run door asks it: a run on
+  // another one moves the wrong record. Its roles are read in every space the
+  // caller reads: a goal offers the records of its project, whatever space gave
+  // them the role, and an offer is a start this door takes.
+  if (playbook && subjectEntityId) {
+    try {
+      await assertRunSubjectMatchesPlaybook({
         subjectId: subjectEntityId,
+        subjectProfile: playbook.subjectProfile,
         userId,
-        workspaceId: workspaceId ?? null,
-        database: db,
-      })
+      });
+    } catch (err) {
+      if (!agentUserId || !(err instanceof SubjectKindMismatchError)) throw err;
+      const { expected, actual, subjectId } = err;
+      throw new SubjectKindMismatchError({
+        expected,
+        actual,
+        subjectId,
+        message: wrongRecordRefusal(
+          {
+            kind: expected,
+            ...(await roleFacts(expected)),
+            projectId,
+            label: expected,
+          },
+          actual,
+          // Nothing it requires is the record's to answer.
+          (await answersWith(null, undefined)).ofRecord.length === 0,
+          playbook.name
+        ),
+      });
+    }
+  }
+  const answers = playbook
+    ? await answersWith(subjectEntityId, params.params)
     : null;
   const playbookFill = answers?.fill ?? null;
 
@@ -1337,7 +1401,7 @@ export async function createFocusSession(
           ? missingRecordRefusal(
               {
                 kind: recordKind,
-                role: await isRoleSlug(recordKind),
+                ...(await roleFacts(recordKind)),
                 projectId,
                 label: ofRecord[0]!.label ?? recordKind,
               },
