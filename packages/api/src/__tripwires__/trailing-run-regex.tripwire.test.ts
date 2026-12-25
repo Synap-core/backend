@@ -29,21 +29,12 @@ const SKIP =
   /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$/;
 
 /**
- * Not yet fixed, owned by the follow-up of backend#2657: these files read
- * trusted input only (CI tooling, the pod agent's own config) and still hold
- * the slow shape. Changing them puts a PR's merge-queue run
- * in full mode (scripts/ci/affected.mjs ROOT_FULL), whose 4 shards overrun
- * the 45-minute limit, so they move in their own PR. SELF-CLEANING: an entry whose file no longer holds the shape
+ * Files allowed to keep the slow shape for now, each with the PR that owns
+ * the fix. Empty since the follow-up of backend#2657 fixed the CI tooling and
+ * the pod agent. SELF-CLEANING: an entry whose file no longer holds the shape
  * fails below ("remove it").
  */
-const PENDING: Record<string, string> = {
-  "scripts/ci/import-graph.mjs": "follow-up of backend#2657 (CI tooling)",
-  // The pod agent trims its own configured URLs. Its node:test files run
-  // under vitest when selected beside a change (the selector fix rides the
-  // same follow-up), so these move with it.
-  "deploy/pod-agent/pull.js": "follow-up of backend#2657 (pod agent config)",
-  "deploy/pod-agent/trust.js": "follow-up of backend#2657 (pod agent config)",
-};
+const PENDING: Record<string, string> = {};
 
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: __dirname,

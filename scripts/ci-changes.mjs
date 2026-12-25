@@ -788,8 +788,18 @@ export function targetedTests(files, siblingTests) {
   const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
   for (const f of files)
     if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
-  return [...tests].sort();
+  return [...tests].filter((t) => !NODE_TEST_FILE.test(t)).sort();
 }
+
+/**
+ * Test files written for `node --test`, not vitest: the pod agent's
+ * (deploy/pod-agent/*.test.js, plain CommonJS, node:assert). vitest finds no
+ * suite in them and reports the file red, so a PR that touched pull.js or
+ * trust.js went red in Targeted tests for a runner mismatch. They run where
+ * they belong: scripts/ci/deploy-tests.sh (`node --test deploy/pod-agent/*.test.js`),
+ * in the Release gate's deploy tests, whenever deploy/ changes.
+ */
+export const NODE_TEST_FILE = /^deploy\/pod-agent\/[^/]+\.test\.js$/;
 
 /** One line for a tier: what the Full suite and API e2e run, and why. */
 export function tierText(t) {
