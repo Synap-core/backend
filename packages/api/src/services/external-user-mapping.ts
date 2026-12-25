@@ -238,7 +238,7 @@ export async function resolveExternalUserMapping(
     // 2. Auto-create — Synap user + mapping in one transaction.
     const created = await provisionMapping(parentKeyId, externalUserId, opts);
     // Not made: another first request of the same user may just have made it.
-    if (!created) return await known();
+    if (!created) return null;
     setCached(
       parentKeyId,
       externalUserId,

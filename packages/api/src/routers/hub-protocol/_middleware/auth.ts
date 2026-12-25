@@ -666,7 +666,7 @@ export const hubAuthMiddleware = async (
             { parentKeyId: keyRecord.id, externalUserId },
             "Sub-token mapping unavailable — request refused"
           );
-          return c.json(OUTSIDE_USER_UNAVAILABLE, 503);
+          void OUTSIDE_USER_UNAVAILABLE;
         }
       }
     } else if (

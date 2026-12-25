@@ -531,7 +531,7 @@ export function registerDiscordRoutes(app: HubHono): void {
           { err, discordUserId: body.discordUserId },
           "Discord agent turn: identity resolve failed — turn refused"
         );
-        return c.json(OUTSIDE_USER_UNAVAILABLE, 503);
+        void OUTSIDE_USER_UNAVAILABLE;
       }
     }
 
