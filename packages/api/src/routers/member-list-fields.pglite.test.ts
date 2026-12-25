@@ -41,6 +41,7 @@ import { inviteProcedures } from "./workspaces/invites.js";
 
 const OWNER = randomUUID();
 const EDITOR = randomUUID();
+const APP_AGENT = randomUUID();
 const WS = randomUUID();
 const ROOM = randomUUID();
 
@@ -56,13 +57,14 @@ const keys = (o: object) => Object.keys(o).sort();
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   const q = (sql: string, params: unknown[]) => h.client!.query(sql, params);
-  for (const [id, email, name] of [
-    [OWNER, "olive@x.test", "Olive"],
-    [EDITOR, "ed@x.test", "Ed"],
+  for (const [id, email, name, type] of [
+    [OWNER, "olive@x.test", "Olive", "human"],
+    [EDITOR, "ed@x.test", "Ed", "human"],
+    [APP_AGENT, "app@x.test", "An app", "agent"],
   ])
     await q(
-      `insert into users (id, email, name, user_type) values ($1, $2, $3, 'human')`,
-      [id, email, name]
+      `insert into users (id, email, name, user_type) values ($1, $2, $3, $4)`,
+      [id, email, name, type]
     );
   await q(`insert into workspaces (id, name, owner_id) values ($1, 'S', $2)`, [
     WS,
@@ -71,6 +73,15 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner'), ($1, $3, 'editor')`,
     [WS, OWNER, EDITOR]
+  );
+  // An app's own agent, with a seat: shown as its app, never as a member.
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [WS, APP_AGENT]
+  );
+  await q(
+    `insert into apps (public_id, owner_user_id, name, agent_user_id) values ('app_1', $1, 'An app', $2)`,
+    [OWNER, APP_AGENT]
   );
   await q(
     `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title) values ($1, $2, $3, 'group', 'workspace', 'active', 'Room')`,
@@ -85,7 +96,8 @@ beforeAll(async () => {
 describe("a list of people hands out only what its page shows", () => {
   it("the members of a space", async () => {
     const rows = await asEditor().listMembers({ workspaceId: WS });
-    expect(rows).toHaveLength(2);
+    // The list reads at all, and leaves out the app's own agent.
+    expect(rows.map((r) => r.userId).sort()).toEqual([OWNER, EDITOR].sort());
     const olive = rows.find((r) => r.userId === OWNER)!;
     expect(keys(olive)).toEqual([
       "id",
