@@ -11,29 +11,27 @@
  * a second refusal of the same record says nothing new. A record the step
  * picked itself is told once per automation.
  */
-import { and, automationRuns, db, entities, eq, isNull } from "@synap/database";
+import { and, db, entities, eq, isNull } from "@synap/database";
 import { WORKER_SKIP_REASONS } from "@synap-core/types/workers";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
+import { AccessContext } from "../access/index.js";
 import {
   registerReactionNotice,
   type ReactionNoticeBuilder,
 } from "../services/reactions/notify-effect.js";
+import { readRunContent } from "../services/runs/run-content.js";
 
 export const runSubjectRefusedNotice: ReactionNoticeBuilder = async ({
   target,
   facts,
 }) => {
   if (target.subjectType !== "automation_run") return null;
-  const [run] = await db
-    .select({
-      automationId: automationRuns.automationId,
-      status: automationRuns.status,
-      subjectEntityId: automationRuns.subjectEntityId,
-      outputSummary: automationRuns.outputSummary,
-    })
-    .from(automationRuns)
-    .where(eq(automationRuns.id, target.subjectId))
-    .limit(1);
+  // Through the one door for what a run contains, as the person told.
+  const read = await readRunContent(
+    AccessContext.operator({ userId: facts.ownerUserId }),
+    target.subjectId
+  );
+  const run = read?.run;
   const last = (run?.outputSummary as Record<string, unknown> | null)
     ?.lastStepOutput as
     { reason?: unknown; message?: unknown; ownSubject?: unknown } | undefined;

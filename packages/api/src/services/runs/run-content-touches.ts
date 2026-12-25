@@ -299,6 +299,8 @@ export const EVENT_TOUCHES: Readonly<
   track: { table: projectTracks, at: "subjectId" },
   proposal: { table: proposals, at: "subjectId" },
   playbook_run: { table: playbookRuns, at: "subjectId" },
+  // It carries the rule, the run and a reason code.
+  automation_run: { table: automationRuns, at: "subjectId" },
   focus_session: { table: focusSessions, at: "subjectId" },
   // Its id is `<session id>/<slot key>`.
   slot: { table: focusSessions, at: "sessionId" },

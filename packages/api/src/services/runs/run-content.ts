@@ -266,6 +266,10 @@ function hiddenAnswer(value: unknown): Record<string, unknown> {
     ...(reason === SAID_WITHOUT_A_NAME && typeof v.message === "string"
       ? { message: v.message }
       : {}),
+    // Whether that record was the run's own: yes or no, never which.
+    ...(reason === SAID_WITHOUT_A_NAME && typeof v.ownSubject === "boolean"
+      ? { ownSubject: v.ownSubject }
+      : {}),
     note: CONTENT_NOT_SHOWN,
   };
 }
