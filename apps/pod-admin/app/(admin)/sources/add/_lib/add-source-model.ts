@@ -804,7 +804,7 @@ export function httpUrlOf(raw: string): string | null {
 /** The source's name: its address without the scheme (what a person reads). */
 export function sourceNameOf(url: string): string {
   const u = new URL(url);
-  const path = u.pathname.replace(/\/+$/, "");
+  const path = u.pathname.replace(/(?<!\/)\/+$/, "");
   return `${u.host}${path}`.slice(0, 255);
 }
 

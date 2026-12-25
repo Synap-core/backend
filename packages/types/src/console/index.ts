@@ -542,7 +542,8 @@ export function desktopPlaceConsoleTarget(
   const key = desktopPath
     ?.trim()
     .toLowerCase()
-    .replace(/^\/+|\/+$/g, "");
+    .replace(/^\/+/, "")
+    .replace(/(?<!\/)\/+$/, "");
   if (!key || !hasOwn(DESKTOP_PLACE_CONSOLE_PAGE, key)) return null;
   return {
     page: DESKTOP_PLACE_CONSOLE_PAGE[key as DesktopPlace],

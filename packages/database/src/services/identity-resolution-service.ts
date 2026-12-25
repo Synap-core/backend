@@ -145,14 +145,14 @@ export function canonicalizeUrl(value: string): string {
   try {
     u = new URL(v);
   } catch {
-    return v.replace(/\/+$/, "");
+    return v.replace(/(?<!\/)\/+$/, "");
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
-    return v.replace(/\/+$/, "");
+    return v.replace(/(?<!\/)\/+$/, "");
   }
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
   const port = u.port ? `:${u.port}` : "";
-  const path = u.pathname.replace(/\/+$/, "");
+  const path = u.pathname.replace(/(?<!\/)\/+$/, "");
   const kept = u.search
     .replace(/^\?/, "")
     .split("&")

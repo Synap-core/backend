@@ -64,6 +64,21 @@ export function whyAutomationLeft(
   return key ? given[key]! : null;
 }
 
+/** The record of a container that goes back to `space` (`keepGivenOnTheMove`). */
+export function givenBackIn(
+  space: string,
+  given: AutomationsGiven
+): AutomationsGiven {
+  const here = givenAutomationKey({ containerSpace: null, space }, "");
+  const all = Object.entries(given);
+  return Object.fromEntries([
+    ...all.filter(([key]) => !key.startsWith(here)),
+    ...all.flatMap(([key, why]) =>
+      key.startsWith(here) ? [[key.slice(here.length), why] as const] : []
+    ),
+  ]);
+}
+
 /** Change the record of one container, on its own key, with the row locked. */
 export async function changeAutomationsGiven(
   containerId: string,
