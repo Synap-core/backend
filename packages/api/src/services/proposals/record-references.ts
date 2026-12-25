@@ -199,7 +199,10 @@ function receiptOf(inner: unknown): Bag {
     ...Object.fromEntries(
       Object.entries(bag(v) ?? {}).filter(([key]) => !SAYS.test(key))
     ),
-    ...(bag(v)?.reason ? { reason: PART_NOT_MADE } : {}),
+    // One that landed can carry a reason too (it could not be rolled back).
+    ...(bag(v)?.reason && bag(v)?.state !== "landed"
+      ? { reason: PART_NOT_MADE }
+      : {}),
   });
   return Object.fromEntries(
     Object.entries(bag(inner) ?? {}).flatMap(([key, v]) =>

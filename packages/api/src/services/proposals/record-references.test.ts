@@ -377,6 +377,7 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
         materialized: {
           entityIds: ["e"],
           skipped: [{ ...skipped, title: "Acme", reason: "Acme owes 40k" }],
+          receipt: [{ key: "n", state: "landed", reason: "Acme stayed" }],
         },
       },
       hidden
@@ -385,6 +386,7 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
     expect(out.materialized).toEqual({
       entityIds: ["e"],
       skipped: [{ ...skipped, reason: "This part was not made." }],
+      receipt: [{ key: "n", state: "landed" }],
     });
   });
 

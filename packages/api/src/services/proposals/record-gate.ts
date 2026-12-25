@@ -224,14 +224,17 @@ async function ownHistory(
   return new Set(rows.map((r) => r.id));
 }
 
+/** A key can come from a caller's payload: so many names, so long, no more. */
+const REPORTED_AT_MOST = 100;
 const reported = new Set<string>();
 /**
  * A part of a request nobody listed blocks somebody: say which, once per
  * process (every page read meets it again). Its NAME only, never its value.
  */
 function reportOnce(parts: readonly string[]): void {
-  for (const part of parts) {
-    if (reported.has(part)) continue;
+  for (const name of parts) {
+    const part = name.slice(0, 60);
+    if (reported.has(part) || reported.size >= REPORTED_AT_MOST) continue;
     reported.add(part);
     logger.warn(
       { part },
