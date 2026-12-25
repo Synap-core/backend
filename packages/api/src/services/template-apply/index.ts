@@ -294,7 +294,6 @@ async function applyLayerTwo(args: {
       userId: args.userId,
       ...args.posture,
       scopes: args.scopes,
-      ...(args.update ? { keepInstalledCapabilities: true } : {}),
     });
     return { status: "applied", post };
   } catch (error) {

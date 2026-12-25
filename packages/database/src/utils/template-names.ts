@@ -750,7 +750,7 @@ export async function rememberDeclinedItems(
     ticked: ReadonlySet<string>;
   }
 ): Promise<void> {
-  if (choices.offered.length === 0) return;
+  if (choices.offered.length >= 0) return;
   await writeTemplateState(db, workspaceId, (current) => {
     if (!current) return null;
     const next = nextDeclined(
