@@ -95,7 +95,7 @@ export interface GoalNextSteps {
 /** What this file reads of a goal. */
 export type GoalOfSteps = Pick<
   TrackView,
-  "id" | "status" | "criteria" | "workKind"
+  "id" | "projectId" | "status" | "criteria" | "workKind"
 >;
 
 export interface GoalStepsReader {
@@ -208,10 +208,10 @@ function subjectOf(s: Startable): string | null {
 }
 
 /** What to do first when a start would be refused for want of a record. */
-function recordFirst(s: Startable): string {
+function recordFirst(s: Startable, projectId: string): string {
   if (!noRecord(s) || !s.needsRecord) return "";
   const record = s.playbook.record!;
-  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords(record)}`;
+  return ` FIRST: you see no ${record.kind} in this project, and this playbook starts on one. ${recordFirstWords({ ...record, projectId })}`;
 }
 
 /**
@@ -382,27 +382,36 @@ async function moversOf(
         const done = new Set(
           mine.filter((r) => r.status === "closed").map((r) => r.subjectId)
         );
+        const none =
+          !!read &&
+          !read.unknown &&
+          read.open === 0 &&
+          read.records.length === 0;
+        const needsRecord =
+          !!read &&
+          (
+            await startAnswers({
+              recordKind: kind ?? null,
+              declared: readPlaybookParams(row.params),
+              supplied: undefined,
+              subjectId: null,
+              userId: reader.userId,
+              workspaceId: playbook.workspaceId,
+              database: db,
+            })
+          ).ofRecord.length > 0;
         return [
           {
             playbook,
             row,
-            ran: mine.length > 0,
-            needsRecord:
-              !!read &&
-              (
-                await startAnswers({
-                  recordKind: kind ?? null,
-                  declared: readPlaybookParams(row.params),
-                  supplied: undefined,
-                  subjectId: null,
-                  userId: reader.userId,
-                  workspaceId: playbook.workspaceId,
-                  database: db,
-                })
-              ).ofRecord.length > 0,
+            // A run without its record was no turn of one that needs it.
+            ran:
+              none && needsRecord
+                ? mine.some((r) => r.subjectId)
+                : mine.length > 0,
+            needsRecord,
             records: read && {
-              none:
-                !read.unknown && read.open === 0 && read.records.length === 0,
+              none,
               free: read.records.filter((r) => !taken.has(r.id)),
               left:
                 read.open -
@@ -705,7 +714,7 @@ async function stepsOf(
     : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${offered.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
   const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
-    next: `${head} the playbook "${first.playbook.name}"${guess}.${recordFirst(first)}${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
+    next: `${head} the playbook "${first.playbook.name}"${guess}.${recordFirst(first, goal.projectId)}${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
     call: callOf(goal.id, keysOf(first), first),
     ...(records.length > 0 ? { records } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),

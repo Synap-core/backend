@@ -204,10 +204,13 @@ export function missingParamsRefusal(
 export function recordFirstWords(record: {
   kind: string;
   role: boolean;
+  /** Where the work is: unfiled, the next reading would miss it again. */
+  projectId?: string | null;
 }): string {
+  const filed = record.projectId ? `, projectId ${record.projectId}` : "";
   const make = record.role
-    ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity, then synap_attach_facet)`
-    : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}")`;
+    ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity${filed}, then synap_attach_facet)`
+    : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}"${filed})`;
   return `Use one that fits from elsewhere in the pod, else ${make}; then start with its id as subjectEntityId.`;
 }
 
@@ -217,7 +220,7 @@ export function recordFirstWords(record: {
  * it neither. It says none was NAMED: a start does not look for one.
  */
 export function missingRecordRefusal(
-  record: { kind: string; role: boolean; label: string },
+  record: Parameters<typeof recordFirstWords>[0] & { label: string },
   /** What it needs besides, to be given in params. */
   others: readonly PlaybookParam[],
   sourceName: string

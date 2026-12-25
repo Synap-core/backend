@@ -659,6 +659,29 @@ describe("a session in a goal", () => {
     expect(steps?.next).toContain("FIRST: you see no lead in this project");
   });
 
+  it("a run without its record was no turn: the record is still to be made first", async () => {
+    const own = await project();
+    const template = await playbook("Leads only", {
+      scope: "project",
+      metadata: { goal: { movedBy: { "leads-match": ["Qualify a lead"] } } },
+    });
+    const id = await goal({
+      projectId: own.id,
+      criteria: [CHECKS[0]!],
+      template,
+    });
+    await session(id, {
+      playbookId: qualify,
+      status: "closed",
+      keys: ["leads-match"],
+    });
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.next).toContain("FIRST: you see no lead in this project");
+    // Filed where the goal is, or the next reading would miss it again.
+    expect(nextSteps?.next).toContain(`projectId ${own.id}`);
+    expect(nextSteps?.call?.arguments).toMatchObject({ templateId: qualify });
+  });
+
   it("names the next lead with its call, until every open one was worked", async () => {
     const own = await project([
       { kind: "lead", title: "Tom" },

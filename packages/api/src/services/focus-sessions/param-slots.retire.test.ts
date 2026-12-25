@@ -211,11 +211,13 @@ describe("missingRecordRefusal", () => {
   });
   it("a role is given to a record, and what else is needed is said", () => {
     const words = missingRecordRefusal(
-      { kind: "lead", role: true, label: "Lead" },
+      { kind: "lead", role: true, label: "Lead", projectId: "p-1" },
       [{ name: "tone", type: "text", required: true }],
       "Qualify a lead"
     );
-    expect(words).toContain('give it the role "lead"');
+    expect(words).toContain(
+      'give it the role "lead" (synap_create_entity, projectId p-1, then synap_attach_facet)'
+    );
     expect(words).toContain('It also needs "tone" (text), in params.');
   });
 });

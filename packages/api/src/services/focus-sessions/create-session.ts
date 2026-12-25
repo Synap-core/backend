@@ -1338,6 +1338,7 @@ export async function createFocusSession(
               {
                 kind: recordKind,
                 role: await isRoleSlug(recordKind),
+                projectId,
                 label: ofRecord[0]!.label ?? recordKind,
               },
               missing.filter((p) => !ofRecord.includes(p)),
