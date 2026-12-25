@@ -950,6 +950,7 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
     "entity_read by id + related_entities: a focal record's neighbourhood",
   "workers/steps/messages-query.ts": "names entities messages reference, by id",
   "workers/steps/output.ts": "write target: dedupe-by + existence by id",
+  "workers/steps/playbook-run.ts": "a run's subject, by id",
   "workers/tool-demand-forward.ts":
     "tool-request bookkeeping rows, not a listing of the person's data",
 };
