@@ -646,7 +646,6 @@ export const mutateProcs = {
         aiHomesRecord ||
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
-        ownersOnly ||
         input.forcePropose === true;
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -880,7 +879,7 @@ export const mutateProcs = {
           ctx.userId,
           fact,
           // Granted above in the record's own space (`permWorkspaceId`).
-          { spaceId: existing.workspaceId }
+          undefined
         );
 
         // 3a. The home (finding a70f910f), checked above: a pod-wide row
