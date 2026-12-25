@@ -396,13 +396,15 @@ function HeldGradeDoor({
   const [open, setOpen] = useState(false);
   if (!open)
     return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={`${DOOR} self-start`}
+      <Button
+        size="sm"
+        radius="md"
+        variant="flat"
+        className="mt-1 self-start max-sm:h-10"
+        onPress={() => setOpen(true)}
       >
         {t(stopped ? "act.grade.openStopped" : "act.grade.open")}
-      </button>
+      </Button>
     );
   return (
     <CriterionVerdict

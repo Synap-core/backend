@@ -991,20 +991,20 @@ describe("A criterion's grade — once, in the rail", () => {
 
   it("a check the AI could not grade offers the owner's own grade, folded, with no ask filed", () => {
     seen.signals = [owedHere];
-    const at = (held: "ai" | "stopped") =>
-      text(
-        render(
-          <CriterionGrade
-            sessionId={SESSION_ID}
-            criterionKey="audit"
-            held={held}
-          />
-        )
+    const at = (held: "ai" | "stopped") => {
+      buttons.length = 0;
+      render(
+        <CriterionGrade
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          held={held}
+        />
       );
-    expect(at("ai")).toBe("Grade it yourself");
-    expect(at("stopped")).toBe("Grade it, or have it graded again");
+      return buttons.map((b) => b.children);
+    };
     // At rest: one control a check, never three.
-    expect(buttons).toEqual([]);
+    expect(at("ai")).toEqual(["Grade it yourself"]);
+    expect(at("stopped")).toEqual(["Grade it, or have it graded again"]);
   });
 
   it("opened, it grades by hand; once the pod stopped trying, it can be graded again", () => {
