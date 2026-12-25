@@ -943,7 +943,6 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_available": UPDATES,
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
-  "system.capability_update_available": { door: "capabilities:updates" },
   "space.update_waiting": "link",
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {

@@ -45,7 +45,6 @@ import {
   installOfficialAgentTemplates,
   selfHealAgentTemplateLinks,
   backfillCapabilityEmits,
-  notifyCapabilityUpdatesAvailable,
   syncSpaceUpdateNotices,
   normalizeIssuerUrl,
   fetchFederationMetadata,
@@ -1127,20 +1126,13 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // What still waits after the pass above: the pod's admins are told. Never throws.
-  await syncSpaceUpdateNotices();
-
-  // Converge every installed capability CONTAINER to its Control-Plane template
-  // (the capability-layer counterpart to reconcileWorkspacesToTemplates above) —
-  // additively re-projects drifted skills (e.g. a `providerSpec.baseUrlOverride`
-  // fix) onto pods that already installed an older version of the template.
+  // Compare every installed capability CONTAINER with its Control-Plane template
+  // (the capability-layer counterpart to reconcileWorkspacesToTemplates above):
+  // a new version waits for a person's yes, on Updates.
   // Must run AFTER seedForOwner so synap-core itself is present to
   // be enumerated (though it self-converges via its own guard either way).
   try {
-    const report = await reconcileCapabilitiesToTemplates();
-    // Drift the engine deferred to a human (`updatePolicy:"notify"`) surfaces as
-    // ONE grouped bell item. Idempotent — no duplicate on an unchanged restart.
-    await notifyCapabilityUpdatesAvailable(report);
+    await reconcileCapabilitiesToTemplates();
   } catch (err) {
     logger.warn(
       { err },
@@ -1164,13 +1156,9 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // Converge every standalone-installed VIEW / SKILL / AUTOMATION to its source
-  // marketplace template (the lighter-config counterpart to the capability +
-  // workspace reconciles above). Field-level 3-way merge — never overwrites a
-  // user-edited field; a cache miss (private package) is skipped, not an error.
-  // Idempotent + non-fatal, same stance as every reconcile here.
-  // Each package it updates gets a receipt marked "on its own", so History
-  // shows what changed and offers Undo (D3).
+  // Compare every standalone-installed VIEW / SKILL / AUTOMATION / AGENT with
+  // its marketplace template. It writes no field: what changed waits for a
+  // person's yes, on Updates. Idempotent + non-fatal, as every reconcile here.
   try {
     await reconcileStandaloneConfigsToTemplates({
       receipt: { source: "automatic" },
@@ -1181,6 +1169,10 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to reconcile standalone configs to templates on startup (non-fatal)"
     );
   }
+
+  // What waits after the passes above: the people who can say yes are told, in
+  // one line. Never throws.
+  await syncSpaceUpdateNotices();
 
   // The catalog installs every official agent template on every pod (founder
   // decision D8) — from the cached catalog, so a restart installs what the
