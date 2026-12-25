@@ -416,7 +416,7 @@ describe("a request this person may not decide: why, in place of every button", 
   };
   const sentence = (html: string) =>
     text(
-      /<p data-cannot-decide="".*?<\/p>/s.exec(html)?.[0] ?? "(none)"
+      /<p data-cannot-decide=""[\s\S]*?<\/p>/.exec(html)?.[0] ?? "(none)"
     ).trim();
   const CANNOT = "You can’t decide this request.";
 
