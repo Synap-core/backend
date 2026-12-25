@@ -170,7 +170,7 @@ const reset = async (userId: string, caller?: Caller) =>
   workspacesRouter
     .createCaller(await callerOf(userId, caller))
     .resetEntities({ workspaceId: MONEY });
-const count = async (where: string, ws = MONEY) =>
+const count = async (where: string, ws: string = MONEY) =>
   (
     await q<{ n: number }>(
       `select count(*)::int as n from entities where workspace_id = $1 and ${where}`,
