@@ -817,11 +817,25 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
       const seenText = text(render(section));
       expect(seenText).toContain("Approve all 1");
       expect(seenText).toMatch(
-        /Quarterly budget.*You can’t decide this request\. An admin of Sales can\./
+        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in its session can\./
       );
       // Said of that one alone.
       expect(seenText.match(/can’t decide/g)).toHaveLength(1);
     }
+    // Filed outside any session: the role alone is enough, so no session is named.
+    const filedAlone = { ...theirs, sessionId: null };
+    seen.proposals = [proposalHere, filedAlone];
+    expect(
+      text(
+        render(
+          <ProposedChangesSection
+            proposalIds={[proposalHere.id, filedAlone.id]}
+          />
+        )
+      )
+    ).toMatch(
+      /Quarterly budget.*You can’t decide this request\. An admin of Sales can\./
+    );
   });
 
   it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
