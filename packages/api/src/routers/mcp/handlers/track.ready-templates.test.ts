@@ -11,6 +11,11 @@ const h = vi.hoisted(() => ({
   listTracks: vi.fn(),
   loadTrackViews: vi.fn(),
   startables: null as unknown,
+  submit: vi.fn(),
+}));
+
+vi.mock("../../../services/capture-agent/submit-capture-graph.js", () => ({
+  submitCaptureGraph: h.submit,
 }));
 
 vi.mock("../../../services/tracks/goal-placement.js", async (orig) => ({
@@ -106,6 +111,53 @@ describe("synap_start_track names the ready templates", () => {
     const out = await call("synap_start_track", { name: "Sign clients" });
     expect(out.status).toBe("proposed");
     expect(out).not.toHaveProperty("readyTemplates");
+  });
+});
+
+describe("synap_start_track with newProject", () => {
+  it("files the project and its goal as one plan, one review", async () => {
+    h.submit.mockResolvedValue({
+      proposalId: "p9",
+      writeReceipt: { state: "pending" },
+    });
+    h.startTrack.mockClear();
+    const out = await call("synap_start_track", {
+      projectId: undefined,
+      newProject: { name: "Dog walking", description: "In Lyon." },
+      playbookId: TEMPLATE,
+      params: { clients: 3 },
+    });
+    expect(out).toMatchObject({ status: "proposed", proposalId: "p9" });
+    expect(h.startTrack).not.toHaveBeenCalled();
+    expect(h.submit.mock.calls[0]![0].plan).toEqual({
+      projects: [
+        { ref: "project", name: "Dog walking", description: "In Lyon." },
+      ],
+      tracks: [
+        {
+          ref: "goal",
+          projectRef: "project",
+          name: "",
+          playbookId: TEMPLATE,
+          params: { clients: 3 },
+        },
+      ],
+    });
+  });
+
+  it("refuses both a project and a new one, and a goal with no name or template", async () => {
+    h.submit.mockClear();
+    const both = await call("synap_start_track", {
+      newProject: { name: "Dog walking" },
+      name: "First 3",
+    });
+    expect(both.error).toMatch(/not both/);
+    const bare = await call("synap_start_track", {
+      projectId: undefined,
+      newProject: { name: "Dog walking" },
+    });
+    expect(bare.error).toMatch(/Name the goal/);
+    expect(h.submit).not.toHaveBeenCalled();
   });
 });
 

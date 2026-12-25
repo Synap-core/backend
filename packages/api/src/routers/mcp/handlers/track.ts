@@ -165,6 +165,78 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   }
 }
 
+/**
+ * A goal whose project does not exist yet: both filed as ONE plan, so the
+ * person says yes once and the goal does not wait for a second call after the
+ * project is approved. The same door as `synap_capture` `projects` + `tracks`.
+ */
+async function startGoalInNewProject(ctx: McpToolContext) {
+  const { args } = ctx;
+  const name = str(args.newProject?.name);
+  if (!name) return { error: "newProject needs a name." };
+  const playbookId = uuid(args.playbookId);
+  if (args.playbookId != null && !playbookId)
+    return { error: "playbookId must be a uuid (a goal template)." };
+  if (!playbookId && !str(args.name))
+    return { error: "Name the goal, or pass the playbookId of a template." };
+  if (args.home != null)
+    return {
+      error:
+        "home is for a goal in a project that exists: leave it out with newProject.",
+    };
+  // What a plan's goal step carries; the rest is set once the goal is there.
+  const { endState, criteria, workKind } = pickTrackGoalInput(args);
+  const { submitCaptureGraph } =
+    await import("../../../services/capture-agent/submit-capture-graph.js");
+  const result = await submitCaptureGraph({
+    userId: ctx.userId,
+    ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
+    workspaceId: ctx.requestedWorkspaceId ?? null,
+    source: "agent",
+    ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+    entities: [],
+    relations: [],
+    plan: {
+      projects: [
+        {
+          ref: "project",
+          name,
+          ...(str(args.newProject?.description)
+            ? { description: str(args.newProject?.description) }
+            : {}),
+        },
+      ],
+      tracks: [
+        {
+          ref: "goal",
+          projectRef: "project",
+          name: str(args.name) ?? "",
+          ...(playbookId ? { playbookId } : {}),
+          ...(args.params ? { params: args.params } : {}),
+          ...(str(args.direction) ? { direction: str(args.direction) } : {}),
+          ...(args.kpi ? { kpi: args.kpi } : {}),
+          ...(endState ? { endState } : {}),
+          ...(criteria ? { criteria } : {}),
+          ...(workKind ? { workKind } : {}),
+        },
+      ],
+    } as unknown as NonNullable<
+      Parameters<typeof submitCaptureGraph>[0]["plan"]
+    >,
+    summary: str(args.reasoning) ?? `Start the project "${name}" with its goal`,
+  });
+  const ready = playbookId ? undefined : await readyGoalTemplates(ctx);
+  return {
+    status: result.writeReceipt.state === "pending" ? "proposed" : "started",
+    ...result,
+    message:
+      result.writeReceipt.state === "pending"
+        ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
+        : "The project and its goal are started.",
+    ...(ready ? { readyTemplates: ready } : {}),
+  };
+}
+
 export const trackHandlers = {
   synap_list_tracks: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.read", ctx.toolName);
@@ -236,11 +308,16 @@ export const trackHandlers = {
 
   synap_start_track: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
+    if (ctx.args.newProject) {
+      return ctx.args.projectId
+        ? ok({ error: "Pass projectId or newProject, not both." })
+        : run(() => startGoalInNewProject(ctx));
+    }
     const projectId = uuid(ctx.args.projectId);
     if (!projectId) {
       return ok({
         error:
-          "projectId (uuid) is required — find it with synap_list_projects.",
+          "projectId (uuid) is required — find it with synap_list_projects, or pass newProject when the person starts something new.",
       });
     }
     // OPTIONAL (W1): a track needs no method. A playbookId given but malformed

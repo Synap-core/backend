@@ -19,7 +19,7 @@ import {
 } from "../../../services/playbooks/startable.js";
 import { resolveEntityWorkspaceId } from "./shared.js";
 
-const FITS_LISTED = 5;
+const FITS_LISTED = 8;
 const GOALS_NAMED = 24;
 
 export interface AskCouldStart {
@@ -29,7 +29,7 @@ export interface AskCouldStart {
 }
 
 const HOW_TO =
-  "If the person wants something done or true, not only an answer: start the ready one that fits, after their yes. match_playbooks with their words lists all of them. None fits: say so.";
+  "The person wants something done or true, not only an answer? Start the ready one that fits: work they asked for now, a goal after their yes. match_playbooks with their words lists all of them. None fits: say so.";
 
 export async function askCouldStart(p: {
   query: string;

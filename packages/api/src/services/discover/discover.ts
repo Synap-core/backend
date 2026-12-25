@@ -1219,7 +1219,9 @@ async function readOrient(
             out.description = purpose ?? null;
           } else {
             const purposeLine = spacePurposeLine(w.description, settings);
-            if (purposeLine) out.description = purposeLine;
+            // Said once: a pending space's goal may BE its purpose.
+            if (purposeLine && purposeLine !== out.onboarding?.goal)
+              out.description = purposeLine;
           }
           if (detail === "full") {
             out.profiles = perWsProfiles.get(w.id) ?? [];

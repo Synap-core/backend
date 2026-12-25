@@ -140,6 +140,7 @@ import {
   fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
+import { fillPlanGoalTemplates } from "./plan-goal-templates.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
   buildMaterializedRecord,
@@ -712,6 +713,16 @@ export interface SubmitCaptureGraphResult {
 
 type CaptureGraphDb = typeof db;
 
+/** Who names a goal template in a plan: it must be one they may use. */
+const planGoalActor = (input: {
+  userId: string;
+  agentUserId?: string | null;
+}) => ({
+  userId: input.userId,
+  agentUserId: input.agentUserId ?? null,
+  isHubProtocol: true,
+});
+
 /**
  * THE composite ops a capture graph files, with scope-aware homes stamped.
  * Extracted from `submitCaptureGraph` (which calls it) so the `validate: true`
@@ -1241,6 +1252,7 @@ export async function dryRunCaptureGraph(
     workspaceId: input.workspaceId,
     plan: rewritePlanEntityRefs(input.plan, collapsed.refRewrites),
   });
+  await fillPlanGoalTemplates(builtOperations, planGoalActor(input));
   // The fence filing runs, in the space filing would land in (a pod-wide
   // graph from a key not limited to spaces goes to the default space).
   const fenceProblems: CapturePlanProblem[] = [];
@@ -1713,6 +1725,7 @@ export async function submitCaptureGraph(
     workspaceId,
     ...(planInput ? { plan: planInput } : {}),
   });
+  await fillPlanGoalTemplates(builtOperations, planGoalActor(input));
   // A refused near-twin's evidence, appended to the record it was linked onto.
   builtOperations.push(...nearTwinEvidenceOps(nearTwinRefusals));
   // A key limited to spaces captures only inside its grant, on BOTH terminals

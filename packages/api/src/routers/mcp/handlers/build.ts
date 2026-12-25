@@ -433,7 +433,7 @@ async function alsoStartable(p: {
   if (goals.length + work.length === 0) return undefined;
   return {
     howTo:
-      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. A goal: synap_start_track with playbookId and params. One piece of work: synap_start_session with templateId and params. Each says which params it still needs. None fits: say so, and make your own.",
+      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. `work` they asked for: start it now, synap_start_session with templateId, and subjectEntityId when it is about one record. A goal: after their yes, synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.",
     goals: goals.map((g) => ({
       ...startableRow(g),
       ...paramsOf(g.params),

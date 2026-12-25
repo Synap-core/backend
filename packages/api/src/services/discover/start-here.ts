@@ -370,7 +370,7 @@ async function readCouldStart(p: {
     const listed = found.goals.slice(0, STARTABLE_GOALS_LISTED);
     return {
       howTo:
-        "The person wants something to be true or done? Before you plan it yourself, call match_playbooks with their words: it lists these goals and the ready playbooks, each with the call that starts it. Take the one that fits; if none does, say so and make your own.",
+        "The person wants something true or done? Before you plan it, call match_playbooks with their words: these goals and the ready playbooks, each with how to start it. None fits: say so, and make your own.",
       goals: listed.map((g) => {
         const line = startableLine(g.description);
         return line ? `${g.name}: ${line}` : g.name;

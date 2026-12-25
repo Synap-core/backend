@@ -229,9 +229,10 @@ describe("orient light — subtraction", () => {
     const builder = light.workspaces.find((w) => w.id === "ws-full")!;
     expect(builder.description).toBeUndefined();
     expect(builder.domain).toBe("personal");
-    // An authored purpose (here, the onboarding goal) still comes through.
+    // An authored purpose (here, the onboarding goal) still comes through, once.
     const foundation = light.workspaces.find((w) => w.id === "ws-onboard")!;
-    expect(foundation.description).toBe("Capture the strategic DNA.");
+    expect(foundation.onboarding?.goal).toBe("Capture the strategic DNA.");
+    expect(foundation.description).toBeUndefined();
   });
 
   it("serves the inventory when the caller ASKS for it by scope", async () => {

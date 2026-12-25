@@ -871,6 +871,38 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
     }
   });
 
+  // The same rule for a new project and its goal: one wish, one plan. Before,
+  // a key with no space limit was told it was "limited to spaces".
+  it("a project and its goal: filed by a key not limited to spaces that may create both, and by no other", async () => {
+    const files = (permissions: string[], workspaceIds: string[] | null) =>
+      fenceCaptureGraphOperations(
+        [
+          { op: "create_project", ref: "p", name: "Dog walking" },
+          { op: "create_track", ref: "g", projectRef: "p", name: "First 3" },
+          { op: "create_session", ref: "s", trackRef: "g", goal: "The offer" },
+        ] as never,
+        { workspaceId: CRM, bindingCount: 0 },
+        {
+          scopes: [{ permissions, workspaceIds }],
+          clientId: null,
+        } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2]
+      ).then(
+        () => "files",
+        (e: { step?: { op: string } }) => e.step?.op
+      );
+    const all = ["project.create", "track.create", "session.create"];
+    expect(await files(all, null)).toBe("files");
+    // Its own permissions still decide, step by step.
+    expect(await files(["project.create", "session.create"], null)).toBe(
+      "create_track"
+    );
+    expect(await files(["track.create", "session.create"], null)).toBe(
+      "create_project"
+    );
+    // A key limited to a space holds nothing outside it.
+    expect(await files(all, [CRM])).toBe("create_project");
+  });
+
   it("a session the key's grant does not allow, in CRM", async () => {
     const out = await expectRefused(
       "crmRecords",

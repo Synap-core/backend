@@ -94,7 +94,7 @@ async function playbook(
   } = {}
 ) {
   await q(
-    `insert into playbooks (id, user_id, workspace_id, name, description, scope, status, stages, subject_profile, metadata, version, created_at, updated_at)
+    `insert into playbooks (id, created_by, workspace_id, name, description, scope, status, stages, subject_profile, metadata, version, created_at, updated_at)
      values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, '{}'::jsonb, 1, now(), now())`,
     [
       randomUUID(),

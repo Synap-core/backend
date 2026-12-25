@@ -4932,7 +4932,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns `playbooks`, ranked by shared words, each with a `reason`, and `alsoStartable`, everything else that can be started, by name and what it is for: choose by meaning, in any language. Start it after the person's yes, never by yourself: a goal (`scope: 'project'`) with synap_start_track `playbookId`; one piece of work (`'session'`) with synap_start_session `templateId` and the record as subjectEntityId (launch: true runs it by its executor). A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.",
+        "What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns `playbooks`, ranked by shared words, each with a `reason`, and `alsoStartable`, everything else that can be started, by name and what it is for: choose by meaning, in any language. One piece of work they asked for (`scope: 'session'`): start it now, synap_start_session with `templateId` and the record as subjectEntityId. A goal (`'project'`): after their yes, synap_start_track with `playbookId`, and `newProject` when its project does not exist. `launch: true` (runs by itself) only after their yes. A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.",
       input: z.object({
         profileSlug: z
           .string()
@@ -5991,9 +5991,21 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project (projectId, or newProject). Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
-        projectId: z.string().describe("Project UUID"),
+        projectId: z
+          .string()
+          .optional()
+          .describe("The project it lives in. Required without newProject."),
+        newProject: z
+          .looseObject({
+            name: z.string(),
+            description: z.string().optional(),
+          })
+          .optional()
+          .describe(
+            "The person starts something new (a business, a book): its project, opened with the goal in one review."
+          ),
         playbookId: z
           .string()
           .optional()

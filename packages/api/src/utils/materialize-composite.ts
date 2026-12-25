@@ -984,6 +984,10 @@ export interface PlanCallers {
       endState?: string;
       /** The goal it serves, when it already exists (in-plan parents first). */
       parentGoalId?: string;
+      /** From a template: its id, its answers and the template as filed. */
+      id?: string;
+      params?: Record<string, unknown>;
+      goalOrigin?: Record<string, unknown>;
     }) => Promise<{ id: string; linked: boolean }>;
     addBlockers: (input: {
       trackId: string;
@@ -2588,6 +2592,9 @@ export async function materializeCompositeGraph(
           ...(op.workKind ? { workKind: op.workKind } : {}),
           ...(op.endState ? { endState: op.endState } : {}),
           ...(parentGoalId ? { parentGoalId } : {}),
+          ...(op.goalOrigin
+            ? { id: op.id, params: op.params, goalOrigin: op.goalOrigin }
+            : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, track.id, false);
         trackResults.push({
