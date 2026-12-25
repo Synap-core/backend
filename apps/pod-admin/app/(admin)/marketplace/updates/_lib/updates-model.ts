@@ -663,11 +663,25 @@ export function ticksAfterReload(
   return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
 }
 
-/** Did a question come up after the page was drawn, that no answer covers? */
-export const hasNewQuestions = (before: WithBoxes, now: WithBoxes): boolean => {
-  const known = new Set(boxesOf(before).map((c) => c.id));
-  return boxesOf(now).some((c) => !c.saidNo && !known.has(c.id));
-};
+/** Does it still ask something: a new box, or one their yes did not settle? */
+export const stillAsks = (plan: WithBoxes): boolean =>
+  boxesOf(plan).some((c) => !c.saidNo);
+
+/**
+ * Where an update stands after a yes, by the read that follows every answer.
+ * A pod has no plan for a finished one ("not found"); a plan read again means
+ * it is still open. `unread`: that read failed, which says neither.
+ */
+export type AfterYes = "done" | "open" | "unread";
+
+export function afterYesOf(
+  answeredAt: number,
+  read: { error: unknown; dataUpdatedAt: number }
+): AfterYes {
+  if (read.error)
+    return updateFailureOf(read.error) === "gone" ? "done" : "unread";
+  return read.dataUpdatedAt > answeredAt ? "open" : "unread";
+}
 
 /** The boxes ticked when the page opens: only what nobody changed. */
 export function initialAccepted(plan: WithBoxes): ReadonlySet<string> {

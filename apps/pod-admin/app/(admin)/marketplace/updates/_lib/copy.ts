@@ -246,13 +246,16 @@ export const en = {
   "receipt.partly.detail":
     "{n, plural, one {One change waits} other {# changes wait}} for a pod admin, so the update stays open. Your edits were kept.",
   "receipt.applied": "Updated. {name} follows the catalog’s version {version}.",
+  "receipt.open": "The update of {name} stays open.",
+  "receipt.unread":
+    "Your answer was sent to {name}. Whether the update is finished could not be read.",
   "receipt.changed": "Changed: {fields}. What it replaced is kept for 30 days.",
   "receipt.nothing": "Your choice is recorded; nothing on the pod changed.",
   "receipt.package":
     "What the new version brings was added; {edits, select, replaced {your edits were kept, except in what was listed as replaced or as following the template} unread {some of your edits may have been replaced: a space could not be read before it} other {your edits were kept}}.",
   "receipt.proposed":
     "Sent for approval. It applies once someone with access approves it.",
-  "receipt.newChoices": "See the new choices",
+  "receipt.newChoices": "See the choices left",
   "receipt.openRequest": "Open the request",
   "receipt.next": "Next update",
   "receipt.all": "Back to updates",
@@ -547,6 +550,9 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Un changement attend} other {# changements attendent}} un administrateur du pod : la mise à jour reste donc ouverte. Vos modifications sont conservées.",
   "receipt.applied":
     "Mis à jour. {name} suit la version {version} du catalogue.",
+  "receipt.open": "La mise à jour de {name} reste ouverte.",
+  "receipt.unread":
+    "Votre réponse a été envoyée à {name}. Impossible de lire si la mise à jour est terminée.",
   "receipt.changed":
     "Modifié : {fields}. Ce qui a été remplacé est gardé 30 jours.",
   "receipt.nothing": "Votre choix est enregistré ; rien n’a changé sur le pod.",
@@ -554,7 +560,7 @@ export const fr: Catalog<typeof en> = {
     "Ce qu’apporte la nouvelle version a été ajouté ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui était indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications ont pu être remplacées : un espace n’avait pas pu être lu} other {vos modifications sont gardées}}.",
   "receipt.proposed":
     "Envoyée pour approbation. Elle s’applique dès qu’une personne autorisée l’approuve.",
-  "receipt.newChoices": "Voir les nouveaux choix",
+  "receipt.newChoices": "Voir les choix restants",
   "receipt.openRequest": "Ouvrir la demande",
   "receipt.next": "Mise à jour suivante",
   "receipt.all": "Retour aux mises à jour",
