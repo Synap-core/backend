@@ -466,8 +466,8 @@ describe("what still waits for the person", () => {
     h.meanwhile = () =>
       q(
         `insert into proposals (target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
-         values ('focus_session', $1, 'dev.plan_approval', '{}', 'pending', $2, $2, $1)`,
-        [SESSION, ALICE]
+         values ('focus_session', $1, 'dev.plan_approval', '{}', 'pending', $2, $2, $3)`,
+        [SESSION, ALICE, SESSION]
       );
     await expectWaits(await file(), /Another approval/);
   });
