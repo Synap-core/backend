@@ -19,6 +19,10 @@
  *     the two agent session doors run): a move that would skip a gated stage,
  *     leave a stage that awaits a named approval, or move a run held at its
  *     gate is refused, and nothing is changed.
+ *     So is one that finishes the thing over a step an agent skipped, whose
+ *     required check has not passed (`finishProof`), wherever the run stands.
+ *     A check left unproven in a step the run went through is said on the
+ *     person's request instead (`unproven`).
  *  2. A move into a status owned by a HUMAN- or CHECK-gated stage is routed as
  *     the stage advance itself (`advanceSessionStage`, the one door): the
  *     session enters the stage and its gate runs as for any advance.
@@ -62,11 +66,16 @@ import {
 } from "@synap/playbooks";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import { IN_FLIGHT_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
-import { refuseAgentGateBypass } from "./gate-bypass-floor.js";
+import { finishProof, refuseAgentGateBypass } from "./gate-bypass-floor.js";
 import {
   advanceSessionStage,
   type StageAdvanceSession,
 } from "./advance-stage.js";
+
+/** What another person's run lets out: that it is there, nothing of it. */
+const FOREIGN_UNPROVEN = "Another run about this record has unproven checks.";
+const FOREIGN_REFUSAL =
+  "Another person's run about this record does not allow it yet. Nothing was changed. A person can make this move by hand.";
 
 /** The open session row the plan reads, and the advance needs. */
 interface FollowingSession extends StageAdvanceSession {
@@ -82,9 +91,9 @@ export interface GatedStageEntry {
 }
 
 export type SubjectMoveGatePlan =
-  | { kind: "none" }
+  | { kind: "none"; unproven?: string }
   | { kind: "refused"; sessionId: string; reason: string }
-  | { kind: "enter"; entries: GatedStageEntry[] };
+  | { kind: "enter"; entries: GatedStageEntry[]; unproven?: string };
 
 /**
  * READ ONLY: what the stage gates of the open sessions about this thing say
@@ -97,6 +106,8 @@ export async function planSubjectMoveGates(input: {
   role: string | null;
   property: string;
   to: string;
+  /** Who moves it (an agent's person). Only their own runs are quoted. */
+  userId: string;
 }): Promise<SubjectMoveGatePlan> {
   const sessions: FollowingSession[] = await db
     .select({
@@ -121,6 +132,7 @@ export async function planSubjectMoveGates(input: {
     );
 
   const entries: GatedStageEntry[] = [];
+  const notes = new Set<string>();
   for (const session of sessions) {
     const proc = await loadSessionProcess({
       sessionId: session.id,
@@ -135,19 +147,38 @@ export async function planSubjectMoveGates(input: {
     // one after the stage whose approved work reaches `to` — so an agent
     // reaching a status passes through the NEXT stage's gate.
     const toStage = stageForSubjectStatus(proc.stages, input.to);
-    if (!toStage || toStage === session.currentStage) continue;
+    if (!toStage) continue;
     const keys = proc.stages.map((s) => s?.key);
     const from =
       session.currentStage === null ? -1 : keys.indexOf(session.currentStage);
+    const proof = await finishProof(session, { toStatus: input.to });
+    // Every open run about the thing is asked, another person's too: theirs is
+    // private (its owner's and roster's), so its steps and checks are never
+    // quoted, neither to this agent nor on this person's request.
+    const own = session.userId === input.userId;
+    if (proof.note) notes.add(own ? proof.note : FOREIGN_UNPROVEN);
+    // The run already stands there, or past it: no step is entered, so no
+    // gate is asked. A step skipped on the way there still is.
+    if (keys.indexOf(toStage) <= from && proof.refusal) {
+      return {
+        kind: "refused",
+        sessionId: session.id,
+        reason: `${input.property} was not moved to "${input.to}". ${own ? proof.refusal : FOREIGN_REFUSAL}`,
+      };
+    }
+    if (toStage === session.currentStage) continue;
     // A backward move is followed back, never gated (gates guard entry).
     if (session.currentStage !== null && keys.indexOf(toStage) < from) continue;
 
-    const refusal = await refuseAgentGateBypass({ session, toStage });
+    const refusal =
+      (await refuseAgentGateBypass({ session, toStage })) ?? proof.refusal;
     if (refusal) {
       return {
         kind: "refused",
         sessionId: session.id,
-        reason: `Moving ${input.property} to "${input.to}" moves a session about this thing to stage "${stageName(proc.stages, toStage)}". ${refusal}`,
+        reason: own
+          ? `Moving ${input.property} to "${input.to}" moves a session about this thing to stage "${stageName(proc.stages, toStage)}". ${refusal}`
+          : `${input.property} was not moved to "${input.to}". ${FOREIGN_REFUSAL}`,
       };
     }
     const stage = proc.stages.find((s) => s?.key === toStage);
@@ -156,7 +187,10 @@ export async function planSubjectMoveGates(input: {
       entries.push({ session, stage });
     }
   }
-  return entries.length > 0 ? { kind: "enter", entries } : { kind: "none" };
+  const unproven = notes.size > 0 ? { unproven: [...notes].join(" ") } : {};
+  return entries.length > 0
+    ? { kind: "enter", entries, ...unproven }
+    : { kind: "none", ...unproven };
 }
 
 export type GatedStageOutcome =

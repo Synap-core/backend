@@ -12,7 +12,7 @@ const logger = createLogger({ module: "proposal-notifications" });
  * "Approve / Reject" notification stayed unread forever and the bell count
  * drifted from the decisions count.
  *
- * After a status move, `proposal-settle-reactor.ts` is what calls this (owed
+ * After a status move, `settle-proposal-effect.ts` is what calls this (owed
  * with the move, retried). The other callers are a counted list that only
  * shrinks (tripwire `proposal-settle-one-caller`).
  *

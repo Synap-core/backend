@@ -119,7 +119,11 @@ vi.mock("@synap/events", async (importOriginal) => {
   };
 });
 
-import { buildStoredConstraints } from "@synap/database";
+import {
+  buildStoredConstraints,
+  grantOfScope,
+  runWithGrant,
+} from "@synap/database";
 import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { todayInTimeZone } from "@synap-core/types/time";
 import {
@@ -129,7 +133,16 @@ import {
 import { lifecycleRouter } from "../../../routers/lifecycle.js";
 import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
 import { recountGoalChecks } from "../goal-recount.js";
+import { readRecounted } from "../goal-recount-mark.js";
+import { sweepGoalLoops } from "../goal-loop.js";
 import { loadTrackGoalFacts } from "../goal-content.js";
+import {
+  COUNT_ON_GOAL,
+  COUNT_WITHHELD,
+  gradesForReader,
+  withoutCountedNumbers,
+} from "../goal-count-reader.js";
+import { listSessionEvaluations } from "../../focus-sessions/evaluations/record.js";
 import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
@@ -138,6 +151,7 @@ import {
   registerReactionNotice,
 } from "../../reactions/notify-effect.js";
 import { GOALS_REACTION_NOTICES } from "../../reactions/areas/goals.js";
+import { REACTION_AREA_NOTICES } from "../../reactions/areas/index.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -146,6 +160,8 @@ const WIDE = "22222222-2222-4222-8222-222222222222";
 const [A, B, C] = [randomUUID(), randomUUID(), randomUUID()] as const;
 const INVOICE = randomUUID();
 const CONTRACT = randomUUID();
+/** A role, worn by a pod-wide contract. */
+const PAYER = randomUUID();
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -241,7 +257,13 @@ const noneOverdue = (trackId: string): Check =>
 /** A project whose home is A, a goal in it, and a run of `userId` in A. */
 async function work(
   checksOf: (trackId: string) => unknown[],
-  o: { userId?: string; status?: string; runStatus?: string } = {}
+  o: {
+    userId?: string;
+    /** Whose goal it is, when not the run's. */
+    goalOwner?: string;
+    status?: string;
+    runStatus?: string;
+  } = {}
 ) {
   const [projectId, trackId, sessionId] = [
     randomUUID(),
@@ -249,16 +271,17 @@ async function work(
     randomUUID(),
   ] as const;
   const userId = o.userId ?? OWNER;
+  const goalOwner = o.goalOwner ?? userId;
   const checks = JSON.stringify(checksOf(trackId));
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, $3, 'Rivemont', 'active', now(), now())`,
-    [projectId, userId, A]
+    [projectId, goalOwner, A]
   );
   await q(
     `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
      values ($1, $2, $3, 'Get paid on time', '{}'::jsonb, '1', $4, $5::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
-    [trackId, projectId, userId, o.status ?? "active", checks]
+    [trackId, projectId, goalOwner, o.status ?? "active", checks]
   );
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
@@ -371,6 +394,8 @@ beforeAll(async () => {
   }
   await kind(INVOICE, "invoice", "workspace");
   await kind(CONTRACT, "contract", "pod");
+  await kind(PAYER, "payer", "workspace");
+  await q(`update profiles set profile_kind = 'role' where id = $1`, [PAYER]);
 }, 180_000);
 
 beforeEach(async () => {
@@ -464,9 +489,10 @@ describe("records the reader may not read are not counted, and never read as non
     const w = await work((t) => [
       noneOverdue(t),
       atLeastPaid(t, 1),
-      { ...atLeastPaid(t, 2), key: "two" },
+      { ...atLeastPaid(t, 3), key: "two" },
     ]);
     await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
     await record(w.projectId, C, "overdue");
     const g = await evaluate(w);
     expect(g.overdue!.verdict).toBe("unmeasured");
@@ -683,6 +709,294 @@ describe("goals graded while a check counted one space are counted again, once",
   });
 });
 
+describe("the number is only for who may read everything it counted", () => {
+  /** The goal's criteria as `userId` reads them on its page. */
+  const seenBy = async (trackId: string, userId: string) => {
+    const { rows } = await q(
+      `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
+      [trackId]
+    );
+    const facts = (await loadTrackGoalFacts(rows as never, userId)).get(
+      trackId
+    )!;
+    return Object.fromEntries(facts.criteria.map((c) => [c.key, c]));
+  };
+  const gradesFor = async (
+    w: { sessionId: string; userId: string },
+    criteria: Check[],
+    userId: string
+  ) => gradesForReader(await listSessionEvaluations(w), criteria, userId);
+
+  it("the goal's own owner, who cannot read all of it, reads met or not met and no number", async () => {
+    const w = await work((t) => [atLeastPaid(t, 3), noneOverdue(t)], {
+      userId: WIDE,
+      goalOwner: OWNER,
+    });
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
+    await record(w.projectId, C, "overdue");
+    // Counted with the rights of the run's owner.
+    expect((await evaluate(w)).paid!.evidence.result!.value).toBe(3);
+
+    const owner = await seenBy(w.trackId, OWNER);
+    const wide = await seenBy(w.trackId, WIDE);
+    expect(owner.paid!.mark).toBe("met");
+    expect(owner.overdue!.mark).toBe(wide.overdue!.mark);
+    expect(owner.paid).toMatchObject({
+      currentValue: COUNT_WITHHELD,
+      claim: { note: COUNT_WITHHELD, evidence: null },
+    });
+    expect(owner.overdue!.currentValue).toBe(COUNT_WITHHELD);
+    // CONTROL: who reads every record loses nothing.
+    expect(wide.paid!.currentValue).toContain("counted 3");
+    expect(wide.paid!.claim!.evidence).toMatchObject({ result: { value: 3 } });
+    expect(wide.overdue!.currentValue).toContain("counted 1");
+  });
+
+  it("a run's grades: the same rule, verdict kept, and only the kind out of reach", async () => {
+    const checks = (t: string) => [
+      atLeastPaid(t, 1),
+      { ...atLeastPaid(t, 1, "contract"), key: "contracts" },
+    ];
+    const w = await work(checks, { userId: WIDE });
+    await record(w.projectId, C, "paid");
+    await record(w.projectId, B, "paid", {
+      profileId: CONTRACT,
+      slug: "contract",
+    });
+    await evaluate(w);
+    const read = async (userId: string) =>
+      Object.fromEntries(
+        (await gradesFor(w, checks(w.trackId), userId)).map((g) => [
+          g.criterionKey,
+          g,
+        ])
+      );
+    const owner = await read(OWNER);
+    expect(owner.paid).toMatchObject({
+      verdict: "pass",
+      rationale: COUNT_WITHHELD,
+      evidence: { detail: COUNT_WITHHELD },
+    });
+    expect(JSON.stringify(owner.paid!.evidence)).not.toContain("value");
+    expect(owner.contracts!.rationale).toContain("counted 1");
+    expect((await read(WIDE)).paid!.rationale).toContain("counted 1");
+  });
+
+  it("a hidden record outside what was counted hides nothing; without one status, any does", async () => {
+    const checks = (t: string) => [
+      atLeastPaid(t, 2),
+      noneOverdue(t),
+      {
+        ...measure(
+          "live",
+          "Something is open",
+          { profileSlug: "invoice", trackId: t },
+          0,
+          "gte"
+        ),
+      } as Check,
+    ];
+    const w = await work(checks, { userId: WIDE, goalOwner: OWNER });
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    // A draft of somebody else, in a space OWNER does not read.
+    await record(w.projectId, C, "sent");
+    await evaluate(w);
+    const owner = await seenBy(w.trackId, OWNER);
+    expect(owner.paid!.currentValue).toContain("counted 2");
+    expect(owner.paid!.claim!.evidence).toMatchObject({ result: { value: 2 } });
+    expect(owner.overdue!.currentValue).toContain("counted 0");
+    expect(owner.live!.currentValue).toBe(COUNT_WITHHELD);
+
+    // OWNER's own run: a hidden draft does not leave them unmeasured.
+    const own = await work(checks);
+    await record(own.projectId, B, "paid");
+    await record(own.projectId, B, "paid");
+    await record(own.projectId, C, "sent");
+    const g = await evaluate(own);
+    expect([g.paid!.verdict, g.overdue!.verdict]).toEqual(["pass", "pass"]);
+  });
+
+  it("who counted it reads their own number, though a hidden one would count for others; a key with a grant does not", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
+    await evaluate(w);
+    const paid = async () => (await seenBy(w.trackId, OWNER)).paid!;
+    expect((await paid()).currentValue).toContain("counted 1");
+    const [grade] = await gradesFor(w, [atLeastPaid(w.trackId, 1)], OWNER);
+    expect(grade!.rationale).toContain("counted 1");
+    const [keyed] = await runWithGrant(
+      grantOfScope({
+        permissions: ["session.read"],
+        workspaceIds: [A],
+      } as never),
+      () => gradesFor(w, [atLeastPaid(w.trackId, 1)], OWNER)
+    );
+    expect(keyed!.rationale).toBe(COUNT_WITHHELD);
+  });
+
+  it("an old grade whose check is not known any more is withheld", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)], {
+      userId: WIDE,
+      goalOwner: OWNER,
+    });
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "pass", 60);
+    await q(
+      `update session_evaluations set criterion = null, rationale = 'counted 9' where session_id = $1`,
+      [w.sessionId]
+    );
+    const changed = {
+      key: "paid",
+      statement: "They are paid",
+      check: { kind: "human" },
+    } as never;
+    const [grade] = await gradesFor(w, [changed], OWNER);
+    expect(grade!.rationale).toBe(COUNT_WITHHELD);
+    // Another count today, of a kind OWNER reads in full: not what it counted.
+    await record(w.projectId, C, "paid");
+    const [other] = await gradesFor(
+      w,
+      [atLeastPaid(w.trackId, 1, "contract")],
+      OWNER
+    );
+    expect(other!.rationale).toBe(COUNT_WITHHELD);
+    // CONTROL: whose run it is still reads it.
+    const [own] = await gradesFor(
+      w,
+      [atLeastPaid(w.trackId, 1, "contract")],
+      WIDE
+    );
+    expect(own!.rationale).toBe("counted 9");
+    const [report] = withoutCountedNumbers(await listSessionEvaluations(w), [
+      changed,
+    ]);
+    expect(report!.rationale).toBe(COUNT_ON_GOAL);
+  });
+
+  it("a goal marked by the first version is told its statement, without the number", () => {
+    expect(
+      readRecounted({
+        recounted: {
+          at: "2026-12-25T00:00:00.000Z",
+          reached: true,
+          lines: [
+            {
+              text: "“No invoice is overdue”: Measured again: counted 2.",
+              kept: false,
+            },
+            {
+              text: "You accepted “2 are paid”. Counted again: 1, not 2.",
+              kept: true,
+            },
+          ],
+        },
+      })!.lines
+    ).toEqual([
+      {
+        statement: "No invoice is overdue",
+        counted: "It does not pass.",
+        profileSlug: "",
+      },
+      {
+        statement: "2 are paid",
+        counted: "It does not pass.",
+        profileSlug: "",
+        keptBy: "",
+      },
+    ]);
+  });
+
+  it("a stored report never holds the number", () => {
+    const rows = [
+      { criterionKey: "paid", evaluatorKind: "capability", rationale: "3" },
+      { criterionKey: "other", evaluatorKind: "judge", rationale: "Good." },
+    ];
+    expect(
+      withoutCountedNumbers(rows, [atLeastPaid(randomUUID(), 1)]).map(
+        (r) => r.rationale
+      )
+    ).toEqual([COUNT_ON_GOAL, "Good."]);
+  });
+
+  it("the recount's notice follows it", async () => {
+    const w = await work((t) => [noneOverdue(t)], {
+      userId: WIDE,
+      goalOwner: OWNER,
+    });
+    await record(w.projectId, C, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await sweep();
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]).toMatchObject({ userId: OWNER });
+    const { lines } = h.notices[0]!.data as { lines: string };
+    expect(lines).toBe(
+      `“No invoice is overdue”: It does not pass. ${COUNT_WITHHELD}`
+    );
+  });
+
+  it("a role is read by its facet: one stamped in a space out of reach is unread", async () => {
+    const check = (t: string) => atLeastPaid(t, 1, "payer");
+    const w = await work((t) => [check(t)], { userId: WIDE });
+    await record(w.projectId, B, "sent");
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, workspace_id, status, properties, created_at, updated_at)
+       select gen_random_uuid(), r.source_entity_id, $1, $2, 'paid', '{}'::jsonb, now(), now()
+       from relations r where r.target_entity_id = $3`,
+      [PAYER, C, w.projectId]
+    );
+    await evaluate(w);
+    const [owner] = await gradesFor(w, [check(w.trackId)], OWNER);
+    const [wide] = await gradesFor(w, [check(w.trackId)], WIDE);
+    expect(wide!.rationale).toContain("counted 1");
+    expect(owner!.rationale).toBe(COUNT_WITHHELD);
+  });
+});
+
+describe("the recount runs by itself, and is not held up", () => {
+  it("the list the pod registers at start holds the goal's notice", () => {
+    expect(REACTION_AREA_NOTICES.map((n) => n.type)).toContain(
+      "track.recounted"
+    );
+  });
+
+  it("the hourly sweep of the goals counts them again", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    expect((await sweepGoalLoops()).failed).toBe(0);
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "pass",
+      "fail",
+    ]);
+  });
+
+  it("a check whose stored settings can no longer be read is answered once, never due for good", async () => {
+    const broken = (t: string) => {
+      const c = noneOverdue(t);
+      return {
+        ...c,
+        check: {
+          ...c.check,
+          params: {
+            ...c.check.params,
+            params: { ...c.check.params.params, gone: "x" },
+          },
+        },
+      };
+    };
+    const w = await work((t) => [broken(t)]);
+    await oldGrade(w, broken(w.trackId), "pass", 60);
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    const last = (await gradesOf(w.sessionId)).at(-1)!;
+    expect(last.verdict).toBe("unmeasured");
+    expect(last.rationale).toContain("settings cannot be read");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+  });
+});
+
 const verdictsOf = async (w: { sessionId: string }) =>
   (await gradesOf(w.sessionId)).map((g) => g.verdict);
 
@@ -705,7 +1019,7 @@ describe("what a person decided on the goal is not changed by the recount", () =
   const decide = (
     w: { trackId: string },
     criterionKey: string,
-    decision: "accepted" | "changes_asked",
+    decision: "accepted" | "changes_asked" | "rejected",
     note?: string
   ) =>
     acceptGoalCriterion({
@@ -743,6 +1057,60 @@ describe("what a person decided on the goal is not changed by the recount", () =
     expect(told()).toHaveLength(1);
   });
 
+  it("the notice of a yes says no number to an owner who may not read all of it, nor 'you' when another person decided", async () => {
+    const w = await goalWith(noneOverdue, "pass");
+    await record(w.projectId, B, "overdue");
+    await decide(w, "overdue", "accepted");
+    // The run is WIDE's: it counts C too, which the owner may not read.
+    await q(`update focus_sessions set user_id = $2 where id = $1`, [
+      w.sessionId,
+      WIDE,
+    ]);
+    await record(w.projectId, C, "overdue");
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance,by}', to_jsonb($2::text)) where id = $1`,
+      [w.trackId, WIDE]
+    );
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(wordsOf(told()[0]!).lines).toBe(
+      `“No invoice is overdue” was accepted. It does not pass. ${COUNT_WITHHELD} It stays as they decided.`
+    );
+  });
+
+  it("the number told is the one the yes stood on, and a yes given anew is looked at anew", async () => {
+    const w = await goalWith((t) => atLeastPaid(t, 1), "fail", {
+      statement: "Somebody paid",
+    });
+    // Read as met with 4 when it was accepted, with 9 later.
+    const passed = (value: number, at: string) =>
+      q(
+        `insert into session_evaluations (id, session_id, user_id, workspace_id, criterion_key, criterion, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+         values (gen_random_uuid(), $1, $2, $3, 'paid', $4::jsonb, 2, 'pass', 'capability', 'measure.check', $5::jsonb, $6)`,
+        [
+          w.sessionId,
+          OWNER,
+          A,
+          JSON.stringify(atLeastPaid(w.trackId, 1)),
+          JSON.stringify({
+            result: { value, threshold: 1, comparator: "gte" },
+          }),
+          at,
+        ]
+      );
+    await passed(4, new Date(Date.now() - 30 * 60_000).toISOString());
+    await decide(w, "paid", "accepted");
+    await passed(9, new Date(Date.now() + 1_000).toISOString());
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(wordsOf(told()[0]!).lines).toContain(": 0, not 4.");
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance,at}', to_jsonb($2::text)) where id = $1`,
+      [w.trackId, new Date(Date.now() + 60_000).toISOString()]
+    );
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
+    expect(wordsOf(told()[1]!).lines).toContain(": 0, not 9.");
+  });
+
   it("accepted, and it cannot be counted: stays accepted, nobody told", async () => {
     const w = await goalWith(noneOverdue, "pass");
     await record(w.projectId, C, "overdue");
@@ -766,17 +1134,20 @@ describe("what a person decided on the goal is not changed by the recount", () =
     expect(told()).toEqual([]);
   });
 
-  it("sent back, and the count passes: not met by itself", async () => {
-    const w = await goalWith((t) => atLeastPaid(t, 1), "fail");
-    await record(w.projectId, B, "paid");
-    await decide(w, "paid", "changes_asked", "Show me the bank line.");
-    const before = await markOf(w);
-    expect(["met", "claimed"]).not.toContain(before);
-    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
-    expect(await markOf(w)).toBe(before);
-    expect(await verdictsOf(w)).toEqual(["fail"]);
-    expect(told()).toEqual([]);
-  });
+  it.each(["changes_asked", "rejected"] as const)(
+    "%s, and the count passes: not met by itself",
+    async (decision) => {
+      const w = await goalWith((t) => atLeastPaid(t, 1), "fail");
+      await record(w.projectId, B, "paid");
+      await decide(w, "paid", decision, "Show me the bank line.");
+      const before = await markOf(w);
+      expect(["met", "claimed"]).not.toContain(before);
+      expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+      expect(await markOf(w)).toBe(before);
+      expect(await verdictsOf(w)).toEqual(["fail"]);
+      expect(told()).toEqual([]);
+    }
+  );
 
   it("one goal, a check accepted and one nobody decided: one notice says both", async () => {
     const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)]);

@@ -68,8 +68,10 @@ import {
 import { evaluateSession } from "../focus-sessions/evaluations/evaluate.js";
 import type { EvaluationTx } from "../focus-sessions/evaluations/record.js";
 import { goalOwnerToAsk, readGoalCriteria } from "./goal-content.js";
+import { goalCountOf } from "./goal-count-reader.js";
 import {
   RECOUNTED_KEY,
+  decidedKey,
   readRecounted,
   type GoalRecounted,
   type RecountedLine,
@@ -85,6 +87,7 @@ interface OneSpaceGrade {
   sessionId: string;
   userId: string;
   criterionKey: string;
+  capability: string;
   statement: string;
   params: Record<string, unknown>;
   verdict: string;
@@ -119,7 +122,10 @@ async function oneSpaceGrades(
           drizzleSql`, `
         )})`
       : drizzleSql`t.status = 'completed' AND coalesce(t.metadata#>>'{recounted,reached}', '') <> 'true'`;
-  const decidedAs = (decisions: readonly string[]) => drizzleSql`EXISTS (
+  const decidedAs = (
+    decisions: readonly string[],
+    and = drizzleSql``
+  ) => drizzleSql`EXISTS (
     SELECT 1 FROM jsonb_array_elements(
       CASE WHEN jsonb_typeof(t.criteria) = 'array'
            THEN t.criteria ELSE '[]'::jsonb END
@@ -128,12 +134,18 @@ async function oneSpaceGrades(
       AND y.c#>>'{acceptance,decision}' IN (${drizzleSql.join(
         decisions.map((d) => drizzleSql`${d}`),
         drizzleSql`, `
-      )})
+      )}) ${and}
   )`;
+  // Looked at once per decision; a mark of the first version names the check.
+  const lookedAt = drizzleSql`coalesce(
+    t.metadata#>'{recounted,decided}' @> to_jsonb(e.criterion_key)
+    OR t.metadata#>'{recounted,decided}' @> to_jsonb(
+      e.criterion_key || '@' || (y.c#>>'{acceptance,at}')
+    ), false)`;
   const ofDecision = {
     open: drizzleSql`AND NOT ${decidedAs(GOAL_ACCEPTANCE_DECISIONS)}`,
-    accepted: drizzleSql`AND ${decidedAs(["accepted"])}`,
-    reached: drizzleSql``,
+    accepted: drizzleSql`AND ${decidedAs(["accepted"], drizzleSql`AND NOT ${lookedAt}`)}`,
+    reached: drizzleSql`AND NOT ${decidedAs(["accepted"], drizzleSql`AND ${lookedAt}`)}`,
   }[listing];
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
@@ -143,6 +155,7 @@ async function oneSpaceGrades(
              s.user_id AS "userId",
              e.criterion_key AS "criterionKey",
              coalesce(carried.c->>'statement', e.criterion_key) AS "statement",
+             carried.c#>>'{check,capability}' AS "capability",
              carried.c#>'{check,params}' AS "params",
              t.user_id AS "goalUserId",
              t.criteria AS "goalCriteria",
@@ -165,9 +178,6 @@ async function oneSpaceGrades(
       WHERE ${ofGoals} ${ofDecision}
         AND e.evaluator_kind = 'capability'
         AND e.evaluator_id = ${MEASURE_CHECK_VERB}
-        AND NOT coalesce(
-          t.metadata#>'{recounted,decided}' @> to_jsonb(e.criterion_key), false
-        )
         AND NOT EXISTS (
           SELECT 1 FROM ${sessionEvaluations} h
           WHERE h.session_id = e.session_id
@@ -209,6 +219,17 @@ async function countNow(g: OneSpaceGrade): Promise<Counted> {
   }
 }
 
+/** The line of a check: what it says, and what it counted for whom. */
+function countedLine(g: OneSpaceGrade, counted: string): RecountedLine {
+  const count = goalCountOf(g);
+  return {
+    statement: g.statement,
+    counted,
+    profileSlug: count?.profileSlug ?? "",
+    ...(count?.status ? { status: count.status } : {}),
+  };
+}
+
 /** What a person decided about this check on the goal, or `null`. */
 function decisionOn(goalCriteria: unknown, key: string) {
   return (
@@ -217,14 +238,23 @@ function decisionOn(goalCriteria: unknown, key: string) {
   );
 }
 
-/** Did the check read as met, by a count, when the person decided? */
-async function stoodOnACount(g: OneSpaceGrade, at: string): Promise<boolean> {
+/**
+ * The number a person's yes stood on: the check read as met, by a count, when
+ * they decided. `null`: it did not, so the yes was their own word.
+ */
+async function stoodOnCount(
+  g: OneSpaceGrade,
+  at: string
+): Promise<number | null> {
   const [stood] = await (
     await getDb()
   )
     .select({
       kind: sessionEvaluations.evaluatorKind,
       verdict: sessionEvaluations.verdict,
+      value: drizzleSql<
+        string | null
+      >`${sessionEvaluations.evidence}#>>'{result,value}'`,
     })
     .from(sessionEvaluations)
     .innerJoin(
@@ -240,7 +270,11 @@ async function stoodOnACount(g: OneSpaceGrade, at: string): Promise<boolean> {
     )
     .orderBy(desc(sessionEvaluations.createdAt))
     .limit(1);
-  return stood?.kind === "capability" && stood.verdict === "pass";
+  return stood?.kind === "capability" &&
+    stood.verdict === "pass" &&
+    stood.value !== null
+    ? Number(stood.value)
+    : null;
 }
 
 /**
@@ -295,20 +329,16 @@ async function keptLine(
   decision: GoalCriterionAcceptance
 ): Promise<RecountedLine | null> {
   if (decision.decision !== "accepted") return null;
-  if (!(await stoodOnACount(g, decision.at))) return null;
+  const before = await stoodOnCount(g, decision.at);
+  if (before === null) return null;
   const now = await countNow(g);
   if (!("passed" in now) || now.passed) return null;
   const db = await getDb();
   const owner = await goalOwnerToAsk({ id: g.trackId, userId: g.goalUserId });
+  const day = todayInTimeZone(await personTimeZone(db, owner));
   return {
-    text: describeKept({
-      statement: g.statement,
-      before: Number(g.before),
-      now: now.detail,
-      day: todayInTimeZone(await personTimeZone(db, owner)),
-      byReader: decision.by === owner,
-    }),
-    kept: true,
+    ...countedLine(g, describeKept(before, now.detail, day)),
+    keptBy: decision.by,
   };
 }
 
@@ -326,7 +356,10 @@ async function leaveDecided(
     if (decisionOn(goal?.criteria, g.criterionKey)?.at !== decision.at) return;
     const mark = readRecounted(goal!.metadata);
     await writeMark(tx, goal!, {
-      decided: [...(mark?.decided ?? []), g.criterionKey],
+      decided: [
+        ...(mark?.decided ?? []),
+        decidedKey(g.criterionKey, decision.at),
+      ],
       untold: [...(mark?.untold ?? []), ...(line ? [line] : [])],
     });
   });
@@ -412,7 +445,7 @@ export async function recountGoalChecks(
         );
         const line =
           g.verdict === "pass" && !("passed" in now && now.passed)
-            ? { text: `“${g.statement}”: ${said}`, kept: false }
+            ? countedLine(g, said)
             : null;
         if (open && !(await correct(g, now, said, line))) continue;
         recounted++;

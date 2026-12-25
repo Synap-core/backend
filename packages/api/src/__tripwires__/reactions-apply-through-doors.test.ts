@@ -93,6 +93,16 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
+  // ── W1 S2's acts (the hand-wired proposal reactors, declared) ──
+  // A decided proposal's bell rows: THE bell-settle door (tripwire
+  // `proposal-settle-one-caller`, `mark-proposal-notifications-actioned.ts`).
+  "markProposalNotificationsActioned",
+  // The proposals a move made moot: THE retire rule, which expires them
+  // through the proposal door (`transitionProposal`).
+  "retireProposalsSatisfiedBy",
+  // A declined import run: its close through the close door
+  // (`completeFocusSession` → `setSessionStatus`).
+  "closeDeclinedImportRun",
   // ── W1 S4 ──
   // The needs-you push: the producer, then THE notification door.
   "pushNeedsYouRaised",
