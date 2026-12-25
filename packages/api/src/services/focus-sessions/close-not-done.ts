@@ -148,7 +148,7 @@ export interface ClosedNotDoneRecord {
 
 /** What a close-anyway left open, as one list for its room line and warning. */
 export function closedNotDoneItems(
-  r: Omit<ClosedNotDoneRecord, "reason" | "by">
+  r: Omit<ClosedNotDoneRecord, "reason" | "by" | "at">
 ): string {
   return [
     ...r.criteria.map((c) => c.key),
