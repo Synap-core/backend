@@ -327,6 +327,16 @@ vi.mock("../../../../lib/trpc", () => {
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
       },
+      // The spaces the person holds: what names the space of a refused request.
+      workspaces: {
+        list: {
+          useQuery: () => ({
+            data: [
+              { id: "99999999-9999-4999-8999-999999999999", name: "Sales" },
+            ],
+          }),
+        },
+      },
       // The hand-back's picture: a stored image file.
       entities: {
         get: {
@@ -789,6 +799,45 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
     targetName: "Ada Lovelace",
     data: twinData,
   };
+
+  it("one the person may not decide is listed apart and says who can, on the set and on a session", () => {
+    const theirs = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000005",
+      sessionId: SESSION_ID,
+      targetName: "Quarterly budget",
+      workspaceId: "99999999-9999-4999-8999-999999999999",
+      viewerCanReview: false,
+      viewerCanReviewReason: "not-authorized: requires admin",
+    };
+    seen.proposals = [proposalHere, theirs];
+    for (const section of [
+      <ProposedChangesSection proposalIds={[proposalHere.id, theirs.id]} />,
+      <ProposedChangesSection sessionId={SESSION_ID} />,
+    ]) {
+      const seenText = text(render(section));
+      expect(seenText).toContain("Approve all 1");
+      expect(seenText).toMatch(
+        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in the job it belongs to can\./
+      );
+      // Said of that one alone.
+      expect(seenText.match(/can’t decide/g)).toHaveLength(1);
+    }
+    // Filed outside any session: the role alone is enough, so no session is named.
+    const filedAlone = { ...theirs, sessionId: null };
+    seen.proposals = [proposalHere, filedAlone];
+    expect(
+      text(
+        render(
+          <ProposedChangesSection
+            proposalIds={[proposalHere.id, filedAlone.id]}
+          />
+        )
+      )
+    ).toMatch(
+      /Quarterly budget.*You can’t decide this request\. An admin of Sales can\./
+    );
+  });
 
   it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
     seen.proposals = [proposalHere, proposalElsewhere, skill, twin];
