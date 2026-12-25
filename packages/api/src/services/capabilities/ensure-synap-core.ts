@@ -1464,7 +1464,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: "send_message",
       description:
-        "Write to a person. The channel IS the conversation: give `to` (the person or company, an entity id) and the text, and the message goes into that person's channel on the tool (`provider`) and account (`accountId`, from messaging.accounts) — the channel is opened at the first draft if there is none yet. Or give `channelId` for a conversation you already have. Exactly one of to / channelId. A send that needs review (an agent with no grant, a pod app, an intent action, an automation) is filed as a messaging.external.send PROPOSAL on that channel: it shows as a proposed message there, and the person approves it; it is never sent before. Approved, it is sent once. LinkedIn sends only to a 1st-degree connection: a message to someone not connected yet is still filed, HELD (`held` on the result and on the proposal, the next step named), never sent and never lost; an approval while they are still not connected keeps it pending and held, and it becomes sendable once they connect and lands in the channel as an outbound message. An owner's own send goes direct. Only the person whose conversation it is can send in it. `subject` is shown to the person and kept on the message; tools that take a subject do not receive it yet. Never file a message as an outreach touch or a note. Returns { success, channelId, messageId?, externalMessageId?, proposed?, proposalId?, held?, error?, errorClass? } (proposed=true when routed to review; held = filed but not sendable yet). Read the conversation first with channel.history.",
+        "Write to a person. The channel IS the conversation: give `to` (the person or company, an entity id) and the text, and the message goes into that person's channel on the tool (`provider`) and account (`accountId`, from messaging.accounts) — the channel is opened at the first draft if there is none yet. Or give `channelId` for a conversation you already have. Exactly one of to / channelId. A send that needs review (an agent with no grant, a pod app, an intent action, an automation) is filed as a messaging.external.send PROPOSAL on that channel: it shows as a proposed message there, and the person approves it; it is never sent before. Approved, it is sent once. LinkedIn sends only to a 1st-degree connection: a message to someone not connected yet is still filed, HELD (`held` on the result and on the proposal, the next step named), never sent and never lost; an approval while they are still not connected keeps it pending and held, and it becomes sendable once they connect and lands in the channel as an outbound message. An owner's own send goes direct. Only the person whose conversation it is can send in it. An EMAIL (`provider` email) goes out from the person's own Google mailbox, to the address on the recipient's record, with your `subject` (required for a first email): the request shows all of them and always asks. Several mailboxes or addresses: name one (`accountId`, `address`). No other tool takes a subject: put it in the text. Never file a message as an outreach touch or a note. Returns { success, channelId, messageId?, externalMessageId?, proposed?, proposalId?, held?, error?, errorClass? } (proposed=true when routed to review; held = filed but not sendable yet). Read the conversation first with channel.history.",
       parameters: {
         type: "object",
         required: [],
@@ -1499,7 +1499,12 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           subject: {
             type: "string",
             description:
-              "Optional subject (email). Shown to the person with the proposed message and kept on the sent message; the connector derives its own reply envelope, so the tool does not receive it yet.",
+              "The subject of an email, sent as the request shows it. Required for a first email; a reply keeps its conversation's. Other tools take none.",
+          },
+          address: {
+            type: "string",
+            description:
+              "An email: which address on the recipient's record to write to, when it has several.",
           },
           inReplyTo: {
             type: "string",

@@ -1105,19 +1105,13 @@ describe("security review (lane D)", () => {
     expect(startChat).not.toHaveBeenCalled();
   });
 
-  it("a subject is shown on the proposed message and kept on the sent one", async () => {
+  it("LinkedIn takes no subject: the request does not show one as if it were sent", async () => {
     startChat.mockResolvedValue({ chatId: "chat-subj", messageId: "m-subj" });
     const out = await appSendsTo(PERSON, crmApp, { subject: "Next steps" });
     const [p] = await proposalsOn(out.channelId as string);
-    expect(p!.data).toMatchObject({ subject: "Next steps" });
+    expect(p!.data).not.toHaveProperty("subject");
     await approve(out.proposalId as string);
-    const [row] = (
-      await q<{ metadata: Record<string, unknown> }>(
-        `select metadata from messages where channel_id=$1`,
-        [out.channelId]
-      )
-    ).rows;
-    expect(row!.metadata).toMatchObject({ subject: "Next steps" });
+    expect(startChat).toHaveBeenCalledWith(ACCOUNT, "ACoMarie", "Hello Marie");
   });
 });
 

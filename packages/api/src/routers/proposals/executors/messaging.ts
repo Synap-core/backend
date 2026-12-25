@@ -398,6 +398,7 @@ async function executeChannelSend(args: {
         sessionId: proposal.sessionId ?? null,
         proposalId: input.proposalId,
         subject: typeof data.subject === "string" ? data.subject : null,
+        toAddress: typeof data.toAddress === "string" ? data.toAddress : null,
         // The rules the drafting run used, as the pod stamped them at filing.
         guidance:
           data.guidance && typeof data.guidance === "object"

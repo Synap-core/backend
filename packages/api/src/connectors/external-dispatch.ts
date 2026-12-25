@@ -114,6 +114,13 @@ import {
   type SendChannel,
 } from "./channel-send.js";
 import type { MessagingConnector } from "./MessagingConnector.js";
+import { GoogleMail, isMailProvider, type MailReply } from "./google-mail.js";
+import {
+  noRightToSend,
+  readMailSend,
+  refusedForRights,
+  type MailSend,
+} from "./mail-send.js";
 import {
   heldSend,
   chooseAccountToSendFrom,
@@ -905,12 +912,13 @@ export interface SendExternalMessageInput {
    */
   guidance?: SendGuidanceStamp | null;
   /**
-   * A subject line the caller gave (email). Recorded on the proposal (the
-   * person reads it before approving) and on the message row. The connectors'
-   * send takes the body only and derives their own reply envelope, so no
-   * provider receives it yet: said here and in the verb's description.
+   * The subject of an email: shown on the request, sent as shown, recorded on
+   * the message row. No other tool here takes one, so elsewhere it is left out
+   * of the request.
    */
   subject?: string | null;
+  /** An email: the address it goes to, one of those on the person's record. */
+  toAddress?: string | null;
 }
 
 export interface SendExternalMessageResult {
@@ -1145,15 +1153,50 @@ export async function sendExternalMessage(
   // automation): the send is judged by the gate below, never made straight.
   const asked =
     !input.alreadyApproved && (!!input.agentUserId || appSend || mustPropose);
-  const connector = await getMessagingConnector(provider);
+  // An email through the owner's own Google mailbox: which mailbox, which
+  // address, which subject, read before anything is filed or sent.
+  const mailRead = sendChannel
+    ? await readMailSend({
+        channel: sendChannel,
+        accountId: input.accountId,
+        toAddress: input.toAddress,
+        subject: input.subject,
+        approved: !!input.alreadyApproved,
+      })
+    : null;
+  if (mailRead?.kind === "refused") {
+    return {
+      success: false,
+      error: mailRead.error,
+      errorClass: mailRead.errorClass,
+      providerRef: provider,
+    };
+  }
+  if (mailRead?.kind === "hold" && !asked) {
+    return {
+      success: false,
+      error: mailRead.hold.reason,
+      errorClass:
+        mailRead.hold.errorClass === "no_connection"
+          ? "no_connection"
+          : "validation",
+      providerRef: provider,
+      ...(input.alreadyApproved ? { held: mailRead.hold } : {}),
+    };
+  }
+  const mail = mailRead?.kind === "ready" ? mailRead.mail : null;
+  const connector = mailRead ? null : await getMessagingConnector(provider);
   // No account to send from: a message ASKED FOR on a person's channel is
   // kept as a request, HELD, so its text is not lost. It goes nowhere until
   // the person approves it, and that approval looks for the account again.
-  const accountHold =
-    asked && sendChannel
+  const accountHold = mailRead
+    ? mailRead.kind === "hold"
+      ? mailRead.hold
+      : null
+    : asked && sendChannel
       ? await sendAccountHold(sendChannel, connector, input.accountId)
       : null;
-  if (!connector && !accountHold) {
+  if (!connector && !accountHold && !mail) {
     // P1: a `no_connection` next action ("Connect <provider>").
     const error = noAccountToSendFrom(provider);
     return {
@@ -1242,7 +1285,11 @@ export async function sendExternalMessage(
       guidance,
       // A held send is filed, never dispatched (it would fail): a `run` the
       // gate would allow becomes a review, like every other mustPropose.
-      mustPropose: mustPropose || !!held,
+      // An email always asks, whatever a rule or a mode would let run.
+      mustPropose: mustPropose || !!held || !!mailRead,
+      ...(mailRead
+        ? mailFields(mailRead.kind === "ready" ? mailRead.mail : mailRead.known)
+        : {}),
       threadId,
       provider,
       sendChannel,
@@ -1277,7 +1324,7 @@ export async function sendExternalMessage(
   }
   // A held send never gets here (the gate files it); nothing goes out
   // without a connector.
-  if (!connector || accountHold) {
+  if ((!connector && !mail) || accountHold) {
     return {
       success: false,
       error: noAccountToSendFrom(provider),
@@ -1286,6 +1333,22 @@ export async function sendExternalMessage(
     };
   }
 
+  if (sendChannel && mail) {
+    return sendMail({
+      input: { ...input, guidance },
+      channel: sendChannel,
+      mail,
+      provider,
+    });
+  }
+  if (!connector) {
+    return {
+      success: false,
+      error: noAccountToSendFrom(provider),
+      errorClass: "no_connection",
+      providerRef: provider,
+    };
+  }
   if (sendChannel) {
     return sendOnChannel({
       input: { ...input, guidance },
@@ -1476,7 +1539,7 @@ async function linkedinHoldAtFiling(
  */
 async function sendAccountHold(
   channel: SendChannel,
-  connector: MessagingConnector | null,
+  connector: Pick<MessagingConnector, "requiresAccount"> | null,
   named: string | null | undefined
 ): Promise<HeldSend | null> {
   if (connector) {
@@ -1500,6 +1563,82 @@ async function sendAccountHold(
   );
 }
 
+/** What the request for a mail carries, as it was read. */
+const mailFields = (m: Partial<MailSend>) => ({
+  accountId: m.accountId ?? "",
+  subject: m.subject || null,
+  toAddress: m.to ?? null,
+  fromAddress: m.from ?? null,
+});
+
+/**
+ * Send one email from the mailbox, to the address and with the subject that
+ * were read. The same path as every channel send: refused before anything goes
+ * out, once, recorded once.
+ */
+async function sendMail(args: {
+  input: SendExternalMessageInput;
+  channel: SendChannel;
+  mail: MailSend;
+  provider: string | undefined;
+}): Promise<SendExternalMessageResult> {
+  const { input, channel, mail, provider } = args;
+  let gmail: GoogleMail;
+  let reply: MailReply | null = null;
+  try {
+    gmail = await GoogleMail.for(channel.userId, mail.key);
+    if (channel.externalId)
+      reply = await gmail.readReply(mail.accountId, channel.externalId);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      success: false,
+      error: `Nothing was sent: the mailbox could not be read (${redactForStorage(message, 160)}).`,
+      errorClass: "transient",
+      providerRef: provider,
+    };
+  }
+  const deliver = (body: string) =>
+    gmail.send(
+      mail.accountId,
+      { to: mail.to, subject: mail.subject, body },
+      reply
+    );
+  const result = await sendOnChannel({
+    input: { ...input, accountId: mail.accountId, subject: mail.subject },
+    channel,
+    connector: {
+      requiresAccount: () => true,
+      sendMessage: (_account, _thread, body) => deliver(body),
+      startChat: (_account, _to, body) => deliver(body),
+    },
+    provider,
+    attendee: mail.to,
+  });
+  return !result.success && refusedForRights(result.error)
+    ? {
+        ...result,
+        error: noRightToSend(mail.from),
+        errorClass: "permission",
+        ...(input.alreadyApproved
+          ? {
+              held: {
+                errorClass: "no_send_right",
+                reason: noRightToSend(mail.from),
+                at: new Date().toISOString(),
+              },
+            }
+          : {}),
+      }
+    : result;
+}
+
+/** What delivering on a channel needs of a connector. */
+type ChannelSender = Pick<
+  MessagingConnector,
+  "requiresAccount" | "sendMessage" | "startChat" | "getProfile"
+>;
+
 /**
  * Deliver a send that names the person's channel (channels wave, lane D):
  * the account the channel's owner holds, the plan (attendee,
@@ -1509,8 +1648,10 @@ async function sendAccountHold(
 async function sendOnChannel(args: {
   input: SendExternalMessageInput;
   channel: SendChannel;
-  connector: MessagingConnector;
+  connector: ChannelSender;
   provider: string | undefined;
+  /** Who a first message goes to, when it was settled before (an address). */
+  attendee?: string;
 }): Promise<SendExternalMessageResult> {
   const { input, channel, connector } = args;
   const provider = args.provider ?? "unipile";
@@ -1554,7 +1695,12 @@ async function sendOnChannel(args: {
       linkedinRowId =
         (await linkedinAccountOf(channel.userId, accountId))?.id ?? null;
     }
-    plan = await planChannelSend({ channel, connector, accountId });
+    plan =
+      args.attendee === undefined
+        ? await planChannelSend({ channel, connector, accountId })
+        : channel.externalId
+          ? { ok: true, kind: "continue", chatId: channel.externalId }
+          : { ok: true, kind: "start", attendee: args.attendee };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = providerStatusOf(message);
@@ -1927,6 +2073,8 @@ async function gateMessagingSend(
     sendChannel: SendChannel | null;
     /** Not reachable yet: filed with `data.held` (held-sends.ts). */
     held?: HeldSend | null;
+    /** An email: the mailbox's address, shown on the request. */
+    fromAddress?: string | null;
   }
 ): Promise<MessagingGateResult> {
   const provider = input.provider ?? "unipile";
@@ -2042,6 +2190,12 @@ async function gateMessagingSend(
     // channel or a bare thread: never a second card for the same one, of
     // which both could go out.
     const targetId = channel?.id ?? input.threadId ?? "";
+    const who = channel?.title ?? "them";
+    const sentence = isMailProvider(provider)
+      ? `Send an email to ${input.toAddress ? `${who} <${input.toAddress}>` : who}${
+          input.fromAddress ? ` from ${input.fromAddress}` : ""
+        }`
+      : `Send a ${humanizeToken(provider)} message to ${who}`;
     const undecided = await undecidedSendOn({
       ownerUserId: input.userId,
       channelId: targetId,
@@ -2053,7 +2207,12 @@ async function gateMessagingSend(
     // another mailbox is never rewritten in place, it is replaced.
     const sameAccount =
       ((waitingData.accountId as string | null | undefined) || null) ===
-      accountId;
+        accountId &&
+      ((waitingData.toAddress as string | null | undefined) || null) ===
+        (input.toAddress || null);
+    // Only an email carries a subject; no other tool here receives one, so its
+    // request never shows one.
+    const subject = isMailProvider(provider) ? (input.subject ?? null) : null;
     const sameAuthor =
       (undecided?.agentUserId ?? null) === (input.agentUserId ?? null);
     // What a person edited stays theirs: the new text never overwrites it. For
@@ -2070,14 +2229,13 @@ async function gateMessagingSend(
           body: String(waitingData.body ?? input.body),
           subject: (waitingData.subject as string | undefined) ?? null,
         }
-      : { body: input.body, subject: input.subject ?? null };
+      : { body: input.body, subject: subject };
     if (
       undecided?.status === ProposalStatus.PENDING &&
       sameAuthor &&
       sameAccount &&
       waitingData.body === input.body &&
-      ((waitingData.subject as string | undefined) ?? null) ===
-        (input.subject ?? null)
+      ((waitingData.subject as string | undefined) ?? null) === subject
     ) {
       return {
         kind: "propose",
@@ -2095,7 +2253,7 @@ async function gateMessagingSend(
         ownerUserId: input.userId,
         authorAgentUserId: input.agentUserId,
         body: input.body,
-        subject: input.subject ?? null,
+        subject: subject,
       }))
     ) {
       return {
@@ -2127,9 +2285,9 @@ async function gateMessagingSend(
               provider,
               accountId,
               draftedBy,
-              summary: `Send a ${humanizeToken(provider)} message to ${
-                channel.title ?? "them"
-              }`,
+              ...(input.toAddress ? { toAddress: input.toAddress } : {}),
+              ...(input.fromAddress ? { fromAddress: input.fromAddress } : {}),
+              summary: sentence,
             }
           : // The account the caller named: the approval sends from that one.
             accountId
@@ -2152,7 +2310,7 @@ async function gateMessagingSend(
         ? { governanceReason: decision.reasonCode }
         : {}),
       notificationDescription: channel
-        ? `Send a ${humanizeToken(provider)} message to ${channel.title ?? "them"}`
+        ? sentence
         : `Send message via ${provider}`,
     });
     const replaces = !!undecided && undecided.id !== proposal.id;

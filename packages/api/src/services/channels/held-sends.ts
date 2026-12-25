@@ -17,7 +17,7 @@
  * And a send the person made OUTSIDE the pod (straight from LinkedIn) closes
  * the drafts it replaces (`withdrawDraftsSentOutside`, contract E).
  *
- * Five things hold:
+ * Seven things hold:
  *   - `not_connected` (above). Every other refusal is what it was: a failed
  *     READ (LinkedIn down) files as before and is checked again at dispatch;
  *     an unknown reach is never "not connected".
@@ -36,6 +36,10 @@
  *   - `choose_account`: several accounts are connected and none was named, or
  *     the named one is gone. The person says which; asking again with that
  *     account replaces this request. An approval never picks one.
+ *   - `choose_address` (email): none, several or a changed address on the
+ *     person's record. Asking again with the address replaces this request.
+ *   - `no_send_right` (email): the mailbox is connected but was not allowed to
+ *     send mail. Once allowed, the person approves it.
  *   - `linkedin_limit`: the sending LinkedIn account used today's limit, or
  *     LinkedIn paused it for the day (`linkedin-account-limits.ts`). Held
  *     until `until` (the next UTC midnight): from then it reads as not held
@@ -74,6 +78,8 @@ export interface HeldSend {
     | "missing_field"
     | "no_connection"
     | "choose_account"
+    | "choose_address"
+    | "no_send_right"
     | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
@@ -132,6 +138,14 @@ export function chooseAccountToSendFrom(
     : `Several ${tool}accounts are connected (${list}), so it was not sent. Say which one to send it from.`;
 }
 
+/** The holds that carry nothing but their sentence. */
+const KEPT_CLASSES = [
+  "no_connection",
+  "choose_account",
+  "choose_address",
+  "no_send_right",
+] as const;
+
 /**
  * The `held` record a proposal's data carries while it still holds, or null.
  * A `linkedin_limit` hold past its `until` no longer holds.
@@ -158,9 +172,7 @@ export function readHeld(
     }
     return {
       errorClass:
-        h.errorClass === "no_connection" || h.errorClass === "choose_account"
-          ? h.errorClass
-          : "not_connected",
+        KEPT_CLASSES.find((k) => k === h.errorClass) ?? "not_connected",
       reason: h.reason,
       at: h.at,
     };

@@ -1,0 +1,252 @@
+/**
+ * What an email on a person's channel needs before it can be asked for or
+ * sent: from which of the owner's mailboxes, to which address of the person,
+ * with which subject. Read when it is filed (the request shows all three) and
+ * again when it is approved: what goes out is what was shown, or nothing does.
+ *
+ * Nothing here sends or picks: two mailboxes or two addresses wait for the
+ * person, a changed address asks again.
+ */
+import { db, and, eq, isNull, inArray } from "@synap/database";
+import { entities, messagingAccounts } from "@synap/database/schema";
+import type { FailureErrorClass } from "@synap-core/types/failures";
+import {
+  chooseAccountToSendFrom,
+  heldSend,
+  noAccountToSendFrom,
+  type HeldSend,
+} from "../services/channels/held-sends.js";
+import {
+  channelMeta,
+  channelPersonId,
+  type SendChannel,
+} from "./channel-send.js";
+import {
+  GMAIL_PROVIDER,
+  GoogleMail,
+  isMailProvider,
+  refreshGoogleMailboxes,
+} from "./google-mail.js";
+import { isMailAddress } from "./mail-mime.js";
+
+export interface MailSend {
+  /** The mailbox it goes out from (its connection), and its address. */
+  accountId: string;
+  from: string;
+  key: string;
+  to: string;
+  subject: string;
+}
+
+export type MailRead =
+  | { kind: "ready"; mail: MailSend }
+  /** Waits for the person: filed with its text, sendable later. */
+  | { kind: "hold"; hold: HeldSend; known: Partial<MailSend> }
+  /** Nothing is filed: the caller fixes it, or the read failed. */
+  | { kind: "refused"; error: string; errorClass: FailureErrorClass };
+
+/** The addresses on a record's email field, as written, each once. */
+export function addressesOf(properties: unknown): string[] {
+  const p = (properties ?? {}) as Record<string, unknown>;
+  const all = [p.email, p.emails].flat().filter((v) => typeof v === "string");
+  const seen = new Map<string, string>();
+  for (const part of all.join(",").split(/[,;\s]+/)) {
+    const address = part.replace(/^mailto:/i, "");
+    if (isMailAddress(address) && !seen.has(address.toLowerCase()))
+      seen.set(address.toLowerCase(), address);
+  }
+  return [...seen.values()];
+}
+
+const waits = (reason: string, errorClass: HeldSend["errorClass"]) =>
+  ({
+    ...heldSend(reason, new Date(), "no_connection"),
+    errorClass,
+  }) as HeldSend;
+
+/**
+ * Read a mail on this channel. Null when it is not one this module sends:
+ * another tool's channel, or a mailbox connected another way.
+ */
+export async function readMailSend(args: {
+  channel: SendChannel;
+  accountId: string | null | undefined;
+  toAddress: string | null | undefined;
+  subject: string | null | undefined;
+  /** An approved request: only what it showed counts, nothing is filled in. */
+  approved: boolean;
+}): Promise<MailRead | null> {
+  const { channel, approved } = args;
+  if (!isMailProvider(channel.externalSource)) return null;
+  try {
+    await refreshGoogleMailboxes(channel.userId);
+  } catch (err) {
+    return {
+      kind: "refused",
+      errorClass: "transient",
+      error: `Nothing was sent or kept: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  const connected = (
+    await db
+      .select({
+        externalId: messagingAccounts.externalId,
+        name: messagingAccounts.displayName,
+        metadata: messagingAccounts.metadata,
+      })
+      .from(messagingAccounts)
+      .where(
+        and(
+          eq(messagingAccounts.userId, channel.userId),
+          inArray(messagingAccounts.provider, [GMAIL_PROVIDER, "email"]),
+          eq(messagingAccounts.status, "connected")
+        )
+      )
+  ).map((r) => ({
+    ...r,
+    meta: (r.metadata ?? {}) as Record<string, unknown>,
+  }));
+  const google = connected.filter((r) => r.meta.via === "google");
+  const named = args.accountId || (channelMeta(channel).accountId as string);
+  const chosen = named
+    ? connected.find((r) => r.externalId === named)
+    : connected.length === 1
+      ? connected[0]
+      : undefined;
+  // A mailbox connected another way keeps its own connector.
+  if (
+    chosen
+      ? chosen.meta.via !== "google"
+      : connected.length > 0 && google.length === 0
+  )
+    return null;
+
+  const known: Partial<MailSend> = {};
+  if (!chosen) {
+    return {
+      kind: "hold",
+      known,
+      hold:
+        connected.length === 0
+          ? waits(noAccountToSendFrom("email"), "no_connection")
+          : waits(
+              chooseAccountToSendFrom(
+                "email",
+                connected.map((r) => r.name),
+                !!named
+              ),
+              "choose_account"
+            ),
+    };
+  }
+  known.accountId = chosen.externalId;
+  known.from = chosen.name;
+  known.key =
+    typeof chosen.meta.providerConfigKey === "string"
+      ? chosen.meta.providerConfigKey
+      : "google";
+
+  const subject = args.subject?.trim() ?? "";
+  if (!subject && !channel.externalId) {
+    return {
+      kind: "refused",
+      errorClass: "validation",
+      error:
+        "Nothing was sent or kept: a first email needs a subject. Run it again with `subject`.",
+    };
+  }
+  known.subject = subject;
+  if (chosen.meta.canSend === false) {
+    return {
+      kind: "hold",
+      known,
+      hold: waits(noRightToSend(chosen.name), "no_send_right"),
+    };
+  }
+
+  const to = await addressToWriteTo(args);
+  if ("hold" in to) return { kind: "hold", known, hold: to.hold };
+  if ("error" in to)
+    return { kind: "refused", errorClass: "validation", error: to.error };
+  known.to = to.address;
+
+  if (!subject) {
+    if (approved) {
+      return {
+        kind: "refused",
+        errorClass: "validation",
+        error: "Nothing was sent: the request shows no subject. Ask again.",
+      };
+    }
+    // A reply keeps its conversation's subject, shown on the request.
+    try {
+      const reply = await (
+        await GoogleMail.for(channel.userId, known.key)
+      ).readReply(chosen.externalId, channel.externalId!);
+      const was = reply.subject?.trim() || "(no subject)";
+      known.subject = /^re\s*:/i.test(was) ? was : `Re: ${was}`;
+    } catch (err) {
+      return {
+        kind: "refused",
+        errorClass: "transient",
+        error: `Nothing was sent or kept: the conversation could not be read (${err instanceof Error ? err.message : String(err)}).`,
+      };
+    }
+  }
+  return { kind: "ready", mail: known as MailSend };
+}
+
+/** Google is connected, but was not allowed to send mail. */
+export const noRightToSend = (mailbox: string): string =>
+  `The Google account ${mailbox} is connected, but it was not allowed to send mail, so it was not sent. Connect it again in Sources and allow sending mail, then approve this.`;
+
+/** Did Google refuse a send for want of that right? */
+export const refusedForRights = (error: string | undefined): boolean =>
+  /insufficient (?:authentication scopes|permission)/i.test(error ?? "");
+
+async function addressToWriteTo(args: {
+  channel: SendChannel;
+  toAddress: string | null | undefined;
+  approved: boolean;
+}): Promise<{ address: string } | { hold: HeldSend } | { error: string }> {
+  const personId = channelPersonId(args.channel);
+  const [person] = personId
+    ? await db
+        .select({ title: entities.title, properties: entities.properties })
+        .from(entities)
+        .where(and(eq(entities.id, personId), isNull(entities.deletedAt)))
+        .limit(1)
+    : [];
+  const who = person?.title ?? "this person";
+  const onRecord = addressesOf(person?.properties);
+  const wanted = args.toAddress?.trim() || null;
+  const match = wanted
+    ? onRecord.find((a) => a.toLowerCase() === wanted.toLowerCase())
+    : undefined;
+  if (match) return { address: match };
+  const list = onRecord.join(", ");
+  if (args.approved) {
+    return {
+      hold: waits(
+        wanted
+          ? `The request was for ${wanted}, which is no longer on ${who}'s record${list ? ` (now ${list})` : ""}, so it was not sent. Ask for it again.`
+          : `The request names no address to write to, so it was not sent.${list ? ` ${who}'s record has ${list}.` : ""} Ask for it again.`,
+        "choose_address"
+      ),
+    };
+  }
+  if (wanted) {
+    return {
+      error: `Nothing was sent or kept: ${wanted} is not on ${who}'s record${list ? `, which has ${list}` : ""}. Write to an address on their record, or have it added there first.`,
+    };
+  }
+  if (onRecord.length === 1) return { address: onRecord[0]! };
+  return {
+    hold: waits(
+      onRecord.length === 0
+        ? `There is no email address on ${who}'s record, so it was not sent. Add one, then ask for it again.`
+        : `${who} has several email addresses (${list}), so it was not sent. Say which one to write to.`,
+      "choose_address"
+    ),
+  };
+}

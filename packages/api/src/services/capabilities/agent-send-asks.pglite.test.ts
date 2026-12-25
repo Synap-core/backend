@@ -42,6 +42,8 @@ const h = vi.hoisted(() => {
       };
     },
     connector: null as unknown,
+    /** The faked connection service behind the Google tools. */
+    broker: null as unknown,
     /** The provider call's own gate files this request instead of sending. */
     providerAsks: null as string | null,
     /** Everything handed to a provider. */
@@ -64,6 +66,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("../../connectors/index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getMessagingConnector: async () => h.connector,
+  resolveBroker: async () =>
+    h.broker
+      ? { ok: true, broker: h.broker, source: "vault" }
+      : { ok: false, reason: "not-configured", error: "none" },
 }));
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -283,6 +289,7 @@ const connector = {
 beforeEach(async () => {
   h.sent.length = 0;
   h.connector = null;
+  h.broker = null;
   h.providerAsks = null;
   await h.client!.exec(
     `delete from proposals; delete from channels; delete from messaging_accounts; delete from governance_rules; delete from messages; delete from capability_run_receipts;`
@@ -293,7 +300,7 @@ async function connectMailbox(externalId = "acc-mail") {
   h.connector = connector;
   await q(
     `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status)
-     values ($1,$2,'email',$3,$4,'connected')`,
+     values ($1,$2,'gmail',$3,$4,'connected')`,
     [randomUUID(), OWNER, externalId, `Mailbox ${externalId}`]
   );
 }
@@ -358,7 +365,7 @@ async function expectAsked(out: Record<string, any>) {
     id: out.proposalId,
     proposal_type: "messaging.external.send",
     status: "pending",
-    data: { body: TEXT, subject: SUBJECT, entityId: TOM, provider: "email" },
+    data: { body: TEXT, entityId: TOM },
   });
   expect(h.sent).toHaveLength(0);
   return rows[0]!;
@@ -501,7 +508,7 @@ describe("approving a kept message", () => {
     await connectMailbox();
     await connectMailbox("acc-mail-2");
     await expect(approve(out.proposalId)).rejects.toThrow(
-      /Several Email accounts are connected \(Mailbox acc-mail, Mailbox acc-mail-2\)/
+      /Several Gmail accounts are connected \(Mailbox acc-mail, Mailbox acc-mail-2\)/
     );
     expect(h.sent).toHaveLength(0);
     expect((await proposals())[0]).toMatchObject({
@@ -526,7 +533,7 @@ describe("approving a kept message", () => {
     await connectMailbox();
     expect(h.sent).toHaveLength(0);
     await q(
-      `update entities set properties = properties || '{"emailProviderId":"tom-id"}'::jsonb where id=$1`,
+      `update entities set properties = properties || '{"gmailProviderId":"tom-id"}'::jsonb where id=$1`,
       [TOM]
     );
     await approve(out.proposalId);
@@ -589,7 +596,7 @@ async function mailConversation(accountId?: string) {
   const id = randomUUID();
   await q(
     `insert into channels (id, user_id, channel_type, scope, status, title, external_source, external_id, external_channel_id, context_object_type, context_object_id, metadata)
-     values ($1,$2,'external','pod','active','Tom Arbel','email','chat-tom','chat-tom','entity',$3,$4::jsonb)`,
+     values ($1,$2,'external','pod','active','Tom Arbel','gmail','chat-tom','chat-tom','entity',$3,$4::jsonb)`,
     [id, OWNER, TOM, JSON.stringify(accountId ? { accountId } : {})]
   );
   return id;
@@ -606,11 +613,11 @@ describe("two accounts: the message goes out from the one chosen, or not at all"
     expect(row.data.held).toMatchObject({
       errorClass: "choose_account",
       reason: expect.stringMatching(
-        /Several Email .*Mailbox acc-a, Mailbox acc-b/
+        /Several Gmail .*Mailbox acc-a, Mailbox acc-b/
       ),
     });
     expect(JSON.stringify(first)).not.toMatch(/No Email account/);
-    await expect(approve(first.proposalId)).rejects.toThrow(/Several Email/);
+    await expect(approve(first.proposalId)).rejects.toThrow(/Several Gmail/);
     expect(wentOut()).toEqual([]);
 
     const second = await agentRuns("messaging.send", {
@@ -798,4 +805,328 @@ it("a service's own answer that only looks like a request is not reported as one
   h.providerAsks = randomUUID(); // no such request on this pod
   const out = await agentRuns("gmail_send", { to: "tom@example.test" });
   expect(out.kind, JSON.stringify(out)).toBe("run");
+});
+
+/**
+ * Email through the person's own Google mailboxes, on a faked connection
+ * service that keeps every mail it was handed and from which mailbox.
+ */
+describe("an email through the person's Google mailbox", () => {
+  const COLLEAGUE = randomUUID();
+  const SEND = "https://www.googleapis.com/auth/gmail.send";
+  type Box = {
+    id: string;
+    userId: string;
+    address: string;
+    scopes: string[] | null;
+  };
+  let boxes: Box[] = [];
+  let mails: Array<{ from: string; to: string; subject: string; text: string }>;
+  /** What Gmail answers a send with, after it kept the mail or not. */
+  let answer: "ok" | "lost" | "no right" = "ok";
+
+  const decode = (raw: string) => {
+    const mail = Buffer.from(raw, "base64url").toString("utf8");
+    const cut = mail.indexOf("\r\n\r\n");
+    const head = mail.slice(0, cut).replace(/\r\n /g, " ");
+    const header = (n: string) =>
+      new RegExp(`^${n}: (.*)$`, "m").exec(head)?.[1]?.trim() ?? "";
+    return {
+      to: header("To"),
+      subject: header("Subject")
+        .split(" =?")
+        .map((w, i) => (i ? `=?${w}` : w))
+        .map((w) => {
+          const m = /^=\?UTF-8\?B\?(.*)\?=$/.exec(w);
+          return m ? Buffer.from(m[1]!, "base64").toString("utf8") : w;
+        })
+        .join(""),
+      text: Buffer.from(mail.slice(cut).replace(/\s/g, ""), "base64")
+        .toString("utf8")
+        .replace(/\r\n/g, "\n"),
+    };
+  };
+
+  beforeEach(async () => {
+    boxes = [];
+    mails = [];
+    answer = "ok";
+    await q(
+      `insert into tools (id, name, kind, approved, created_by, workspace_id, credential_ref, config)
+       select gen_random_uuid(),'google','provider',true,$1,null,'nango://google','{}'::jsonb
+        where not exists (select 1 from tools where credential_ref = 'nango://google')`,
+      [OWNER]
+    );
+    await q(
+      `update entities set properties = '{"email":"tom@example.test"}'::jsonb where id = $1`,
+      [TOM]
+    );
+    const mine = (userId: string) => boxes.filter((b) => b.userId === userId);
+    h.broker = {
+      listConnectionsResult: async (userId: string) => ({
+        ok: true,
+        connections: mine(userId).map((b) => ({
+          connectionId: b.id,
+          provider: "google",
+          userId,
+          createdAt: null,
+        })),
+      }),
+      getConnectionResult: async (userId: string, _k: string, id: string) => {
+        const b = mine(userId).find((x) => x.id === id);
+        return {
+          ok: true,
+          connection: b
+            ? {
+                connectionId: id,
+                provider: "google",
+                userId,
+                createdAt: null,
+                grantedScopes: b.scopes,
+              }
+            : null,
+        };
+      },
+      proxyRequest: async (p: {
+        userId: string;
+        connectionId: string;
+        method: string;
+        path: string;
+        body?: { raw: string; threadId?: string };
+      }) => {
+        const box = mine(p.userId).find((b) => b.id === p.connectionId);
+        if (!box) throw new Error("not this person's connection");
+        const ok = (body: unknown) => ({ status: 200, headers: {}, body });
+        if (p.path.endsWith("/profile"))
+          return ok({ emailAddress: box.address });
+        if (p.method === "GET")
+          return ok({
+            messages: [
+              {
+                payload: {
+                  headers: [
+                    { name: "Subject", value: "Devis" },
+                    { name: "Message-ID", value: "<m0@example.test>" },
+                  ],
+                },
+              },
+            ],
+          });
+        if (answer === "no right")
+          return {
+            status: 403,
+            headers: {},
+            body: {
+              error: {
+                message: "Request had insufficient authentication scopes.",
+              },
+            },
+          };
+        mails.push({ from: box.address, ...decode(p.body!.raw) });
+        if (answer === "lost") throw new Error("socket hang up");
+        return ok({
+          id: `gm-${mails.length}`,
+          threadId: p.body!.threadId ?? `thread-${mails.length}`,
+        });
+      },
+    };
+  });
+
+  const box = (id: string, over: Partial<Box> = {}): Box => ({
+    id,
+    userId: OWNER,
+    address: `${id}@owner.test`,
+    scopes: [SEND],
+    ...over,
+  });
+  const ACCENTS = "Relance : facture 2026-024 échue (640 €)";
+  const ask = (over: Record<string, unknown> = {}) =>
+    agentRuns("messaging.send", mail(TOM, { subject: ACCENTS, ...over }));
+
+  it("the first email: the request shows sender, address, subject and text; the yes sends exactly that, once, recorded once", async () => {
+    boxes = [box("main")];
+    await allow("messaging.send");
+    const out = await ask();
+    const row = await expectAsked(out);
+    expect(row.data).toMatchObject({
+      accountId: "main",
+      fromAddress: "main@owner.test",
+      toAddress: "tom@example.test",
+      subject: ACCENTS,
+      body: TEXT,
+      summary:
+        "Send an email to Tom Arbel <tom@example.test> from main@owner.test",
+    });
+    expect(row.data.held).toBeUndefined();
+    expect(mails).toEqual([]);
+    await approve(out.proposalId);
+    await approve(out.proposalId);
+    expect(mails).toEqual([
+      {
+        from: "main@owner.test",
+        to: "tom@example.test",
+        subject: ACCENTS,
+        text: TEXT,
+      },
+    ]);
+    const kept = await q(
+      `select content, external_message_id, external_source, metadata from messages`
+    );
+    expect(kept.rows).toMatchObject([
+      {
+        content: TEXT,
+        external_message_id: "gm-1",
+        external_source: "gmail",
+        metadata: { subject: ACCENTS, accountId: "main" },
+      },
+    ]);
+  });
+
+  it("every email asks, the second one too, whatever is allowed", async () => {
+    boxes = [box("main")];
+    await allow("messaging.send");
+    await allow("messaging://gmail");
+    await q(
+      `insert into tools (id, name, kind, approved, created_by, workspace_id, credential_ref) values (gen_random_uuid(),'messaging.gmail','api',true,$1,null,'messaging://gmail')`,
+      [OWNER]
+    );
+    await allow("messaging.gmail");
+    try {
+      await approve((await ask()).proposalId);
+      const second = await ask({ subject: undefined, content: "Encore" });
+      expect(second.kind, JSON.stringify(second)).toBe("proposed");
+      expect(mails).toHaveLength(1);
+      const open = await pending();
+      expect(open[0]!.data).toMatchObject({ subject: "Re: Devis" });
+      await approve(second.proposalId);
+      expect(mails[1]).toMatchObject({ subject: "Re: Devis", text: "Encore" });
+    } finally {
+      await q(`delete from tools where credential_ref = 'messaging://gmail'`);
+    }
+  });
+
+  it("the answer is lost right after the send: the mail is not sent a second time", async () => {
+    boxes = [box("main")];
+    const out = await ask();
+    answer = "lost";
+    await expect(approve(out.proposalId)).rejects.toThrow();
+    answer = "ok";
+    await expect(approve(out.proposalId)).rejects.toThrow();
+    expect(mails).toHaveLength(1);
+  });
+
+  it("a colleague's mailbox is never listed, offered or used", async () => {
+    boxes = [box("theirs", { userId: COLLEAGUE })];
+    const out = await ask();
+    expect(out.result.held).toMatchObject({ errorClass: "no_connection" });
+    const named = await ask({ accountId: "theirs" });
+    expect(JSON.stringify(named)).toMatch(/not one of your connected accounts/);
+    await expect(approve(out.proposalId)).rejects.toThrow();
+    expect(mails).toEqual([]);
+  });
+
+  it("two mailboxes: the request asks which; the one named is shown and used", async () => {
+    boxes = [box("one"), box("two")];
+    const first = await ask();
+    expect(first.result.held).toMatchObject({
+      errorClass: "choose_account",
+      reason: expect.stringMatching(/one@owner\.test, two@owner\.test/),
+    });
+    await expect(approve(first.proposalId)).rejects.toThrow();
+    const second = await ask({ accountId: "two" });
+    expect((await pending()).map((p) => p.data)).toMatchObject([
+      { fromAddress: "two@owner.test" },
+    ]);
+    await approve(second.proposalId);
+    expect(mails.map((m) => m.from)).toEqual(["two@owner.test"]);
+  });
+
+  it("the mailbox of the request is gone by the yes: nothing goes out from the other", async () => {
+    boxes = [box("one"), box("two")];
+    const out = await ask({ accountId: "two" });
+    boxes = [box("one")];
+    await expect(approve(out.proposalId)).rejects.toThrow(
+      /no longer connected/
+    );
+    expect(mails).toEqual([]);
+    expect((await pending())[0]!.data.held).toMatchObject({
+      errorClass: "choose_account",
+    });
+  });
+
+  it("connected without the right to send: says so, before and at the send", async () => {
+    boxes = [
+      box("main", { scopes: ["https://www.googleapis.com/auth/calendar"] }),
+    ];
+    const out = await ask();
+    expect(out.result.held).toMatchObject({
+      errorClass: "no_send_right",
+      reason: expect.stringMatching(/not allowed to send mail/),
+    });
+    await h.client!.exec(
+      `delete from proposals; delete from messaging_accounts`
+    );
+    boxes = [box("main", { scopes: null })];
+    const unknown = await ask();
+    expect(unknown.result.held).toBeUndefined();
+    answer = "no right";
+    await expect(approve(unknown.proposalId)).rejects.toThrow(
+      /not allowed to send mail/
+    );
+    expect((await pending())[0]!.data.held).toMatchObject({
+      errorClass: "no_send_right",
+    });
+    answer = "ok";
+    await approve(unknown.proposalId);
+    expect(mails).toHaveLength(1);
+  });
+
+  it("the address: none, several, a changed one, or one that is not theirs never sends", async () => {
+    boxes = [box("main")];
+    const record = (email: string | null) =>
+      q(`update entities set properties = $2::jsonb where id = $1`, [
+        TOM,
+        JSON.stringify(email ? { email } : {}),
+      ]);
+    await record(null);
+    expect((await ask()).result.held).toMatchObject({
+      errorClass: "choose_address",
+      reason: expect.stringMatching(/no email address/),
+    });
+    await record("tom@example.test, tom@home.test");
+    expect((await ask()).result.held).toMatchObject({
+      reason: expect.stringMatching(/tom@example\.test, tom@home\.test/),
+    });
+    const wrong = await ask({ address: "someone@else.test" });
+    expect(wrong).toMatchObject({ kind: "error", errorClass: "validation" });
+    const chosen = await ask({ address: "tom@home.test" });
+    expect((await pending()).map((p) => p.data)).toMatchObject([
+      { toAddress: "tom@home.test" },
+    ]);
+    await record("tom@new.test");
+    await expect(approve(chosen.proposalId)).rejects.toThrow(
+      /no longer on Tom Arbel's record/
+    );
+    expect(mails).toEqual([]);
+    const again = await ask();
+    await approve(again.proposalId);
+    expect(mails.map((m) => m.to)).toEqual(["tom@new.test"]);
+  });
+
+  it("a first email without a subject is not filed; the answer says what to add", async () => {
+    boxes = [box("main")];
+    const out = await ask({ subject: undefined });
+    expect(out).toMatchObject({ kind: "error", errorClass: "validation" });
+    expect(out.message).toMatch(/needs a subject/);
+    expect(await proposals()).toEqual([]);
+  });
+
+  it("do not contact: refused, no request, no mail", async () => {
+    boxes = [box("main")];
+    await allow("messaging.send");
+    const out = await agentRuns("messaging.send", mail(PAUL));
+    expect(out).toMatchObject({ kind: "error", errorClass: "do_not_contact" });
+    expect(await proposals()).toEqual([]);
+    expect(mails).toEqual([]);
+  });
 });

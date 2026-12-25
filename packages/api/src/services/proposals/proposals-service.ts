@@ -349,6 +349,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "provider",
     "platform",
     "threadId",
+    "toAddress",
+    "fromAddress",
   ],
   // `webhook/inbound_source.connect` (decision abaaa696): the card's request
   // (which source, which host project, which variables), the preview the
