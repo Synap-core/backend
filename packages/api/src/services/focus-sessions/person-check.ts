@@ -5,11 +5,10 @@
  * had asked under a key of its own.
  *
  * An answer grades that check only when it is SURE that any answer meets it:
- * the check's own sentence offers exactly the options the person was offered,
- * as ONE list ("pursue, nurture or drop"), so what it asks is THAT they chose
- * ({@link offersAsOneList}). "The person said yes, not no" names both and is
- * no list: a no would pass it. In doubt, as with "The person approved the
- * draft" asked as Approve / Change it,
+ * the check says, in ONE allowed shape and nothing beside it, that the person
+ * chose among exactly the options they were offered ({@link asksWhichOne}).
+ * Every other sentence, "The person approved the draft (approve or change it)"
+ * among them, may be asking for a yes, which a no would then pass:
  * nothing is graded. There the agent names the check itself (`unblocksTarget`),
  * and the answer brings the person its grade card (session-unblock-reactor.ts).
  *
@@ -36,50 +35,49 @@ import {
 import { askOptionKey, effectiveSlotAsk } from "@synap-core/types/ask";
 
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** A name stands alone: "go" is not in "goal", nor "drop" in "drop-off". */
-const EDGE = "[\\p{L}\\p{N}_-]";
 const QUOTE = "[\"'“”‘’«»]?";
-const DENIES =
-  /(^|[^\p{L}])(not|no|never|neither|nor|none|without|cannot|\p{L}+n['’]t|ne|n['’]\p{L}+|pas|ni|non|sans|jamais|aucune?)($|[^\p{L}])/iu;
+/** The person, and a choosing word directly before the list. */
+const CHOSE =
+  "(?:the person|the owner|they|la personne)\\s+(?:(?:has|have|a)\\s+)?(?:chose|chosen|picked|selected|answered|decided|choisi|répondu|décidé)(?:\\s+(?:either|between|entre))?\\s*:?\\s*";
+/** After the list: nothing, or that the choice is recorded. */
+const RECORDED =
+  "(?:\\s*,?\\s+(?:and|et)\\s+(?:the|la|le|l['’])\\s*\\p{L}+(?:\\s\\p{L}+)?\\s+(?:records?|keeps?|enregistre|note|garde)\\s+(?:the|their|that|its|le|la|son|sa|leur)\\s+(?:choice|answer|decision|choix|réponse|décision))?\\s*[.!]?\\s*";
 
 /**
- * Does the sentence offer exactly these options as ONE list: all of them, each
- * once in the whole sentence, nothing between two but a comma or "/", and "or"
- * / "ou" before the last (or "/" throughout)? A longer list, or a sentence that
- * denies something, is not sure. "and" joins things, not choices.
+ * Is the check THAT the person chose among exactly these options? An allow
+ * list of one shape, the whole sentence of it: the person, a choosing word, the
+ * options as one list (a comma or "/" between two, "or" / "ou" before the
+ * last), then nothing or that the choice is recorded.
+ *
+ * KNOWN LIMIT: it reads a sentence. The day it proves not enough, a check has
+ * to carry its options as data, and until then no tap may confirm one.
  */
-function offersAsOneList(
+function asksWhichOne(
   sentence: string,
   options: ReadonlyArray<{ label: string; value?: string }>
 ): boolean {
   const names = options.map((o) =>
-    [o.label, o.value].flatMap((n) => (n?.trim() ? [n.trim()] : []))
+    [o.label, o.value].flatMap((n) => (n?.trim() ? [escaped(n.trim())] : []))
   );
   const any = names
     .flat()
     .sort((a, b) => b.length - a.length)
-    .map(escaped)
     .join("|");
-  const one = `${QUOTE}(?<!${EDGE})(?:${any})(?!${EDGE})${QUOTE}`;
+  const one = `${QUOTE}(?:${any})${QUOTE}`;
   const more = options.length - 1;
   const list = new RegExp(
-    `${one}(?:(?:\\s*,\\s*${one}){${more - 1}}\\s*,?\\s+(?:or|ou)\\s+${one}|(?:\\s*/\\s*${one}){${more}})`,
+    `^\\s*${CHOSE}(${one}(?:(?:\\s*,\\s*${one}){${more - 1}}\\s*,?\\s+(?:or|ou)\\s+${one}|(?:\\s*/\\s*${one}){${more}}))${RECORDED}$`,
     "iu"
-  ).exec(sentence);
+  ).exec(sentence)?.[1];
   if (!list) return false;
-  const before = sentence.slice(0, list.index).trimEnd();
-  const after = sentence.slice(list.index + list[0].length).trimStart();
-  if (/([,/]|(^|\s)(or|ou))$/iu.test(before)) return false;
-  if (/^(\/|,?\s*(or|ou)\s)/iu.test(after)) return false;
-  const holds = (text: string, option: string[]) =>
-    new RegExp(
-      `(?<!${EDGE})(?:${option.map(escaped).join("|")})(?!${EDGE})`,
-      "iu"
-    ).test(text);
-  const rest = `${before} | ${after}`;
-  return (
-    !DENIES.test(rest) &&
-    names.every((option) => holds(list[0], option) && !holds(rest, option))
+  // As many places as options: each option once.
+  const given = list
+    .split(/\s*,?\s+(?:or|ou)\s+|\s*[,/]\s*/iu)
+    .map((g) => g.replace(/^["'“”‘’«»]|["'“”‘’«»]$/gu, ""));
+  return names.every(
+    (option) =>
+      given.filter((g) => new RegExp(`^(?:${option.join("|")})$`, "iu").test(g))
+        .length === 1
   );
 }
 
@@ -104,7 +102,7 @@ export function checkSettledByChoice(
   // One option is no choice; free words may say anything.
   if (ask.options.length < 2 || ask.allowOther === true) return null;
   const found = criteria.filter(
-    (c) => c.check.kind === "human" && offersAsOneList(c.statement, ask.options)
+    (c) => c.check.kind === "human" && asksWhichOne(c.statement, ask.options)
   );
   const [one] = found;
   return one && found.length === 1
