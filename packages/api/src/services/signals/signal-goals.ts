@@ -60,7 +60,6 @@ export async function readSessionGoals(
     .where(
       and(
         inArray(projectTracks.id, trackIds),
-        grantReadPredicate(projectTracks)
       )
     );
   const nameOf = new Map(
