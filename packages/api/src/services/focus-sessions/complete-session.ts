@@ -527,6 +527,7 @@ export function withoutCallerCloseRecord(
   if (report === null) return null;
   const own = {
     ...(closedNotDone ? { closedNotDone } : {}),
+    ...(gradedAfterClose?.length ? { gradedAfterClose } : {}),
     ...(notTaken ? { [NOT_TAKEN_REPORT_KEY]: notTaken } : {}),
   };
   if (report === undefined)
@@ -1021,6 +1022,7 @@ export async function completeFocusSession(
         summary,
         verdict: closeVerdict,
         closedNotDone,
+        gradedAfterClose,
       }),
       cause: params.cause ?? null,
       delivery: "full",
@@ -1320,9 +1322,11 @@ function closeEventDataOf(
     summary: string | undefined;
     verdict: SessionVerdict;
     closedNotDone: ClosedNotDoneRecord | undefined;
+    /** What the close said the pod grades now (`agent-close-grade.ts`). */
+    gradedAfterClose: string[] | undefined;
   }
 ): CloseEventData {
-  const { summary, verdict, closedNotDone } = close;
+  const { summary, verdict, closedNotDone, gradedAfterClose } = close;
   return {
     sessionId: closed.id,
     workspaceId: closed.workspaceId,

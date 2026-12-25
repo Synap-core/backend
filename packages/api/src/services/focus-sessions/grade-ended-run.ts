@@ -168,7 +168,10 @@ export const endedRunGradeReactor: Reactor = {
     const sessionId = payload.subjectId;
     // Read here too, so the many closes that are no such run queue no job.
     if (!sessionId) return;
-    const agentClose = payload.agentUserId ? true : undefined;
+    // The list the close promised, on its own fact: no promise without a job.
+    const promised = payload.data?.gradedAfterClose;
+    const agentClose =
+      Array.isArray(promised) && promised.length > 0 ? true : undefined;
     if (!(await dueOf(sessionId, undefined, agentClose))) return;
     await boss.send(
       ENDED_RUN_GRADE_QUEUE,
