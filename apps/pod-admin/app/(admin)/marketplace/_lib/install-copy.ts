@@ -92,6 +92,8 @@ export const en = {
     "{n, plural, one {# error in the package} other {# errors in the package}}",
   "review.noKinds": "No kinds change.",
   "review.pullsIn": "Also adds what it needs: {names}",
+  "review.accounts":
+    "Needs your own account: {names}. Without {n, plural, one {it} other {them}}, the rest is added and you can set {n, plural, one {it} other {them}} up later.",
   "review.seeThem": "See them",
   "review.details": "A few details",
   "review.before": "Before it installs: from {source}, not Synap",
@@ -241,6 +243,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# erreur dans le paquet} other {# erreurs dans le paquet}}",
   "review.noKinds": "Aucun type ne change.",
   "review.pullsIn": "Ajoute aussi ce dont il a besoin : {names}",
+  "review.accounts":
+    "Nécessite votre propre compte : {names}. Sans cela, le reste est ajouté et vous pourrez le configurer plus tard.",
   "review.seeThem": "Les voir",
   "review.details": "Quelques détails",
   "review.before": "Avant l’installation : depuis {source}, pas Synap",

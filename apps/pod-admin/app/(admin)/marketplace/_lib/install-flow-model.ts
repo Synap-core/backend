@@ -411,7 +411,7 @@ export function reviewLines(
   t: InstallT,
   preflight: Pick<
     MarketPreflight,
-    "blockers" | "report" | "adds" | "risks" | "notices"
+    "blockers" | "report" | "adds" | "risks" | "notices" | "needsAccounts"
   >,
   options: { dependencies?: readonly string[]; locale?: Locale } = {}
 ): ReviewLine[] {
@@ -430,6 +430,18 @@ export function reviewLines(
       key: "dependencies",
       tone: "neutral",
       text: t("review.pullsIn", { names: dependencies.join(", ") }),
+      items: [],
+    });
+  }
+  const accounts = preflight.needsAccounts ?? [];
+  if (accounts.length > 0) {
+    lines.push({
+      key: "accounts",
+      tone: "stale",
+      text: t("review.accounts", {
+        n: accounts.length,
+        names: accounts.join(", "),
+      }),
       items: [],
     });
   }
