@@ -36,23 +36,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  apiKeys,
-  entities,
-  entityFacets,
-  playbooks,
-  podMembers,
-  ProfileResolutionService,
-  profiles,
-  projectMembers,
-  projects,
-  relations,
-  spaceAccess,
-  users,
-  workspaceMembers,
-  workspaces,
-} from "@synap/database";
+import { playbooks, ProfileResolutionService } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { workOnThings } from "./work-on-things.js";
 
 const ME = "user-me";
@@ -67,18 +52,6 @@ const REC = {
   touch: randomUUID(),
   loose: randomUUID(),
 };
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -116,23 +89,7 @@ async function playbook(
 }
 
 beforeAll(async () => {
-  for (const t of [
-    playbooks,
-    workspaces,
-    workspaceMembers,
-    projects,
-    projectMembers,
-    podMembers,
-    apiKeys,
-    spaceAccess,
-    users,
-    entities,
-    entityFacets,
-    profiles,
-    relations,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   for (const [id, owner] of [
     [WS.mine, ME],
     [WS.theirs, OTHER],
