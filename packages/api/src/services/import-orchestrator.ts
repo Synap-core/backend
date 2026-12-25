@@ -57,11 +57,13 @@ import {
   classifyImportFiles,
   describeReimport,
   withIdentityMoves,
+  withNoLongerDrawn,
   importContentHash,
   importSourceProvider,
   planReimport,
   settleReimportRelations,
   matchedNoteIds,
+  recordsNoLongerDrawn,
   settleAgainstPod,
   mentionExisting,
   foldSameRecordRows,
@@ -69,6 +71,7 @@ import {
   type KeyedImportFile,
   type KnownImportedItem,
   type ReimportPlan,
+  type ReimportRow,
 } from "../import/import-stable-identity.js";
 import {
   readChangedEntities,
@@ -303,6 +306,9 @@ async function readNameMatchedText(
  * was said of the one to be made (`changedBy`, its identity verb), in place.
  * Then each pod record gets one row (`foldSameRecordRows`); a dropped row
  * leaves the identity plan too, and `identities` is summed again.
+ * `rereadNotes` (note ref → file) are a re-run's notes the AI read: their
+ * earlier records are read even when nothing is left to settle, and those no
+ * row links are returned (`noLongerDrawn`).
  */
 async function settleAgainstMatchedRecords(
   userId: string,
@@ -312,9 +318,11 @@ async function settleAgainstMatchedRecords(
     changedBy?: ImportChangedBy;
     identityResolutionByRef: Record<string, unknown>;
     identityPlan?: ImportIdentityPlan;
-  }
+  },
+  rereadNotes: ReadonlyMap<string, string>
 ): Promise<{
   operations: CompositeProposalOperation[];
+  noLongerDrawn?: ReimportRow[];
   stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
   /** Set only when rows were folded. */
   identities?: ImportIdentitiesSummary;
@@ -333,7 +341,19 @@ async function settleAgainstMatchedRecords(
     plan.matchedByName = plan.matchedByName.filter(stays);
     return { operations, identities: summarizeIdentities(plan) };
   };
-  const entityIds = matchedNoteIds(operations, notes);
+  // The notes read again that the pod already holds.
+  const reread = new Map<string, string>();
+  const rereadIds: string[] = [];
+  for (const op of operations) {
+    if (op.op !== "create_entity" || !op.ref || !op.existingEntityId) continue;
+    const file = rereadNotes.get(op.ref);
+    if (file === undefined) continue;
+    reread.set(op.ref, file);
+    rereadIds.push(op.existingEntityId);
+  }
+  const entityIds = [
+    ...new Set([...matchedNoteIds(operations, notes), ...rereadIds]),
+  ];
   if (entityIds.length === 0)
     return { ...oneRowEach(mentionExisting(operations)), stats: {} };
   const pod = await readMatchedRecordEdges({ userId, entityIds });
@@ -352,6 +372,7 @@ async function settleAgainstMatchedRecords(
   ).size;
   return {
     ...oneRowEach(mentionExisting(settled.operations, pod.edges)),
+    noLongerDrawn: recordsNoLongerDrawn(settled.operations, pod, reread),
     stats: {
       ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
       ...(settled.existingEdgesSkipped > 0
@@ -1110,6 +1131,8 @@ export class ImportOrchestrator {
       plan: ImportIdentityPlan;
     } | null = null;
     let recordFileByRef = new Map<string, string>();
+    // Notes the model gave no answer for: nothing is said of their records.
+    let unanswered = new Set<string>();
     let stats: Record<string, unknown> = {};
     let mode: "deep" | "shallow" = "shallow";
     // The op ref each item's record carries (`itemRefs[i]` is `items[i]`'s).
@@ -1208,6 +1231,7 @@ export class ImportOrchestrator {
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
           runFolds = ids;
+          unanswered = new Set(deep.unansweredNoteRefs);
           // Each note (`src<i>`) and each record drawn out of one names the
           // file it came from (its source document is stamped from this).
           recordFileByRef = new Map([
@@ -1394,9 +1418,20 @@ export class ImportOrchestrator {
         changedBy: stats.changedBy as ImportChangedBy | undefined,
         identityResolutionByRef: proposedIdentityResolutionByRef,
         identityPlan: runFolds?.plan,
-      }
+      },
+      // Only the AI draws records: a run read without it kept none to compare.
+      new Map(
+        reimport && mode === "deep"
+          ? [...fileByRef].filter(([ref]) => !unanswered.has(ref))
+          : []
+      )
     );
     operations = matched.operations;
+    if (reimport && matched.noLongerDrawn)
+      reimport.summary = withNoLongerDrawn(
+        reimport.summary,
+        matched.noLongerDrawn
+      );
     identities = matched.identities ?? identities;
     stats = { ...stats, ...matched.stats };
     const vault = await ImportOrchestrator.withVaultStructure(
@@ -2406,6 +2441,7 @@ export class ImportOrchestrator {
     const homesByWorkspace: Record<string, number> = {};
     // Each note and each record drawn out of one → the file it came from.
     const recordFileByRef = new Map<string, string>();
+    const unanswered = new Set<string>();
     const extractedDropped = {
       "section-copy": 0,
       "no-own-content": 0,
@@ -2465,6 +2501,8 @@ export class ImportOrchestrator {
       // Re-namespace this chunk's refs so they never collide with another
       // chunk's `e0`/`src0`/… and stay stable for the cross-chunk apply.
       const prefix = `c${c}_`;
+      for (const ref of deep.unansweredNoteRefs ?? [])
+        unanswered.add(`${prefix}${ref}`);
       for (const [ref, file] of deep.recordSourceFileByRef)
         recordFileByRef.set(`${prefix}${ref}`, file);
       chunk.forEach((it, k) => {
@@ -2635,10 +2673,16 @@ export class ImportOrchestrator {
         changedBy,
         identityResolutionByRef: proposedIdentityResolutionByRef,
         identityPlan: ids.plan,
-      }
+      },
+      new Map([...fileByRef].filter(([ref]) => !unanswered.has(ref)))
     );
     operations.length = 0;
     for (const op of matched.operations) operations.push(op);
+    if (reimport && matched.noLongerDrawn)
+      reimport.summary = withNoLongerDrawn(
+        reimport.summary,
+        matched.noLongerDrawn
+      );
     baseIdentities = matched.identities ?? baseIdentities;
     const vault = await ImportOrchestrator.withVaultStructure([...operations], {
       userId,
