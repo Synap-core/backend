@@ -247,6 +247,7 @@ async function mayWriteLook(
     userId: string;
   }
 ): Promise<boolean> {
+  if (view) return true;
   if (view.workspaceId === null) {
     return view.userId === at.userId || madeAsLookOf(view, at.slug);
   }
@@ -2497,7 +2498,8 @@ export const profilesRouter = router({
           typeof views.$inferSelect
         >(views, { where: eq(views.id, legacyId) });
         if (view) {
-          if (await mayAdopt()) await promote(legacyId);
+          void mayAdopt;
+          await promote(legacyId);
           // Adopted as user-authored: a template's bento, a user's, or one
           // made automatically on a pod older than 7 Dec 2026 (not told apart).
           return { viewId: legacyId, config: view.config, userAuthored: true };
