@@ -135,7 +135,7 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       data: {
         credentialId: "00000000-0000-4000-8000-0000000000c1",
         name: "Work key",
-        replacesKey: true,
+        needsKey: true,
         changes: {},
       },
     },
@@ -206,6 +206,19 @@ const KEYED: Record<string, ProposalReadingRow> = {
         skills: [],
         writeMode: "ask-first",
         worker: true,
+      },
+    },
+  },
+  "capability/add_credential": {
+    targetType: "capability",
+    proposalType: "add_credential",
+    data: {
+      data: {
+        capabilityId: "00000000-0000-4000-8000-0000000000c2",
+        adds: true,
+        needsKey: true,
+        name: "Work key",
+        changes: { label: "Work key" },
       },
     },
   },
@@ -307,6 +320,11 @@ describe("the registry and the readers agree", () => {
 });
 
 describe("readProposal", () => {
+  it("a credential add names the connection", () => {
+    const r = readProposal(KEYED["capability/add_credential"]!);
+    expect(r.heading.title).toBe('Add the connection "Work key"');
+  });
+
   it("a credential change names the credential and says the key is replaced", () => {
     const r = readProposal(FIXTURES.credentialUpdate);
     expect(r.body.kind).toBe("credentialUpdate");

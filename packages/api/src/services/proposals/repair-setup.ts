@@ -12,7 +12,8 @@
  *   - `vault.request` with no secret the approval could grant: one row, the
  *     key the agent asked for (its approval would refuse "No secret in your
  *     vault matches X" — the same read decides both, `vault-request-secrets.ts`);
- *   - `capability/update_credential` that replaces a key: one row, the new key.
+ *   - `capability/add_credential` or `update_credential` that was sent a key:
+ *     one row, the key.
  *
  * ONE write rule, on the server (B1), so pod admin, desktop and phone cannot
  * drift: VAULT FIRST, then one revision carrying refs only.
@@ -53,7 +54,7 @@ import {
 } from "./vault-request-secrets.js";
 import {
   credentialUpdateRequest,
-  isCredentialUpdate,
+  isCredentialRequest,
 } from "./credential-update-request.js";
 import {
   CREDENTIAL_KEY_SETUP_PARAM,
@@ -134,8 +135,8 @@ export function setupRepairKind(p: {
       ? null
       : "vault_request";
   }
-  if (isCredentialUpdate(p)) {
-    return credentialUpdateRequest(p.data)?.replacesKey
+  if (isCredentialRequest(p)) {
+    return credentialUpdateRequest(p.data)?.needsKey
       ? "credential_update"
       : null;
   }

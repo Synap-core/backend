@@ -57,8 +57,9 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "personality/create": "personality",
   "personality/update": "personality",
   "personality/archive": "personality",
-  // An agent's ask to change a capability's credential: which one, and
-  // whether its key is replaced (`./credential-update.ts`).
+  // An agent's ask to add or change a capability's credential: which one, and
+  // whether a person adds a key (`./credential-update.ts`).
+  "capability/add_credential": "credentialUpdate",
   "capability/update_credential": "credentialUpdate",
 };
 

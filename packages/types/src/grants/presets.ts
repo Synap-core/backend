@@ -334,6 +334,8 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "A delete: unlinking a conversation deletes it and its mirrored messages. An AI asks through the gate; the key grant never widens to it.",
   "capability.delete_credential":
     "A delete: removes a credential (a key or an account link). An AI asks through the gate; the key grant never widens to it.",
+  "capability.add_credential":
+    "A connection: a key a capability can act with. An AI asks through the gate; the key grant never widens to it.",
   "capability.update_credential":
     "A credential change: which key a capability acts with. An AI asks through the gate; the key grant never widens to it.",
   "messaging.delete_account":

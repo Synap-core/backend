@@ -1,6 +1,7 @@
 /**
  * An agent's credential change, from the filed request to the applied key, on
- * PGlite: the REAL `proposals.repair` hand-over, the REAL vault create door and
+ * PGlite: the REAL `proposals.repair` hand-over (an add is also FILED through
+ * the real Hub route and the real gate), the REAL vault create door and
  * the REAL approve dispatch and executor.
  *
  * Pins: the request holds no key; approving before a person added one changes
@@ -48,6 +49,9 @@ import {
   decryptServerSide,
   encryptServerSide,
 } from "@synap/database";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { registerCapabilityConnectionsRoutes } from "../../hub-protocol/rest/capability-connections.js";
+import type { HubVariables } from "../../hub-protocol/rest/_shared.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
 
@@ -98,7 +102,7 @@ async function fileRequest(
           id: credentialId,
           credentialId,
           capabilityId: CAP,
-          replacesKey: true,
+          needsKey: true,
           changes: {},
           name: "Work key",
           ...extra,
@@ -222,5 +226,49 @@ describe("approving an agent's credential change", () => {
       caller().approve({ proposalId: id, expectedRevision: 0 })
     ).rejects.toThrow(/Add the new key/);
     expect(await keyOf(cred)).toBe(OLD_KEY);
+  });
+});
+
+describe("an agent's add, filed through the real route and gate", () => {
+  it("stores nothing until approved, then adds as the approver", async () => {
+    const app = new OpenAPIHono<{ Variables: HubVariables }>();
+    app.use("*", async (c, next) => {
+      c.set("userId", OWNER);
+      c.set("scopes", ["hub-protocol.write"]);
+      c.set("agentUserId" as never, AGENT as never);
+      c.set("keyType" as never, "hub_inbound" as never);
+      await next();
+    });
+    registerCapabilityConnectionsRoutes(app);
+    const cap = randomUUID();
+
+    const res = await app.request(`/capabilities/${cap}/credentials`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "Agent's ask", value: "sk_SENT-BY-AGENT" }),
+    });
+    expect(res.status).toBe(202);
+    const { proposalId } = (await res.json()) as { proposalId: string };
+    expect(await liveSecrets()).toBe(0);
+    expect(JSON.stringify(await proposalOf(proposalId))).not.toContain(
+      "sk_SENT-BY-AGENT"
+    );
+
+    const { revision } = (await caller().repair({
+      proposalId,
+      setup: { newKey: { kind: "new", value: NEW_KEY } },
+      expectedRevision: 0,
+    })) as { revision: number };
+    await caller().approve({ proposalId, expectedRevision: revision });
+
+    const { rows } = await q<{ id: string; user_id: string; name: string }>(
+      `select id, user_id, name from secrets where capability_id = $1 and deleted_at is null`,
+      [cap]
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ user_id: OWNER, name: "Agent's ask" }),
+    ]);
+    expect(await keyOf(rows[0]!.id)).toBe(NEW_KEY);
+    expect(await liveSecrets()).toBe(1);
   });
 });

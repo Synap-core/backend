@@ -820,7 +820,9 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // never installs on a computer by itself (decision c78d8bcf): its install
   // ask reaches the gate, so this floor is live for it.
   "installation.request" satisfies GateEventKey,
-  // An agent's change to a capability's credential always asks the person.
+  // An agent adding or changing a capability's credential always asks the
+  // person (founder rule: an AI that connects something files a proposal).
+  "capability.add_credential" satisfies GateEventKey,
   "capability.update_credential" satisfies GateEventKey,
   // Filed directly today (`createPendingProposal` / `insertPendingProposal`),
   // so these never reach the engine: the floor holds the day one does, and
@@ -2816,6 +2818,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "automation/execute": "disruptive", // effect: runs steps now
   "automation/update": "disruptive", // struct (2.09)
   "bento/arrange": "reversible",
+  "capability/add_credential": "disruptive", // scope: a key a capability can act with
   "capability/attach": "disruptive", // egress
   "capability/create": "disruptive", // egress
   "capability/delete_credential": "disruptive", // destroy: a credential stops working
@@ -3048,6 +3051,7 @@ export const GATE_DOOR_REACH = {
   "automation/execute": "effect", // runs steps now
   "automation/update": "struct",
   "bento/arrange": "internal",
+  "capability/add_credential": "scope",
   "capability/attach": "egress",
   "capability/create": "egress",
   "capability/delete_credential": "destroy-hard",
@@ -3511,6 +3515,9 @@ export const GATE_WRITE_DOORS = {
   "automation/execute": "gate",
   "automation/update": "gate",
   "bento/arrange": "gate",
+  // `POST /capabilities/:id/credentials`: an agent ASKS to add one, on the same
+  // terms as `update_credential` below.
+  "capability/add_credential": "gate",
   "capability/attach": "gate",
   "capability/create": "gate",
   // `DELETE /capabilities/:id/credentials/:credentialId`: an agent ASKS to

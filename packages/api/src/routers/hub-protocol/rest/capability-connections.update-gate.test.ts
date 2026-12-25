@@ -1,11 +1,11 @@
 /**
- * `PATCH /capabilities/:id/credentials/:credentialId` (Hub REST) goes through
- * the governance gate like its DELETE twin: an agent's call files ONE proposal
- * (`capability/update_credential`) that holds NO key, and the stored secret is
+ * `POST` and `PATCH /capabilities/:id/credentials` (Hub REST) go through the
+ * governance gate like DELETE: an agent's call files ONE proposal
+ * (`capability/add_credential`, `capability/update_credential`) that holds NO key, and the stored secret is
  * unchanged; a person's own call changes it at once.
  *
  * Mocked: the service, and the gate, which stands in for its human-gate floor
- * (an agent's `update_credential` always files). Approval on real tables:
+ * (an agent's add or update always files). Approval on real tables:
  * `proposals/__tests__/proposal-credential-update.pglite.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -13,13 +13,14 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 const h = vi.hoisted(() => ({
   updateCredential: vi.fn(),
+  addCredentialWithKeyUse: vi.fn(),
   listCredentials: vi.fn(),
   checkPermissionOrPropose: vi.fn(),
 }));
 
 vi.mock("../../../services/capabilities/capability-connections.js", () => ({
   addCredential: vi.fn(),
-  addCredentialWithKeyUse: vi.fn(),
+  addCredentialWithKeyUse: h.addCredentialWithKeyUse,
   listCredentials: h.listCredentials,
   removeCredential: vi.fn(),
   updateCredential: h.updateCredential,
@@ -96,7 +97,7 @@ describe("Hub REST credentials.update is governed", () => {
           id: CRED,
           credentialId: CRED,
           capabilityId: CAP,
-          replacesKey: true,
+          needsKey: true,
           changes: { isDefault: true },
           name: "Work key",
         },
@@ -122,6 +123,60 @@ describe("Hub REST credentials.update is governed", () => {
         actorUserId: "owner",
         value: KEY,
       })
+    );
+  });
+});
+
+const post = (app: HubHono, body: unknown) =>
+  app.request(`/capabilities/${CAP}/credentials`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+describe("Hub REST credentials.add is governed", () => {
+  const body = {
+    label: "Work key",
+    value: KEY,
+    isDefault: true,
+    isPodWide: true,
+  };
+
+  it("an agent key files ONE proposal and nothing is stored", async () => {
+    h.checkPermissionOrPropose.mockResolvedValue({
+      proposalId: PROPOSAL,
+      proposalType: "capability.add_credential",
+    });
+    const res = await post(asAgent(), body);
+    expect(res.status).toBe(202);
+    expect(h.checkPermissionOrPropose).toHaveBeenCalledTimes(1);
+    expect(h.checkPermissionOrPropose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subjectType: "capability",
+        action: "add_credential",
+        agentUserId: "agent-1",
+        data: {
+          capabilityId: CAP,
+          adds: true,
+          needsKey: true,
+          changes: { label: "Work key", isDefault: true, isPodWide: true },
+          name: "Work key",
+        },
+      })
+    );
+    expect(JSON.stringify(h.checkPermissionOrPropose.mock.calls)).not.toContain(
+      KEY
+    );
+    expect(h.addCredentialWithKeyUse).not.toHaveBeenCalled();
+  });
+
+  it("a person's own call adds at once (control)", async () => {
+    h.addCredentialWithKeyUse.mockResolvedValue({ id: CRED });
+    const res = await post(appAs({}), body);
+    expect(res.status).toBe(200);
+    expect(h.addCredentialWithKeyUse).toHaveBeenCalledWith(
+      expect.objectContaining({ actorUserId: "owner", value: KEY }),
+      expect.any(Function)
     );
   });
 });

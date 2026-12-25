@@ -1,6 +1,6 @@
 /**
- * A `capability/update_credential` request's payload (filed by the Hub
- * credential PATCH), read in ONE place by the hand-over row
+ * A credential request's payload, `capability/add_credential` (Hub credential
+ * POST) or `capability/update_credential` (PATCH), read in ONE place by the hand-over row
  * (`repair-setup.ts`), the setup projection and the approve executor. It never
  * holds a key: `newKeySecretId` points at the vault secret a person added.
  */
@@ -8,9 +8,13 @@ import type { UpdateCredentialInput } from "../capabilities/capability-connectio
 
 export interface CredentialUpdateRequest {
   capabilityId: string;
-  credentialId: string;
+  /** A new credential is asked for (`add_credential`): no `credentialId`. */
+  adds: boolean;
+  /** The credential to change; null when `adds`. */
+  credentialId: string | null;
   name: string | null;
-  replacesKey: boolean;
+  /** A key was sent: the person adds it on the request. */
+  needsKey: boolean;
   changes: Pick<
     UpdateCredentialInput,
     | "label"
@@ -30,12 +34,14 @@ const rec = (v: unknown): Record<string, unknown> =>
     ? (v as Record<string, unknown>)
     : {};
 
-export function isCredentialUpdate(p: {
+export function isCredentialRequest(p: {
   targetType?: unknown;
   proposalType?: unknown;
 }): boolean {
   return (
-    p.targetType === "capability" && p.proposalType === "update_credential"
+    p.targetType === "capability" &&
+    (p.proposalType === "add_credential" ||
+      p.proposalType === "update_credential")
   );
 }
 
@@ -44,15 +50,17 @@ export function credentialUpdateRequest(
 ): CredentialUpdateRequest | null {
   const outer = rec(data);
   const inner = rec(outer.data ?? outer);
-  const { capabilityId, credentialId } = inner;
-  if (typeof capabilityId !== "string" || typeof credentialId !== "string") {
-    return null;
-  }
+  const { capabilityId } = inner;
+  const adds = inner.adds === true;
+  const credentialId =
+    !adds && typeof inner.credentialId === "string" ? inner.credentialId : null;
+  if (typeof capabilityId !== "string" || (!adds && !credentialId)) return null;
   return {
     capabilityId,
+    adds,
     credentialId,
     name: typeof inner.name === "string" ? inner.name : null,
-    replacesKey: inner.replacesKey === true,
+    needsKey: inner.needsKey === true,
     changes: rec(inner.changes) as CredentialUpdateRequest["changes"],
     newKeySecretId:
       typeof inner.newKeySecretId === "string" ? inner.newKeySecretId : null,

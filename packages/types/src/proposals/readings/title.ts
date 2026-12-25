@@ -259,16 +259,18 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
-  // A credential change says whether the key is replaced, and of which one.
+  // A credential request says which one, and whether it adds or replaces.
   const credential =
     !special && readingKindOf(p) === "credentialUpdate"
       ? credentialUpdateView(payload)
       : null;
   const credentialTitle = credential?.name
     ? proposalsT()(
-        credential.replacesKey
-          ? "proposals.reading.credential.replaceKey"
-          : "proposals.reading.credential.change",
+        credential.adds
+          ? "proposals.reading.credential.add"
+          : credential.needsKey
+            ? "proposals.reading.credential.replaceKey"
+            : "proposals.reading.credential.change",
         { name: credential.name }
       )
     : null;

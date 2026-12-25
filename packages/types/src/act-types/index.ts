@@ -111,6 +111,7 @@ export const ACT_TYPE_BY_DOOR = {
   "automation/execute": "create_edit",
   "automation/update": "create_edit",
   "bento/arrange": "tidy",
+  "capability/add_credential": "create_edit",
   "capability/attach": "create_edit",
   "capability/create": "create_edit",
   "capability/delete_credential": "delete", // a credential removed

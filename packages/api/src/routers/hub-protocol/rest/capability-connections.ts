@@ -183,7 +183,9 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     description:
       "Server-encrypts and stores a new credential (secrets row) for the " +
       "capability. Promotes it to default when requested or when it is the " +
-      "capability's first credential. Requires hub-protocol.write.",
+      "capability's first credential. Requires hub-protocol.write. An agent's " +
+      "call is filed as a proposal (202, `status: 'proposed'`): a `value` it " +
+      "sends is not kept, the person adds the key on the request and approves it.",
     request: {
       params: z.object({ capabilityId: z.string().uuid() }),
       body: AddCredentialRequestSchema,
@@ -192,6 +194,16 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       200: {
         description: "Created credential, and which tools now read it",
         schema: AddedCredentialSchema,
+      },
+      202: {
+        description:
+          "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+        schema: z.object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        }),
       },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
@@ -220,6 +232,43 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // Connecting is the person's act: the gate decides for every caller, and
+      // an agent's call is a proposal that never holds the key.
+      const { value, ...changes } = parsed.data;
+      const needsKey = value !== undefined;
+      const perm = await checkPermissionOrPropose({
+        userId: acting.userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        workspaceId: null,
+        subjectType: "capability",
+        action: "add_credential",
+        reasoning: needsKey
+          ? "Add this key: add it on this request, then approve."
+          : "Add this connection.",
+        data: {
+          capabilityId,
+          adds: true,
+          needsKey,
+          changes,
+          name: changes.label,
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            needsKey
+              ? "Adding this key was proposed. The value you sent was not kept: its owner adds the key on the request, then approves it."
+              : "Adding this connection was proposed: it is added once its owner approves it."
+          ),
+        });
+      }
       const keyType = c.get("keyType") as string | undefined;
       const credential = await addCredentialWithKeyUse(
         {
@@ -324,25 +373,25 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       // The gate decides for every caller, like DELETE below: a person
       // changes it directly; an agent's call is a proposal. The proposal never
-      // holds the key: only `replacesKey`, and the person adds the new one on
+      // holds the key: only `needsKey`, and the person adds the new one on
       // the request (`proposals/repair-setup.ts`).
       const { value, ...changes } = parsed.data;
       const label = await credentialLabel(capabilityId, id, acting.userId);
-      const replacesKey = value !== undefined;
+      const needsKey = value !== undefined;
       const perm = await checkPermissionOrPropose({
         userId: acting.userId,
         agentUserId: c.get("agentUserId") as string | undefined,
         workspaceId: null,
         subjectType: "capability",
         action: "update_credential",
-        reasoning: replacesKey
+        reasoning: needsKey
           ? "Replace this credential's key: add the new key on this request, then approve."
           : "Change this credential's settings.",
         data: {
           id,
           credentialId: id,
           capabilityId,
-          replacesKey,
+          needsKey,
           changes,
           ...(label ? { name: label } : {}),
         },
@@ -357,7 +406,7 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
           reviewUrl: perm.reviewUrl,
           message: proposedMessageFor(
             perm.proposalType,
-            replacesKey
+            needsKey
               ? "Replacing this credential's key was proposed. The value you sent was not kept: its owner adds the new key on the request, then approves it."
               : "Changing this credential was proposed: it is applied once its owner approves it."
           ),
