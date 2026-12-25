@@ -252,6 +252,15 @@ export function describeRecount(
     : `Measured again on ${day} across the whole project: counted ${now.value}; the bar is ${COMPARATOR_WORDS[now.comparator]} ${now.threshold}.${was}`;
 }
 
+/** Both numbers of a check a person accepted on a count that was wrong. */
+export function describeKept(
+  before: number,
+  now: MeasureDetail,
+  day: string
+): string {
+  return `Counted again on ${day}: ${now.value}, not ${before}.`;
+}
+
 /** A `detail` a measure returned (the evaluator reads a verb's result). */
 export function isMeasureDetail(v: unknown): v is MeasureDetail {
   return (

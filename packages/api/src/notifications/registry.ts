@@ -624,7 +624,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     /**
      * A goal's counted check read as met while it was not: it had counted one
      * space, not the whole project. The pod counted again and the check no
-     * longer passes; `lines` hold the day and both numbers. The built-in
+     * longer passes; `lines` hold the day and both numbers. One a person had
+     * accepted stays as they decided, and the lines say so. The built-in
      * rule `builtin:recounted-goal-told` sends it, on the fact the recount
      * owes (`services/tracks/goal-recount.ts`); its words are
      * `goal-recount-notice.ts`. A goal already ended is NOT reopened:

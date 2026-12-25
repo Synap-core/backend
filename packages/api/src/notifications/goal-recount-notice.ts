@@ -20,6 +20,7 @@ import {
   goalsHoldingUnread,
 } from "../services/tracks/goal-count-reader.js";
 import {
+  DOES_NOT_PASS,
   readRecounted,
   type RecountedLine,
 } from "../services/tracks/goal-recount-mark.js";
@@ -31,6 +32,23 @@ import {
 /** Lowercase name first: the producer allowlist scans for it. */
 const notificationType = "track.recounted" as const;
 export const GOAL_RECOUNTED_NOTIFICATION_TYPE = notificationType;
+
+/** Where an open goal stands after the lines above it. */
+function openNext(lines: readonly RecountedLine[]): string {
+  const kept = lines.filter((l) => l.keptBy !== undefined).length;
+  if (kept === lines.length) return "Open the goal to change it.";
+  return kept > 0
+    ? "The goal is still open, and so is each check nobody had decided."
+    : "The goal is still open, and so is the check.";
+}
+
+/** One check, in the words of who reads it. `counted`: what they may read. */
+function lineFor(l: RecountedLine, counted: string, to: string): string {
+  if (l.keptBy === undefined) return `“${l.statement}”: ${counted}`;
+  return l.keptBy === to
+    ? `You accepted “${l.statement}”. ${counted} It stays as you decided.`
+    : `“${l.statement}” was accepted. ${counted} It stays as they decided.`;
+}
 
 export const goalRecountedNotice: ReactionNoticeBuilder = async ({
   target,
@@ -66,9 +84,14 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
       trackId: goal.id,
       trackName: goal.name,
       lines: recounted.lines
-        .map(
-          (l) =>
-            `“${l.statement}”: ${unread.has(goalCountKey(count(l))) ? `it does not pass. ${COUNT_WITHHELD}` : l.counted}`
+        .map((l) =>
+          lineFor(
+            l,
+            unread.has(goalCountKey(count(l)))
+              ? `${DOES_NOT_PASS} ${COUNT_WITHHELD}`
+              : l.counted,
+            to
+          )
         )
         .join(" "),
       next:
@@ -76,7 +99,7 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
           ? "The goal stays reached; reopen it if it is not."
           : category === "lost"
             ? "The goal stays closed."
-            : "The goal is still open, and so is the check.",
+            : openNext(recounted.lines),
     },
   };
 };

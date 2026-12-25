@@ -76,6 +76,7 @@ import {
   criterionExhaustedNews,
   listSessionEvaluations,
   recordSessionEvaluation,
+  type EvaluationTx,
   summarizeEvaluations,
   type SessionEvaluationRow,
   type SessionEvaluationSummary,
@@ -141,6 +142,8 @@ export interface EvaluateSessionParams {
     /** The new grade's words (`describeRecount`). */
     said: string;
     now: { passed: boolean; detail: MeasureDetail } | { reason: string };
+    /** `RecordSessionEvaluationParams.inWrite`. */
+    inWrite?: (tx: EvaluationTx) => Promise<string | null>;
   };
   /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
   backfill?: boolean;
@@ -365,7 +368,9 @@ export async function evaluateSession(
       verdict,
       evaluatorKind: c.check.kind,
       ...extra,
-      ...(params.recount ? { recount: true } : {}),
+      ...(params.recount
+        ? { recount: true, inWrite: params.recount.inWrite }
+        : {}),
     });
     if (out.status === "recorded" && out.exhausted) {
       exhausted.push({ criterion: c, by: out.exhaustedBy ?? "attempts" });

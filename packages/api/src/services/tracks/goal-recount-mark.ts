@@ -1,8 +1,6 @@
 /**
- * What the recount leaves on a goal (`project_tracks.metadata.recounted`):
- * when, whether the goal was already reached (it is then never counted
- * again), and the lines its owner is told. Its own file: the notice reads it
- * without loading the recount.
+ * What the recount leaves on a goal (`project_tracks.metadata.recounted`). Its
+ * own file: the notice reads it without loading the recount.
  */
 export const RECOUNTED_KEY = "recounted";
 
@@ -14,13 +12,28 @@ export interface RecountedLine {
   /** The kind or role it counts, and the one status when it counts one. */
   profileSlug: string;
   status?: string;
+  /** Who accepted it: it was left as they decided. */
+  keptBy?: string;
 }
 
 export interface GoalRecounted {
   at: string;
+  /** Told while already reached: that goal is never counted again. */
   reached: boolean;
+  /** What the owner is told. */
   lines: RecountedLine[];
+  /** Written with the corrected grade, and not told yet. */
+  untold: RecountedLine[];
+  /** Accepted checks looked at once ({@link decidedKey}), never changed. */
+  decided: string[];
 }
+
+/** One check and one decision on it: decided anew, it is looked at anew. */
+export const decidedKey = (criterionKey: string, at: string): string =>
+  `${criterionKey}@${at}`;
+
+/** Said in the number's place. */
+export const DOES_NOT_PASS = "It does not pass.";
 
 const isLine = (l: unknown): l is RecountedLine => {
   const r = l as Partial<Record<keyof RecountedLine, unknown>> | null;
@@ -28,19 +41,35 @@ const isLine = (l: unknown): l is RecountedLine => {
     typeof r?.statement === "string" &&
     typeof r.counted === "string" &&
     typeof r.profileSlug === "string" &&
-    (r.status === undefined || typeof r.status === "string")
+    (r.status === undefined || typeof r.status === "string") &&
+    (r.keptBy === undefined || typeof r.keptBy === "string")
   );
 };
 
 /**
- * A line of the first version: one text, its number in it. Read as its
- * statement alone, since what it counted is not recorded.
+ * A line of the first version (`{ text, kept }`): one text, its number in it.
+ * Read as its statement alone, since what it counted is not recorded.
  */
 function oldLine(l: unknown): RecountedLine | null {
-  const statement = typeof l === "string" ? /^“(.*?)”: /.exec(l)?.[1] : null;
-  return statement
-    ? { statement, counted: "it does not pass.", profileSlug: "" }
-    : null;
+  const old = l as { text?: unknown; kept?: unknown } | null;
+  if (typeof old?.text !== "string") return null;
+  const statement = (
+    old.kept === true ? /“(.*?)”(?:\.| was)/ : /^“(.*?)”: /
+  ).exec(old.text)?.[1];
+  if (!statement) return null;
+  return {
+    statement,
+    counted: DOES_NOT_PASS,
+    profileSlug: "",
+    // Who accepted it is not recorded either.
+    ...(old.kept === true ? { keptBy: "" } : {}),
+  };
+}
+
+function readLines(raw: unknown): RecountedLine[] {
+  return Array.isArray(raw)
+    ? raw.flatMap((l: unknown) => (isLine(l) ? [l] : (oldLine(l) ?? [])))
+    : [];
 }
 
 /** The mark a goal's metadata holds, or `null`. Tolerant: stored JSON. */
@@ -52,10 +81,10 @@ export function readRecounted(metadata: unknown): GoalRecounted | null {
   return {
     at: raw.at,
     reached: raw.reached === true,
-    lines: Array.isArray(raw.lines)
-      ? (raw.lines as unknown[]).flatMap((l) =>
-          isLine(l) ? [l] : (oldLine(l) ?? [])
-        )
+    lines: readLines(raw.lines),
+    untold: readLines(raw.untold),
+    decided: Array.isArray(raw.decided)
+      ? raw.decided.filter((k): k is string => typeof k === "string")
       : [],
   };
 }

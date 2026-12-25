@@ -250,6 +250,8 @@ describe("approval writes the GATED stage's subject status", () => {
         gatedStage: "review",
         fromStage: "draft",
         userId: "human-1",
+        // Their yes to this very entry, a finished record included.
+        personsWord: true,
       }),
     ]);
     // The approver is a PERSON: no agent attribution rides on the write, so a

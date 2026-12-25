@@ -144,6 +144,7 @@ export function registerPlaybookStageGateExecutors(): void {
           fromStage:
             typeof gateData?.fromStage === "string" ? gateData.fromStage : null,
           userId,
+          personsWord: true,
         });
         // The gate passed: the stage now RUNS — the stage runner hands it to
         // whoever works it (`enterStage`, never throws).
