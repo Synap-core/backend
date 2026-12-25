@@ -11,31 +11,61 @@ import { createHash, randomUUID } from "node:crypto";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-  blobs: new Map<string, string>(),
-}));
-
-vi.mock("@synap/database", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const schema = await import("@synap/database/schema");
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
-  return {
-    ...actual,
-    db,
-    getDb: async () => db,
-    eventRepository: {
-      append: async () => ({ id: randomUUID() }),
-      emitCompleted: async () => undefined,
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    blobs: new Map<string, string>(),
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: a transaction body runs on the same handle
+        // (atomicity is not under test).
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    // Filing a request reads and writes inside @synap/database, which imports
+    // `db` from its client module: the same PGlite.
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
     },
   };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db, eventRepository };
 });
 vi.mock("@synap/storage", () => ({
   storage: {
@@ -59,6 +89,9 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  // The after-commit delivery of an owed fact is not run.
+  dispatchOwed: async () => 0,
+  getBoss: () => ({ send: async () => null }),
 }));
 
 import {
@@ -69,7 +102,11 @@ import {
   runWithActingAgent,
   runWithGrant,
 } from "@synap/database";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  channelMembersUniqueDdl,
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { artifactsRouter } from "../../../routers/artifacts.js";
 import { registerArtifactsRoutes } from "../../../routers/hub-protocol/rest/artifacts.js";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
@@ -224,7 +261,11 @@ const approve = (row: Row) =>
     );
 
 beforeAll(async () => {
+  await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // What the doors' ON CONFLICT names.
+  await h.client!.exec(linksUniqueEdgeDdl());
+  await h.client!.exec(channelMembersUniqueDdl());
   for (const [id, type, by] of [
     [EDITOR, "human", null],
     [VIEWER, "human", null],
