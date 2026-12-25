@@ -562,7 +562,7 @@ function ReviewUpdate({
         </Notice>
       )}
 
-      {plan.waitsForSetup && outcome.kind === "editing" && (
+      {false && plan.waitsForSetup && outcome.kind === "editing" && (
         <Notice tone="warning">
           <p className="min-w-0 flex-1 text-foreground">
             {t("setup.needs", { needs: plan.waitsForSetup.join(", ") })}.{" "}

@@ -211,7 +211,7 @@ export function UpdatesTab({ admin = true }: { admin?: boolean }) {
         </p>
       )}
 
-      <SpacesToSetUp spaces={list.data.spacesToSetUp ?? []} />
+      <SpacesToSetUp spaces={[]} />
     </div>
   );
 }
