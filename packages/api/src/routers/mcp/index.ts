@@ -21,7 +21,6 @@ import {
   McpError,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { runWithConnectionSpace } from "@synap/database";
 import { loadSkillPackagesFromDisk } from "../hub-protocol/rest/skills.js";
 import { resolveSkillDoor } from "../../services/capability-briefs/resolve-skill-door.js";
 import { resources } from "./resources/index.js";
@@ -501,10 +500,6 @@ export function createMCPServer(
         // What the door does to the caller's arguments is SAID on the reply
         // (`call-notices.ts`): a `limit` the page cap clamped (`limitClamped`).
         // An argument the tool does not take is refused by `tools.execute`.
-        const inConnectionSpace = <T>(fn: () => T): T =>
-          defaultWorkspaceId && args.workspaceId === undefined
-            ? runWithConnectionSpace(defaultWorkspaceId, fn)
-            : fn();
         const { result, notices } = await runWithCallNotices(async () => {
           // Session attribution is resolved SERVER-SIDE in the adapter (derived
           // from the caller's open sessions), so nothing session-shaped is spread
@@ -512,34 +507,32 @@ export function createMCPServer(
           // (derived in `tools.list()`, W-C1) — the handle a run that named no
           // conversation keeps itself together with — and an explicit one always
           // wins.
-          return inConnectionSpace(() =>
-            tools.execute(
-              name,
-              scopedArgs,
-              userId,
-              scopes,
-              sessionUserId,
-              agentUserId,
-              // Service-key confinement — pinned per-request through to the executor.
-              keyType,
-              keyWorkspaceId,
-              toolAccessKeyId
-                ? {
-                    keyId: toolAccessKeyId,
-                    // Related to THIS request, so a streaming transport carries it
-                    // on the call's own response stream. The HTTP door answers
-                    // JSON, which drops it: `synap_load_skill` returns the unlocked
-                    // tools' schemas, and `synap_call_tool` runs them in the same
-                    // turn.
-                    notifyToolsChanged: () =>
-                      extra.sendNotification({
-                        method: "notifications/tools/list_changed",
-                      }),
-                  }
-                : undefined,
-              // Cancelled request / closed connection — long waits stop on it.
-              extra.signal
-            )
+          return tools.execute(
+            name,
+            scopedArgs,
+            userId,
+            scopes,
+            sessionUserId,
+            agentUserId,
+            // Service-key confinement — pinned per-request through to the executor.
+            keyType,
+            keyWorkspaceId,
+            toolAccessKeyId
+              ? {
+                  keyId: toolAccessKeyId,
+                  // Related to THIS request, so a streaming transport carries it
+                  // on the call's own response stream. The HTTP door answers
+                  // JSON, which drops it: `synap_load_skill` returns the unlocked
+                  // tools' schemas, and `synap_call_tool` runs them in the same
+                  // turn.
+                  notifyToolsChanged: () =>
+                    extra.sendNotification({
+                      method: "notifications/tools/list_changed",
+                    }),
+                }
+              : undefined,
+            // Cancelled request / closed connection — long waits stop on it.
+            extra.signal
           );
         });
         const noted = withCallNotices(result, notices);
