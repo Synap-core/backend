@@ -62,8 +62,10 @@ import {
   drizzleSql,
   liveRunStatusWhere,
   playbooks,
+  workspaces,
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
+  openRoomQuestionIds,
   openRoomQuestionConditions,
   isNotSlotCopy,
   setSessionStatus,
@@ -91,8 +93,10 @@ import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
+  WORKSPACE_MEMBERSHIP_MISS,
 } from "../../utils/permission-check.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { projectRoomAsksNow } from "./room-projector.js";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -703,7 +707,24 @@ export async function completeFocusSession(
     ignoreSessionForcePropose: true,
   });
 
-  if ("denied" in perm && perm.denied) {
+  // The pod's own close (a reaper, a sweep) must not leave a session open
+  // forever because its space no longer exists. ONLY that case: in a space that
+  // exists, a removed member stays refused, because the membership rung returns
+  // before the space's governance rules, and the close event reaches its
+  // automations.
+  const orphanedSystemClose =
+    "denied" in perm &&
+    perm.denied &&
+    perm.reason === WORKSPACE_MEMBERSHIP_MISS &&
+    params.actor?.kind === "system" &&
+    !params.agentUserId &&
+    !!session.workspaceId &&
+    !(await db.query.workspaces.findFirst({
+      where: eq(workspaces.id, session.workspaceId),
+      columns: { id: true },
+    }));
+
+  if ("denied" in perm && perm.denied && !orphanedSystemClose) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
   if ("proposalId" in perm) {
@@ -909,13 +930,17 @@ export async function completeFocusSession(
           },
         });
       }
+      // A slot's card closes from the slot (room projector, after commit);
+      // only a question about no slot is closed here. Both are counted.
       if (!roomShared) {
         closedQuestions = (
-          await closeOpenRoomQuestions(tx, {
-            channelId: session.channelId,
-            closed: { reason: "session_ended", at },
-          })
+          await openRoomQuestionIds(tx, { channelId: session.channelId })
         ).length;
+        await closeOpenRoomQuestions(tx, {
+          channelId: session.channelId,
+          slotless: true,
+          closed: { reason: "session_ended", at },
+        });
       }
     }
 
@@ -1200,6 +1225,8 @@ export async function completeFocusSession(
   // (the automation matcher, the unblock reactor, webhooks...), each once.
   // Never throws; what fails stays owed and the sweeper retries it.
   if (closeOwed) await dispatchOwed(closeOwed);
+  // The ended session's slot cards close now, not at the next outbox drain.
+  await projectRoomAsksNow(sessionId);
 
   return {
     session: updated,

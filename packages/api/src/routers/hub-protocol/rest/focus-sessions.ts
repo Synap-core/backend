@@ -295,7 +295,6 @@ import {
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
 import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
-import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -942,6 +941,8 @@ const AnswerOutputBodySchema = z
     // redacted at the door, never `z.custom` (see `ask` above).
     value: AskAnswerValueSchema.optional(),
     askFingerprint: z.string().min(1).max(64).optional(),
+    // The `askVersion` of the card answered (absent there = 1).
+    askVersion: z.number().int().positive().optional(),
     // A secret answer: the agent `provideOptions` named as the reader.
     expectedGranteeId: z.string().min(1).max(200).optional(),
     // A secret answer: the reads the person picked (`once` | `session`).
@@ -1625,7 +1626,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "`focus_session.slot_answered.completed`. Refused (403) for an agent key. " +
       "A slot with a typed `ask` takes `value` (validated against it; 400 " +
       "`ask_invalid:` when it does not fit, 409 `ask_changed:` when " +
-      "`askFingerprint` no longer matches the slot's ask). `confirmRelayed` " +
+      "`askFingerprint` no longer matches the slot's ask, or `askVersion` " +
+      "(the card's version, 1 when it has none) the slot's). `confirmRelayed` " +
       "confirms the relay waiting on the slot (`pendingRelay`) as the " +
       'person\'s answer; `rejectRelayed` ("Not what I said") drops what an ' +
       "agent relayed and gives the question back — on a slot, or on a " +
@@ -3798,15 +3800,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             })
           : undefined;
 
-      if (patch.expectedOutputs !== undefined) {
-        await postRoomAskCards({
-          sessionId: id,
-          before: (existing.expectedOutputs ?? []) as ExpectedOutput[],
-          after: (set.expectedOutputs ?? []) as ExpectedOutput[],
-          agentUserId,
-        });
-      }
-
       await dispatchNeedsYou(needsYou);
 
       // What the session still owes — the SAME loader the MCP
@@ -5383,6 +5376,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         text: parsed.data.text,
         value: parsed.data.value,
         askFingerprint: parsed.data.askFingerprint,
+        askVersion: parsed.data.askVersion,
         expectedGranteeId: parsed.data.expectedGranteeId,
         secretUses: parsed.data.secretUses,
         confirmRelayed: parsed.data.confirmRelayed,

@@ -201,13 +201,20 @@ export class ViewRepository extends BaseRepository<
   }
 
   /**
-   * Delete a view
-   * Emits: views.delete.completed
+   * Deletes the view `id` owned by `ownerUserId` (emits
+   * `views.delete.completed`). `actorUserId` (default: the owner) is who the
+   * event names: a caller the router already allowed to delete someone else's
+   * row (a project admin, for its board) passes itself.
    */
-  async delete(id: string, userId: string, echo?: EchoReceipt): Promise<void> {
+  async delete(
+    id: string,
+    ownerUserId: string,
+    actorUserId: string = ownerUserId,
+    echo?: EchoReceipt
+  ): Promise<void> {
     const result = await this.db
       .delete(views)
-      .where(and(eq(views.id, id), eq(views.userId, userId)))
+      .where(and(eq(views.id, id), eq(views.userId, ownerUserId)))
       .returning({ id: views.id, workspaceId: views.workspaceId });
 
     if (result.length === 0) {
@@ -219,7 +226,7 @@ export class ViewRepository extends BaseRepository<
     await this.emitCompleted(
       "delete",
       { id, workspaceId: result[0]!.workspaceId },
-      userId,
+      actorUserId,
       echo
     );
   }

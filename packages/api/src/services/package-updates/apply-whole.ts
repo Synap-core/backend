@@ -69,7 +69,11 @@ import {
   applyItemChoices,
   archiveItemChoices,
   schedulesLeftOn,
+  answeredItems,
   assertItemChoices,
+  assertMovable,
+  assertShown,
+  itemsWaiting,
   choicesMoved,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
@@ -88,7 +92,7 @@ import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges" | "acceptItems"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems" | "shownItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -314,6 +318,7 @@ async function applyUnderLock(
       return read;
     };
     const waiting = await readItems();
+    assertShown(input);
     assertItemChoices(ids, waiting);
     // Every space's ticks together: two may ask for the same place.
     await assertWidenable(
@@ -321,6 +326,7 @@ async function applyUnderLock(
       waiting.flatMap(({ items }) => items.reach),
       new Set(ids)
     );
+    await assertMovable(userId, waiting, new Set(ids));
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -331,13 +337,30 @@ async function applyUnderLock(
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.
-    if (input.acceptItems)
-      warnings.push(
-        ...(await applyItemChoices({
-          userId,
-          ids,
-          spaces: await readItems(),
-        }))
+    let stayed: ReadonlySet<string> = new Set();
+    if (input.acceptItems) {
+      const made = await applyItemChoices({
+        userId,
+        ids,
+        // Only what was on their page is answered.
+        spaces: (await readItems()).map((s) => ({
+          ...s,
+          items: answeredItems(s.items, input),
+        })),
+      });
+      warnings.push(...made.warnings);
+      stayed = made.stayed;
+    }
+    /**
+     * Did their page show every question this space still has? A move that was
+     * refused as it was made is one again.
+     */
+    const answersAll = (workspaceId: string) =>
+      !stayed.has(workspaceId) &&
+      waiting.every(
+        (s) =>
+          s.workspaceId !== workspaceId ||
+          itemsWaiting(s.items, input).length === 0
       );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
@@ -352,7 +375,9 @@ async function applyUnderLock(
             slug: pkg.slug,
             workspaceId,
             itemChoicesMade:
-              input.acceptItems !== undefined && shown(workspaceId),
+              input.acceptItems !== undefined &&
+              shown(workspaceId) &&
+              answersAll(workspaceId),
           }
         );
         if (reply.warning) warnings.push(reply.warning);
@@ -392,6 +417,7 @@ async function applyUnderLock(
             { slug: pkg.slug, containerIds: pkg.containerIds },
           ])
         : [];
+    assertShown(input);
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
     await assertWidenable(userId, reach, ticked);
@@ -400,7 +426,12 @@ async function applyUnderLock(
       reach,
       ticked
     );
-    await answerMissingAutomations(reach, ticked);
+    // Only what was on their page is answered; the rest stays a question.
+    const seen = new Set([...(input.shownItems ?? []), ...ticked]);
+    await answerMissingAutomations(
+      reach.filter((r) => seen.has(r.id)),
+      ticked
+    );
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
@@ -592,6 +623,7 @@ async function fileSpaceUpdate(
           installedVersion: pkg.installedVersion,
           targetVersion: expectedVersion,
           body: body as unknown as Record<string, unknown>,
+          anyReader: true,
         });
     const filed = await proposeTemplateApply({
       userId,

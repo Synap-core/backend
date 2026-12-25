@@ -891,6 +891,7 @@ export const sendMessageProcedure = protectedProcedure
       if (
         roomChoice &&
         ownerReply?.status !== "answered" &&
+        ownerReply?.status !== "ask_revised" &&
         !(ownerReply?.status === "no_open_question" && ownerReply.woke) &&
         !anchoredComment?.decision.trigger &&
         !captureTurn

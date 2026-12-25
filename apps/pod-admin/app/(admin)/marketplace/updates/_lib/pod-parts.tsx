@@ -18,7 +18,7 @@ import type {
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { ChoiceBoxes } from "./choice-boxes";
 import { en, fr } from "./copy";
-import { updateFailureOf } from "./updates-model";
+import { typedRefusalWhyOf, updateFailureOf } from "./updates-model";
 import { useAnswerPart } from "./use-package-updates";
 
 const CATALOGS = { en, fr };
@@ -43,9 +43,12 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
       );
     } catch (err) {
       setSaid(
-        t(
-          updateFailureOf(err) === "conflict" ? "parts.changed" : "parts.failed"
-        )
+        typedRefusalWhyOf(err) ??
+          t(
+            updateFailureOf(err) === "conflict"
+              ? "parts.changed"
+              : "parts.failed"
+          )
       );
     }
   }

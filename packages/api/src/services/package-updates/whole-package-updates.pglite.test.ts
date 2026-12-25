@@ -233,7 +233,7 @@ import {
   readTemplateItems,
 } from "../template-apply/template-items.js";
 import { buildProposalChanges } from "../../routers/proposals/changes.js";
-import { applyPackageUpdate } from "./apply.js";
+import { applyPackageUpdate as applySent } from "./apply.js";
 import { refusalReasonOf } from "./refusals.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPackageUpdateExecutors } from "../../routers/proposals/executors/package-update.js";
@@ -318,6 +318,19 @@ async function seedCapability(id: string, templateKey: string, hash: string) {
 
 const person = (): Context =>
   ({ db, authenticated: true, userId: OWNER }) as unknown as Context;
+/** As their page sends it: with a list of ticks goes what it showed. */
+const applyPackageUpdate: typeof applySent = async (ctx, input) => {
+  if (!input.acceptItems || input.shownItems) return applySent(ctx, input);
+  const plan = await getPackageUpdatePlan(input.slug, {
+    userId: ctx.userId as string,
+  });
+  return applySent(ctx, {
+    ...input,
+    shownItems: [plan, ...(plan.spaces ?? [])].flatMap((p) =>
+      (p.choices ?? []).map((c) => c.id)
+    ),
+  });
+};
 const agent = (): Context =>
   ({ ...person(), agentUserId: randomUUID() }) as unknown as Context;
 
@@ -982,10 +995,20 @@ describe("the names a person takes", () => {
 
   it("the template failing after the renames: the same ticks go through again", async () => {
     const ids = (await choices()).map((c) => c.id);
+    // One page, sent twice: what it showed is the same both times.
+    const sent = {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: ids,
+      shownItems: ids,
+    };
     h.installFails = true;
-    await expect(update(ids)).rejects.toThrow(/could not be applied/);
+    await expect(applySent(person(), sent)).rejects.toThrow(
+      /could not be applied/
+    );
     h.installFails = false;
-    await update(ids);
+    await applySent(person(), sent);
     expect(await names()).toEqual(NEW);
     expect(h.installCalls).toHaveLength(1);
   });
@@ -1053,6 +1076,20 @@ describe("the names a person takes", () => {
       },
     ];
     expect(await update([])).not.toHaveProperty("warning");
+  });
+
+  it("a yes that does not say what was shown turns nothing into a no", async () => {
+    const before = await choices();
+    await applySent(person(), {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: [],
+    });
+    expect(await choices()).toEqual(before);
+    // The same from a page that shows them all: remembered, and folded.
+    await update([]);
+    expect((await choices()).every((c) => c.saidNo && !c.suggested)).toBe(true);
   });
 
   it("an agent may not take them", async () => {

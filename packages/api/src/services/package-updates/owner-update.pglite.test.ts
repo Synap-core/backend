@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
     layerTwoFails: null as string | null,
+    /** Why the pod would refuse a move, by what is left behind. */
+    refusesMove: null as null | ((leave: string[]) => string | null),
     locks: new Map<string, Promise<unknown>>(),
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -119,6 +121,16 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
     return {};
   },
 }));
+vi.mock("../move-to-space.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../move-to-space.js")>();
+  return {
+    ...actual,
+    moveOutlook: async (input: { leave?: string[] }) =>
+      h.refusesMove
+        ? { refused: h.refusesMove(input.leave ?? []), warnings: [] }
+        : actual.moveOutlook(input as never),
+  };
+});
 vi.mock("../../utils/tier-check.js", () => ({
   assertPackageTierAccess: async () => undefined,
 }));
@@ -146,7 +158,7 @@ import {
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
-  applyOwnSpaceUpdate,
+  applyOwnSpaceUpdate as applySent,
   getOwnSpaceUpdatePlan,
   sayNotNow,
   skipOwnSpaceUpdate,
@@ -158,6 +170,7 @@ import {
   ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
+import { applyWholeUpdateAsPerson } from "./apply-whole.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
@@ -248,8 +261,9 @@ beforeEach(async () => {
   h.pending = [];
   h.ran.length = 0;
   h.layerTwoFails = null;
+  h.refusesMove = null;
   await h.client!.exec(
-    `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
+    `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from playbook_automations; delete from automations; delete from playbooks; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
   );
   for (const id of [ANN, BOB, EVE])
     await q(
@@ -312,6 +326,18 @@ beforeEach(async () => {
 
 const as = (userId: string) => ({ userId });
 const at = { workspaceId: MINE, slug: "crm" };
+/** As their page sends it: with a list of ticks goes what it showed. */
+const applyOwnSpaceUpdate: typeof applySent = async (ctx, input) => {
+  const shownItems =
+    input.acceptItems && !input.shownItems
+      ? await getOwnSpaceUpdatePlan(ctx, input).then(
+          (plan) =>
+            plan.spaces!.flatMap((s) => (s.choices ?? []).map((c) => c.id)),
+          () => undefined
+        )
+      : input.shownItems;
+  return applySent(ctx, { ...input, ...(shownItems ? { shownItems } : {}) });
+};
 const accept = (userId = ANN) =>
   applyOwnSpaceUpdate(as(userId), {
     ...at,
@@ -741,7 +767,10 @@ describe("the owner of a space accepts its update", () => {
       "item:4",
     ])
       expect(() =>
-        assertItemChoices([id], [{ workspaceId: MINE, items: split.items }])
+        assertItemChoices(
+          [id],
+          [{ workspaceId: MINE, packageSlug: "crm", items: split.items }]
+        )
       ).toThrow(/can no longer be made/);
   });
 
@@ -1711,10 +1740,15 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
         [randomUUID(), ANN]
       );
+      // Another tick beside it, that would be written first.
+      await setRecord({}, [templateItemKey.field("deal", "budget")]);
+      const field = (await owners()).find(
+        (c) => c.label === 'Field "Budget" (Deal)'
+      )!;
       const before = await q(`select settings from workspaces where id = $1`, [
         MINE,
       ]);
-      await expect(answers([id])).rejects.toThrow(/can't be opened/);
+      await expect(answers([id, field.id])).rejects.toThrow(/can't be opened/);
       expect(await reach()).toEqual(HOME);
       expect((await mine()).fields).toEqual([]);
       expect(
@@ -2221,5 +2255,788 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       ).toBe(0);
       expect(await nos()).toEqual(old);
     });
+  });
+
+  describe("only what their page showed is answered", () => {
+    const FIELD = 'Field "Budget" (Deal)';
+    const VIEW = 'View "All deals"';
+    beforeEach(async () => {
+      await setRecord({}, [
+        templateItemKey.field("deal", "budget"),
+        templateItemKey.view("All deals"),
+      ]);
+      await release("h-2", { about: "One" });
+    });
+    const page = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+        (s) => s.choices ?? []
+      );
+    const boxOf = async (label: string) =>
+      (await page()).find((c) => c.label === label)!;
+    const sent = (more: object, expectedVersion = "h-2") =>
+      applySent(as(ANN), { ...at, expectedVersion, ...more });
+
+    it.each(["the admin has not answered", "the admin said yes"])(
+      "a yes with no list, while there are choices for them, is not recorded (%s)",
+      async (when) => {
+        expect((await part())!.lines).not.toEqual([]);
+        if (when === "the admin said yes") await say([]);
+        await expect(sent({})).rejects.toMatchObject({
+          message:
+            "Reload the page: there are choices for you. Nothing was written.",
+          cause: { reasonCode: "PAGE_OUT_OF_DATE" },
+        });
+        expect(
+          (await getOwnSpaceUpdatePlan(as(ANN), at)).answered
+        ).not.toHaveProperty("owner");
+        if (when === "the admin has not answered") await say([]);
+        expect(await offered()).toBe(true);
+        expect((await page()).map((c) => c.saidNo ?? false)).toEqual([
+          false,
+          false,
+        ]);
+        expect(await about()).toBeNull();
+      }
+    );
+
+    it("a box that came after their page is no no of theirs: it is asked, and the update waits for it", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await say([]);
+      const answer = await sent({ acceptItems: [], shownItems: [field.id] });
+      expect(answer).toMatchObject({
+        warning: expect.stringContaining(
+          "Reload the page: there are new choices for you."
+        ),
+      });
+      expect(await offered()).toBe(true);
+      // Their page leads back to the boxes while their yes is not recorded.
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).answered
+      ).not.toHaveProperty("owner");
+      expect(await boxOf(VIEW)).not.toHaveProperty("saidNo");
+      expect(await boxOf(FIELD)).toMatchObject({ saidNo: true });
+      await sent({ acceptItems: [], shownItems: [view.id] });
+      expect(await offered()).toBe(false);
+    });
+
+    it("ticks with no word of what was shown: written, and nothing else is a no", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await sent({ acceptItems: [view.id] });
+      expect((await mine()).views).toEqual(["All deals"]);
+      expect(await boxOf(FIELD)).toMatchObject({ id: field.id });
+      expect(await boxOf(FIELD)).not.toHaveProperty("saidNo");
+      expect(await offered()).toBe(true);
+    });
+
+    it("a tick that was not on the page: refused, nothing written", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await expect(
+        sent({ acceptItems: [view.id], shownItems: [field.id] })
+      ).rejects.toMatchObject({ cause: { reasonCode: "PAGE_OUT_OF_DATE" } });
+      expect((await mine()).views).toEqual([]);
+    });
+  });
+
+  describe("what waits for a person is a box on their page", () => {
+    /** An automation of Ann's that runs that playbook, in its space. */
+    const runs = async (playbook: string, name = "My recap", at = THEIRS) => {
+      const id = randomUUID();
+      await q(
+        `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,$4,'cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active','{}'::jsonb)`,
+        [id, at, ANN, name]
+      );
+      if (at === THEIRS)
+        await q(
+          `insert into playbook_automations (id, playbook_id, automation_id) values ($1,$2,$3)`,
+          [randomUUID(), playbook, id]
+        );
+      return id;
+    };
+    /**
+     * "Run it", of the template "other", is now part of this one. The pod's
+     * own move door answers: Ann writes in its space, unless `seat` is false.
+     */
+    const movesHere = async (
+      o: { automations?: string[]; seat?: boolean } = {}
+    ) => {
+      const playbook = randomUUID();
+      if (o.seat !== false)
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+          [randomUUID(), THEIRS, ANN]
+        );
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Run it','g','active','is-agent',$4::jsonb)`,
+        [
+          playbook,
+          THEIRS,
+          BOB,
+          // As an install stamps it: without a baseline it is no template's.
+          JSON.stringify({
+            marketSource: {
+              packageSlug: "other",
+              packageVersion: "h-1",
+              installedAt: "2026-09-01T00:00:00.000Z",
+              baseline: { name: "Run it", goalTemplate: "g" },
+            },
+          }),
+        ]
+      );
+      const own: string[] = [];
+      for (const name of o.automations ?? [])
+        own.push(await runs(playbook, name));
+      publish(IN_THE_SPACE, {
+        playbooks: [{ name: "Run it", goalTemplate: "g", movedFrom: "other" }],
+      });
+      // The pod finds it there: else every case below would prove nothing.
+      const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+      expect(
+        items.moves.map((m) => [m.rowId, m.own.length, m.refused === null])
+      ).toEqual([[playbook, own.length, o.seat !== false]]);
+      return {
+        playbook,
+        own,
+        move: `move:playbook:${playbook}`,
+        carry: own.map((id) => `carry:automation:${id}`),
+      };
+    };
+    type Moves = Awaited<ReturnType<typeof movesHere>>;
+    const homes = async () =>
+      Object.fromEntries(
+        (
+          await q<{ id: string; workspace_id: string }>(
+            `select id, workspace_id from playbooks where name = 'Run it' union all select id, workspace_id from automations where id in (select automation_id from playbook_automations)`
+          )
+        ).map((x) => [x.id, x.workspace_id === MINE ? "here" : "there"])
+      );
+    const field = templateItemKey.field("deal", "budget");
+    const STATES: Record<string, () => Promise<Moves | void>> = {
+      "nothing to choose": async () => undefined,
+      "a removed field": async () => void (await setRecord({ [field]: "" })),
+      "a field that may be removed": async () =>
+        void (await setRecord({}, [field])),
+      "a view that may be removed": async () =>
+        void (await setRecord({}, [templateItemKey.view("All deals")])),
+      "a move": () => movesHere(),
+      "a move the pod refuses": () => movesHere({ seat: false }),
+      "a move and their automation": () =>
+        movesHere({ automations: ["My recap"] }),
+      "a move whose automation cannot come": async () => {
+        // Ann has one of that name here already.
+        await runs("", "My recap", MINE);
+        const moves = await movesHere({ automations: ["My recap"] });
+        const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+        expect(items.moves[0]!.own[0]!.refused).toContain("My recap");
+        return moves;
+      },
+      "a field and a move the pod refuses": async () => {
+        await setRecord({}, [field]);
+        return movesHere({ seat: false });
+      },
+      ...Object.fromEntries(
+        Object.entries(TOUCHED).map(([name, t]) => [
+          name,
+          async () => {
+            await t.touch();
+            await release("h-2", { ...t.says, about: "One" });
+          },
+        ])
+      ),
+    };
+    type Sent = { acceptItems?: string[]; shownItems?: string[] };
+    const pages = {
+      "the owner's page": {
+        reader: async () => undefined,
+        boxes: async () =>
+          (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+            (s) => s.choices!
+          ),
+        yes: (sent: Sent) =>
+          applySent(as(ANN), { ...at, expectedVersion: "h-2", ...sent }),
+        // Theirs is done: landed, or only a pod admin's answer is missing.
+        done: async () =>
+          !(await offered()) ||
+          !!(await getOwnSpaceUpdatePlan(as(ANN), at)).answered?.owner,
+      },
+      "the whole-space page": {
+        // Its doors are a pod admin's alone.
+        reader: () =>
+          q(
+            `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+            [randomUUID(), POD, ANN]
+          ),
+        boxes: async () =>
+          (await getPackageUpdatePlan("crm", { userId: ANN })).spaces!.find(
+            (s) => s.workspaceId === MINE
+          )!.choices!,
+        yes: async (sent: Sent) =>
+          applyWholeUpdateAsPerson(
+            ANN,
+            (await listSpacePackages()).find((p) => p.slug === "crm")!,
+            { expectedVersion: "h-2", ...sent } as never
+          ),
+        done: async () => !(await offered()),
+      },
+    };
+    const YES: Record<string, (ids: string[]) => Sent | null> = {
+      "with every box shown": (ids) => ({ acceptItems: [], shownItems: ids }),
+      "with the first box alone": (ids) => ({
+        acceptItems: [],
+        shownItems: ids.slice(0, 1),
+      }),
+      "with no box shown": () => ({ acceptItems: [], shownItems: [] }),
+      "with no list": () => ({}),
+      "with every box ticked": (ids) => ({ acceptItems: ids, shownItems: ids }),
+      ...Object.fromEntries(
+        [0, 1, 2].map((n) => [
+          `with box ${n + 1} ticked alone`,
+          (ids: string[]) =>
+            ids[n] ? { acceptItems: [ids[n]!], shownItems: ids } : null,
+        ])
+      ),
+    };
+
+    describe.each(Object.entries(pages))("%s", (_page, page) => {
+      describe.each(Object.entries(STATES))("%s", (_state, make) => {
+        it.each(Object.entries(YES))(
+          "a yes %s is done, or leaves a box",
+          async (_yes, send) => {
+            await page.reader();
+            const moves = await make();
+            const before = await page.boxes();
+            expect(before.length).toBeLessThan(4); // each is ticked alone
+            const sent = send(before.map((c) => c.id));
+            if (!sent) return;
+            const told = await page.yes(sent).then(
+              (r) => ("warning" in r ? r.warning : undefined) ?? "",
+              (err: Error) => {
+                // The one refusal there is: they were shown no box to answer.
+                expect(err.message).toMatch(/^Reload the page/);
+                return err.message;
+              }
+            );
+            const done = await page.done();
+            const open = done
+              ? []
+              : (await page.boxes()).filter((c) => !c.saidNo);
+            expect({ told, done, open: open.length > 0 }).toMatchObject(
+              done ? { done: true } : { done: false, open: true }
+            );
+            if (/choices? for you|for your choice/.test(told))
+              expect(open).not.toEqual([]);
+            // Only what they ticked came here.
+            const here = (id: string) => sent.acceptItems?.includes(id);
+            if (moves)
+              expect(await homes()).toEqual({
+                [moves.playbook]: here(moves.move) ? "here" : "there",
+                ...Object.fromEntries(
+                  moves.own.map((id, n) => [
+                    id,
+                    here(moves.move) && here(moves.carry[n]!)
+                      ? "here"
+                      : "there",
+                  ])
+                ),
+              });
+            // Every box was answered: nothing is left to ask.
+            if (sent.shownItems?.length === before.length)
+              expect(done).toBe(true);
+          }
+        );
+      });
+
+      const said = async () =>
+        JSON.stringify(
+          await q(
+            `select settings->'template' as t from workspaces where id = $1`,
+            [MINE]
+          )
+        );
+      /** The template also gave the view a new name: a second choice to write. */
+      const alsoRenames = async () => {
+        await q(
+          `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Deals','table','{"installedByPackage":"crm","nameFromTemplate":"Deals"}'::jsonb)`,
+          [randomUUID(), MINE, ANN]
+        );
+        publish(
+          {
+            ...IN_THE_SPACE,
+            views: [{ ...IN_THE_SPACE.views[0]!, formerNames: ["Deals"] }],
+          },
+          {
+            playbooks: [
+              { name: "Run it", goalTemplate: "g", movedFrom: "other" },
+            ],
+          }
+        );
+        const ids = (await page.boxes()).map((c) => c.id);
+        expect(ids.filter((id) => id.startsWith("name:view:"))).toHaveLength(1);
+        return ids;
+      };
+
+      it("an automation added after their page was drawn stays, and is no no of theirs", async () => {
+        await page.reader();
+        const { playbook, move } = await movesHere();
+        const shownItems = (await page.boxes()).map((c) => c.id);
+        const late = await runs(playbook);
+        await page.yes({ acceptItems: [move], shownItems });
+        expect(await homes()).toEqual({ [playbook]: "here", [late]: "there" });
+        expect(await said()).not.toContain(late);
+        expect(await page.done()).toBe(true);
+      });
+
+      it("a move the pod would refuse as it was ticked: nothing is written", async () => {
+        await page.reader();
+        // Each automation alone may come, not both.
+        h.refusesMove = (leave) => (leave.length ? null : "Not both.");
+        const { playbook, own } = await movesHere({
+          automations: ["My recap", "My notes"],
+        });
+        const ids = await alsoRenames();
+        expect(ids).toHaveLength(4);
+        await expect(
+          page.yes({ acceptItems: ids, shownItems: ids })
+        ).rejects.toMatchObject({
+          message: expect.stringMatching(/Not both\. Nothing was written/),
+          // The code the page shows the sentence for.
+          cause: { reasonCode: "CANNOT_OPEN" },
+        });
+        expect((await mine()).views).toEqual(["Deals"]);
+        expect(Object.values(await homes())).toEqual([
+          "there",
+          "there",
+          "there",
+        ]);
+        expect(own).toHaveLength(2);
+        expect(playbook).toBeTruthy();
+      });
+
+      it.each([true, false])(
+        "a move refused only when it is made: the rest is written, both are said, and it stays offered while it can come (%s)",
+        async (possible) => {
+          await page.reader();
+          // The look before said yes; one of that name came here since.
+          h.refusesMove = () => null;
+          const moves = await movesHere({ automations: ["My recap"] });
+          await runs("", "My recap", MINE);
+          const ids = await alsoRenames();
+          const { warning } = (await page.yes({
+            acceptItems: ids,
+            shownItems: ids,
+          })) as { warning?: string };
+          expect(warning).toMatch(
+            /"Run it" did not come here, and stays in Space of other: .*The other changes you ticked were made\./
+          );
+          expect((await mine()).views).toEqual(["All deals"]);
+          expect(Object.values(await homes())).toEqual(["there", "there"]);
+          // They said yes to it: it is asked again, and then it comes.
+          expect(await page.done()).toBe(false);
+          if (!possible) {
+            // Refused for good: no box, and nothing waits on it.
+            h.refusesMove = () => "Not now.";
+            expect(await page.boxes()).toEqual([]);
+            await page.yes({ acceptItems: [], shownItems: [] });
+            expect(Object.values(await homes())).toEqual(["there", "there"]);
+            expect(await page.done()).toBe(true);
+            return;
+          }
+          h.refusesMove = null;
+          const again = await page.boxes();
+          expect(again.map((c) => [c.id, c.saidNo ?? false])).toEqual([
+            [moves.move, false],
+          ]);
+          await page.yes({
+            acceptItems: [moves.move],
+            shownItems: [moves.move],
+          });
+          expect(await homes()).toEqual({
+            [moves.playbook]: "here",
+            [moves.own[0]!]: "there",
+          });
+          expect(await page.done()).toBe(true);
+        }
+      );
+
+      it("a move the pod refuses draws no box, and is still told", async () => {
+        await page.reader();
+        await STATES["a move the pod refuses"]!();
+        expect((await page.boxes()).map((c) => c.id)).not.toContainEqual(
+          expect.stringMatching(/^move:/)
+        );
+        const plan =
+          page === pages["the owner's page"]
+            ? await getOwnSpaceUpdatePlan(as(ANN), at)
+            : await getPackageUpdatePlan("crm", { userId: ANN });
+        expect(JSON.stringify(plan.spaces)).toContain(
+          "only somebody of that space can move it"
+        );
+        const told = (await page.yes({})) as { warning?: string };
+        // One without a page says it too; the owner read it on theirs.
+        if (page === pages["the whole-space page"])
+          expect(told.warning).toContain("cannot come from another space");
+        expect(await page.done()).toBe(true);
+      });
+    });
+
+    describe.each(Object.entries(STATES))(
+      "a pod admin's page: %s",
+      (_state, make) => {
+        it.each([true, false])(
+          "it lists only what they can answer (boxes shown: %s)",
+          async (all) => {
+            await make();
+            const waits = await part();
+            if (!waits) return;
+            expect(
+              waits.lines.length + (waits.choices ?? []).length
+            ).toBeGreaterThan(0);
+            await say([], "yes", all ? undefined : []);
+            const left = await part();
+            if (all) expect(left).toBeUndefined();
+            else if (left)
+              expect((left.choices ?? []).filter((c) => !c.saidNo)).not.toEqual(
+                []
+              );
+          }
+        );
+      }
+    );
+  });
+
+  it("a record change that retires a type is on nobody's page, and holds no update", async () => {
+    await setRecord({});
+    await release("h-2", { about: "One" });
+    h.pending = [
+      {
+        opKey: "retire",
+        description: "Old notes become notes",
+        affected: 3,
+        destructive: true,
+      },
+    ];
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(JSON.stringify([plan, await part()])).not.toContain("Old notes");
+    await own("h-2");
+    await say([]);
+    expect(h.ran).toEqual([]);
+    expect(await offered()).toBe(false);
+  });
+
+  it("nothing an admin gets back holds a word of the private space", async () => {
+    const PRIVATE = ["Our own label", "Our own text", "Our quiet board"];
+    await setRecord({
+      [templateItemKey.field("offer", "terms")]: "",
+      [templateItemKey.about("offer")]: "One",
+    });
+    await q(
+      `update property_defs set constraints = '{"enum":["draft"],"enumOptions":[{"key":"draft","label":"Our own label"}]}'::jsonb where id = $1`,
+      [STATUS]
+    );
+    await q(
+      `update profiles set ui_hints = ui_hints || '{"description":"Our own text"}'::jsonb where id = $1`,
+      [OFFER]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Our quiet board','table')`,
+      [randomUUID(), MINE, ANN]
+    );
+    const renamed = async () => {
+      await release("h-2", { label: "Sketch", terms: "Terms", about: "Two" });
+      const entry = h.catalog.get("crm") as {
+        workspaceDefinition: { profiles: Array<Record<string, unknown>> };
+      };
+      for (const p of entry.workspaceDefinition.profiles)
+        if (p.slug === "offer")
+          Object.assign(p, { displayName: "Proposal", formerNames: ["Offer"] });
+    };
+    await renamed();
+    const alone = await part();
+    // Their own type has the very name the shared one would take.
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'our-proposal','Proposal','workspace',$2,$3,'kind','workspace',true,'{}'::jsonb)`,
+      [randomUUID(), MINE, ANN]
+    );
+    const beside = await part();
+    expect(beside!.choices!.map((c) => c.label)).toContain(
+      'Kind "Offer" becomes "Proposal"'
+    );
+    // Not told apart, by any word.
+    expect(beside!.choices!.map((c) => [c.label, c.note])).toEqual(
+      alone!.choices!.map((c) => [c.label, c.note])
+    );
+    await own("h-2");
+    const said = [
+      alone,
+      beside,
+      await listPackageUpdates({ userId: BOB }),
+      await say([]),
+      await q(`select title, body from notifications where user_id = $1`, [
+        BOB,
+      ]),
+    ];
+    const all = JSON.stringify(said);
+    for (const hidden of [
+      ...PRIVATE,
+      "Space of crm",
+      "our-proposal",
+      MINE,
+      ANN,
+    ])
+      expect(all).not.toContain(hidden);
+    expect(all).not.toMatch(/already a type/i);
+  });
+});
+
+describe("an item that waits in a space the reader is not in", () => {
+  const [AWAY, POD, CAT] = [randomUUID(), randomUUID(), randomUUID()];
+  /** What a person of that space wrote, and its ids. */
+  const HIDDEN = ["Quiet room", "Our own plan", AWAY];
+  /** As an install stamps it: without a baseline it is no template's. */
+  const INSTALLED = JSON.stringify({
+    marketSource: {
+      packageSlug: "away",
+      key: "run-it",
+      packageVersion: "h-1",
+      installedAt: "2026-09-01T00:00:00.000Z",
+      baseline: { name: "Run it", goalTemplate: "g" },
+    },
+  });
+  const ITEMS = {
+    playbooks: [
+      { name: "Run it", key: "run-it", goalTemplate: "g", movedFrom: "away" },
+    ],
+    views: [
+      ...IN_THE_SPACE.views,
+      { name: "Run board", type: "table", movedFrom: "away" },
+    ],
+  };
+  beforeEach(async () => {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'P','human') on conflict do nothing`,
+      [CAT, `${CAT}@x.test`]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+      [POD, BOB]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Quiet room',$2,'away','{"packageSlug":"away"}'::jsonb)`,
+      [AWAY, CAT]
+    );
+    for (const [space, user, role] of [
+      [POD, BOB, "admin"],
+      [AWAY, CAT, "owner"],
+    ])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), space, user, role]
+      );
+    await q(`delete from playbooks where workspace_id = $1`, [AWAY]);
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our own plan','g','active','is-agent',$4::jsonb)`,
+      [randomUUID(), AWAY, CAT, INSTALLED]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Run board','table')`,
+      [randomUUID(), AWAY, CAT]
+    );
+    publish({ ...FOR_EVERY_SPACE, views: ITEMS.views }, ITEMS);
+    // The pod finds both there: else nothing below would prove a word.
+    const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+    expect([items.moves.length, items.doubles.length]).toEqual([1, 1]);
+  });
+  const seat = (user: string, space = AWAY, role = "editor") =>
+    q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), space, user, role]
+    );
+  /** The whole-space page and its yes are a pod admin's alone. */
+  const admin = () => seat(ANN, POD, "admin");
+  const noNames = (read: unknown) => {
+    const all = JSON.stringify(read);
+    expect(HIDDEN.filter((word) => all.includes(word))).toEqual([]);
+  };
+  const wholePage = () => getPackageUpdatePlan("crm", { userId: ANN });
+  const wholeYes = async (sent: object) => {
+    const { applyWholeUpdateAsPerson: apply } =
+      await import("./apply-whole.js");
+    return apply(
+      ANN,
+      (await listSpacePackages()).find((p) => p.slug === "crm")!,
+      { expectedVersion: "h-2", ...sent } as never
+    );
+  };
+  const saved = () =>
+    q(`select settings from workspaces where id = $1`, [MINE]);
+
+  it("the owner's page says it neutrally", async () => {
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    noNames(plan);
+    expect(JSON.stringify(plan)).toContain("a space you are not in");
+    expect(JSON.stringify(plan)).toContain("Run it");
+  });
+  it("the page of the whole space says it neutrally", async () => {
+    await admin();
+    const plan = await wholePage();
+    noNames(plan);
+    expect(JSON.stringify(plan)).toContain("a space you are not in");
+  });
+  it("the owner's receipt", async () => {
+    noNames(await accept());
+    noNames(await saved());
+  });
+  it.each([
+    ["with a list", { acceptItems: [], shownItems: [] }],
+    ["without a list", {}],
+  ])("the receipt of the whole space, %s", async (how, sent) => {
+    await admin();
+    const { warning } = (await wholeYes(sent)) as { warning?: string };
+    noNames(warning);
+    // With a list, their page said it.
+    if (how === "without a list")
+      expect(warning).toContain("cannot come from another space");
+    noNames(await saved());
+  });
+
+  it("the pod admin's half, its answer and every notice, even when the owner is in that space", async () => {
+    await seat(ANN);
+    const before = await listPackageUpdates({ userId: BOB });
+    expect(before.parts).toHaveLength(1);
+    noNames(before);
+    await accept();
+    const { id, choices } = (await listPackageUpdates({ userId: BOB }))
+      .parts[0]!;
+    noNames(
+      await answerAdminPart(as(BOB), {
+        id,
+        answer: "yes",
+        acceptItems: [],
+        shownItems: (choices ?? []).map((c) => c.id),
+      } as never)
+    );
+    await syncSpaceUpdateNotices();
+    noNames(await q(`select * from notifications where user_id <> $1`, [CAT]));
+  });
+  it("one who is in both spaces reads the names; what is saved on the space holds none", async () => {
+    await seat(ANN);
+    await admin();
+    expect(JSON.stringify(await getOwnSpaceUpdatePlan(as(ANN), at))).toContain(
+      "Quiet room"
+    );
+    const { installTemplateFromCatalog } =
+      await import("../../routers/workspaces.js");
+    await installTemplateFromCatalog(
+      { userId: ANN, agentUserId: null },
+      { slug: "crm", workspaceId: MINE }
+    );
+    expect(JSON.stringify(await saved())).toContain("Waits for your choice");
+    noNames(await saved());
+  });
+  it("an item already in this space is never said to come from another", async () => {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our copy','g','active','is-agent',$4::jsonb)`,
+      [randomUUID(), MINE, ANN, INSTALLED]
+    );
+    const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+    const { forAnyReader, itemsWaiting } =
+      await import("../template-apply/template-items.js");
+    const move = forAnyReader(items).moves.find((m) => m.what === "playbook")!;
+    expect(move).toMatchObject({
+      from: "Our copy",
+      fromSpaceName: "this space",
+    });
+    const line = itemsWaiting(items).find((l) => l.includes("Our copy"))!;
+    expect(line).not.toContain("another space");
+    const { keptLine } = await import("../template-apply/other-space-words.js");
+    expect(keptLine(line)).toBe(line);
+  });
+
+  it("the preview an agent's request keeps, whoever filed it", async () => {
+    await seat(ANN);
+    const { previewSpaceTemplateUpdate } =
+      await import("./space-update-preview.js");
+    noNames(
+      await previewSpaceTemplateUpdate({
+        userId: ANN,
+        workspaceId: MINE,
+        slug: "crm",
+        installedVersion: "h-1",
+        targetVersion: "h-2",
+        body: {},
+        anyReader: true,
+      } as never)
+    );
+  });
+
+  it("what was kept before is said neutrally when read, and stays as it is in the data", async () => {
+    const old = {
+      choice: `Waits for your choice: Playbook "Our own plan" comes here from Quiet room, and becomes "Run it"`,
+      refused: `"Our own plan" cannot come from Quiet room: You cannot change the playbook "Our own plan"`,
+    };
+    const { templateApplyWarning } = await import("../template-health.js");
+    for (const line of Object.values(old)) {
+      const settings = {
+        template: { slug: "crm", state: "partial", at: "", failures: [line] },
+      };
+      const said = templateApplyWarning("crm", settings, []);
+      noNames(said);
+      expect(said).toContain("see the update's page");
+      expect(settings.template.failures).toEqual([line]);
+    }
+    const inner = {
+      operation: "template_update",
+      updatePreview: {
+        installedVersion: "h-1",
+        targetVersion: "h-2",
+        changes: {
+          kindsAdded: [],
+          fieldsAdded: [],
+          fieldsLeft: [],
+          viewsAdded: [],
+          linksAdded: [],
+          documentsAdded: [],
+          automationsAdded: [],
+          automationsReplaced: [],
+          capabilitiesRemoved: [],
+          playbooksAdded: [],
+          playbooksUpdated: [],
+          playbooksKept: [],
+          itemsMoved: [
+            { what: "playbook", name: "Our own plan", from: "Quiet room" },
+            {
+              what: "playbook",
+              name: "Our own plan",
+              from: "Quiet room",
+              refused: old.refused,
+            },
+          ],
+          secondCopies: [{ name: "Run board", from: "Quiet room" }],
+        },
+      },
+      runResult: { finished: false, reason: `Not finished (${old.choice}).` },
+    };
+    const { projectProposalRowForViewer, projectProposalDataForViewer } =
+      await import("../../routers/proposals/failure-projection.js");
+    const { buildProposalChanges } =
+      await import("../../routers/proposals/changes.js");
+    const row = { id: "p", data: { ...inner, data: inner } };
+    const before = JSON.stringify(row);
+    noNames(projectProposalRowForViewer(row));
+    noNames(projectProposalDataForViewer(inner));
+    const rows = buildProposalChanges(inner, "update");
+    expect(JSON.stringify(rows)).toContain("another space");
+    noNames(rows);
+    expect(JSON.stringify(row)).toBe(before);
+    // What is kept now passes as it is.
+    const now = `Waits for your choice: Playbook "Run it" comes here from another space`;
+    expect(
+      templateApplyWarning(
+        "crm",
+        {
+          template: { slug: "crm", state: "partial", at: "", failures: [now] },
+        },
+        []
+      )
+    ).toContain(now);
   });
 });

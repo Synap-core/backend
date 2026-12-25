@@ -17,6 +17,11 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  ANOTHER_SPACE,
+  ASKER_CANNOT_MOVE,
+  THIS_SPACE,
+} from "./other-space-words.js";
+import {
   answerTemplateItems,
   applyTemplateNames,
   db,
@@ -58,6 +63,7 @@ import { stableStringify } from "../../utils/stable-stringify.js";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import { packageUpdateRefusal } from "../package-updates/refusals.js";
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
@@ -78,6 +84,8 @@ import {
 } from "../package-updates/admin-asks.js";
 import {
   planItemMoves,
+  refusalOf,
+  withoutItsSpace,
   planRemovedItems,
   takeOverItem,
   withoutItemsElsewhere,
@@ -426,7 +434,9 @@ const offeredOf = (
       SAYS.moves
     ),
     ...of(
-      items.moves.flatMap((m) => m.own.filter((a) => a.refused === null)),
+      items.moves.flatMap((m) =>
+        m.own.filter((a) => a.refused === null && !a.unseen)
+      ),
       SAYS.own
     ),
     ...of(
@@ -856,43 +866,118 @@ export function schedulesLeftOn(
     );
 }
 
-/** What an apply without choices leaves for the person, one line each. */
-export function itemsWaiting(items: TemplateItems): string[] {
+const seenBoxes = (sent: {
+  acceptItems?: readonly string[];
+  shownItems?: readonly string[];
+}): ReadonlySet<string> =>
+  new Set([...(sent.shownItems ?? []), ...(sent.acceptItems ?? [])]);
+
+/**
+ * What a person answered of it: the boxes that were on their page, and the
+ * ticked ones. The rest is not a no: `itemsWaiting` says what is still open.
+ */
+export function answeredItems(
+  items: TemplateItems,
+  sent: { acceptItems?: readonly string[]; shownItems?: readonly string[] }
+): TemplateItems {
+  const seen = seenBoxes(sent);
+  const of = <I extends { id: string }>(list: I[]) =>
+    list.filter((i) => seen.has(i.id));
+  return {
+    ...items,
+    names: of(items.names),
+    left: of(items.left),
+    reach: of(items.reach),
+    // A move keeps every automation it could take: what nobody ticked stays.
+    moves: items.moves
+      .filter((m) => seen.has(m.id) || of(m.own).length > 0)
+      .map((m) => ({
+        ...m,
+        own: m.own.map((a) =>
+          seen.has(a.id) ? a : { ...a, unseen: true as const }
+        ),
+      })),
+    removed: of(items.removed),
+  };
+}
+
+/** Throws when a ticked box was not on the page that sent it. */
+export function assertShown(sent: {
+  acceptItems?: readonly string[];
+  shownItems?: readonly string[];
+}): void {
+  if (!sent.shownItems) return;
+  const shown = new Set(sent.shownItems);
+  const unseen = (sent.acceptItems ?? []).filter((id) => !shown.has(id));
+  if (unseen.length > 0) throw choicesMoved(unseen.length);
+}
+
+const forAll = (m: TemplateItemMove): TemplateItemMove =>
+  m.stays
+    ? { ...m, fromSpaceName: THIS_SPACE }
+    : withoutItsSpace(m, ANOTHER_SPACE);
+
+/** The items in words any reader may have, whichever spaces they are in. */
+export const forAnyReader = (items: TemplateItems): TemplateItems => ({
+  ...items,
+  moves: items.moves.map((m) => ({
+    ...forAll(m),
+    refused: m.refused && ASKER_CANNOT_MOVE,
+  })),
+  doubles: items.doubles.map((d) => ({ ...d, spaceName: ANOTHER_SPACE })),
+});
+
+/**
+ * The questions still open for the reader: ONLY boxes the page draws
+ * (`itemChoices`), so an update never waits on something nobody can answer.
+ * `sent` is what their page showed; without it, nobody was asked yet.
+ */
+export function itemsWaiting(
+  items: TemplateItems,
+  sent: Parameters<typeof answeredItems>[1] = {}
+): string[] {
+  const seen = seenBoxes(sent);
   const settled = new Set(
-    [
-      ...items.left.filter(
+    items.left
+      .filter(
         (l) =>
           l.why === "removed" ||
           // Theirs is kept, and there is nothing more to know. Not so for an
           // old schedule: kept, it runs beside the playbook's.
-          (l.why === "edited" && !isMovedSchedule(l)) ||
-          l.declined
-      ),
-      ...items.reach.filter((r) => r.declined),
-    ].map((l) => l.id)
+          (l.why === "edited" && !isMovedSchedule(l))
+      )
+      .map((l) => l.id)
   );
-  // One it no longer ships stays as it is: nothing waits on that.
-  return [
-    ...itemChoices({
-      ...items,
-      moves: items.moves.map((m) => ({ ...m, own: [] })),
-      removed: [],
-    })
-      .filter((c) => !settled.has(c.id))
-      .map((c) => `Waits for your choice: ${c.label}`),
-    ...items.moves.flatMap((m) =>
-      m.refused === null
-        ? []
-        : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
-    ),
-  ];
+  return itemChoices({
+    ...items,
+    // An automation is asked with its move and never waits alone: without a
+    // tick it stays where it is, and keeps running. These lines are kept on
+    // the space, for all its people: not the other space's words.
+    moves: items.moves.map((m) => ({ ...forAll(m), own: [] })),
+    // One it no longer ships stays as it is: nothing waits on that.
+    removed: [],
+  })
+    .filter((c) => !c.saidNo && !settled.has(c.id) && !seen.has(c.id))
+    .map((c) => `Waits for your choice: ${c.label}`);
 }
 
+/**
+ * What cannot come from another space: told, and nothing waits on it. An
+ * approved request keeps it, for others: the page has the reason.
+ */
+export const movesRefused = (items: TemplateItems): string[] =>
+  forAnyReader(items).moves.flatMap((m) =>
+    m.refused === null
+      ? []
+      : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
+  );
+
 export const choicesMoved = (n: number): TRPCError =>
-  new TRPCError({
-    code: "PRECONDITION_FAILED",
-    message: `${n} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`,
-  });
+  packageUpdateRefusal(
+    "PRECONDITION_FAILED",
+    "PAGE_OUT_OF_DATE",
+    `${n} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`
+  );
 
 /** Refuse, before anything is written, a ticked item that is not offered now. */
 export function assertItemChoices(
@@ -958,15 +1043,15 @@ async function renameTicked(
  * Write the ticked names and moves. Every rename lands, or none does. A left
  * item is answered on the space's record, which the template's own apply then
  * reads. The
- * moves then run one by one: one that stops leaves the earlier ones done, and
- * the same ticks sent again finish the rest. Returns what the person must
- * know after it (an approval that lapsed).
+ * moves then run one by one: one the pod refuses after all leaves the rest
+ * done. `warnings`: what the person must know after it (an approval that
+ * lapsed). `stayed`: the spaces a ticked move did not reach, still asked.
  */
 export async function applyItemChoices(input: {
   userId: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<string[]> {
+}): Promise<{ warnings: string[]; stayed: ReadonlySet<string> }> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -997,19 +1082,48 @@ export async function applyItemChoices(input: {
     });
   }
   const warnings: string[] = [];
+  const stayed = new Set<string>();
   for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
-      warnings.push(
-        ...(await takeOverItem(move, {
-          workspaceId,
-          packageSlug,
-          userId: input.userId,
-          ticked,
-        }))
-      );
+      try {
+        warnings.push(
+          ...(await takeOverItem(move, {
+            workspaceId,
+            packageSlug,
+            userId: input.userId,
+            ticked,
+          }))
+        );
+      } catch (err) {
+        // It changed since `assertMovable`. The rest is written: say so.
+        if (!(err instanceof TRPCError)) throw err;
+        stayed.add(workspaceId);
+        warnings.push(
+          `"${move.from}" did not come here, and stays in ${move.fromSpaceName}: ${err.message} The other changes you ticked were made.`
+        );
+      }
     }
-  return warnings;
+  return { warnings, stayed };
+}
+
+/** Throws when the pod would refuse a ticked move. Before the first write. */
+export async function assertMovable(
+  userId: string,
+  spaces: readonly SpaceTemplateItems[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  for (const { workspaceId, items } of spaces)
+    for (const move of items.moves) {
+      if (!ticked.has(move.id)) continue;
+      const refused = await refusalOf(move, { workspaceId, userId, ticked });
+      if (refused !== null)
+        throw packageUpdateRefusal(
+          "CONFLICT",
+          "CANNOT_OPEN",
+          `"${move.from}" cannot come here as you ticked it: ${refused} Nothing was written.`
+        );
+    }
 }
 
 /**

@@ -697,6 +697,7 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
+export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,

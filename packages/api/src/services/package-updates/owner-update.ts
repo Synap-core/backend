@@ -15,6 +15,7 @@
  * refused, in one sentence that says nothing about the space.
  */
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -31,14 +32,20 @@ import {
 } from "./owner-update-needs.js";
 import type {
   ApplySpacePackageUpdateInput,
+  PackageDataChange,
   PackageUpdateApplyResult,
   PackageUpdatePlan,
 } from "@synap-core/types/package-updates";
 import type { Context } from "../../types/context.js";
 import {
+  answeredItems,
   applyItemChoices,
   archiveItemChoices,
   assertItemChoices,
+  assertMovable,
+  assertShown,
+  itemChoices,
+  itemsWaiting,
   ownItems,
   readSpaceTemplateItems,
   templateLayersFor,
@@ -61,13 +68,19 @@ import {
   spaceDataChanges,
   wholePackagePlan,
 } from "./plan.js";
-import { actingAgentOf, refuseAgentCaller } from "./refusals.js";
+import {
+  actingAgentOf,
+  packageUpdateRefusal,
+  refuseAgentCaller,
+} from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { recordRefusedVersion } from "../template-apply-finisher.js";
 import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
+
+const logger = createLogger({ module: "owner-update" });
 
 interface OwnerCall {
   workspaceId: string;
@@ -107,6 +120,24 @@ async function ownedUpdate(
   return { userId, pkg };
 }
 
+const saidToOperator = new Set<string>();
+/**
+ * A change that also retires a type: no update runs it, an operator does. It
+ * is on nobody's page and holds nothing; the log says it once.
+ */
+function operatorStep(slug: string, change: PackageDataChange): boolean {
+  if (!change.destructive) return false;
+  const key = `${slug}:${change.id}`;
+  if (!saidToOperator.has(key)) {
+    saidToOperator.add(key);
+    logger.warn(
+      { slug, change: change.id },
+      "a template's record change retires a type: an operator runs it, no update does"
+    );
+  }
+  return true;
+}
+
 /** What waits for a pod admin, but for the kinds (layer one says those). */
 async function waitsForAdmin(
   userId: string,
@@ -125,7 +156,7 @@ async function waitsForAdmin(
     }),
   ]);
   return [
-    ...records.map((c) => c.sentence),
+    ...records.filter((c) => !operatorStep(pkg.slug, c)).map((c) => c.sentence),
     ...capabilities.map((c) => `Capability "${capabilityDisplayName(c)}"`),
     ...needs,
   ];
@@ -268,25 +299,27 @@ async function writeAsOwner(input: {
       list.filter((item) => answered.has(item.id));
     if (answered.size > 0)
       notes.push(
-        ...(await applyItemChoices({
-          userId: ownerId,
-          ids: [
-            ...taken,
-            ...shown.filter((a) => ticked.has(a.id)).map((a) => a.itemId),
-          ],
-          spaces: [
-            {
-              workspaceId,
-              packageSlug: pkg.slug,
-              items: {
-                ...shared,
-                names: of(shared.names),
-                left: of(shared.left),
-                reach: of(shared.reach),
+        ...(
+          await applyItemChoices({
+            userId: ownerId,
+            ids: [
+              ...taken,
+              ...shown.filter((a) => ticked.has(a.id)).map((a) => a.itemId),
+            ],
+            spaces: [
+              {
+                workspaceId,
+                packageSlug: pkg.slug,
+                items: {
+                  ...shared,
+                  names: of(shared.names),
+                  left: of(shared.left),
+                  reach: of(shared.reach),
+                },
               },
-            },
-          ],
-        }))
+            ],
+          })
+        ).warnings
       );
   }
   // Dynamic import: the workspaces router pulls a large graph.
@@ -367,10 +400,22 @@ async function applyOwnUnderLock(
     };
   };
   const { own, space } = await read();
+  // Their page could not read the boxes, or is an old one: such a yes would
+  // land the version with their questions unanswered.
+  if (!input.acceptItems && itemChoices(own.items).some((c) => !c.saidNo))
+    throw packageUpdateRefusal(
+      "PRECONDITION_FAILED",
+      "PAGE_OUT_OF_DATE",
+      "Reload the page: there are choices for you. Nothing was written."
+    );
   const ids = input.acceptItems ?? [];
+  assertShown(input);
   assertItemChoices(ids, [space]);
+  const answered = answeredItems(own.items, input);
+  const unseen = itemsWaiting(own.items, input);
   // It can refuse: before the first write.
   await assertWidenable(userId, own.items.reach, new Set(ids));
+  await assertMovable(userId, [space], new Set(ids));
   // An admin who answered first was shown every line: nothing else is theirs.
   const admin = said.admin
     ? answerFor(said.admin, (await ownerPlan(userId, pkg, workspaceId)).half)
@@ -382,20 +427,22 @@ async function applyOwnUnderLock(
         ...own.forAdmin,
         ...own.asks.filter((a) => !a.saidNo).map((a) => a.label),
       ];
-  const ticked = input.acceptItems
+  const { warnings: ticked, stayed } = input.acceptItems
     ? await applyItemChoices({
         userId,
         ids,
-        spaces: [space],
+        spaces: [{ ...space, items: answered }],
       })
-    : [];
+    : { warnings: [], stayed: new Set<string>() };
+  // A move they ticked was refused as it was made: it stays their question.
+  const answeredAll = unseen.length === 0 && stayed.size === 0;
   const { reply, notes } = await writeAsOwner({
     ownerId: userId,
     pkg,
     workspaceId,
     held,
     ...(admin ? { answer: said.admin } : {}),
-    itemChoicesMade: input.acceptItems !== undefined,
+    itemChoicesMade: answeredAll,
   });
   if (ids.length > 0)
     await archiveItemChoices({
@@ -409,7 +456,10 @@ async function applyOwnUnderLock(
     !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
   // Their half is done: landed, or only an admin's answer is missing. Else it
   // stays theirs, to finish.
-  if ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
+  if (
+    answeredAll &&
+    ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
+  )
     await recordHalf(at, {
       owner: { said: "yes", by: userId, at: new Date().toISOString() },
     });
@@ -421,6 +471,9 @@ async function applyOwnUnderLock(
     ...withWarning([
       ...ticked,
       ...notes,
+      ...(unseen.length > 0
+        ? ["Reload the page: there are new choices for you."]
+        : []),
       ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
     ]),
   };

@@ -46,7 +46,12 @@
  * as it is where the change belongs.
  */
 
-import { useMemo, type ComponentProps, type ReactNode } from "react";
+import {
+  useContext,
+  useMemo,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Button } from "@heroui/react";
 import type {
   AttachedSurfaceRef,
@@ -91,6 +96,7 @@ import {
   type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
+import { FillRegionContext } from "./fill-height";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
 import {
   localCellFrameHost,
@@ -519,6 +525,8 @@ export function CellByKey({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
+  // In a bounded region a filling cell's box stretches with its frame.
+  const stretch = useContext(FillRegionContext) && fill;
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
   // How the cell is presented is the CELL's declaration (`presentation`,
@@ -610,9 +618,10 @@ export function CellByKey({
       </div>
     );
   }
+  const boxClass = `flex flex-col gap-2${stretch ? " min-h-0 flex-1" : ""}`;
   if (htmlPage) {
     return (
-      <div className="flex flex-col gap-2">
+      <div className={boxClass}>
         <HtmlFrame
           html={htmlPage.html}
           // The host's lens (the record's space); else the cell's own.
@@ -639,7 +648,7 @@ export function CellByKey({
     ? BoardCell
     : ModuleCell;
   return (
-    <div className="flex flex-col gap-2">
+    <div className={boxClass}>
       <Cell
         source={source}
         identity={{ ...identity, typeKey: cellKey }}

@@ -81,6 +81,11 @@ export type NeedsYouAction =
       door: NeedsYouDoor;
       label: string;
       secondary?: NeedsYouDoor[];
+      /**
+       * What the PRIMARY door opens when the row's `target` is not it (an
+       * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+       */
+      ref?: string;
     };
 
 declare const needsYouCardBrand: unique symbol;

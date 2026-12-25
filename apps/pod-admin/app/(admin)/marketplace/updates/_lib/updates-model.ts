@@ -643,13 +643,36 @@ export function editsOf(
   return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
 }
 
-/** The boxes ticked when the page opens: only what nobody changed. */
-export function initialAccepted(
-  plan: Pick<PackageUpdatePlan, "spaces" | "choices">
+type WithBoxes = Pick<PackageUpdatePlan, "spaces" | "choices">;
+
+/** Every box of the page, over all its spaces. */
+const boxesOf = (plan: WithBoxes) =>
+  [plan, ...(plan.spaces ?? [])].flatMap((s) => s.choices ?? []);
+
+/**
+ * The ticks after the page was read again: theirs stay, and a box that is new
+ * on it opens as it would have on a fresh page.
+ */
+export function ticksAfterReload(
+  ticked: ReadonlySet<string>,
+  before: WithBoxes,
+  now: WithBoxes
 ): ReadonlySet<string> {
+  const known = new Set(boxesOf(before).map((c) => c.id));
+  const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
+  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+}
+
+/** Did a question come up after the page was drawn, that no answer covers? */
+export const hasNewQuestions = (before: WithBoxes, now: WithBoxes): boolean => {
+  const known = new Set(boxesOf(before).map((c) => c.id));
+  return boxesOf(now).some((c) => !c.saidNo && !known.has(c.id));
+};
+
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(plan: WithBoxes): ReadonlySet<string> {
   return new Set(
-    [plan, ...(plan.spaces ?? [])]
-      .flatMap((s) => s.choices ?? [])
+    boxesOf(plan)
       .filter((c) => c.suggested && !c.saidNo)
       .map((c) => c.id)
   );
@@ -667,7 +690,9 @@ export function applyInput(
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
-  accepted: ReadonlySet<string> = new Set()
+  accepted: ReadonlySet<string> = new Set(),
+  /** The folded boxes ("You said no before") whose fold was opened. */
+  unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
   for (const { key, field } of choiceFields(plan)) {
@@ -697,10 +722,28 @@ export function applyInput(
             .flatMap((s) => s.choices ?? [])
             .map((c) => c.id)
             .filter((id) => accepted.has(id)),
+          shownItems: withBoxes
+            .flatMap((s) => s.choices ?? [])
+            .filter(
+              (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
+            )
+            .map((c) => c.id),
         }
       : {}),
   };
 }
+
+/** The same answer, as the owner of one space gives it: their boxes alone. */
+export const ownerInput = (
+  workspaceId: string,
+  input: ApplyPackageUpdateInput
+) => ({
+  workspaceId,
+  slug: input.slug,
+  expectedVersion: input.expectedVersion,
+  ...(input.acceptItems ? { acceptItems: input.acceptItems } : {}),
+  ...(input.shownItems ? { shownItems: input.shownItems } : {}),
+});
 
 // ─── Failures ────────────────────────────────────────────────────────────────
 
@@ -727,18 +770,23 @@ export function updateFailureOf(error: unknown): UpdateFailure {
 }
 
 /**
- * The pod's own sentence when the catalog's definition of the package does
- * not fit this pod (`reasonCode: INVALID_CATALOG_DEFINITION`): it names the
- * template and each failing field, so the person reads WHY instead of "the
- * update didn't apply" (incident 2026-11-02: Content OS's 5,225-character
- * stage goal). Try again cannot fix it; the catalog must. `null` for every
- * other failure.
+ * What a refused apply shows. `stale`: the page is behind the pod, so it is
+ * read again (with the pod's own sentence when it sent one, else the catalog
+ * moved). `failed`: the pod's sentence when it is one for a person.
  */
-export function catalogDefinitionRefusalOf(error: unknown): string | null {
-  const data = (error as { data?: { reasonCode?: unknown } } | null)?.data;
-  return data?.reasonCode === "INVALID_CATALOG_DEFINITION"
-    ? typedRefusalWhyOf(error)
-    : null;
+export function applyRefusalOf(error: unknown): {
+  kind: "stale" | "failed";
+  why: string | null;
+} {
+  const why = typedRefusalWhyOf(error);
+  const reason = (error as { data?: { reasonCode?: unknown } } | null)?.data
+    ?.reasonCode;
+  if (why)
+    return { kind: reason === "PAGE_OUT_OF_DATE" ? "stale" : "failed", why };
+  return {
+    kind: updateFailureOf(error) === "conflict" ? "stale" : "failed",
+    why: null,
+  };
 }
 
 /**

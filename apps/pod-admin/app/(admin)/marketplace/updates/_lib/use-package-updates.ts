@@ -12,7 +12,7 @@ import { useMutation } from "@tanstack/react-query";
 import { trpc } from "../../../../../lib/trpc";
 import { useMemo } from "react";
 import type { ApplyPackageUpdateInput, PackageUpdateRowKind } from "./contract";
-import { updateHolds } from "./updates-model";
+import { ownerInput, updateHolds } from "./updates-model";
 
 /** Every installed package compared with the catalog, one row each. */
 export function usePackageUpdateList({
@@ -75,12 +75,9 @@ export function useApplyPackageUpdate(space?: string) {
   return useMutation({
     mutationFn: (input: ApplyPackageUpdateInput) =>
       space
-        ? utils.client.packageUpdates.applyForSpace.mutate({
-            workspaceId: space,
-            slug: input.slug,
-            expectedVersion: input.expectedVersion,
-            ...(input.acceptItems ? { acceptItems: input.acceptItems } : {}),
-          })
+        ? utils.client.packageUpdates.applyForSpace.mutate(
+            ownerInput(space, input)
+          )
         : utils.client.packageUpdates.applyUpdate.mutate(input),
     onSettled: () => {
       void utils.workspaces.templateHealth.invalidate();

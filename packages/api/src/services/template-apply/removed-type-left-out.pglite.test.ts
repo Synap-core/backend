@@ -709,7 +709,7 @@ describe("the update page, after such an install", () => {
     expect(await audiences()).toEqual([{ id, is_active: false }]);
     // Folded: no longer a question, and theirs to take back.
     expect(await typeChoice(workspaceId, "no")).toMatchObject({
-      declined: true,
+      saidNo: true,
     });
   });
 

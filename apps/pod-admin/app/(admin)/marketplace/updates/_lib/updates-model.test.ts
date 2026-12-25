@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
+import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   PackageUpdateField,
   PackageUpdatePlan,
@@ -25,8 +26,10 @@ import {
   editsOf,
   resultOf,
   stateCounts,
-  catalogDefinitionRefusalOf,
+  applyRefusalOf,
   typedRefusalWhyOf,
+  ownerInput,
+  ticksAfterReload,
   updateFailureOf,
   updateGroupOf,
   updatesNeedingNothing,
@@ -511,7 +514,7 @@ describe("the changes to what a space holds", () => {
     label: id,
     suggested,
   });
-  const space = (choices?: ReturnType<typeof choice>[]) => ({
+  const space = (choices?: PackageUpdateItemChoice[]) => ({
     workspaceId: "w",
     name: "Brand",
     changes: [],
@@ -537,6 +540,45 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
+  it("says which boxes were on the page, over all its spaces; a folded one once its fold was opened", () => {
+    const p = plan([], {
+      spaces: [
+        space([choice("a", true), choice("b", false)]),
+        space([{ ...choice("c", false), saidNo: true as const }]),
+      ],
+    });
+    const shown = (ticked: string[], unfolded: string[] = []) =>
+      applyInput(p, {}, {}, new Set(ticked), new Set(unfolded)).shownItems;
+    expect(shown([])).toEqual(["a", "b"]);
+    expect(shown(["a"], ["c"])).toEqual(["a", "b", "c"]);
+    expect(shown(["c"])).toEqual(["a", "b", "c"]);
+    // The owner's own door is sent the same two lists.
+    expect(
+      ownerInput("w", applyInput(p, {}, {}, new Set(["a"])))
+    ).toMatchObject({ acceptItems: ["a"], shownItems: ["a", "b"] });
+  });
+
+  it("read again, the page keeps the ticks, and a new box opens as on a fresh page", () => {
+    const before = plan([], {
+      spaces: [space([choice("a", true), choice("b", false)])],
+    });
+    const now = plan([], {
+      spaces: [
+        space([
+          choice("a", true),
+          choice("b", false),
+          choice("new", true),
+          choice("asks", false),
+        ]),
+      ],
+    });
+    // They had unticked "a" and ticked "b".
+    expect([...ticksAfterReload(new Set(["b"]), before, now)]).toEqual([
+      "b",
+      "new",
+    ]);
+  });
+
   it("a space with nothing to tick, or a private one, does not drop the other's ticks", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space([])] });
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
@@ -550,7 +592,8 @@ describe("the changes to what a space holds", () => {
 
   it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space()] });
-    expect("acceptItems" in applyInput(p, {}, {}, new Set(["a"]))).toBe(false);
+    const input = applyInput(p, {}, {}, new Set(["a"]));
+    expect("acceptItems" in input || "shownItems" in input).toBe(false);
   });
 });
 
@@ -573,26 +616,44 @@ describe("updateFailureOf — a failed read is never 'no updates'", () => {
   });
 });
 
-describe("catalogDefinitionRefusalOf — the pod's reason, not 'didn't apply'", () => {
-  const SENTENCE =
-    'The catalog\'s definition of "content-os" does not fit this pod (playbooks.0.stages.0.goal: Too big).';
-  it("reads the pod's sentence for an invalid catalog definition", () => {
-    expect(
-      catalogDefinitionRefusalOf({
-        message: SENTENCE,
-        data: { code: "BAD_REQUEST", reasonCode: "INVALID_CATALOG_DEFINITION" },
-      })
-    ).toBe(SENTENCE);
+describe("applyRefusalOf — what a refused apply shows", () => {
+  const typed = (reasonCode: string, code: string, message: string) => ({
+    message,
+    data: { code, reasonCode },
   });
-  it("is null for any other failure (the page keeps its own words)", () => {
+
+  it("a page behind the pod is read again, in the pod's words", () => {
+    const why =
+      "Reload the page: there are choices for you. Nothing was written.";
     expect(
-      catalogDefinitionRefusalOf({
-        message: "x",
-        data: { code: "BAD_REQUEST" },
-      })
-    ).toBeNull();
-    expect(catalogDefinitionRefusalOf(new Error("network"))).toBeNull();
-    expect(catalogDefinitionRefusalOf(null)).toBeNull();
+      applyRefusalOf(typed("PAGE_OUT_OF_DATE", "PRECONDITION_FAILED", why))
+    ).toEqual({ kind: "stale", why });
+  });
+
+  it("a catalog that moved is read again too, with the page's own words", () => {
+    expect(
+      applyRefusalOf({ message: "x", data: { code: "CONFLICT" } })
+    ).toEqual({ kind: "stale", why: null });
+  });
+
+  it("any other typed refusal says why, a conflict included: reading again would not help", () => {
+    for (const [reason, code] of [
+      ["CANNOT_OPEN", "CONFLICT"],
+      ["INVALID_CATALOG_DEFINITION", "BAD_REQUEST"],
+    ] as const)
+      expect(applyRefusalOf(typed(reason, code, "Because."))).toEqual({
+        kind: "failed",
+        why: "Because.",
+      });
+  });
+
+  it("an untyped failure keeps its log line to itself", () => {
+    for (const err of [
+      new Error("network"),
+      null,
+      { message: "log", data: { code: "PRECONDITION_FAILED" } },
+    ])
+      expect(applyRefusalOf(err)).toEqual({ kind: "failed", why: null });
   });
 });
 

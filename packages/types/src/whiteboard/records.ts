@@ -35,6 +35,8 @@ export const BOARD_SHAPE_TYPES = {
   cell: "cell",
   sticky: "sticky",
   artboard: "artboard",
+  /** Another board's card (synap-app `BoardCardShapeUtil`). */
+  boardCard: "boardCard",
   /** Legacy Synap frame (tldraw's native section is `frame`). */
   synapFrame: "synap-frame",
 } as const;
@@ -127,6 +129,35 @@ export type PlaceableBoardResource =
         sourceDocumentId?: string;
         title?: string;
       }>;
+    }
+  | {
+      /**
+       * An inline SVG, checked by the door: written as tldraw's `image`
+       * shape and an `asset` record holding it as a `data:` URL. (A stored
+       * file's image is placed as its `entity` card.)
+       */
+      kind: "image";
+      /** `data:<mimeType>;base64,…` */
+      src: string;
+      mimeType: string;
+      /** Intrinsic size in pixels. */
+      w: number;
+      h: number;
+      name: string;
+      /** Bytes of the picture. */
+      fileSize: number;
+    }
+  | {
+      /** Another board's card: a `boardCard` shape. */
+      kind: "board";
+      viewId: string;
+      title?: string | null;
+    }
+  | {
+      /** A document card: a `cell` shape drawn by the `document` cell. */
+      kind: "document";
+      documentId: string;
+      title?: string | null;
     };
 
 /** The cell each automation mode is shown as (synap-app AUTOMATION_CELL_BY_MODE). */
@@ -155,6 +186,20 @@ export const AUTOMATION_CELL_BY_MODE: Record<
     defaultSize: { w: 2, h: 2 },
   },
 };
+
+/**
+ * The cell a document piece is drawn by (synap-app `registerCoreCells`, key
+ * "document": it reads `cellProps.documentId`). Placed inline: no cell row.
+ */
+export const DOCUMENT_CELL_KEY = "document";
+/** Grid size of a document card. */
+export const DOCUMENT_CELL_GRID_SIZE = { w: 6, h: 5 } as const;
+/** A board card's size (synap-app `BOARD_CARD_SIZE`). */
+export const BOARD_CARD_SIZE = { w: 280, h: 120 } as const;
+/** Longest side an image piece is drawn at by default (the board's drop rule). */
+export const BOARD_IMAGE_DISPLAY_MAX_SIDE = 640;
+/** Prefix of every asset id the place door makes. FROZEN. */
+export const PLACED_ASSET_ID_PREFIX = "asset:synap-placed-";
 
 /** The cell a materialized html / url resource becomes. */
 export const HTML_CELL_KEY = "html-embed";
@@ -260,7 +305,24 @@ function sizeFor(
   if (resource.kind === "entity") return ENTITY_CARD_SIZE;
   if (resource.kind === "view") return DEFAULT_VIEW_SIZE;
   if (resource.kind === "cellInstance") return cellPixels(resource.defaultSize);
+  if (resource.kind === "document") return cellPixels(DOCUMENT_CELL_GRID_SIZE);
+  if (resource.kind === "board") return BOARD_CARD_SIZE;
+  if (resource.kind === "image") return imageDisplaySize(resource);
   return DEFAULT_CELL_SIZE;
+}
+
+/** An image's drawn size: its own, its longest side brought to at most 640. */
+export function imageDisplaySize(image: { w: number; h: number }): {
+  w: number;
+  h: number;
+} {
+  const w = Math.max(1, image.w);
+  const h = Math.max(1, image.h);
+  const scale = Math.min(1, BOARD_IMAGE_DISPLAY_MAX_SIDE / Math.max(w, h));
+  return {
+    w: Math.max(1, Math.round(w * scale)),
+    h: Math.max(1, Math.round(h * scale)),
+  };
 }
 
 function positionFor(
@@ -448,6 +510,14 @@ export function placedShapeId(
   part: string = "main"
 ): string {
   return `${PLACED_SHAPE_ID_PREFIX}${stableDigest(placementKey)}-${resourceIndex}-${part}`;
+}
+
+/** The id of a placed image's asset record (same key as its shape). */
+export function placedAssetId(
+  placementKey: string,
+  resourceIndex: number
+): string {
+  return `${PLACED_ASSET_ID_PREFIX}${stableDigest(placementKey)}-${resourceIndex}`;
 }
 
 // ── The builder ──────────────────────────────────────────────────────────────
@@ -854,6 +924,81 @@ export function buildPlacementRecords(
             ...(fit ? { [BOARD_PLACEMENT_META_KEYS.fitToMedia]: true } : {}),
             ...baseMeta(),
           }
+        )
+      );
+    } else if (resource.kind === "image") {
+      // tldraw 2.4.6 `TLImageAsset` + `TLImageShape`, every prop its
+      // validator requires; the asset is written first so the shape never
+      // points at nothing.
+      const assetId = placedAssetId(input.placementKey, index);
+      records.push({
+        id: assetId,
+        typeName: "asset",
+        type: "image",
+        props: {
+          name: resource.name,
+          src: resource.src,
+          w: resource.w,
+          h: resource.h,
+          mimeType: resource.mimeType,
+          isAnimated: resource.mimeType === "image/gif",
+          ...(resource.fileSize > 0 ? { fileSize: resource.fileSize } : {}),
+        },
+        meta: {},
+      });
+      records.push(
+        shape(
+          id,
+          "image",
+          at.x,
+          at.y,
+          {
+            w: size.w,
+            h: size.h,
+            playing: true,
+            url: "",
+            assetId,
+            crop: null,
+            flipX: false,
+            flipY: false,
+          },
+          baseMeta()
+        )
+      );
+    } else if (resource.kind === "board") {
+      // synap-app `BoardCardShape` props: { w, h, viewId, title? }.
+      records.push(
+        shape(
+          id,
+          BOARD_SHAPE_TYPES.boardCard,
+          at.x,
+          at.y,
+          {
+            w: size.w,
+            h: size.h,
+            viewId: resource.viewId,
+            ...(resource.title ? { title: resource.title } : {}),
+          },
+          baseMeta()
+        )
+      );
+    } else if (resource.kind === "document") {
+      records.push(
+        shape(
+          id,
+          BOARD_SHAPE_TYPES.cell,
+          at.x,
+          at.y,
+          {
+            w: size.w,
+            h: size.h,
+            // No instance: the cell is drawn inline from its key and props.
+            cellInstanceId: "",
+            cellKey: DOCUMENT_CELL_KEY,
+            cellProps: JSON.stringify({ documentId: resource.documentId }),
+            title: resource.title ?? "",
+          },
+          baseMeta()
         )
       );
     } else if (resource.kind === "view") {

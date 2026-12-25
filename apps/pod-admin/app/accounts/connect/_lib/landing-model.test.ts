@@ -1,23 +1,18 @@
 /**
- * The Accounts landing's link and view (`landing-model.ts`): every param is
- * checked (a foreign `return` is never followed), the link round-trips, and
- * each state lands where the design says: an install still to decide draws
- * the proposal, a declined one offers no connect, a connected account says so,
- * anything else is the account's own connect view.
+ * The old Accounts landing's link (`landing-model.ts`): every param is checked
+ * (a foreign `return` is never followed), and the address it hands over to is
+ * the ONE connect step, "Add a source" (`/sources/add?step=service&service=`).
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  accountsConnectPath,
-  installProposalOf,
   isServedPath,
-  landingView,
   readLandingParams,
   safeReturnPath,
+  sourcesConnectPath,
   SERVED_ROOTS,
-  type LandingParams,
 } from "./landing-model";
 
 const SESSION = "6f1c2a3b-0000-4000-8000-000000000001";
@@ -132,174 +127,38 @@ describe("readLandingParams", () => {
   });
 
   it("round-trips the link it builds", () => {
-    const path = accountsConnectPath({
+    const path = sourcesConnectPath({
       service: "google-mail",
       ask: ASK,
       proposalId: PROPOSAL,
-      returnTo: "/accounts",
+      returnTo: "/review",
     });
-    expect(path.startsWith("/accounts/connect?")).toBe(true);
+    expect(
+      path.startsWith("/sources/add?step=service&service=google-mail")
+    ).toBe(true);
     const q = new URLSearchParams(path.split("?")[1]);
     expect(readLandingParams(q)).toEqual({
       service: "google-mail",
       askId: SESSION,
       ask: ASK,
       proposalId: PROPOSAL,
-      returnTo: "/accounts",
+      returnTo: "/review",
     });
     expect(
       readLandingParams(
         new URLSearchParams(
-          accountsConnectPath({ service: "gmail", askId: SESSION }).split(
-            "?"
-          )[1]
+          sourcesConnectPath({ service: "gmail", askId: SESSION }).split("?")[1]
         )
       )
     ).toMatchObject({ askId: SESSION, ask: null });
     expect(
-      accountsConnectPath({ service: "x", returnTo: "https://evil.example" })
-    ).toBe("/accounts/connect?service=x");
-  });
-});
-
-const params = (over: Partial<LandingParams> = {}): LandingParams => ({
-  service: "google-mail",
-  askId: SESSION,
-  ask: ASK,
-  proposalId: null,
-  returnTo: null,
-  ...over,
-});
-
-describe("landingView", () => {
-  const notConnected = { kind: "not_connected" } as const;
-
-  it("no service: the link is broken, said", () => {
-    expect(
-      landingView({
-        params: params({ service: null }),
-        install: { state: "none" },
-        connect: null,
-      })
-    ).toEqual({ kind: "no_service" });
+      sourcesConnectPath({ service: "x", returnTo: "https://evil.example" })
+    ).toBe("/sources/add?step=service&service=x");
   });
 
-  it("connected: said, whatever else the link carries", () => {
-    expect(
-      landingView({
-        params: params(),
-        install: { state: "none" },
-        connect: { kind: "connected", connectionId: "c1" },
-      })
-    ).toEqual({ kind: "connected", connectionId: "c1" });
-  });
-
-  it("not connected: the account's own connect view", () => {
-    expect(
-      landingView({
-        params: params(),
-        install: { state: "none" },
-        connect: notConnected,
-      })
-    ).toEqual({ kind: "connect", view: notConnected });
-  });
-
-  it.each([
-    [{ state: "loading" } as const],
-    [{ state: "failed" } as const],
-    [{ state: "read", status: "pending" } as const],
-    [{ state: "read", status: "approval_failed" } as const],
-  ])("an install still to decide draws the proposal first: %j", (install) => {
-    expect(
-      landingView({
-        params: params({ proposalId: PROPOSAL }),
-        install,
-        connect: notConnected,
-      })
-    ).toEqual({ kind: "needs_approval", proposalId: PROPOSAL });
-  });
-
-  it("an approved install moves on to the account", () => {
-    expect(
-      landingView({
-        params: params({ proposalId: PROPOSAL }),
-        install: { state: "read", status: "approved" },
-        connect: notConnected,
-      })
-    ).toEqual({ kind: "connect", view: notConnected });
-  });
-
-  it.each(["rejected", "expired", "withdrawn", "reverted"])(
-    "a %s install offers nothing to connect",
-    (status) => {
-      expect(
-        landingView({
-          params: params({ proposalId: PROPOSAL }),
-          install: { state: "read", status },
-          connect: notConnected,
-        })
-      ).toEqual({ kind: "install_declined", proposalId: PROPOSAL });
-    }
-  );
-
-  it("an account whose install waits (the row's pendingInstall) draws that approval inline, M1", () => {
-    // The pod's link never carries `?proposal=`: the row names it.
-    expect(
-      landingView({
-        params: params(),
-        install: { state: "none" },
-        connect: { kind: "pending_install", proposalIds: [PROPOSAL] },
-      })
-    ).toEqual({ kind: "needs_approval", proposalId: PROPOSAL });
-  });
-
-  it("the install followed from the row, once declined, reads declined (not connect)", () => {
-    expect(
-      landingView({
-        params: params(),
-        install: { state: "read", status: "rejected" },
-        connect: notConnected,
-        proposalId: PROPOSAL,
-      })
-    ).toEqual({ kind: "install_declined", proposalId: PROPOSAL });
-  });
-});
-
-describe("installProposalOf: which install the landing follows", () => {
-  const OTHER = "6f1c2a3b-0000-4000-8000-000000000003";
-  it("the link's first", () => {
-    expect(
-      installProposalOf({
-        params: params({ proposalId: PROPOSAL }),
-        connect: { kind: "pending_install", proposalIds: [OTHER] },
-        seen: null,
-      })
-    ).toBe(PROPOSAL);
-  });
-  it("else the one the row waits on", () => {
-    expect(
-      installProposalOf({
-        params: params(),
-        connect: { kind: "pending_install", proposalIds: [OTHER] },
-        seen: null,
-      })
-    ).toBe(OTHER);
-  });
-  it("else the one already followed (the row no longer names a decided one)", () => {
-    expect(
-      installProposalOf({
-        params: params(),
-        connect: { kind: "not_connected" },
-        seen: OTHER,
-      })
-    ).toBe(OTHER);
-    expect(
-      installProposalOf({
-        params: params(),
-        connect: { kind: "not_connected" },
-        seen: null,
-      })
-    ).toBeNull();
+  it("no service named: the start of Add a source, never a broken step", () => {
+    expect(sourcesConnectPath({ service: null })).toBe("/sources/add");
+    expect(sourcesConnectPath({})).toBe("/sources/add");
   });
 });
 
@@ -326,10 +185,10 @@ describe("SERVED_ROOTS is the console's own route table (drift tripwire)", () =>
   });
 });
 
-describe("the landing writes the pod builder's names", () => {
+describe("the redirect writes the pod builder's names", () => {
   it("`session`, never `ask`", () => {
     const q = new URLSearchParams(
-      accountsConnectPath({ service: "gmail", askId: SESSION }).split("?")[1]
+      sourcesConnectPath({ service: "gmail", askId: SESSION }).split("?")[1]
     );
     expect(q.get("session")).toBe(SESSION);
     expect(q.has("ask")).toBe(false);

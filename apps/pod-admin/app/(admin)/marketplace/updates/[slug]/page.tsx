@@ -65,12 +65,13 @@ import {
 } from "../_lib/update-words";
 import {
   applyInput,
-  catalogDefinitionRefusalOf,
+  applyRefusalOf,
   type ChoiceId,
   type Decision,
   decisionOf,
   fieldMark,
   groupMark,
+  hasNewQuestions,
   hasNews,
   editsOf,
   initialAccepted,
@@ -81,6 +82,7 @@ import {
   readableVersion,
   recommendedChoice,
   stateCounts,
+  ticksAfterReload,
   updateFailureOf,
 } from "../_lib/updates-model";
 import {
@@ -167,7 +169,7 @@ function PackageUpdate() {
         key={`${plan.data.slug}@${plan.data.latestVersion ?? ""}`}
         plan={plan.data}
         list={list.data?.updates ?? null}
-        onReload={() => void plan.refetch()}
+        onReload={() => plan.refetch()}
       />
     );
   }
@@ -208,12 +210,14 @@ function PackageUpdate() {
 
 type Outcome =
   | { kind: "editing" }
-  | { kind: "conflict" }
+  | { kind: "stale"; why: string | null }
   | { kind: "failed"; why?: string | null }
   | {
       kind: "receipt";
       result: PackageUpdateApplyResult;
       changedNothing: boolean;
+      /** The page they answered: a box that came up since is still asked. */
+      answered: PackageUpdatePlan;
     }
   | { kind: "stopped" };
 
@@ -224,7 +228,7 @@ function ReviewUpdate({
 }: {
   plan: PackageUpdatePlan;
   list: readonly PackageUpdateSummary[] | null;
-  onReload: () => void;
+  onReload: () => Promise<{ isError: boolean }>;
 }) {
   const t = useT(CATALOGS);
   const tf = useT(FRAME_CATALOGS);
@@ -240,6 +244,16 @@ function ReviewUpdate({
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
     initialAccepted(plan)
   );
+  // The folds they opened: what is in one was on the page.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const onUnfold = (ids: string[]) =>
+    setUnfolded((prev) => new Set([...prev, ...ids]));
+  // Read again at the same version: what they ticked stays.
+  const [drawn, setDrawn] = useState(plan);
+  if (drawn !== plan) {
+    setDrawn(plan);
+    setAccepted((prev) => ticksAfterReload(prev, drawn, plan));
+  }
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
   const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>(
     hasNews(plan) ? "news" : "reviewUpdate"
@@ -257,21 +271,26 @@ function ReviewUpdate({
   async function onApply() {
     try {
       const result = await apply.mutateAsync(
-        applyInput(plan, chosen, edits, accepted)
+        applyInput(plan, chosen, edits, accepted, unfolded)
       );
       setOutcome({
         kind: "receipt",
         result,
         changedNothing: decision.primary === "keep",
+        answered: plan,
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
-      setOutcome(
-        updateFailureOf(err) === "conflict"
-          ? { kind: "conflict" }
-          : { kind: "failed", why: catalogDefinitionRefusalOf(err) }
-      );
+      const refusal = applyRefusalOf(err);
+      setOutcome(refusal);
+      // Said at the top of the page, above the boxes.
+      if (refusal.kind === "stale") window.scrollTo({ top: 0 });
     }
+  }
+
+  async function onReloadHere() {
+    const read = await onReload();
+    if (!read.isError) setOutcome({ kind: "editing" });
   }
 
   async function onStop() {
@@ -384,6 +403,11 @@ function ReviewUpdate({
       <Receipt
         plan={plan}
         outcome={outcome}
+        onNewChoices={
+          outcome.kind === "receipt" && hasNewQuestions(outcome.answered, plan)
+            ? () => setOutcome({ kind: "editing" })
+            : undefined
+        }
         next={list ? nextAfter(list, plan.slug, holds) : null}
       />
     );
@@ -395,10 +419,17 @@ function ReviewUpdate({
   );
   const severalParts = plan.rows.length > 1;
 
-  const conflict = outcome.kind === "conflict" && (
+  const conflict = outcome.kind === "stale" && (
     <Notice tone="warning">
-      {t("review.conflict")}{" "}
-      <Button size="sm" variant="flat" radius="md" onPress={onReload}>
+      <p className="min-w-0 flex-1 text-foreground">
+        {outcome.why ?? t("review.conflict")}
+      </p>
+      <Button
+        size="sm"
+        variant="flat"
+        radius="md"
+        onPress={() => void onReloadHere()}
+      >
         {t("review.conflict.reload")}
       </Button>
     </Notice>
@@ -520,6 +551,7 @@ function ReviewUpdate({
         title={t("space.choices")}
         reaches={t("space.reaches")}
         foldTitle={(n) => t("space.saidNo", { n })}
+        onUnfold={onUnfold}
         choices={plan.choices}
         ticked={accepted}
         disabled={busy}
@@ -535,6 +567,7 @@ function ReviewUpdate({
           ticked={accepted}
           disabled={busy}
           onTick={tick}
+          onUnfold={onUnfold}
         />
       ))}
 
@@ -1075,12 +1108,14 @@ function SpaceChanges({
   ticked,
   disabled,
   onTick,
+  onUnfold,
 }: {
   t: TFunction<typeof en>;
   space: NonNullable<PackageUpdatePlan["spaces"]>[number];
   ticked: ReadonlySet<string>;
   disabled: boolean;
   onTick: (id: string, on: boolean) => void;
+  onUnfold: (ids: string[]) => void;
 }) {
   return (
     <section className="flex flex-col gap-2" data-space-changes>
@@ -1105,6 +1140,7 @@ function SpaceChanges({
         title={t("space.choices")}
         reaches={t("space.reaches")}
         foldTitle={(n) => t("space.saidNo", { n })}
+        onUnfold={onUnfold}
         choices={space.choices}
         ticked={ticked}
         disabled={disabled}
@@ -1123,9 +1159,12 @@ function SpaceChanges({
 function Receipt({
   plan,
   outcome,
+  onNewChoices,
   next,
 }: {
   plan: PackageUpdatePlan;
+  /** Set when choices came up that their answer did not cover. */
+  onNewChoices?: () => void;
   outcome: Extract<Outcome, { kind: "receipt" } | { kind: "stopped" }>;
   next: string | null;
 }) {
@@ -1232,7 +1271,13 @@ function Receipt({
         </p>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {nextDoor}
+        {onNewChoices ? (
+          <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>
+            {t("receipt.newChoices")}
+          </Button>
+        ) : (
+          nextDoor
+        )}
         {request && (
           <Button as={Link} href={request} size="sm" variant="flat" radius="md">
             {t("receipt.openRequest")}
