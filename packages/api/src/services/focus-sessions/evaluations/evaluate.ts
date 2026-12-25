@@ -19,15 +19,9 @@
  *
  * "Pending" = not already passing, not human-graded, attempts remaining. Every
  * row goes through `recordSessionEvaluation`, which owns the retry bound — this
- * function decides WHAT to record, and what a spent criterion becomes:
- *
- *   `escalate` (the `evaluate_session` doors) — every required criterion the
- *                agent could not pass is handed to the person
- *                (`escalateFailingCriteria`);
- *   otherwise  (the evidence door, a stage gate's check) — it stays the
- *                agent's work, and the room gets the news (founder decision E3,
- *                2026-10-27: a failed self-grade is not a person's ask until
- *                the session is evaluated).
+ * function decides WHAT to record. A spent criterion stays the agent's work
+ * whichever door evaluated it, and the room gets the news: a failed check is
+ * never a person's ask (founder decision 472bad3b, 24 Dec 2026).
  */
 
 import { looksLikeNeedRef } from "@synap-core/types/needs";
@@ -57,6 +51,8 @@ import {
 import { createLogger } from "@synap-core/core";
 import {
   isTerminalSessionStatus,
+  sessionStatusCategory,
+  sessionStatusesIn,
   type EvaluationVerdict,
 } from "@synap-core/types/focus-sessions";
 import {
@@ -78,7 +74,6 @@ import {
   CLIPPED_MATERIAL_EVIDENCE,
   criterionAttempts,
   criterionExhaustedNews,
-  escalateFailingCriteria,
   listSessionEvaluations,
   recordSessionEvaluation,
   summarizeEvaluations,
@@ -131,12 +126,6 @@ export interface EvaluateSessionParams {
    */
   criterionKeys?: ReadonlyArray<string>;
   /**
-   * Hand the person every required criterion the agent could not pass. Only
-   * the `evaluate_session` doors (MCP, Hub REST `/evaluate`, the person's
-   * tRPC `evaluate`) set it; absent ⇒ a spent criterion stays the agent's work.
-   */
-  escalate?: boolean;
-  /**
    * The check of a stage gate, inside an advance (`stage-gate.ts`): the
    * gate reads the grades itself, so this evaluation neither resumes a held
    * gate nor advances the step (that would advance twice in one move).
@@ -170,7 +159,6 @@ export interface CriterionRunOutcome {
   status: "recorded" | "skipped";
   verdict?: EvaluationVerdict;
   reason?: string;
-  escalated?: boolean;
   /**
    * Set on a `skipped` judge criterion when the judge could not run: the AI
    * failure class, read by the one failure door (`utils/ai-failure.ts`). It is
@@ -179,6 +167,10 @@ export interface CriterionRunOutcome {
    */
   failureClass?: AiFailureClass;
 }
+
+/** What the agent reads when its last check of a required criterion missed. */
+const SPENT_CHECK_REASON =
+  "That was its last automatic check. It stays the agent's work and the person is not asked: only a fact the pod records (a `session.facts` check) or the person's own grade can still pass it; otherwise the session closes with a `reason`.";
 
 export type EvaluateSessionResult =
   | { status: "not_found" }
@@ -384,8 +376,11 @@ export async function evaluateSession(
             key: c.key,
             status: "recorded",
             verdict,
-            escalated: false,
-            ...(note ? { reason: note } : {}),
+            ...(out.exhausted
+              ? { reason: SPENT_CHECK_REASON }
+              : note
+                ? { reason: note }
+                : {}),
           }
         : {
             key: c.key,
@@ -688,12 +683,7 @@ export async function evaluateSession(
     }
   }
 
-  if (params.escalate) {
-    const escalated = new Set(
-      await escalateFailingCriteria({ sessionId, userId })
-    );
-    for (const r of results) if (escalated.has(r.key)) r.escalated = true;
-  } else if (
+  if (
     exhausted.length > 0 &&
     session.channelId &&
     // The news says the criterion stays with the agent: false once it ended.
@@ -856,7 +846,7 @@ async function postExhaustedNews(
  * came through: the scorecard (tRPC `focusSessions.grade`) or the answer to a
  * criterion slot's pass/fail ask (`answerSessionSlot`). A human row, final
  * over every evidence / capability / judge row; it discharges the criterion's
- * escalation slot (`recordSessionEvaluation`) and resumes a check-gated pause
+ * grade slot (`recordSessionEvaluation`) and resumes a check-gated pause
  * it clears. One function so the two entrances cannot grade two ways.
  */
 export async function gradeCriterionAsOwner(params: {
@@ -950,11 +940,13 @@ export async function heldByCheckGate(
 
 /**
  * The RESUME half of a `check` stage gate (services/playbooks/stage-gate.ts):
- * a session paused by a check gate goes back to `active` once every required
+ * a session paused by a check gate (or gone stale in that pause: it keeps the
+ * gate's hold, and is what the owner opens from the notice) goes back to
+ * `active` once every required
  * outcome of the stage it left is met (`checkGateFailing`). Called after every
  * evaluation and every human grade, and by the step rule when an outcome
  * settles (W6) — re-running the check IS the resume, no proposal involved.
- * Guarded on `status = 'paused'` AND the gate's own hold being the current one
+ * Guarded on `paused` / `stale` AND the gate's own hold being the current one
  * ({@link heldByCheckGate}), so a session paused for another reason is never
  * resumed by it, even with a stale `checkGate` record. Resuming writes the judged
  * stage's `onApproved`, then the gated stage's `subjectStatus` (the pass the
@@ -976,7 +968,7 @@ export async function resumeCheckGateIfMet(params: {
   ] as { fromStage?: unknown; stageKey?: unknown } | undefined;
   if (
     !session ||
-    session.status !== "paused" ||
+    sessionStatusCategory(session.status) !== "paused" ||
     typeof gate?.fromStage !== "string" ||
     typeof gate.stageKey !== "string" ||
     !(await heldByCheckGate(session.id, gate.stageKey))
@@ -1009,7 +1001,7 @@ export async function resumeCheckGateIfMet(params: {
   // The check gate's own release: the system's move.
   const { rows: resumed } = await setSessionStatus(db, {
     sessionId: session.id,
-    from: "paused",
+    from: sessionStatusesIn(["paused"]),
     to: "active",
     actor: { kind: "system", userId: params.userId },
     reason: "Its check gate now passes.",
@@ -1019,6 +1011,10 @@ export async function resumeCheckGateIfMet(params: {
     },
   });
   if (resumed.length === 0) return false;
+  if (session.status === "stale") {
+    const { reviveStaleRuns } = await import("../revive-stale-session.js");
+    await reviveStaleRuns(session.id);
+  }
   // The gate PASSED: the stage it judged (`fromStage`) reached its
   // `onApproved`, then the gated stage's `subjectStatus` is written now — the
   // advance door held both while the check failed (decision D2). Only while

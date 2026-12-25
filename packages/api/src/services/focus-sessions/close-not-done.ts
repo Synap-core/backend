@@ -4,9 +4,10 @@
  *
  * An AGENT's close with `terminalStatus: "closed"` is refused while the
  * session still owes required work (founder's rules, 29 Oct; overridable):
- *   - a required criterion that does not pass and that the agent can still
- *     check: the same rule as `pendingCriteria` (`evaluations/evaluate.ts`),
- *     ONE rule for "whose move is this criterion";
+ *   - a required criterion that does not pass and is the agent's: one it can
+ *     still check (`pendingCriteria`, `evaluations/evaluate.ts`), and one whose
+ *     automatic checks are spent, which it closes only with a `reason` (founder
+ *     decision 472bad3b, 24 Dec 2026: it is never handed to the person);
  *   - a required deliverable an agent owes that is still open (its own, or
  *     one delegated to another agent: `delegatedTo`);
  *   - a required deliverable the PERSON owes that is still open (`owner:
@@ -24,9 +25,8 @@
  * WAITING ON THE PERSON'S REVIEW never blocks. It is listed (`waiting`), so
  * the close says what it leaves:
  *   - a criterion only the PERSON can grade (`check.kind: "human"`, one a
- *     person already graded, one ESCALATED to the person: its non-human
- *     attempts are spent, `MAX_NON_HUMAN_ATTEMPTS`, and the criterion folded
- *     from a person-owned outcome with `verify`, whose SLOT blocks instead);
+ *     person already graded, and the criterion folded from a person-owned
+ *     outcome with `verify`, whose SLOT blocks instead);
  *   - a deliverable the agent CLAIMED (`claimedDone`) or whose proposal is
  *     pending (pack mode: a pending proposal of the session names the slot).
  * Optional and withdrawn slots are owed by nobody (`isDeliverableOutstanding`).
@@ -73,12 +73,14 @@ export const NOT_DONE_AT_CLOSE = "NOT_DONE" as const;
 /** Longest `reason` kept; a longer one is clipped, never refused. */
 export const NOT_DONE_REASON_MAX = 1000;
 
-/** A required criterion the agent can still move, whose verdict is not `pass`. */
+/** A required criterion that is the agent's, whose verdict is not `pass`. */
 export interface UnmetCriterionAtClose {
   key: string;
   statement: string;
   /** `fail`, or `unmeasured` when it was never graded. */
   verdict: "fail" | "unmeasured";
+  /** Its automatic checks are spent: only a `reason` closes over it. */
+  checksSpent?: true;
 }
 
 /** A required deliverable that is not done. */
@@ -101,7 +103,7 @@ export interface UnreadMessageAtClose {
 
 /** Why a required item that is not done does not hold the close. */
 export type AwaitingPerson =
-  "person_check" | "person_graded" | "escalated" | "review" | "proposal";
+  "person_check" | "person_graded" | "review" | "proposal";
 
 export interface WaitingAtClose {
   criteria: Array<{
@@ -113,7 +115,7 @@ export interface WaitingAtClose {
 }
 
 export interface NotDoneAtClose {
-  /** Blocking: criteria the agent can still check. */
+  /** Blocking: criteria that are the agent's to prove. */
   criteria: UnmetCriterionAtClose[];
   /** Blocking: deliverables an agent owes (its own or a delegate's). */
   outcomes: OpenOutcomeAtClose[];
@@ -191,8 +193,9 @@ function asSlot(raw: unknown): SlotLike | null {
  * Pure: what required work is still open, and whose move it is.
  *
  * `agentMovable` is the set of criterion keys the agent can still check: the
- * output of `pendingCriteria` (the loader computes it). A criterion outside it
- * is waiting on the person; the pure rule only says which person-side reason.
+ * output of `pendingCriteria` (the loader computes it). One outside it waits on
+ * the person when it is theirs to grade or already graded by them; else its
+ * checks are spent and it stays the agent's.
  * `pendingClaims` are the slot keys and labels a pending proposal of this
  * session names (pack mode).
  */
@@ -235,23 +238,28 @@ export function openRequiredWork(args: {
     if (current?.verdict === "pass") continue;
     // A check on the person's own slot is theirs to make.
     const onHumanSlot = !!c.outputKey && humanSlotKeys.has(c.outputKey);
-    if (args.agentMovable.has(c.key) && !onHumanSlot) {
-      criteria.push({
-        key: c.key,
-        statement: c.statement,
-        verdict: current?.verdict === "fail" ? "fail" : "unmeasured",
-      });
-      continue;
-    }
-    waiting.criteria.push({
-      key: c.key,
-      statement: c.statement,
-      waitingOn:
-        c.check?.kind === "human" || onHumanSlot
+    const waitingOn: AwaitingPerson | null = onHumanSlot
+      ? "person_check"
+      : args.agentMovable.has(c.key)
+        ? null
+        : c.check?.kind === "human"
           ? "person_check"
           : current?.evaluatorKind === "human"
             ? "person_graded"
-            : "escalated",
+            : null;
+    if (waitingOn) {
+      waiting.criteria.push({
+        key: c.key,
+        statement: c.statement,
+        waitingOn,
+      });
+      continue;
+    }
+    criteria.push({
+      key: c.key,
+      statement: c.statement,
+      verdict: current?.verdict === "fail" ? "fail" : "unmeasured",
+      ...(args.agentMovable.has(c.key) ? {} : { checksSpent: true as const }),
     });
   }
 
@@ -399,7 +407,6 @@ export async function loadOpenRequiredWork(
 const WAITING_WORDS: Record<AwaitingPerson, string> = {
   person_check: "the person checks it",
   person_graded: "graded by the person",
-  escalated: "escalated to the person",
   review: "claimed, awaiting the person's review",
   proposal: "its proposal awaits the person's review",
 };
@@ -427,17 +434,26 @@ export function notDoneAtCloseError(
 ): Error & { code: typeof NOT_DONE_AT_CLOSE; notDone: NotDoneAtClose } {
   const parts: string[] = [];
   const ways: string[] = [];
-  if (work.criteria.length > 0) {
+  const listed = (items: UnmetCriterionAtClose[]) =>
+    items
+      .map(
+        (c) =>
+          `${c.key} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
+      )
+      .join("; ");
+  const checkable = work.criteria.filter((c) => !c.checksSpent);
+  const spent = work.criteria.filter((c) => c.checksSpent);
+  if (checkable.length > 0) {
     parts.push(
-      `required criteria you can still check, not passing: ${work.criteria
-        .map(
-          (c) =>
-            `${c.key} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
-        )
-        .join("; ")}`
+      `required criteria you can still check, not passing: ${listed(checkable)}`
     );
     ways.push(
       "grade each criterion with synap_evaluate_session and its real evidence"
+    );
+  }
+  if (spent.length > 0) {
+    parts.push(
+      `required criteria not passing with their automatic checks spent, yours to close with a reason (the person is not asked): ${listed(spent)}`
     );
   }
   if (work.outcomes.length > 0) {

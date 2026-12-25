@@ -674,14 +674,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
 
       // IoC: after each official catalog sync (10 min), converge the
       // installed capabilities whose template a publish changed — the
-      // boot reconcile's door, narrowed. Deferred drift surfaces
-      // as the same grouped bell item.
+      // boot reconcile's door, narrowed. A new version waits, said in one line.
       {
         const { registerOfficialCatalogSyncedHandler } =
           await import("@synap/jobs/workers/cp-catalog-sync.js");
         const {
           reconcileChangedCapabilityTemplates,
-          notifyCapabilityUpdatesAvailable,
           syncSpaceUpdateNotices,
           installOfficialAgentTemplates,
           selfHealAgentTemplateLinks,
@@ -699,9 +697,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           // skip them.
           await installOfficialAgentTemplates();
           await selfHealAgentTemplateLinks();
-          // An update of a space's template may have just arrived: the pod's
-          // admins are told. Never throws.
-          await syncSpaceUpdateNotices();
           // Synap's renderer bundle: installed on a plan pod's first sync,
           // updated under the pod's ONE update setting after its soak. Its
           // own failure never stops the capability converge.
@@ -723,8 +718,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           } catch (err) {
             log.error({ err }, "Renderer bundle update pass FAILED");
           }
-          const report = await reconcileChangedCapabilityTemplates();
-          if (report) await notifyCapabilityUpdatesAvailable(report);
+          try {
+            await reconcileChangedCapabilityTemplates();
+          } finally {
+            // An update may have just arrived: who can say yes is told, in one
+            // line. Never throws.
+            await syncSpaceUpdateNotices();
+          }
         });
         log.info("Registered catalog-synced reconcile handler (IoC)");
       }

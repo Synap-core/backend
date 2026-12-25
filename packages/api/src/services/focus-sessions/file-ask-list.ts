@@ -64,8 +64,6 @@ export const FILE_ASK_DOORS = [
   "decision_reactor",
   /** A criterion's grade, declared up front. */
   "criterion_grade",
-  /** A criterion's grade, escalated after its own checks failed. */
-  "criterion_escalation",
   /** Pod care's card (a disk filling up). */
   "pod_care",
   /** The agent-template self-heal's card. */
