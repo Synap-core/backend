@@ -24,7 +24,6 @@
  * Every door that returns a content column calls {@link runContentFor}
  * (`__tripwires__/run-content-one-door.test.ts` finds the doors itself).
  */
-import { AUTOMATION_SKIP_REASONS } from "@synap-core/types/automations";
 import {
   and,
   automationRuns,
@@ -46,16 +45,42 @@ import {
   views,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  CONTENT_NOT_SHOWN,
+  RUN_REASON_CODES,
+  runErrorShown,
+} from "@synap/jobs/utils/run-error-shown.js";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 
 const logger = createLogger({ module: "run-content" });
 
-export const CONTENT_NOT_SHOWN = "The content is not shown.";
+export { CONTENT_NOT_SHOWN };
+
+/**
+ * The tables whose rows are content someone may not read. An id in a run's
+ * content that is a row of one of them is a record it names: a conversation,
+ * a request, a session and another run as much as a thing or a document.
+ */
+const RECORD_TABLES = [
+  entities,
+  documents,
+  channels,
+  proposals,
+  focusSessions,
+  playbookRuns,
+  automationRuns,
+  projects,
+  projectTracks,
+  views,
+  relations,
+  links,
+] as const;
+type RecordTable = (typeof RECORD_TABLES)[number];
 
 /** What a run's event is about: the table, and where the payload names the row. */
 type RecordOf = {
-  table: { id: AnyPgColumn };
+  table: RecordTable;
   at: "subjectId" | "entityId" | "channelId" | "sessionId";
 };
 
@@ -78,13 +103,10 @@ export const RECORD_OF_FAMILY: Readonly<Record<string, RecordOf>> = {
   message: { table: channels, at: "channelId" },
 };
 
-/** Families about the space's own set-up or an outside system: no record. */
+/** Families about the space's own set-up: no record, and nobody's own words. */
 export const FAMILIES_WITHOUT_RECORD: ReadonlySet<string> = new Set([
-  "command",
   "connection_sync",
   "connector_sync",
-  "external_webhook",
-  "feed",
   "messaging_account",
   "role",
   "skill",
@@ -95,11 +117,17 @@ export const FAMILIES_WITHOUT_RECORD: ReadonlySet<string> = new Set([
   "dev",
 ]);
 
-/** One person's own: shown to who started the run, as any family not listed. */
+/**
+ * One person's own, or whatever somebody typed or sent from outside, with no
+ * record to judge it by: shown to who started the run, as any family not listed.
+ */
 export const PERSONAL_FAMILIES: ReadonlySet<string> = new Set([
   "access_request",
   "apiKey",
   "capture",
+  "command",
+  "external_webhook",
+  "feed",
   "hydration",
   "inbox_item",
   "notification",
@@ -129,60 +157,122 @@ export interface RunContent {
 }
 
 const UUID = "([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})";
-/** A key that says its value is a record (`entityId`, `sourceEntityId`, …), in JSON or JSON kept as text. */
-const NAMED_UUID = `[eE]ntity_?[iI]d\\\\*"\\s*:\\s*\\\\*"${UUID}`;
+/**
+ * Every id, and whether its key says it is a thing (`entityId`,
+ * `sourceEntityId`, …), in JSON or in JSON kept as text.
+ */
+const REF = new RegExp(
+  `(?:([eE]ntity_?[iI]d)\\\\*"\\s*:\\s*\\\\*")?${UUID}`,
+  "g"
+);
 const IS_UUID = new RegExp(`^${UUID}$`);
+
+/** Ids per lookup: a statement takes 65 535 parameters at most. */
+const LOOKUP_MAX = 10_000;
+/** A part longer than this is not looked through, so it is not shown. */
+const BODY_MAX = 2_000_000;
 
 /** Which part of a run holds a reference: what started it, its outcome, or a step. */
 type Part = "start" | "outcome" | (string & {});
 interface Ref {
   runId: string;
   part: Part;
-  ref: string;
-  /** The text calls it a record: gone is not readable. Else it may be any id. */
+  /** null: the part was too long to look through. */
+  ref: string | null;
+  /** The text calls it a thing: gone is not readable. Else it may be any id. */
   named: boolean;
 }
 
-/** Every id written in the content of `runIds`, read in the database: the content itself may be large. */
+/**
+ * Every id written in the content of `runIds`. The content is read as text and
+ * scanned here: in the database the same scan took 3 s for 23 MB, here 0.2 s.
+ */
 async function refsOf(runIds: readonly string[]): Promise<Ref[]> {
-  const sources = [
-    drizzleSql`select ${automationRuns.id} as run_id, 'start' as part, ${automationRuns.triggerPayload}::text as body from ${automationRuns} where ${inArray(automationRuns.id, [...runIds])}`,
-    drizzleSql`select ${automationRuns.id}, 'outcome', coalesce(${automationRuns.outputSummary}::text, '') || ' ' || coalesce(${automationRuns.errorMessage}, '') from ${automationRuns} where ${inArray(automationRuns.id, [...runIds])}`,
-    drizzleSql`select ${automationStepRuns.runId}, ${automationStepRuns.id}::text, coalesce(${automationStepRuns.resolvedInputs}::text, '') || ' ' || coalesce(${automationStepRuns.output}::text, '') || ' ' || coalesce(${automationStepRuns.errorMessage}, '') from ${automationStepRuns} where ${inArray(automationStepRuns.runId, [...runIds])}`,
+  const body = (...columns: AnyPgColumn[]) => {
+    const text = drizzleSql.join(
+      columns.map((c) => drizzleSql`coalesce(${c}::text, '')`),
+      drizzleSql` || ' ' || `
+    );
+    return drizzleSql<
+      string | null
+    >`case when length(${text}) <= ${BODY_MAX}::int then ${text} end`;
+  };
+  const [runs, steps] = await Promise.all([
+    db
+      .select({
+        runId: automationRuns.id,
+        start: body(automationRuns.triggerPayload),
+        outcome: body(
+          automationRuns.outputSummary,
+          automationRuns.errorMessage
+        ),
+      })
+      .from(automationRuns)
+      .where(inArray(automationRuns.id, [...runIds])),
+    db
+      .select({
+        runId: automationStepRuns.runId,
+        part: automationStepRuns.id,
+        text: body(
+          automationStepRuns.resolvedInputs,
+          automationStepRuns.output,
+          automationStepRuns.errorMessage
+        ),
+      })
+      .from(automationStepRuns)
+      .where(inArray(automationStepRuns.runId, [...runIds])),
+  ]);
+  const parts: Array<{ runId: string; part: Part; text: string | null }> = [
+    ...runs.flatMap((r) => [
+      { runId: r.runId, part: "start", text: r.start },
+      { runId: r.runId, part: "outcome", text: r.outcome },
+    ]),
+    ...steps,
   ];
-  const result = (await db.execute(drizzleSql`
-    with content as (${drizzleSql.join(sources, drizzleSql` union all `)})
-    select distinct run_id, part, (regexp_matches(body, ${UUID}, 'g'))[1] as ref, false as named from content
-    union
-    select distinct run_id, part, (regexp_matches(body, ${NAMED_UUID}, 'g'))[1] as ref, true as named from content
-  `)) as unknown;
-  const rows = (
-    Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
-  ) as Array<{ run_id: string; part: string; ref: string; named: boolean }>;
-  return rows.map((r) => ({
-    runId: r.run_id,
-    part: r.part,
-    ref: r.ref.toLowerCase(),
-    named: r.named,
-  }));
+  return parts.flatMap(({ runId, part, text }): Ref[] => {
+    if (text === null) return [{ runId, part, ref: null, named: true }];
+    const refs = new Map<string, Ref>();
+    for (const [, key, id] of text.matchAll(REF)) {
+      const ref = id!.toLowerCase();
+      const named = key !== undefined || refs.get(ref)?.named === true;
+      refs.set(ref, { runId, part, ref, named });
+    }
+    return [...refs.values()];
+  });
 }
 
-/** Of `ids`, the rows of `table` the reader reads. */
-async function readable(
+/**
+ * Of `ids`, the rows of `table` that exist, and whether the reader reads each
+ * (person and key: `scopedDb`). A deleted row is not readable.
+ */
+async function rowsOf(
   access: AccessContext,
-  table: { id: AnyPgColumn },
+  table: RecordTable,
   ids: ReadonlySet<string>
-): Promise<Set<string>> {
-  if (ids.size === 0) return new Set();
-  const deletedAt = (table as { deletedAt?: AnyPgColumn }).deletedAt;
-  const rows = await scopedDb(access).findMany<{ id: string }>(table, {
-    where: and(
-      inArray(table.id, [...ids]),
-      deletedAt ? isNull(deletedAt) : undefined
-    ),
-    columns: { id: true },
-  });
-  return new Set(rows.map((r) => r.id));
+): Promise<Map<string, boolean>> {
+  const found = new Map<string, boolean>();
+  const list = [...ids];
+  const { id, deletedAt } = table as {
+    id: AnyPgColumn;
+    deletedAt?: AnyPgColumn;
+  };
+  const reads = and(
+    scopedDb(access).predicate(table),
+    deletedAt ? isNull(deletedAt) : undefined
+  );
+  for (let i = 0; i < list.length; i += LOOKUP_MAX) {
+    const rows = await db
+      .select({
+        id: drizzleSql<string>`${id}`,
+        reads: reads
+          ? drizzleSql<boolean>`coalesce((${reads}), false)`
+          : drizzleSql<boolean>`true`,
+      })
+      .from(table as PgTable)
+      .where(inArray(id, list.slice(i, i + LOOKUP_MAX)));
+    for (const r of rows) found.set(r.id, r.reads === true);
+  }
+  return found;
 }
 
 interface Verdict {
@@ -192,9 +282,11 @@ interface Verdict {
 }
 
 async function judge(
-  access: AccessContext,
+  viewer: AccessContext,
   runIds: readonly string[]
 ): Promise<Map<string, Verdict>> {
+  // May they read it at all: never narrowed by the space they are looking at.
+  const access = viewer.withLens(undefined);
   const [runs, steps, refs] = await Promise.all([
     db
       .select({
@@ -234,16 +326,17 @@ async function judge(
     refsOf(runIds),
   ]);
 
-  // The record each run is about, by table.
-  const about = new Map<RecordOf["table"], Set<string>>();
+  // Every id the runs hold, looked up once in each table that holds content.
+  const ids = new Set(refs.flatMap((r) => (r.ref ? [r.ref] : [])));
+  // The record each run is about.
   const aboutOf = new Map<
     string,
-    { table: RecordOf["table"]; id: string } | "none" | "hidden"
+    { table: RecordTable; id: string } | "none" | "hidden"
   >();
   for (const r of runs) {
+    if (r.subjectEntityId) ids.add(r.subjectEntityId);
     const family = r.eventType?.split(".")[0] ?? r.subjectType;
-    // A clock, a person's "run now", an outside call: nothing it is about but
-    // what it names.
+    // A clock, a person's "run now": nothing it is about but what it names.
     if (!family || FAMILIES_WITHOUT_RECORD.has(family)) {
       aboutOf.set(r.id, "none");
       continue;
@@ -261,37 +354,19 @@ async function judge(
       continue;
     }
     aboutOf.set(r.id, { table: record.table, id });
-    const ids = about.get(record.table) ?? new Set<string>();
-    about.set(record.table, ids.add(id));
+    ids.add(id);
   }
-  const readableAbout = new Map<RecordOf["table"], Set<string>>();
-  for (const [table, ids] of about)
-    readableAbout.set(table, await readable(access, table, ids));
-
-  // Every other record the content names: things, and documents.
-  const ids = new Set(refs.map((r) => r.ref));
-  for (const r of runs) if (r.subjectEntityId) ids.add(r.subjectEntityId);
-  const list = [...ids];
-  const [things, docs, readsThings, readsDocs] = list.length
-    ? await Promise.all([
-        db
-          .select({ id: entities.id })
-          .from(entities)
-          .where(inArray(entities.id, list)),
-        db
-          .select({ id: documents.id })
-          .from(documents)
-          .where(inArray(documents.id, list)),
-        readable(access, entities, ids),
-        readable(access, documents, ids),
-      ])
-    : [[], [], new Set<string>(), new Set<string>()];
-  const isThing = new Set(things.map((e) => e.id));
-  const isDoc = new Set(docs.map((d) => d.id));
-  const refused = (ref: string, named: boolean): boolean =>
-    named || isThing.has(ref)
-      ? !readsThings.has(ref)
-      : isDoc.has(ref) && !readsDocs.has(ref);
+  const found = new Map(
+    await Promise.all(
+      RECORD_TABLES.map(
+        async (table) => [table, await rowsOf(access, table, ids)] as const
+      )
+    )
+  );
+  const refused = (ref: string | null, named: boolean): boolean =>
+    ref === null ||
+    (named && !found.get(entities)!.has(ref)) ||
+    [...found.values()].some((rows) => rows.get(ref) === false);
 
   const refusedParts = new Set<string>();
   for (const r of refs)
@@ -302,8 +377,7 @@ async function judge(
     const what = aboutOf.get(r.id)!;
     const start =
       what !== "hidden" &&
-      (what === "none" ||
-        (readableAbout.get(what.table)?.has(what.id) ?? false)) &&
+      (what === "none" || found.get(what.table)?.get(what.id) === true) &&
       !(r.subjectEntityId && refused(r.subjectEntityId, true)) &&
       !refusedParts.has(`${r.id}:start`);
     const own = steps.filter((s) => s.runId === r.id);
@@ -334,11 +408,11 @@ async function judge(
 /** A step answers this reason with a sentence of its own that names no record. */
 const SAID_WITHOUT_A_NAME = "subject_not_usable";
 const REASON_CODES: ReadonlySet<string> = new Set([
-  ...Object.values(AUTOMATION_SKIP_REASONS),
+  ...RUN_REASON_CODES,
   SAID_WITHOUT_A_NAME,
 ]);
 
-/** What stays of a step's answer: its status and a stable reason code. */
+/** What stays of a step's answer: a stable reason code, and that it skipped. */
 function hiddenAnswer(value: unknown): Record<string, unknown> {
   const v = (value && typeof value === "object" ? value : {}) as Record<
     string,
@@ -357,9 +431,6 @@ function hiddenAnswer(value: unknown): Record<string, unknown> {
     note: CONTENT_NOT_SHOWN,
   };
 }
-
-const hiddenError = (error: string | null | undefined) =>
-  !error || REASON_CODES.has(error) ? error : CONTENT_NOT_SHOWN;
 
 function hiddenStart(value: unknown): Record<string, unknown> {
   const v = (value && typeof value === "object" ? value : {}) as Record<
@@ -415,7 +486,7 @@ export async function runContentFor(
           ? { outputSummary: hiddenOutcome(row.outputSummary) }
           : {}),
         ...("errorMessage" in row && !v?.outcome
-          ? { errorMessage: hiddenError(row.errorMessage) }
+          ? { errorMessage: runErrorShown(row.errorMessage) }
           : {}),
       };
     },
@@ -428,7 +499,7 @@ export async function runContentFor(
           : {}),
         ...("output" in row ? { output: hiddenAnswer(row.output) } : {}),
         ...("errorMessage" in row
-          ? { errorMessage: hiddenError(row.errorMessage) }
+          ? { errorMessage: runErrorShown(row.errorMessage) }
           : {}),
       };
     },
