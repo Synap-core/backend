@@ -647,7 +647,6 @@ const DRAWERS = {
   documents: ({ graph, opByRef }) =>
     (graph.documents ?? []).map((d) =>
       record("documents", d.ref, "document", d.title, [
-        ...(d.storedIn ? field("storedIn", text(d.storedIn)) : []),
         ...field("content", text(str(opByRef.get(d.ref)?.content))),
       ])
     ),

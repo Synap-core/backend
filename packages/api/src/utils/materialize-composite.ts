@@ -30,7 +30,6 @@ import {
   type CompositeWorkspaceRelationDef,
   type CompositeViewType,
   type PlanBlockerKind,
-  type PlanDocumentHome,
 } from "@synap-core/types/proposals";
 import {
   planCrossKindEdges,
@@ -1054,8 +1053,6 @@ export interface PlanCallers {
       entityId: string | null;
       sessionId: string | null;
       expectedLabel: string | null;
-      /** Where the card said it goes and who reads it; null = the plan's own space. */
-      home: PlanDocumentHome | null;
     }) => Promise<{ id: string }>;
   };
   compensate: (applied: MaterializeResult) => Promise<PlanCompensationReport>;
@@ -2921,7 +2918,6 @@ export async function materializeCompositeGraph(
           entityId,
           sessionId,
           expectedLabel: op.expectedLabel ?? null,
-          home: op.home ?? null,
         });
         registerEntityRef(refToRealId, i, op.ref, document.id, false);
         documentResults.push({

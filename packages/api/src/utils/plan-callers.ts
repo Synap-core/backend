@@ -47,7 +47,6 @@ import {
   focusSessions,
   links,
   liveLinkWhere,
-  workspaces,
   type db,
 } from "@synap/database";
 import type { LinkEndpointType } from "@synap/database/schema";
@@ -496,33 +495,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         entityId,
         sessionId,
         expectedLabel,
-        home,
       }) => {
-        // What the card said, while the person may still write there and no
-        // more people read that space than the card said; else kept for the
-        // person alone.
-        const { canWrite, userPrincipal } = await import("../access/door.js");
-        const { isPodReadableWorkspace } =
-          await import("../routers/workspaces/helpers.js");
-        const placed = !workspaceId && !entityId ? home?.workspaceId : null;
-        const asShown = async (id: string) => {
-          const [space] = await database
-            .select({ settings: workspaces.settings })
-            .from(workspaces)
-            .where(eq(workspaces.id, id))
-            .limit(1);
-          return (
-            !!space &&
-            (home?.openToPod === true ||
-              !isPodReadableWorkspace(space.settings))
-          );
-        };
-        const storedIn =
-          placed &&
-          (await canWrite(userPrincipal(userId), { workspace: placed })) &&
-          (await asShown(placed))
-            ? placed
-            : workspaceId;
         const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
@@ -530,7 +503,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           title,
           content,
           userId,
-          workspaceId: storedIn,
+          workspaceId,
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
@@ -556,7 +529,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             await import("../services/focus-sessions/record-session-artifact.js");
           const artifactId = await recordSessionArtifact({
             sessionId,
-            workspaceId: storedIn,
+            workspaceId,
             userId,
             kind: "document",
             refId: id,
