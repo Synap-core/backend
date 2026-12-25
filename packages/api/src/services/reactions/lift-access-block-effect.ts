@@ -49,6 +49,8 @@ export const liftAccessBlockReactionEffect: ReactionEffect = {
       })
     );
     if (owed.length === 0) return { status: "unchanged" };
+    // The lift's facts are owed in the outbox: this is the fast path; if it
+    // throws, the outbox sweep delivers them (a retry finds nothing to lift).
     await dispatchOwed(owed);
     return { status: "applied", transitionIds: [] };
   },
