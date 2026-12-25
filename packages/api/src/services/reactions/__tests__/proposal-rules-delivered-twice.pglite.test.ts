@@ -1,5 +1,5 @@
 /**
- * W1 S2: three hand-wired proposal reactors became declared rules. Each is
+ * Three proposal rules (settle, retire, close an import). Each is
  * proven here to act ONCE when its move's reactions job is delivered TWICE
  * (a job past its singleton window, `REACTION_FACT_DEDUP_SECONDS`, or a crash
  * between the job's work and its completion), on one PGlite with the REAL

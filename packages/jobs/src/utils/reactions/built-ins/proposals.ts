@@ -6,12 +6,35 @@
  */
 import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
-/** Pod rule: a decided proposal leaves the bell and its room is told (W1 S2). */
+/** Pod rule: a decided proposal leaves the bell and its room is told. */
 export const PROPOSAL_SETTLE_REACTION_ID = "builtin:decided-proposal-settles";
 
-/** Pod rule: a move retires the undecided proposals it made moot (W1 S2). */
+/** Pod rule: an entity's move retires the undecided proposals it made moot. */
 export const MOOT_PROPOSALS_REACTION_ID = "builtin:moot-proposals-retire";
+
+/** Pod rule: a slot's move retires the proposals it made moot. */
+export const MOOT_SLOT_PROPOSALS_REACTION_ID =
+  "builtin:moot-slot-proposals-retire";
+
+/** What the two retire rules share: only their WHEN and id differ. */
+const MOOT_RETIRE = {
+  via: { link: "subject" },
+  do: { effect: "retire_moot" },
+  // Its writes are acts, so a move another rule made moots proposals too.
+  // Exempt from the depth cap: it only expires undecided proposals, and a
+  // proposal's expiry satisfies no other, so it cannot loop.
+  ...HEARS_EVERY_FACT,
+  // On a subject's panel it would have nothing to say.
+  quiet: true,
+  alwaysOn: {
+    why: "Without it a proposal no longer needed keeps waiting on you, and fails as stale if approved.",
+  },
+  source: "built_in",
+  area: "proposals",
+  enabled: true,
+} as const;
 
 export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
   {
@@ -57,47 +80,43 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // expired, withdrawn, reverted) leaves the bell and its room hears it. A
     // receipt born `auto_approved` is no move: the effect plans nothing for it.
     id: PROPOSAL_SETTLE_REACTION_ID,
-    title:
-      "A decided proposal leaves your bell, and its room hears the decision",
+    title: "A decided proposal leaves your bell and tells its room",
     when: { subjectType: "proposal", category: ["done", "lost"] },
     via: { link: "subject" },
     do: { effect: "settle_proposal" },
     order: 100,
     // Its writes are acts, so a proposal another rule moved settles too.
-    hearsUnchained: true,
     // Exempt from the depth cap: it moves nothing, so it cannot extend a
     // loop, and capped, a decision deep in a chain would stay in the bell.
-    underChainGuard: false,
+    ...HEARS_EVERY_FACT,
     alwaysOn: {
-      why: "Without it a decided proposal would stay in your bell as if it still waited on you, and its room would never hear the decision.",
+      why: "Without it a decided proposal stays in your bell as if undecided, and its room is never told.",
     },
     source: "built_in",
     area: "proposals",
     enabled: true,
   },
   {
-    // Every move retires the undecided proposals it made moot. Which subject
-    // types retire anything is `retireProposalsSatisfiedBy`'s to say, so a new
-    // one needs no change here. The act is on the thing that moved; the
-    // proposals move through their own door.
+    // An entity's move retires the undecided proposals it made moot. Only two
+    // subject types can retire anything (`retireProposalsSatisfiedBy`): an
+    // entity's status move, and a slot's move (the sibling rule below). Any
+    // other subject's move retires nothing, so it must not queue a job. A
+    // new retiring subject type needs a rule of its own here. The act is on
+    // the thing that moved; the proposals move through their own door.
     id: MOOT_PROPOSALS_REACTION_ID,
-    title: "A request a change made unnecessary is closed",
-    when: { subjectType: "*" },
-    via: { link: "subject" },
-    do: { effect: "retire_moot" },
+    title: "A proposal a change made unnecessary is closed",
+    when: { subjectType: "entity" },
+    ...MOOT_RETIRE,
     order: 110,
-    // Its writes are acts, so a move another rule made moots requests too.
-    hearsUnchained: true,
-    // Exempt from the depth cap: it only expires undecided proposals, and a
-    // proposal's expiry satisfies no other, so it cannot loop.
-    underChainGuard: false,
-    // It hears every move: on a subject's panel it would have nothing to say.
-    quiet: true,
-    alwaysOn: {
-      why: "Without it a request a change made unnecessary would stay waiting on you until its approval failed as stale.",
-    },
-    source: "built_in",
-    area: "proposals",
-    enabled: true,
+  },
+  {
+    // The same retire, on a session's slot move (answered, handed back,
+    // delivered, withdrawn): an agent's request to withdraw a step that waited
+    // on the person asks nothing any more.
+    id: MOOT_SLOT_PROPOSALS_REACTION_ID,
+    title: "A proposal a change made unnecessary is closed",
+    when: { subjectType: "slot" },
+    ...MOOT_RETIRE,
+    order: 110,
   },
 ];

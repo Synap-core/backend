@@ -237,6 +237,13 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
     expect(recheckMock).toHaveBeenCalledTimes(1);
   });
 
+  it("a re-check door that throws fails the effect, so the job retries", async () => {
+    recheckMock.mockRejectedValueOnce(new Error("door down"));
+    await expect(
+      run(answered({ unblocksTarget: { criterion: "tests-pass" } }))
+    ).rejects.toThrow("door down");
+  });
+
   it("a refusal re-checks nothing", async () => {
     await run(
       answered({

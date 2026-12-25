@@ -1,5 +1,5 @@
 /**
- * WHAT A SESSION'S END OWES (W1 S3), driven as on a pod, on one PGlite: the
+ * WHAT A SESSION'S END OWES driven as on a pod, on one PGlite: the
  * REAL close (`completeFocusSession`) owes `focus_session.closed`, the REAL
  * dispatch hands it to the REAL reactions reactor, and the REAL job
  * (`handleReactions`) applies the four rules: the ended run graded, the

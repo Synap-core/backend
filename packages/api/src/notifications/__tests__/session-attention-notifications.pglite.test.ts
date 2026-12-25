@@ -286,8 +286,7 @@ describe("session attention notifications", () => {
     await h.client!.exec(pgliteWaitsDdl());
     // The rule's effect and its words, as apps/api registers them at boot.
     registerReactionEffect(notifyReactionEffect);
-    // W1 S2's built-ins hear these moves too; their effects are not under
-    // test here (`inert-proposal-rules.ts`).
+    // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
     registerInertProposalRules();
     registerCriteriaUnmetNotice();
     // The derived DDL carries no column defaults; the real table defaults

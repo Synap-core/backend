@@ -1,98 +1,28 @@
 /**
- * "The last thing you were waiting on is done" — the ONE producer of
- * `session.unblocked`.
+ * "The last thing you were waiting on is done": the functions the unblock
+ * rules call (`services/reactions/unblock-effects.ts`) and the one reactor
+ * left, a goal's end on `track.update` (not owed yet, so still hand-wired).
+ * A close, an entity's move into done and a person's answer are the built-in
+ * rules `builtin:closed-session-unblocks-waiting`,
+ * `builtin:delivered-thing-unblocks-waiting` and
+ * `builtin:answer-rechecks-what-it-named`.
  *
- * THE RULE (Asana's, and the reason this is a reactor and not a line inside the
- * close door): a session waiting on three blockers is NOT unblocked when the
- * first one closes. The notification fires exactly once, when the set of
- * blockers that are still OPEN becomes empty. So this reactor never reasons
- * from the close event alone — it re-derives `openBlockerIds(dependent)` after
- * the close and stays silent unless that set is empty.
+ * THE RULE: a session waiting on three blockers is NOT unblocked when the
+ * first one closes. `session.unblocked` fires once, when `openBlockerIds`
+ * (declared `blocked_by` edges UNION the open sessions producing what it
+ * targets) becomes empty, re-derived from the rows after each end, never from
+ * the event alone. A DROPPED blocker (cancelled, failed, a goal or entity
+ * that ended lost) is not an unblocking (founder decision, 2026-10-22): it
+ * holds the dependent until its owner re-plans.
  *
- * A DROPPED blocker is not an unblocking (founder decision, 2026-10-22). The
- * close door emits the same event for `cancelled` and `failed` as for
- * `closed`, but only a `closed` blocker DELIVERED: one that ended without
- * delivering stays in `openBlockerIds` (marked dropped) until the dependent
- * re-plans, so the derivation above keeps this reactor silent for it.
+ * IDEMPOTENT on `(dependent, ended blocker)`, keyed on the notification row's
+ * `groupKey`, so a redelivered event is a no-op; a session blocked again later
+ * and unblocked again is real news. A planned step (`forming`) is woken
+ * before the notice's dedupe, so a failed wake is retried.
  *
- * THE SEAM (W1 S4): a close (the owed `focus_session.closed` fact), an entity's
- * move into done and a person's answer are built-in rules
- * (`services/reactions/unblock-effects.ts` calls the functions here). Only a
- * goal's end is still the hand-wired reactor: `track.update` is not owed yet.
- *
- * TWO KINDS OF WAIT, ONE NOTIFICATION. A session can be waiting on another
- * either because someone DECLARED it (`blocked_by`) or because it targets an
- * object another open session is producing (`session-output-edges.ts`, derived
- * — no edge of its own). Both are the same news to the person waiting, so the
- * dependent set is the UNION and the "last open blocker" rule spans BOTH: a
- * dependent still waiting on an output is not unblocked by a declared blocker
- * closing, and vice versa. Splitting this into a second reactor would send two
- * notifications for one unblocking and give each half a blind spot.
- *
- * A GOAL ENDING IS ONE MORE BLOCKER ENDING (code-core F6, 2026-10-24). A
- * session or goal can wait on a goal (`blocked_by` a track, or a track that
- * goal REPLACED). The status door's `track.update` carries the move
- * (`toStatus`); when it ends a goal, the same rule runs: a CLOSED goal
- * delivered, so a dependent is told only when nothing else holds it — a
- * session through `session.unblocked`, a waiting goal through
- * `track.blocker_ended`; a DROPPED goal did not deliver, and that is the one
- * new piece of news: the dependent waits until its owner re-plans
- * (`session.blocker_goal_ended` / `track.blocker_ended`). A goal the
- * recipient cannot see is named "A goal it was waiting on", never by name.
- * A `track.update` with no status move (direction, loop, a stage) never
- * matches.
- *
- * AN ENTITY DELIVERING IS ONE MORE BLOCKER ENDING (pathway doors, 21 Nov
- * 2026). A session can wait on an entity (a decision: `session --blocked_by-->
- * entity`). The status door's `entity.transition` carries the kind's own move
- * (`to`, `category`); when it moves the entity into a DONE category (a
- * decision accepted), the same "last open blocker" rule runs and the waiting
- * session gets `session.unblocked`. Notification only: nothing is moved here.
- * An ACTIVE dependent's agent is woken by its link's own Wait, not here: the
- * `release_link` effect that releases the link binds its wake
- * (`bindBlockerReleasedWake`, `session-wake-waits.ts`). An entity that ends LOST (a decision rejected) did not deliver: it
- * holds the session until its owner re-plans, which the session's own reads
- * already say (`blocker_dropped`); no notification type says it for an
- * entity yet, so none is sent. A role's move never matches (the dependency
- * rule reads the kind's own status).
- *
- * A PLANNED STEP WAKES (founder decision P3, 21 Nov 2026). When nothing holds
- * a dependent any more and it is a planned step (`forming`), the same moment
- * WAKES it: `wakePlannedSession` (`planned-wake.ts`) moves it `forming →
- * active` with a compare-and-set, if its `plannedFor` window is open too, and
- * starts no agent. The notification is still the one piece of news. The
- * hourly lifecycle sweep is the net (and the waker of a date). The wake is
- * attempted BEFORE the notification's dedupe, so a redelivered event that
- * finds the notice already sent still wakes a step a failed write left
- * planned.
- *
- * A DECISION'S ARMS (founder decision P5). Before the "last open blocker"
- * rule runs for an accepted decision, its arms are settled
- * (`resolveDecisionArms`, `decision-arms.ts`): a step on an arm NOT taken is
- * closed as skipped (THE close door, whose own close event then reaches its
- * dependents here: a skipped step holds nobody); with no arm for the choice,
- * nothing is skipped and the owner is told. The arm taken is unblocked below
- * like any wait. Never throws: a failed settle is logged, the sweep retries.
- *
- * IDEMPOTENT on `(dependent, closed blocker)`, keyed on the durable
- * notification row's `groupKey` rather than on ordering — a re-delivered or
- * replayed close event is a no-op. Deliberately NOT keyed on the dependent
- * alone: a session can legitimately be blocked again later and unblocked again,
- * and that second unblocking is real news.
- *
- * AN ANSWER RE-CHECKS WHAT IT NAMES (work-model W5). A slot handed to the
- * person may say, as data, the one output or criterion of its session the
- * answer unblocks (`unblocksTarget`, `SlotUnblocksTarget`); the answer door and
- * the "I did this" door put it on their event. The agent declared it, so this
- * reactor only RE-CHECKS it through the existing doors
- * ({@link answerTargetMove}): an output's claim is read against its evidence
- * again, a criterion's own check runs again, and a criterion the person grades
- * gets its grade card. It NEVER writes the person's attestation or verdict
- * (founder-visible decision, W5 review). A refusal re-checks nothing.
- *
- * NEVER THROWS: `emitSideEffects` isolates a failing reactor, but a swallowed
- * failure here would leave no evidence that nobody was told their work can
- * resume — so failures are logged.
+ * FAILURE: a failed wake or decision-arm settle is logged and never blocks the
+ * notice (the hourly sweep retries it); the answer re-check re-throws, so the
+ * reactions job retries.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -167,17 +97,16 @@ function unblockGroupKey(sessionId: string, blockerId: string): string {
  * allowlist sees it. Two because the destination differs: the registry's
  * `navigate-object` kind is fixed per type.
  */
-export const BLOCKER_ENDED_TYPES = {
+const BLOCKER_ENDED_TYPES = {
   session: { notificationType: "session.blocker_goal_ended" },
   track: { notificationType: "track.blocker_ended" },
 } as const;
-export const SESSION_BLOCKER_GOAL_ENDED_TYPE =
+const SESSION_BLOCKER_GOAL_ENDED_TYPE =
   BLOCKER_ENDED_TYPES.session.notificationType;
-export const TRACK_BLOCKER_ENDED_TYPE =
-  BLOCKER_ENDED_TYPES.track.notificationType;
+const TRACK_BLOCKER_ENDED_TYPE = BLOCKER_ENDED_TYPES.track.notificationType;
 
 /** `(dependent, ended goal)` — the natural identity of this news. */
-export function blockerEndedGroupKey(
+function blockerEndedGroupKey(
   type: string,
   dependentId: string,
   goalId: string
@@ -186,7 +115,7 @@ export function blockerEndedGroupKey(
 }
 
 /** What the dependent's owner can do now, as a sentence (copy). */
-export function blockerEndedOutcome(delivered: boolean): string {
+function blockerEndedOutcome(delivered: boolean): string {
   return delivered
     ? "nothing else holds it up."
     : "it waits until you re-plan: let the wait go, or point it at other work.";
@@ -204,7 +133,7 @@ function endsGoal(payload: SideEffectPayload): boolean {
 }
 
 /** What a person's answer re-checks (`SlotUnblocksTarget`), decided. */
-export type AnswerTargetMove =
+type AnswerTargetMove =
   /** A criterion the person grades: its grade card is filed / brought back. */
   | { kind: "surface_grade"; criterionKey: string }
   /** A machine-checked criterion: its own check runs again. */
@@ -258,8 +187,9 @@ export function answerTargetMove(input: {
 
 /**
  * Re-check what a person's answer (or "I did this") named, through the
- * existing doors. True when a re-check ran. Never throws. Fired by
- * `builtin:answer-rechecks-what-it-named`.
+ * existing doors. True when a re-check ran. A failure is logged and re-thrown
+ * so the reactions job retries (`checkedSince` keeps a retry from spending a
+ * criterion's next attempt). Fired by `builtin:answer-rechecks-what-it-named`.
  */
 export async function recheckAnsweredTarget(payload: {
   subjectId: string;
@@ -313,9 +243,9 @@ export async function recheckAnsweredTarget(payload: {
   } catch (error) {
     logger.error(
       { error, sessionId },
-      "Failed to re-check what a person's answer named"
+      "Failed to re-check what a person's answer named; the job is retried"
     );
-    return false;
+    throw error;
   }
 }
 
