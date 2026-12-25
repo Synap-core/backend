@@ -85,7 +85,7 @@ describe("a playbook binds only when work is left for the subject", () => {
   it.each([null, "draft", "sent", "overdue"])("%s: binds", (current) => {
     expect(decide(current)).toBe("bind");
   });
-  it.each(["paid", "void", "disputed"])(
+  it.each(["paid", "void", "disputed", "a state nobody declared"])(
     "%s: does not, though a stage may carry it, and not through the parent",
     (current) => {
       expect(decide(current)).toBe("none");

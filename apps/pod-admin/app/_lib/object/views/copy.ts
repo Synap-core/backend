@@ -192,6 +192,10 @@ export const en = {
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
     "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.connectsPrompt":
+    "It connects by itself. Its rules are sent with every prompt. It loads a skill when it asks for one.",
+  "agent.knows.connectsRun":
+    "It connects by itself. Its rules are sent at each run. It loads a skill when it asks for one.",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
   "agent.knows.onlyItsPerson": "Only its person",
@@ -532,6 +536,10 @@ export const fr: Catalog<typeof en> = {
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
     "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsPrompt":
+    "Il se connecte seul. Ses règles lui sont envoyées avec chaque message. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsRun":
+    "Il se connecte seul. Ses règles lui sont envoyées à chaque exécution. Il charge une compétence quand il la demande.",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
   "agent.knows.onlyItsPerson": "Sa personne seulement",

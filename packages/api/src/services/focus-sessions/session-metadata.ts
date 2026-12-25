@@ -54,8 +54,9 @@ export const RUN_TURNS_META_KEY = "runTurns";
  */
 export const HELD_RUN_META_KEY = "heldRun";
 /**
- * Where the subject stood when the run started, when that was past its first
- * stage (`writeSessionBirthSubjectMove`): a sentence its kickoff renders.
+ * Where the subject stood when the run left it there: at the start, past its
+ * first stage, or at a step a person's answer no longer covered
+ * (`keepHeldMove`). A sentence the next kickoff renders.
  */
 export const START_STANDING_META_KEY = "startStanding";
 
