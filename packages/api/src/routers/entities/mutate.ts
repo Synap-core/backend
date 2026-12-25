@@ -55,8 +55,7 @@ import { auditLog } from "../../utils/audit-log.js";
 import { unmodeledOfPatch } from "../hub-protocol/update-write-receipt.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
 import {
-  isOthersUnplacedRecord,
-  OWNER_DECIDES_MESSAGE,
+  assertMayDecideOnRecord,
   ownerDecidesError,
 } from "../../utils/record-write-rule.js";
 import {
@@ -450,8 +449,8 @@ export const mutateProcs = {
       // gate below asks the caller's role there. A pod-wide record has no space
       // to ask, and moving a record out to pod-wide takes it from the space's
       // people: both stay its owner's, said here in words, before anything is
-      // written (its status has its own door). An AI's write is always filed
-      // (`forcePropose` below): the owner decides it.
+      // written (its status has its own door). An AI is told the same: nobody
+      // but its own person could decide a request, and they may not either.
       const ownersOnly =
         existing.userId !== ctx.userId &&
         (existing.workspaceId === null || input.global === true) &&
@@ -463,7 +462,7 @@ export const mutateProcs = {
           input.global === true ||
           (input.deleteProperties?.length ?? 0) > 0 ||
           Object.keys(input.properties ?? {}).some((k) => k !== lifecycleSlug));
-      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
+      if (ownersOnly) throw await ownerDecidesError(existing, ctx.userId);
       if (
         lifecycleSlug &&
         input.properties &&
@@ -657,7 +656,6 @@ export const mutateProcs = {
         aiHomesRecord ||
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
-        ownersOnly ||
         input.forcePropose === true;
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -1199,9 +1197,8 @@ export const mutateProcs = {
           message: `Entity not found: ${input.id}`,
         });
       }
-      // In no space, no role decides: its owner does. An AI asks.
-      const ownersOnly = isOthersUnplacedRecord(existing, ctx.userId);
-      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
+      // In no space, no role decides: its owner does, or a pod admin.
+      const others = await assertMayDecideOnRecord(existing, ctx.userId);
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
       // create and updates, so a homed record's delete reads in its home and
@@ -1239,7 +1236,8 @@ export const mutateProcs = {
         action: "delete",
         source: input.source,
         issuer,
-        forcePropose: ownersOnly,
+        // A pod admin's AI asks its person.
+        forcePropose: others && isAiWriteRequest(input),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1440,9 +1438,8 @@ export const mutateProcs = {
           cause: { reasonCode: ENTITY_RESTORE_REASON_CODES.notDeleted },
         });
       }
-      // In no space, no role decides: its owner does. An AI asks.
-      const ownersOnly = isOthersUnplacedRecord(existing, ctx.userId);
-      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
+      // In no space, no role decides: its owner does, or a pod admin.
+      const others = await assertMayDecideOnRecord(existing, ctx.userId);
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule, as `delete` (above).
       const factWorkspaceId = entityFactWorkspaceId(existing);
@@ -1475,7 +1472,8 @@ export const mutateProcs = {
         action: "restore",
         source: input.source,
         issuer,
-        forcePropose: ownersOnly,
+        // A pod admin's AI asks its person.
+        forcePropose: others && isAiWriteRequest(input),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1642,10 +1640,7 @@ export const mutateProcs = {
             continue;
           }
           const fromWorkspaceId = existing.workspaceId;
-          if (isOthersUnplacedRecord(existing, ctx.userId)) {
-            errors.push({ entityId, error: OWNER_DECIDES_MESSAGE });
-            continue;
-          }
+          await assertMayDecideOnRecord(existing, ctx.userId);
 
           // No-op guard: the entity is already in the destination. Skip the
           // write AND — critically — the `ai_correction` emit. Emitting a
@@ -1796,7 +1791,7 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
-      if (isOthersUnplacedRecord(entity, ctx.userId)) throw ownerDecidesError();
+      await assertMayDecideOnRecord(entity, ctx.userId);
 
       const currentSystemData =
         (entity.systemData as Record<string, unknown>) || {};
@@ -1953,8 +1948,7 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
-      const ownersOnly = isOthersUnplacedRecord(entity, ctx.userId);
-      if (ownersOnly && !isAiWriteRequest(ctx)) throw ownerDecidesError();
+      const others = await assertMayDecideOnRecord(entity, ctx.userId);
 
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -1962,7 +1956,7 @@ export const mutateProcs = {
         workspaceId: entity.workspaceId ?? ctx.workspaceId,
         subjectType: "entity",
         action: "renderer.set",
-        forcePropose: ownersOnly,
+        forcePropose: others && isAiWriteRequest(ctx),
         source: ctx.source ?? undefined,
         sourceMessageId: ctx.sourceMessageId ?? undefined,
         sessionId: ctx.sessionId ?? undefined,

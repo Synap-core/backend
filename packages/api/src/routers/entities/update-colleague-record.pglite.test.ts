@@ -104,6 +104,8 @@ import {
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { dispatchProposalApproval } from "../proposals/execution-registry.js";
 import { registerApproveExecutors } from "../proposals/approve-executors.js";
+import { computeCanReviewApproval } from "../proposals/review-authority.js";
+import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { entitiesRouter } from "../entities.js";
 
@@ -112,6 +114,9 @@ const EDITOR = randomUUID();
 const VIEWER = randomUUID();
 const OUTSIDER = randomUUID();
 const AGENT = randomUUID(); // the editor's
+const ADMIN = randomUUID(); // a pod admin
+const ADMIN_AGENT = randomUUID();
+const POD = randomUUID();
 const MONEY = randomUUID();
 const ELSEWHERE = randomUUID();
 const OPEN = randomUUID(); // every pod member reads it
@@ -126,26 +131,36 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER])
+  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `${id}@x.test`]
     );
-  await q(
-    `insert into users (id, email, user_type, created_by_user_id, agent_type)
-     values ($1, 'agent@x.test', 'agent', $2, 'claude-code')`,
-    [AGENT, EDITOR]
-  );
+  await q(`update users set name = 'Olive' where id = $1`, [OWNER]);
+  for (const [agent, person] of [
+    [AGENT, EDITOR],
+    [ADMIN_AGENT, ADMIN],
+  ])
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type)
+       values ($1, $2, 'agent', $3, 'claude-code')`,
+      [agent, `${agent}@x.test`, person]
+    );
   for (const [ws, name] of [
     [MONEY, "Money"],
     [ELSEWHERE, "Elsewhere"],
     [OPEN, "Client work"],
     [MINE, "Mine"],
+    [POD, "Pod"],
   ])
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
       [ws, name, OWNER]
     );
+  await q(`update workspaces set system_slug = $2 where id = $1`, [
+    POD,
+    POD_ADMIN_SYSTEM_SLUG,
+  ]);
   await q(
     `update workspaces set settings = '{"workspaceVisibility": "pod_visible"}'::jsonb where id = $1`,
     [OPEN]
@@ -157,6 +172,7 @@ beforeAll(async () => {
     [ELSEWHERE, OWNER, "owner"],
     [ELSEWHERE, OUTSIDER, "owner"],
     [MINE, VIEWER, "owner"],
+    [POD, ADMIN, "owner"],
   ])
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -180,6 +196,7 @@ beforeAll(async () => {
     [OWNER, "editor"],
     [EDITOR, "editor"],
     [VIEWER, "viewer"],
+    [ADMIN, "editor"],
   ])
     await q(
       `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -226,7 +243,8 @@ const as = async (userId: string, agentUserId?: string) =>
     db: await h.init(),
     authenticated: true,
     userId,
-    workspaceId: userId === OUTSIDER ? ELSEWHERE : MONEY,
+    workspaceId:
+      userId === OUTSIDER ? ELSEWHERE : userId === ADMIN ? POD : MONEY,
     ...(agentUserId ? { agentUserId } : {}),
   } as never);
 const change = { title: "Invoice 12b", properties: { amount: 250 } };
@@ -262,6 +280,41 @@ const approve = async (proposal: Proposal, userId: string) => {
   );
 };
 
+const PEOPLE = [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN];
+/** Everybody the pod lets decide this request, asked as the approve door does. */
+const mayDecide = async (id: string): Promise<string[]> => {
+  const proposal = await proposalOf(id);
+  const out: string[] = [];
+  for (const userId of PEOPLE)
+    if (
+      (
+        await computeCanReviewApproval({
+          proposal,
+          userId,
+          roster: true,
+          purpose: "approve",
+        })
+      ).allowed
+    )
+      out.push(userId);
+  return out;
+};
+/** A filed request is no dead end: somebody may decide it, and their yes holds. */
+const decidedBySomebody = async (id: string | undefined): Promise<string> => {
+  const refused: string[] = [];
+  for (const userId of await mayDecide(id!)) {
+    try {
+      await approve(await proposalOf(id!), userId);
+      expect((await proposalOf(id!)).status).toBe("approved");
+      return userId;
+    } catch (err) {
+      refused.push(String(err));
+    }
+  }
+  throw new Error(`nobody can approve it: ${refused.join(" | ")}`);
+};
+const requests = async () => (await q(`select id from proposals`)).rows.length;
+
 describe("a record in a shared space", () => {
   it.each([
     ["its owner", OWNER],
@@ -281,6 +334,8 @@ describe("a record in a shared space", () => {
       proposalId: expect.any(String),
     });
     expect(await rowOf(id)).toEqual(AS_MADE);
+    await decidedBySomebody((out as { proposalId?: string }).proposalId);
+    expect(await rowOf(id)).toEqual(CHANGED);
   });
 
   it("somebody outside the space does not find it", async () => {
@@ -310,9 +365,7 @@ describe("a record in a shared space", () => {
       (await as(EDITOR)).update({ id, global: true })
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
-      message: expect.stringContaining(
-        "Only the person this record belongs to"
-      ),
+      message: "Only Olive can take this record out of its space. Ask them.",
     });
     expect(await rowOf(id)).toEqual(AS_MADE);
   });
@@ -375,6 +428,8 @@ describe("a record in a shared space", () => {
     const out = await (await as(EDITOR)).delete({ id });
     expect(out).toMatchObject({ status: "proposed" });
     expect(await rowOf(id)).toEqual(AS_MADE);
+    await decidedBySomebody((out as { proposalId?: string }).proposalId);
+    expect((await rowOf(id)).deleted).toBe(true);
   });
 
   it("is not written once it left the space the change was decided in", async () => {
@@ -425,40 +480,15 @@ describe("a pod-wide record stays its owner's", () => {
       (await as(EDITOR)).update({ id, ...change })
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
-      message: expect.stringContaining(
-        "Only the person this record belongs to"
-      ),
+      message:
+        "Only Olive can change this record. Ask them, or have it put into a space you share.",
     });
     expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
-  });
-
-  it("an agent's change to it is always filed, never granted and then refused", async () => {
-    const id = await invoice(null);
-    await q(
-      `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
-       values ($1, $2, $3, $4, 'belongs_to_project')`,
-      [randomUUID(), OWNER, id, PROJECT]
-    );
-    const caller = await as(EDITOR);
-    const out = (await runWithActingAgent(AGENT, () =>
-      caller.update({ id, ...change, agentUserId: AGENT, source: "agent" })
-    )) as { status: string; proposalId?: string };
-    expect(out.status).toBe("proposed");
-    expect((await proposalOf(out.proposalId!)).status).toBe("pending");
-    expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
-
-    // The editor's yes is not the owner's; the owner's makes the change.
-    await expect(
-      approve(await proposalOf(out.proposalId!), EDITOR)
-    ).rejects.toThrow(/Only the person this record belongs to/);
-    expect(await rowOf(id)).toEqual({ ...AS_MADE, workspace_id: null });
-    await approve(await proposalOf(out.proposalId!), OWNER);
-    expect(await rowOf(id)).toEqual({ ...CHANGED, workspace_id: null });
   });
 });
 
 describe("a record kept in no space, filed in a shared project", () => {
-  const ownersOnly = /Only the person this record belongs to/;
+  const ownersOnly = /^(TRPCError: )?Only Olive can change this record/;
   const filed = async () => {
     const id = await invoice(null);
     await q(
@@ -536,28 +566,84 @@ describe("a record kept in no space, filed in a shared project", () => {
     expect(await rolesOf(id)).toHaveLength(1);
   });
 
-  it("an agent's request is filed, and only the owner's yes applies it", async () => {
-    const id = await filed();
+  it("an agent is told the same as its person, and nothing is filed", async () => {
+    const [id, other] = [await filed(), await filed()];
     const before = await whole(id);
-    const deletion = (await runWithActingAgent(AGENT, async () =>
-      (await as(EDITOR)).delete({ id, agentUserId: AGENT, source: "agent" })
-    )) as { status: string; proposalId?: string };
-    const look = (await runWithActingAgent(AGENT, async () =>
-      (await as(EDITOR, AGENT)).setEntityRenderer({
-        entityId: id,
-        ref: { kind: "cell", cellKey: "entity-card" },
+    const had = await requests();
+    const ask = { id, agentUserId: AGENT, source: "agent" as const };
+    const asAgent = <T>(run: () => Promise<T>) =>
+      runWithActingAgent(AGENT, run) as Promise<T>;
+    const caller = await as(EDITOR, AGENT);
+    await expect(
+      asAgent(() => caller.update({ ...ask, ...change }))
+    ).rejects.toThrow(ownersOnly);
+    await expect(asAgent(() => caller.delete(ask))).rejects.toThrow(ownersOnly);
+    await expect(
+      asAgent(() =>
+        caller.setEntityRenderer({
+          entityId: id,
+          ref: { kind: "cell", cellKey: "entity-card" },
+        })
+      )
+    ).rejects.toThrow(ownersOnly);
+    // Several at once: each refused, no pack that nobody could approve.
+    const many = await asAgent(() =>
+      caller.updateMany({
+        items: [id, other].map((one) => ({
+          id: one,
+          patch: { title: change.title },
+        })),
       })
-    )) as { status?: string; proposalId?: string };
-    for (const out of [deletion, look]) {
-      expect(out.status).toBe("proposed");
-      await expect(
-        approve(await proposalOf(out.proposalId!), EDITOR)
-      ).rejects.toThrow(ownersOnly);
-    }
+    );
+    expect(many).toMatchObject({ applied: [], proposed: null });
+    expect(many.denied.map((d) => d.id)).toEqual([id, other]);
+    expect(many.denied[0]!.reason).toMatch(ownersOnly);
     expect(await whole(id)).toEqual(before);
-    await approve(await proposalOf(deletion.proposalId!), OWNER);
-    expect((await rowOf(id)).deleted).toBe(true);
+    await q(`update entities set deleted_at = now() where id = $1`, [id]);
+    await expect(asAgent(() => caller.restore(ask))).rejects.toThrow(
+      ownersOnly
+    );
+    expect(await requests()).toBe(had);
   });
+
+  it("its owner is not named to somebody who shares nothing with them", async () => {
+    const { ownerDecidesMessage } =
+      await import("../../utils/record-write-rule.js");
+    const record = { userId: OWNER, workspaceId: null };
+    expect(await ownerDecidesMessage(record, EDITOR)).toContain("Olive");
+    expect(await ownerDecidesMessage(record, randomUUID())).toBe(
+      "Only its owner can change this record. Ask them, or have it put into a space you share."
+    );
+  });
+
+  it.each(["delete", "restore", "look"] as const)(
+    "a pod admin's agent asks for a %s, and somebody may approve it",
+    async (act) => {
+      const id = await filed();
+      if (act === "restore")
+        await q(`update entities set deleted_at = now() where id = $1`, [id]);
+      const before = await whole(id);
+      const caller = await as(ADMIN, ADMIN_AGENT);
+      const ask = { id, agentUserId: ADMIN_AGENT, source: "agent" as const };
+      const out = (await runWithActingAgent(ADMIN_AGENT, () =>
+        act === "delete"
+          ? caller.delete(ask)
+          : act === "restore"
+            ? caller.restore(ask)
+            : caller.setEntityRenderer({
+                entityId: id,
+                ref: { kind: "cell", cellKey: "entity-card" },
+              })
+      )) as { status?: string; proposalId?: string };
+      expect(out.status).toBe("proposed");
+      expect(await whole(id)).toEqual(before);
+      expect(await decidedBySomebody(out.proposalId)).toBe(ADMIN);
+      const after = (await whole(id)) as Record<string, unknown>;
+      expect(after).not.toEqual(before);
+      if (act !== "look")
+        expect(after.deleted_at !== null).toBe(act === "delete");
+    }
+  );
 
   it("its owner deletes it, brings it back and moves it", async () => {
     const id = await filed();

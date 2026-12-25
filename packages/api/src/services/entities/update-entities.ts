@@ -70,6 +70,10 @@ import {
   previewPermissionDecision,
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
+import {
+  isOthersUnplacedRecord,
+  ownerDecidesMessage,
+} from "../../utils/record-write-rule.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import {
   ownWorkOrganiseForTaskClose,
@@ -341,6 +345,7 @@ async function planItems(
       preview: entities.preview,
       properties: entities.properties,
       type: entities.type,
+      userId: entities.userId,
       workspaceId: entities.workspaceId,
     })
     .from(entities)
@@ -453,6 +458,13 @@ async function planItems(
     };
     if (!hasChange(fieldPatch) && !move) {
       skip("Nothing to change");
+      continue;
+    }
+
+    // Refused here as at the update door, so no pack asks what nobody can grant.
+    if (hasChange(fieldPatch) && isOthersUnplacedRecord(row, userId)) {
+      const reason = await ownerDecidesMessage(row, userId);
+      planned.push({ id, verdict: "deny", reason, patch });
       continue;
     }
 

@@ -431,7 +431,7 @@ describe("an APPROVED entity update is undoable from its apply-time stamp", () =
       const caller = await revertCaller(database);
 
       await expect(caller.revert({ proposalId })).rejects.toThrow(
-        /Only the person this record belongs to/
+        /Only its owner can change this record/
       );
       expect(await whole()).toEqual(before);
       expect((await proposalRow(client, proposalId)).status).toBe("approved");

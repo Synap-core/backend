@@ -6,11 +6,7 @@
  */
 import { db, inArray } from "@synap/database";
 import { entities } from "@synap/database/schema";
-import { isPodAdmin } from "../../utils/workspace-role.js";
-import {
-  isOthersUnplacedRecord,
-  ownerDecidesError,
-} from "../../utils/record-write-rule.js";
+import { assertMayDecideOnRecord } from "../../utils/record-write-rule.js";
 import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
 
 /** The records that were there before the request, which its undo writes on. */
@@ -38,6 +34,5 @@ export async function assertMayPutRecordsBack(
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  if (!rows.some((row) => isOthersUnplacedRecord(row, userId))) return;
-  if (!(await isPodAdmin(userId))) throw ownerDecidesError();
+  for (const row of rows) await assertMayDecideOnRecord(row, userId);
 }
