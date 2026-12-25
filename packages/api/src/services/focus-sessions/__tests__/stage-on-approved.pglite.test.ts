@@ -150,8 +150,14 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { advanceSessionStage } from "../advance-stage.js";
+import { moveStatus } from "../../lifecycle/move-status.js";
+import {
+  loadStartStanding,
+  renderPlaybookMethod,
+} from "../../playbooks/playbook-method.js";
 import { updateFocusSession } from "../update-session.js";
 import {
+  stageReopensSubject,
   writeGatePassStatuses,
   writeStageReachedStatus,
 } from "../stage-subject-status.js";
@@ -417,7 +423,7 @@ describe("a run leaves a finished status only on a person's word", () => {
       stageWrite: "door",
       ...extra,
     });
-    return { out, status: await statusOf(post) };
+    return { out, status: await statusOf(post), runId: run.id, post };
   };
 
   it.each([
@@ -435,19 +441,61 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect(status).toBe("Published");
   });
 
-  it("a person refused the gate that declares this way back: the record goes back", async () => {
-    const { out, status } = await step({ personRefused: true });
-    expect(out.subjectStatus).toMatchObject({
+  it("a person refused the gate: the record goes back only from where the request said it stood", async () => {
+    const said = (from: string) => ({
+      personRefused: {
+        saidReopens: { from, to: "In Draft", label: `${from} → In Draft` },
+      },
+    });
+    const covered = await step(said("Published"));
+    expect(covered.out.subjectStatus).toMatchObject({
       status: "written",
       value: "In Draft",
     });
-    expect(status).toBe("In Draft");
+    expect(covered.status).toBe("In Draft");
+
+    // It moved on since the request was filed, or the request did not say so.
+    for (const extra of [
+      said("Archived"),
+      { personRefused: { saidReopens: null } },
+    ]) {
+      const { out, status, runId } = await step(extra);
+      expect(out.changed).toBe(true);
+      expect(out.subjectStatus).toMatchObject({ reason: "subject_finished" });
+      expect(status).toBe("Published");
+      // The run hears why at its next kickoff.
+      expect(await loadStartStanding(runId, () => undefined)).toMatch(
+        /already Published, so it was not moved/
+      );
+    }
   });
 
-  it("a person passed the gate of the step that reopens it: it is their word", async () => {
+  it("held, then the person reopens it: the next kickoff does not say it still stands there", async () => {
+    const { runId, post } = await step({
+      personRefused: { saidReopens: null },
+    });
+    const moved = await moveStatus({
+      entityId: post,
+      to: "In Draft",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(moved.status).toBe("moved");
+    const kickoff = renderPlaybookMethod({
+      standing: await loadStartStanding(runId, () => undefined),
+    });
+    expect(kickoff).toMatch(
+      /^When this run last tried to move its record \(read where it stands now/
+    );
+  });
+
+  it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
     const post = await seedPost("Published");
     const session = await runOn(post, "rework", [], CHASE);
-    const pass = (personsWord?: boolean) =>
+    const reopens = await stageReopensSubject({ session, stage: "rework" });
+    expect(reopens).toMatchObject({ from: "Published", to: "In Draft" });
+    expect(reopens!.label).toBe("Published → In Draft");
+    expect(await stageReopensSubject({ session, stage: "publish" })).toBeNull();
+    const pass = (personsWord?: { saidReopens: unknown }) =>
       writeGatePassStatuses({
         session,
         gatedStage: "rework",
@@ -459,7 +507,15 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect((await pass()).entered).toMatchObject({
       reason: "subject_finished",
     });
-    expect((await pass(true)).entered).toMatchObject({ status: "written" });
+    // The request said nothing, or another status (finished since it was filed).
+    for (const saidReopens of [null, { ...reopens, from: "Archived" }]) {
+      expect((await pass({ saidReopens })).entered).toMatchObject({
+        reason: "subject_finished",
+      });
+    }
+    expect((await pass({ saidReopens: reopens })).entered).toMatchObject({
+      status: "written",
+    });
     expect(await statusOf(post)).toBe("In Draft");
   });
 });

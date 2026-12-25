@@ -679,7 +679,7 @@ function questionWords(text: unknown): string {
   return norm(text)
     .replace(/^check:\s*/, "")
     .replace(/\s+/g, " ")
-    .replace(/[\s?!.]+$/, "");
+    .replace(/(?<![\s?!.])[\s?!.]+$/, "");
 }
 
 /** What a slot asks, in words: its label and the ask's own prompt. */
