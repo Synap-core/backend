@@ -151,6 +151,7 @@ import {
   registerReactionNotice,
 } from "../../reactions/notify-effect.js";
 import { GOALS_REACTION_NOTICES } from "../../reactions/areas/goals.js";
+import { REACTION_AREA_NOTICES } from "../../reactions/areas/index.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -955,6 +956,12 @@ describe("the number is only for who may read everything it counted", () => {
 });
 
 describe("the recount runs by itself, and is not held up", () => {
+  it("the list the pod registers at start holds the goal's notice", () => {
+    expect(REACTION_AREA_NOTICES.map((n) => n.type)).toContain(
+      "track.recounted"
+    );
+  });
+
   it("the hourly sweep of the goals counts them again", async () => {
     const w = await work((t) => [noneOverdue(t)]);
     await record(w.projectId, B, "overdue");
