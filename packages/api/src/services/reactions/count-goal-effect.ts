@@ -4,9 +4,6 @@
  * are measured again shortly after (`@synap/jobs` `goal-count-worker`, which
  * runs `recheckGoal`). Nothing for a proposal with no session, a session in no
  * goal, a goal that is over, or one that counts nothing.
- *
- * The job id comes from the approval's fact, so a second delivery queues
- * nothing more.
  */
 import {
   db,
@@ -15,16 +12,11 @@ import {
   projectTracks,
   proposals,
 } from "@synap/database";
-import { factJobId, getBoss } from "@synap/events";
-import {
-  GOAL_COUNT_DELAY_SECONDS,
-  GOAL_COUNT_QUEUE,
-  type GoalCountJobData,
-} from "@synap/jobs/workers/goal-count-worker.js";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
 import { readGoalCriteria } from "../tracks/goal-content.js";
 import { goalCountOf } from "../tracks/goal-count-reader.js";
+import { enqueueGoalCount } from "../tracks/goal-recheck.js";
 
 export const countGoalReactionEffect: ReactionEffect = {
   key: "count_goal",
@@ -70,20 +62,10 @@ export const countGoalReactionEffect: ReactionEffect = {
     ];
   },
   async apply(write) {
-    await getBoss().send(
-      GOAL_COUNT_QUEUE,
-      { trackId: write.target.subjectId } satisfies GoalCountJobData,
-      {
-        id: factJobId(
-          String(write.detail.factId),
-          String(write.detail.reactionId),
-          GOAL_COUNT_QUEUE,
-          0
-        ),
-        startAfter: GOAL_COUNT_DELAY_SECONDS,
-        retryLimit: 3,
-        retryDelay: 60,
-      }
+    await enqueueGoalCount(
+      write.target.subjectId,
+      String(write.detail.factId),
+      String(write.detail.reactionId)
     );
     return { status: "applied", transitionIds: [] };
   },

@@ -105,6 +105,8 @@ const DOORS = [
   "recheckAnsweredTarget",
   // W1 S3. Grade an ended run: a pg-boss job send, nothing written here.
   "enqueueEndedRunGrade",
+  // A goal counted again after an approval: a pg-boss job send too.
+  "enqueueGoalCount",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
   "bindSessionNewsWakes",
   // The closing report: the session document's section door.

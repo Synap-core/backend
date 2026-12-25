@@ -36,6 +36,12 @@
  */
 import { createLogger } from "@synap-core/core";
 import { getDb, personTimeZone } from "@synap/database";
+import { factJobId, getBoss } from "@synap/events";
+import {
+  GOAL_COUNT_DELAY_SECONDS,
+  GOAL_COUNT_QUEUE,
+  type GoalCountJobData,
+} from "@synap/jobs/workers/goal-count-worker.js";
 import { todayInTimeZone } from "@synap-core/types/time";
 import { sameCriterionCheck } from "@synap-core/types/units";
 import {
@@ -117,6 +123,27 @@ export async function recheckGoal(
   const out = await recheckGrades(grades);
   await markAndTell(trackId);
   return out;
+}
+
+/**
+ * Queue {@link recheckGoal} for shortly after an approval. The job id comes
+ * from the approval's fact, so a second delivery queues nothing more.
+ */
+export async function enqueueGoalCount(
+  trackId: string,
+  factId: string,
+  reactionId: string
+): Promise<void> {
+  await getBoss().send(
+    GOAL_COUNT_QUEUE,
+    { trackId } satisfies GoalCountJobData,
+    {
+      id: factJobId(factId, reactionId, GOAL_COUNT_QUEUE, 0),
+      startAfter: GOAL_COUNT_DELAY_SECONDS,
+      retryLimit: 3,
+      retryDelay: 60,
+    }
+  );
 }
 
 async function recheckGrades(
