@@ -116,6 +116,7 @@ vi.mock(
 );
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import {
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
@@ -179,6 +180,17 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
     [randomUUID(), WS, OWNER]
+  );
+  // The pod's owner, as the role read sees them: a seat in the Pod Admin space
+  // (`podRoleOf`; `pod_members` is only its shadow). `perf.report` asks it.
+  const adminSpace = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug) values ($1,'Pod Admin',$2,$3)`,
+    [adminSpace, OWNER, POD_ADMIN_SYSTEM_SLUG]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), adminSpace, OWNER]
   );
   // The verbs, as the pod's core seeds them (builtins).
   for (const name of [
