@@ -81,8 +81,6 @@ export interface AskSlotSignal {
   keptOwedAt?: string | null;
   /** A param slot's param (`Signal.paramName`). */
   paramName?: string | null;
-  /** The slot's stored ask version (`Signal.askVersion`; an embed's slot). */
-  askVersion?: number | null;
 }
 
 /** One owed slot, as the detail reads it. */
@@ -114,8 +112,6 @@ export interface AskSlot {
   pendingRelay?: PendingRelayedAnswer | null;
   keptOwedAt?: string | null;
   paramName?: string | null;
-  /** The version of the question shown; absent when the slot stores none. */
-  askVersion?: number;
 }
 
 /**
@@ -149,7 +145,6 @@ export function askSlotOf(s: AskSlotSignal): AskSlot | null {
       : null,
     keptOwedAt: s.keptOwedAt ?? null,
     paramName: s.paramName ?? null,
-    ...(typeof s.askVersion === "number" ? { askVersion: s.askVersion } : {}),
   };
 }
 
@@ -161,8 +156,8 @@ function isoOf(at: string | Date | null | undefined): string | null {
 
 /**
  * Has the question moved since the reader opened it? `changed` = the agent
- * re-asked (a different fingerprint or ask version — what the pod would refuse
- * as `ask_changed:`); `gone` = the slot is no longer owed by the reader.
+ * re-asked (a different fingerprint — what the pod would refuse as
+ * `ask_changed:`); `gone` = the slot is no longer owed by the reader.
  */
 export type AskStaleness = "same" | "changed" | "gone";
 
@@ -171,9 +166,7 @@ export function askStaleness(
   live: AskSlot | null | undefined
 ): AskStaleness {
   if (!live) return "gone";
-  // A slot with no stored version is the pod's version 1.
-  return askFingerprint(live.ask) === askFingerprint(seen.ask) &&
-    (live.askVersion ?? 1) === (seen.askVersion ?? 1)
+  return askFingerprint(live.ask) === askFingerprint(seen.ask)
     ? "same"
     : "changed";
 }
@@ -515,8 +508,6 @@ export interface AnswerCall {
   text?: string;
   value: AskAnswerValue;
   askFingerprint: string;
-  /** The version shown; omitted when unknown, so the pod leaves it unchecked. */
-  askVersion?: number;
   /** A secret answer: the agent the person was told will read it. */
   expectedGranteeId?: string;
   /** A secret answer: one read or this session (the person's pick). */
@@ -627,13 +618,6 @@ export function withSlotLabel(
     : message;
 }
 
-/** The version of the question the reader saw; nothing when unknown. */
-function seenVersion(slot: Pick<AskSlot, "askVersion">): {
-  askVersion?: number;
-} {
-  return slot.askVersion !== undefined ? { askVersion: slot.askVersion } : {};
-}
-
 export function answerCall(slot: AskSlot, draft: AskDraft): AnswerCallResult {
   const built = valueOf(slot, draft);
   if (!built.ok) return built;
@@ -647,7 +631,6 @@ export function answerCall(slot: AskSlot, draft: AskDraft): AnswerCallResult {
       value: checked.value,
       ...(built.text ? { text: built.text } : {}),
       askFingerprint: askFingerprint(slot.ask),
-      ...seenVersion(slot),
     },
   };
 }
@@ -696,18 +679,12 @@ export function relayWaitingView(slot: AskSlot): RelayWaitingView | null {
 }
 
 /** `answerOutput` input for Confirm (the relay becomes the person's answer) or "Not what I said". */
-export type RelayCall = {
-  sessionId: string;
-  expectedLabel: string;
-  askVersion?: number;
-} & ({ confirmRelayed: true } | { rejectRelayed: true });
+export type RelayCall =
+  | { sessionId: string; expectedLabel: string; confirmRelayed: true }
+  | { sessionId: string; expectedLabel: string; rejectRelayed: true };
 
 export function relayCall(slot: AskSlot, act: "confirm" | "reject"): RelayCall {
-  const at = {
-    sessionId: slot.sessionId,
-    expectedLabel: slotRefOf(slot),
-    ...seenVersion(slot),
-  };
+  const at = { sessionId: slot.sessionId, expectedLabel: slotRefOf(slot) };
   return act === "confirm"
     ? { ...at, confirmRelayed: true }
     : { ...at, rejectRelayed: true };
