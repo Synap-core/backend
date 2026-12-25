@@ -389,6 +389,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
       call: {
         sessionId: slot(ask).sessionId,
         expectedLabel: "Pick the hook",
+        askVersion: 1,
         value: { type: "confirm", confirmed: true },
         text: "ok",
         askFingerprint: askFingerprint(ask),
@@ -522,6 +523,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(built.ok && built.call).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       value: { type: "provide", ref: { kind: "connection", connectionId } },
       askFingerprint: askFingerprint(s.ask),
     });
@@ -746,11 +748,13 @@ describe("a relayed answer waiting for the tap", () => {
     expect(relayCall(s, "confirm")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       confirmRelayed: true,
     });
     expect(relayCall(s, "reject")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       rejectRelayed: true,
     });
   });
@@ -810,6 +814,7 @@ describe("answerCall — Refuse, on every mode (founder D2, 16 Nov 2026)", () =>
         call: {
           sessionId: slot(ask).sessionId,
           expectedLabel: slot(ask).label,
+          askVersion: 1,
           value: { type: "declined", reason: "Not this sprint" },
           askFingerprint: askFingerprint(ask),
         },

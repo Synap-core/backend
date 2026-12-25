@@ -226,6 +226,7 @@ describe("an open ask", () => {
         {
           sessionId: SESSION,
           expectedLabel: "ship-it",
+          askVersion: 1,
           value: { type: "confirm", confirmed: true },
           askFingerprint: askFingerprint(ASK as unknown as Ask),
         },
