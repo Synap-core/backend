@@ -173,7 +173,8 @@ export function isFinishedHere(
 ): boolean {
   if (!state) return false;
   if (state.slug === slug) return state.state === "active" || !!state.version;
-  return !!state.packs?.find((p) => p.slug === slug)?.version;
+  const pack = state.packs?.find((p) => p.slug === slug);
+  return !!pack?.version && !pack.notAdded;
 }
 
 /**
