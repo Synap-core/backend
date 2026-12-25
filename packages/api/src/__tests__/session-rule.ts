@@ -13,6 +13,10 @@ import {
   BUILT_IN_REACTIONS,
   type ReactionFact,
 } from "@synap/jobs/utils/reactions.js";
+import {
+  FOCUS_SESSION_CLOSED_EVENT_TYPE,
+  FOCUS_SESSION_SUBJECT_TYPE,
+} from "../services/focus-sessions/close-event.js";
 
 export async function runSessionRule(
   effect: ReactionEffect,
@@ -24,8 +28,8 @@ export async function runSessionRule(
   const fact: ReactionFact = {
     kind: "fact",
     transitionId: randomUUID(),
-    type: "focus_session.closed.completed",
-    subjectType: "focus_session",
+    type: FOCUS_SESSION_CLOSED_EVENT_TYPE,
+    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
     subjectId: sessionId,
     userId,
     workspaceId: null,
