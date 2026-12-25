@@ -109,8 +109,10 @@ export function goalCountOf(check: unknown): GoalCount | null {
 
 /** A measured grade, as the question below needs it. */
 export interface CountedGrade {
-  /** The check it graded, as far as it is known. */
+  /** The check it graded: its own record, else the criterion as it is today. */
   check: unknown;
+  /** `check` is the grade's own record. */
+  recorded: boolean;
   evaluatorId?: string | null;
   /** The owner of the run: whose rights it counted with. */
   countedBy?: string | null;
@@ -121,8 +123,9 @@ export interface CountedGrade {
  * none when no check counts for a goal. A failed read THROWS: never shown.
  *   · The person it was counted with reads it: it holds their own records
  *     only. Not through a key with a grant, which may read less than they do.
- *   · A count whose check is not known any more (an old grade, its criterion
- *     changed since) is withheld: nothing says whose records it holds.
+ *   · A count whose check is not known any more (an old grade that kept no
+ *     record of it, for a goal's count or for a criterion that is no measure
+ *     today) is withheld: nothing says whose records it holds.
  */
 export async function countReader(
   grades: readonly CountedGrade[],
@@ -141,12 +144,14 @@ export async function countReader(
   };
 }
 
-/** Counted by `measure.check`, and the check at hand is another one. */
+/** Counted by `measure.check`, and what it counted cannot be told. */
 function checkIsLost(g: CountedGrade): boolean {
+  if (g.evaluatorId !== MEASURE_CHECK_VERB) return false;
+  const verb = (g.check as { capability?: unknown } | null | undefined)
+    ?.capability;
   return (
-    g.evaluatorId === MEASURE_CHECK_VERB &&
-    (g.check as { capability?: unknown } | null | undefined)?.capability !==
-      MEASURE_CHECK_VERB
+    verb !== MEASURE_CHECK_VERB ||
+    (!g.recorded && goalCountOf(g.check) !== null)
   );
 }
 
@@ -196,6 +201,7 @@ export async function gradesForReader<T extends GradeRow>(
   );
   const gradeOf = (r: T): CountedGrade => ({
     check: recorded.get(r.id) ?? now.get(r.criterionKey),
+    recorded: Boolean(recorded.get(r.id)),
     evaluatorId: r.evaluatorId,
     countedBy: r.userId,
   });
@@ -227,7 +233,7 @@ export function withoutCountedNumbers<
   return rows.map((r) => {
     const check = now.get(r.criterionKey);
     return r.evaluatorKind === "capability" &&
-      (goalCountOf(check) || checkIsLost({ ...r, check }))
+      (goalCountOf(check) || checkIsLost({ ...r, check, recorded: false }))
       ? { ...r, rationale: COUNT_ON_GOAL }
       : r;
   });

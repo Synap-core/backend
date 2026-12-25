@@ -1129,6 +1129,7 @@ async function withoutUnreadableCounts(
       e.checkedAs && e.checkedAs !== "unrecorded"
         ? e.checkedAs.check
         : asked.get(trackId)?.get(e.criterionKey),
+    recorded: Boolean(e.checkedAs && e.checkedAs !== "unrecorded"),
     evaluatorId: e.evaluatorId,
     countedBy: run.ownerId,
   });

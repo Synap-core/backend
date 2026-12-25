@@ -807,6 +807,21 @@ describe("the number is only for who may read everything it counted", () => {
     } as never;
     const [grade] = await gradesFor(w, [changed], OWNER);
     expect(grade!.rationale).toBe(COUNT_WITHHELD);
+    // Another count today, of a kind OWNER reads in full: not what it counted.
+    await record(w.projectId, C, "paid");
+    const [other] = await gradesFor(
+      w,
+      [atLeastPaid(w.trackId, 1, "contract")],
+      OWNER
+    );
+    expect(other!.rationale).toBe(COUNT_WITHHELD);
+    // CONTROL: whose run it is still reads it.
+    const [own] = await gradesFor(
+      w,
+      [atLeastPaid(w.trackId, 1, "contract")],
+      WIDE
+    );
+    expect(own!.rationale).toBe("counted 9");
     const [report] = withoutCountedNumbers(await listSessionEvaluations(w), [
       changed,
     ]);
