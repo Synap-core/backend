@@ -351,7 +351,19 @@ describe("it is graded again", () => {
     expect(await due(id, HELD_GRADE_RETRY_MS + 1000)).toBe("superseded");
     expect((await waitsOf(id))[0]!.outcome_code).toBe("gave_up");
     expect(asked).toBe(0);
-    expect(await held(id)).not.toBeNull();
+    expect((await held(id))!.stopped).toBe(true);
+    expect((await required(id)).criteria).toEqual([]);
+
+    // Asked by hand, however late: it starts anew, with its own wait.
+    await grade(id);
+    expect((await held(id))!.stopped).toBeUndefined();
+    expect((await waitsOf(id)).map((w) => w.state).sort()).toEqual([
+      "superseded",
+      "waiting",
+    ]);
+    h.judge = VERDICT("pass");
+    await grade(id);
+    expect(await grades(id)).toEqual([{ verdict: "pass" }]);
   });
 });
 
@@ -367,6 +379,7 @@ describe("a pod with no AI service", () => {
     expect(asked).toBe(0);
     expect(await due(id, NO_SERVICE_GIVE_UP_MS + 60_000)).toBe("superseded");
     expect(asked).toBe(0);
+    expect((await held(id))!.stopped).toBe(true);
   });
 
   it("grades once a service is connected", async () => {

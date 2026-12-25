@@ -421,6 +421,7 @@ vi.mock("../../../../lib/trpc", () => {
         },
         attestOutput: door("focusSessions.attestOutput"),
         grade: door("focusSessions.grade"),
+        evaluate: door("focusSessions.evaluate"),
         unblockOutput: door("focusSessions.unblockOutput"),
         askAboutSlot: door("focusSessions.askAboutSlot"),
       },
@@ -989,7 +990,9 @@ describe("A criterion's grade — once, in the rail", () => {
 
   it("a check the AI could not grade offers the owner's own grade, with no ask filed", () => {
     seen.signals = [owedHere];
-    render(<CriterionGrade sessionId={SESSION_ID} criterionKey="audit" held />);
+    render(
+      <CriterionGrade sessionId={SESSION_ID} criterionKey="audit" held="ai" />
+    );
     expect(buttons.map((b) => b.children)).toEqual([
       "Pass",
       "Fail",
@@ -1002,6 +1005,22 @@ describe("A criterion's grade — once, in the rail", () => {
         "focusSessions.grade",
         { sessionId: SESSION_ID, criterionKey: "audit", verdict: "pass" },
       ],
+    ]);
+  });
+
+  it("once the pod stopped trying, the owner can have it graded again", () => {
+    seen.signals = [];
+    render(
+      <CriterionGrade
+        sessionId={SESSION_ID}
+        criterionKey="audit"
+        held="stopped"
+      />
+    );
+    calls.length = 0;
+    buttons.find((b) => b.children === "Have it graded again")!.onPress!();
+    expect(calls).toEqual([
+      ["focusSessions.evaluate", { sessionId: SESSION_ID }],
     ]);
   });
 

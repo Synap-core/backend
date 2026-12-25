@@ -1518,7 +1518,7 @@ function CriteriaSection({
                   <CriterionGrade
                     sessionId={gradeIn}
                     criterionKey={r.key}
-                    held={r.held !== undefined}
+                    held={r.held}
                   />
                 )}
               </div>

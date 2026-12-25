@@ -101,7 +101,11 @@ import { NotRunningReason, WithWakeReason } from "./session-run";
 import { DoorActs } from "../../needs-you/door-acts";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
-import type { SessionMove, SessionMoveKey } from "../session-status";
+import type {
+  CriterionRow,
+  SessionMove,
+  SessionMoveKey,
+} from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
@@ -343,12 +347,12 @@ export function NeedsYouSection({
 export function CriterionGrade({
   sessionId,
   criterionKey,
-  held = false,
+  held,
 }: {
   sessionId: string;
   criterionKey: string;
   /** Its AI judge could not run: the owner may grade it with no ask filed. */
-  held?: boolean;
+  held?: CriterionRow["held"];
 }) {
   const signals = useSessionSignals(sessionId);
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
@@ -363,6 +367,7 @@ export function CriterionGrade({
       <CriterionVerdict
         sessionId={sessionId}
         criterionKey={criterionKey}
+        again={held === "stopped"}
         onSettled={() => {}}
       />
     );
@@ -752,10 +757,13 @@ function RoomReply({
 function CriterionVerdict({
   sessionId,
   criterionKey,
+  again = false,
   onSettled,
 }: {
   sessionId: string;
   criterionKey: string;
+  /** The pod stopped asking its AI judge: the person may have it asked again. */
+  again?: boolean;
   onSettled: () => void;
 }) {
   const t = objectViewsT();
@@ -767,6 +775,13 @@ function CriterionVerdict({
       refreshAfterAnswer(utils, sessionId);
       onSettled();
     },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(personError(err));
+    },
+  });
+  const regrade = trpc.focusSessions.evaluate.useMutation({
+    onSuccess: () => refreshAfterAnswer(utils, sessionId),
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       setFailure(personError(err));
@@ -792,12 +807,27 @@ function CriterionVerdict({
           { key: "pass", label: t("act.grade.pass") },
           { key: "fail", label: t("act.grade.fail") },
         ]}
-        busy={grade.isPending}
+        busy={grade.isPending || regrade.isPending}
         note={note}
         onNote={setNote}
         onGrade={(key) => send(key === "pass" ? "pass" : "fail")}
         failure={failure}
       />
+      {again && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start"
+          isLoading={regrade.isPending}
+          onPress={() => {
+            setFailure(null);
+            regrade.mutate({ sessionId });
+          }}
+        >
+          {t("act.grade.again")}
+        </Button>
+      )}
     </div>
   );
 }

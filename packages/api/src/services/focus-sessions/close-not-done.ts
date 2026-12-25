@@ -422,7 +422,7 @@ const WAITING_WORDS: Record<AwaitingPerson, string> = {
   escalated: "escalated to the person",
   review: "claimed, awaiting the person's review",
   proposal: "its proposal awaits the person's review",
-  ai: "could not be graded: the pod grades it when the AI is back",
+  ai: "could not be graded: the AI judge was not available",
 };
 
 /** One line for what awaits the person's grade or review (never blocking). */

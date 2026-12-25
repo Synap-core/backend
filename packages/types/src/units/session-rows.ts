@@ -79,7 +79,7 @@ export interface CriterionRow {
   verdict: CriterionVerdict;
   required: boolean;
   /** Its AI judge could not run (`readHeldGrade`): never read as "not checked". */
-  held?: "ai" | "no_service";
+  held?: "ai" | "no_service" | "stopped";
 }
 
 /** Criteria + the current evaluation per criterion → one row each. */
@@ -104,7 +104,13 @@ export function criterionRows(
     verdict: byKey.get(c.key) ?? null,
     required: c.required !== false,
     ...(waits?.keys.includes(c.key) && !byKey.has(c.key)
-      ? { held: waits.noService ? ("no_service" as const) : ("ai" as const) }
+      ? {
+          held: waits.stopped
+            ? ("stopped" as const)
+            : waits.noService
+              ? ("no_service" as const)
+              : ("ai" as const),
+        }
       : {}),
   }));
 }

@@ -16,6 +16,8 @@ export interface HeldGrade {
   reason: string;
   /** This pod has no AI service: nothing was asked, and nothing is until one is. */
   noService?: true;
+  /** The pod tried long enough and stopped: a person or an agent may ask again, any time. */
+  stopped?: true;
   /** First time it could not run, and the last (ISO). */
   since: string;
   at: string;
@@ -41,6 +43,7 @@ export function readHeldGrade(metadata: unknown): HeldGrade | null {
         keys,
         reason: raw.reason,
         ...(raw.noService === true ? { noService: true as const } : {}),
+        ...(raw.stopped === true ? { stopped: true as const } : {}),
         since: raw.since,
         at: raw.at,
       }

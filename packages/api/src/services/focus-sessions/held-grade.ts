@@ -15,8 +15,9 @@
  * WHEN: a payer's state waits for the pod to see AI back (`ai:available`);
  * anything else, a date ({@link HELD_GRADE_RETRY_MS}). A pod with NO AI
  * service asks nobody: once a day it only looks whether one was connected.
- * Past {@link GIVE_UP_AFTER_MS} it stops. The record stays: the person can
- * grade by hand, and a new `evaluate_session` starts again.
+ * Past {@link GIVE_UP_AFTER_MS} it stops, and the record says so (`stopped`):
+ * the person grades by hand or has it graded again, whenever they like
+ * (`focusSessions.evaluate`, `synap_evaluate_session`: both start anew).
  *
  * It says nothing to anybody by itself, and it is never a verdict: a criterion
  * held here is not met, so no gate, step or goal moves because of it.
@@ -80,9 +81,13 @@ function noticeOf(held: HeldGrade): HeldGradeNotice {
   return {
     criteria: held.keys,
     reason: held.reason,
-    next: `Leave these. The pod grades them by itself ${
-      held.noService ? "once an AI service is connected" : "when the AI is back"
-    }. Go on with the work, or close the session: they do not hold your close, and they do not count as met. The person can grade them by hand.`,
+    next: held.stopped
+      ? "Leave these. The pod tried for days and stopped. They do not hold your close, and they do not count as met. The person can grade them by hand, or synap_evaluate_session asks the judge again."
+      : `Leave these. The pod grades them by itself ${
+          held.noService
+            ? "once an AI service is connected"
+            : "when the AI is back"
+        }. Go on with the work, or close the session: they do not hold your close, and they do not count as met. The person can grade them by hand.`,
   };
 }
 
@@ -128,6 +133,7 @@ export async function keepHeldGrades(
     // than any retry: it was waiting for credits, not trying.
     const trying =
       before &&
+      !before.stopped &&
       !gaveUp(before, now) &&
       now.getTime() - Date.parse(before.at) < 2 * NO_SERVICE_LOOK_MS;
     const since = trying ? before.since : now.toISOString();
@@ -277,7 +283,11 @@ export const regradeChecksWaitEffect: WaitEffectOutside = {
     if (session.status === "cancelled" || session.status === "failed") {
       return { status: "lost", outcomeCode: "session_ended" };
     }
-    if (gaveUp(held, now)) return { status: "lost", outcomeCode: "gave_up" };
+    if (gaveUp(held, now)) {
+      // Never a silent end: the session says it was not graded, and what can be done.
+      await store(wait.subjectId, { ...held, stopped: true });
+      return { status: "lost", outcomeCode: "gave_up" };
+    }
     if (held.noService) {
       const service = await resolveIntelligenceService({
         userId: wait.userId,
