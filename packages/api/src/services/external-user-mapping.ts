@@ -116,6 +116,11 @@ export interface ExternalUserMappingResult {
 interface ResolveOptions {
   /** Parent agent's owner — used as a template for membership grants. */
   parentOwnerUserId: string;
+  /**
+   * The space the caller named and may add people to: the new account's seat
+   * is there, in place of the one the `first` strategy picks.
+   */
+  seatWorkspaceId?: string;
   /** Free-form source label (e.g. "openwebui"). Stored on the user + mapping metadata. */
   source?: string;
   /** Optional display name passed through from the upstream system. */
@@ -301,8 +306,10 @@ async function provisionMapping(
             columns: { workspaceId: true },
             orderBy: (m, { asc }) => [asc(m.joinedAt)],
           });
-          if (strategy === "first" && parentMemberships.length > 0) {
-            parentMemberships = parentMemberships.slice(0, 1);
+          if (strategy === "first") {
+            parentMemberships = opts.seatWorkspaceId
+              ? [{ workspaceId: opts.seatWorkspaceId }]
+              : parentMemberships.slice(0, 1);
           }
           for (const m of parentMemberships) {
             await tx.insert(workspaceMembers).values({
