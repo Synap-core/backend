@@ -154,6 +154,9 @@ export const AUTOMATION_SKIP_REASONS = {
   /** The flow's precondition read false for this event, so it did nothing.
    *  Run row (the executor's precondition gate). */
   conditionNotMet: "condition_not_met",
+  /** Its list was empty and no step did anything else. Run row. Worded for
+   *  the person: it reads "Nothing to work on". */
+  nothingToWorkOn: "nothing_to_work_on",
   /** The run used its `maxAiDispatchesPerRun`; the remaining items did not
    *  run. Step + run `error_message` (see `ai-dispatch-guardrails.ts`). */
   aiDispatchCapReached: "ai_dispatch_cap_reached",

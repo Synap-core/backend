@@ -15,6 +15,8 @@ import {
   profileSlugRows,
   profileSlugScopeConditionFromRows,
   profilesByRoleCategory,
+  userVisibleWhere,
+  workspaces,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { entityQueryVisibilityWhere } from "../entity-query-scope.js";
@@ -45,8 +47,8 @@ export interface QueryStepData {
 async function askedFor(
   data: QueryStepData,
   context: StepContext,
-  workspaceId: string,
-  ownerId: string | undefined,
+  /** Where a role must be worn to count. */
+  facetScope: Parameters<typeof profileScopeConditions>[2],
   ruleProjectId: string | null | undefined
 ): Promise<SQL[] | null> {
   const profileSlug = resolveQueryProfileSlug(data, context);
@@ -57,10 +59,6 @@ async function askedFor(
   // An unreadable filter fails the step before anything is read (it throws).
   const filterConditions = parseQueryFilterConditions(data.filter, context);
 
-  // Facets are read under the automation's own space and owner (the facet
-  // lens + owner floor, `facetVisibilityConditions`). No owner = only
-  // space facets pass: it fails closed, never open.
-  const facetScope = { userId: ownerId ?? "", workspaceId };
   const conditions: SQL[] = [];
   if (profileSlug) {
     conditions.push(
@@ -91,27 +89,45 @@ async function askedFor(
   return conditions;
 }
 
+/** The tool that lists records, as a `capability` step names it. */
+export const LIST_TOOL = "entity.query";
+
 /**
  * How many records the step asks for that its owner may read and the step does
- * not look at, because they are kept in other spaces. For the OWNER alone: to
- * anybody else even the number tells of records they may not see. It never
- * goes into the step's output, which later steps repeat and the space reads.
+ * not look at, because they are kept, or wear the role, in other spaces. For
+ * the OWNER alone: to anybody else even the number tells of records they may
+ * not see. It never goes into the step's output, which later steps repeat and
+ * the space reads.
+ *
+ * For the `query` step and for {@link LIST_TOOL}, which looks in the same
+ * places. When in doubt a record counts as looked at: too few, never too many.
  */
 export async function countNotListed(
   data: QueryStepData,
   context: StepContext,
   workspaceId: string,
   ownerId: string,
-  ruleProjectId?: string | null
+  ruleProjectId?: string | null,
+  /** {@link LIST_TOOL} with scope "pod" reads only roles worn pod-wide. */
+  roleSpace: string | null = workspaceId
 ): Promise<number> {
-  const asked = await askedFor(
+  const theirs = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(userVisibleWhere(workspaces.id, ownerId));
+  const anywhere = await askedFor(
     data,
     context,
-    workspaceId,
-    ownerId,
+    { userId: ownerId, allowedWorkspaceIds: theirs.map((w) => w.id) },
     ruleProjectId
   );
-  if (!asked) return 0;
+  const here = await askedFor(
+    data,
+    context,
+    { userId: ownerId, workspaceId: roleSpace },
+    ruleProjectId
+  );
+  if (!anywhere || !here) return 0;
   const looksAt = entityQueryVisibilityWhere({
     workspaceId,
     ownerId,
@@ -122,13 +138,13 @@ export async function countNotListed(
     .from(entities)
     .where(
       and(
-        ...asked,
+        ...anywhere,
         ownerPrivateVisibleWhere(
           entities.workspaceId,
           entities.userId,
           ownerId
         ),
-        drizzleSql`(${looksAt}) is not true`
+        drizzleSql`(${and(...here, looksAt)}) is not true`
       )
     );
   return Number(row?.n ?? 0);
@@ -163,8 +179,10 @@ export async function executeQueryStep(
   const asked = await askedFor(
     data,
     context,
-    workspaceId,
-    ownerId,
+    // Facets are read under the automation's own space and owner (the facet
+    // lens + owner floor, `facetVisibilityConditions`). No owner = only
+    // space facets pass: it fails closed, never open.
+    { userId: ownerId ?? "", workspaceId },
     ruleProjectId
   );
   // No profile carries the category: an honest empty cohort, not a failure.

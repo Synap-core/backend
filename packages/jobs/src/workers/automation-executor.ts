@@ -115,7 +115,13 @@ import {
 import { executeOutputStep } from "./steps/output.js";
 import { executeTransformStep } from "./steps/transform.js";
 import { executeFetchStep } from "./steps/fetch.js";
-import { executeQueryStep } from "./steps/query.js";
+import {
+  countNotListed,
+  executeQueryStep,
+  LIST_TOOL,
+  type QueryStepData,
+} from "./steps/query.js";
+import { NOT_LISTED_KEY } from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -910,6 +916,34 @@ async function executeAutomationFlow(params: {
           { err, runId, nodeId },
           "Failed to persist step reference diagnostics"
         );
+      }
+    };
+
+    /**
+     * What a list step left out, for the automation's owner alone
+     * (`utils/not-listed.ts`). Never a reason to fail the step: a count that
+     * fails is stored as unknown, not as none.
+     */
+    const persistNotListed = async (
+      stepRunId: string,
+      count: () => Promise<number>
+    ): Promise<void> => {
+      try {
+        const n = await count().catch((err: unknown) => {
+          logger.warn({ err, runId }, "Counting what a list left out failed");
+          return null;
+        });
+        if (n === 0) return;
+        await db
+          .update(automationStepRuns)
+          .set({
+            resolvedInputs: drizzleSql`coalesce(${automationStepRuns.resolvedInputs}, '{}'::jsonb) || ${JSON.stringify(
+              { [NOT_LISTED_KEY]: n }
+            )}::jsonb`,
+          })
+          .where(eq(automationStepRuns.id, stepRunId));
+      } catch (err) {
+        logger.warn({ err, runId }, "Storing what a list left out failed");
       }
     };
 
@@ -1808,14 +1842,7 @@ async function executeAutomationFlow(params: {
             }
 
             case "query": {
-              const data = node.data as {
-                profileSlug?: string;
-                filter?: string | Record<string, unknown>;
-                limit: number;
-                scope?: string;
-                orderBy?: string;
-                orderDir?: string;
-              };
+              const data = node.data as QueryStepData;
               output = await executeQueryStep(
                 data,
                 context,
@@ -1823,6 +1850,16 @@ async function executeAutomationFlow(params: {
                 ownerId,
                 ruleProjectId
               );
+              if (!dry && ownerId)
+                await persistNotListed(stepRun.id, () =>
+                  countNotListed(
+                    data,
+                    context,
+                    workspaceId,
+                    ownerId,
+                    ruleProjectId
+                  )
+                );
               break;
             }
 
@@ -2057,6 +2094,29 @@ async function executeAutomationFlow(params: {
                   automationRun,
                 }
               );
+              // The tool that lists records leaves out what the `query` step
+              // does. A space named in its inputs was chosen: nothing to say.
+              const tool = node.data as {
+                verbId?: string;
+                inputMapping?: Record<string, string>;
+              };
+              if (!dry && ownerId && tool.verbId === LIST_TOOL)
+                await persistNotListed(stepRun.id, async () => {
+                  const asked = resolveInputMapping(
+                    tool.inputMapping ?? {},
+                    context
+                  ) as unknown as QueryStepData & { workspaceId?: unknown };
+                  return asked.workspaceId && asked.scope !== "pod"
+                    ? 0
+                    : countNotListed(
+                        asked,
+                        context,
+                        workspaceId,
+                        ownerId,
+                        ruleProjectId,
+                        asked.scope === "pod" ? null : workspaceId
+                      );
+                });
               break;
             }
 
@@ -2425,8 +2485,26 @@ async function executeAutomationFlow(params: {
     // pending proposal) did nothing — it reads `skipped` with the reason token
     // on the run row, exactly as a daily-cap skip does in the matcher, instead
     // of a `completed` that claims work happened.
+    // So does a run that found nothing to work on and did nothing else.
     const skipReason =
-      settledStatus === "completed" ? runSkipReasonOf(outputSummary) : null;
+      settledStatus === "completed"
+        ? (runSkipReasonOf(outputSummary) ??
+          (foundNothingToDo(
+            sortedNodes
+              .filter((n) => context.steps[n.id] && !skippedNodes.has(n.id))
+              .map((n) => ({
+                // The tool that lists records only looks, like the step.
+                type:
+                  n.type === "capability" &&
+                  (n.data as { verbId?: string }).verbId === LIST_TOOL
+                    ? "query"
+                    : n.type,
+                output: context.steps[n.id]!.output,
+              }))
+          )
+            ? AUTOMATION_SKIP_REASONS.nothingToWorkOn
+            : null))
+        : null;
     const finalStatus = skipReason ? ("skipped" as const) : settledStatus;
     if (dry) {
       dry.report.outcome = finalStatus;
@@ -2635,6 +2713,45 @@ export function runSkipReasonOf(
   return typeof last.reason === "string" && known.includes(last.reason)
     ? (last.reason as AutomationSkipReason)
     : null;
+}
+
+/** Steps that write, start and tell nothing by themselves. */
+const ONLY_LOOKS: ReadonlySet<string> = new Set([
+  "trigger",
+  "condition",
+  "switch",
+  "transform",
+  "guard",
+  "compute",
+  "select",
+  "delay",
+  "claim",
+  "query",
+  "entity_read",
+  "related_entities",
+  "messages_query",
+  "proposals_query",
+  "runs_query",
+]);
+
+/**
+ * A run whose list was empty and in which nothing else happened: no step wrote,
+ * started or told anything. A run that tells somebody "nothing today" did
+ * something.
+ */
+export function foundNothingToDo(
+  ran: ReadonlyArray<{ type: string; output: unknown }>
+): boolean {
+  const said = (o: unknown) =>
+    (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+  const emptyLoop = (s: { type: string; output: unknown }) =>
+    s.type === "loop" && said(s.output).itemCount === 0;
+  return (
+    ran.every((s) => ONLY_LOOKS.has(s.type) || emptyLoop(s)) &&
+    ran.some(
+      (s) => emptyLoop(s) || (s.type === "query" && said(s.output).count === 0)
+    )
+  );
 }
 
 export function buildRunTerminalUpdate(input: {
