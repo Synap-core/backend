@@ -434,7 +434,7 @@ export async function wholePackagePlan(
     throw new TRPCError({
       code: "NOT_FOUND",
       message:
-        p.off && p.reason
+        (p.off || p.hasUpdate === false) && p.reason
           ? `"${p.slug}": ${p.reason}`
           : p.hasUpdate === false
             ? `"${p.slug}" is up to date: no update waits for it.`
@@ -486,6 +486,7 @@ export async function wholePackagePlan(
     ...(actions ? { actions } : {}),
     ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
+    ...(p.unfinished && p.reason ? { unfinished: p.reason } : {}),
     ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0

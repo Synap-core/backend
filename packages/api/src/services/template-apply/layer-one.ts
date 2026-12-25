@@ -507,11 +507,15 @@ export async function applyLayerOne(
     const recordedVersion =
       target.state?.version ?? target.state?.pendingVersion ?? null;
     // Listed, though its body may be out of reach (then `fresh` has no version).
-    const offered =
+    // `null` = the catalog lists none; `undefined` = that could not be read.
+    const listed =
       fresh?.version ??
       (fromCatalog
         ? packageVersion
-        : (packageSlug && (await catalogVersionNow(packageSlug))) || undefined);
+        : packageSlug
+          ? await catalogVersionNow(packageSlug)
+          : null);
+    const offered = listed ?? undefined;
     const older =
       !!packageSlug &&
       mayBeOlder({
@@ -531,7 +535,7 @@ export async function applyLayerOne(
       callersOwn &&
       !approvedBody &&
       !adopting &&
-      offered &&
+      listed !== null &&
       !catalogUsable &&
       (given || recordedVersion) &&
       packageVersion !== (given?.version ?? recordedVersion)
@@ -586,15 +590,8 @@ export async function applyLayerOne(
           : {}),
       };
 
-    // Finishing or retrying from a catalog that may be behind the space: said,
-    // and nothing written. ("stale" is a finished space whose person asked for
-    // the catalog's version: that stays their choice.)
-    if (
-      older &&
-      fromCatalog &&
-      !adopting &&
-      !(action.kind === "resync" && action.reason === "stale")
-    )
+    // A catalog that may be behind the space: said, and nothing written.
+    if (older && fromCatalog && !adopting)
       throw new OlderCatalogError(packageSlug!, workspaceId);
 
     if (action.kind === "resume-layer1") {

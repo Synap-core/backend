@@ -997,7 +997,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       agentUserId,
       body,
-      catalogFixed: namedRoute.kind === "catalog",
+      catalogFixed: namedRoute.kind === "catalog" || !!reference,
     });
     if (filed.kind === "denied") return c.json({ error: filed.reason }, 403);
     if (filed.kind === "proposed")

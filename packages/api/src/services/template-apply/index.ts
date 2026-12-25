@@ -492,7 +492,7 @@ export async function applyTemplate(
       packageVersion: version,
       ...(input.applySentBody ? { sentVersion: sentVersion() } : {}),
       fromCatalog: input.fromCatalog,
-      approvedBody: actor.approved && !input.outdatedBody,
+      approvedBody: actor.approved && !input.outdatedBody && !input.fromCatalog,
       workspaceType: identity.workspaceType,
       createdBy: identity.createdBy,
       linkedAgentId: identity.linkedAgentId,

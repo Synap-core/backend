@@ -32,7 +32,6 @@ import {
 } from "./template-apply/template-item-moves.js";
 import {
   catalogVersionNow,
-  isFinishedHere,
   mayBeOlder,
   OlderCatalogError,
   recordGiven,
@@ -255,14 +254,12 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
-    // Finishing one from a catalog that may be behind what it was given: said,
-    // and nothing written. Updating a finished one stays the person's choice.
+    // A catalog that may be behind what it was given: said, and nothing written.
     const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
     const offered = input.overlay?.version;
     if (
       input.fromCatalog &&
       overlaySlug &&
-      !(offered && isFinishedHere(baseState, overlaySlug)) &&
       mayBeOlder({
         slug: overlaySlug,
         state: baseState,

@@ -156,6 +156,9 @@ async function executeTemplateApplyApproval({
         source: "approve:workspace/create",
         alwaysRunLayerTwo: inner.source === "packages.apply",
         applySentBody: standing === "stands",
+        // Read from the catalog when it was asked: held to the same rule as an
+        // install done directly.
+        fromCatalog: inner.bodyFromCatalog === true,
         outdatedBody: standing === "moved",
         identity: {
           packageSlug,
@@ -1078,6 +1081,7 @@ export function registerWorkspaceExecutors(): void {
           definition:
             definition as import("@synap/database").WorkspaceDefinitionInput,
           layerTwoBody: definition,
+          fromCatalog: inner.bodyFromCatalog === true,
           actor: {
             userId,
             agentUserId: proposal.agentUserId ?? undefined,

@@ -1360,6 +1360,65 @@ describe("an update that stopped", () => {
   });
 });
 
+describe("a space that is ahead of the catalog, or misses automations", () => {
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find((p) => p.slug === slug)!;
+  const template = (patch: Record<string, unknown>) =>
+    q(
+      `update workspaces set settings = jsonb_set(settings, '{template}', (settings->'template') || $2::jsonb) where id = $1`,
+      [WS_BRAND, JSON.stringify(patch)]
+    );
+
+  it("is never offered the catalog's older version; the page says it is newer", async () => {
+    const before = await standing("brand-library");
+    expect(before.hasUpdate).toBe(true);
+    const given = (catalog: string | null) => ({
+      given: {
+        "brand-library": { version: before.installedVersion, catalog },
+      },
+    });
+    await template(given(before.latestVersion));
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: false,
+      reason: expect.stringContaining("newer than the catalog"),
+    });
+    await expect(getPackageUpdatePlan("brand-library")).rejects.toThrow(
+      /newer than the catalog/
+    );
+    // Not finished: still not offered, and it does not read as done.
+    await template({ state: "layer-2-not-run" });
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: false,
+      reason: expect.stringContaining("Not finished"),
+    });
+    // The catalog moved since: that one is an update.
+    await template({ state: "active", ...given("h-before") });
+    expect((await standing("brand-library")).hasUpdate).toBe(true);
+  });
+
+  it("the update's page names the automations that are missing", async () => {
+    await template({
+      state: "partial",
+      version: (await standing("brand-library")).latestVersion,
+      failures: [
+        'automations:Digest: node "read" names verb "entity.query"',
+        "automations:Reminder: refused",
+        "playbooks:Qualify: refused",
+      ],
+    });
+    const sentence =
+      "2 automations are missing on this space: Digest, Reminder. Accept the update again to add them.";
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: true,
+      unfinished: true,
+      reason: sentence,
+    });
+    expect((await getPackageUpdatePlan("brand-library")).unfinished).toBe(
+      sentence
+    );
+  });
+});
+
 describe("a skill the new version lets more people or agents use", () => {
   const SKILL = randomUUID();
   const skill = async () =>

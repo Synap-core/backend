@@ -2167,6 +2167,7 @@ export const workspaceCatalogRouter = router({
         proposalId: slug,
         createdBy: "provisioning",
         source: "packages.apply",
+        bodyFromCatalog: true,
         via: "workspaces.ensureTemplate",
         ...(input.reason ? { reason: input.reason } : {}),
       };

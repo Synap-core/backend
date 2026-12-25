@@ -2431,6 +2431,13 @@ describe("a template sent again never goes back to the catalog's version", () =>
     // Nor when the catalog lists it and its body is out of reach.
     h.catalog.delete(slug);
     await ensure(older);
+    // Nor when what the catalog lists cannot be read at all.
+    await q(`alter table cp_catalog_cache rename to cp_catalog_cache_away`);
+    try {
+      await ensure(older);
+    } finally {
+      await q(`alter table cp_catalog_cache_away rename to cp_catalog_cache`);
+    }
     // Nor when the space is what the catalog offers.
     publish({ slug, version: state!.version!, playbooks: ["New way"] });
     await ensure(older);
@@ -2531,6 +2538,43 @@ describe("a template sent again never goes back to the catalog's version", () =>
       expect(await playbooksIn(id)).toEqual(["New way"]);
       expect((await theSpace(base)).state).toEqual(before);
     });
+  });
+
+  it("approving an install asked by name is refused like the install itself, on a space that is ahead", async () => {
+    const slug = "ahead-approve-by-name";
+    const id = await stopped(slug);
+    const before = (await theSpace(slug)).state;
+    await expect(
+      approve(
+        "workspace/create",
+        {
+          name: slug,
+          definition: body({ slug, version: "old-1", playbooks: ["Old way"] }),
+          packageSlug: slug,
+          packageVersion: "old-1",
+          proposalId: slug,
+          createdBy: "provisioning",
+          source: "packages.apply",
+          bodyFromCatalog: true,
+          catalogVersionThen: "old-1",
+        },
+        null
+      )
+    ).rejects.toThrow(/Nothing was written/);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await theSpace(slug)).state).toEqual(before);
+  });
+
+  it("a finished space that is ahead is not taken back by the catalog's update either", async () => {
+    const slug = "ahead-update-back";
+    await published(slug);
+    expect((await send(sent(slug))).status).toBe(201);
+    const { id, state } = await theSpace(slug);
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    expect((await theSpace(slug)).state).toEqual(state);
   });
 
   it("an extension sent over an older catalog is not finished from it either", async () => {

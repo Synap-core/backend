@@ -53,6 +53,7 @@ import { createLogger } from "@synap-core/core";
 import { candidateSlugs } from "./skills/template-skills.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
+import { mayBeOlder } from "./template-apply/given-version.js";
 import { leftAsIsWarnings } from "./template-apply/start-left-as-is.js";
 import { SOURCE_ID_PATTERN } from "@synap-core/types/marketplace-source";
 import {
@@ -262,13 +263,18 @@ export interface TemplateHealth {
   installedVersion: string | null;
   latestVersion: string | null;
   drifted: boolean;
+  /**
+   * The space was given a version the catalog does not have (yet), so what the
+   * catalog offers may be older (`mayBeOlder`): it is not an update.
+   */
+  newerThanCatalog: boolean;
   /** Catalog standing of the attached template; `null` when not attached. */
   lifecycle: TemplateLifecycle | null;
   /** Retired only: the live slug the catalog names as its replacement. */
   replacedBy: string | null;
   /** Retired only: the catalog's one-sentence reason. */
   retiredReason: string | null;
-  /** A plain sentence for `retired` / `unlisted`; `null` otherwise. */
+  /** A plain sentence for `retired` / `unlisted` / newer; `null` otherwise. */
   lifecycleWarning: string | null;
 }
 
@@ -322,6 +328,11 @@ export function templateLifecycleWarning(
   return null;
 }
 
+/** What a person reads where an older version would be offered as an update. */
+export function newerThanCatalogSentence(slug: string): string {
+  return `"${slug}" on this space is newer than the catalog, so there is nothing to update.`;
+}
+
 /**
  * Compose the axes from a workspace's slug/version + a resolved catalog view.
  *
@@ -338,7 +349,9 @@ export function templateHealthFor(
   packageSlug: string | null,
   installedVersion: string | null,
   catalog: TemplateCatalogView,
-  settings: unknown
+  settings: unknown,
+  /** What the space was given, for an overlay (its `settings` are `null`). */
+  given: Pick<TemplateState, "given"> | null = readTemplateState(settings)
 ): TemplateHealth {
   const latestVersion = packageSlug
     ? (catalog.latestBySlug.get(packageSlug) ?? null)
@@ -346,28 +359,41 @@ export function templateHealthFor(
   const standing = packageSlug
     ? classifyTemplateLifecycle(packageSlug, catalog)
     : null;
+  const newerThanCatalog =
+    packageSlug != null &&
+    latestVersion != null &&
+    mayBeOlder({
+      slug: packageSlug,
+      state: given,
+      recordedVersion: installedVersion,
+      offered: latestVersion,
+    });
   return {
     attached: packageSlug != null,
     stamped: installedVersion != null,
     installedVersion,
     latestVersion,
     drifted:
-      isTemplateDrifted(installedVersion, latestVersion) ||
+      (!newerThanCatalog &&
+        isTemplateDrifted(installedVersion, latestVersion)) ||
       (packageSlug != null &&
         isTemplateApplyUnfinished({
           state: healthApplyState(readTemplateState(settings), []) ?? "active",
         })),
+    newerThanCatalog,
     lifecycle: standing?.lifecycle ?? null,
     replacedBy: standing?.replacedBy ?? null,
     retiredReason: standing?.retiredReason ?? null,
     lifecycleWarning:
       packageSlug && standing
-        ? templateLifecycleWarning(
-            packageSlug,
-            standing.lifecycle,
-            standing.replacedBy,
-            standing.retiredReason
-          )
+        ? newerThanCatalog
+          ? newerThanCatalogSentence(packageSlug)
+          : templateLifecycleWarning(
+              packageSlug,
+              standing.lifecycle,
+              standing.replacedBy,
+              standing.retiredReason
+            )
         : null,
   };
 }
@@ -561,7 +587,13 @@ export function overlayHealthFor(
   return ledger.map(({ slug, version, off }) => {
     // An overlay has no apply record of its own — the space's is the
     // workspace row's, not the pack's.
-    const h = templateHealthFor(slug, version, catalog, null);
+    const h = templateHealthFor(
+      slug,
+      version,
+      catalog,
+      null,
+      readTemplateState(settings)
+    );
     const lifecycle = h.lifecycle!; // attached: `slug` is non-null
     const replacementHere =
       lifecycle === "retired" &&
@@ -580,13 +612,15 @@ export function overlayHealthFor(
         ? off.unreadable
           ? `"${slug}" is switched off on this space, but the record of what was hidden cannot be read, so switching it on may not restore everything.`
           : null
-        : overlayLifecycleWarning(
-            slug,
-            lifecycle,
-            h.replacedBy,
-            h.retiredReason,
-            replacementHere
-          ),
+        : h.newerThanCatalog
+          ? h.lifecycleWarning
+          : overlayLifecycleWarning(
+              slug,
+              lifecycle,
+              h.replacedBy,
+              h.retiredReason,
+              replacementHere
+            ),
       replacementHere,
       ...(off ? { off } : {}),
     };

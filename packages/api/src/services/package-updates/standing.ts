@@ -27,6 +27,7 @@ import {
   workspaces,
   capabilities,
   readTemplateState,
+  type TemplateState,
 } from "@synap/database";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { rendererBundles } from "@synap/database/schema";
@@ -90,6 +91,21 @@ const SWITCHED_OFF =
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
   "Its last update stopped half way. Accept it again to finish it.";
+
+const NEWER = "It is newer than the catalog, so there is nothing to update.";
+const UNFINISHED_AND_NEWER =
+  "Not finished, and newer than the catalog: apply the same version again to finish it.";
+
+/** Its last update did not finish; the automations that are missing by name. */
+function unfinishedReason(state: TemplateState | null | undefined): string {
+  const missing = (state?.failures ?? []).flatMap(
+    (line) => /^automations:(.+?): /.exec(line)?.[1] ?? []
+  );
+  if (missing.length === 0) return UNFINISHED;
+  const more = missing.length - 3;
+  const names = missing.slice(0, 3).join(", ");
+  return `${missing.length === 1 ? "An automation is" : `${missing.length} automations are`} missing on this space: ${names}${more > 0 ? ` and ${more} more` : ""}. Accept the update again to add ${missing.length === 1 ? "it" : "them"}.`;
+}
 
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
@@ -284,12 +300,19 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         (state?.state === "layer-2-not-run" ||
           !packageHasUpdate(health.installedVersion, health.latestVersion));
       const v = unfinished
-        ? { hasUpdate: true, reason: UNFINISHED }
-        : spaceVerdict(
-            health.installedVersion,
-            health.latestVersion,
-            lifecycleReason(health.lifecycle, health.replacedBy)
-          );
+        ? health.newerThanCatalog
+          ? { hasUpdate: false, reason: UNFINISHED_AND_NEWER }
+          : { hasUpdate: true, reason: unfinishedReason(state) }
+        : health.newerThanCatalog
+          ? {
+              hasUpdate: false,
+              reason: NEWER,
+            }
+          : spaceVerdict(
+              health.installedVersion,
+              health.latestVersion,
+              lifecycleReason(health.lifecycle, health.replacedBy)
+            );
       out.push({
         slug,
         kind: "workspace",
@@ -298,7 +321,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
-        ...(unfinished ? { unfinished: true } : {}),
+        ...(unfinished && v.hasUpdate ? { unfinished: true } : {}),
         workspaceIds: [w.id],
         containerIds: [],
         rows: [],
@@ -325,7 +348,8 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         overlay.slug,
         overlay.version,
         catalog,
-        null
+        null,
+        state
       );
       out.push({
         slug: overlay.slug,
@@ -333,13 +357,18 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...(overlay.started && health.latestVersion
-          ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
-          : spaceVerdict(
-              health.installedVersion,
-              health.latestVersion,
-              lifecycleReason(health.lifecycle, health.replacedBy)
-            )),
+        ...(health.newerThanCatalog
+          ? {
+              hasUpdate: false,
+              reason: overlay.started ? UNFINISHED_AND_NEWER : NEWER,
+            }
+          : overlay.started && health.latestVersion
+            ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
+            : spaceVerdict(
+                health.installedVersion,
+                health.latestVersion,
+                lifecycleReason(health.lifecycle, health.replacedBy)
+              )),
         workspaceIds: [w.id],
         containerIds: [],
         rows: [],
