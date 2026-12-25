@@ -28,6 +28,11 @@ import {
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
 import {
+  connectionsFor,
+  ConnectionsForInputSchema,
+  ConnectionsUnreadError,
+} from "../services/sources/connections-for.js";
+import {
   readConnection,
   ConnectionNotFoundError,
   ConnectionUnreadError,
@@ -110,6 +115,7 @@ import {
   readConnectionIntake,
   rereadConnectionKind,
   setConnectionIntakeRules,
+  setConnectionLandingSpace,
 } from "../services/capabilities/connection-intake.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
@@ -1512,6 +1518,36 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * The connections of ONE anchor (a service, or a tool / capability page):
+   * the same connection rows as `sources`, narrowed, so a page can list them
+   * as a row. A member reads their own; a pod admin every row `everyone`
+   * lists. `unavailable` names a store whose read failed (its connections are
+   * missing); with nothing to show and a failed store this is an error, never
+   * an empty list.
+   */
+  connectionsFor: protectedProcedure
+    .input(ConnectionsForInputSchema)
+    .query(async ({ ctx, input }) => {
+      try {
+        return await connectionsFor({
+          anchor: input.anchor,
+          userId: ctx.userId,
+          scope: {
+            access: AccessContext.from(ctx),
+            signedInPerson: isSignedInPerson(ctx),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ConnectionsUnreadError)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Connections could not be read.",
+          });
+        throw err;
+      }
+    }),
+
+  /**
    * Who can bring one INTAKE type in (`mail`, `booking`, or an alias such as
    * `email.thread`): one list, connected first, then installed, then
    * installable from the catalog. A source whose read failed is named in
@@ -1613,7 +1649,11 @@ export const connectorsRouter = router({
       if (!outcome.ok) {
         throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
       }
-      return { provider: outcome.provider, kinds: outcome.kinds };
+      return {
+        connectionId: outcome.connectionId,
+        provider: outcome.provider,
+        kinds: outcome.kinds,
+      };
     }),
 
   /**
@@ -1644,6 +1684,44 @@ export const connectorsRouter = router({
         });
       }
       return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * Choose the space ONE declared record kind (`record.<kind>`) of the caller's
+   * connection lands in; `spaceId: null` clears the choice. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). The stored intake rules stay. Another
+   * user's row is NOT_FOUND; a key the tool does not declare, a space the
+   * caller cannot write in, or one without the kind is BAD_REQUEST.
+   */
+  setLandingSpace: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        spaceId: z.string().uuid().nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can choose where a source's records land: an agent key cannot.",
+        });
+      }
+      const outcome = await setConnectionLandingSpace({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        spaceId: input.spaceId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, spaceId: outcome.spaceId };
     }),
 
   /**

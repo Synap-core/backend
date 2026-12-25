@@ -13,8 +13,10 @@
  *   - quiet     — the agent's last evidence (an event) is 9 days old → Stopped;
  *   - machine   — a decision ask no agent filed, on live work → From the
  *                 system;
- *   - grade     — the evaluating agent's criterion escalation on live work →
- *                 the headline (M3: a criterion grade stands for its asker);
+ *   - grade     — a grade the agent asked on live work → the headline (M3: a
+ *                 criterion grade stands for its asker);
+ *   - failed    — a check the AI failed twice, filed before decision 472bad3b
+ *                 → in no list, with nothing written on it;
  *   - old       — a real ask owed 9 days on live work → Review later;
  *   - deploy    — a gate owed 9 days on live work → the headline (a
  *                 commitment never ages).
@@ -190,9 +192,33 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
           kind: "criterion",
           label: "Check: 8 comparables",
           owner: "human",
+          askedBy: "agent-1",
           criterionKey: "k",
           blockedReason: "decision",
           owedSince: ago(DAY),
+        },
+      ],
+      agentPostAt: ago(hour),
+    });
+    ids.failed = await session({
+      slots: [
+        {
+          kind: "criterion",
+          label: "Check: A review is recorded",
+          owner: "human",
+          status: "pending",
+          criterionKey: "reviewed",
+          blockedReason: "decision",
+          why: "Checked 2 times and still not passing",
+          owedSince: ago(DAY),
+          ask: {
+            mode: "choose",
+            allowOther: false,
+            options: [
+              { label: "Pass", value: "pass" },
+              { label: "Fail", value: "fail" },
+            ],
+          },
         },
       ],
       agentPostAt: ago(hour),
@@ -359,6 +385,7 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
       quiet: [0, 0],
       machine: [0, 0],
       grade: [1, 0],
+      failed: [0, 0],
       old: [0, 0],
       deploy: [1, 0],
       planned: [0, 0],

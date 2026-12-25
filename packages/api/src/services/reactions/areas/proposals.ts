@@ -4,6 +4,7 @@
  * and logged `effect_unavailable`.
  */
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { bindSessionReactionEffect } from "../bind-session-effect.js";
 import { meetOutcomesReactionEffect } from "../meet-outcomes-effect.js";
 import { retireMootReactionEffect } from "../retire-moot-effect.js";
 import { settleProposalReactionEffect } from "../settle-proposal-effect.js";
@@ -16,4 +17,6 @@ export const PROPOSALS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // the proposals it made moot.
   settleProposalReactionEffect,
   retireMootReactionEffect,
+  // A proposal filed with no session joins its person's Pod care.
+  bindSessionReactionEffect,
 ];

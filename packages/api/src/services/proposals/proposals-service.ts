@@ -330,6 +330,13 @@ export function applyTextEdits(
  * the field is pinned here. Nothing a reviser legitimately expresses requires
  * changing it: it is stamped once, by the door that created the proposal.
  */
+/** The requests that decide where a space's AI posts go. */
+const DELIVERY_REQUEST = "workspace.update:delivery";
+const DELIVERY_OPERATIONS: ReadonlySet<unknown> = new Set([
+  "set_delivery_preferences",
+  "allow_delivery_target",
+]);
+
 /**
  * Fields a revise may not change for ONE proposal type (on top of
  * `PROTECTED_ENVELOPE_FIELDS`). A `messaging.external.send` is a message to
@@ -349,6 +356,7 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "provider",
     "platform",
     "threadId",
+    "delivery",
   ],
   // `webhook/inbound_source.connect` (decision abaaa696): the card's request
   // (which source, which host project, which variables), the preview the
@@ -397,6 +405,20 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   "personality.create": ["slug", "scope"],
   "personality.update": ["id", "slug", "scope", "__before"],
   "personality.archive": ["id", "slug", "scope", "__before"],
+  // Which change of a space a request is: a revise never turns one into
+  // another (its card would still describe the first).
+  "workspace.update": ["operation"],
+  "workspaces.update": ["operation"],
+  // Where a space's AI posts go (`services/delivery-settings.ts`): the outside
+  // channel and the sentence that names it ARE what the person approves.
+  [DELIVERY_REQUEST]: [
+    "id",
+    "operation",
+    "target",
+    "deliveryPreferences",
+    "summary",
+    "_summary",
+  ],
 };
 
 /**
@@ -443,6 +465,14 @@ export function typeProtectedKey(
 ): string | undefined {
   if (!proposalType) return undefined;
   if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
+  // Filed flat or with its change under `data`: the operation says which.
+  const inner = (envelope.data ?? {}) as Record<string, unknown>;
+  if (
+    DELIVERY_OPERATIONS.has(inner.operation) ||
+    DELIVERY_OPERATIONS.has(envelope.operation)
+  ) {
+    return DELIVERY_REQUEST;
+  }
   const qualified =
     typeof envelope.targetType === "string"
       ? `${envelope.targetType}.${proposalType}`
@@ -468,6 +498,12 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
   "personality.archive":
     "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
+  "workspace.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  "workspaces.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  [DELIVERY_REQUEST]:
+    "it names the outside channel the person approves. Withdraw it and ask for the other one.",
 };
 
 /**
@@ -494,6 +530,9 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // access. A reviser that could clear it would re-arm that placement on its own
   // pending proposal; one that could plant it would strip a real project.
   "sessionSource",
+  // Why the insert door bound the session: the door's record, never a change.
+  "sessionBoundBy",
+  "sessionBindPending",
   // `asked` — the frozen copy of what an `app/connect` / `agent/connect`
   // request asked for, written at filing. Both executors refuse an approval
   // wider than it, so a revise that could rewrite it could widen the access
@@ -684,6 +723,10 @@ const PROTECTED_FIELD_REASON: Record<
     "it is stamped by the connection-sync door and decides automation fan-out and sync governance, not reviewable content",
   sessionSource:
     "it records that the proposal's session was guessed, and decides whether approval places the write into that session's project, not reviewable content",
+  sessionBoundBy:
+    "it records why the pod bound the proposal to its session (the binder's cause), not reviewable content",
+  sessionBindPending:
+    "it marks a proposal the pod has yet to bind to its session, not reviewable content",
   asked:
     "it is what the access request originally asked for; a revise may narrow the requests, never rewrite what was asked",
   keyId:
@@ -1331,9 +1374,11 @@ export async function mergeProposalRevision(
 
     const { merged, revision } = computeRevisedEnvelope({
       proposalType: existing.proposalType,
-      envelope: reopening
-        ? withoutFailureRecord(existing.data)
-        : ((existing.data ?? {}) as Record<string, unknown>),
+      envelope: withoutReceipt(
+        reopening
+          ? withoutFailureRecord(existing.data)
+          : ((existing.data ?? {}) as Record<string, unknown>)
+      ),
       patch,
       summary: params.summary,
       reasoning: params.reasoning,
@@ -1539,6 +1584,28 @@ export function assertReopenable(data: unknown): void {
         "Part of this plan was applied and could not be undone, so it cannot be reopened. Withdraw it and file what is still missing as a new plan.",
     });
   }
+}
+
+/**
+ * The envelope without the last attempt's receipt: it names the OLD version's
+ * operations by index. What landed (`byOp`) stays: the next approval reads it.
+ */
+function withoutReceipt(
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const materialized = data.materialized;
+  if (
+    !materialized ||
+    typeof materialized !== "object" ||
+    !("receipt" in materialized)
+  ) {
+    return data;
+  }
+  const { receipt: _receipt, ...record } = materialized;
+  const { materialized: _materialized, ...rest } = data;
+  return Object.keys(record).length > 0
+    ? { ...rest, materialized: record }
+    : rest;
 }
 
 /**

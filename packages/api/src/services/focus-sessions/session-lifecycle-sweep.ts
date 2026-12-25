@@ -137,6 +137,8 @@ export function metWorkSessionWhere(): SQL {
     quietFor(MET_CLOSE_QUIET_HOURS),
     drizzleSql`jsonb_typeof(${focusSessions.expectedOutputs}) = 'array' AND jsonb_array_length(${focusSessions.expectedOutputs}) > 0`,
     drizzleSql`NOT ${outstandingSlotExistsIn(focusSessions.expectedOutputs)}`,
+    // The standing Pod care session never ends, even with every ask answered.
+    drizzleSql`coalesce(${focusSessions.metadata} ->> 'standing', '') <> 'pod-care'`,
     nothingOwed()
   ) as SQL;
 }

@@ -150,6 +150,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
+import { advanceSessionStage } from "../advance-stage.js";
 import { updateFocusSession } from "../update-session.js";
 import {
   writeGatePassStatuses,
@@ -395,6 +396,74 @@ describe("a humanOnly reached status (founder default c)", () => {
       approver: { kind: "agent", userId: USER, agentUserId: AGENT },
     });
     expect(out).toMatchObject({ status: "proposed", value: "approved" });
+    expect(await statusOf(post)).toBe("In Draft");
+  });
+});
+
+describe("a run leaves a finished status only on a person's word", () => {
+  // The incident: a paid invoice, and the run goes on to "Chase".
+  const CHASE = [
+    { key: "publish", name: "Publish", subjectStatus: "Published" },
+    { key: "rework", name: "Rework", subjectStatus: "In Draft" },
+  ];
+  const step = async (extra: Record<string, unknown>) => {
+    const post = await seedPost("Published");
+    const run = await runOn(post, "publish", [], CHASE);
+    const out = await advanceSessionStage({
+      session: {
+        ...run,
+        currentStage: "publish",
+        projectId: null,
+        channelId: null,
+      },
+      toStage: "rework",
+      userId: USER,
+      stageWrite: "door",
+      ...extra,
+    });
+    return { out, status: await statusOf(post) };
+  };
+
+  it.each([
+    ["an agent", { agentUserId: AGENT }],
+    ["a person", {}],
+    ["the pod itself", { bySystem: {} }],
+  ])("%s advances: the run moves on, the record stays", async (_who, extra) => {
+    const { out, status } = await step(extra);
+    expect(out.changed).toBe(true);
+    expect(out.subjectStatus).toMatchObject({
+      status: "skipped",
+      reason: "subject_finished",
+      now: "Published",
+    });
+    expect(status).toBe("Published");
+  });
+
+  it("a person refused the gate that declares this way back: the record goes back", async () => {
+    const { out, status } = await step({ personRefused: true });
+    expect(out.subjectStatus).toMatchObject({
+      status: "written",
+      value: "In Draft",
+    });
+    expect(status).toBe("In Draft");
+  });
+
+  it("a person passed the gate of the step that reopens it: it is their word", async () => {
+    const post = await seedPost("Published");
+    const session = await runOn(post, "rework", [], CHASE);
+    const pass = (personsWord?: boolean) =>
+      writeGatePassStatuses({
+        session,
+        gatedStage: "rework",
+        fromStage: "publish",
+        userId: USER,
+        ...(personsWord ? { personsWord } : {}),
+      });
+    // A check that passed is nobody's word.
+    expect((await pass()).entered).toMatchObject({
+      reason: "subject_finished",
+    });
+    expect((await pass(true)).entered).toMatchObject({ status: "written" });
     expect(await statusOf(post)).toBe("In Draft");
   });
 });

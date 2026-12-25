@@ -50,6 +50,7 @@ import {
   effectiveSlotAsk,
   effectiveAskStakes,
   confirmRecommendedKey,
+  askPromptOf,
   type AskCause,
   type AskCauseKind,
   type AskAnswerValue,
@@ -339,6 +340,8 @@ function buildAskCopy(locale: Locale) {
         return t("ask.cause.param");
       case "criterion":
         return t("ask.cause.criterion", { job });
+      case "playbook":
+        return t("ask.cause.playbook");
       default:
         // A kind a newer pod sends: the ask still lives in a session.
         return t("ask.cause.unknown", { job });
@@ -398,6 +401,7 @@ const ASK_CAUSE_UNBLOCKS: Record<AskCauseKind, string> = {
   external_approval: "The external agent's run goes on",
   param: "The run starts with your answer",
   criterion: `The ${JOB_NOUN}'s check is graded`,
+  playbook: "The playbook goes on with your answer",
 };
 
 /**
@@ -1437,7 +1441,7 @@ export type AskCardAsker =
   | { kind: "cause"; cause: AskCause; label: string };
 
 export interface AskCardView {
-  /** The question, one line: a confirm's prompt, else the label, prefix stripped. */
+  /** The question, one line: a confirm's or a choice's prompt, a form's title, else the label, prefix stripped. */
   heading: string;
   /** The `why`, ONLY when it adds to the heading. Shown in full, never hover-only. */
   context: string | null;
@@ -1573,14 +1577,10 @@ export function askCardView(
   const ask = (effectiveSlotAsk(slot) as Ask | null) ?? null;
   const label = stripAskVerbPrefix(slot.label) || slot.label.trim();
   // The heading is the QUESTION the ask carries when it has one (a confirm's
-  // prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
+  // or a choice's prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
   // says what is asked, never only the slot's key).
   const prompt =
-    ask?.mode === "confirm"
-      ? ask.prompt?.trim() || ""
-      : ask?.mode === "form"
-        ? ask.form.title?.trim() || ""
-        : "";
+    ask?.mode === "form" ? ask.form.title?.trim() || "" : askPromptOf(ask);
   const heading = (prompt && stripAskVerbPrefix(prompt)) || label;
 
   const why = slot.why?.trim() || "";

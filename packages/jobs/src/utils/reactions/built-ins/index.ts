@@ -16,7 +16,8 @@ export const BUILT_INS_BY_AREA: {
 } = {
   sessions: SESSIONS_REACTIONS,
   proposals: PROPOSALS_REACTIONS,
-  // No built-in rule yet: the goal loop's session half (W1 S3) lands here.
+  // No built-in rule yet: the goal loop's session half is in `sessions`
+  // (W1 S3); its `track.update` half is still a reactor (W2).
   goals: [],
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,

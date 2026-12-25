@@ -41,6 +41,8 @@ import {
 } from "@synap/database";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import { resolveRoomSession } from "../messaging/room-session.js";
+import { roomPostSlotRef } from "../messaging/room-post-kind.js";
+import { withRoomPostSlotRef } from "../messaging/room-post-slot-sql.js";
 import { deriveSlotKeys, findSlotIndex } from "./slot-keys.js";
 import type { RoomQuestionSlotCheck } from "./room-question-slot-refusal.js";
 import type {
@@ -93,7 +95,7 @@ export async function fileRoomQuestionOnSlot(p: {
   /**
    * The question message just posted. When the filing is DEDUPED (the slot
    * asks what an open card already asks, `same-question.ts`), its
-   * `roomPost.slotLabel` is re-pointed at that open card, so the room draws
+   * `roomPost.slotLabel` (and `slotKey`) is re-pointed at that open card, so the room draws
    * the question on the card the person answers and a reply answers it.
    */
   messageId?: string;
@@ -132,7 +134,15 @@ export async function fileRoomQuestionOnSlot(p: {
     const repointed = await db
       .update(messages)
       .set({
-        metadata: drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},slotLabel}`}::text[], to_jsonb(${filed.deduped.label}::text), true)`,
+        metadata: withRoomPostSlotRef(
+          drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},slotLabel}`}::text[], to_jsonb(${filed.deduped.label}::text), true)`,
+          // With that slot's version: a reply is checked against it.
+          roomPostSlotRef(
+            // By key, else by label: a slot stored with no key.
+            slots[findSlotIndex(slots, filed.deduped)],
+            filed.deduped.key
+          )
+        ),
       })
       .where(
         and(
@@ -264,6 +274,7 @@ export async function checkRoomQuestionSlot(p: {
   return {
     status: "ok",
     slotNames: [...new Set([existing.label, ...(key ? [key] : []), label])],
+    slotRef: roomPostSlotRef(existing, key),
   };
 }
 

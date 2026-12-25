@@ -169,12 +169,14 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { advanceStageReactionEffect } from "../../reactions/advance-stage-effect.js";
 import { rollUpReactionEffect } from "../../reactions/roll-up-effect.js";
+import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(advanceStageReactionEffect);
 // W1 S2's built-ins hear these moves too; their effects are not under
 // test here (`inert-proposal-rules.ts`).
 registerInertProposalRules();
+registerReactionEffect(quietRoomReactionEffect);
 
 const migration = (f: string) =>
   readFileSync(

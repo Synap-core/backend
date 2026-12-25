@@ -40,6 +40,8 @@ import {
   canonicalLifecycleOptionKey,
   classifyStatusMove,
   resolveStatusMoveTarget,
+  reopensFinished,
+  reopensSentence,
   listHolds,
   type ApplyStatusMoveResult,
   type StatusMoveActor,
@@ -48,7 +50,6 @@ import { dispatchLifecycleTransition } from "@synap/events";
 import {
   decideMoveHold,
   findLifecycleOption,
-  isTerminalLifecycleCategory,
   resolveOccurredAt,
   type Hold,
   type TransitionCause,
@@ -58,7 +59,10 @@ import {
   previewPermissionDecision,
 } from "../../utils/permission-check.js";
 import { roleWriteGrantSpace } from "../../utils/role-write-grant.js";
-import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
+import {
+  ownWorkOrganiseForTaskClose,
+  reopensOwnClose,
+} from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
@@ -426,6 +430,21 @@ export async function moveStatus(
         target,
         to,
       }));
+    // A REOPEN (done/lost back to an open status) asks like a close does,
+    // unless the agent takes back its own close in this same session. A birth
+    // move always says it reopens (rung 2.076).
+    const reopens = reopensFinished(target.lifecycle, target.current, to);
+    const outOfTerminal =
+      reopens &&
+      !(
+        agent &&
+        !input.atSessionBirth &&
+        (await reopensOwnClose({
+          agentUserId: input.actor.agentUserId,
+          sessionId: input.sessionId,
+          target,
+        }))
+      );
     // SUCCESSIVE MOVES, ONE REQUEST (founder, 4 Dec 2026): this agent's own
     // move of this thing still pending, extended forward by this one, makes
     // this request a PATH (`merge-pending-move.ts`); the older one is ended
@@ -503,11 +522,7 @@ export async function moveStatus(
           : "user",
       lifecycleMove: {
         ...lifecycleMove,
-        // A reopen: from a done/lost option to an open one, read from the
-        // lifecycle's own categories.
-        outOfTerminal:
-          isTerminalLifecycleCategory(fromCategory) &&
-          !isTerminalLifecycleCategory(toCategory),
+        outOfTerminal,
         ...(input.atSessionBirth ? { atSessionBirth: true } : {}),
       },
       forcePropose: podProposes ? true : input.forcePropose,
@@ -515,7 +530,9 @@ export async function moveStatus(
       ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
       reasoning:
         input.reason ??
-        `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`,
+        (reopens
+          ? reopensSentence(target.lifecycle, target.current, to)
+          : `Move ${target.lifecycle.propertySlug} from "${target.current ?? "none"}" to "${to}".`),
       sessionId: input.sessionId ?? undefined,
       data,
     };

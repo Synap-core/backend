@@ -151,6 +151,7 @@ import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   ANSWER_ROUTER_REACTION_ID,
   BLOCKED_RUN_ASK_REACTION_ID,
@@ -216,6 +217,7 @@ beforeAll(async () => {
   // W1 S2's built-ins hear these moves too; their effects are not under
   // test here (`inert-proposal-rules.ts`).
   registerInertProposalRules();
+  registerReactionEffect(quietRoomReactionEffect);
 }, 180_000);
 
 /** Each kind's REAL code, kept before the spies replace it. */

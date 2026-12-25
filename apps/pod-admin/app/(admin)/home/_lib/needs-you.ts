@@ -27,16 +27,16 @@ import {
   DIAGNOSE_IN_APP,
   navHref,
   navItem,
-  navLabel,
   navVisibleTo,
   type NavAudience,
   type NavId,
 } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { openIn, type Exit } from "../../../../lib/open-in";
 import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
 import { readableError } from "../../../../lib/format";
-import { podHealthT } from "../../../_lib/pod-health/copy";
+import { podHealthT, en as podHealthEn } from "../../../_lib/pod-health/copy";
 import { homeT } from "./copy";
 
 export type HealthStatus = "ok" | "attention" | "degraded";
@@ -146,7 +146,7 @@ function openPageAs(id: NavId, label: string): NeedsYouAction {
 function midSentence(label: string): string {
   return label
     .split(" ")
-    .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
+    .map((w) => (/.\p{Lu}/u.test(w) ? w : w.toLowerCase()))
     .join(" ");
 }
 
@@ -157,7 +157,7 @@ function openPage(
 ): NeedsYouAction {
   return {
     kind: "link",
-    label: homeT()("open.page", { page: midSentence(navLabel(id)) }),
+    label: homeT()("open.page", { page: midSentence(navWord(id)) }),
     exit: consoleRoute(navHref(id, params)),
   };
 }
@@ -501,10 +501,32 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
         items: [],
       };
     }
-    // A resource alert's sentence is written for people (`pod-health`).
-    return { headline: s.headline, action, items: [] };
+    // The pod's sentence is English: say each alert from the catalog.
+    const alerts = list(s.detail, "alerts").map(resourceAlertLine);
+    return {
+      headline: alerts.length > 0 ? alerts.join("; ") : ph("resources.short"),
+      action,
+      items: [],
+    };
   },
 };
+
+/**
+ * One open resource alert as a sentence: the console's twin of the pod's
+ * `describeResourceAlert`, which only writes English. A family of metrics
+ * shares its words (`disk:data`, `job:timescaledb:3`).
+ */
+function resourceAlertLine(alert: unknown): string {
+  const ph = podHealthT();
+  const family = (str(alert, "metric") ?? "").split(":")[0];
+  const level = str(alert, "level") === "critical" ? "critical" : "warning";
+  const key = `alert.${family}.${level}`;
+  return ph(
+    (Object.hasOwn(podHealthEn, key)
+      ? key
+      : `alert.other.${level}`) as keyof typeof podHealthEn
+  );
+}
 
 function sectionRow(s: DiagnoseSection): NeedsYouRow {
   const tone = s.status === "degraded" ? "degraded" : "attention";

@@ -17,8 +17,7 @@
  *
  *   `from_system`       — no real asker: a decision ask no agent filed. Every
  *                         other cause stands for someone: a criterion grade
- *                         the evaluating agent escalated, a run its launcher
- *                         attends, a param the person's own run lacks, a gate.
+ *                         declared up front, a run its launcher attends, a param the person's own run lacks, a gate.
  *   `stopped`           — the agent's own question (a confirm / choose that
  *                         ends with its session) on work no agent moved for 7
  *                         days, or that ended; never one that blocks an open
@@ -89,7 +88,7 @@ import {
   TERMINAL_SESSION_STATUSES,
   isPlannedSessionStatus,
 } from "../focus-sessions/statuses.js";
-import { isOwedByYouIn } from "../units/deliverable.js";
+import { isCheckTheAgentKeeps, isOwedByYouIn } from "../units/deliverable.js";
 import { runnerStateWaitKind } from "../units/runner-state.js";
 import { WAIT_KIND_BALL } from "../units/wait-kind.js";
 import {
@@ -143,7 +142,7 @@ export const NEEDS_YOU_QUESTION_POST_KIND = "question";
  * decision ask with no agent behind it is the system asking on nobody's
  * behalf (W6b's agent-author rule). Every other cause stands for its asker
  * without a stamp: the session's gate, an external agent's approval request,
- * a criterion grade (the evaluating agent's escalation), a run's "keep going"
+ * a criterion grade (declared up front), a run's "keep going"
  * (its launcher's run) and a missing param (the person's own run). The
  * producers that asked for them on nobody's behalf were removed (be#295).
  */
@@ -429,8 +428,15 @@ export function needsYouAgentWorking(
   return work !== null && work >= at - NEEDS_YOU_WORKING_WINDOW_MS;
 }
 
-/** A slot still waiting on the person, by its plain facts (A5 fold). */
+/**
+ * A slot still waiting on the person, by its plain facts (A5 fold). A failed
+ * check the agent keeps is not one: it would hide the questions folded behind
+ * it for good.
+ */
 function isStillAsked(o: {
+  kind?: unknown;
+  outputKey?: unknown;
+  askedBy?: unknown;
   owner?: unknown;
   answer?: unknown;
   retiredAt?: unknown;
@@ -440,7 +446,8 @@ function isStillAsked(o: {
     o.owner === "human" &&
     o.answer === undefined &&
     !o.retiredAt &&
-    o.status !== "done"
+    o.status !== "done" &&
+    !isCheckTheAgentKeeps(o)
   );
 }
 

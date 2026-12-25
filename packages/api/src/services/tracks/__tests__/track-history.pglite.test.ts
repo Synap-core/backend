@@ -114,7 +114,10 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The asks a write owed (none here) are delivered after its commit.
+  dispatchOwed: async () => 0,
   // The goal's facts are OWED and delivered (durable-events E2, FULL):
   // `oweAndDispatch` is the door they reach, recorded as the emit was.
   oweAndDispatch: async (p: Record<string, unknown>) => {

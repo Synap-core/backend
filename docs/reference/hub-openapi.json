@@ -1027,6 +1027,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -7357,6 +7358,7 @@
                         "do_not_contact",
                         "rate_limited",
                         "provider_setup",
+                        "space_choice",
                         "unknown"
                       ]
                     },
@@ -7366,6 +7368,7 @@
                         "reconnect",
                         "provider_setup",
                         "permission",
+                        "choose_space",
                         "rate_limit",
                         "temporary",
                         "our_bug"
@@ -7805,6 +7808,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -8682,6 +8686,7 @@
                 "type": "object",
                 "properties": {
                   "mode": { "type": "string", "enum": ["choose"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
                   "options": {
                     "type": "array",
                     "items": {
@@ -13070,7 +13075,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   },
                   "shownItems": {
                     "type": "array",
@@ -13079,7 +13084,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   }
                 },
                 "required": ["expectedVersion"]
@@ -21773,6 +21778,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -22870,6 +22879,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -24364,6 +24377,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -27894,6 +27911,10 @@
                                             "type": "string",
                                             "enum": ["choose"]
                                           },
+                                          "prompt": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
                                           "options": {
                                             "type": "array",
                                             "items": {
@@ -28991,6 +29012,10 @@
                                                 "mode": {
                                                   "type": "string",
                                                   "enum": ["choose"]
+                                                },
+                                                "prompt": {
+                                                  "type": "string",
+                                                  "maxLength": 500
                                                 },
                                                 "options": {
                                                   "type": "array",
@@ -30485,6 +30510,10 @@
                                               "mode": {
                                                 "type": "string",
                                                 "enum": ["choose"]
+                                              },
+                                              "prompt": {
+                                                "type": "string",
+                                                "maxLength": 500
                                               },
                                               "options": {
                                                 "type": "array",
@@ -37412,6 +37441,10 @@
                                         "type": "string",
                                         "enum": ["choose"]
                                       },
+                                      "prompt": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
                                       "options": {
                                         "type": "array",
                                         "items": {
@@ -38786,6 +38819,10 @@
                                     "mode": {
                                       "type": "string",
                                       "enum": ["choose"]
+                                    },
+                                    "prompt": {
+                                      "type": "string",
+                                      "maxLength": 500
                                     },
                                     "options": {
                                       "type": "array",
@@ -42760,7 +42797,7 @@
       "post": {
         "tags": ["Views"],
         "summary": "The board of a place: find it, or make it",
-        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key must hold `view.read` at the place: one reading views only in named spaces reaches no place outside them, a pod-wide `view.read` reaches the pod's and a project's board. A place's board is separate from its Home.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -50181,6 +50218,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -51216,7 +51257,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -52860,6 +52902,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -53629,7 +53675,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {
@@ -53651,6 +53698,10 @@
                             "at": { "type": "string" }
                           },
                           "required": ["kind"]
+                        },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
                         },
                         "relationToSubject": {
                           "type": "string",
@@ -55141,6 +55192,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -56176,7 +56231,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -57820,6 +57876,10 @@
                                   "type": "string",
                                   "enum": ["choose"]
                                 },
+                                "prompt": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                },
                                 "options": {
                                   "type": "array",
                                   "items": {
@@ -58589,7 +58649,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {
@@ -58611,6 +58672,10 @@
                             "at": { "type": "string" }
                           },
                           "required": ["kind"]
+                        },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
                         },
                         "relationToSubject": {
                           "type": "string",
@@ -58968,7 +59033,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Complete (close) a focus session and return the proposal pack",
-        "description": "Lifecycle close via completeFocusSession — stamps closed, finishes any running playbook_run, returns pendingProposals + counts + warnings. Every still-open room question is stamped closed (session ended). An agent's closed/failed close is refused (409 OPEN_QUESTIONS) while a question it asked is open, unless questionDispositions settles each. An agent's closed close is refused (409 NOT_DONE: unmetCriteria[], openOutcomes[], owedByPerson[], unreadMessages[], waiting) while a required criterion it can still check is not passing, a required outcome (an agent's or the person's) is open, or a blocked_on_you / handoff another session sent it was never read, unless `reason` says why it is done anyway (posted in the session room). Distinct from POST .../complete-run (playbook run only).",
+        "description": "Lifecycle close via completeFocusSession — stamps closed, finishes any running playbook_run, returns pendingProposals + counts + warnings. Every still-open room question is stamped closed (session ended). An agent's closed/failed close is refused (409 OPEN_QUESTIONS) while a question it asked is open, unless questionDispositions settles each. An agent's closed close is refused (409 NOT_DONE: unmetCriteria[], openOutcomes[], owedByPerson[], unreadMessages[], waiting) while a required criterion of its own is not passing, a required outcome (an agent's or the person's) is open, or a blocked_on_you / handoff another session sent it was never read, unless `reason` says why it is done anyway (posted in the session room). Distinct from POST .../complete-run (playbook run only).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -59501,6 +59566,7 @@
                         "type": "object",
                         "properties": {
                           "mode": { "type": "string", "enum": ["choose"] },
+                          "prompt": { "type": "string", "maxLength": 500 },
                           "options": {
                             "type": "array",
                             "items": {
@@ -60503,7 +60569,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Answer what an agent asked about a deliverable (people only)",
-        "description": "Records the person's answer on the named slot and posts it into the session room as the person. Not a delivery: `status` is untouched. A slot that was handed to the person goes back to the agent with the answer attached, and a pod-run agent that asked is woken. Emits `focus_session.slot_answered.completed`. Refused (403) for an agent key. A slot with a typed `ask` takes `value` (validated against it; 400 `ask_invalid:` when it does not fit, 409 `ask_changed:` when `askFingerprint` no longer matches the slot's ask). `confirmRelayed` confirms the relay waiting on the slot (`pendingRelay`) as the person's answer; `rejectRelayed` (\"Not what I said\") drops what an agent relayed and gives the question back — on a slot, or on a slotless room question named by `questionId` — and emits `focus_session.relay_corrected.completed`.",
+        "description": "Records the person's answer on the named slot and posts it into the session room as the person. Not a delivery: `status` is untouched. A slot that was handed to the person goes back to the agent with the answer attached, and a pod-run agent that asked is woken. Emits `focus_session.slot_answered.completed`. Refused (403) for an agent key. A slot with a typed `ask` takes `value` (validated against it; 400 `ask_invalid:` when it does not fit, 409 `ask_changed:` when `askFingerprint` no longer matches the slot's ask, or `askVersion` (the card's version, 1 when it has none) the slot's). `confirmRelayed` confirms the relay waiting on the slot (`pendingRelay`) as the person's answer; `rejectRelayed` (\"Not what I said\") drops what an agent relayed and gives the question back — on a slot, or on a slotless room question named by `questionId` — and emits `focus_session.relay_corrected.completed`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -60769,6 +60835,7 @@
                     "minLength": 1,
                     "maxLength": 64
                   },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 },
                   "expectedGranteeId": {
                     "type": "string",
                     "minLength": 1,

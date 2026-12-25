@@ -145,6 +145,7 @@ import {
   skillAgentTypesToApply,
   skillScopeAfterApply,
 } from "./capability-drift.js";
+import { guideWritten } from "./guides-left-off.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
 import { capabilityContainersRouter } from "../../routers/capability-containers.js";
@@ -1663,6 +1664,12 @@ export async function createCapabilityFromDefinition(
           ...(demote ? { approved: false } : {}),
         })
         .where(eq(skillsTable.id, existingSkill.id));
+      if ((s.kind ?? "code") === "instruction")
+        await guideWritten(existingSkill.id, {
+          // Its text changed, so the person's earlier yes is gone.
+          fresh: Boolean(demote),
+          from: { slug: def.key, name: def.name },
+        });
       if (requiredToolIds.length > 0) {
         await skillsCaller.setRequiredTools({
           skillId: existingSkill.id,
@@ -1737,6 +1744,10 @@ export async function createCapabilityFromDefinition(
         .update(skillsTable)
         .set({ approved: false })
         .where(eq(skillsTable.id, result.id));
+      await guideWritten(result.id, {
+        fresh: true,
+        from: { slug: def.key, name: def.name },
+      });
     }
 
     // Wire required-tool links only when the skill was actually created and the

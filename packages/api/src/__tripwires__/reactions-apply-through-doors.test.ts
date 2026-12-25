@@ -103,6 +103,19 @@ const DOORS = [
   // A declined import run: its close through the close door
   // (`completeFocusSession` → `setSessionStatus`).
   "closeDeclinedImportRun",
+  // W1 S3. Grade an ended run: a pg-boss job send, nothing written here.
+  "enqueueEndedRunGrade",
+  // Wake whoever waits on a session's news: the Waits door (`createWait`).
+  "bindSessionNewsWakes",
+  // The closing report: the session document's section door.
+  "writeClosingReport",
+  // The goal loop: the session start, notification and capture-graph doors.
+  "runGoalLoopFor",
+  // A proposal's late session: the insert door's own second step, which
+  // writes only a row still marked and unbound.
+  "bindPendingProposalSession",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

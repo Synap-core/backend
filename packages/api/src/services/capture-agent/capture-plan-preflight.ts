@@ -10,6 +10,8 @@
  *     same owner floor the edge producers apply at approval, raised at propose
  *     time so a proposal that approval would refuse is never filed;
  *   - every existing entity / project id is visible to that owner;
+ *   - every existing goal id is visible to that owner AND readable by the
+ *     calling key's grant;
  *   - an arm (`option`) on an EXISTING decision names one of its options;
  *   - each `create_project` step's EVIDENCE: in-plan entity refs + visible
  *     existing ids, against the agent floor `projects.create` enforces. Below
@@ -34,6 +36,7 @@ import {
   type CompositeProposalOperation,
   type PlanProjectEvidence,
 } from "@synap-core/types/proposals";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { isSubjectEntityVisible } from "../../utils/project-subject.js";
 import { entityBodyDocumentIdFrom } from "../../utils/store-entity-source-blob.js";
@@ -159,7 +162,9 @@ export async function preflightPlanOperations(
     }
   }
 
-  // ── Existing goals: visible (a goal is visible iff its project is) ─────
+  // ── Existing goals: visible (a goal is visible iff its project is), and
+  // readable by the calling key, as `getTrack` asks on every other door that
+  // takes a goal's id. The floor below carries no grant, so it is added.
   const trackIdsByOp = new Map<string, number[]>();
   const noteTrack = (id: string | undefined, opIndex: number) => {
     if (!id) return;
@@ -183,6 +188,7 @@ export async function preflightPlanOperations(
       .where(
         and(
           inArray(projectTracks.id, trackIds),
+          grantReadPredicate(projectTracks),
           ownerPrivateVisibleWhere(
             projects.workspaceId,
             projects.userId,
