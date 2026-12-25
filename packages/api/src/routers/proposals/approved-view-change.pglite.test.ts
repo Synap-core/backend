@@ -201,6 +201,28 @@ async function asked(person: string, change: Record<string, unknown>) {
   expect(out.proposalId, JSON.stringify(out)).toEqual(expect.any(String));
   return { viewId, proposalId: out.proposalId! };
 }
+/** What an agent asks is filed in its person's session: `userId` takes part. */
+async function takesPart(userId: string, proposalId: string) {
+  const [row] = await q<{ session_id: string }>(
+    `select session_id from proposals where id = $1`,
+    [proposalId]
+  );
+  expect(row!.session_id).toEqual(expect.any(String));
+  const room = randomUUID();
+  await q(
+    `insert into channels (id, user_id, workspace_id, title, channel_type, status, context_object_type, context_object_id)
+     values ($1, $2, $3, 'Room', 'group', 'active', 'focus_session', $4)`,
+    [room, EDITOR, SPACE, row!.session_id]
+  );
+  await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+    room,
+    row!.session_id,
+  ]);
+  await q(
+    `insert into channel_members (id, channel_id, member_id, member_kind) values ($1, $2, $3, 'human')`,
+    [randomUUID(), room, userId]
+  );
+}
 const approve = async (userId: string, proposalId: string) =>
   proposalsRouter.createCaller(await ctxOf(userId)).approve({ proposalId });
 const stored = async (id: string) =>
@@ -221,14 +243,14 @@ const statusOf = async (id: string) =>
 describe("an approved change to a view", () => {
   it.each([
     ["the person whose view it is", EDITOR],
-    ["an admin of the space", ADMIN],
-    ["the owner of the space", OWNER],
+    ["an admin who takes part in the session", ADMIN],
   ])("is made on the yes of %s", async (_who, approver) => {
     const { viewId, proposalId } = await asked(EDITOR, {
       name: "Unpaid",
       metadata: { note: "by hand" },
     });
     expect((await stored(viewId))!.name).toBe("Invoices");
+    if (approver !== EDITOR) await takesPart(approver, proposalId);
     await approve(approver, proposalId);
     // It stays its person's, and what the change does not name stays.
     expect(await stored(viewId)).toEqual({
@@ -241,7 +263,8 @@ describe("an approved change to a view", () => {
 
   it("waits for somebody who may decide it", async () => {
     const { viewId, proposalId } = await asked(EDITOR, { name: "Unpaid" });
-    await expect(approve(VIEWER, proposalId)).rejects.toThrow();
+    for (const other of [VIEWER, ADMIN, OWNER])
+      await expect(approve(other, proposalId)).rejects.toThrow();
     expect((await stored(viewId))!.name).toBe("Invoices");
     expect(await statusOf(proposalId)).toBe("pending");
   });
@@ -249,7 +272,7 @@ describe("an approved change to a view", () => {
   it("that cannot be made does not read approved, and can be approved again", async () => {
     const { viewId, proposalId } = await asked(EDITOR, { name: "Unpaid" });
     await q(`delete from views where id = $1`, [viewId]);
-    await expect(approve(ADMIN, proposalId)).rejects.toThrow();
+    await expect(approve(EDITOR, proposalId)).rejects.toThrow();
     expect(await statusOf(proposalId)).toBe("approval_failed");
 
     await q(
@@ -257,7 +280,7 @@ describe("an approved change to a view", () => {
        values ($1, $2, $3, 'table', 'structured', 'Back', $4, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb)`,
       [viewId, EDITOR, SPACE, [KIND]]
     );
-    await approve(ADMIN, proposalId);
+    await approve(EDITOR, proposalId);
     expect((await stored(viewId))!.name).toBe("Unpaid");
     expect(await statusOf(proposalId)).toBe("approved");
   });
