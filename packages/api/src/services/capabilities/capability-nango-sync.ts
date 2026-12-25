@@ -496,20 +496,20 @@ export async function reconcileLiveConnections(
   const refs = [...new Set(list.map((c) => `nango://${c.provider}`))];
   if (refs.length === 0) return { ok: true, capabilities: 0, superseded };
   const toolRows = await db
-    .select({ id: tools.id })
+    .select({ id: tools.id, methodOf: tools.methodOf })
     .from(tools)
     .where(inArray(tools.credentialRef, refs));
   if (toolRows.length === 0) return { ok: true, capabilities: 0, superseded };
+  // A tool with several ways to connect keeps its credentialRef on a METHOD row
+  // while the `member_of` link sits on its anchor (`methodOf`): look from there.
+  const memberToolIds = [...new Set(toolRows.map((t) => t.methodOf ?? t.id))];
   const edges = await db
     .select({ capabilityId: links.toId })
     .from(links)
     .where(
       and(
         eq(links.fromType, "tool"),
-        inArray(
-          links.fromId,
-          toolRows.map((t) => t.id)
-        ),
+        inArray(links.fromId, memberToolIds),
         eq(links.linkType, "member_of"),
         eq(links.toType, "capability")
       )
