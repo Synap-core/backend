@@ -4,8 +4,6 @@
 
 import { db, messages, eq, and, gte } from "@synap/database";
 
-import { randomUUID } from "node:crypto";
-import { outsidePostsSince } from "../../../services/delivery-settings.js";
 import { routeSignal } from "../../../utils/delivery-router.js";
 import { oweUnwrittenNudge } from "../../../utils/nudge-fact.js";
 import type { ProactiveMessageType } from "../../../services/DeliveryService.js";
@@ -165,24 +163,10 @@ export function registerProactiveRoutes(app: HubHono): void {
         return meta?.proactiveAi === true;
       });
 
-      // A post counts once, wherever it went: the feed, an outside channel (or
-      // a request to post there), or both under one id.
-      const posts = new Map<string, Date>();
-      for (const [i, m] of proactiveMessages.entries()) {
-        const id = (m.metadata as Record<string, unknown>).deliveryPostId;
-        posts.set(typeof id === "string" ? id : `feed:${i}`, m.timestamp);
-      }
-      for (const p of await outsidePostsSince(
-        userId,
-        workspaceId,
-        twentyFourHoursAgo
-      )) {
-        if (!posts.has(p.postId)) posts.set(p.postId, p.at);
-      }
-      const lastHourCount = [...posts.values()].filter(
-        (at) => at >= oneHourAgo
+      const lastHourCount = proactiveMessages.filter(
+        (m) => m.timestamp >= oneHourAgo
       ).length;
-      const last24hCount = posts.size;
+      const last24hCount = proactiveMessages.length;
 
       if (lastHourCount >= 3) {
         return c.json({
@@ -201,11 +185,8 @@ export function registerProactiveRoutes(app: HubHono): void {
       }
 
       // ── Route the signal via delivery router ───────────────────────────────
-      const postId = randomUUID();
       const result = await routeSignal({
         domain: "ai_insight",
-        postId,
-        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
         content: body.content,
         userId,
         workspaceId,
@@ -215,7 +196,6 @@ export function registerProactiveRoutes(app: HubHono): void {
         metadata: {
           ...body.metadata,
           ...(body.reasoning ? { reasoning: body.reasoning } : {}),
-          deliveryPostId: postId,
         },
       });
 

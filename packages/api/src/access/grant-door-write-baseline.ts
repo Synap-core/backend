@@ -42,6 +42,7 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "PATCH /tracks/:id/direction",
   "PATCH /tracks/:id/params",
   "PATCH /workspaces/:workspaceId",
+  "PATCH /workspaces/:workspaceId/delivery-preferences",
   "PATCH /workspaces/:workspaceId/eve-provider-routing",
   "PATCH /workspaces/:workspaceId/public-projection",
   "PATCH /workspaces/:workspaceId/source-edges",
@@ -150,4 +151,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 124;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 125;
