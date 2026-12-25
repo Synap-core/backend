@@ -563,11 +563,66 @@ describe("updates that wait on spaces", () => {
       expect(await open()).toEqual(["6 updates are waiting"]);
     });
 
-    it("somebody's own skill is not said to an admin, who may not update it", async () => {
-      await skill("tone");
-      await q(`update skills set scope = 'user' where slug = 'tone'`);
-      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
-      expect(await open()).toEqual([]);
+    describe("one no admin may write", () => {
+      /** Whom each open line is for. */
+      const lines = async () =>
+        (await notices())
+          .filter((n) => n.status === "unread")
+          .map((n) => [n.user_id, n.title]);
+
+      it("somebody's own skill: they are told, on the same page, and the admin is not", async () => {
+        await skill("tone");
+        await q(`update skills set scope = 'user' where slug = 'tone'`);
+        expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+        expect(await lines()).toEqual([[OWNER, "1 update is waiting"]]);
+        expect((await notices())[0]!.workspace_url).toContain("/open/updates");
+        expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+        // "Not now" is theirs alone to say.
+        await expect(
+          sayNotNow({ userId: OTHER }, { slug: "tone" })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await sayNotNow({ userId: OWNER }, { slug: "tone" });
+        expect(await lines()).toEqual([]);
+      });
+
+      it("an automation of a private space: its owner is told; with nobody there, no one is", async () => {
+        const PRIVATE = randomUUID();
+        await space(PRIVATE, OTHER, "Journal", { slug: "none" }, true);
+        await q(
+          `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'Digest','old','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active',$4::jsonb)`,
+          [
+            randomUUID(),
+            PRIVATE,
+            OWNER,
+            JSON.stringify({
+              marketSource: {
+                packageSlug: "digest",
+                packageVersion: "h-1",
+                installedAt: at,
+                baseline: FIELD.base,
+              },
+            }),
+          ]
+        );
+        await q(
+          `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'automation','digest','digest','h-2',$2::jsonb)`,
+          [
+            CP,
+            JSON.stringify({
+              automations: [{ name: "Digest", description: FIELD.to }],
+            }),
+          ]
+        );
+        await syncSpaceUpdateNotices();
+        expect(await lines()).toEqual([[OTHER, "1 update is waiting"]]);
+        await q(
+          `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+          [randomUUID(), OTHER]
+        );
+        await syncSpaceUpdateNotices();
+        expect(await lines()).toEqual([]);
+        await q(`delete from automations`);
+      });
     });
 
     it('"Not now" to one takes it off that person\'s line until its next version', async () => {

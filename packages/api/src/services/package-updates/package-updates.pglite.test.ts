@@ -106,6 +106,7 @@ import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { applyPackageUpdate, undoPackageUpdate } from "./apply.js";
 import { listPackageUpdateReceipts } from "./receipts.js";
+import { assertMayDetach, receiptsFor } from "./whose-update.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
@@ -631,6 +632,96 @@ describe("what is not this person's to update", () => {
     });
     expect((await skill(UPD)).body).toBe("new notes");
     expect((await skill(THEIRS)).body).toBe("old notes");
+  });
+
+  describe("its own person, who is no pod admin", () => {
+    const own = { userId: OTHER, own: true as const };
+    const them = () => ({ ...person(), userId: OTHER }) as Context;
+    const yes = (ctx: Context) =>
+      applyPackageUpdate(
+        ctx,
+        { slug: "notes-skill", expectedVersion: "h-2", choices: {} },
+        own
+      );
+    beforeEach(() => theirSkill("notes-skill"));
+
+    it("reads and accepts the update of theirs on the same page, and of nothing else", async () => {
+      const list = await listPackageUpdates(own);
+      expect(list.updates.map((u) => u.slug)).toEqual(["notes-skill"]);
+      expect(list.installed.map((p) => p.slug)).toEqual(["notes-skill"]);
+      expect(list).toMatchObject({ parts: [], unreadable: [] });
+      expect(list.waitingForOthers).toBeUndefined();
+      const plan = await getPackageUpdatePlan("notes-skill", own);
+      expect(plan.rows.map((r) => r.rowId)).toEqual([THEIRS]);
+      expect(plan.waitingForOthers).toBeUndefined();
+
+      expect((await yes(them())).status).toBe("applied");
+      expect((await skill(THEIRS)).body).toBe("new notes");
+      expect((await skill(UPD)).body).toBe("old notes");
+      expect((await listPackageUpdates(own)).updates).toEqual([]);
+    });
+
+    it.each(["facecam-edit", "hermes"])(
+      "%s, which is not theirs: neither opened nor accepted",
+      async (slug) => {
+        await expect(getPackageUpdatePlan(slug, own)).rejects.toMatchObject({
+          code: "NOT_FOUND",
+        });
+        await expect(
+          applyPackageUpdate(
+            them(),
+            { slug, expectedVersion: "h-2", choices: {} },
+            own
+          )
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      }
+    );
+
+    it("their agent does not accept for them", async () => {
+      await expect(
+        yes({ ...them(), agentUserId: AGENT } as unknown as Context)
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await skill(THEIRS)).body).toBe("old notes");
+    });
+
+    it("their receipt is theirs to read and undo, and shows a pod admin nothing", async () => {
+      const done = await yes(them());
+      if (done.status !== "applied") throw new Error("not applied");
+      const id = done.receipt!.id;
+      expect((await receiptsFor(own)).map((r) => r.id)).toEqual([id]);
+      expect(await receiptsFor(asOwner)).toEqual([]);
+      await undoPackageUpdate(them(), id, own);
+      expect((await skill(THEIRS)).body).toBe("old notes");
+    });
+
+    it("somebody else's receipt is neither read nor undone", async () => {
+      const done = await applyPackageUpdate(person(), {
+        slug: "notes-skill",
+        expectedVersion: "h-2",
+        choices: {},
+      });
+      if (done.status !== "applied") throw new Error("not applied");
+      expect(await receiptsFor(own)).toEqual([]);
+      await expect(
+        undoPackageUpdate(them(), done.receipt!.id, own)
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await receiptsFor(asOwner)).map((r) => r.id)).toEqual([
+        done.receipt!.id,
+      ]);
+    });
+
+    it("stops the updates of theirs, and of no other", async () => {
+      await expect(
+        assertMayDetach(own, { kind: "skill", id: THEIRS })
+      ).resolves.toBeUndefined();
+      for (const item of [
+        { kind: "skill", id: UPD },
+        { kind: "agent", id: AGT },
+      ])
+        await expect(assertMayDetach(own, item)).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+    });
   });
 
   it("only somebody else's: no update is listed or opened, and its number is told", async () => {

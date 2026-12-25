@@ -77,7 +77,7 @@ interface Wait {
   notNow: readonly string[];
   /** Its owner accepted: only the pod's part is left. */
   ownerDone: boolean;
-  /** Beside spaces: the admins who may answer it. */
+  /** Beside spaces: who may answer it. */
   answerers?: readonly string[];
 }
 
@@ -158,6 +158,30 @@ async function noticesFor(
       url: packageUpdatesLink(),
       data: lines,
       waits: [...theirs, ...nobody, ...base, ...beside, ...forPod],
+    });
+  }
+  // An item no admin may write: its own person has the same one line.
+  const itsPeople = new Set(others.flatMap((w) => w.answerers ?? []));
+  for (const userId of itsPeople) {
+    if (admins.includes(userId)) continue;
+    const theirs = others.filter(
+      (w) => w.answerers?.includes(userId) && !w.notNow.includes(userId)
+    );
+    const lines = adminLines(
+      0,
+      0,
+      false,
+      0,
+      new Set(theirs.map((w) => w.slug)).size
+    );
+    if (theirs.length === 0 || !lines) continue;
+    out.push({
+      userId,
+      workspaceId: null,
+      groupKey: GROUP_KEY,
+      url: packageUpdatesLink(),
+      data: lines,
+      waits: theirs,
     });
   }
   for (const [workspaceId, people] of owners)
@@ -349,14 +373,17 @@ async function waitingBeside(): Promise<Wait[]> {
   );
 }
 
-/** "Not now" to an update beside spaces. */
+/** "Not now" to an update beside spaces. False when none of it is theirs. */
 export async function answerBesideForNow(
   userId: string,
   slug: string
-): Promise<void> {
-  for (const w of await waitingBeside())
-    if (w.slug.endsWith(`:${slug}`))
-      await answerForNow(userId, w.slug, [w.workspaceId], w.version);
+): Promise<boolean> {
+  const theirs = (await waitingBeside()).filter(
+    (w) => w.slug.endsWith(`:${slug}`) && w.answerers?.includes(userId)
+  );
+  for (const w of theirs)
+    await answerForNow(userId, w.slug, [w.workspaceId], w.version);
+  return theirs.length > 0;
 }
 
 async function waitingUpdates(): Promise<Wait[]> {

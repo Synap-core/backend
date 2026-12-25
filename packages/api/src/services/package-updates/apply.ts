@@ -42,9 +42,13 @@ import {
   type WriteOutcome,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import type { Context } from "../../types/context.js";
-import { planPackageRows, type PlannedRow } from "./plan.js";
+import { planPackageRows, type PlannedRow, type UpdateViewer } from "./plan.js";
 import { applyWholePackageUpdate } from "./apply-whole.js";
-import { actingAgentOf, packageUpdateRefusal } from "./refusals.js";
+import {
+  actingAgentOf,
+  packageUpdateRefusal,
+  refuseAgentCaller,
+} from "./refusals.js";
 import { listInstalledPackages } from "./standing.js";
 import {
   getPackageUpdateReceipt,
@@ -188,15 +192,18 @@ function buildRowWrites(
 
 export async function applyPackageUpdate(
   ctx: Context,
-  rawInput: ApplyPackageUpdateInput
+  rawInput: ApplyPackageUpdateInput,
+  viewer: UpdateViewer = { userId: ctx.userId as string }
 ): Promise<PackageUpdateApplyResult> {
   const input = applyPackageUpdateInputSchema.parse(rawInput);
+  if (viewer.own)
+    refuseAgentCaller(ctx, "Only a person accepts the update of their items.");
   // A space or capability package is applied as a whole, through its own
   // door (`apply-whole.ts`); `acceptDataChanges` is that space update's.
   const installed = await loadInstalledStandaloneRows({
     packageSlugs: [input.slug],
   });
-  if (installed.length === 0) {
+  if (installed.length === 0 && !viewer.own) {
     const whole = (await listInstalledPackages()).find(
       (p) =>
         p.slug === input.slug && packageUpdateComparedBy(p.kind) === "package"
@@ -206,7 +213,7 @@ export async function applyPackageUpdate(
   // The rows this door applies field by field (view, skill, automation,
   // agent template) change no records.
   // Only what they may write: every write below is one its door lets through.
-  const planned = await planPackageRows(input.slug, ctx.userId as string);
+  const planned = await planPackageRows(input.slug, viewer);
   refuseUngovernedAgentWrite(
     ctx,
     input.slug,
@@ -276,10 +283,12 @@ export async function applyPackageUpdate(
  */
 export async function undoPackageUpdate(
   ctx: Context,
-  receiptId: string
+  receiptId: string,
+  viewer: UpdateViewer = { userId: ctx.userId as string }
 ): Promise<PackageUpdateApplyResult> {
   const receipt = await getPackageUpdateReceipt(receiptId);
-  if (!receipt) {
+  // Not a pod admin: what they said yes to themselves, and no other.
+  if (!receipt || (viewer.own && receipt.appliedBy?.id !== viewer.userId)) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: "No such update receipt.",

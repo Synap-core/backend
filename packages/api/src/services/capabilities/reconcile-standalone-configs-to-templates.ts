@@ -504,6 +504,19 @@ export async function mayWriteStandaloneRow(
   }
 }
 
+/** The same, for an item by its id. One that is gone is nobody's to write. */
+export async function mayWriteStandalone(item: {
+  kind: StandaloneKind;
+  id: string;
+  userId: string;
+}): Promise<boolean> {
+  const adapter = ADAPTERS.find((a) => a.kind === item.kind);
+  const [row] = adapter ? await adapter.loadRows([item.id]) : [];
+  return (
+    !!adapter && !!row && mayWriteStandaloneRow({ adapter, row }, item.userId)
+  );
+}
+
 /** An installed row that carries a source-link, before its catalog is read. */
 export interface InstalledStandaloneRow {
   adapter: KindAdapter;

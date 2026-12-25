@@ -220,8 +220,9 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // not drawn for a member. No reach.
   "/members",
   // Marketplace, Catalog only: `marketplace.list` is `readableBy` the
-  // caller. Its Updates and Sources views (pod admin reads) are not drawn
-  // for a member, and a member's install is a request
+  // caller. Its Sources view (pod admin reads) is not drawn for a member; its
+  // Updates view lists a member's own items (`packageUpdates.list` is floored
+  // on what they may write). A member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
   // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
@@ -263,8 +264,8 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
  * Member pages one segment under a member list: the page of one catalog
  * package (`/marketplace/<slug>`, its reads are `marketplace.get` /
  * `marketplace.list`, `readableBy` the caller; its install is a request for
- * a member). Never a sibling page the list also holds (`except`): the
- * Marketplace's Updates (`/marketplace/updates`) stays admin.
+ * a member). Never a sibling page the list also holds (`except`):
+ * `/marketplace/updates` is no package, and only sends on to the Marketplace.
  */
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
@@ -287,8 +288,20 @@ export function isOwnSpaceUpdatePath(path: string): boolean {
   return OWN_SPACE_UPDATE.test(path);
 }
 
+/**
+ * The update of a package (`/marketplace/updates/<slug>`): `packageUpdates.get`
+ * / `applyUpdate` / `undo` / `detach` answer a member for the items they may
+ * write themselves, and for no other (`whose-update.ts`). No reach.
+ */
+const OWN_ITEMS_UPDATE = /^\/marketplace\/updates\/[^/]+$/;
+
 export function isMemberConsolePath(path: string): boolean {
-  if (MEMBER_CONSOLE_PATHS.has(path) || isOwnSpaceUpdatePath(path)) return true;
+  if (
+    MEMBER_CONSOLE_PATHS.has(path) ||
+    isOwnSpaceUpdatePath(path) ||
+    OWN_ITEMS_UPDATE.test(path)
+  )
+    return true;
   return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
     if (!path.startsWith(`${parent}/`)) return false;
     const rest = path.slice(parent.length + 1);
