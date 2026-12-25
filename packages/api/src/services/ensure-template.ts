@@ -125,6 +125,8 @@ function grantCoversSpace(
         return place.ids.includes(workspaceId);
       case "projects":
         return false; // a project covers no whole space (already refused above)
+      case "podPlace":
+        return false; // the pod place is the rows in NO space: it covers none
       default:
         return assertNeverPlace(place);
     }

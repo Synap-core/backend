@@ -52,11 +52,13 @@ import {
   describeMeasure,
   isMeasureDetail,
   measureValue,
+  moreCouldChange,
 } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const SPACE = "22222222-2222-4222-8222-222222222222";
+const GOAL = "33333333-3333-4333-8333-333333333333";
 
 beforeEach(() => {
   h.calls.length = 0;
@@ -124,6 +126,22 @@ describe("measure.check — pure half", () => {
   });
 });
 
+describe("moreCouldChange: unseen things only add to a count", () => {
+  it.each([
+    [2, "gte", 2, false],
+    [1, "gte", 2, true],
+    [2, "gt", 2, true],
+    [0, "lte", 0, true],
+    [1, "lte", 0, false],
+    [0, "lt", 1, true],
+    [2, "eq", 2, true],
+    [1, "eq", 2, true],
+    [3, "eq", 2, false],
+  ] as const)("%s %s %s: %s", (value, comparator, threshold, could) => {
+    expect(moreCouldChange(value, comparator, threshold)).toBe(could);
+  });
+});
+
 describe("measure.check — the read", () => {
   it("reads as the caller, in the run's space, through the op's own procedure; the space is never a param", async () => {
     h.answers["entities.list"] = { total: 12, items: [] };
@@ -162,6 +180,28 @@ describe("measure.check — the read", () => {
       workspaceId: SPACE,
       limit: 1,
     });
+  });
+
+  it("a check that names a goal is never narrowed to the run's space, for every op that takes one", async () => {
+    h.answers["lifecycle.board"] = { live: 3, columns: [] };
+    h.answers["lifecycle.throughput"] = { buckets: [{ done: 3 }] };
+    h.answers["signals.count"] = { needsYou: 3 };
+    for (const op of [
+      "lifecycle.board",
+      "lifecycle.throughput",
+      "attention.count",
+    ]) {
+      const out = await runMeasureCheck(
+        { op, params: { profileSlug: "deal", trackId: GOAL }, threshold: 3 },
+        { userId: OWNER, workspaceId: SPACE }
+      );
+      expect(out.detail.scope, op).toBe("project");
+    }
+    expect(h.calls).toHaveLength(3);
+    for (const c of h.calls) {
+      expect(c.input).toMatchObject({ trackId: GOAL });
+      expect(c.input).not.toHaveProperty("workspaceId");
+    }
   });
 
   it("a board column, a throughput sum and a needs-you count each go to their procedure", async () => {

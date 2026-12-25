@@ -13,6 +13,8 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import { NO_SPACE_PLACE } from "@synap-core/types/grants";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { agentAccessHref } from "../../../../lib/console-nav";
 import { formatRelative, readableError } from "../../../../lib/format";
@@ -242,9 +244,12 @@ type Grant =
 function GrantCard({ grant }: { grant: Grant }) {
   const t = useT(KEYS_CATALOGS);
   const pins = [
-    grant.workspaces
-      ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
-      : "Every space",
+    // The pod place has no space list: never "Every space" (decision 097415a5).
+    grant.place.kind === "podPlace"
+      ? resolvePlaceLabel(NO_SPACE_PLACE)
+      : grant.workspaces
+        ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
+        : "Every space",
     grant.projectIds ? `${grant.projectIds.length} project(s)` : null,
     grant.entityIds ? `${grant.entityIds.length} object(s)` : null,
   ].filter(Boolean);
