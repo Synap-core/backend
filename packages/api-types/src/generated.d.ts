@@ -35896,7 +35896,7 @@ export interface SyncConnectorConnection {
 	hasError?: boolean;
 	/**
 	 * Bound to a pod object (an entity or project): a deliberate second account
-	 * of the same provider, never superseded by a reconnect (stale-connections).
+	 * of the same provider.
 	 */
 	objectScoped?: boolean;
 	/**
@@ -39327,6 +39327,8 @@ declare const ServiceConnectionSchema: z.ZodObject<{
 		webhook: "webhook";
 	}>;
 	name: z.ZodString;
+	ownedByCaller: z.ZodBoolean;
+	ownerName: z.ZodNullable<z.ZodString>;
 	ownerUserId: z.ZodNullable<z.ZodString>;
 	provider: z.ZodString;
 	state: z.ZodEnum<{
@@ -39370,6 +39372,13 @@ export type UsedBy = {
 };
 export interface ConnectionRead {
 	connection: ServiceConnection;
+	/** Every registry id merged into this connection (its sync rows are keyed by any). */
+	connectionIds: string[];
+	/**
+	 * What `connectors.disconnect` takes: the broker's connection id, never the
+	 * registry row id. Its owner only; null for anything else.
+	 */
+	disconnectId: string | null;
 	/** The service step of a breadcrumb: its key and name. */
 	service: {
 		key: string;
@@ -55168,6 +55177,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[];
 					kind: "account" | "feed" | "key" | "webhook";
 					name: string;
+					ownedByCaller: boolean;
+					ownerName: string | null;
 					ownerUserId: string | null;
 					provider: string;
 					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
@@ -55218,6 +55229,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				alreadyGone?: true | undefined;
 				success: boolean;
 			};
 		}>;
@@ -55434,6 +55446,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				cpUrl?: string | undefined;
 				providerId?: string | undefined;
+				replaces?: string | undefined;
 				workspaceId?: string | undefined;
 			} | undefined;
 			meta: object;
@@ -55576,6 +55589,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						}[];
 						kind: "account" | "feed" | "key" | "webhook";
 						name: string;
+						ownedByCaller: boolean;
+						ownerName: string | null;
 						ownerUserId: string | null;
 						provider: string;
 						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
