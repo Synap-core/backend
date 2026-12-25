@@ -518,7 +518,7 @@ const TASK_PHRASE =
 
 function taskTitle(raw: string): string {
   const t = clipWords(
-    raw.replace(/[.;:,\s]+$/, ""),
+    raw.replace(/(?<![.;:,\s])[.;:,\s]+$/, ""),
     LIBRARY_ACTION_LIMITS.taskTitleMax
   );
   return t.charAt(0).toUpperCase() + t.slice(1);
