@@ -27,6 +27,7 @@
  * time.
  */
 
+import { readHarmlessForms } from "./harmless-forms.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { McpToolGroupName } from "@synap-core/types/agents";
 import { z } from "zod";
@@ -803,6 +804,7 @@ export function parseToolArgs(
   }
   const { wire } = answering(name)!;
   const declared = declaredArgNames(name)!;
+  given = readHarmlessForms(given, wire.inputSchema);
   // The undeclared write key (DOOR_WRITE_KEY_ARG): taken off before the
   // check and the parse, put back on the parsed arguments for the dispatcher.
   let doorKey: string | undefined;
