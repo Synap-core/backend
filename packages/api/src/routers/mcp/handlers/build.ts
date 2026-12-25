@@ -978,6 +978,9 @@ export const buildHandlers = {
         return ok({
           id: one.result.id,
           name: one.result.name,
+          // Its main text whole: a start's reply that had no room for it
+          // sends the reader here (`buildMainTextSection`).
+          goalTemplate: one.result.goalTemplate,
           stages: page,
           paging,
           ...(page.length === stages.length ? revision : {}),
