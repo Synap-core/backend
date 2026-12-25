@@ -101,6 +101,16 @@ const DevApprovalResponseSchema = z
     id: z.string(),
     status: z.string(),
     sessionId: z.string(),
+    handsOff: z
+      .object({
+        answered: z.boolean(),
+        windowId: z.string().optional(),
+        reason: z.string().optional(),
+      })
+      .optional()
+      .describe(
+        "Present only while the person's hands-off window runs: whether it answered (never the person's own approval), or why the approval waits."
+      ),
   })
   .openapi("DevApprovalResponse");
 

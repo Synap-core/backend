@@ -24,6 +24,12 @@
  * trigger, and would put the command string — attacker-influenceable content, in
  * the general case — on the execution path. Keep the executors inert.
  *
+ * ── The hands-off window (0582) ─────────────────────────────────────────────
+ * A person may open a time-boxed window in which the pod answers their DEPLOY
+ * approvals (never a plan approval): `hands-off-window.ts`. It is asked once,
+ * right after the filing below, and it too only records. Its answer is never
+ * the person's: `auto_approved`, no reviewer.
+ *
  * ── Why a typed wrapper over the generic POST /proposals ────────────────────
  * The generic door takes `data: Record<string, unknown>` and validates nothing,
  * so a producer that misspells `planMarkdown` files a proposal whose review body
@@ -40,10 +46,17 @@ import {
   describeDevDeployProposal,
 } from "@synap-core/types/proposals/dev-deploy";
 import { TRPCError } from "@trpc/server";
-import { db, eq, focusSessions, getRequestGrant } from "@synap/database";
+import {
+  db,
+  eq,
+  focusSessions,
+  getRequestGrant,
+  ProposalStatus,
+} from "@synap/database";
 import { createEventBackedProposal } from "../../utils/event-backed-proposal.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
+import type { HandsOffOutcome } from "./hands-off-window.js";
 
 /** Proposal type filed before the agent writes any code. */
 export const DEV_PLAN_APPROVAL_TYPE = "dev.plan_approval";
@@ -168,6 +181,23 @@ export const DevDeployApprovalPayloadSchema = z.object({
       summary: z.string().max(4_000).optional(),
       command: z.string().max(2_000).optional(),
       reportedAt: z.string().optional(),
+      commitSha: z
+        .string()
+        .max(64)
+        .optional()
+        .describe("The full commit id the gate ran on."),
+      excludes: z
+        .object({
+          irreversibleData: z.boolean().optional(),
+          stableRelease: z.boolean().optional(),
+          secretsOrAccess: z.boolean().optional(),
+          spending: z.boolean().optional(),
+        })
+        .optional()
+        .describe(
+          "Whether shipping it involves each of these. A person's hands-off " +
+            "window answers only when all four are declared false."
+        ),
     })
     .describe(
       "Headline of the session's stored verification_report — the evidence " +
@@ -257,7 +287,13 @@ export interface CreateDevApprovalProposalInput {
  */
 export async function createDevApprovalProposal(
   input: CreateDevApprovalProposalInput
-): Promise<{ id: string; status: string; sessionId: string }> {
+): Promise<{
+  id: string;
+  status: string;
+  sessionId: string;
+  /** Present only while the person's hands-off window runs: its answer. */
+  handsOff?: HandsOffOutcome;
+}> {
   const schema = DEV_APPROVAL_SCHEMAS[input.type];
   const payload = schema.parse(input.payload) as
     DevPlanApprovalPayload | DevDeployApprovalPayload;
@@ -299,7 +335,7 @@ export async function createDevApprovalProposal(
   const action =
     input.type === DEV_PLAN_APPROVAL_TYPE ? "plan_approval" : "deploy_approval";
 
-  const { proposal } = await createEventBackedProposal({
+  const { proposal, requestedEvent } = await createEventBackedProposal({
     userId: input.userId,
     workspaceId,
     projectId,
@@ -328,9 +364,23 @@ export async function createDevApprovalProposal(
     },
   });
 
+  // Only a NEW filing (a repeat of one already waiting has no event): what
+  // waited for the person before the window opened keeps waiting for them.
+  // Dynamic import: that module reads this one's schema.
+  const handsOff =
+    input.type === DEV_DEPLOY_APPROVAL_TYPE && requestedEvent
+      ? await (
+          await import("./hands-off-window.js")
+        ).answerByHandsOffWindow({
+          proposalId: proposal.id,
+          userId: input.userId,
+        })
+      : null;
+
   return {
     id: proposal.id,
-    status: proposal.status,
+    status: handsOff?.answered ? ProposalStatus.AUTO_APPROVED : proposal.status,
     sessionId: payload.sessionId,
+    ...(handsOff ? { handsOff } : {}),
   };
 }

@@ -418,23 +418,28 @@ export async function readSessionDeploys(
       sessionId: string;
       commitSha: string | null;
       deploys: import("./session-gates.js").PacketDeployApproval[];
+      /** Answered by the owner's hands-off window, NOT by the person (0582). */
+      windowDeploys: import("./session-gates.js").PacketDeployApproval[];
     }
   | { status: "unavailable"; detail: "deploys"; reason: string }
 > {
-  const [{ readDeployGate }, { db }] = await Promise.all([
+  const [{ readDeployGate, readWindowDeploys }, { db }] = await Promise.all([
     import("./session-gates.js"),
     import("@synap/database"),
   ]);
   try {
-    const deploys = await readDeployGate(ctx.database ?? db, row, ctx.userId, {
-      commitSha: ctx.commitSha,
-    });
+    const only = { commitSha: ctx.commitSha };
+    const [deploys, windowDeploys] = await Promise.all([
+      readDeployGate(ctx.database ?? db, row, ctx.userId, only),
+      readWindowDeploys(ctx.database ?? db, row, ctx.userId, only),
+    ]);
     return {
       status: "ok",
       detail: "deploys",
       sessionId: row.id,
       commitSha: ctx.commitSha ?? null,
       deploys,
+      windowDeploys,
     };
   } catch {
     return {

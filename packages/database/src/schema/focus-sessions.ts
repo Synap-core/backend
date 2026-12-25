@@ -109,8 +109,12 @@ export interface SessionStageHistoryEntry {
   actor: string;
   /** The human the move is attributed to (the reviewer, on an approval). */
   userId: string;
-  /** Which writer recorded it: the stage door, or a re-applied approval. */
-  via: "advance" | "approval";
+  /**
+   * Which writer recorded it: the stage door, a re-applied approval, or a
+   * deploy approval answered by the person's hands-off window (0582), which
+   * nobody clicked.
+   */
+  via: "advance" | "approval" | "hands_off_window";
 }
 
 export enum FocusSessionStatus {

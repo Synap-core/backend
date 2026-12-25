@@ -30,6 +30,7 @@ import {
   proposals,
   users,
   focusSessions,
+  handsOffWindows,
   and,
   eq,
   desc,
@@ -305,7 +306,13 @@ async function readGateProposals(
 async function readOwnerDeploys(
   database: typeof db,
   ownerId: string,
-  only: { sessionId?: string; commitSha?: string } = {}
+  only: { sessionId?: string; commitSha?: string } = {},
+  /**
+   * Who answered. `window` = the owner's hands-off window (0582): a different
+   * status, no reviewer, and the window must exist and be the owner's. The two
+   * sets never overlap, and only `person` feeds a person's gate.
+   */
+  by: "person" | "window" = "person"
 ): Promise<PacketDeployApproval[]> {
   const rows = await database
     .select({
@@ -323,7 +330,7 @@ async function readOwnerDeploys(
       updatedAt: proposals.updatedAt,
     })
     .from(proposals)
-    .innerJoin(users, eq(users.id, proposals.reviewedBy))
+    .leftJoin(users, eq(users.id, proposals.reviewedBy))
     .innerJoin(
       focusSessions,
       // By the session's key, never `id::text = target_id`: the text form
@@ -336,8 +343,15 @@ async function readOwnerDeploys(
       and(
         eq(proposals.targetType, "focus_session"),
         eq(proposals.proposalType, DEV_DEPLOY_APPROVAL_TYPE),
-        eq(proposals.status, ProposalStatus.APPROVED),
-        eq(users.userType, "human"),
+        ...(by === "person"
+          ? [
+              eq(proposals.status, ProposalStatus.APPROVED),
+              eq(users.userType, "human"),
+            ]
+          : [
+              eq(proposals.status, ProposalStatus.AUTO_APPROVED),
+              drizzleSql`EXISTS (SELECT 1 FROM ${handsOffWindows} WHERE ${handsOffWindows.userId} = ${ownerId} AND ${handsOffWindows.id}::text = ${proposals.data} #>> '{handsOff,windowId}')`,
+            ]),
         eq(focusSessions.userId, ownerId),
         only.sessionId
           ? eq(focusSessions.id, only.sessionId)
@@ -415,4 +429,20 @@ export async function readDeployGate(
 ): Promise<PacketDeployApproval[]> {
   if (viewerId !== row.userId) return [];
   return readOwnerDeploys(database, row.userId, only);
+}
+
+/**
+ * The deploys the owner's HANDS-OFF WINDOW answered (0582), apart from the
+ * person's on purpose: a gate that asks for a person's approval must not read
+ * these, and one that accepts a window's answer opts in by reading them. Same
+ * owner floor and same bounds as {@link readDeployGate}.
+ */
+export async function readWindowDeploys(
+  database: typeof db,
+  row: { id: string; userId: string },
+  viewerId: string,
+  only: { commitSha?: string } = {}
+): Promise<PacketDeployApproval[]> {
+  if (viewerId !== row.userId) return [];
+  return readOwnerDeploys(database, row.userId, only, "window");
 }

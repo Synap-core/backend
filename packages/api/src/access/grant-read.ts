@@ -107,6 +107,7 @@ import {
   sourceConfigs,
   sourceSubscriptions,
   codeHostLandings,
+  handsOffWindows,
   tools,
   userPreferences,
   userResourceState,
@@ -432,6 +433,9 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
     codeHostLandings,
     spec("source", { workspaceId: codeHostLandings.workspaceId }),
   ],
+  // A person's hands-off windows (0582): no column a grant narrows by, so an
+  // id- or space-restricted grant reads none.
+  [handsOffWindows, spec("preference", {})],
   [userPreferences, spec("preference", {})], // no id / workspace column
   [userResourceState, spec("preference", {})], // no id / workspace column
   [agentConfigs, spec("agent", agentConfigs)],
