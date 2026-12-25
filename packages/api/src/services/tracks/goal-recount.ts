@@ -16,19 +16,24 @@
  *     grade stays; the new one says the day and both numbers. That new grade
  *     is what makes it once.
  *   · A goal already REACHED: its passes are counted again, its grades and its
- *     status are left as they are, and `metadata.recountedAt` makes it once.
+ *     status are left as they are, and `metadata.recountedAt`, written after
+ *     its owner was told, makes it once.
+ *
+ * A read that FAILED (the database was away) is not an answer: nothing is
+ * recorded or said, and the check stays due.
  *
  * WHOSE RIGHTS: the run's owner's, as every grade of that run.
  *
  * WHO IS TOLD: the goal's owner, when a check that read as met does not pass.
  */
-import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
+  and,
   drizzleSql,
   eq,
   focusSessions,
   getDb,
+  notifications,
   projectTracks,
   projects,
   sessionEvaluations,
@@ -37,9 +42,10 @@ import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
 import {
   MEASURE_CHECK_VERB,
   describeRecount,
+  type MeasureDetail,
 } from "../capabilities/measure-check.js";
 import {
-  NotMeasurable,
+  isNotMeasurable,
   runMeasureCheck,
 } from "../capabilities/measure-check-read.js";
 import { evaluateSession } from "../focus-sessions/evaluations/evaluate.js";
@@ -101,6 +107,7 @@ async function oneSpaceGrades(
                THEN s.criteria ELSE '[]'::jsonb END
         ) AS x(c)
         WHERE x.c->>'key' = e.criterion_key
+          AND x.c#>>'{check,capability}' = ${MEASURE_CHECK_VERB}
           AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
         LIMIT 1
       ) carried ON true
@@ -132,42 +139,21 @@ async function oneSpaceGrades(
   return rows.length < limit || whole.length === 0 ? rows : whole;
 }
 
-/** What the recount found: does it pass, and the line that says it. */
-type Recounted = { passed: boolean; line: string };
-
-/** An open goal's check: a new grade on the run. `null` = nothing recorded. */
-async function recountOpen(g: OneSpaceGrade): Promise<Recounted | null> {
-  const out = await evaluateSession({
-    sessionId: g.sessionId,
-    userId: g.userId,
-    kinds: ["capability"],
-    criterionKeys: [g.criterionKey],
-    recount: true,
-  });
-  if (out.status !== "evaluated") return null;
-  const now = out.results.find((r) => r.key === g.criterionKey);
-  if (now?.status !== "recorded") return null;
-  const grade = out.evaluations.find((e) => e.criterionKey === g.criterionKey);
-  return { passed: now.verdict === "pass", line: grade?.rationale ?? "" };
-}
-
-/** A reached goal's check: read only. A read that FAILED throws. */
-async function recountReached(g: OneSpaceGrade): Promise<Recounted> {
-  const before = Number(g.before);
+/**
+ * The check, counted now. A read that FAILED throws: nothing is recorded or
+ * said, and the check is still due.
+ */
+async function countNow(
+  g: OneSpaceGrade
+): Promise<{ passed: boolean; detail: MeasureDetail } | { reason: string }> {
   try {
-    const { passed, detail } = await runMeasureCheck(g.params, {
+    return await runMeasureCheck(g.params, {
       userId: g.userId,
       workspaceId: null,
     });
-    return { passed, line: describeRecount(before, detail) };
   } catch (err) {
-    // Said by the read itself (a column that is gone, records out of reach).
-    if (!(err instanceof NotMeasurable) && !(err instanceof TRPCError))
-      throw err;
-    return {
-      passed: false,
-      line: describeRecount(before, { reason: err.message }),
-    };
+    if (!isNotMeasurable(err)) throw err;
+    return { reason: err.message };
   }
 }
 
@@ -186,12 +172,30 @@ export async function recountGoalChecks(
     for (const g of await oneSpaceGrades(goals, limit)) {
       if (!lines.has(g.trackId)) lines.set(g.trackId, []);
       try {
-        const now =
-          goals === "open" ? await recountOpen(g) : await recountReached(g);
-        if (!now) continue;
+        const now = await countNow(g);
+        const before = Number(g.before);
+        if (goals === "open") {
+          const out = await evaluateSession({
+            sessionId: g.sessionId,
+            userId: g.userId,
+            kinds: ["capability"],
+            criterionKeys: [g.criterionKey],
+            recount: { before, now },
+          });
+          const recorded =
+            out.status === "evaluated" &&
+            out.results.some(
+              (r) => r.key === g.criterionKey && r.status === "recorded"
+            );
+          if (!recorded) continue;
+        }
         recounted++;
-        if (g.verdict === "pass" && !now.passed) {
-          lines.get(g.trackId)!.push(`“${g.statement}”: ${now.line}`);
+        if (g.verdict === "pass" && !("passed" in now && now.passed)) {
+          const line = describeRecount(
+            before,
+            "detail" in now ? now.detail : now
+          );
+          lines.get(g.trackId)!.push(`“${g.statement}”: ${line}`);
         }
       } catch (err) {
         failed.add(g.trackId);
@@ -202,36 +206,38 @@ export async function recountGoalChecks(
       }
     }
     for (const [trackId, wrong] of lines) {
-      // A reached goal is marked and told as a whole: one failed read leaves
-      // all of it for the next tick, so the person is told once.
-      if (goals === "reached") {
-        if (failed.has(trackId) || !(await markRecounted(trackId))) continue;
+      const reached = goals === "reached";
+      // A reached goal is told as a whole, then marked: a failed read or a
+      // notice that did not land leaves all of it for the next tick.
+      if (reached && failed.has(trackId)) continue;
+      if (wrong.length > 0) {
+        corrected++;
+        if (!(await tellOwner(trackId, wrong, reached)) && reached) continue;
       }
-      if (wrong.length === 0) continue;
-      corrected++;
-      await tellOwner(trackId, wrong, goals === "reached");
+      if (reached) await markRecounted(trackId);
     }
   }
   return { recounted, corrected };
 }
 
-/** Claims the telling of a reached goal: `false` when another tick has it. */
-async function markRecounted(trackId: string): Promise<boolean> {
+async function markRecounted(trackId: string): Promise<void> {
   const db = await getDb();
   const mark = JSON.stringify({ [RECOUNTED_AT]: new Date().toISOString() });
-  const rows = await db
+  await db
     .update(projectTracks)
     .set({
       metadata: drizzleSql`coalesce(${projectTracks.metadata}, '{}'::jsonb) || ${mark}::jsonb`,
     })
-    .where(
-      drizzleSql`${projectTracks.id} = ${trackId} AND ${projectTracks.metadata}->>'recountedAt' IS NULL`
-    )
-    .returning({ id: projectTracks.id });
-  return rows.length > 0;
+    .where(eq(projectTracks.id, trackId));
 }
 
-async function tellOwner(trackId: string, lines: string[], reached: boolean) {
+/** `true` = the owner has the notice, from now or from an earlier tick. */
+async function tellOwner(
+  trackId: string,
+  lines: string[],
+  reached: boolean
+): Promise<boolean> {
+  const groupKey = `${GOAL_RECOUNTED_NOTIFICATION_TYPE}:${trackId}:${reached ? "reached" : "open"}`;
   try {
     const db = await getDb();
     const [row] = await db
@@ -240,16 +246,30 @@ async function tellOwner(trackId: string, lines: string[], reached: boolean) {
       .innerJoin(projects, eq(projects.id, projectTracks.projectId))
       .where(eq(projectTracks.id, trackId))
       .limit(1);
-    if (!row) return;
+    if (!row) return true;
+    const userId = await goalOwnerToAsk(row.track);
+    if (reached) {
+      const [already] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.userId, userId),
+            eq(notifications.groupKey, groupKey)
+          )
+        )
+        .limit(1);
+      if (already) return true;
+    }
     const { NotificationService } =
       await import("../../notifications/NotificationService.js");
-    await NotificationService.create({
+    const id = await NotificationService.create({
       type: notificationType,
-      userId: await goalOwnerToAsk(row.track),
+      userId,
       workspaceId: row.workspaceId,
       sourceType: "track",
       sourceId: trackId,
-      groupKey: `${GOAL_RECOUNTED_NOTIFICATION_TYPE}:${trackId}`,
+      groupKey,
       data: {
         trackId,
         trackName: row.track.name,
@@ -259,7 +279,9 @@ async function tellOwner(trackId: string, lines: string[], reached: boolean) {
           : "The goal is still open, and so is the check.",
       },
     });
+    return Boolean(id);
   } catch (err) {
     logger.error({ err, goalId: trackId }, "goal recount: owner not told");
+    return false;
   }
 }
