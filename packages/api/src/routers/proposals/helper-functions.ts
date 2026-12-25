@@ -47,7 +47,7 @@ export function displayNameForUser(row: {
       (row.agentMetadata?.description || undefined)
     );
   }
-  return row.name?.trim() || UNNAMED_PERSON;
+  return row.name?.trim() || row.email || UNNAMED_PERSON;
 }
 
 /**
