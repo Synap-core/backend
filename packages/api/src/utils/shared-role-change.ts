@@ -55,7 +55,7 @@ export async function sharedRoleChangeSpace(
         isNull(entityFacets.deletedAt),
         isNull(entities.deletedAt),
         access.predicate(entityFacets),
-        access.predicate(entities)
+        undefined
       )
     )
     .limit(1);
@@ -76,7 +76,7 @@ export async function sharedRoleChangeSpace(
     .where(
       and(
         inArray(workspaceMembers.userId, membershipHolderIds(userId)),
-        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES])
+        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES, "viewer"])
       )
     );
   const spaces = await db
@@ -84,7 +84,6 @@ export async function sharedRoleChangeSpace(
     .from(workspaces)
     .where(
       and(
-        isNull(workspaces.archivedAt),
         or(
           inArray(workspaces.id, uses),
           role.home ? eq(workspaces.id, role.home) : undefined
@@ -120,5 +119,5 @@ export async function roleChangeGateSpace(
 ): Promise<string | null> {
   if (facet.workspaceId) return facet.workspaceId;
   if (await canWriteFacet(facet, userId)) return lens;
-  return sharedRoleChangeSpace(facet.id, userId, [lens]);
+  return (await sharedRoleChangeSpace(facet.id, userId, [lens])) && lens;
 }
