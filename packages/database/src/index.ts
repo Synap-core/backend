@@ -300,6 +300,7 @@ export {
   ensureTeamMemberRoleProfile,
   RETIRED_PROFILE_PROPERTIES,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,
@@ -307,6 +308,12 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
+export {
+  NEEDED_SYSTEM_STATES,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
+  neededSystemStateKeys,
+  lostNeededStates,
+} from "./utils/system-needs.js";
 export {
   systemLifecycleKeyIn,
   systemLifecycleKeys,
@@ -461,6 +468,8 @@ export {
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
+  type HeldForAdmin,
+  ownKind,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
@@ -490,13 +499,21 @@ export {
   accessKey,
   addTemplateGiven,
   AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
   answerTemplateItems,
   carryFormerNames,
   hasTemplateRecord,
+  recordIsWhole,
+  TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
+  leftSays,
   recordTemplateGiven,
+  saidNoTo,
+  saysPrint,
+  undatedNos,
   templateItemChoiceId,
   templateItemKey,
+  templateTextPrint,
   templateWaits,
   type TemplateGiven,
   type TemplateItemLeft,
@@ -508,7 +525,18 @@ export {
   type RequiredLinkMark,
 } from "./utils/required-link-mark.js";
 export {
+  leaveOutDeletedTypes,
+  restorableType,
+  restoreDeletedType,
+  leftOutItems,
+  sayLeftOut,
+  withoutAutomationsOn,
+  type LeftOutItems,
+  type LeftOutOfInstall,
+} from "./utils/leave-out-deleted-types.js";
+export {
   resolveProfileForApply,
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   type ProfileApplyResolution,
   type ProfileRetirement,
@@ -540,6 +568,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
@@ -616,10 +646,14 @@ export {
   supersedeObservationKey,
   findObservationCopy,
   lockLegacyObservationKey,
-  findObservationCopyOfUser,
+  observationCopiesOfUser,
   recordObservationCopy,
   observationTrustRank,
   actingTrustWhere,
+  isPodRecordedFact,
+  isProducerGrant,
+  podRecordedWhere,
+  PRODUCER_KEY_STAMP,
   observationTrustClass,
   OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
@@ -735,6 +769,13 @@ export {
   type ProposalCreatedFact,
   type ProposalFactDoor,
 } from "./utils/proposal-fact-door.js";
+export {
+  bindPendingProposalSession,
+  readPendingSessionBind,
+  registerProposalSessionBinder,
+  type ProposalBindCause,
+  type ProposalSessionBinder,
+} from "./utils/proposal-session-binder.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
@@ -785,6 +826,19 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
+// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// its schedule, fired by @synap/jobs' `run_flow` effect.
+export {
+  SCHEDULE_WAIT_ORIGIN,
+  armScheduleWait,
+  sameScheduleSlot,
+  scheduleWaitInput,
+  scheduleWaitSlotOf,
+  syncScheduleWaits,
+  waitingScheduleWaits,
+  type ScheduleWaitSlot,
+  type WaitingScheduleWait,
+} from "./services/waits/schedule-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -901,6 +955,11 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
+export {
+  subjectKeptPrivate,
+  subjectReachInSpace,
+  type SubjectReach,
+} from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
 
 // Export sync materializer (shared between API receive + pull worker)

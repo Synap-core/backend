@@ -15,6 +15,7 @@ import {
   storedSessionSource,
 } from "./insert-pending-proposal.js";
 import { runWithDerivedSession } from "./request-write-context.js";
+import { registerProposalSessionBinder } from "./proposal-session-binder.js";
 
 const SESSION = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const PROJ_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -71,6 +72,38 @@ describe("storedSessionSource — the approve-time reader of the marker", () => 
 });
 
 describe("insertPendingProposal — persisted sessionSource marker", () => {
+  it("a row filed with NO session is bound as derived: marker, cause, no project", async () => {
+    const { executor, inserted } = capturingExecutor();
+    // The floor-human read (no users row: the subject is the person), then the
+    // person's open Pod care session.
+    const reads = [[], [{ id: SESSION }]];
+    (executor as Record<string, unknown>).select = () => {
+      const rows = reads.shift() ?? [];
+      const tail = { limit: async () => rows };
+      return {
+        from: () => ({
+          where: () => ({ ...tail, orderBy: () => tail }),
+        }),
+      };
+    };
+    registerProposalSessionBinder(async () => "never-opened");
+    try {
+      await insertPendingProposal(
+        { ...BASE, sessionId: null, subjectUserId: "user-1" },
+        executor as never
+      );
+    } finally {
+      registerProposalSessionBinder(null);
+    }
+    expect(inserted[0].data).toEqual({
+      title: "x",
+      sessionSource: "derived",
+      sessionBoundBy: "system-scan",
+    });
+    expect(inserted[0].sessionId).toBe(SESSION);
+    expect(inserted[0].projectId).toBeUndefined();
+  });
+
   it("a DERIVED session stores the marker and no project", async () => {
     const { executor, inserted } = capturingExecutor();
     await insertPendingProposal(

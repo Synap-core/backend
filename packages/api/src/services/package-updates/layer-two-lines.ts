@@ -16,13 +16,16 @@ import {
   eq,
   inArray,
   isNull,
+  ne,
   or,
+  playbooks,
   widgetDefinitions,
   workspaces,
   type WorkspaceSettings,
 } from "@synap/database";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
+import { capabilityHere, notMadeHere } from "../capabilities/installed-here.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
@@ -33,6 +36,8 @@ import {
 } from "../rules/template-rules.js";
 import { applyTemplateSkills } from "../skills/template-skills.js";
 import type { LayerTwoKey } from "../template-apply/layer-two-keys.js";
+import { capabilityUpdateActions } from "./capability-actions.js";
+import { catalogCapability } from "./skill-reach.js";
 
 export interface LayerTwoLines {
   /** Added, or brought up to date where nobody's edit is at stake. */
@@ -41,6 +46,8 @@ export interface LayerTwoLines {
   replaced: string[];
   /** Not made: the person took away what it needs. With why. */
   leftOut?: string[];
+  /** Installed already, and left as it is. */
+  kept?: string[];
 }
 
 interface At {
@@ -67,6 +74,23 @@ const nameOf = (v: unknown): string => {
 const line = (kind: string, name: string, more = ""): string =>
   `${resolveObjectNoun(kind)} "${name}"${more}`;
 const UP_TO_DATE = ": brought up to date";
+/** Its definition is the template's own: it has no update anywhere else. */
+const SKILLS_ASK_AGAIN =
+  ". A skill you approved asks for your approval again if what it runs changes";
+
+/** Does the version applied differ from the capability set up here? */
+async function movesCapability(
+  definition: Record<string, unknown> | null,
+  containerIds: string[]
+): Promise<boolean> {
+  // Not compared is not "nothing changes".
+  if (!definition) return true;
+  const { added, changed, removed } = await capabilityUpdateActions(
+    containerIds,
+    definition
+  );
+  return added.length + changed.length + removed.length > 0;
+}
 
 const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
   automations: "has its own rows",
@@ -80,7 +104,7 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
     const keys = items.map(keyOf);
     const [held, named] = await Promise.all([
       db
-        .select({ key: capabilities.templateKey })
+        .select({ id: capabilities.id, key: capabilities.templateKey })
         .from(capabilities)
         .where(
           and(
@@ -101,20 +125,80 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
           )
         ),
     ]);
-    return {
-      applied: items.map((item, n) =>
+    const applied: string[] = [];
+    const kept: string[] = [];
+    for (const [n, item] of items.entries()) {
+      const own = itemOf(item).definition as
+        Record<string, unknown> | undefined;
+      const installed = own
+        ? undefined
+        : await capabilityHere(keys[n]!, at.workspaceId);
+      if (installed) {
+        const definition = await catalogCapability(keys[n]!);
+        const missing = definition
+          ? await notMadeHere(definition, installed, at.workspaceId)
+          : [];
+        if (
+          missing.length > 0 ||
+          (await movesCapability(definition, [installed.id]))
+        )
+          kept.push(
+            line(
+              "capability",
+              installed.name,
+              missing.length > 0 ? `. Not made here: ${missing.join(", ")}` : ""
+            )
+          );
+        continue;
+      }
+      const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
+      if (
+        here.length > 0 &&
+        !(await movesCapability(
+          own ?? (await catalogCapability(keys[n]!)),
+          here
+        ))
+      )
+        continue;
+      applied.push(
         line(
           "capability",
           named.find((c) => c.slug === keys[n])?.name ?? nameOf(item),
-          held.some((c) => c.key === keys[n]) ? UP_TO_DATE : ""
+          here.length > 0 ? `${UP_TO_DATE}${SKILLS_ASK_AGAIN}` : ""
         )
-      ),
-    };
+      );
+    }
+    return { applied, ...(kept.length > 0 ? { kept } : {}) };
   },
 
-  loops: async (items) => ({
-    applied: items.map((item) => line("loop", nameOf(item))),
-  }),
+  // A loop reuses the playbooks that are here: with all of them, it adds none.
+  loops: async (items, at) => {
+    const rows = await db
+      .select({ name: playbooks.name })
+      .from(playbooks)
+      .where(
+        and(
+          eq(playbooks.workspaceId, at.workspaceId),
+          ne(playbooks.status, "archived")
+        )
+      );
+    const here = new Set(rows.map((r) => r.name.toLowerCase()));
+    const complete = (item: unknown): boolean => {
+      const declared = itemOf(itemOf(item).definition ?? {}).playbooks;
+      return (
+        Array.isArray(declared) &&
+        declared.length > 0 &&
+        declared.every((p) =>
+          here.has((text(itemOf(p).name) ?? "").toLowerCase())
+        )
+      );
+    };
+    return {
+      applied: items
+        .filter((item) => !complete(item))
+        .map((item) => line("loop", nameOf(item))),
+    };
+  },
 
   cells: async (items, at) => {
     const out: LayerTwoLines = { applied: [], replaced: [] };
@@ -137,7 +221,6 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
       if (!row) out.applied.push(line("cell", nameOf(item)));
       else if (row.code !== itemOf(item).code)
         out.replaced.push(line("cell", nameOf(item)));
-      else out.applied.push(line("cell", nameOf(item), UP_TO_DATE));
     }
     return out;
   },
@@ -234,6 +317,7 @@ export async function layerTwoLines(
       applied = [],
       replaced = [],
       leftOut = [],
+      kept = [],
     } = await read(items, {
       ...at,
       automations: body.automations as DeclaredAutomation[] | undefined,
@@ -241,6 +325,7 @@ export async function layerTwoLines(
     out.applied.push(...applied);
     out.replaced.push(...replaced);
     if (leftOut.length > 0) out.leftOut = [...(out.leftOut ?? []), ...leftOut];
+    if (kept.length > 0) out.kept = [...(out.kept ?? []), ...kept];
   }
   return out;
 }

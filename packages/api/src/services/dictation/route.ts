@@ -24,8 +24,13 @@ import {
   POD_ENGINE_ID,
   type ServiceStatus,
 } from "./engines.js";
-import { probePodEngine, transcribeOnPod } from "./pod-engine-client.js";
+import {
+  engineBusy,
+  probePodEngine,
+  transcribeOnPod,
+} from "./pod-engine-client.js";
 import { readTranscriptionSettingsState } from "./settings.js";
+import { podSpeechQueue, type SpeechLane } from "./speech-queue.js";
 
 const logger = createLogger({ module: "dictation-route" });
 
@@ -40,7 +45,11 @@ export type RoutedTranscription =
   | Extract<TranscribeOutcome, { ok: false }>;
 
 /**
- * Write down one clip. When every engine fails, the answer is the FIRST
+ * Write down one clip. `lane` is its place in the line for the pod's own
+ * engine (`speech-queue.ts`): `instant` (default) for a person waiting,
+ * `pack` for stored media that may wait behind them. A clip turned away by the
+ * line reads as the engine's own busy, so the fallback below is unchanged.
+ * When every engine fails, the answer is the FIRST
  * failure, the preferred engine's: a refusal is returned with its code
  * (`engine_down`, `engine_busy`, `cloud_off`, or the AI service's own), an
  * unreachable AI service throws as it always did.
@@ -48,7 +57,7 @@ export type RoutedTranscription =
 export async function transcribeSpeech(
   context: ServiceResolutionContext,
   input: { content: string; mimeType: string; language?: string },
-  options: { signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal; lane?: SpeechLane } = {}
 ): Promise<RoutedTranscription> {
   const service = async () =>
     (await resolveIntelligenceService(context)).client;
@@ -83,7 +92,7 @@ export async function transcribeSpeech(
     try {
       const outcome =
         engine === "pod"
-          ? await transcribeOnPod(input, options)
+          ? await onPodInLine(input, options)
           : await (await service()).transcribe(input, options);
       if (outcome.ok)
         return {
@@ -121,4 +130,17 @@ export async function transcribeSpeech(
         error:
           "Cloud engines are off for this pod, and it has no speech engine of its own",
       };
+}
+
+/** The pod's engine, once its turn comes; busy when the line turns the clip away. */
+async function onPodInLine(
+  input: { content: string; mimeType: string; language?: string },
+  options: { signal?: AbortSignal; lane?: SpeechLane }
+): Promise<TranscribeOutcome> {
+  const turn = await podSpeechQueue.run(
+    options.lane ?? "instant",
+    () => transcribeOnPod(input, { signal: options.signal }),
+    { signal: options.signal }
+  );
+  return turn.ran ? turn.value : engineBusy();
 }

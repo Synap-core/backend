@@ -6,7 +6,8 @@
  *  - Your AI: one row (its role, a door to May do), no chooser;
  *  - the Permissions banner: the one tap stays, Customise is a link;
  *  - "Who can do what"'s Why drawer: an agent's and a computer's action is
- *    the door to their page, on the area; a person's key keeps Change;
+ *    the door to their page, on the area, and so is a person's; a person's
+ *    key keeps Change;
  *  - the Keys drawer: an agent's key is read-only, a person's is not;
  *  - an agent whose keys the viewer's list lacks changes by ROLE too.
  * Not covered: the look, the scroll to the asked area.
@@ -109,7 +110,11 @@ vi.mock("@heroui/react", async (importOriginal) => {
 });
 
 import { ACCESS_AREAS } from "@synap-core/types/grants";
-import { agentHref, computerHref } from "../../../lib/console-nav";
+import {
+  agentHref,
+  computerHref,
+  personAccessHref,
+} from "../../../lib/console-nav";
 import { AccessWhyDrawer } from "../../(admin)/access/_lib/access-why";
 import { YourAiTab } from "../../(admin)/intelligence/_lib/your-ai-tab";
 import { KeyDrawer } from "../../(admin)/keys/_lib/key-drawer";
@@ -249,8 +254,15 @@ describe("the Permissions banner", () => {
 
 describe("the Why drawer", () => {
   const id = ACCESS_AREAS[0]!.id;
-  const why = (kind: "agent" | "computer" | "key", name: string) => {
+  const why = (kind: "agent" | "computer" | "key" | "member", name: string) => {
     reading(kind, AGENT, name);
+    // A person's reading has no editor of its own.
+    if (kind === "member")
+      h.answers.set("access.forHolder", {
+        ...(h.answers.get("access.forHolder") as object),
+        mayChange: false,
+        changeDoor: "none",
+      });
     const cell = {
       area: id,
       level: "see",
@@ -286,6 +298,13 @@ describe("the Why drawer", () => {
   it("a computer's action is the door to its page's Settings", () => {
     why("computer", "Mac");
     expect(hrefs()).toContain(`${computerHref(AGENT)}?tab=settings&area=${id}`);
+    expect(button(/^Change$/)).toBeUndefined();
+  });
+
+  it("a person's action is the door to their page, on the area", () => {
+    why("member", "Léa");
+    expect(body()).toContain("Change on Léa’s page");
+    expect(hrefs()).toContain(personAccessHref(AGENT, id));
     expect(button(/^Change$/)).toBeUndefined();
   });
 
@@ -325,6 +344,13 @@ describe("the Keys drawer", () => {
     expect(body()).toContain("Change on Codex’s page");
     expect(hrefs()).toContain(MAY);
     expect(button(/^Change$/)).toBeUndefined();
+  });
+
+  it("keeps the key prefix behind Details", async () => {
+    open("person", "Ada");
+    expect(body()).not.toContain("synap_user");
+    await press(button(/Details/));
+    expect(body()).toContain("synap_user");
   });
 
   it("a person's own key keeps Change", () => {

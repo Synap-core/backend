@@ -313,12 +313,15 @@ export const SessionUpdatedPayload = z.looseObject({
 export const SlotAskedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string(),
+  slotKey: z.string().optional(),
   kind: z.string().nullable().optional(),
   blockedReason: z.string().nullable(),
   why: z.string().nullable(),
   ask: z.unknown(),
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
+  /** The key the agent asked through (an agent can hold several). */
+  askedByApiKeyId: id.optional(),
   decisionId: id.optional(),
   /** New words on a question already open: not a new question (day cap). */
   repose: z.literal(true).optional(),

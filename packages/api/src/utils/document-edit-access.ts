@@ -42,7 +42,9 @@
  * view is readable (the registered `views` VisibilityRule), editable when the
  * view is writable (`assertWorkspaceWrite` on the VIEW row — the same ladder
  * as `assertViewAccess(view, …, "write")`: editor+ of the view's workspace, or
- * the owner of a pod-wide view). The view IS the document's owner there, and
+ * the owner of a pod-wide view) — plus, for a project's own board, the
+ * project's writing members (`project-board.ts`). The view IS the document's
+ * owner there, and
  * canvas documents created before 2026-02-24 (`views.create` inserted them
  * without `workspace_id` until ea3a1d62; no backfill migration exists) carry a
  * NULL workspace while their view carries one. Without this branch those
@@ -82,9 +84,12 @@ import {
   EXPOSURE_RELATION_TYPES,
   podSharedDocumentWhere,
 } from "./project-scope.js";
+import {
+  isProjectBoard,
+  isProjectBoardEditor,
+  PROJECT_WRITE_ROLES,
+} from "./project-board.js";
 
-/** Project roles that may change a project's documents (same set as workspaces). */
-const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
 /**
  * Pod roles that may change a pod-shared document. Pod roles today are
  * `owner | admin | member` — there is no read-only pod tier, so every role
@@ -248,6 +253,8 @@ async function assertDocumentEditable(
     if (await isProjectMemberOf(userId, doc.id, PROJECT_WRITE_ROLES)) return;
     const view = await owningView(doc.id);
     if (await isViewWriterOf(userId, view)) return;
+    // A project's own board is drawn on by the project's members.
+    if (view && (await isProjectBoardEditor(userId, view))) return;
     // A part follows its whole: a pod-wide body of an entity stored in a
     // space is saved by that space's writers, as the entity is.
     const bodySpaces =
@@ -320,6 +327,8 @@ async function denialReason(
     return "view_only";
   }
   if (await isProjectMemberOf(userId, doc.id, null)) return "view_only";
+  // A reader of a project's board whose role does not write.
+  if (view && isProjectBoard(view)) return "view_only";
   return workspaceId ? "not_member" : "not_owner";
 }
 

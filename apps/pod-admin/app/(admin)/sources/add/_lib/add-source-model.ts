@@ -35,10 +35,11 @@
 
 import {
   INTAKE_TYPES,
+  recordKindOfIntakeKey,
   resolveIntakeType,
   type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
-import { normalizeServiceId } from "@synap-core/types/service-marks";
+import { resolveServiceFamily } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { obtainOf, type Obtain } from "../../../../_lib/secret/obtain";
 import {
@@ -60,16 +61,31 @@ export interface OfferInput {
   capabilityId?: string;
   providerId?: string;
   name: string;
-  state: "connected" | "installed" | "installable";
+  state: "connected" | "installed" | "installable" | "not_offered";
   connect: "broker" | "vault" | "none";
   arrival: "pull" | "push" | "feed";
   /** Every intake type it brings (the filter chips narrow by these). */
   intakes: readonly string[];
+  /** The kinds it brings as records (a `record.<kind>` filter narrows by these). */
+  recordKinds?: readonly string[];
   /**
    * The connection, when the pod names it (a broker account). A connected
    * offer with none opens the Sources list.
    */
   connectionId?: string | null;
+}
+
+/**
+ * `not_offered`: installed, but the pod has nothing to connect it through yet
+ * (a pod admin sets it up). The tile says so and has no door: a Connect would
+ * fail. An admin reads what to do, a member that a pod admin sets it up.
+ */
+export function offerSetupNote(
+  offer: OfferInput,
+  isPodAdmin: boolean
+): "admin" | "member" | null {
+  if (offer.state !== "not_offered") return null;
+  return isPodAdmin ? "admin" : "member";
 }
 
 export type OfferSource = "installed" | "providers" | "catalog";
@@ -92,8 +108,10 @@ export type OfferDoor =
 
 /** The Sources list on one intake type (its "What comes in" filter). */
 export function sourcesOfIntake(intake: string | null): string {
-  return intake
-    ? `/sources?${new URLSearchParams({ kind: intake }).toString()}`
+  // The list filters by TYPE: a `record.<kind>` key reads as its type.
+  const type = intake && (resolveIntakeType(intake) ?? intake);
+  return type
+    ? `/sources?${new URLSearchParams({ kind: type }).toString()}`
     : "/sources";
 }
 
@@ -174,6 +192,9 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
         };
       }
       return list;
+    // No door: the tile is not pressable ({@link offerSetupNote}).
+    case "not_offered":
+      return list;
     case "installable":
       return {
         kind: "market",
@@ -214,22 +235,11 @@ export function offerOpenDoor(
     : { kind: "open", href: sourcesOfIntake(intake) };
 }
 
-/**
- * The names a service answers to: the raw id's first word (`google-mail` is
- * `google`), its canonical mark id (`gmail`) and that id's first word. Stands
- * in for `resolveServiceFamily` (not on this base): swap it in once it lands.
- */
-function familyNames(raw: string): Set<string> {
-  const word = (v: string) => v.split("-")[0]!;
-  const lower = raw.trim().toLowerCase();
-  const id = normalizeServiceId(lower);
-  return new Set([word(lower), ...(id ? [id, word(id)] : [])]);
-}
-
-/** Two service ids that are one family, as far as the marks door tells. */
+/** Two service ids that are one family (`google` and `google-mail`, `gmail`). */
 export function sameServiceFamily(a: string, b: string): boolean {
-  const names = familyNames(b);
-  return [...familyNames(a)].some((n) => names.has(n));
+  const fa = resolveServiceFamily(a);
+  const fb = resolveServiceFamily(b);
+  return fa !== null && fa === fb;
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
@@ -273,13 +283,14 @@ export function offersView(read: {
  * The filter's values: the closed list of intake types, in its order. The one
  * on is the address's `?intent=`.
  */
-export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.map(
-  (t) => t.key
-);
+export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.filter(
+  // A declared record has no one word for a person: its kinds are named.
+  (t) => t.shape !== "record/declared"
+).map((t) => t.key);
 
 /**
- * The tools the grid shows: the chip's intake narrows the offers to those
- * that bring it, the search to those whose name or key holds the words
+ * The tools the grid shows: the chip's intake (or the address's
+ * `record.<kind>`) narrows the offers to those that bring it, the search to those whose name or key holds the words
  * (case-insensitive). The pod's order is kept.
  */
 export function gridTools(
@@ -288,9 +299,13 @@ export function gridTools(
 ): OfferInput[] {
   const q = filter.query.trim().toLowerCase();
   const family = filter.service ?? null;
+  const kind = filter.intake ? recordKindOfIntakeKey(filter.intake) : undefined;
   return offers.filter(
     (o) =>
-      (!filter.intake || o.intakes.includes(filter.intake)) &&
+      (!filter.intake ||
+        (kind
+          ? !!o.recordKinds?.includes(kind)
+          : o.intakes.includes(filter.intake))) &&
       (!family || sameServiceFamily(family, o.providerId ?? o.key)) &&
       (!q ||
         o.name.toLowerCase().includes(q) ||
@@ -415,8 +430,11 @@ export type FlowStep =
 
 export interface FlowState {
   step: FlowStep;
-  /** The filter chip that is on (a known intake key), else null. */
-  intent: IntakeTypeKey | null;
+  /**
+   * The filter chip that is on (a known intake type), or the full
+   * `record.<kind>` key the address names, else null.
+   */
+  intent: IntakeTypeKey | `record.${string}` | null;
   /**
    * A provider id (`service`, `done`) or an offer key (`vault`); on the grid,
    * the service whose tools it shows (`?service=`).
@@ -446,7 +464,9 @@ const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
 /**
  * The step the address names (`?intent=&step=&service=`), so Back works and a
  * reload lands where the person was. The bare address (or `?intent=<key>`
- * alone) is the grid, with that chip on; an unknown intake key is dropped. A
+ * alone) is the grid, with that chip on; an unknown intake key is dropped.
+ * `?intake=record.<kind>` (a kind's "Add a source") is the same filter on ONE
+ * kind; its key is kept whole. A
  * step that needs a service and has none, or an unknown step (the retired
  * `scratch` too), reads as the grid. The address answers (feed, API, webhook)
  * are a pod admin's: a member's address naming one reads as the grid, where
@@ -457,7 +477,10 @@ export function readFlow(
   params: { get(key: string): string | null },
   viewer: { isPodAdmin: boolean }
 ): FlowState {
-  const intent = resolveIntakeType(params.get("intent")?.trim() ?? "") ?? null;
+  const asked = (params.get("intake") ?? params.get("intent"))?.trim() ?? "";
+  const intent: FlowState["intent"] = recordKindOfIntakeKey(asked)
+    ? (asked as `record.${string}`)
+    : (resolveIntakeType(asked) ?? null);
   const service = params.get("service")?.trim() || null;
   const raw = params.get("step") as FlowStep | null;
   const grid: FlowState = { step: "grid", intent, service: null };

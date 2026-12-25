@@ -46,10 +46,16 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  INTAKE_TYPES,
+  recordKindOfIntakeKey,
+} from "@synap-core/types/capability-intents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNounPlural,
+  sentenceCasePlural,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import {
   useConsoleLocale,
@@ -107,6 +113,7 @@ import {
   keyParamOf,
   offerDoor,
   offerOpenDoor,
+  offerSetupNote,
   offersView,
   onlySpace,
   readFlow,
@@ -237,6 +244,23 @@ function useIntakeNames(): Record<string, string> {
   );
 }
 
+/**
+ * A kind's name as its profile says it (plural first). `null` with no kind or
+ * while the read is in flight; a failed read or an unlisted kind goes through
+ * the vocabulary door.
+ */
+function useKindName(kind: string | undefined): string | null {
+  const q = trpc.profiles.list.useQuery(undefined, {
+    enabled: !!kind,
+    retry: false,
+    staleTime: 30_000,
+  });
+  if (!kind || q.isLoading) return null;
+  const row = q.data?.profiles.find((p) => p.slug === kind);
+  if (row?.plural) return sentenceCasePlural(row.plural);
+  return row?.displayName ?? resolveObjectNounPlural(kind);
+}
+
 /** The services this pod can connect (`connectors.providers`), one read. */
 function useServices() {
   const q = trpc.connectors.providers.useQuery(undefined, {
@@ -316,10 +340,34 @@ function useOfferStatus(): (
     if (offer.state === "installable") {
       return { kind: "unknown", label: t("chip.installable") };
     }
+    if (offer.state === "not_offered") {
+      return { kind: "unknown", label: t("chip.notOffered") };
+    }
     return offer.connect === "none"
       ? undefined
       : { kind: "unknown", label: t("chip.toConnect") };
   };
+}
+
+/** A tile: pressable, except one the pod cannot connect yet (no button). */
+function TileFrame({
+  notOffered,
+  onPress,
+  children,
+}: {
+  notOffered: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  return notOffered ? (
+    <div className={`${TILE_CLASS} cursor-default hover:bg-transparent`}>
+      {children}
+    </div>
+  ) : (
+    <button type="button" className={TILE_CLASS} onClick={onPress}>
+      {children}
+    </button>
+  );
 }
 
 const TILE_CLASS =
@@ -337,8 +385,13 @@ function GridStep({ flow }: { flow: FlowState }) {
   const names = useIntakeNames();
   const isAdmin = useConsoleRole() === "admin";
   const search = useDebouncedQuery();
+  // One record kind: the pod answers with its bringers only.
+  const recordKind = flow.intent
+    ? recordKindOfIntakeKey(flow.intent)
+    : undefined;
+  const kindName = useKindName(recordKind);
   const read = trpc.connectors.intakeOffers.useQuery(
-    {},
+    recordKind ? { intake: flow.intent! } : {},
     { retry: false, staleTime: 30_000 }
   );
   useEffect(() => {
@@ -385,18 +438,32 @@ function GridStep({ flow }: { flow: FlowState }) {
             />
           }
           filters={
-            <FilterChip
-              label={t("grid.chips")}
-              allLabel={t("grid.chips")}
-              param="intent"
-              value={flow.intent}
-              options={INTAKE_FILTERS.map((k) => ({
-                id: k,
-                label: names[k] ?? resolveObjectNounPlural(k),
-              }))}
-            />
+            recordKind ? null : (
+              <FilterChip
+                label={t("grid.chips")}
+                allLabel={t("grid.chips")}
+                param="intent"
+                value={flow.intent}
+                options={INTAKE_FILTERS.map((k) => ({
+                  id: k,
+                  label: names[k] ?? resolveObjectNounPlural(k),
+                }))}
+              />
+            )
           }
         />
+        {recordKind && kindName && (
+          <p className="type-meta text-foreground/70" data-grid-kind="">
+            {t("grid.kind", { kind: kindName })}{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() => router.replace(flowHref({ step: "grid" }))}
+            >
+              {t("grid.allTools")}
+            </button>
+          </p>
+        )}
         {flow.service && (
           <p className="type-meta text-foreground/70" data-grid-service="">
             {t("grid.service", { service: resolveServiceName(flow.service) })}{" "}
@@ -421,7 +488,11 @@ function GridStep({ flow }: { flow: FlowState }) {
         )}
         {view.state === "empty" && (
           <>
-            <p className="type-caption text-foreground/70">{t("grid.empty")}</p>
+            <p className="type-caption text-foreground/70">
+              {recordKind && kindName
+                ? t("grid.emptyKind", { kind: kindName })
+                : t("grid.empty")}
+            </p>
             <div>
               <Button
                 size="sm"
@@ -462,16 +533,16 @@ function GridStep({ flow }: { flow: FlowState }) {
                 {shown.map((offer) => {
                   const status = statusOf(offer);
                   const openDoor = offerOpenDoor(offer, flow.intent);
+                  const setup = offerSetupNote(offer, isAdmin);
                   return (
                     <li
                       key={offer.key}
                       data-add-offer={offer.key}
                       data-offer-state={offer.state}
                     >
-                      <button
-                        type="button"
-                        className={TILE_CLASS}
-                        onClick={() => follow(offerDoor(offer, flow.intent))}
+                      <TileFrame
+                        notOffered={setup !== null}
+                        onPress={() => follow(offerDoor(offer, flow.intent))}
                       >
                         <ServiceMark
                           service={offer.providerId ?? offer.key}
@@ -502,7 +573,17 @@ function GridStep({ flow }: { flow: FlowState }) {
                             {t("tile.addAnother")}
                           </span>
                         )}
-                      </button>
+                        {setup && (
+                          <span
+                            data-offer-setup={setup}
+                            className="type-meta text-foreground/70"
+                          >
+                            {setup === "admin"
+                              ? t("tile.setup.admin", { service: offer.name })
+                              : t("tile.setup.member")}
+                          </span>
+                        )}
+                      </TileFrame>
                       {openDoor && (
                         <button
                           type="button"

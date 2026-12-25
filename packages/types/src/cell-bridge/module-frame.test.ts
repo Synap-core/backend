@@ -317,6 +317,58 @@ describe("the module frame", () => {
   });
 });
 
+describe("a theme change reaches the running module frame", () => {
+  it("synap:theme rewrites the theme's own element, between the host's tokens and the brand", () => {
+    const srcdoc = buildCellModuleFrameSrcdoc({
+      code: CELL,
+      language: "module",
+      theme: "light",
+      hostModules: { tokensCss: ":root{--synap-a:1}" },
+      themeCss: ":root{--synap-a:2}",
+      brandCss: ":root{--synap-a:3}",
+    });
+    const at = [
+      ":root{--synap-a:1}",
+      "<style data-synap-theme>:root{--synap-a:2}</style>",
+      ":root{--synap-a:3}",
+    ].map((part) => srcdoc.indexOf(part));
+    expect(at[0]).toBeGreaterThan(0);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+
+    // The frame's own bootstrap, run against a stand-in document.
+    const script = /<script type="module">([\s\S]*?)<\/script>/.exec(
+      srcdoc
+    )![1]!;
+    let host: (msg: unknown) => void = () => {};
+    const layer = { textContent: ":root{--synap-a:2}" };
+    const root = { dataset: { theme: "light" } };
+    new Function("window", "document", script)(
+      {
+        __synapOnHostMessage: (fn: (msg: unknown) => void) => {
+          host = fn;
+        },
+      },
+      {
+        documentElement: root,
+        querySelector: (selector: string) =>
+          selector === "style[data-synap-theme]" ? layer : null,
+      }
+    );
+    host({
+      type: "synap:theme",
+      theme: "dark",
+      themeCss: ":root{--synap-a:9}",
+    });
+    expect(layer.textContent).toBe(":root{--synap-a:9}");
+    expect(root.dataset.theme).toBe("dark");
+    // A mode alone leaves the block; an empty one is the theme taken off.
+    host({ type: "synap:theme", theme: "light" });
+    expect(layer.textContent).toBe(":root{--synap-a:9}");
+    host({ type: "synap:theme", theme: "light", themeCss: "" });
+    expect(layer.textContent).toBe("");
+  });
+});
+
 describe("what a module frame needs", () => {
   it("refuses a cell that asks the network for code", () => {
     expect(cellModuleNetworkRefusal(CELL)).toBe(null);

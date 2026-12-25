@@ -27,6 +27,10 @@ import {
   MEASURE_CHECK_VERB,
   measureSpecSchema,
 } from "../services/capabilities/measure-check.js";
+import {
+  SESSION_FACTS_VERB,
+  sessionFactSpecSchema,
+} from "../services/focus-sessions/evaluations/session-facts-spec.js";
 
 /** The longest a criterion's `check.params` may be, as JSON. */
 const CHECK_PARAMS_MAX_CHARS = 2000;
@@ -141,6 +145,19 @@ export const sessionCriterionSchema = z
           ctx.addIssue({
             code: "custom",
             message: `measure.check: ${issue.message}`,
+            path: ["check", "params", ...issue.path.map(String)],
+          });
+        }
+      }
+    }
+    // A fact the pod recorded: a misspelled one would never be met.
+    if (c.check.capability === SESSION_FACTS_VERB) {
+      const spec = sessionFactSpecSchema.safeParse(c.check.params ?? {});
+      if (!spec.success) {
+        for (const issue of spec.error.issues) {
+          ctx.addIssue({
+            code: "custom",
+            message: `session.facts: ${issue.message}`,
             path: ["check", "params", ...issue.path.map(String)],
           });
         }

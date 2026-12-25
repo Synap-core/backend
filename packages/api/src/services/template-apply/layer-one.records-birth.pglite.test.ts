@@ -83,6 +83,7 @@ vi.mock("@synap/jobs", () => ({
 
 import {
   AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
   reconcileWorkspaceFromDefinition,
   templateItemKey,
 } from "@synap/database";
@@ -149,8 +150,10 @@ it("a birth records every item, by the names an update reads them under", async 
   expect(Object.keys(items.held)).toHaveLength(7);
   // And that its automations are listed: none is there to ask about.
   expect(rows[0]!.r).toEqual({
-    given: { ...items.held, [AUTOMATIONS_LISTED]: "" },
+    given: { ...items.held, [AUTOMATIONS_LISTED]: AUTOMATIONS_TO_COME },
     unsure: [],
+    // Written by software that keeps links: a missing one is told apart.
+    knows: expect.arrayContaining(["kind", "link", "view"]),
   });
 });
 

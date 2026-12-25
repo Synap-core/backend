@@ -122,6 +122,17 @@ export function useChangeAccess(
   );
 }
 
+/** `grantRoles.reapply`: an edited role written to the agents that hold it. */
+export function useReapplyRole(
+  defaults?: ActionHandlers<typeof trpc.grantRoles.reapply.useMutation>
+) {
+  return useSensitiveAction(
+    "grantRoles.reapply",
+    trpc.grantRoles.reapply.useMutation(),
+    defaults
+  );
+}
+
 /**
  * `access.requests.allow` (Access P3): a refusal's request widens its
  * EXISTING key ("Allow", or "Allow less…" with area levels).

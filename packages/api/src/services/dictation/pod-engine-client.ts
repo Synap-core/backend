@@ -10,7 +10,7 @@
  *     file      the clip, with its content type and a file name. Audio as a
  *               browser records it (webm/opus, mp4/aac, ogg, wav, mp3), or a
  *               stored video (mp4, webm) whose audio track is written down.
- *               At most 25 MB.
+ *               At most 25 MB (`SPEECH_CLIP_MAX_BYTES`, clip-limits.ts).
  *     language  optional ISO-639-1 ("fr"); absent = detect it.
  *     200 { text: string, language?: string, durationMs?: number, model: string }
  *         `text` is "" when nothing was said.
@@ -78,6 +78,14 @@ const refused = (
   error: string
 ): TranscribeOutcome => ({ ok: false, status, code, error });
 
+/** Another clip is being written down (the engine's answer, or the line's: `speech-queue.ts`). */
+export const engineBusy = () =>
+  refused(
+    503,
+    "engine_busy",
+    "This pod's speech engine is writing down another clip; try again"
+  );
+
 const down = () =>
   refused(502, "engine_down", "This pod's speech engine did not answer");
 
@@ -127,12 +135,7 @@ export async function transcribeOnPod(
         provider: null,
       };
     }
-    if (res.status === 503 && body?.code === "busy")
-      return refused(
-        503,
-        "engine_busy",
-        "This pod's speech engine is writing down another clip; try again"
-      );
+    if (res.status === 503 && body?.code === "busy") return engineBusy();
     if (res.status === 413)
       return refused(413, "audio_too_large", "Audio is too large");
     if (res.status === 415)

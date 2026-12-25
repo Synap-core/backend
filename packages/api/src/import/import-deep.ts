@@ -831,8 +831,9 @@ export async function deepStructureImportItems(
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
     // The model's project pick counts only when it names a project the
-    // import sent it (never an invented id) that spans the note's space
-    // (never a project of another space, finding d6f57783).
+    // import sent it (never an invented id), the note itself names it, and it
+    // spans the note's space (never a project of another space, finding
+    // d6f57783). The records drawn from the note take the note's placement.
     const spaceHome = resolveItemHome(
       items[i],
       opts.runWorkspaceId ? {} : { ...(res ?? {}), targetProjectId: null },
@@ -841,7 +842,8 @@ export async function deepStructureImportItems(
     const projectPick = fitProjectPick(
       res?.targetProjectId,
       spaceHome.targetWorkspaceId ?? opts.runWorkspaceId ?? null,
-      opts.availableProjects
+      opts.availableProjects,
+      items[i]
     );
     const itemHome: ItemHome = projectPick
       ? { ...spaceHome, projectId: projectPick }
@@ -1013,7 +1015,11 @@ export async function deepStructureImportItems(
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
-      if (!verdict.keep || overCap.has(k)) {
+      // A record the pod already holds is linked to it, passage or not.
+      const held =
+        verdict.describedOnly &&
+        Boolean(await opts.resolveExisting?.(verdict.slug, title));
+      if ((!verdict.keep && !held) || overCap.has(k)) {
         extractedDropped[
           verdict.keep
             ? "over-note-cap"

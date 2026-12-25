@@ -20,7 +20,7 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import { FilterChip, ListCard } from "../../../components/list-page";
 import { PageSkeleton } from "../../../components/page-header";
-import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
+import { GALLERY_MASONRY, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRowError } from "../../../components/resource-row";
 import { CellThumb, ThumbFrames } from "../../_lib/console/cell-thumb";
 import { filtersOf } from "../../_lib/console/console-filters";
@@ -153,7 +153,7 @@ function CellsInner() {
         }
       >
         <ThumbFrames order={page.map((r) => r.id)}>
-          <div className={GALLERY_GRID}>
+          <div className={GALLERY_MASONRY}>
             {page.map((row) => {
               return (
                 <GalleryCard

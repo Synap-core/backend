@@ -21,6 +21,11 @@ import {
   updateCredential,
 } from "../../../services/capabilities/capability-connections.js";
 
+import {
+  checkPermissionOrPropose,
+  proposedMessageFor,
+} from "../../../utils/permission-check.js";
+import { jsonGoverned } from "../proposal-response.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -318,7 +323,9 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     summary: "Remove a capability credential",
     description:
       "Soft-deletes a credential; promotes the oldest remaining credential to " +
-      "default when the removed one was default. Requires hub-protocol.write.",
+      "default when the removed one was default. Requires hub-protocol.write. " +
+      "An agent's call is filed as a proposal (202, `status: 'proposed'`) and " +
+      "the removal runs when the person approves it; a person's call removes at once.",
     request: {
       params: z.object({
         capabilityId: z.string().uuid(),
@@ -331,6 +338,16 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
         schema: z.object({
           ok: z.boolean(),
           promotedDefaultId: z.string().nullable(),
+        }),
+      },
+      202: {
+        description:
+          "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+        schema: z.object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
         }),
       },
       403: { description: "Forbidden", schema: ErrorSchema },
@@ -353,6 +370,49 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The gate decides for every caller (same door as `DELETE
+      // /messaging/accounts/:id`): a person removes directly; an agent's call is
+      // always a proposal (`delete_credential` carries the destructive verb
+      // `delete`) and the removal runs when the person approves it
+      // (`proposals/executors/capability-credential.ts`).
+      // The review card names the credential: best-effort label (a failed
+      // lookup files the proposal bare, never blocks it).
+      let label: string | null = null;
+      try {
+        const rows = await listCredentials(capabilityId, acting.userId);
+        label = rows.find((r) => r.id === id)?.label ?? null;
+      } catch {
+        label = null;
+      }
+      const perm = await checkPermissionOrPropose({
+        userId: acting.userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        workspaceId: null,
+        subjectType: "capability",
+        action: "delete_credential",
+        reasoning:
+          "Remove this credential: it stops working for the capability and another one may become the default.",
+        data: {
+          id,
+          credentialId: id,
+          capabilityId,
+          ...(label ? { name: label, label } : {}),
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Removing this credential was proposed: it is removed once its owner approves it."
+          ),
+        });
+      }
       const result = await removeCredential({
         capabilityId,
         credentialId: id,

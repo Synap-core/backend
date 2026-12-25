@@ -53,6 +53,9 @@ export interface ProfileRetirement {
   mergedInto?: string;
 }
 
+/** The reason `ProfileRepository.delete` writes: a person deleted the type. */
+export const DELETED_BY_A_PERSON = "deleted";
+
 /**
  * Read a row's tombstone. Any non-null object under `ui_hints.retired` counts —
  * a malformed tombstone fails CLOSED (never revived), because reviving is the
@@ -99,6 +102,11 @@ export interface ProfileApplyResolution {
      */
     retired?: ProfileRetirement;
   } | null;
+  /**
+   * The ONE row `conflict` is about: a slug can be held by several rows. Beside
+   * `conflict`, not in it, because that object goes into replies as it is.
+   */
+  conflictProfileId?: string;
   /**
    * ADVISORY divergence (unlike the structural `conflict` above). On a REUSE,
    * the template declared a `scope`/`entityScope` that differs from the live
@@ -229,6 +237,7 @@ export async function resolveProfileForApply(
   const declaredKind = opts.declaredKind;
   const conflictWith = (existing: Profile): ProfileApplyResolution => ({
     ...base,
+    conflictProfileId: existing.id,
     conflict: {
       slug: opts.slug,
       existingKind: normalizeKind(existing.profileKind),

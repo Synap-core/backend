@@ -349,10 +349,13 @@ describe("a proposed decision asks the person (W3)", () => {
     const { sessionId, channelId } = await room();
     const id = await record({ messageId: await said(channelId, "not sure") });
     await fire(id, "create");
+    const { projectRoomAsks } =
+      await import("../../focus-sessions/room-projector.js");
+    await projectRoomAsks(sessionId);
     await tap(sessionId, false);
     expect(h.updates[0]!.properties.decisionStatus).toBe("rejected");
     // The ask's own card comes first (the room is its session's full record:
-    // room-ask-card), then the rejection said once.
+    // room-projector), then the rejection said once.
     expect(h.roomLines).toHaveLength(2);
     expect(h.roomLines[0]).toContain("Pricing model");
     expect(h.roomLines[1]).toBe(

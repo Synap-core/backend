@@ -484,7 +484,7 @@ describe("consoleRedirects", () => {
 
 describe("SEARCH_DESTINATION", () => {
   it("builds focus receivers on the new routes", () => {
-    expect(SEARCH_DESTINATION.person.href("u1")).toBe("/members?focus=u1");
+    expect(SEARCH_DESTINATION.person.href("u1")).toBe("/members/u1");
     expect(SEARCH_DESTINATION.person.label).toBe(navLabel("members"));
     expect(SEARCH_DESTINATION.issuer.href("i1")).toBe("/security?focus=i1");
     expect(SEARCH_DESTINATION["api-key"].href("k1")).toBe("/keys?focus=k1");

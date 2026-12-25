@@ -623,6 +623,9 @@ export const SENSITIVE_ACTIONS = {
   "access.change": "setup",
   // Allowing a refused key's request widens that key (Access P3).
   "access.requests.allow": "setup",
+  // An edited role written to the agents that hold it (decision D2, 22 Dec):
+  // `access.change` for several agents at once.
+  "grantRoles.reapply": "setup",
   // A key or a client an app or AI service holds, or what it may do.
   "apps.issueKey": "setup",
   "apps.setWriteMode": "setup",
@@ -723,6 +726,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "apiKeys.setMachineDefaults": { action: "update", objectKind: "machine" },
   "access.change": { action: "update", objectKind: "api_key" },
   "access.requests.allow": { action: "update", objectKind: "api_key" },
+  "grantRoles.reapply": { action: "update", objectKind: "agent" },
   "apps.issueKey": { action: "create", objectKind: "api_key" },
   "apps.setWriteMode": { action: "update", objectKind: "app" },
   "apps.updateAccess": { action: "update", objectKind: "app" },

@@ -93,7 +93,37 @@ vi.mock("../utils/split-brain-service.js", () => ({
   invalidateSyncGenerationCache: vi.fn(),
 }));
 
+// The board as it is now (optimistic concurrency): the reader's records, or
+// a failed read.
+const board = vi.hoisted(() => ({
+  records: {} as Record<string, unknown>,
+  fail: false,
+  reads: [] as Array<[string, string]>,
+}));
+vi.mock(
+  "../services/whiteboards/read-board-scene.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../services/whiteboards/read-board-scene.js")
+      >();
+    return {
+      ...actual,
+      loadBoardRecords: async (roomId: string, documentId: string) => {
+        board.reads.push([roomId, documentId]);
+        if (board.fail)
+          throw new actual.BoardSceneReadError(
+            "live_unavailable",
+            "The realtime server did not answer."
+          );
+        return { records: board.records, source: "live", asOf: "now" };
+      },
+    };
+  }
+);
+
 import { viewsRouter } from "./views.js";
+import { boardContentVersion } from "../services/whiteboards/board-scene.js";
 
 function whiteboardView(overrides: Record<string, unknown> = {}) {
   return {
@@ -133,6 +163,9 @@ const store = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  board.records = {};
+  board.fail = false;
+  board.reads = [];
   mockDb.query.views.findFirst.mockResolvedValue(whiteboardView());
   mockDb.query.documents.findFirst.mockResolvedValue({
     id: DOCUMENT_ID,
@@ -279,5 +312,87 @@ describe("views.updateContent — refusals write nothing", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(mockDb.query.views.findFirst).not.toHaveBeenCalled();
     expectNoWrites();
+  });
+});
+
+describe("views.updateContent — a board changed since it was read is refused", () => {
+  const before = {
+    "shape:note": { id: "shape:note", type: "note", props: { text: "kept" } },
+  };
+  const NOTE_ADDED = {
+    ...before,
+    "shape:person": {
+      id: "shape:person",
+      type: "note",
+      props: { text: "a person's note, added after the read" },
+    },
+  };
+
+  it("the version read is the version now: the write lands and returns the next base", async () => {
+    board.records = before;
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      store,
+      version: 1,
+      baseContentVersion: boardContentVersion(before),
+    });
+    expect(board.reads).toEqual([[`whiteboard-${DOCUMENT_ID}`, DOCUMENT_ID]]);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result.contentVersion).toBe(boardContentVersion(store));
+  });
+
+  it("a note added since the read: CONFLICT naming the current version, nothing written", async () => {
+    board.records = NOTE_ADDED;
+    const base = boardContentVersion(before);
+    const now = boardContentVersion(NOTE_ADDED);
+    expect(now).not.toBe(base);
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store,
+        version: 1,
+        baseContentVersion: base,
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining(`currentContentVersion: ${now}`),
+    });
+    expect(upload).not.toHaveBeenCalled();
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(updateSet).not.toHaveBeenCalled();
+  });
+
+  it("a board whose content cannot be read is refused, never written blind", async () => {
+    board.fail = true;
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store,
+        version: 1,
+        baseContentVersion: boardContentVersion(before),
+      })
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: expect.stringContaining("board_unreadable"),
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("the version ignores key order: the same records read from either copy match", () => {
+    const a = {
+      "shape:a": { id: "shape:a", props: { w: 1, h: 2 } },
+      "page:p": { id: "page:p" },
+    };
+    const b = {
+      "page:p": { id: "page:p" },
+      "shape:a": { props: { h: 2, w: 1 }, id: "shape:a" },
+    };
+    expect(boardContentVersion(a)).toBe(boardContentVersion(b));
+    expect(boardContentVersion(a)).not.toBe(
+      boardContentVersion({
+        ...a,
+        "shape:a": { id: "shape:a", props: { w: 1, h: 3 } },
+      })
+    );
   });
 });

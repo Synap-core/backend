@@ -541,6 +541,25 @@ export interface ReachAgentLike {
   delivery: "turn" | "connects";
   reaches: "always" | "when-it-fits";
   skipped?: "too-long" | "no-room";
+  /** An agent that connects: the pod sends it the rule when it starts work. */
+  sentBy?: "session-start";
+  lastSentAt?: string;
+  editedSinceSent?: true;
+  namedAtStart?: true;
+}
+
+/** How it gets to an agent, as the rail says it. */
+export type ReachWay = "always" | "sent" | "when-it-fits" | "named";
+
+const WAY_LABEL = {
+  always: "reaches.always",
+  sent: "reaches.sentAtStart",
+  "when-it-fits": "reaches.fits",
+  named: "reaches.namedAtStart",
+} as const;
+
+export function reachWay(a: ReachAgentLike): ReachWay {
+  return a.sentBy ? "sent" : a.namedAtStart ? "named" : a.reaches;
 }
 
 /** Why an agent the object applies to does not get it now. */
@@ -550,35 +569,36 @@ export type NotReachedWhy = "notSent" | "tooLong" | "noRoom";
  * Reaches now, split (PURE): the agents it REACHES (the count), how it
  * usually reaches them (said once, a row marked only when it differs), and
  * the agents it applies to but does not reach now, apart and uncounted: a
- * rule is not sent to an agent that connects by itself (it loads what it
- * asks for), and a rule the turn skips is too long or found no room.
+ * rule skipped as too long or for lack of room, and a rule the pod does not
+ * send to an agent that connects by itself (a draft, another agent type's).
  */
 export function reachRail<A extends ReachAgentLike>(
   kind: "skill" | "rule",
   agents: readonly A[]
 ): {
   reached: A[];
-  usual: "always" | "when-it-fits" | null;
+  usual: ReachWay | null;
   notReached: Array<{ agent: A; why: NotReachedWhy }>;
 } {
   const reached: A[] = [];
   const notReached: Array<{ agent: A; why: NotReachedWhy }> = [];
   for (const a of agents) {
-    if (kind === "rule" && a.delivery === "connects")
-      notReached.push({ agent: a, why: "notSent" });
-    else if (a.skipped === "too-long")
-      notReached.push({ agent: a, why: "tooLong" });
+    if (a.skipped === "too-long") notReached.push({ agent: a, why: "tooLong" });
     else if (a.skipped === "no-room")
       notReached.push({ agent: a, why: "noRoom" });
+    else if (kind === "rule" && a.delivery === "connects" && !a.sentBy)
+      notReached.push({ agent: a, why: "notSent" });
     else reached.push(a);
   }
-  const always = reached.filter((a) => a.reaches === "always").length;
+  // The most common way; a tie goes to the first of this order.
+  const count = (w: ReachWay) =>
+    reached.filter((a) => reachWay(a) === w).length;
   const usual =
     reached.length === 0
       ? null
-      : always * 2 >= reached.length
-        ? "always"
-        : "when-it-fits";
+      : (Object.keys(WAY_LABEL) as ReachWay[]).reduce((best, w) =>
+          count(w) > count(best) ? w : best
+        );
   return { reached, usual, notReached };
 }
 
@@ -626,8 +646,21 @@ export function ReachesNow({
   const data = reach.data;
   if (!data) return null;
   const { reached, usual, notReached } = reachRail(data.kind, data.agents);
-  const reachWord = (r: "always" | "when-it-fits") =>
-    r === "always" ? t("reaches.always") : t("reaches.fits");
+  const reachWord = (w: ReachWay) => t(WAY_LABEL[w]);
+  // Marked only where it differs from how it usually reaches; then, for an
+  // agent the rule is sent to, whether it has today's words.
+  const reachedLine = (a: ReachAgentLike) => {
+    const way = reachWay(a);
+    const parts = [
+      way !== usual ? reachWord(way) : null,
+      a.editedSinceSent
+        ? t("reaches.editNotSent")
+        : a.sentBy && a.lastSentAt
+          ? t("reaches.lastSent", { when: formatRelative(a.lastSentAt) })
+          : null,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+  };
   const row = (a: ReachAgentLike, secondary?: ReactNode) => {
     const name = a.name?.trim() || t("personality.unnamedAgent");
     return (
@@ -656,10 +689,7 @@ export function ReachesNow({
           <p className="text-[12px] text-foreground/65">{t("reaches.none")}</p>
         ) : (
           <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {reached.map((a) =>
-              // Marked only where it differs from how it usually reaches.
-              row(a, a.reaches !== usual ? reachWord(a.reaches) : undefined)
-            )}
+            {reached.map((a) => row(a, reachedLine(a)))}
           </div>
         )}
         {data.capped && (

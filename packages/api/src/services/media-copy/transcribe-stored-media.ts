@@ -16,6 +16,7 @@
  */
 
 import { db as defaultDb, documents, and, eq, isNull } from "@synap/database";
+import { SPEECH_STORED_MEDIA_MAX_BYTES } from "../dictation/clip-limits.js";
 import { INLINE_VIDEO_MIME_TYPES } from "@synap-core/types/presentation";
 
 /**
@@ -23,7 +24,7 @@ import { INLINE_VIDEO_MIME_TYPES } from "@synap-core/types/presentation";
  * the light read's own file ceiling (`LIGHT_READ_FILE_BYTES_MAX`) is defined
  * as this constant.
  */
-export const TRANSCRIBE_STORED_MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+export const TRANSCRIBE_STORED_MEDIA_MAX_BYTES = SPEECH_STORED_MEDIA_MAX_BYTES;
 
 export type TranscribeStoredMediaResult =
   | { text: string; lang?: string }
@@ -133,6 +134,8 @@ async function transcribeRouted(
       workspaceId: workspaceId ?? undefined,
       capability: "default",
     },
-    input
+    input,
+    // Stored media waits behind any dictation (`speech-queue.ts`).
+    { lane: "pack" }
   );
 }

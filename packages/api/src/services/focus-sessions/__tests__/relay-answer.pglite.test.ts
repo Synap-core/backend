@@ -684,7 +684,13 @@ describe("the relay door", () => {
 
   it("NOT WHAT I SAID on a routine relay: archived, the slot re-asked to the person, the question open again", async () => {
     const { sessionId, channelId } = await seed();
-    const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    // Filed with its own question, on the slot and in the room.
+    const posed = { ...CHOOSE, prompt: "Which account bills the EU?" };
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,ask}', $2::jsonb) where id = $1`,
+      [sessionId, JSON.stringify(posed)]
+    );
+    const qid = await ask(channelId, { slotLabel: LABEL, ask: posed });
     await relay(sessionId, {
       disposition: "answered",
       messageId: qid,
@@ -699,7 +705,8 @@ describe("the relay door", () => {
     const s = await slot(sessionId);
     expect(s.answer).toBeUndefined();
     expect(s.owner).toBe("human");
-    expect((s.ask as { mode?: string }).mode).toBe("choose");
+    // Asked again as it was asked: the question and its options.
+    expect(s.ask).toMatchObject(posed);
     expect(s.answerHistory).toEqual([
       expect.objectContaining({ via: "relayed", relayedBy: AGENT }),
     ]);
@@ -1217,6 +1224,110 @@ describe("the relay door", () => {
       withdrawnBy: AGENT,
       note: "the invoice settled it",
       handedBack: true,
+    });
+  });
+
+  // ── Two live slots, one label: the door acts on the one its KEY names ──────
+
+  describe("the second of two live namesakes, addressed by its key", () => {
+    const twin = (key: string, ask: Record<string, unknown>) => ({
+      kind: "document",
+      label: LABEL,
+      key,
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: "2026-10-26T09:00:00.000Z",
+      ask,
+      askedBy: AGENT,
+    });
+    const seedTwins = async (ask: Record<string, unknown>) =>
+      (await seed({ outputs: [twin("first", ask), twin("second", ask)] }))
+        .sessionId;
+    const twins = async (sessionId: string): Promise<[Slot, Slot]> =>
+      (
+        await q<{ expected_outputs: [Slot, Slot] }>(
+          `select expected_outputs from focus_sessions where id = $1`,
+          [sessionId]
+        )
+      ).rows[0]!.expected_outputs;
+    /** The first namesake is exactly as it was: still owed, unanswered. */
+    const untouched = (s: Slot, ask: Record<string, unknown>) =>
+      expect(s).toEqual(twin("first", ask));
+
+    it("ANSWER: the answer and the hand-back land on it", async () => {
+      const id = await seedTwins(CHOOSE);
+      const res = await personAnswer(id, {
+        expectedLabel: "second",
+        value: EU,
+      });
+      expect(res.status).toBe(200);
+      const [a, b] = await twins(id);
+      untouched(a, CHOOSE);
+      expect(b.owner).toBeUndefined();
+      expect(b.answer).toMatchObject({ value: EU });
+    });
+
+    it("NOT MINE: it is handed back", async () => {
+      const id = await seedTwins(CHOOSE);
+      const res = await send(app(), `/focus-sessions/${id}/outputs/unblock`, {
+        expectedLabel: "second",
+      });
+      expect(res.status).toBe(200);
+      const [a, b] = await twins(id);
+      untouched(a, CHOOSE);
+      expect(b.owner).toBeUndefined();
+    });
+
+    it("WITHDRAW: it is handed back", async () => {
+      const id = await seedTwins(CHOOSE);
+      const res = await relay(id, {
+        disposition: "withdrawn",
+        slotLabel: "second",
+        note: "the invoice settled it",
+      });
+      expect(await res.json()).toMatchObject({ handedBack: true });
+      const [a, b] = await twins(id);
+      untouched(a, CHOOSE);
+      expect(b.owner).toBeUndefined();
+    });
+
+    it("RELAY, then NOT WHAT I SAID: answered, then re-asked", async () => {
+      const id = await seedTwins(CHOOSE);
+      const relayed = await relay(id, {
+        disposition: "answered",
+        slotLabel: "second",
+        quote: "the EU one",
+        value: EU,
+      });
+      expect(await relayed.json()).toMatchObject({ status: "relayed" });
+      const [a, b] = await twins(id);
+      untouched(a, CHOOSE);
+      expect(b.owner).toBeUndefined();
+      expect(b.answer).toMatchObject({ via: "relayed" });
+
+      const fix = await personAnswer(id, {
+        expectedLabel: "second",
+        rejectRelayed: true,
+      });
+      expect(fix.status).toBe(200);
+      const [a2, b2] = await twins(id);
+      untouched(a2, CHOOSE);
+      expect(b2.owner).toBe("human");
+      expect(b2.answer).toBeUndefined();
+    });
+
+    it("RELAY of a commitment waits for the tap on it", async () => {
+      const id = await seedTwins(DEPLOY);
+      const res = await relay(id, {
+        disposition: "answered",
+        slotLabel: "second",
+        quote: "yes",
+        value: { type: "confirm", confirmed: true },
+      });
+      expect(await res.json()).toMatchObject({ status: "awaiting_tap" });
+      const [a, b] = await twins(id);
+      untouched(a, DEPLOY);
+      expect(b.pendingRelay).toMatchObject({ relayedBy: AGENT });
     });
   });
 

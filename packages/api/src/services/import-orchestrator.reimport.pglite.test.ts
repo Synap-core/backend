@@ -537,6 +537,25 @@ describe("a folder imported again", () => {
   }, 120_000);
 });
 
+describe("a note the pod already holds, matched by a vault import", () => {
+  it("is given the vault's source, so the vault's lists show it", async () => {
+    const id = "7a1f0c52-9d0e-4b8a-8c53-2f6f1a0d9e11";
+    await q(
+      `insert into entities (id, user_id, type, title, properties) values ($1, $2, 'note', 'matched', '{}'::jsonb)`,
+      [id, OWNER]
+    );
+    const run = (await new ImportOrchestrator(ctx()).analyze({
+      source: "markdown",
+      items: [{ path: "m/matched.md", content: "Already here" }],
+      sourceRootId: "vault-match",
+    })) as Analyzed;
+    await apply(run.proposalId!);
+    expect((await byTitle("matched")).properties).toMatchObject({
+      importSource: "vault-match",
+    });
+  }, 120_000);
+});
+
 describe("a folder imported again on the AI path (the vault default, founder 14 Dec 2026)", () => {
   const AI_ROOT = "vault-ai";
   const large = (items: Array<{ path: string; content: string }>) =>
@@ -730,10 +749,10 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
           };
         }>(`select data from proposals where id = $1`, [second.proposalId])
       ).rows[0]!.data;
-      expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
-        `moved from old/${title}.md`,
-      ]);
-      // The count and its rows say what the identity row says.
+      // A moved file matched on its identical text: said as moved, never as
+      // "matched by name only".
+      expect(data.identities?.rows.matchedByName).toEqual([]);
+      // The count and its rows say it moved.
       expect(data.reimport).toMatchObject({
         new: 0,
         moved: 1,

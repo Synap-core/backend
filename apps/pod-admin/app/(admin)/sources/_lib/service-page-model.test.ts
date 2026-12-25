@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  addConnectionHref,
+  findService,
+  serviceCrumbOf,
+  serviceKeyOfConnection,
+} from "./service-page-model";
+import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
+import type { ConnectionInput, ServiceInput } from "./source-list-model";
+
+const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
+  id: "c1",
+  store: "connection",
+  provider: "google",
+  kind: "account",
+  name: "Google",
+  account: null,
+  workspaceId: null,
+  ownerUserId: null,
+  intakes: [{ type: "mail", lastArrivalAt: null }],
+  state: "live",
+  href: "/sources/c1",
+  ...over,
+});
+
+const google: ServiceInput = {
+  key: "google",
+  kind: "service",
+  provider: "google",
+  name: "Google",
+  state: "needs_you",
+  connections: [
+    conn({ id: "acct", account: "me@example.com" }),
+    conn({
+      id: "key1",
+      kind: "key",
+      provider: "google-calendar",
+      name: "Calendar key",
+      href: "/sources/key1",
+      state: "needs_you",
+    }),
+    conn({
+      id: "hook",
+      store: "webhook_subscription",
+      kind: "webhook",
+      provider: "generic",
+      name: "Drive hook",
+      href: "/sources/hook",
+    }),
+    conn({
+      id: "feed1",
+      store: "source_config",
+      kind: "feed",
+      provider: "rss",
+      name: "Docs feed",
+      href: "/sources/feed1",
+      intakes: [{ type: "raw", lastArrivalAt: null }],
+    }),
+    conn({
+      id: "code_host:42",
+      store: "code_host",
+      provider: "github",
+      name: "GitHub · acme",
+      href: "/sources/code_host%3A42",
+    }),
+  ],
+};
+
+describe("an old /sources/<connectionId> link resolves to its service", () => {
+  const sources = [
+    { id: "acct", connectionIds: ["acct", "acct-2"] },
+    { id: "key1" },
+  ];
+  it("by the connection's own id", () => {
+    expect(serviceKeyOfConnection([google], sources, "key1")).toBe("google");
+  });
+  it("by a registry id merged into it", () => {
+    expect(serviceKeyOfConnection([google], sources, "acct-2")).toBe("google");
+  });
+  it("null for an id this reader does not hold", () => {
+    expect(serviceKeyOfConnection([google], sources, "nope")).toBeNull();
+  });
+  it("findService reads a key with a colon", () => {
+    const cap = { ...google, key: "capability:x" };
+    expect(findService([google, cap], "capability:x")).toBe(cap);
+    expect(findService([google], "capability:x")).toBeNull();
+  });
+});
+
+describe("Add a connection", () => {
+  it("names the service's family when the marks know it", () => {
+    expect(addConnectionHref(google)).toBe("/sources/add?service=google");
+  });
+  it("is plain Add a source for a service the marks do not know and for an address", () => {
+    expect(
+      addConnectionHref({ ...google, key: "capability:x", provider: "generic" })
+    ).toBe("/sources/add");
+    expect(addConnectionHref({ ...google, kind: "address" })).toBe(
+      "/sources/add"
+    );
+  });
+});
+
+describe("the words", () => {
+  it("are in both languages with the same shape", () => {
+    expect(catalogProblems(SERVICE_PAGE_CATALOGS)).toEqual([]);
+  });
+  it("a failed read is not 'not found' on the service page", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./service-page.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(src.indexOf("read.isError")).toBeGreaterThan(-1);
+    expect(src.indexOf("read.isError")).toBeLessThan(
+      src.indexOf('t("notFound.title")')
+    );
+    expect(src).toContain("unavailable.length");
+  });
+});
+
+describe("the breadcrumb names the service, and an account label of null draws nothing", () => {
+  it("Sources › service › name: the crumb of a connection is its service page", () => {
+    const data = {
+      services: [google],
+      sources: [{ id: "acct" }],
+    };
+    expect(serviceCrumbOf(data, "acct")).toEqual({
+      label: "Google",
+      href: "/sources/service/google",
+    });
+    expect(serviceCrumbOf(data, "nope")).toBeNull();
+    expect(serviceCrumbOf(undefined, "acct")).toBeNull();
+  });
+  it("an address that names no service has no service step", () => {
+    const address: ServiceInput = {
+      ...google,
+      key: "address:x",
+      kind: "address",
+      connections: [conn({ id: "x" })],
+    };
+    expect(
+      serviceCrumbOf({ services: [address], sources: [{ id: "x" }] }, "x")
+    ).toBeNull();
+  });
+});

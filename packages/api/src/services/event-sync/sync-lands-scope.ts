@@ -5,6 +5,7 @@
  */
 import { getDb, ProfileResolutionService } from "@synap/database";
 import type { ConnectionSyncStatusDraft } from "./connection-sync.js";
+import { recordKindOfIntakeKey } from "@synap-core/types/capability-intents";
 import { getSyncKinds } from "./sync-kind-registry.js";
 
 /**
@@ -30,11 +31,15 @@ export async function withLandsScope(
   };
   return Promise.all(
     rows.map(async (row) => {
+      // A declared record kind (`record.<kind>`) is no code's: its profile is
+      // its row's, and its space is where the last run resolved it (the row's
+      // `workspaceId`, set from the run's `landedIn`).
+      const declared = recordKindOfIntakeKey(row.kind) !== undefined;
       const handler = getSyncKinds(row.provider).find(
         (h) => h.kind === row.kind
       );
-      if (!handler) return row;
-      if (handler.writesRecords) {
+      if (!handler && !declared) return row;
+      if (handler?.writesRecords) {
         return { ...row, landsScope: "channel" as const };
       }
       const each = await Promise.all(

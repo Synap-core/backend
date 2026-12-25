@@ -34,7 +34,16 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { and, db, desc, eq, gt, inArray, or } from "@synap/database";
+import {
+  and,
+  db,
+  desc,
+  drizzleSql,
+  eq,
+  gt,
+  inArray,
+  or,
+} from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   accessRefusals,
@@ -968,6 +977,28 @@ async function blockedWorkOf(
         goal: hit?.goal ?? null,
       });
       if (hit && words) out.set(r.id, words);
+    }
+    // A request filed by a permission QUESTION has no refusal on file: its
+    // work is the session whose question joined it (`access_request:<id>`).
+    for (const r of requests) {
+      if (out.has(r.id)) continue;
+      // SESSION-KIND-LENS-EXEMPT: reads one session's title for a request's card, floored by `sessionReadableWhere`; no session row reaches a consumer.
+      const [joined] = await db
+        .select({ title: focusSessions.title, goal: focusSessions.goal })
+        .from(focusSessions)
+        .where(
+          and(
+            drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([{ resolvedBy: { ref: `access_request:${r.id}` } }])}::jsonb`,
+            sessionReadableWhere({ userId: viewerId, roster: true })
+          )
+        )
+        .orderBy(desc(focusSessions.updatedAt))
+        .limit(1);
+      const words = resolveSessionTitle({
+        title: joined?.title ?? null,
+        goal: joined?.goal ?? null,
+      });
+      if (joined && words) out.set(r.id, words);
     }
   } catch (err) {
     console.warn(

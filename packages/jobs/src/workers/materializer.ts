@@ -914,6 +914,19 @@ async function materializeView(
       userId
     );
   } else if (action === "delete") {
+    // Idempotency, as `create` above: a row already gone is done, not a
+    // failure. A retry after the delete committed, or a view deleted through
+    // its own door since the approval (a project's board, deleted by its
+    // project's admin whoever owns the row: `views.delete`), would otherwise
+    // throw ViewNotFoundError and be retried into the dead-letter queue.
+    const existing = await sharedDb.query.views.findFirst({
+      where: eq(views.id, subjectId),
+      columns: { id: true },
+    });
+    if (!existing) {
+      logger.warn({ subjectId }, "View already deleted, nothing to delete");
+      return;
+    }
     await viewRepo.delete(subjectId, userId);
   }
 }

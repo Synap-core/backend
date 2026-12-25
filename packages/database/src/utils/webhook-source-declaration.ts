@@ -34,6 +34,7 @@ export const INBOUND_WEBHOOK_SOURCE_COLUMNS = {
   active: webhookSubscriptions.active,
   createdAt: webhookSubscriptions.createdAt,
   lastTriggeredAt: webhookSubscriptions.lastTriggeredAt,
+  service: webhookSubscriptions.service,
 };
 
 export interface InboundWebhookSourceRow {
@@ -43,6 +44,8 @@ export interface InboundWebhookSourceRow {
   active: boolean;
   createdAt: Date;
   lastTriggeredAt: Date | null;
+  /** The service the source belongs to (0577), or null. */
+  service: "github" | null;
 }
 
 /**

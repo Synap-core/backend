@@ -26,6 +26,7 @@ import {
   planReimport,
   settleReimportRelations,
   settleAgainstPod,
+  mentionExisting,
   matchedNoteIds,
   stampImportSourceDocuments,
   type ImportSourceLinkRow,
@@ -768,5 +769,57 @@ describe("settling a run against what the pod holds around its notes", () => {
       NOTE,
       HUB,
     ]);
+  });
+});
+
+describe("mentionExisting", () => {
+  const RECORD = "bf2676ea-f05e-4349-80db-c0ba344e323d";
+  const NOTE_ID = "c0a02a1b-8bc6-499f-9cd4-abe7154d775f";
+  const link = (sourceRef: string, targetRef: string) => ({
+    op: "create_relation" as const,
+    type: "derived_from",
+    sourceRef,
+    targetRef,
+  });
+  const ops = [
+    { op: "create_entity" as const, ref: "src10", profileSlug: "note" },
+    {
+      op: "create_entity" as const,
+      ref: "e10",
+      profileSlug: "company",
+      existingEntityId: RECORD,
+    },
+    { op: "create_entity" as const, ref: "e11", profileSlug: "company" },
+    link("e10", "src10"),
+    link("e11", "src10"),
+  ];
+
+  it("turns only the older record's link into the note mentioning it", () => {
+    expect(mentionExisting(ops).slice(3)).toEqual([
+      {
+        op: "create_relation",
+        type: "mentions",
+        sourceRef: "src10",
+        targetRef: "e10",
+      },
+      link("e11", "src10"),
+    ]);
+  });
+
+  it("does not file a mention the pod already holds", () => {
+    const held = ops.map((o) =>
+      o.op === "create_entity" && o.ref === "src10"
+        ? { ...o, existingEntityId: NOTE_ID }
+        : o
+    );
+    expect(
+      mentionExisting(held, [
+        {
+          type: "mentions",
+          sourceEntityId: NOTE_ID,
+          targetEntityId: RECORD,
+        },
+      ]).slice(3)
+    ).toEqual([link("e11", "src10")]);
   });
 });

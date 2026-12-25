@@ -102,6 +102,8 @@ function itemNames(mapping: SyncKindMapping, item: unknown): SkippedItemNames {
           readText(item, mapping.record.name) ??
           readText(item, mapping.record.email),
       };
+    case "declared":
+      return { title: readText(item, mapping.record.title) };
     case "correspondents": {
       const m = mapping.record.message;
       const first = readList(item, mapping.record.messages)[0];

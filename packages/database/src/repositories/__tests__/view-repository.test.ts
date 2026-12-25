@@ -182,7 +182,7 @@ describe("ViewRepository", () => {
         "update",
         () => viewRepo.update("view-1", { name: "R" }, "user-1", receipt),
       ],
-      ["delete", () => viewRepo.delete("view-1", "user-1", receipt)],
+      ["delete", () => viewRepo.delete("view-1", "user-1", "user-1", receipt)],
     ])(
       "%s: under the owed id and time, with the space, session, agent and app",
       async (_name, run) => {

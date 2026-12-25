@@ -29,6 +29,8 @@ const h = vi.hoisted(() => ({
   delegate: { id: "agent-other" } as { id: string } | undefined,
   txSets: [] as Record<string, unknown>[],
   slotMoves: [] as Array<{ actor: unknown }>,
+  /** The session's stored slots. */
+  outputs: [] as Record<string, unknown>[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,9 +40,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       const b: Record<string, unknown> = {
         from: () => b,
         where: () => b,
-        for: async () => [
-          { expectedOutputs: [{ kind: "document", label: "Draft" }] },
-        ],
+        for: async () => [{ expectedOutputs: h.outputs }],
       };
       return b;
     },
@@ -66,7 +66,7 @@ vi.mock("@synap/database", async (importOriginal) => {
                 goal: "Ship it",
                 title: "Ship it",
                 channelId: CHANNEL,
-                expectedOutputs: [{ kind: "document", label: "Draft" }],
+                expectedOutputs: h.outputs,
               }),
             };
           if (table === "users") return { findFirst: async () => h.delegate };
@@ -135,6 +135,7 @@ function expectNothingWritten() {
 beforeEach(() => {
   vi.clearAllMocks();
   h.delegate = { id: OTHER_AGENT };
+  h.outputs = [{ kind: "document", label: "Draft" }];
   h.txSets.length = 0;
   h.slotMoves.length = 0;
 });
@@ -201,6 +202,27 @@ describe("an agent handing a slot to ANOTHER agent goes through the hand-off gat
       agentUserId: CALLER_AGENT,
     });
     expect(triggerAutoRespond).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("two live slots share one label", () => {
+  it("the second, named by its KEY, is the one delegated", async () => {
+    h.outputs = [
+      { kind: "document", label: "Draft", key: "first" },
+      { kind: "document", label: "Draft", key: "second" },
+    ];
+    expect(
+      await delegateExpectedOutput({
+        sessionId: SESSION,
+        userId: OWNER,
+        expectedLabel: "second",
+        agentType: "writer",
+        actingAgentUserId: null,
+      })
+    ).toMatchObject({ status: "delegated" });
+    const [a, b] = h.txSets[0]!.expectedOutputs as Record<string, unknown>[];
+    expect(a!.delegatedTo).toBeUndefined();
+    expect(b!.delegatedTo).toBe("writer");
   });
 });
 

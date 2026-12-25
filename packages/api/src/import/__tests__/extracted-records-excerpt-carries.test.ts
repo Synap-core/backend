@@ -141,6 +141,7 @@ describe("rule 7: an excerpt carries its record", () => {
             profileSlug: "knowledge",
             title: "Matter is made of twelve fermions",
             description: "Twelve fermions.",
+            properties: { ek_claim: "Fermions: matter" },
             excerpt: "## Fermions: matiere/matter => 12",
             confidence: 1,
           },

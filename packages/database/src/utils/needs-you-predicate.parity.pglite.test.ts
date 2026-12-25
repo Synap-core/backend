@@ -279,6 +279,29 @@ const ASK: NeedsYouSlotFacts = {
 /** Live by default: an agent post an hour ago. */
 const LIVE: SessionFixture = { agentPostAt: ago(3_600_000) };
 
+const WORKING_STATES: Array<[string, SessionFixture]> = [
+  ["a turn in flight", { ...LIVE, turnRunning: true }],
+  ["agent work 1 minute ago", { agentPostAt: ago(60_000) }],
+];
+
+const PERSON_DELIVERABLES: Array<[string, NeedsYouSlotFacts]> = [
+  ["act", { ...ASK, ask: { mode: "act" } }],
+  ["form", { ...ASK, ask: { mode: "form" } }],
+  ["provide", { ...ASK, ask: { mode: "provide" } }],
+  ["plain", { owner: "human", owedSince: ago(DAY) }],
+  [
+    "criterion grade",
+    {
+      owner: "human",
+      kind: "criterion",
+      criterionKey: "k",
+      askedBy: "agent-1",
+      ask: { mode: "choose", options: [] },
+    },
+  ],
+  ["kept-owed confirm", { ...ASK, keptOwedAt: ago(DAY) }],
+];
+
 const ROWS: ReadonlyArray<{
   rulesOut: string;
   session: SessionFixture;
@@ -306,6 +329,18 @@ const ROWS: ReadonlyArray<{
     rulesOut: "criterion read as asked",
     session: LIVE,
     slot: { owner: "human", criterionKey: "k" },
+  },
+  {
+    rulesOut: "a failed check's old card still listed (decision 472bad3b)",
+    session: LIVE,
+    slot: {
+      owner: "human",
+      kind: "criterion",
+      criterionKey: "k",
+      blockedReason: "decision",
+      owedSince: ago(DAY),
+      ask: { mode: "choose", options: [] },
+    },
   },
   {
     rulesOut: "empty criterion key read as a cause",
@@ -518,6 +553,7 @@ const ROWS: ReadonlyArray<{
       owner: "human",
       kind: "criterion",
       criterionKey: "k",
+      askedBy: "agent-1",
       ask: { mode: "choose", options: [] },
     },
   },
@@ -599,6 +635,13 @@ const ROWS: ReadonlyArray<{
     session: { ...LIVE, status: "closed", turnRunning: true },
     slot: ASK,
   },
+  ...WORKING_STATES.flatMap(([state, session]) =>
+    PERSON_DELIVERABLES.map(([name, slot]) => ({
+      rulesOut: `a ${name} deliverable with ${state} read as Working`,
+      session,
+      slot,
+    }))
+  ),
   // ── review later ────────────────────────────────────────────────────────
   {
     rulesOut: "old ask kept in the headline",
@@ -921,6 +964,12 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
           f2,
         ],
         { first: null, second: false },
+      ],
+      // A failed check's old card folded there is nobody's question: it never
+      // hides the next one (decision 472bad3b).
+      [
+        [answered, { ...f1, kind: "criterion", askedBy: undefined }, f2],
+        { first: true, second: false },
       ],
     ] as const) {
       const id = await insertSession(LIVE, [...slots]);

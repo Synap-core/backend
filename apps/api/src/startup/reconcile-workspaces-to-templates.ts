@@ -74,8 +74,10 @@ import {
   templateRulesConverged,
   baseDefaultsVersion,
   isSuperseded,
+  dateOldNos,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
+  installedForStart,
   templateGuessOf,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
@@ -215,6 +217,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
 
   let versionHeld = 0;
   let leftAsIs = 0;
+  /** Records written this start, on spaces and extensions older than them. */
+  let recorded = 0;
 
   // What this start creates is new to every space: any of them that declares it
   // gets it. What existed before is never shared further by a start.
@@ -342,17 +346,35 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       const isOverlay = resolved.dependencies.some(
         (d) => (d.relation ?? "require") === "compose"
       );
+      const layer = (d: WorkspaceDefinitionInput) =>
+        isOverlay ? overlayDefinitionForIdentifiedBase(d) : d;
+      // A space older than the record of what its template gave: written now,
+      // from the version it has, when that version is proven.
+      const installed = guess
+        ? {}
+        : await installedForStart({
+            workspaceId: ws.id,
+            slug: templateKey,
+            resolved,
+            layer,
+          });
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
-        definition: isOverlay
-          ? overlayDefinitionForIdentifiedBase(definition)
-          : definition,
+        definition: layer(definition),
+        ...installed,
         ...(guess
           ? { installedByPackage: templateKey }
           : { packageSlug: templateKey }),
         createdInPass,
       });
+      if (report.recorded) {
+        recorded++;
+        logger.info(
+          { workspaceId: ws.id, templateKey, ...report.recorded },
+          "What this space was given is on record now: what the person changed and removed stays theirs"
+        );
+      }
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
@@ -497,6 +519,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         createdInPass,
         catalog: overlayCatalog,
       });
+      recorded += outcomes.filter((o) => o.recorded).length;
       const notable = outcomes.filter(
         (o) => o.status !== "skipped" && o.status !== "off"
       );
@@ -536,6 +559,15 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         "Installed-pack reconcile failed (non-fatal)"
       );
     }
+    try {
+      await dateOldNos(ws);
+    } catch (err) {
+      // Its old answers still hold; the next start dates them.
+      logger.warn(
+        { err, workspaceId: ws.id },
+        "What a space said no to was not dated (non-fatal)"
+      );
+    }
   }
 
   logger.info(
@@ -546,6 +578,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       failed,
       archivedSkipped,
       versionHeld,
+      recorded,
       total: rows.length,
     },
     "Workspace→template reconcile pass complete"

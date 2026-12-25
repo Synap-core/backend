@@ -32,7 +32,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 import {
-  recordTemplateGiven,
+  addTemplateGiven,
   templateItemKey,
   type FlowDefinition,
 } from "@synap/database";
@@ -508,15 +508,12 @@ export async function createLoopFromDefinition(
   );
   if (workspaceId && packageSlug && listed.length > 0) {
     const { db } = await import("@synap/database");
-    await recordTemplateGiven(db, {
+    // Added, not a pass: the rest of the space was not read here.
+    await addTemplateGiven(db, {
       workspaceId,
       packageSlug,
-      seen: {
-        held: Object.fromEntries(listed.map((t) => [loopKeyOf(t.name), ""])),
-        added: {},
-        left: {},
-        views: [],
-      },
+      keys: listed.map((t) => loopKeyOf(t.name)),
+      listed: false,
     });
   }
 

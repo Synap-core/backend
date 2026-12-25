@@ -204,9 +204,9 @@ describe("console nav", () => {
       ["projects/page.tsx", "projects.adminList"],
       ["processes/page.tsx", "workspaces.adminListAll"],
       ["automations/page.tsx", "workspaces.adminListAll"],
-      // The pod admins section and the member drawer read it through
+      // The People list and a person's page read pod roles through
       // `usePodRoles`.
-      ["members/_lib/use-pod-roles.ts", "workspaces.adminListAll"],
+      ["members/_lib/use-pod-roles.ts", "access.list"],
       // The ⌘K palette searches Spaces for a member too (a member page).
       ["components/search-modal.tsx", "workspaces.adminListAll"],
     ];
@@ -221,6 +221,19 @@ describe("console nav", () => {
         /enabled:[^,\n]*(?<![!\w])isAdmin\b/
       );
     }
+  });
+
+  it("a person's door is their page, never the People list with ?focus", () => {
+    // Lane T5: `/members/[id]` replaced the drawer the list opened on focus.
+    const app = fileURLToPath(new URL("../app", import.meta.url));
+    const offenders = (readdirSync(app, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+      .filter((f) =>
+        /navHref\(\s*"members",\s*\{\s*focus/.test(
+          readFileSync(join(app, f), "utf8")
+        )
+      );
+    expect(offenders).toEqual([]);
   });
 
   it("opens every member page to a member's session, and no admin page", () => {

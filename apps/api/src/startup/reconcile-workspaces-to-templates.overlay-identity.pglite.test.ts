@@ -58,6 +58,7 @@ vi.mock("../../../../packages/database/src/client-pg.js", () =>
   h.clientPgModule()
 );
 vi.mock("@synap/api", async () => ({
+  dateOldNos: async () => 0,
   // The REAL helper: what it strips is what this test is about.
   overlayDefinitionForIdentifiedBase: (
     await vi.importActual<
@@ -81,6 +82,8 @@ vi.mock("@synap/api", async () => ({
   noteBaseDefaultsAtStart: async () => "current",
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   finishBootConvergence: async (input: { workspaceId: string }) => {
     h.stamped.push(input.workspaceId);
     return { versionStamped: true, packsRecorded: 0, uncovered: [] };

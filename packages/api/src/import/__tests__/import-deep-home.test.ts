@@ -142,7 +142,7 @@ describe("deepStructureImportItems multi-home stamping", () => {
 
     const result = await deepStructureImportItems(
       [
-        item({ title: "Note A", body: "NOTE_A content", path: [] }),
+        item({ title: "Note A", body: "NOTE_A content, Atlas", path: [] }),
         item({ title: "Note B", body: "NOTE_B content", path: ["Beta"] }),
       ],
       client,
@@ -150,7 +150,7 @@ describe("deepStructureImportItems multi-home stamping", () => {
         validSlugs: new Set(["task", "note"]),
         availableWorkspaces: available,
         availableProjects: [
-          { id: "55555555-5555-5555-5555-555555555555", name: "P" },
+          { id: "55555555-5555-5555-5555-555555555555", name: "Atlas" },
         ],
       },
       { logger: { warn: () => {} } }
@@ -454,6 +454,7 @@ describe("a note longer than the structure door reads", () => {
               title: `Idea ${k}`,
               // A record of its own (a title alone is not made: extracted-records.ts).
               description: "Its own words, not a copy of the note.",
+              properties: { topic: "One" },
               confidence: 1,
             },
           ],

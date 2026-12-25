@@ -28,21 +28,23 @@ import {
 } from "@synap/jobs/utils/automation-fire.js";
 import {
   targetedReactionEffect,
-  type EffectTarget,
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
 import {
   loadExpiredRuleIds,
   ruleIdOfAutomation,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
-import { isReactionFact } from "@synap/jobs/utils/reactions.js";
+import {
+  isReactionFact,
+  type PlannedWrite,
+} from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
 
 /** The exactly-once key of one rule's run for one move on one target. */
 export function reactionRunClaimKey(
   reactionId: string,
   transitionId: string,
-  target: EffectTarget
+  target: Pick<PlannedWrite["target"], "subjectType" | "subjectId">
 ): string {
   return `reaction:${reactionId}:${transitionId}:${target.subjectType}:${target.subjectId}`;
 }

@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, addToast } from "@heroui/react";
 import { useTheme } from "next-themes";
+import { useRouter } from "next/navigation";
 import {
   useConsoleLocale,
   useT,
@@ -51,6 +52,7 @@ type Check =
 export function AppearanceSetting() {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
+  const router = useRouter();
   const isAdmin = useConsoleRole() === "admin";
   const [stored, setStored] = useState<Stored>({ state: "loading" });
   const [draft, setDraft] = useState("");
@@ -144,8 +146,11 @@ export function AppearanceSetting() {
         title: t(method === "PUT" ? "apply.done" : "reset.done"),
         color: "success",
       });
-      // The look is injected by the root layout: a reload is the honest way to show it.
-      window.location.reload();
+      // The look is injected by the root layout: render it again, in place, so
+      // open frames keep their state and take the new tokens.
+      router.refresh();
+      setAttempt((n) => n + 1);
+      setBusy(false);
     } catch {
       setBusy(false);
       addToast({

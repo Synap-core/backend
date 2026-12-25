@@ -29,17 +29,7 @@
  * this service directly until W6 removes it.
  */
 
-import {
-  db,
-  and,
-  eq,
-  isNull,
-  or,
-  drizzleSql,
-  workspaces,
-  workspaceMembers,
-  type WorkspaceDefinitionInput,
-} from "@synap/database";
+import type { WorkspaceDefinitionInput } from "@synap/database";
 import {
   applyLayerOne,
   type LayerOneResult,
@@ -53,58 +43,12 @@ import {
   composeOntoBaseWorkspace,
   type ComposeReport,
 } from "./compose-overlay.js";
-import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
-import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
-
-/**
- * Is this install a PACK (D8: never its own workspace)? Reads the definition's
- * own `_meta.tags`; a door whose definition carries no `_meta` (tRPC) is
- * resolved by slug through the same cache-first resolver.
- */
-async function isPackInstall(
-  definition: WorkspaceDefinitionInput,
-  slug: string | undefined
-): Promise<boolean> {
-  const meta = (definition as { _meta?: { tags?: unknown } })._meta;
-  if (meta?.tags !== undefined) return isPackDefinition(definition);
-  if (!slug) return false;
-  const resolved = await resolveWorkspaceTemplate(slug);
-  return isPackDefinition(resolved?.packageDefinition);
-}
-
-/**
- * A LEGACY suite workspace (created by a pack install before D8) the user is a
- * member of. It keeps working exactly as before — re-installing the pack
- * reuses it instead of layering a second copy onto the primary domain.
- */
-async function findLegacyPackWorkspace(
-  slug: string,
-  userId: string
-): Promise<string | null> {
-  const [row] = await db
-    .select({ id: workspaces.id })
-    .from(workspaces)
-    .innerJoin(
-      workspaceMembers,
-      eq(workspaceMembers.workspaceId, workspaces.id)
-    )
-    .where(
-      and(
-        // Pre-0278 suite rows carry the stamp ONLY in `settings.packageSlug`
-        // (0278 backfills the column, but a pod that has not run it yet — or a
-        // row it skipped — must still match, or the pack composes onto the
-        // primary AND the legacy workspace survives: two copies).
-        or(
-          eq(workspaces.packageSlug, slug),
-          drizzleSql`${workspaces.settings}->>'packageSlug' = ${slug}`
-        ),
-        eq(workspaceMembers.userId, userId),
-        isNull(workspaces.archivedAt)
-      )
-    )
-    .limit(1);
-  return row?.id ?? null;
-}
+import {
+  isWorkspaceCompose,
+  resolveLanding,
+  type Landing,
+} from "./landing-space.js";
+import type { DeclaredDependency } from "./pack-definition.js";
 
 /**
  * The compose mechanics now live in `compose-overlay.ts` — the ONE door shared
@@ -228,6 +172,8 @@ export interface MaterializeWorkspaceCoreInput {
    * `reconcileWorkspaceFromDefinition`).
    */
   targetWorkspaceId?: string;
+  /** The space's owner accepts it: nothing it requires is installed here. */
+  withinSpace?: boolean;
   // ── Idempotent-create passthrough (used only when !deferCreate && no compose) ──
   proposalId?: string;
   workspaceName?: string;
@@ -271,7 +217,9 @@ export async function materializeWorkspaceCore(
       // Bounded boundary cast: the definition is structurally a superset of the
       // slice the resolver reads (`dependencies` / `workspaceSubtype` / `_meta`)
       // — the same cast both doors performed at this call.
-      definition: definition as unknown as PackageDependencyResolverDefinition,
+      definition: (input.withinSpace
+        ? { ...definition, dependencies: [] }
+        : definition) as unknown as PackageDependencyResolverDefinition,
       userId,
       agentUserId,
       selfSlug,
@@ -283,26 +231,36 @@ export async function materializeWorkspaceCore(
   }
   const dependencies = resolveResult.installed;
 
-  // A caller-supplied `targetWorkspaceId` (Phase 3: install-onto-existing)
-  // OVERRIDES the resolved `compose` dependency base — an explicit target
-  // always wins over whatever the package itself declared.
-  const composeTargetWorkspaceId =
-    input.targetWorkspaceId ?? resolveResult.composeTargetWorkspaceId;
-
-  // A compose was requested but its base could not be resolved, and no
-  // explicit target was supplied to fall back onto. Do NOT fall back to
-  // creating a rogue overlay workspace — surface the reason.
-  if (
-    resolveResult.composeRequested &&
-    !resolveResult.composeTargetWorkspaceId &&
-    !input.targetWorkspaceId
-  ) {
+  // Where it lands: the ONE rule the check before the apply reads too. The
+  // dependencies are in, so each one's space is the one it was just resolved to.
+  const packSlug = input.packageSlug ?? selfSlug;
+  // An update kept within one space goes to that space, never to another's.
+  const landing: Landing =
+    input.withinSpace && !input.targetWorkspaceId
+      ? { on: "own" }
+      : await resolveLanding({
+          definition: definition as { dependencies?: DeclaredDependency[] },
+          packageSlug: packSlug,
+          userId,
+          targetWorkspaceId: input.targetWorkspaceId,
+          spaceOf: async (dep) =>
+            (isWorkspaceCompose(dep)
+              ? resolveResult.composeTargetWorkspaceId
+              : dependencies.find((r) => r.slug === dep.slug && r.workspaceId)
+                  ?.workspaceId) ?? null,
+        });
+  // The space it is laid on could not be resolved. Do NOT fall back to creating
+  // a rogue workspace — surface the reason.
+  if (landing.on !== "own" && typeof landing.space !== "string")
     throw new ComposeBaseUnavailableError(dependencies);
-  }
 
   // ── COMPOSE / INSTALL-ONTO-EXISTING: layer this package ADDITIVELY onto
   // the resolved (or caller-supplied) target workspace ─────────────────────
-  if (composeTargetWorkspaceId) {
+  if (
+    (landing.on === "target" || landing.on === "compose") &&
+    typeof landing.space === "string"
+  ) {
+    const composeTargetWorkspaceId = landing.space;
     // The ONE compose door (shared with the resolver's transitive compose):
     // loads + write-gates the base, then reconciles ADDITIVELY onto it.
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
@@ -326,6 +284,7 @@ export async function materializeWorkspaceCore(
         slug: input.packageSlug ?? selfSlug,
         version: input.packageVersion,
       },
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     return {
       status: "composed",
@@ -346,33 +305,18 @@ export async function materializeWorkspaceCore(
   // workspace's `installedPacks` — and let the caller's post-workspace layer
   // apply its playbooks/rules there. A legacy suite workspace falls through to
   // the idempotent create below, which reuses it.
-  const packSlug = input.packageSlug ?? selfSlug;
-  if (
-    (await isPackInstall(definition, packSlug)) &&
-    !(packSlug && (await findLegacyPackWorkspace(packSlug, userId)))
-  ) {
-    const declared =
-      (
-        definition as {
-          dependencies?: Array<{
-            slug: string;
-            kind?: string;
-            relation?: string;
-          }>;
-        }
-      ).dependencies ?? [];
-    const primary = primaryPackDomain(declared, dependencies);
-    if (!primary) throw new ComposeBaseUnavailableError(dependencies);
+  if (landing.on === "pack" && typeof landing.space === "string") {
+    const workspaceId = landing.space;
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
-      composeTargetWorkspaceId: primary.workspaceId,
+      composeTargetWorkspaceId: workspaceId,
       userId,
       definition,
       overlay: { slug: packSlug, version: input.packageVersion },
     });
     return {
       status: "composed",
-      workspaceId: primary.workspaceId,
-      composeTargetWorkspaceId: primary.workspaceId,
+      workspaceId,
+      composeTargetWorkspaceId: workspaceId,
       dependencies,
       reconcile,
       ...(reconcile.pendingPack ? { pendingPack: reconcile.pendingPack } : {}),

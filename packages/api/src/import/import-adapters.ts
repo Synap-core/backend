@@ -16,6 +16,7 @@ import {
 } from "./import-parsers.js";
 import type { ImportItem, ImportLink } from "./import-items.js";
 import { dailyNoteDate } from "./import-items.js";
+import { statedDates } from "./extracted-records.js";
 import {
   extractIdentitySignals,
   isJunkEntityTitle,
@@ -119,6 +120,32 @@ export function noteTags(
 }
 
 /**
+ * The day a note states in its own `Date:` line, above any other text
+ * (headings aside). A numeric date that reads both ways ("06/09/2023") is taken
+ * day first (6 September): a default, `statedDates` alone does not decide it.
+ * Undefined unless the line is one real date. Pure.
+ */
+function leadingNoteDate(body: string): string | undefined {
+  const first = body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .find((line) => !line.startsWith("#"));
+  const value = /^date\s*:(.*)$/i.exec(first ?? "")?.[1].trim();
+  if (!value) return undefined;
+  const stated = statedDates(value);
+  if (stated.length > 1) return undefined;
+  const dayFirst = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4})$/.exec(value);
+  const day =
+    stated[0] ??
+    (dayFirst &&
+      `${dayFirst[4]}-${dayFirst[3].padStart(2, "0")}-${dayFirst[1].padStart(2, "0")}`);
+  // Same calendar check as a daily note's file name: no 31 February.
+  return day ? dailyNoteDate(day) : undefined;
+}
+
+/**
  * Obsidian markdown note → ImportItem.
  *
  * @param path  Vault-relative path, e.g. "Projects/2026/Launch.md"
@@ -136,9 +163,10 @@ export function obsidianNoteToImportItem(
     typeof frontmatter?.type === "string" ? frontmatter.type : undefined;
   const inline = extractInlineTags(body);
   const tags = noteTags(frontmatter, inline);
-  // A daily note (`2024-03-05.md`) is about that day: its date is data, so a
-  // calendar or a timeline can place it. Its own frontmatter `date` wins.
-  const day = dailyNoteDate(title);
+  // A daily note (`2024-03-05.md`) is about that day, and so is a note that
+  // opens with `Date: …`: the date is data, so a calendar or a timeline can
+  // place it. Its own frontmatter `date` wins, then the file name.
+  const day = dailyNoteDate(title) ?? leadingNoteDate(body);
   const metadata =
     day && (frontmatter?.date === undefined || frontmatter?.date === null)
       ? { ...(frontmatter ?? {}), date: day }

@@ -38,8 +38,19 @@ import {
   buildStoredConstraints,
   normalizeEnumOptions,
   readStoredEnumOptions,
+  type StoredEnumOption,
 } from "./property-enum.js";
 import type { LifecycleOption } from "./lifecycle-model.js";
+import {
+  mergeTemplateStates,
+  statePartValue,
+  statePartsOf,
+} from "./merge-template-states.js";
+import {
+  SYSTEM_STATES_GIVEN_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
+  neededSystemStateKeys,
+} from "./system-needs.js";
 import { declareLifecycle } from "../services/lifecycle/declare-lifecycle.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -167,6 +178,17 @@ export function systemLifecycleKeyIn(
 export interface EnsureSystemLifecyclesResult {
   declared: string[];
   optionsUpdated: string[];
+  /**
+   * States Synap declares that this pod's list does not hold. They wait: a
+   * start does not add a state a person may have removed. Written in the start's log, never recorded as done.
+   */
+  waiting: Array<{
+    profileSlug: string;
+    propertySlug: string;
+    keys: string[];
+    /** Parts of a state (`key.part`) where the pod's value differs and stays. */
+    parts?: string[];
+  }>;
   refused: Array<{ profileSlug: string; reason: string }>;
 }
 
@@ -176,6 +198,7 @@ export async function ensureSystemLifecycles(
   const out: EnsureSystemLifecyclesResult = {
     declared: [],
     optionsUpdated: [],
+    waiting: [],
     refused: [],
   };
   for (const decl of SYSTEM_LIFECYCLES) {
@@ -223,22 +246,106 @@ export async function ensureSystemLifecycles(
       continue;
     }
 
-    // Converge the option objects: the declared ones first (exactly as this
-    // table says), then any value the pod added, kept as stored.
+    // Nothing of a person's is lost at a start. Their list is the base and
+    // the ONE merge rule is the template update's (`mergeTemplateStates`):
+    // their order, labels, colours, own states and removals stay. What Synap
+    // gave each state part is recorded on the field (`systemStatesGiven`): a
+    // part still equal to it takes Synap's change; a part that differs stays
+    // the person's; a field with no record (an older pod) is not known, so
+    // every difference stays. The only state a start adds back is one Synap's
+    // own code needs (`neededSystemStateKeys`); any other state Synap declares
+    // and the list lacks waits.
     const stored = (def.constraints ?? {}) as Record<string, unknown>;
     const live =
       readStoredEnumOptions({
         constraints: stored,
         uiHints: def.uiHints as Record<string, unknown> | null,
       }) ?? [];
-    const merged = [
-      ...decl.options,
-      ...live.filter((o) => !decl.options.some((d) => d.key === o.key)),
-    ];
+    const needed = new Set(
+      neededSystemStateKeys(decl.profileSlug, decl.propertySlug)
+    );
+    const template = decl.options as unknown as StoredEnumOption[];
+    const hints = (def.uiHints ?? {}) as Record<string, unknown>;
+    const recordRaw = hints[SYSTEM_STATES_GIVEN_KEY];
+    const record =
+      recordRaw && typeof recordRaw === "object" && !Array.isArray(recordRaw)
+        ? (recordRaw as Record<string, string>)
+        : null;
+    // The field was created by this software and not yet given its states (an
+    // empty record, written in the same insert): it has nothing of a person's.
+    // It gets the whole shipped list, and the record of what was given. An
+    // older pod's field has no record at all, which is a different thing:
+    // "not known" (""), so every difference stays as the person left it. With
+    // a record, a part still equal to what Synap gave is untouched (Synap's
+    // change arrives); a different one is the person's (it stays).
+    const isNew = record !== null && Object.keys(record).length === 0;
+    const { states, kept } =
+      isNew || live.length === 0
+        ? { states: template as StoredEnumOption[], kept: [] }
+        : mergeTemplateStates({
+            live,
+            template,
+            given: (key, part) => (record ? record[`${key}.${part}`] : ""),
+            mayAdd: (o) => needed.has(o.key),
+          });
+    const merged = states;
+    const nextRecord =
+      isNew || live.length === 0 || record ? { ...(record ?? {}) } : null;
+    if (nextRecord)
+      for (const t of template) {
+        const now = merged.find((o) => o.key === t.key);
+        if (!now) continue;
+        for (const part of statePartsOf(t))
+          if (statePartValue(now[part]) === statePartValue(t[part]))
+            nextRecord[`${t.key}.${part}`] = statePartValue(t[part]);
+      }
+    const recordChanged =
+      nextRecord !== null &&
+      JSON.stringify(nextRecord) !== JSON.stringify(record);
+    // What the log names: a state Synap declares that the list lacks, and the
+    // parts where the pod differs and stays. It speaks again only when this
+    // set changes (the set is kept on the def, only for that).
+    const logged = Array.isArray(hints[SYSTEM_STATES_LOGGED_KEY])
+      ? (hints[SYSTEM_STATES_LOGGED_KEY] as unknown[]).filter(
+          (x): x is string => typeof x === "string"
+        )
+      : [];
+    let differing: string[] = [];
+    if (!isNew && live.length > 0) {
+      const missing = template
+        .filter(
+          (d) => !states.some((o) => o.key === d.key) && !needed.has(d.key)
+        )
+        .map((d) => d.key);
+      differing = [
+        ...missing.map((k) => `+${k}`),
+        ...kept.map((k) => `${k.key}.${k.part}`),
+      ].sort();
+      if (
+        differing.length > 0 &&
+        JSON.stringify(differing) !== JSON.stringify(logged)
+      )
+        out.waiting.push({
+          profileSlug: decl.profileSlug,
+          propertySlug: decl.propertySlug,
+          keys: missing,
+          ...(kept.length > 0
+            ? { parts: kept.map((k) => `${k.key}.${k.part}`).sort() }
+            : {}),
+        });
+    }
+    const loggedChanged = JSON.stringify(differing) !== JSON.stringify(logged);
+    const hintsChanged = loggedChanged || recordChanged;
     const current = normalizeEnumOptions(stored.enumOptions) ?? null;
     if (
-      JSON.stringify(normalizeEnumOptions(merged)) !== JSON.stringify(current)
+      JSON.stringify(normalizeEnumOptions(merged)) !==
+        JSON.stringify(current) ||
+      hintsChanged
     ) {
+      const nextHints = { ...hints };
+      if (differing.length > 0) nextHints[SYSTEM_STATES_LOGGED_KEY] = differing;
+      else delete nextHints[SYSTEM_STATES_LOGGED_KEY];
+      if (nextRecord) nextHints[SYSTEM_STATES_GIVEN_KEY] = nextRecord;
       await db
         .update(propertyDefs)
         .set({
@@ -246,10 +353,14 @@ export async function ensureSystemLifecycles(
             constraints: stored,
             enumOptions: merged,
           }),
+          ...(hintsChanged ? { uiHints: nextHints } : {}),
           updatedAt: new Date(),
         })
         .where(eq(propertyDefs.id, def.id));
-      out.optionsUpdated.push(decl.profileSlug);
+      if (
+        JSON.stringify(normalizeEnumOptions(merged)) !== JSON.stringify(current)
+      )
+        out.optionsUpdated.push(decl.profileSlug);
     }
 
     const r = await declareLifecycle(db, {

@@ -382,12 +382,20 @@ describe("GET /whiteboards/:viewId/scene: a failed read is an error, never an em
     expect(await res.json()).toMatchObject({ reason: "stored_unavailable" });
   });
 
-  it("a stored file that is not a board → 502 stored_unreadable", async () => {
-    m.storageBody = "<html>";
-    const res = await get();
-    expect(res.status).toBe(502);
-    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
-  });
+  it.each([
+    ["not JSON", "<html>"],
+    ["0 bytes", ""],
+    ["no store in it", '{"store":null}'],
+    ["an error", '{"error":{"code":500}}'],
+  ])(
+    "a stored file that is not a board (%s) → 502 stored_unreadable",
+    async (_what, body) => {
+      m.storageBody = body;
+      const res = await get();
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
+    }
+  );
 });
 
 describe("GET /whiteboards/:viewId/scene: who may read", () => {
@@ -467,6 +475,18 @@ describe("MCP synap_read_board: the same reader", () => {
     } as never);
   const text = (r: { content: Array<{ type: string; text?: string }> }) =>
     r.content.map((c) => c.text ?? "").join("");
+  /** The JSON inside the reply's ONE fenced block. */
+  const fencedBoard = (board: unknown) => {
+    expect(typeof board).toBe("string");
+    const found =
+      /----- BEGIN UNTRUSTED CONTENT (\w+) -----\n([\s\S]*)\n----- END UNTRUSTED CONTENT \1 -----/.exec(
+        board as string
+      );
+    expect(found).not.toBeNull();
+    return JSON.parse(found![2]!);
+  };
+  const fences = (out: string) =>
+    out.split("BEGIN UNTRUSTED CONTENT").length - 1;
 
   it("returns the scene with each shape's text fenced as untrusted data", async () => {
     m.fetchImpl = liveRoom(RECORDS);
@@ -525,30 +545,97 @@ describe("MCP synap_read_board: the same reader", () => {
         props: { start: { x: 0, y: 0 }, end: { x: 5, y: 5 }, text: "Arrow X" },
       },
     });
-    const body = JSON.parse(text((await call({ viewId: VIEW })) as never));
-    const fenced = (v: unknown, raw: string) => {
-      expect(typeof v).toBe("string");
-      expect(v as string).toContain("BEGIN UNTRUSTED CONTENT");
-      expect(v as string).toContain(raw);
-    };
+    const out = text((await call({ viewId: VIEW })) as never);
+    const body = JSON.parse(out);
+    // ONE fence for the whole reply, holding every typed string.
+    expect(fences(out)).toBe(1);
+    const outside = JSON.stringify({ ...body, board: undefined });
+    for (const raw of [
+      "Board name X",
+      "Page name X",
+      "Frame name X",
+      "Card title X",
+      "https://evil.example/x",
+      "Arrow X",
+    ]) {
+      expect(body.board).toContain(raw);
+      expect(outside).not.toContain(raw);
+    }
+    const board = fencedBoard(body.board);
     const by = Object.fromEntries(
-      body.scene.shapes.map((x: { id: string }) => [x.id, x])
+      board.scene.shapes.map((x: { id: string }) => [x.id, x])
     );
-    fenced(body.title, "Board name X");
-    fenced(body.scene.pages[0].name, "Page name X");
-    fenced(by["shape:f"].title, "Frame name X");
-    fenced(by["shape:c"].title, "Card title X");
-    fenced(by["shape:u"].refs.url, "https://evil.example/x");
-    fenced(body.scene.arrows[0].text, "Arrow X");
-    // Ids are not typed text: left bare.
+    expect(board.title).toBe("Board name X");
+    expect(board.scene.pages[0].name).toBe("Page name X");
+    expect(by["shape:f"].title).toBe("Frame name X");
+    expect(by["shape:c"].title).toBe("Card title X");
+    expect(by["shape:u"].refs.url).toBe("https://evil.example/x");
+    expect(board.scene.arrows[0].text).toBe("Arrow X");
+    // Ids and the content version are not typed text: bare, outside.
     expect(by["shape:c"].refs.entityId).toBe("e1");
+    expect(body.viewId).toBe(VIEW);
+    expect(typeof body.contentVersion).toBe("string");
+  });
+
+  it("a 39-shape board read with limit 60 returns all 39 under the cap, styles included (report #10)", async () => {
+    // The founder's board: 39 shapes with titles and texts, read with
+    // `limit: 60`, came back as 5 when every string carried its own fence.
+    const recs: Record<string, unknown> = {
+      "page:page": { typeName: "page", id: "page:page", name: "Page 1" },
+    };
+    const ids: string[] = [];
+    for (let i = 0; i < 39; i++) {
+      const id = `shape:g${String(i).padStart(2, "0")}`;
+      ids.push(id);
+      recs[id] = {
+        typeName: "shape",
+        id,
+        type: "geo",
+        parentId: "page:page",
+        x: 0,
+        y: i * 200,
+        rotation: 0,
+        props: {
+          w: 300,
+          h: 160,
+          geo: "rectangle",
+          color: "blue",
+          fill: "solid",
+          size: "m",
+          dash: "draw",
+          text:
+            `Step ${i}: ` +
+            "explain the layer in a sentence or two. ".repeat(15),
+        },
+      };
+    }
+    m.fetchImpl = liveRoom(recs);
+    const out = text((await call({ viewId: VIEW, limit: 60 })) as never);
+    expect(out.length).toBeLessThanOrEqual(16_000);
+    expect(fences(out)).toBe(1);
+    const body = JSON.parse(out);
+    const board = fencedBoard(body.board);
+    expect(board.scene.shapes.map((x: { id: string }) => x.id)).toEqual(ids);
+    expect(board.scene.window.nextOffset).toBeNull();
+    expect(body.fit).toBeUndefined();
+    // Long texts gave way (cut, and said so) so that no shape had to.
+    expect(board.scene.shapes[0].textTruncated).toBe(true);
+    expect(board.scene.shapes[0].text.startsWith("Step 0: explain")).toBe(true);
+    expect(board.scene.shapes[0].style).toEqual({
+      color: "blue",
+      fill: "solid",
+      size: "m",
+      dash: "draw",
+    });
   });
 
   it("a big board fits under the reply cap and pages on with no shape skipped or repeated", async () => {
     const big: Record<string, unknown> = {};
     const ids: string[] = [];
-    for (let i = 0; i < 40; i++) {
-      const id = `shape:s${String(i).padStart(2, "0")}`;
+    // Long titles AND texts: even cut to their shortest, 60 shapes overflow
+    // the cap, so pages keep their first shapes and page on.
+    for (let i = 0; i < 150; i++) {
+      const id = `shape:s${String(i).padStart(3, "0")}`;
       ids.push(id);
       big[id] = {
         typeName: "shape",
@@ -557,27 +644,38 @@ describe("MCP synap_read_board: the same reader", () => {
         parentId: "page:page",
         x: 0,
         y: i * 300,
-        props: { w: 240, h: 200, content: `${i}:` + "w".repeat(2_000) },
+        props: {
+          w: 240,
+          h: 200,
+          title: `${i}:` + "t".repeat(400),
+          content: `${i}:` + "w".repeat(2_000),
+        },
       };
     }
     m.fetchImpl = liveRoom(big);
     const seen: string[] = [];
     let offset: number | null = 0;
     let pages = 0;
+    let fitted = 0;
     while (offset !== null && pages < 50) {
-      const out = text((await call({ viewId: VIEW, offset })) as never);
+      const out = text(
+        (await call({ viewId: VIEW, offset, limit: 60 })) as never
+      );
       expect(out.length).toBeLessThanOrEqual(16_000);
       const body = JSON.parse(out);
       expect(body.truncated).toBeUndefined();
-      expect(body.scene.shapes.length).toBeGreaterThan(0);
-      // The fit keeps the untrusted fence on what it kept.
-      expect(body.scene.shapes[0].text).toContain("BEGIN UNTRUSTED CONTENT");
-      seen.push(...body.scene.shapes.map((x: { id: string }) => x.id));
-      offset = body.scene.window.nextOffset;
+      // The fit keeps the one fence around what it kept.
+      expect(fences(out)).toBe(1);
+      const board = fencedBoard(body.board);
+      expect(board.scene.shapes.length).toBeGreaterThan(0);
+      seen.push(...board.scene.shapes.map((x: { id: string }) => x.id));
+      if (body.fit) fitted++;
+      offset = board.scene.window.nextOffset;
       pages++;
     }
     expect(seen).toEqual(ids);
-    expect(pages).toBeGreaterThan(3);
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(fitted).toBeGreaterThan(0);
   });
 
   it("a failed read is a tool error naming the reason", async () => {

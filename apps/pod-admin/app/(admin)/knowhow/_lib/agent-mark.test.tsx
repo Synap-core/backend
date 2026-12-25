@@ -124,6 +124,63 @@ describe("Know-how draws an agent with the one agent mark", () => {
   });
 });
 
+describe("a rule sent to agents that connect", () => {
+  const sent = (id: string, over: Record<string, unknown> = {}) => ({
+    agentUserId: id,
+    name: id,
+    delivery: "connects",
+    reaches: "always",
+    sentBy: "session-start",
+    ...over,
+  });
+  const render = (agents: unknown[], kind = "rule") => {
+    h.answers.set("knowhow.reachesNow", {
+      kind,
+      capped: false,
+      unreadAgents: 0,
+      agents,
+    });
+    return renderToStaticMarkup(<ReachesNow skillId="s1" />);
+  };
+
+  it("reaches them: said as sent at start, with the last send when known", () => {
+    const html = render([
+      sent("Claude Code", { lastSentAt: new Date().toISOString() }),
+      sent("Codex"),
+    ]);
+    expect(html).toContain("Reaches now · 2 agents");
+    expect(html).toContain("Sent when it starts work");
+    expect(html.split("Last sent").length - 1).toBe(1);
+    expect(html).not.toContain("Not sent to this agent");
+    expect(html).not.toContain("Every turn");
+  });
+
+  it("says an edit that was not sent, instead of the last send", () => {
+    const html = render([
+      sent("Claude Code", {
+        lastSentAt: "2026-01-01T00:00:00.000Z",
+        editedSinceSent: true,
+      }),
+    ]);
+    expect(html).toContain("Not sent since your edit");
+    expect(html).not.toContain("Last sent");
+  });
+
+  it("a skill named at start says it is loaded on request", () => {
+    const html = render(
+      [
+        sent("Claude Code", {
+          sentBy: undefined,
+          reaches: "when-it-fits",
+          namedAtStart: true,
+        }),
+      ],
+      "skill"
+    );
+    expect(html).toContain("Named at start, loaded on request");
+  });
+});
+
 describe("reachRail", () => {
   const a = (id: string, over: Record<string, unknown> = {}) => ({
     agentUserId: id,
@@ -132,7 +189,7 @@ describe("reachRail", () => {
     reaches: "always" as const,
     ...over,
   });
-  it("a skill reaches an agent that connects by itself; a rule does not", () => {
+  it("a rule the pod does not send stays apart; a skill loads by name", () => {
     const agents = [a("x", { delivery: "connects" })];
     expect(reachRail("skill", agents).reached).toHaveLength(1);
     expect(reachRail("rule", agents).notReached).toEqual([

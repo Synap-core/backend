@@ -249,6 +249,11 @@ export function registerViewExecutors(): void {
         store: innerData.store as Record<string, unknown> | undefined,
         elements: innerData.elements as unknown[] | undefined,
         embeddedEntities: innerData.embeddedEntities as string[] | undefined,
+        // A board changed since the agent read it is refused at approval too:
+        // the replacement would erase what was added meanwhile.
+        ...(typeof innerData.baseContentVersion === "string"
+          ? { baseContentVersion: innerData.baseContentVersion }
+          : {}),
       });
 
       await markViewContentProposalApproved(input.proposalId, userId);

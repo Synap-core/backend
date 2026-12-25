@@ -12,6 +12,10 @@ import {
   planVaultStructure,
   type VaultStructureInput,
 } from "../vault-structure.js";
+import {
+  planImportIdentities,
+  type PodIdentityCandidate,
+} from "../import-identities.js";
 
 const WS = "11111111-1111-1111-1111-111111111111";
 
@@ -185,7 +189,7 @@ describe("planVaultStructure: projects", () => {
     const op = plan.operations.find(
       (o) => o.op === "create_project" && o.ref === wine.ref
     );
-    expect(op).toMatchObject({ name: "winesafe" });
+    expect(op).toMatchObject({ name: "winesafe", existingProjectId: "p-1" });
     expect(op && "subjectRef" in op ? op.subjectRef : undefined).toBe(
       undefined
     );
@@ -555,6 +559,83 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
     }
   });
 
+  it("lists a note matched to a pod record in the import's Notes view", () => {
+    const input = build(VAULT, { sourceKey: SOURCE });
+    const files = input.items as unknown as Array<{ sourceFile: string }>;
+    const identities = (
+      properties: Record<string, unknown>,
+      sourceByRef = new Map(files.map((f, i) => [`src${i}`, f.sourceFile]))
+    ) =>
+      planImportIdentities({
+        operations: [...input.operations],
+        podCandidates: new Map([
+          [
+            "note|pitch",
+            [{ id: "pod-pitch", type: "note", title: "Pitch", properties }],
+          ],
+        ]),
+        signalHits: new Map(),
+        sourceByRef,
+        sourceKey: SOURCE,
+      });
+    const filled = (ops: CompositeProposalOperation[]) =>
+      ops.flatMap((o) =>
+        o.op === "update_entity" && o.entityId === "pod-pitch"
+          ? [o.patch.properties ?? {}]
+          : []
+      )[0] ?? {};
+
+    const plan = planVaultStructure({
+      ...input,
+      operations: identities({}).operations,
+    });
+    const list = plan.operations.find(
+      (o) => o.op === "create_view" && o.name === "Notes"
+    );
+    expect(list).toMatchObject({ filters: [fromSource] });
+    // What the pod record holds once its fill is approved.
+    expect(filled(plan.operations).importSource).toBe(fromSource.value);
+
+    // Another source's record keeps it: its lists still show it.
+    expect(
+      filled(identities({ importSource: "dir:other" }).operations)
+    ).not.toHaveProperty("importSource");
+    // A row read from no file of its own is not the vault's note.
+    expect(filled(identities({}, new Map()).operations)).not.toHaveProperty(
+      "importSource"
+    );
+  });
+
+  it("counts the pod records it stamps in the kind list, ticked by default", () => {
+    // Two vault files the pod already holds: Pitch and Pricing.
+    const input = build(VAULT, { sourceKey: SOURCE });
+    const files = input.items as unknown as Array<{ sourceFile: string }>;
+    const held = (title: string): [string, PodIdentityCandidate[]] => [
+      `note|${title.toLowerCase()}`,
+      [{ id: `pod-${title}`, type: "note", title, properties: {} }],
+    ];
+    const identities = planImportIdentities({
+      operations: [...input.operations],
+      podCandidates: new Map([held("Pitch"), held("Pricing")]),
+      signalHits: new Map(),
+      sourceByRef: new Map(files.map((f, i) => [`src${i}`, f.sourceFile])),
+      sourceKey: SOURCE,
+    });
+    const plan = planVaultStructure({
+      ...input,
+      operations: identities.operations,
+    });
+    const notes = plan.structure.views.find(
+      (v) => v.basis === "kind" && v.kind === "note"
+    )!;
+    // 12 new notes and the 2 the run stamps.
+    expect(notes).toMatchObject({
+      records: VAULT.length,
+      tickedByDefault: true,
+    });
+    expect(plan.dispositions[notes.ref]).toBeUndefined();
+  });
+
   it("scopes the kind, calendar and folder lists to its source, keyed by it", () => {
     const plan = planVaultStructure(build(VAULT, { sourceKey: SOURCE }, 5));
     const ops = plan.operations.flatMap((o) =>
@@ -640,17 +721,21 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
 });
 
 describe("planVaultStructure: which views start ticked", () => {
-  it("project lists start ticked; kind, folder and calendar lists unticked", () => {
+  it("project and kind lists start ticked; folder and calendar lists unticked", () => {
     const plan = planVaultStructure(build(VAULT, {}, 5));
     const ticked = (basis: string) =>
       plan.structure.views
         .filter((v) => v.basis === basis)
         .map((v) => v.tickedByDefault);
     expect(ticked("project").sort()).toEqual([false, true]); // Empire is unconfirmed
-    expect(ticked("kind")).toEqual([false, false]);
+    expect(ticked("kind")).toEqual([true, true]);
     expect(ticked("folder")).toEqual([false]);
     expect(ticked("calendar")).toEqual([false]);
-    for (const v of plan.structure.views.filter((x) => x.basis !== "project"))
+    for (const v of plan.structure.views.filter((x) => x.basis === "kind"))
+      expect(plan.dispositions[v.ref]).toBeUndefined();
+    for (const v of plan.structure.views.filter(
+      (x) => x.basis === "folder" || x.basis === "calendar"
+    ))
       expect(plan.dispositions[v.ref]).toMatchObject({
         status: "reject",
         reasonCode: "not_confirmed",
@@ -731,10 +816,9 @@ describe("planVaultStructure: a view the space already holds is not twinned", ()
       )
     );
     const kinds = plan.structure.views.filter((v) => v.basis === "kind");
-    // Unticked like every kind list, but for no twin's sake.
+    // Ticked like every kind list with no twin.
     expect(kinds).toHaveLength(2);
-    for (const v of kinds)
-      expect(plan.dispositions[v.ref]?.reason).toBeUndefined();
+    for (const v of kinds) expect(plan.dispositions[v.ref]).toBeUndefined();
     expect(plan.dispositions[folderView(plan).ref]?.reason).toBeUndefined();
   });
 });

@@ -519,7 +519,51 @@ describe("parseYjsApplyRequest (the bridge's body check)", () => {
         put: [{ ...shape("shape:big"), props: { x: "a".repeat(300_000) } }],
       },
     ],
+    [
+      "an asset larger than the record cap",
+      ROOM,
+      {
+        documentId: BOARD,
+        origin: "o",
+        put: [
+          {
+            id: "asset:big",
+            typeName: "asset",
+            props: { src: "a".repeat(300_000) },
+          },
+        ],
+      },
+    ],
+    [
+      "an asset whose id is not an asset id",
+      ROOM,
+      {
+        documentId: BOARD,
+        origin: "o",
+        put: [{ id: "shape:a", typeName: "asset" }],
+      },
+    ],
   ])("refuses %s", (_n, room, body) => {
     expect(parseYjsApplyRequest(room, body).ok).toBe(false);
+  });
+
+  it("takes an image piece's asset record (an SVG at its 100 000-char cap)", () => {
+    // 100 000 chars of SVG as base64 is ~134 000 chars: under the record cap.
+    const r = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      origin: "o",
+      put: [
+        {
+          id: "asset:synap-placed-x-0",
+          typeName: "asset",
+          type: "image",
+          props: {
+            src: `data:image/svg+xml;base64,${"A".repeat(133_336)}`,
+          },
+        },
+        shape("shape:img"),
+      ],
+    });
+    expect(r.ok).toBe(true);
   });
 });

@@ -38,6 +38,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import { needsYouPriority } from "@synap-core/types/needs-you";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
+import { openStandingAskSession } from "../../../services/focus-sessions/standing-sessions.js";
 
 /** The slot kind an ask filed through this door carries. */
 export const ASK_PERSON_SLOT_KIND = "ask";
@@ -67,91 +68,6 @@ export function blockedReasonForAsk(
     return ask.provide?.kind === "file" ? "physical" : "credential";
   }
   return "decision";
-}
-
-/**
- * The client key that marks an asker's STANDING asks session. Never a
- * request's client key (those are `key:` / `agent:` / `channel:` / per-call),
- * so the session attracts none of the asker's other writes, and it is never
- * the "one unclaimed open session" every other conversation would fall into
- * (`resolveWorkSession` rung 3 reads only sessions with no client key).
- */
-export function standingAsksClientKey(
-  agentUserId: string | undefined,
-  userId: string
-): string {
-  return agentUserId ? `asks:agent:${agentUserId}` : `asks:person:${userId}`;
-}
-
-/**
- * The asker's ONE standing "Asks from <agent>" session: its open one, else a
- * new one (no criteria asked of the caller — its deliverables ARE the asks).
- *
- * Why one per asker, not one per ask (effects review ef0d7294 §0.5): a
- * `session.needs_you` push is deduped per SESSION (6 h), and attribution
- * declines when several sessions are open, so a fresh session per call would
- * be a fresh push per call. One standing session keeps an outside AI's asks in
- * one place and under one dedupe window.
- */
-async function standingAskSession(input: {
-  userId: string;
-  agentUserId?: string;
-}): Promise<
-  | { status: "ok"; sessionId: string }
-  | { status: "proposed"; proposalId: string; reviewUrl?: string }
-> {
-  const { db, focusSessions, users, and, eq, inArray, desc, drizzleSql } =
-    await import("@synap/database");
-  const { IN_FLIGHT_SESSION_STATUSES } =
-    await import("../../../services/focus-sessions/session-statuses.js");
-  const clientKey = standingAsksClientKey(input.agentUserId, input.userId);
-  const [open] = await db
-    .select({ id: focusSessions.id })
-    .from(focusSessions)
-    .where(
-      and(
-        eq(focusSessions.userId, input.userId),
-        inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
-        drizzleSql`${focusSessions.metadata} ->> 'clientKey' = ${clientKey}`
-      )
-    )
-    // SESSION-KIND-LENS-EXEMPT: one row by its asker's marker, not a list door.
-    .orderBy(desc(focusSessions.startedAt))
-    .limit(1);
-  if (open) return { status: "ok", sessionId: open.id };
-
-  const [asker] = input.agentUserId
-    ? await db
-        .select({ name: users.name })
-        .from(users)
-        .where(eq(users.id, input.agentUserId))
-        .limit(1)
-    : [];
-  const name = asker?.name?.trim() || (input.agentUserId ? "an agent" : "you");
-  const { createFocusSession } =
-    await import("../../../services/focus-sessions/create-session.js");
-  const created = await createFocusSession({
-    userId: input.userId,
-    agentUserId: input.agentUserId,
-    title: `Asks from ${name}`,
-    goal: `Answer what ${name} asks you`,
-    // Its deliverables are the asks themselves: no NO_CRITERIA refusal.
-    requireCriteria: false,
-    clientKey,
-    // Never turn a conversation's write receipt into the asks session.
-    adoptAutoOpened: false,
-    // The marker lookup above IS the dedupe: the goal twin check matches by
-    // goal text, so two agents with one display name would share a session.
-    forceCreate: true,
-  });
-  if (created.status === "proposed") {
-    return {
-      status: "proposed",
-      proposalId: created.proposalId,
-      ...(created.reviewUrl ? { reviewUrl: created.reviewUrl } : {}),
-    };
-  }
-  return { status: "ok", sessionId: created.session.id };
 }
 
 const text = (v: unknown): string | undefined =>
@@ -388,7 +304,7 @@ export const askPersonHandlers = {
     }
 
     if (!sessionId) {
-      const standing = await standingAskSession({ userId, agentUserId });
+      const standing = await openStandingAskSession({ userId, agentUserId });
       if (standing.status === "proposed") {
         return ok({
           status: "proposed",
@@ -405,6 +321,30 @@ export const askPersonHandlers = {
     // ── File it: THE owed-ask write (`updateFocusSession`) ───────────────────
     const { updateFocusSession } =
       await import("../../../services/focus-sessions/update-session.js");
+    // A question whose words belong only to a WITHDRAWN slot is a NEW question:
+    // sent keyless it would fold into that record, stay withdrawn, and be
+    // reported "asked" (finding 45163b76). It goes under a fresh key.
+    if (!slotKey) {
+      const {
+        db: podDb,
+        focusSessions: sessions,
+        and: andOp,
+        eq: eqOp,
+      } = await import("@synap/database");
+      const [held] = await podDb
+        .select({ outputs: sessions.expectedOutputs })
+        .from(sessions)
+        .where(
+          andOp(eqOp(sessions.id, sessionId), eqOp(sessions.userId, userId))
+        )
+        .limit(1);
+      const { freshKeyOverRetired } =
+        await import("../../../services/focus-sessions/slot-keys.js");
+      slotKey = freshKeyOverRetired(
+        Array.isArray(held?.outputs) ? (held.outputs as ExpectedOutput[]) : [],
+        question
+      );
+    }
     const result = await updateFocusSession({
       sessionId,
       userId,
@@ -445,13 +385,15 @@ export const askPersonHandlers = {
     // THE CHECKS BEFORE FILING (A4) may have answered it from the pod, or
     // filed it parked: said as its own status, with its own next step, never
     // "asked … wait for the answer" (review of #1941, item 5).
-    const stored = (
-      Array.isArray(result.session?.expectedOutputs)
-        ? (result.session.expectedOutputs as ExpectedOutput[])
-        : []
-    ).find(
-      (o) => o?.label?.trim().toLowerCase() === question.trim().toLowerCase()
-    );
+    const filedSlots = Array.isArray(result.session?.expectedOutputs)
+      ? (result.session.expectedOutputs as ExpectedOutput[])
+      : [];
+    // The slot this call filed: by its key, else the live one of that label
+    // (a withdrawn namesake is never the answer).
+    const { findSlotIndex } =
+      await import("../../../services/focus-sessions/slot-keys.js");
+    const stored =
+      filedSlots[findSlotIndex(filedSlots, { key: slotKey, label: question })];
     if (stored?.retiredReason === "answered_elsewhere") {
       const from = stored.resolvedBy?.ref ?? null;
       return ok({

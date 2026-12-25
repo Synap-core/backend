@@ -75,6 +75,8 @@ const DOCUMENT_ANCHOR =
 const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
+const BOARD_TOOLS_HONEST =
+  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -380,6 +382,12 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_place_on_board.properties.resources.description": BOARD_TOOLS_HONEST,
+  "synap_place_on_board.properties.options.description": BOARD_TOOLS_HONEST,
+  "synap_update_view_content.properties.version.description":
+    BOARD_TOOLS_HONEST,
+  "synap_update_view_content.properties.baseContentVersion": BOARD_TOOLS_HONEST,
+  "synap_update_view_content.required": BOARD_TOOLS_HONEST,
   "synap_get_session.properties.detail.enum": BRIEF_READ,
   "synap_get_session.properties.detail.description": BRIEF_READ,
   "synap_create_view.properties.config.description":

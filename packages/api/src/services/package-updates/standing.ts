@@ -40,7 +40,9 @@ import {
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { lookupCatalogEntry } from "../capabilities/marketplace-install.js";
 import {
+  isSystemSkillSource,
   loadInstalledStandaloneRows,
+  NOT_SHIPPED,
   type InstalledStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
@@ -89,7 +91,7 @@ const SWITCHED_OFF =
   "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
-  "Its last update did not finish: updating it again finishes it.";
+  "Its last update stopped half way. Accept it again to finish it.";
 
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
@@ -130,7 +132,13 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
-  into.unfinished = into.unfinished || next.unfinished;
+  // "It stopped" is said whatever another space of the package has to say.
+  if (next.unfinished && !into.unfinished) {
+    into.unfinished = true;
+    into.hasUpdate = true;
+    into.installedVersion = next.installedVersion;
+    into.reason = next.reason;
+  }
   // An update anywhere is an update of the package; one installation that
   // could not be compared does not hide another that could.
   if (next.hasUpdate === true && into.hasUpdate !== true) {
@@ -271,10 +279,12 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         w.settings
       );
       // `health.drifted` is the rule (`isTemplateDrifted` = `packageHasUpdate`)
-      // OR a last apply that did not finish, which the same apply finishes.
+      // OR a last apply that did not finish, which the same apply finishes. One
+      // that stopped before its record was written says so at any version.
       const unfinished =
         health.drifted &&
-        !packageHasUpdate(health.installedVersion, health.latestVersion);
+        (state?.state === "layer-2-not-run" ||
+          !packageHasUpdate(health.installedVersion, health.latestVersion));
       const v = unfinished
         ? { hasUpdate: true, reason: UNFINISHED }
         : spaceVerdict(
@@ -325,11 +335,13 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...spaceVerdict(
-          health.installedVersion,
-          health.latestVersion,
-          lifecycleReason(health.lifecycle, health.replacedBy)
-        ),
+        ...(overlay.started && health.latestVersion
+          ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
+          : spaceVerdict(
+              health.installedVersion,
+              health.latestVersion,
+              lifecycleReason(health.lifecycle, health.replacedBy)
+            )),
         workspaceIds: [w.id],
         containerIds: [],
         rows: [],
@@ -385,6 +397,15 @@ async function capabilityPackages(): Promise<InstalledPackage[]> {
   return out;
 }
 
+/** One of Synap's own skills a person edited: the software is its catalog. */
+async function shippedEntry(slug: string) {
+  const { shippedSystemSkill } =
+    await import("../capabilities/shipped-system-skills.js");
+  const shipped = shippedSystemSkill(slug);
+  if (!shipped) throw new Error(NOT_SHIPPED);
+  return shipped;
+}
+
 /** Views, skills and automations installed from a package (`marketSource`). */
 async function standalonePackages(): Promise<InstalledPackage[]> {
   const out: InstalledPackage[] = [];
@@ -398,7 +419,9 @@ async function standalonePackages(): Promise<InstalledPackage[]> {
     const k = key(kind, slug);
     if (!latestBySlug.has(k)) {
       try {
-        const entry = await lookupCatalogEntry(row.adapter.catalogKind, slug);
+        const entry = isSystemSkillSource(row.source)
+          ? await shippedEntry(slug)
+          : await lookupCatalogEntry(row.adapter.catalogKind, slug);
         latestBySlug.set(k, {
           version: entry?.version ?? null,
           name: entry?.name ?? null,

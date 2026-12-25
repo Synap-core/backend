@@ -39,6 +39,7 @@ import {
   planImportIdentities,
   planNameMatchedTextUpdates,
   summarizeIdentities,
+  type ImportIdentityPlan,
   type ImportIdentitiesSummary,
   type NameMatchedFile,
   type NameMatchTextPlan,
@@ -62,10 +63,11 @@ import {
   settleReimportRelations,
   matchedNoteIds,
   settleAgainstPod,
+  mentionExisting,
+  foldSameRecordRows,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
-  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
@@ -170,6 +172,17 @@ interface SupersededPending {
   notWithdrawn: Array<{ proposalId: string; reason: string }>;
 }
 
+/** A vault (markdown) import: it has projects and views of its own. */
+const isVaultSource = (source: string): boolean =>
+  source === "markdown" || source === "obsidian";
+
+/** The source its records carry and its lists filter on, else null. */
+const vaultSourceKey = (input: {
+  source: string;
+  sourceRootId?: string;
+}): string | null =>
+  isVaultSource(input.source) ? (input.sourceRootId ?? null) : null;
+
 /**
  * Who each row of a run IS (`planImportIdentities`), plus what the folder
  * notes and the quality report need from it: the row each folded row became,
@@ -187,7 +200,9 @@ async function planRunIdentities(
   operations: CompositeProposalOperation[],
   sourceByRef: ReadonlyMap<string, string>,
   /** The run's file hashes, when it names a source root (a moved file). */
-  fileHashByPath: ReadonlyMap<string, string> | undefined
+  fileHashByPath: ReadonlyMap<string, string> | undefined,
+  /** A vault run's source, when it names one (`vaultSourceKey`). */
+  sourceKey: string | null
 ) {
   const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
@@ -196,6 +211,7 @@ async function planRunIdentities(
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
     fileHashByPath,
+    ...(sourceKey ? { sourceKey } : {}),
     ...lookup,
   });
   const keptRefs = new Set(
@@ -284,6 +300,8 @@ async function readNameMatchedText(
  * around them (`settleAgainstPod`): a record drawn before is linked, not made
  * again, and an edge it has is not filed again. A record now linked loses what
  * was said of the one to be made (`changedBy`, its identity verb), in place.
+ * Then each pod record gets one row (`foldSameRecordRows`); a dropped row
+ * leaves the identity plan too, and `identities` is summed again.
  */
 async function settleAgainstMatchedRecords(
   userId: string,
@@ -292,28 +310,49 @@ async function settleAgainstMatchedRecords(
   made: {
     changedBy?: ImportChangedBy;
     identityResolutionByRef: Record<string, unknown>;
+    identityPlan?: ImportIdentityPlan;
   }
 ): Promise<{
   operations: CompositeProposalOperation[];
   stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
+  /** Set only when rows were folded. */
+  identities?: ImportIdentitiesSummary;
 }> {
-  const entityIds = matchedNoteIds(operations, new Set(noteRefs));
-  if (entityIds.length === 0) return { operations, stats: {} };
-  const settled = settleAgainstPod(
-    operations,
-    await readMatchedRecordEdges({ userId, entityIds }),
-    variantTitleKey
-  );
+  const notes = new Set(noteRefs);
+  const oneRowEach = (ops: CompositeProposalOperation[]) => {
+    const { operations, folded } = foldSameRecordRows(ops, notes);
+    for (const ref of folded.keys()) {
+      delete made.changedBy?.[ref];
+      delete made.identityResolutionByRef[ref];
+    }
+    const plan = made.identityPlan;
+    if (!plan || folded.size === 0) return { operations };
+    const stays = (d: { ref: string }) => !folded.has(d.ref);
+    plan.linkedBySignal = plan.linkedBySignal.filter(stays);
+    plan.matchedByName = plan.matchedByName.filter(stays);
+    return { operations, identities: summarizeIdentities(plan) };
+  };
+  const entityIds = matchedNoteIds(operations, notes);
+  if (entityIds.length === 0)
+    return { ...oneRowEach(mentionExisting(operations)), stats: {} };
+  const pod = await readMatchedRecordEdges({ userId, entityIds });
+  const settled = settleAgainstPod(operations, pod, variantTitleKey);
   for (const ref of settled.linkedRefs) {
     delete made.changedBy?.[ref];
     delete made.identityResolutionByRef[ref];
   }
+  // Counted by older record: several drawn rows may be the same one.
+  const drawnBeforeLinked = new Set(
+    settled.operations.flatMap((o) =>
+      o.op === "create_entity" && o.ref && settled.linkedRefs.has(o.ref)
+        ? [o.existingEntityId]
+        : []
+    )
+  ).size;
   return {
-    operations: settled.operations,
+    ...oneRowEach(mentionExisting(settled.operations, pod.edges)),
     stats: {
-      ...(settled.linkedRefs.size > 0
-        ? { drawnBeforeLinked: settled.linkedRefs.size }
-        : {}),
+      ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
       ...(settled.existingEdgesSkipped > 0
         ? { existingEdgesSkipped: settled.existingEdgesSkipped }
         : {}),
@@ -814,7 +853,7 @@ export class ImportOrchestrator {
     dispositions: Record<string, ProposalItemDisposition>;
   }> {
     const none = { operations: ops, structure: null, dispositions: {} };
-    if (args.source !== "markdown" && args.source !== "obsidian") return none;
+    if (!isVaultSource(args.source)) return none;
     if (!ops.some((o) => o.op === "create_entity")) return none;
     const context = await readVaultStructureContext({
       userId: args.userId,
@@ -1067,7 +1106,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
-      plan: { moved: ReadonlyArray<ReimportMovedRow> };
+      plan: ImportIdentityPlan;
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -1162,7 +1201,8 @@ export class ImportOrchestrator {
                 it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
               )
             ),
-            root ? fileHashesOf(input.items) : undefined
+            root ? fileHashesOf(input.items) : undefined,
+            vaultSourceKey(input)
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -1275,7 +1315,8 @@ export class ImportOrchestrator {
         this.ctx,
         graphOps,
         fileByRef,
-        root ? fileHashesOf(input.items) : undefined
+        root ? fileHashesOf(input.items) : undefined,
+        vaultSourceKey(input)
       );
       const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
@@ -1351,9 +1392,11 @@ export class ImportOrchestrator {
       {
         changedBy: stats.changedBy as ImportChangedBy | undefined,
         identityResolutionByRef: proposedIdentityResolutionByRef,
+        identityPlan: runFolds?.plan,
       }
     );
     operations = matched.operations;
+    identities = matched.identities ?? identities;
     stats = { ...stats, ...matched.stats };
     const vault = await ImportOrchestrator.withVaultStructure(
       operations ?? [],
@@ -2529,9 +2572,10 @@ export class ImportOrchestrator {
             : []
         )
       ),
-      root ? fileHashesOf(input.items) : undefined
+      root ? fileHashesOf(input.items) : undefined,
+      vaultSourceKey(input)
     );
-    const baseIdentities = summarizeIdentities(ids.plan);
+    let baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
     operations.length = 0;
     operations.push(...ids.plan.operations);
@@ -2583,10 +2627,15 @@ export class ImportOrchestrator {
       userId,
       [...operations],
       items.map((_, i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`),
-      { changedBy, identityResolutionByRef: proposedIdentityResolutionByRef }
+      {
+        changedBy,
+        identityResolutionByRef: proposedIdentityResolutionByRef,
+        identityPlan: ids.plan,
+      }
     );
     operations.length = 0;
     for (const op of matched.operations) operations.push(op);
+    baseIdentities = matched.identities ?? baseIdentities;
     const vault = await ImportOrchestrator.withVaultStructure([...operations], {
       userId,
       source: input.source,

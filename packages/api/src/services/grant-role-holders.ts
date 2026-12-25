@@ -205,8 +205,14 @@ export async function listGrantRoleHolders(args: {
   viaAgent?: boolean;
   roleId?: string;
   now?: Date;
+  /** Read a stored role's holders as if it still gave this (`reapply`). */
+  asOf?: RoleAsOf;
 }): Promise<GrantRoleHoldersResult> {
-  const { admin, roles } = await readRoleHolders(args.viewerId, args.now);
+  const { admin, roles } = await readRoleHolders(
+    args.viewerId,
+    args.now,
+    args.asOf
+  );
   return {
     canManage: admin && !args.viaAgent,
     scope: admin ? "pod" : "mine",
@@ -214,10 +220,17 @@ export async function listGrantRoleHolders(args: {
   };
 }
 
+/** A stored role as it was before an edit (roles keep no history). */
+export interface RoleAsOf {
+  readonly roleId: string;
+  readonly grant: Shape;
+}
+
 /** The ONE derivation: every role the viewer sees and how each holder holds it. */
 async function readRoleHolders(
   viewerId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  asOf?: RoleAsOf
 ): Promise<{
   admin: boolean;
   roles: RoleHolders[];
@@ -228,7 +241,20 @@ async function readRoleHolders(
     isPodAdmin(viewerId),
     new GrantRoleRepository(db).listVisible(viewerId),
   ]);
-  const stored = storedRows.map(storedRole);
+  const stored = storedRows.map((r) => {
+    const role = storedRole(r);
+    return asOf?.roleId === r.id
+      ? {
+          ...role,
+          grant: {
+            permissions: [...asOf.grant.permissions],
+            workspaceIds: pinned(asOf.grant.workspaceIds),
+            projectIds: pinned(asOf.grant.projectIds),
+            entityIds: pinned(asOf.grant.entityIds),
+          },
+        }
+      : role;
+  });
   const presetOf = new Map(GRANT_PRESETS.map((p) => [p.id, p]));
   const storedOf = new Map(stored.map((r) => [r.id, r]));
 

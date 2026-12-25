@@ -78,8 +78,8 @@ const WRITER = /\.(?:update|insert)\(\s*(?:schema\.)?workspaces\s*\)/g;
  */
 const CLASSIFIED: Record<string, { sites: number; why: string }> = {
   "packages/database/src/repositories/workspace-repository.ts": {
-    sites: 8,
-    why: "THE door: create/update/mergeSettings strip the key (update carries the stored value over); setExposurePolicy is the one writer; dropPrimarySurfaceMirror is a jsonb_set that removes the layout `primarySurface` key; setHealthIgnore is a jsonb_set on the fixed `healthIgnores` key; setIdentityIcon is a jsonb_set on the fixed `identity` key; replaceSpaceBrief is `settings || {onboarding, onboardingSeed}` (fixed code-literal keys, never the policy).",
+    sites: 10,
+    why: "THE door: create/update/mergeSettings strip the key (update carries the stored value over); setExposurePolicy is the one writer; dropPrimarySurfaceMirror is a jsonb_set that removes the layout `primarySurface` key; setHealthIgnore is a jsonb_set on the fixed `healthIgnores` key; setIdentityIcon is a jsonb_set on the fixed `identity` key; replaceSpaceBrief is `settings || {onboarding, onboardingSeed}` (fixed code-literal keys, never the policy); mergeDelivery is `settings || {deliveryPreferences, deliveryTargets}` and claimFirstDeliveryPost `settings || {deliveryFirstPosts}` (fixed keys).",
   },
   // Key-targeted SQL: `settings || '{<fixed key>: …}'` or jsonb_set on a
   // fixed path — the key written is a code literal, never the policy.
@@ -132,6 +132,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "settings || {template + its legacy mirror keys} (minus retired mirror keys)",
   },
+  "packages/api/src/services/package-updates/update-halves.ts": {
+    sites: 2,
+    why: "jsonb_set on updateParts, in one statement; and keys of updateParts and updateNotices removed",
+  },
   "packages/api/src/services/package-updates/space-update-notices.ts": {
     sites: 1,
     why: "jsonb_set on updateNotices, in one statement (two syncs at once both keep theirs)",
@@ -139,6 +143,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
   "packages/database/src/utils/template-given.ts": {
     sites: 1,
     why: "jsonb_set on templateGiven, under the row's lock (the record is computed from the stored one, so mergeSettings would lose a concurrent pass)",
+  },
+  "packages/api/src/services/package-updates/space-template-choice.ts": {
+    sites: 1,
+    why: "no settings (provisioning_proposal_id column only)",
   },
   "packages/api/src/services/template-apply/base-defaults.ts": {
     sites: 1,
@@ -240,7 +248,7 @@ describe("settings.exposurePolicy — one writer", () => {
     expect([..."db.update(workspaces)".matchAll(WRITER)]).toHaveLength(1);
     expect(
       found.get("packages/database/src/repositories/workspace-repository.ts")
-    ).toBe(8);
+    ).toBe(10);
   });
 
   it("every workspaces-row writer is classified, with its exact site count", () => {

@@ -9,6 +9,9 @@ import {
   INTAKE_TYPE_ALIASES,
   resolveIntakeType,
   intakeTypeKeys,
+  declaredRecordKinds,
+  recordIntakeKey,
+  recordKindOfIntakeKey,
 } from "./intake-types.js";
 
 describe("INTAKE_TYPES", () => {
@@ -32,7 +35,9 @@ describe("INTAKE_TYPES", () => {
       expect(VIEW_BY_KEY[t.look], `${t.key} look ${t.look}`).toBeDefined();
       expect(t.arrival.length).toBeGreaterThan(0);
       // An observation is a fact on the event log: no record of a profile.
-      if (t.shape === "observation/fact") expect(t.landsAs).toEqual([]);
+      // A declared record's kind is data on the declaration, not on the list.
+      if (t.shape === "observation/fact" || t.shape === "record/declared")
+        expect(t.landsAs).toEqual([]);
       else expect(t.landsAs.length).toBeGreaterThan(0);
     }
   });
@@ -74,5 +79,49 @@ describe("resolveIntakeType", () => {
     expect(intakeTypeKeys("mail")).toEqual(["mail", "email.thread"]);
     expect(intakeTypeKeys("event")).toEqual(["event"]);
     expect(intakeTypeKeys("unknown")).toEqual(["unknown"]);
+  });
+});
+
+describe("declared records (`record.<kind slug>`)", () => {
+  it("one list member, however many kinds a tool brings", () => {
+    expect(
+      INTAKE_TYPES.filter((t) => t.shape === "record/declared")
+    ).toHaveLength(1);
+    expect(resolveIntakeType("record.playlist")).toBe("record");
+    expect(resolveIntakeType("record.track")).toBe("record");
+    expect(resolveIntakeType("record")).toBe("record");
+  });
+
+  it("names the kind from the key alone", () => {
+    expect(recordIntakeKey("playlist")).toBe("record.playlist");
+    expect(recordKindOfIntakeKey("record.playlist")).toBe("playlist");
+    expect(recordKindOfIntakeKey("record.my-kind_2")).toBe("my-kind_2");
+    expect(
+      declaredRecordKinds([
+        "event",
+        "record.playlist",
+        "record.track",
+        "record.playlist",
+      ])
+    ).toEqual(["playlist", "track"]);
+  });
+
+  it("refuses a key that names no safe kind slug", () => {
+    for (const bad of [
+      "record.",
+      "record.Playlist",
+      "record.a.b",
+      "record.__proto__",
+      "record.constructor.x",
+      "record. x",
+      "records.playlist",
+    ]) {
+      expect(recordKindOfIntakeKey(bad), bad).toBeUndefined();
+      expect(resolveIntakeType(bad), bad).toBeUndefined();
+    }
+  });
+
+  it("a record key shares no row with another key of the type", () => {
+    expect(intakeTypeKeys("record.playlist")).toEqual(["record.playlist"]);
   });
 });

@@ -34,6 +34,25 @@ export const BOARD_PLACE_MAX_NEW_CELLS = 100;
 /** Largest serialized request body the doors take (bytes). */
 export const BOARD_PLACE_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
+// ── Image pieces ────────────────────────────────────────────────────────────
+// A STORED FILE is placed as the file entity's card (`entityCard`): each
+// viewer reads it through their own access, its still drawn by the board's
+// one media door; nothing is copied. An inline SVG is tldraw's own `image`
+// shape over an `asset` record whose source is a `data:` URL (drawn as an
+// `<img>`: no script runs, nothing is fetched).
+
+/** Longest SVG an image piece carries (chars). */
+export const BOARD_SVG_MAX_CHARS = 100_000;
+/** Most SVG one call copies onto the board (bytes). */
+export const BOARD_IMAGE_CALL_MAX_BYTES = 1024 * 1024;
+/** The stored-file types an image piece takes (the board's own drop rule). */
+export const BOARD_IMAGE_FILE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+
 /** Props that point at something else: set when a shape is placed, never
  * patched (placing a new shape is the way to point elsewhere). */
 export const BOARD_REFERENCE_PROP_KEYS = [
@@ -178,6 +197,38 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     url: z.string().url().max(2048),
     title: title.optional(),
   }),
+  z.object({
+    /**
+     * A picture: EITHER a stored file the caller can read (`fileId`: the
+     * file entity's id; PNG, JPEG, GIF or WebP), placed as its file card, OR
+     * an `svg` (no script, no event handler, no outside reference; at most
+     * `BOARD_SVG_MAX_CHARS`), copied onto the board as tldraw's `image`
+     * shape. Exactly one of the two.
+     */
+    kind: z.literal("image"),
+    fileId: z.string().uuid().optional(),
+    svg: z.string().min(1).max(BOARD_SVG_MAX_CHARS).optional(),
+    /** The picture's name (its alt text); default the file's name. */
+    title: title.optional(),
+  }),
+  z.object({
+    /**
+     * A card of another board the caller can read (`boardCard` shape: its
+     * name and live counts; a double-click opens it). Never its canvas.
+     */
+    kind: z.literal("board"),
+    viewId: z.string().uuid(),
+    title: title.optional(),
+  }),
+  z.object({
+    /**
+     * A card of a document the caller can read: a `cell` shape drawn by the
+     * `document` cell (`cellProps.documentId`). Its title is the document's.
+     */
+    kind: z.literal("document"),
+    documentId: z.string().uuid(),
+    title: title.nullable().optional(),
+  }),
 ]);
 export type BoardResourceRef = z.infer<typeof BoardResourceRefSchema>;
 
@@ -203,10 +254,17 @@ export const BoardShapeUpdateSchema = z.object({
 });
 export type BoardShapeUpdate = z.infer<typeof BoardShapeUpdateSchema>;
 
+/** Why an image piece was refused for naming no source, or two. */
+export const BOARD_IMAGE_ONE_SOURCE_MESSAGE =
+  "An image piece names exactly one source: `fileId` (a stored file) or `svg`.";
+
 /** The most a single call may create, change or remove (each). */
 export const BOARD_PLACE_LIMIT = 50;
 
-/** Cells a resource list creates (entity, view and cellInstance create none). */
+/**
+ * Cells a resource list creates (entity, view, cellInstance, image and
+ * document create none).
+ */
 export function placementCellCount(
   resources: ReadonlyArray<{ kind: string; slides?: unknown[] }>
 ): number {
@@ -215,7 +273,12 @@ export function placementCellCount(
       n +
       (r.kind === "artboard-deck"
         ? (r.slides?.length ?? 0)
-        : r.kind === "entity" || r.kind === "view" || r.kind === "cellInstance"
+        : r.kind === "entity" ||
+            r.kind === "view" ||
+            r.kind === "cellInstance" ||
+            r.kind === "image" ||
+            r.kind === "document" ||
+            r.kind === "board"
           ? 0
           : 1),
     0
@@ -266,6 +329,18 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
       path: ["options"],
       message:
         "options.x and options.y go together: the anchor is a point (the CENTRE of the first shape). Send both, or neither to place to the right of what the board holds.",
+    }
+  )
+  .refine(
+    (r) =>
+      (r.resources ?? []).every(
+        (x) =>
+          x.kind !== "image" ||
+          (x.fileId === undefined) !== (x.svg === undefined)
+      ),
+    {
+      path: ["resources"],
+      message: BOARD_IMAGE_ONE_SOURCE_MESSAGE,
     }
   )
   .refine(
@@ -358,5 +433,11 @@ export const BOARD_PLACE_FAILURES = {
    * `@synap-core/types/embed-url`): not https, a stored file, the pod itself.
    */
   embed_refused: 400,
+  /**
+   * An image piece the board cannot take: an SVG with a script, an event
+   * handler or an outside reference, or too much SVG in one call; a stored
+   * file that is not a PNG, JPEG, GIF or WebP, or is in the trash.
+   */
+  image_refused: 400,
 } as const;
 export type BoardPlaceFailure = keyof typeof BOARD_PLACE_FAILURES;
