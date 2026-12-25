@@ -152,6 +152,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { advanceSessionStage } from "../advance-stage.js";
 import { updateFocusSession } from "../update-session.js";
 import {
+  stageReopensSubject,
   writeGatePassStatuses,
   writeStageReachedStatus,
 } from "../stage-subject-status.js";
@@ -444,10 +445,14 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect(status).toBe("In Draft");
   });
 
-  it("a person passed the gate of the step that reopens it: it is their word", async () => {
+  it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
     const post = await seedPost("Published");
     const session = await runOn(post, "rework", [], CHASE);
-    const pass = (personsWord?: boolean) =>
+    const reopens = await stageReopensSubject({ session, stage: "rework" });
+    expect(reopens).toMatchObject({ from: "Published", to: "In Draft" });
+    expect(reopens!.label).toBe("Published → In Draft");
+    expect(await stageReopensSubject({ session, stage: "publish" })).toBeNull();
+    const pass = (personsWord?: { saidReopens: unknown }) =>
       writeGatePassStatuses({
         session,
         gatedStage: "rework",
@@ -459,7 +464,15 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect((await pass()).entered).toMatchObject({
       reason: "subject_finished",
     });
-    expect((await pass(true)).entered).toMatchObject({ status: "written" });
+    // The request said nothing, or another status (finished since it was filed).
+    for (const saidReopens of [null, { ...reopens, from: "Archived" }]) {
+      expect((await pass({ saidReopens })).entered).toMatchObject({
+        reason: "subject_finished",
+      });
+    }
+    expect((await pass({ saidReopens: reopens })).entered).toMatchObject({
+      status: "written",
+    });
     expect(await statusOf(post)).toBe("In Draft");
   });
 });

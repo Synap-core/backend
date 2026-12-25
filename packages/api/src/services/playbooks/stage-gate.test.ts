@@ -94,6 +94,14 @@ vi.mock("../../utils/event-backed-proposal.js", () => ({
 /** What the mocked `evaluateSession` returns, and every call it received. */
 let evaluation: Record<string, unknown> = {};
 const evaluateCalls: Array<Record<string, unknown>> = [];
+// What a stage reopens is proven on PGlite (stage-on-approved.pglite.test.ts).
+vi.mock("../focus-sessions/stage-subject-status.js", () => ({
+  stageReopensSubject: async ({ stage }: { stage: string }) => ({
+    from: "paid",
+    to: stage,
+    label: `Paid → ${stage}`,
+  }),
+}));
 vi.mock("../focus-sessions/evaluations/evaluate.js", () => ({
   evaluateSession: async (input: Record<string, unknown>) => {
     evaluateCalls.push(input);
@@ -206,6 +214,41 @@ describe("applyStageGateOnAdvance", () => {
     expect(data.playbookRunId).toBe(RUN_ID);
     expect(data.fromStage).toBe("build");
     expect(String(call.summary)).toContain("Review");
+  });
+
+  it("the request says what a yes and a no reopen, in its name and its reason", async () => {
+    const file = async (subjectEntityId?: string) => {
+      proposalCalls.length = 0;
+      runRow = {
+        id: RUN_ID,
+        definitionSnapshot: {
+          stages: [UNGATED, { ...GATED, onFail: { toStage: "build" } }],
+        },
+      };
+      await applyStageGateOnAdvance({
+        sessionId: SESSION_ID,
+        userId: "human-1",
+        playbookId: PLAYBOOK_ID,
+        subjectEntityId,
+        toStage: "review",
+        fromStage: "build",
+      });
+      return proposalCalls[0]!.data as Record<string, unknown>;
+    };
+    const said = await file("entity-1");
+    expect(said.reasoning).toBe(
+      "Your yes also reopens it: Paid → review. A no reopens it: Paid → build."
+    );
+    expect(said.targetName).toMatch(/\(also reopens it: Paid → review\)$/);
+    expect(said).toMatchObject({
+      reopens: { from: "paid", to: "review" },
+      refusalReopens: { from: "paid", to: "build" },
+    });
+
+    const plain = await file();
+    expect(plain).not.toHaveProperty("reopens");
+    expect(plain).not.toHaveProperty("reasoning");
+    expect(plain.targetName).toBe("Review");
   });
 
   it("reports paused:false when the session was not active — no invented pause", async () => {

@@ -73,6 +73,7 @@ import {
   readStageOutcomes,
   type StageOutcomesInput,
 } from "../focus-sessions/stage-outputs-approved.js";
+import type { StageReopens } from "../focus-sessions/stage-subject-status.js";
 import { trackRepository } from "../tracks/track-repo.js";
 
 const logger = createLogger({ module: "stage-gate" });
@@ -81,6 +82,13 @@ const logger = createLogger({ module: "stage-gate" });
 export const STAGE_GATE_TARGET_TYPE = "focus_session";
 /** A TRACK's stage gate (0272) targets the track — executor `track/playbook.stage_gate`. */
 export const TRACK_STAGE_GATE_TARGET_TYPE = "track";
+
+/** What an answer reopens (`StageReopens`), as the request stores it. */
+const StageReopensSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  label: z.string().min(1),
+});
 
 /**
  * The proposal `data` payload. Validated at the door for the same reason the
@@ -113,6 +121,10 @@ export const StageGatePayloadSchema = z
      * a viewer who may not read the session (`session-content-redaction.ts`).
      */
     targetName: z.string().min(1).max(600).optional(),
+    /** A yes takes the finished subject to this open status. */
+    reopens: StageReopensSchema.optional(),
+    /** A no sends the run back to a step that does (the stage's `onFail`). */
+    refusalReopens: StageReopensSchema.optional(),
   })
   .refine((p) => !!p.sessionId !== !!p.trackId, {
     message: "A stage gate names exactly one subject: sessionId or trackId",
@@ -259,6 +271,11 @@ export interface StageGateSubject {
    * none.
    */
   thingName?(): Promise<string | null>;
+  /**
+   * Would entering this stage take the thing out of a finished status? The
+   * human gate's request says so, for its yes and for its no.
+   */
+  reopens?(stage: string): Promise<StageReopens | null>;
   /** Where the human-gate proposal points. */
   proposal: {
     targetType: string;
@@ -352,6 +369,22 @@ async function openStageGate(
   playbookRunId: string | null
 ): Promise<OpenStageGateResult> {
   const proposalType = stageGateProposalType(gate);
+  // What each answer reopens. Unreadable ⇒ not said, and then not done: the
+  // answer covers only what the request shows.
+  const reopensBy = async (key: string | null | undefined) => {
+    if (!key || !subject.reopens) return null;
+    try {
+      return await subject.reopens(key);
+    } catch (err) {
+      logger.warn(
+        { err, subjectId: subject.id, stageKey: key },
+        "could not read what the gate's answer reopens; the request says nothing"
+      );
+      return null;
+    }
+  };
+  const reopens = await reopensBy(stage.key);
+  const refusalReopens = await reopensBy(stage.onFail?.toStage);
 
   const payload = StageGatePayloadSchema.parse({
     ...(subject.kind === "session"
@@ -365,11 +398,18 @@ async function openStageGate(
       : {}),
     ...(playbookRunId ? { playbookRunId } : {}),
     fromStage: input.fromStage ?? null,
-    targetName: stageGateName(
+    // In the name too: a list row and a phone show only that.
+    targetName: `${stageGateName(
       stage.name,
       subject.thingName ? await subject.thingName() : null
-    ),
+    )}${reopens ? ` (also reopens it: ${reopens.label})` : ""}`,
+    ...(reopens ? { reopens } : {}),
+    ...(refusalReopens ? { refusalReopens } : {}),
   });
+  const says = [
+    ...(reopens ? [`Your yes also reopens it: ${reopens.label}.`] : []),
+    ...(refusalReopens ? [`A no reopens it: ${refusalReopens.label}.`] : []),
+  ].join(" ");
 
   const paused = await subject.pause({
     on: "decision",
@@ -399,6 +439,7 @@ async function openStageGate(
       // What `derivePresentation` branches on in the clients — without it a
       // `focus_session` target with no `goal` renders a blank session card.
       changeType: "stage_gate",
+      ...(says ? { reasoning: says } : {}),
       source: "agent",
       sourceId: input.agentUserId ?? input.userId,
       summary,
@@ -662,6 +703,20 @@ export function sessionGateSubject(
         .where(eq(entities.id, params.subjectEntityId))
         .limit(1);
       return row?.title ?? null;
+    },
+    async reopens(stage) {
+      if (!params.subjectEntityId) return null;
+      const { stageReopensSubject } =
+        await import("../focus-sessions/stage-subject-status.js");
+      return stageReopensSubject({
+        session: {
+          id: params.sessionId,
+          playbookId: params.playbookId ?? null,
+          subjectEntityId: params.subjectEntityId,
+          workspaceId: params.workspaceId ?? null,
+        },
+        stage,
+      });
     },
     async checkFailing(fromStage) {
       const { evaluateSession } =

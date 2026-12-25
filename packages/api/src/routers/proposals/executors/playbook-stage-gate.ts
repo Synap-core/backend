@@ -129,6 +129,7 @@ export function registerPlaybookStageGateExecutors(): void {
       const gateData = proposal.data as {
         stageKey?: unknown;
         fromStage?: unknown;
+        reopens?: unknown;
       } | null;
       const gatedStage = gateData?.stageKey;
       if (
@@ -144,7 +145,8 @@ export function registerPlaybookStageGateExecutors(): void {
           fromStage:
             typeof gateData?.fromStage === "string" ? gateData.fromStage : null,
           userId,
-          personsWord: true,
+          // Their yes covers what the request showed them, no more.
+          personsWord: { saidReopens: gateData?.reopens ?? null },
         });
         // The gate passed: the stage now RUNS — the stage runner hands it to
         // whoever works it (`enterStage`, never throws).

@@ -465,13 +465,20 @@ describe("rejected human gate → onFail", () => {
   });
 
   it("says a PERSON refused it; a proposal an agent took back is nobody's word", async () => {
-    for (const [reviewedBy, says] of [
-      ["owner-1", true],
-      [null, undefined],
+    const refusalReopens = { from: "paid", to: "draft", label: "Paid → Draft" };
+    for (const [reviewedBy, said, says] of [
+      ["owner-1", { refusalReopens }, true],
+      // The request did not say a no reopens it: no word for that.
+      ["owner-1", {}, undefined],
+      [null, { refusalReopens }, undefined],
     ] as const) {
       h.advances.length = 0;
       gate("publish");
-      h.proposal = { ...h.proposal!, reviewedBy };
+      h.proposal = {
+        ...h.proposal!,
+        reviewedBy,
+        data: { ...(h.proposal!.data as object), ...said },
+      };
       h.sessions = [session("publish", { status: "paused" })];
       await syncProcessOnEvent(proposalMoved("prop-1", "pending", "rejected"));
       expect(h.advances).toHaveLength(1);
