@@ -238,7 +238,11 @@ async function session(
  * A worker on the goal, as the rule door stamps it: the goal's own playbook
  * when it was started from a template (such a goal has no method).
  */
-const worker = (trackId: string, playbookId: string, projectId = PROJECT) =>
+const worker = (
+  trackId: string,
+  playbookId: string,
+  projectId: string = PROJECT
+) =>
   q(
     `insert into skills (id, user_id, name, category, metadata) values ($1, $2, 'rule', 'rule', $3::jsonb)`,
     [
