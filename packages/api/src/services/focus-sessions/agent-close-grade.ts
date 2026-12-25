@@ -11,7 +11,9 @@
  *   - a run the POD works itself: every one, optional too, as when it ends by
  *     itself. A goal's check on a run is optional, so leaving those out would
  *     stop the goals these runs move;
- *   - a run an outside agent works: the required ones.
+ *   - a run an outside agent works: the required ones, and the checks of its
+ *     goal it was started for (`goalCriterionKeys`, marked `fromGoal`): they
+ *     were named on purpose, and nothing else lets its work move the goal.
  * Never the person's check, never a counted or
  * capability one (this grading has no agent, see `grade-ended-run.ts`). A check
  * the judge could not grade before has its own retry (`held-grade.ts`).
@@ -66,7 +68,12 @@ export async function judgedAtAgentClose(
     ? null
     : await podRunStatus(session);
   const byPod = !!status && status !== "failed" && status !== "cancelled";
-  const left = open.filter((c) => byPod || isCriterionRequired(c));
+  const left = open.filter(
+    (c) =>
+      byPod ||
+      isCriterionRequired(c) ||
+      (!!c.fromGoal && c.fromGoal === session.trackId)
+  );
   if (left.length === 0) return [];
   const { criteriaNotReached } = await import("./evaluations/evaluate.js");
   // Read as open: a stage the session never entered has no work to grade.

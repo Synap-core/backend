@@ -477,8 +477,8 @@ describe("a session an agent closes itself", () => {
   // The pod's own run, closed by its agent: said and done must be one list. An
   // optional check is graded as when the run ends by itself: a goal's is one.
   it.each([
-    ["now and later", ["now", "later"], [["now", "goals"]]],
-    ["later alone", ["later"], [["goals"]]],
+    ["now and later", ["now", "later"], [["now", "extra", "goals"]]],
+    ["later alone", ["later"], [["extra", "goals"]]],
   ])("on a run the pod works itself too: %s", async (_name, keys, asked) => {
     const stageOf = { now: "research", later: "pursue" } as const;
     const id = await run(
@@ -490,6 +490,7 @@ describe("a session an agent closes itself", () => {
           ...keys.map((k) =>
             judged(k, { stageKey: stageOf[k as keyof typeof stageOf] })
           ),
+          judged("extra", { required: false }),
           judged("goals", { required: false, fromGoal: GOAL }),
         ],
         trackId: GOAL,
@@ -511,6 +512,38 @@ describe("a session an agent closes itself", () => {
       `The pod grades these now, once: ${asked[0]!.join(", ")}.`
     );
     expect(await work()).toEqual([id]);
+    expect(h.asked).toEqual(asked);
+  });
+
+  it.each([
+    ["one that named a goal's check", GOAL, ["goals"], [["goals"]]],
+    ["one that named none", GOAL, [], []],
+    ["one whose check is of a goal it left", randomUUID(), ["goals"], []],
+  ])("an outside agent's run: %s", async (_name, trackId, named, asked) => {
+    const id = await run(
+      "completed",
+      AGENT,
+      {},
+      {
+        criteria: [
+          judged("extra", { required: false }),
+          ...named.map((k) => judged(k, { required: false, fromGoal: GOAL })),
+        ],
+        trackId,
+      }
+    );
+    // Nothing required is open, and the agent is still told what is graded.
+    const said = JSON.stringify(
+      await completeFocusSession({
+        sessionId: id,
+        userId: USER,
+        agentUserId: randomUUID(),
+      })
+    );
+    expect(said.includes("The pod grades these now, once: goals.")).toBe(
+      asked.length > 0
+    );
+    await work();
     expect(h.asked).toEqual(asked);
   });
 
