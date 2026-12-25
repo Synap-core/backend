@@ -226,6 +226,17 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
         .split("\n\nThese tools you already have")[0]!
         .split("\n\nTools you already have")[0]!;
       expect(defs.length).toBeGreaterThan(0);
+      // Copied as shown, the example changes nothing: a read, or a call
+      // refused until its required input is filled in.
+      const example = JSON.parse(
+        out.match(/run each as synap_call_tool\((\{.*?\}\})\)\./)![1]!
+      ) as { tool: string };
+      const shown = defs.find((t) => t.name === example.tool)!;
+      expect(
+        shown.annotations?.readOnlyHint === true ||
+          (shown.inputSchema.required ?? []).length > 0,
+        example.tool
+      ).toBe(true);
       // One failed call costs far more than this.
       expect(now.length).toBeLessThanOrEqual(before.length + 300);
     }

@@ -928,6 +928,23 @@ async function unlockToolGroupsForSkill(
   };
 }
 
+/**
+ * The tool the example calls: copied as shown, it must change nothing. A read
+ * that needs an input first, else any read, else a tool with a required input:
+ * its "…" names no kind and no space, so the call is refused as it stands.
+ * (`set_workspace_focus` with nothing CLEARS the focus.)
+ */
+function exampleTool(defs: Tool[]): Tool {
+  const reads = (t: Tool) => t.annotations?.readOnlyHint === true;
+  const asks = (t: Tool) => (t.inputSchema.required ?? []).length > 0;
+  return (
+    defs.find((t) => reads(t) && asks(t)) ??
+    defs.find(reads) ??
+    defs.find(asks) ??
+    defs[0]!
+  );
+}
+
 /** One real `synap_call_tool` call of `tool`: its required inputs, to fill in. */
 function exampleCall(tool: Tool): string {
   const props = (tool.inputSchema.properties ?? {}) as Record<
