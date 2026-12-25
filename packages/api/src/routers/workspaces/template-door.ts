@@ -80,6 +80,7 @@ export interface TrpcTemplateApplyInput {
   targetWorkspaceId?: string;
   identity: ApplyTemplateInput["identity"];
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
+  fromCatalog?: ApplyTemplateInput["fromCatalog"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
   itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
   /** The space's owner, checked by the caller (`package-updates/owner-update.ts`). */
@@ -290,6 +291,7 @@ export async function applyTemplateForTrpc(
       targetWorkspaceId: input.targetWorkspaceId,
       identity,
       catalogVersion: input.catalogVersion,
+      fromCatalog: input.fromCatalog,
       sentDefinition: input.sentDefinition,
       itemChoicesMade: input.itemChoicesMade,
       withinSpace: input.withinSpace,

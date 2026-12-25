@@ -61,7 +61,7 @@ export async function catalogListing(
 }
 
 /** The version the catalog gives THIS pod now, or null when it does not say. */
-async function currentVersion(slug: string): Promise<string | null> {
+export async function currentVersion(slug: string): Promise<string | null> {
   if (officialCatalogEnvOff()) return null;
   const base = officialCatalogUrl().replace(/\/+$/, "");
   try {

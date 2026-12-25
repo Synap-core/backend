@@ -5945,6 +5945,19 @@ export interface TemplateState {
 	 */
 	heldForDataChanges?: string[];
 	heldForDataChangesUnreadable?: true;
+	/**
+	 * Per template (the space's own, each extension), by slug: the version last
+	 * given to this space, and the one the catalog offered at that moment
+	 * (`null` = none). `catalog` is kept only when what was given may be ahead of
+	 * it (a body sent to the pod): then nothing that runs by itself puts that
+	 * catalog version here. Absent = an ordinary install, or an old copy.
+	 * `newer` = the live catalog said so: this pod's copy of it was behind.
+	 */
+	given?: Record<string, {
+		catalog?: string | null;
+		newer?: true;
+		version: string;
+	}>;
 	/** When this state was last written ("" = unknown, a legacy record). */
 	at: string;
 }
@@ -17743,7 +17756,10 @@ export interface PackageUpdatePlan {
 		admin?: "no" | "yes";
 		owner?: "yes";
 	};
-	/** With `forAdmin`: why an update both answered did not finish. */
+	/**
+	 * Why the last update did not finish, in one sentence (the automations that
+	 * are missing by name); with `forAdmin`, why one both answered did not.
+	 */
 	unfinished?: string;
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
@@ -36490,13 +36506,19 @@ export interface TemplateHealth {
 	installedVersion: string | null;
 	latestVersion: string | null;
 	drifted: boolean;
+	/**
+	 * The space was given a version that may be ahead of the catalog's
+	 * (`mayBeOlder`), so the catalog's is not offered as an update. Absent (an
+	 * older pod) = not known to be newer.
+	 */
+	newerThanCatalog?: boolean;
 	/** Catalog standing of the attached template; `null` when not attached. */
 	lifecycle: TemplateLifecycle | null;
 	/** Retired only: the live slug the catalog names as its replacement. */
 	replacedBy: string | null;
 	/** Retired only: the catalog's one-sentence reason. */
 	retiredReason: string | null;
-	/** A plain sentence for `retired` / `unlisted`; `null` otherwise. */
+	/** A plain sentence for `retired` / `unlisted` / newer; `null` otherwise. */
 	lifecycleWarning: string | null;
 }
 /**

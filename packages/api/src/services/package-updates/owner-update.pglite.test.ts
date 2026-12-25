@@ -178,6 +178,9 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { applyWholeUpdateAsPerson } from "./apply-whole.js";
+import { getCatalogChoice, takeCatalogVersion } from "./catalog-choice.js";
+import { leaveAsIsAtStart } from "../template-apply/start-left-as-is.js";
+import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
@@ -932,6 +935,162 @@ describe("the owner of a space accepts its update", () => {
       applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion: "h-1" })
     ).rejects.toThrow("The catalog moved");
     expect(await mine()).toEqual({ fields: [], kinds: [], views: [] });
+  });
+});
+
+describe("a space that may be newer than the catalog: a person chooses the catalog's version", () => {
+  const SENT = { version: "h-sent", catalog: "h-2" };
+  const state = async () =>
+    (
+      await q<{ t: { version: string; given?: Record<string, unknown> } }>(
+        `select settings->'template' as t from workspaces where id = $1`,
+        [MINE]
+      )
+    )[0]!.t;
+  /** What the next start decides, on the state as it is now. */
+  const startLeavesIt = async () => {
+    const now = await state();
+    return leaveAsIsAtStart({
+      workspaceId: MINE,
+      slug: "crm",
+      resolved: { source: "cache", version: "h-2", catalogReached: true },
+      recordedVersion: now.version,
+      state: now as never,
+    });
+  };
+  const untouched = async () => {
+    expect((await state()).given).toEqual({ crm: SENT });
+    expect(await startLeavesIt()).toBe(true);
+  };
+  const by = (userId: string) => ({ userId }) as unknown as Context;
+  const choose = (userId: string, more: object = {}) =>
+    takeCatalogVersion(by(userId), {
+      ...at,
+      expectedVersion: "h-2",
+      acceptItems: [],
+      shownItems: [],
+      ...more,
+    });
+  const makePodAdmin = async (userId: string) => {
+    const pod = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+      [pod, userId]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), pod, userId]
+    );
+  };
+  beforeEach(async () => {
+    await q(
+      `update workspaces set settings = settings || $2::jsonb where id = $1`,
+      [
+        MINE,
+        JSON.stringify({
+          packageVersion: SENT.version,
+          template: {
+            slug: "crm",
+            version: SENT.version,
+            state: "active",
+            given: { crm: SENT },
+          },
+        }),
+      ]
+    );
+  });
+
+  it("the owner of a private space: reads it, says yes, and the space follows the catalog again", async () => {
+    await untouched();
+    expect(await offered()).toBe(false);
+    const read = await getCatalogChoice(by(ANN), at);
+    expect(read.differs).toContain("it may be newer");
+    expect(read.spaces!.map((s) => s.workspaceId)).toEqual([MINE]);
+    expect((await choose(ANN)).status).toBe("applied");
+    expect((await mine()).views).toEqual(["All deals"]);
+    expect(await state()).toMatchObject({
+      version: "h-2",
+      state: "active",
+      given: { crm: { version: "h-2" } },
+    });
+    expect((await state()).given!.crm).not.toHaveProperty("catalog");
+    expect(await startLeavesIt()).toBe(false);
+    await expect(getCatalogChoice(by(ANN), at)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("nobody else: another space's owner, an editor, a pod admin who is not in it, an agent", async () => {
+    await makePodAdmin(BOB);
+    for (const who of [BOB, EVE]) {
+      await expect(getCatalogChoice(by(who), at)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(choose(who)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(
+      runWithActingAgent(randomUUID(), () => choose(ANN))
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await mine()).views).toEqual([]);
+    await untouched();
+  });
+
+  it("refused, or stopped half way: what held the catalog back is still there, and a start leaves the space alone", async () => {
+    await expect(choose(ANN, { expectedVersion: "h-1" })).rejects.toMatchObject(
+      { code: "CONFLICT" }
+    );
+    await untouched();
+    publish(IN_THE_SPACE, {
+      playbooks: [{ name: "Follow up", goalTemplate: "Write back" }],
+    });
+    h.layerTwoFails = "stopped";
+    await choose(ANN).catch(() => undefined);
+    // Its views came: it did stop half way, and is not the catalog's yet.
+    expect((await mine()).views).toEqual(["All deals"]);
+    await untouched();
+    h.layerTwoFails = null;
+    await choose(ANN);
+    expect((await state()).given).toEqual({ crm: { version: "h-2" } });
+  });
+
+  it("a pod admin who may write in it: a change to records not agreed to is refused, and nothing is lost", async () => {
+    await makePodAdmin(ANN);
+    h.pending = [
+      {
+        opKey: "days",
+        description: "Dates become days",
+        affected: 3,
+        destructive: false,
+      },
+    ];
+    await expect(choose(ANN)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect((await mine()).views).toEqual([]);
+    await untouched();
+    expect((await choose(ANN, { acceptDataChanges: ["days"] })).status).toBe(
+      "applied"
+    );
+    expect((await state()).given).toEqual({ crm: { version: "h-2" } });
+  });
+
+  it("part of it is every space's: the owner's yes brings theirs, and a pod admin is asked for the rest", async () => {
+    await makePodAdmin(BOB);
+    publish(FOR_EVERY_SPACE);
+    expect((await listPackageUpdates({ userId: BOB })).parts).toEqual([]);
+    expect((await getCatalogChoice(by(ANN), at)).forAdmin).toContain(
+      'Kind "Invoice", which every space can use'
+    );
+    await choose(ANN);
+    expect((await mine()).views).toEqual(["All deals"]);
+    expect((await state()).version).toBe(SENT.version);
+    // Their part is in: an ordinary update that waits for its other half.
+    expect(await offered()).toBe(true);
+    const [part] = (await listPackageUpdates({ userId: BOB })).parts;
+    expect(
+      await answerAdminPart(as(BOB), { id: part!.id, answer: "yes" })
+    ).toEqual({ outcome: "added" });
+    expect(await state()).toMatchObject({ version: "h-2", state: "active" });
   });
 });
 
