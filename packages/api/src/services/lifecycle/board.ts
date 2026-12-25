@@ -49,7 +49,11 @@ export const boardLensInput = {
   /** A kind (grouped by `entities.status`) or a role (by facet status). */
   profileSlug: z.string().min(1),
   projectId: z.string().uuid().optional(),
-  /** The track's project (L7 will add its enabled workers). */
+  /**
+   * The goal's project (L7 will add its enabled workers). Alone, without
+   * `projectId`, it reads that project across every space the reader may
+   * read, and `workspaceId` is ignored.
+   */
   trackId: z.string().uuid().optional(),
   /** `undefined` → the active workspace header; `null` → pod-wide only. */
   workspaceId: z.string().uuid().nullable().optional(),

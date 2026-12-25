@@ -51,10 +51,13 @@ export const SHARD_PLAN_PATH = join(
 
 /**
  * The full mode's shard counts, each with its own committed plan.
- *   COMMITTED_SHARDS (4, shard-plan.json): a COMMITTED_PLAN change on a PR
- *     or a queue entry, and the fail-safe (`changes` failed: ci.yml `|| 4`).
- *   MAIN_SHARDS (8, shard-plan-8.json): a push to main, develop or a
- *     release branch (ci-changes.mjs shardMatrix). Measured 2026-12-17 on 30
+ *   COMMITTED_SHARDS (4, shard-plan.json): no CI job runs 4 shards since
+ *     2026-12-25 (shard 1, the database suite plus an api slice, outgrew its
+ *     45 min step). The plan still prices cost-sized plans.
+ *   MAIN_SHARDS (8, shard-plan-8.json): every full-mode run (ci-changes.mjs
+ *     shardMatrix): a push to main, develop or a release branch, a
+ *     COMMITTED_PLAN change on a PR or a queue entry, and the fail-safe
+ *     (`changes` failed: ci.yml `|| 8`). Measured 2026-12-17 on 30
  *     green push runs: the 4 shards' Test steps took a median 35.7 / 29.1 /
  *     27.8 / 28.4 min (shard job 41 min, p90 49), the verdict ~51 min after
  *     the push. shard-plan.mjs on 3 of those runs: packages/database runs
@@ -240,8 +243,8 @@ export const SELECTION_BUDGET_SECONDS = 360;
 /**
  * The most shards a PR selection may use. A small selection uses 1 (fewer jobs
  * on the org's concurrency, faster queue); a large one up to this. A merge-queue
- * entry's full tier uses up to QUEUE_MAX_SHARDS (scripts/ci-changes.mjs); main
- * keeps the committed 4-shard plan.
+ * entry's full tier uses up to QUEUE_MAX_SHARDS (scripts/ci-changes.mjs); a
+ * push runs the committed MAIN_SHARDS plan.
  */
 export const SELECTION_MAX_SHARDS = 8;
 /** A package whose selected files cost less than this runs as one item. */

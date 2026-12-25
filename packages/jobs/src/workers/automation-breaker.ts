@@ -69,9 +69,6 @@ import { runFilingOfFlow } from "../utils/run-filing.js";
  */
 export const NEVER_WORKED_FAILURE_LIMIT = 10;
 
-/** Keep the stored sentence readable in a notification body / a table cell. */
-const REASON_MAX = 400;
-
 /**
  * The sentence the run reaper (`automation-run-reaper.ts`) writes on a run it
  * fails. Declared here, not in the reaper, because {@link RUN_NEVER_STARTED}
@@ -129,25 +126,19 @@ export function shouldTripNeverWorkedBreaker(c: BreakerCounters): boolean {
 
 /**
  * THE breaker sentence — in the runs ledger AND as the notification body. One
- * shape for both causes: what happened, the last failure, what to do. The
+ * shape for both causes: what happened, where the cause is, what to do. The
  * object is a RULE and the verb is Resume, the words the Rules page uses.
+ *
+ * Never the last run's error text: that is run content, which follows its
+ * reader's rights on the run, and this sentence is the whole space's.
  */
-function turnedOffMessage(lead: string, reason: string | null): string {
-  const cause = reason?.trim()
-    ? ` Last failure: ${reason.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `Turned off automatically after ${lead}.${cause} Fix it, then resume the rule.`;
+function turnedOffMessage(lead: string): string {
+  return `Turned off automatically after ${lead}. Open its last run to see why, fix it, then resume the rule.`;
 }
 
 /** The sentence the user reads when a rule that never worked is turned off. */
-export function breakerErrorMessage(
-  failureCount: number,
-  reason: string | null
-): string {
-  return turnedOffMessage(
-    `${failureCount} failed runs and no successes`,
-    reason
-  );
+export function breakerErrorMessage(failureCount: number): string {
+  return turnedOffMessage(`${failureCount} failed runs and no successes`);
 }
 
 /**
@@ -165,7 +156,6 @@ export async function tripNeverWorkedBreaker(input: {
   status: string;
   successCount: number;
   failureCount: number;
-  reason: string | null;
 }): Promise<boolean> {
   if (!shouldTripNeverWorkedBreaker(input)) return false;
 
@@ -189,7 +179,7 @@ export async function tripNeverWorkedBreaker(input: {
       id: input.automationId,
       from: "active",
       to: "error",
-      set: { errorMessage: breakerErrorMessage(failureCount, input.reason) },
+      set: { errorMessage: breakerErrorMessage(failureCount) },
       where: drizzleSql`COALESCE(${automations.successCount}, 0) = 0`,
     });
 
@@ -255,10 +245,9 @@ export function shouldTripBrokeAfterWorking(input: {
 }
 
 /** The sentence the user reads when a rule that used to work is turned off. */
-export function brokeAfterWorkingMessage(reason: string | null): string {
+export function brokeAfterWorkingMessage(): string {
   return turnedOffMessage(
-    `${CONSECUTIVE_FAILURE_LIMIT} failed runs in a row (it had worked before)`,
-    reason
+    `${CONSECUTIVE_FAILURE_LIMIT} failed runs in a row (it had worked before)`
   );
 }
 
@@ -273,7 +262,6 @@ export async function tripBrokeAfterWorkingBreaker(input: {
   automationId: string;
   status: string;
   successCount: number;
-  reason: string | null;
 }): Promise<boolean> {
   if (input.status !== "active" || input.successCount === 0) return false;
   try {
@@ -303,7 +291,7 @@ export async function tripBrokeAfterWorkingBreaker(input: {
       id: input.automationId,
       from: "active",
       to: "error",
-      set: { errorMessage: brokeAfterWorkingMessage(input.reason) },
+      set: { errorMessage: brokeAfterWorkingMessage() },
     });
     if (flipped.length === 0) return false;
     logger.error(
@@ -349,10 +337,9 @@ export function shouldTripGoalWorker(input: {
 }
 
 /** The sentence the user reads when a goal's worker is turned off. */
-export function goalWorkerOffMessage(reason: string | null): string {
+export function goalWorkerOffMessage(): string {
   return turnedOffMessage(
-    `${GOAL_WORKER_FAILURE_LIMIT} failed runs in a row (it runs for a goal)`,
-    reason
+    `${GOAL_WORKER_FAILURE_LIMIT} failed runs in a row (it runs for a goal)`
   );
 }
 
@@ -365,7 +352,6 @@ export function goalWorkerOffMessage(reason: string | null): string {
 export async function tripGoalWorkerBreaker(input: {
   automationId: string;
   status: string;
-  reason: string | null;
 }): Promise<boolean> {
   if (input.status !== "active") return false;
   try {
@@ -401,7 +387,7 @@ export async function tripGoalWorkerBreaker(input: {
       id: input.automationId,
       from: "active",
       to: "error",
-      set: { errorMessage: goalWorkerOffMessage(input.reason) },
+      set: { errorMessage: goalWorkerOffMessage() },
     });
     if (flipped.length === 0) return false;
     logger.error(
@@ -509,8 +495,6 @@ export async function settleAutomationRunCounters(input: {
   /** A re-settle: the verdict the run was already counted under. */
   previousStatus?: AutomationRunStatusValue;
   stopReason?: string | null;
-  /** The failure sentence: the breakers' "Last failure". */
-  reason: string | null;
 }): Promise<void> {
   const to = runCounterClass(input.status);
   const from = input.previousStatus
@@ -564,20 +548,17 @@ export async function settleAutomationRunCounters(input: {
       status: stats.status,
       successCount: stats.successCount ?? 0,
       failureCount: stats.failureCount ?? 0,
-      reason: input.reason,
     });
     // …and its other half: a rule that HAS worked and now fails every time.
     await tripBrokeAfterWorkingBreaker({
       automationId: input.automationId,
       status: stats.status,
       successCount: stats.successCount ?? 0,
-      reason: input.reason,
     });
     // A goal's worker stops sooner: 3 failures in a row (decision 7).
     await tripGoalWorkerBreaker({
       automationId: input.automationId,
       status: stats.status,
-      reason: input.reason,
     });
   } catch (err) {
     logger.error(

@@ -129,7 +129,10 @@ declare const GRANT_ACTIONS: readonly [
 export interface GrantScope {
 	/** Permission patterns (see the grammar above). */
 	permissions: readonly string[];
-	/** null/undefined = any workspace the human can reach. */
+	/**
+	 * null/undefined = any workspace the human can reach; `[NO_SPACE_ID]` =
+	 * only the pod place (rows in no space).
+	 */
 	workspaceIds?: readonly string[] | null;
 	/** null/undefined = no project narrowing. */
 	projectIds?: readonly string[] | null;
@@ -230,6 +233,8 @@ export interface KeyAccessLine {
 /** Where a grant (or one request) reaches. */
 export type Place = {
 	readonly kind: "pod";
+} | {
+	readonly kind: "podPlace";
 } | {
 	readonly kind: "unbounded";
 } | {
@@ -445,6 +450,13 @@ export interface AppAccessCeiling {
 		readonly projects: readonly string[];
 		readonly spaces: readonly string[];
 	};
+	/**
+	 * The asked writes that may hold at the POD PLACE (decision 097415a5):
+	 * declared there by the app (`podPlace: true`) AND a pod-place write
+	 * (`isPodPlaceWritePermission`), when the person may give the pod place
+	 * at all. Absent or empty: none (fail closed).
+	 */
+	readonly podPlaceWrites?: readonly string[];
 }
 /** A space as a screen shows it. */
 export interface NamedSpace {
@@ -475,6 +487,8 @@ export interface NamedAppAccess {
 		readonly spaces: "all" | readonly NamedSpace[];
 	};
 	readonly write: {
+		/** The writes that also hold at the pod place (rows in no space). */
+		readonly podPlace?: readonly string[];
 		readonly projects: readonly NamedProject[];
 		readonly spaces: readonly NamedSpace[];
 	};
@@ -483,9 +497,9 @@ export interface NamedAppAccess {
 export interface ReconsentWas {
 	readonly permission: string;
 	readonly place: {
-		/** null for the pod. */
+		/** null for the pod and the pod place. */
 		readonly id: string | null;
-		readonly kind: "pod" | "project" | "space";
+		readonly kind: "pod" | "podPlace" | "project" | "space";
 		readonly name: string;
 	};
 }
@@ -2937,6 +2951,7 @@ declare const AI_FAILURE_CODES: readonly [
 	"rate_limited",
 	"timeout",
 	"circuit_open",
+	"no_ai_service",
 	"entitlement_unavailable",
 	"upstream_error",
 	"bad_request",
@@ -10019,10 +10034,12 @@ export interface AppApprovedRequest {
 	workspaceId: string | null;
 	/**
 	 * The explicit place beside `workspaceId` (access model B, 2 Nov 2026,
-	 * additive): "space" or "pod". Rows written before it carry none; every
-	 * reader parses the place (`parseRequestPlace`) either way.
+	 * additive): "space" or "pod"; "podPlace" (decision 097415a5) for a write
+	 * at the POD PLACE, the rows in no space (`workspaceId` null). Rows written
+	 * before it carry none; every reader parses the place
+	 * (`parseRequestPlace`) either way.
 	 */
-	scope?: "pod" | "space";
+	scope?: "pod" | "podPlace" | "space";
 }
 /**
  * Cell Instances Schema — The Universal Rendering Unit (persisted)
@@ -14771,7 +14788,11 @@ export type ProposalFieldDrift = "changed_since" | "unchanged" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-	/** The removed object's display name, when resolved. */
+	/**
+	 * The removed object's name as it is now, read for this viewer. Absent when
+	 * it cannot be read, or when the request does not delete its own target:
+	 * nobody should approve it from this card.
+	 */
 	name?: string;
 	/** Object-kind token: the entity's profile slug, else the target type. */
 	kind: string;
@@ -15894,6 +15915,15 @@ export interface CompositeCreateTrackOp {
 	/** A goal lives in a project: a `create_project` ref or a real id. */
 	projectRef?: string;
 	projectId?: string;
+	/** A goal template, and the answers to its params: filled in at filing. */
+	playbookId?: string;
+	params?: Record<string, unknown>;
+	/** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+	id?: string;
+	/** Server-stamped with `playbookId`: the template as it was then. */
+	goalOrigin?: Record<string, unknown>;
+	uncertainty?: string;
+	dropConditions?: string[];
 	direction?: string;
 	kpi?: Record<string, unknown>;
 	criteria?: Array<Record<string, unknown>>;
@@ -25551,7 +25581,7 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
 /**
  * A COMMITTED PARTIAL turn — the client-shaped verdict.
  *
@@ -29475,6 +29505,13 @@ export interface AccessAskedItem {
 	kindGroup: OAuthAppKindGroup | null;
 	/** May it hold in All spaces (declared pod-wide AND a pod-wide read)? */
 	allSpaces: boolean;
+	/**
+	 * May it hold at the POD PLACE too (decision 097415a5): declared there by
+	 * the app (`synap_requests[].podPlace`), a pod-place write, and the person
+	 * owns the pod. Absent when not (an app that declares no pod place gets
+	 * exactly the offer it got before).
+	 */
+	podPlace?: true;
 	/** Can the person give it anywhere? false: the "can't give" fold. */
 	offerable: boolean;
 }
@@ -29493,6 +29530,15 @@ export interface AccessPlacesOffer {
 		spaces: NamedSpace[];
 	};
 	write: {
+		/**
+		 * The POD PLACE row, "Your pod (outside any space)" (decision 097415a5):
+		 * the asked writes the person may give there (declared there by the app,
+		 * each a pod-place write, the person the pod's owner), first in the
+		 * "changes things in" picker, UNTICKED by default. Sent back as
+		 * `access.write.podPlace`. Absent when there is none to give (an app that
+		 * declares no pod place, a person who is not the pod's owner).
+		 */
+		podPlace?: string[];
 		projects: NamedProject[];
 		spaces: NamedSpace[];
 		/** Write spaces made from a declared template: the pre-tick ([] = none). */
@@ -33111,6 +33157,18 @@ export interface StartHere {
 		rollupWindowDays: number;
 	} | StartHereUnavailable;
 	/**
+	 * What a person's wish can start: the goal templates the caller may use, as
+	 * "name: what it is for", and how many playbooks. `howTo` names the call
+	 * that finds the one that fits (`services/playbooks/startable.ts`). Absent
+	 * when there is nothing to start.
+	 */
+	couldStart?: {
+		goals: string[];
+		howTo: string;
+		moreGoals?: number;
+		playbooks: number;
+	} | StartHereUnavailable;
+	/**
 	 * Where the PINNED space or project stands (present only when orient is
 	 * pinned): things and work per category, moves this week, the stuck things,
 	 * what waits. See `services/status/status-rollup.ts`.
@@ -34982,6 +35040,33 @@ export type ReactionDo =
  | {
 	effect: "settle_merged_asks";
 }
+/**
+ * A decided proposal settles (api `settle-proposal-effect.ts`): its bell
+ * rows are actioned (THE bell-settle door) and, for an approval, a
+ * rejection or a withdrawal, the room it came from is told (one
+ * `proposal-reviewed-notify` job, its id derived from the move).
+ */
+ | {
+	effect: "settle_proposal";
+}
+/**
+ * The undecided proposals the move made moot are retired, with their
+ * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
+ * leave the bell (api `retire-moot-effect.ts`). Its target is the
+ * thing that moved; the proposals' own door moves them.
+ */
+ | {
+	effect: "retire_moot";
+}
+/**
+ * A declined proposal's import run closes when every proposal of it was
+ * declined, or reaches `commit` when another one was applied (api
+ * `close-declined-import-run-effect.ts`): the run's own rules, through the
+ * close door and the run's stage door.
+ */
+ | {
+	effect: "close_declined_import_run";
+}
 /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
  | {
 	effect: "push_needs_you";
@@ -35083,6 +35168,12 @@ export interface ReactionDeclaration {
 	 * depth (W1 S3): it moves no status, so it cannot extend a chain.
 	 */
 	underChainGuard?: false;
+	/**
+	 * `true`: plumbing with nothing to tell a person about one subject (a rule
+	 * that hears every move). It still runs and is still listed in the rules;
+	 * a subject's status panel leaves it out.
+	 */
+	quiet?: true;
 	/**
 	 * D3: a move into done or lost is PROPOSED unless this says `apply`. The
 	 * reason it is safe to apply goes in `terminalWhy`.
@@ -41928,6 +42019,12 @@ export interface SessionRoomAnswer {
 	sessionId: string | null;
 	cards: RoomCards;
 }
+/** What the caller of an evaluation is told about the criteria held. */
+export interface HeldGradeNotice {
+	criteria: string[];
+	reason: string;
+	next: string;
+}
 export interface CriterionRunOutcome {
 	key: string;
 	/** `recorded` wrote a row; `skipped` wrote nothing and says why. */
@@ -41941,6 +42038,8 @@ export interface CriterionRunOutcome {
 	 * holds the stage instead of sending the run back (`stage-gate.ts`).
 	 */
 	failureClass?: AiFailureClass;
+	/** With `failureClass`: the only AI judge here did the work itself. */
+	noOtherJudge?: true;
 }
 /** A near-goal open session in the same scope — a suggestion, never a block. */
 export interface SessionTwinCandidate {
@@ -42070,7 +42169,10 @@ export type AnswerExpectedOutputResult = {
 	status: "unknown_label";
 } | {
 	status: "already_done";
-} | {
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
 	status: "retired";
 } | {
 	status: "empty_answer";
@@ -47530,6 +47632,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					version: 2;
 					write: {
+						podPlace?: string[] | undefined;
 						projects: string[];
 						spaces: string[];
 					};
@@ -49021,6 +49124,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					version: 2;
 					write: {
+						podPlace?: string[] | undefined;
 						projects: string[];
 						spaces: string[];
 					};
@@ -49790,7 +49894,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 					errorMessage: string | null;
 					id: string;
-					outputSummary: Record<string, unknown> | null;
+					outputSummary: null;
 					pathTaken: RunPathTaken | null;
 					replayOf: string | null;
 					startedAt: Date;
@@ -60114,6 +60218,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				notGraded?: HeldGradeNotice;
 				results: CriterionRunOutcome[];
 				resumed: boolean;
 				status: "evaluated";

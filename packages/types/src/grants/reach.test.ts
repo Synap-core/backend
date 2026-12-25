@@ -7,6 +7,8 @@ import {
   holderOfGrant,
   joinPlaces,
   meetPlaces,
+  NO_SPACE_ID,
+  spacesPlace,
   parsePlace,
   parseRequestPlace,
   placeCovers,
@@ -341,5 +343,149 @@ describe("the doors' helpers", () => {
     expect(() =>
       withAppRequestScope({ permission: "entity.note", workspaceId: null })
     ).toThrow(PlaceError);
+  });
+});
+
+// The pod place (decision 097415a5): a scope whose space list is exactly
+// [NO_SPACE_ID]. A WRITE place, never the pod-wide READ, never a space.
+describe("the pod place", () => {
+  const NIL = NO_SPACE_ID;
+  const podPlace: Place = { kind: "podPlace" };
+  const pod: Place = { kind: "pod" };
+  const anywhere: Place = { kind: "unbounded" };
+  const writes = { permissions: ["view.create"], workspaceIds: [NIL] };
+
+  // Rules out: the marker read as a space, or as "no space" (pod / anywhere).
+  it("parses [NO_SPACE_ID] as the pod place, whoever holds it", () => {
+    for (const holder of ["app", "key", "agent"] as const)
+      expect(parsePlace(writes, holder)).toEqual(podPlace);
+    expect(
+      parsePlace({ ...writes, projectIds: null, entityIds: null }, "app")
+    ).toEqual(podPlace);
+  });
+
+  // Rules out: the pod place mixed into a space list, pinned, or doubled.
+  it.each([
+    ["beside a space", { workspaceIds: [NIL, "a"] }],
+    ["after a space", { workspaceIds: ["a", NIL] }],
+    ["twice", { workspaceIds: [NIL, NIL] }],
+    ["pinned to a project", { workspaceIds: [NIL], projectIds: ["p"] }],
+    ["with an empty project pin", { workspaceIds: [NIL], projectIds: [] }],
+    ["pinned to an object", { workspaceIds: [NIL], entityIds: ["e"] }],
+  ])("refuses the reserved id %s", (_label, extra) => {
+    expect(() =>
+      parsePlace({ permissions: ["view.create"], ...extra }, "app")
+    ).toThrow(PlaceError);
+  });
+
+  it("is never a space: spacesPlace refuses it", () => {
+    expect(() => spacesPlace([NIL])).toThrow(PlaceError);
+    expect(() => spacesPlace(["a", NIL])).toThrow(PlaceError);
+  });
+
+  it("a request reaches it only as a listed write, with no space and scope podPlace", () => {
+    expect(
+      parseRequestPlace(
+        { permission: "view.create", workspaceId: null, scope: "podPlace" },
+        "app"
+      )
+    ).toEqual(podPlace);
+    // A read there is refused (reads with no space are pod-wide reads).
+    expect(() =>
+      parseRequestPlace(
+        { permission: "view.read", workspaceId: null, scope: "podPlace" },
+        "app"
+      )
+    ).toThrow(PlaceError);
+    // Off the list.
+    for (const permission of ["view.delete", "workspace.create", "*"])
+      expect(() =>
+        parseRequestPlace(
+          { permission, workspaceId: null, scope: "podPlace" },
+          "app"
+        )
+      ).toThrow(PlaceError);
+    // With a space.
+    expect(() =>
+      parseRequestPlace(
+        { permission: "view.create", workspaceId: "a", scope: "podPlace" },
+        "app"
+      )
+    ).toThrow(PlaceError);
+    // Naming the reserved id itself, with or without a scope.
+    expect(() =>
+      parseRequestPlace({ permission: "view.create", workspaceId: NIL }, "app")
+    ).toThrow(PlaceError);
+    expect(() =>
+      parseRequestPlace(
+        { permission: "view.create", workspaceId: NIL, scope: "space" },
+        "app"
+      )
+    ).toThrow(PlaceError);
+  });
+
+  // Rules out: a null write with no scope silently becoming the pod place.
+  it("a write with no space and no scope keeps today's meaning", () => {
+    expect(
+      parseRequestPlace({ permission: "view.create", workspaceId: null }, "app")
+    ).toEqual(anywhere);
+    expect(() =>
+      withAppRequestScope({ permission: "view.create", workspaceId: null })
+    ).toThrow(PlaceError);
+  });
+
+  it("the wire's scope and the place key", () => {
+    expect(requestScopeOf(podPlace)).toBe("podPlace");
+    expect(
+      withAppRequestScope({
+        permission: "entity.person.create",
+        workspaceId: null,
+        scope: "podPlace",
+      })
+    ).toEqual({
+      permission: "entity.person.create",
+      workspaceId: null,
+      scope: "podPlace",
+    });
+    expect(placeKey(podPlace)).toBe("podPlace");
+    expect(placeKey(podPlace)).not.toBe(placeKey(pod));
+  });
+
+  // Rules out: the marker shown as a space, and null ("pod-wide read, not
+  // narrowed") answered for it.
+  it("the doors' helpers: no space, never null", () => {
+    expect(placeSpaceIds(podPlace)).toEqual([]);
+    expect(placeProjectIds(podPlace)).toEqual([]);
+    expect(placeBeyondPodWideReads(writes)).toEqual(podPlace);
+    expect(spacesOfScopeRows(writes)).toEqual([]);
+    expect(spacesCoveredWhole(writes)).toEqual([]);
+  });
+
+  it("covers only itself, covered only by itself and anywhere", () => {
+    expect(placeCovers(podPlace, podPlace)).toBe(true);
+    expect(placeCovers(anywhere, podPlace)).toBe(true);
+    expect(placeCovers(pod, podPlace)).toBe(false);
+    expect(placeCovers(spaces("a"), podPlace)).toBe(false);
+    expect(placeCovers(projects("p"), podPlace)).toBe(false);
+    for (const inner of [pod, anywhere, spaces("a"), projects("p")])
+      expect(placeCovers(podPlace, inner), inner.kind).toBe(false);
+  });
+
+  it("joins up to the pod (or anywhere), meets nowhere with spaces or projects", () => {
+    expect(joinPlaces(podPlace, podPlace)).toEqual(podPlace);
+    expect(joinPlaces(podPlace, anywhere)).toEqual(anywhere);
+    expect(joinPlaces(anywhere, podPlace)).toEqual(anywhere);
+    for (const other of [pod, spaces("a"), projects("p")]) {
+      expect(joinPlaces(podPlace, other), other.kind).toEqual(pod);
+      expect(joinPlaces(other, podPlace), other.kind).toEqual(pod);
+    }
+    for (const other of [podPlace, pod, anywhere]) {
+      expect(meetPlaces(podPlace, other), other.kind).toEqual(podPlace);
+      expect(meetPlaces(other, podPlace), other.kind).toEqual(podPlace);
+    }
+    for (const other of [spaces("a"), projects("p")]) {
+      expect(meetPlaces(podPlace, other), other.kind).toBeNull();
+      expect(meetPlaces(other, podPlace), other.kind).toBeNull();
+    }
   });
 });

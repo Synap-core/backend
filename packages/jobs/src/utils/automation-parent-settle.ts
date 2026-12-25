@@ -208,7 +208,6 @@ export async function resettleAutomationRunFromChildren(
             status: "failed",
             previousStatus: "failed",
             stopReason: null,
-            reason: message,
           });
         }
       }
@@ -244,7 +243,6 @@ export async function resettleAutomationRunFromChildren(
       status: "failed",
       previousStatus: parent.status as (typeof RESETTLEABLE)[number],
       stopReason: budgetOnly ? "budget" : null,
-      reason: message,
     });
 
     logger.warn(

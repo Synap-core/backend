@@ -62,6 +62,7 @@ import {
   type ActivityRow,
 } from "@synap-core/types/activity";
 import { activityRouter } from "../../routers/activity.js";
+import { OPEN_THE_RUN } from "../runs/run-content.js";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -564,16 +565,18 @@ describe("activity.list — one ledger through the real door", () => {
     expect(by.get(`session:${S_DONE}`)!.verb).toBe("Closed");
   });
 
-  it("a failed run shows up with outcome failed, its error, and a run door", async () => {
+  it("a failed run shows up with outcome failed, where to read why, and a run door", async () => {
     const { items } = await list({ outcome: "failed", limit: 100 });
     expect(ids(items)).toEqual([`run:${R_FAIL}`]);
     expect(items[0]).toMatchObject({
       outcome: "failed",
-      error: "boom",
+      // A list names no cause: the opened run does, to who may read it.
+      error: OPEN_THE_RUN,
       title: "Contact enrichment",
       actor: { kind: "system", id: A1, name: "Contact enrichment" },
       object: { kind: "run", id: R_FAIL, flowType: "automation" },
     });
+    expect(JSON.stringify(items)).not.toContain("boom");
   });
 
   it("actor=agents excludes humans (and rules)", async () => {

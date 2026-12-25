@@ -59,7 +59,10 @@ const SESSION_BASE = {
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const chain = (_table: unknown, rows: Record<string, unknown>[]) => ({
-    where: () => Promise.resolve(rows),
+    where: () =>
+      Object.assign(Promise.resolve(rows), {
+        orderBy: () => Promise.resolve(rows),
+      }),
   });
   return {
     ...actual,

@@ -1,8 +1,12 @@
 /**
- * A withdrawal reaches the room too: the settle reactor hands it to the
+ * A withdrawal reaches the room too: the settle rule hands it to the
  * decision-line worker (`proposal-reviewed-notify`), as an approval or a
  * rejection is; a reopen moves back to pending, so it is no decision and its
  * bell row stays. (Moved here from apply-approval's inline path: B3.)
+ *
+ * W1 S2: the reactor became the rule `builtin:decided-proposal-settles`; a
+ * move reaches it as the reactions job hands it over (its plan, then its
+ * apply), no longer as a fan-out payload. Same assertions.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -26,18 +30,51 @@ vi.mock("./mark-proposal-notifications-actioned.js", () => ({
   markProposalNotificationsActioned: marked,
 }));
 
-const { proposalSettleReactor } = await import("./proposal-settle-reactor.js");
+const { settleProposalReactionEffect } =
+  await import("../services/reactions/settle-proposal-effect.js");
+const { BUILT_IN_REACTIONS, reactionMatches } =
+  await import("@synap/jobs/utils/reactions.js");
+const { PROPOSAL_SETTLE_REACTION_ID } =
+  await import("@synap/jobs/utils/reactions/built-ins/proposals.js");
+const { proposalStatusCategory } = await import("@synap-core/types/units");
+
+const RULE = BUILT_IN_REACTIONS.find(
+  (r) => r.id === PROPOSAL_SETTLE_REACTION_ID
+)!;
 
 function move(to: string) {
   return {
     subjectType: "proposal",
     subjectId: `p-${to}`,
-    action: "transition",
-    data: { to, transitionId: `t-${to}` },
-  } as unknown as Parameters<typeof proposalSettleReactor.handler>[0];
+    transitionId: `t-${to}`,
+    to,
+    category: proposalStatusCategory(to),
+    userId: "u1",
+  } as unknown as Parameters<typeof settleProposalReactionEffect.plan>[0];
 }
 
-describe("proposal-settle reactor: the room's decision line", () => {
+/** The move as the reactions job hands it to the rule: plan, then apply. */
+async function deliver(
+  to: string,
+  boss: { send: (...a: never[]) => Promise<unknown> }
+): Promise<void> {
+  (globalThis as Record<string, unknown>).__synap_pg_boss__ = boss;
+  const t = move(to);
+  if (!reactionMatches(RULE, t)) return;
+  for (const w of await settleProposalReactionEffect.plan(t, RULE)) {
+    await settleProposalReactionEffect.apply(w, {
+      transition: t,
+      reaction: RULE,
+      cause: {
+        transitionId: t.transitionId,
+        chainId: t.transitionId,
+        depth: 1,
+      },
+    });
+  }
+}
+
+describe("the proposal settle rule: the room's decision line", () => {
   beforeEach(() => marked.mockClear());
 
   it("is enqueued for a withdrawal, and its bell row is actioned", async () => {
@@ -45,9 +82,7 @@ describe("proposal-settle reactor: the room's decision line", () => {
     const send = vi.fn(
       async (_queue: string, _data: unknown, _opts?: unknown) => "job"
     );
-    await proposalSettleReactor.handler(move("withdrawn"), {
-      boss: { send },
-    } as never);
+    await deliver("withdrawn", { send } as never);
     expect(marked).toHaveBeenCalledWith(["p-withdrawn"], { rethrow: true });
     expect(send.mock.calls.map((c) => [c[0], c[1]])).toEqual([
       [
@@ -62,9 +97,7 @@ describe("proposal-settle reactor: the room's decision line", () => {
     const send = vi.fn(
       async (_queue: string, _data: unknown, _opts?: unknown) => "job"
     );
-    await proposalSettleReactor.handler(move("pending"), {
-      boss: { send },
-    } as never);
+    await deliver("pending", { send } as never);
     expect(marked).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });

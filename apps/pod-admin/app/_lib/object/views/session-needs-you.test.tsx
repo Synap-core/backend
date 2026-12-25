@@ -431,6 +431,7 @@ vi.mock("../../../../lib/trpc", () => {
         },
         attestOutput: door("focusSessions.attestOutput"),
         grade: door("focusSessions.grade"),
+        evaluate: door("focusSessions.evaluate"),
         unblockOutput: door("focusSessions.unblockOutput"),
         askAboutSlot: door("focusSessions.askAboutSlot"),
       },
@@ -440,6 +441,7 @@ vi.mock("../../../../lib/trpc", () => {
 
 import {
   CriterionGrade,
+  CriterionVerdict,
   criterionGradeSignals,
   NeedsYouSection,
   ProposedChangesSection,
@@ -1037,6 +1039,53 @@ describe("A criterion's grade — once, in the rail", () => {
         ],
       ]);
     }
+  });
+
+  it("a check the AI could not grade offers the owner's own grade, folded, with no ask filed", () => {
+    seen.signals = [owedHere];
+    const at = (held: "ai" | "stopped") => {
+      buttons.length = 0;
+      render(
+        <CriterionGrade
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          held={held}
+        />
+      );
+      return buttons.map((b) => b.children);
+    };
+    // At rest: one control a check, never three.
+    expect(at("ai")).toEqual(["Grade it yourself"]);
+    expect(at("stopped")).toEqual(["Grade it, or have it graded again"]);
+  });
+
+  it("opened, it grades by hand; once the pod stopped trying, it can be graded again", () => {
+    const open = (again: boolean) => {
+      buttons.length = 0;
+      render(
+        <CriterionVerdict
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          again={again}
+          onSettled={() => {}}
+        />
+      );
+      calls.length = 0;
+      return buttons.map((b) => b.children);
+    };
+    expect(open(false)).toEqual(["Pass", "Fail", "Add a note"]);
+    buttons.find((b) => b.children === "Pass")!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.grade",
+        { sessionId: SESSION_ID, criterionKey: "audit", verdict: "pass" },
+      ],
+    ]);
+    expect(open(true)).toContain("Have it graded again");
+    buttons.find((b) => b.children === "Have it graded again")!.onPress!();
+    expect(calls).toEqual([
+      ["focusSessions.evaluate", { sessionId: SESSION_ID }],
+    ]);
   });
 
   // backend#2761: a check the AI failed twice files no slot, so its only grade

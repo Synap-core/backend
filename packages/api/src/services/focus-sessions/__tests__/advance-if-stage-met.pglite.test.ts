@@ -142,6 +142,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { db as pgDb, setSessionStatus } from "@synap/database";
 import { updateFocusSession } from "../update-session.js";
 import { advanceSessionStage } from "../advance-stage.js";
@@ -172,6 +173,9 @@ import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(advanceStageReactionEffect);
+// W1 S2's built-ins hear these moves too; their effects are not under
+// test here (`inert-proposal-rules.ts`).
+registerInertProposalRules();
 registerReactionEffect(quietRoomReactionEffect);
 
 const migration = (f: string) =>

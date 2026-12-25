@@ -2025,7 +2025,7 @@ function goalContentOf(track: ProjectTrack): Partial<StartTrackInput> {
  * playbook is a template for one bounded piece of work, started as a session
  * (in a track, with `trackId`) instead.
  */
-async function loadTrackMethod(
+export async function loadTrackMethod(
   playbookId: string,
   actor: TrackActor
 ): Promise<Playbook> {

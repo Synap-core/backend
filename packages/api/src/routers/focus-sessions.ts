@@ -99,7 +99,7 @@ import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-
 import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
 import { fileAsk } from "../services/focus-sessions/file-ask.js";
 import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
-import { BLOCKED_REASONS } from "@synap/playbooks";
+import { BLOCKED_REASONS, readCriteria } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
   answerGrantWrite,
@@ -298,7 +298,7 @@ function slotOwnershipResult(
       // exactly the "guard works, report lies" shape. Every refusal gets a case.
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} when its session was cancelled — there is nothing left to attest`,
+        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
       });
     case "ask_changed":
       // Attestation only, when the caller bound it to a fingerprint (the
@@ -2127,10 +2127,16 @@ export const focusSessionsRouter = router({
       // The session row is the authorization (read above); its evaluations
       // carry the OWNER's user id — same contract as
       // `loadSessionEvaluationSummary`.
-      const history = await listSessionEvaluations({
-        sessionId: row.id,
-        userId: row.userId,
-      });
+      const { gradesForReader } =
+        await import("../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: row.id,
+          userId: row.userId,
+        }),
+        readCriteria(row.criteria),
+        userId
+      );
       return { ...summarizeEvaluations(row.criteria, history), history };
     }),
 
