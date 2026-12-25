@@ -69,6 +69,7 @@ import {
   describeMeasure,
   describeRecount,
   isMeasureDetail,
+  type MeasureDetail,
 } from "../../capabilities/measure-check.js";
 import {
   CHECK_GATE_METADATA_KEY,
@@ -143,11 +144,15 @@ export interface EvaluateSessionParams {
    */
   asGateCheck?: boolean;
   /**
-   * Count the measured checks named by `criterionKeys` again, a passing or a
-   * spent one too (`tracks/goal-recount.ts`): the pod correcting its own count.
-   * Nothing else is graded, and a person's grade stands.
+   * The pod's correction of its own count (`tracks/goal-recount.ts`), measured
+   * already: recorded on the measured checks named by `criterionKeys`, a
+   * passing or a spent one too. Nothing else is graded, and a person's grade
+   * stands.
    */
-  recount?: boolean;
+  recount?: {
+    before: number;
+    now: { passed: boolean; detail: MeasureDetail } | { reason: string };
+  };
   /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
   backfill?: boolean;
 }
@@ -252,25 +257,6 @@ export function capabilityVerdict(
     verdict: "unmeasured",
     rationale: `The check could not run (${result.kind}): ${why}`,
   };
-}
-
-/** What a recount says: the number now beside the last one counted. */
-function recountRationale(
-  rows: readonly SessionEvaluationRow[],
-  key: string,
-  evidence: Record<string, unknown> | undefined,
-  why: string
-): string {
-  const before = rows
-    .filter((r) => r.criterionKey === key)
-    .map((r) => (r.evidence as { result?: unknown } | null)?.result)
-    .filter(isMeasureDetail)
-    .at(-1);
-  const now = evidence?.result;
-  return describeRecount(
-    before?.value ?? null,
-    isMeasureDetail(now) ? now : { reason: why }
-  );
 }
 
 /**
@@ -481,6 +467,27 @@ export async function evaluateSession(
         }
         verbId = resolved.verbId;
       }
+      if (params.recount) {
+        const { before, now } = params.recount;
+        const detail = "detail" in now ? now.detail : null;
+        const rationale = describeRecount(
+          before,
+          "detail" in now ? now.detail : now
+        );
+        await record(
+          c,
+          "passed" in now ? (now.passed ? "pass" : "fail") : "unmeasured",
+          {
+            evaluatorId: verbId,
+            rationale,
+            evidence: {
+              detail: rationale,
+              ...(detail ? { result: detail } : {}),
+            },
+          }
+        );
+        continue;
+      }
       const run = await executeCapability({
         verbId,
         parameters: {
@@ -506,9 +513,7 @@ export async function evaluateSession(
       const { verdict, rationale, evidence } = capabilityVerdict(run);
       await record(c, verdict, {
         evaluatorId: verbId,
-        rationale: params.recount
-          ? recountRationale(rows, c.key, evidence, rationale)
-          : rationale,
+        rationale,
         ...(evidence ? { evidence } : {}),
       });
     } else if (c.check.kind === "judge") {

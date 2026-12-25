@@ -22,6 +22,7 @@
  * UNMEASURED with the reason, never as a failure (`capabilityVerdict`).
  */
 
+import { TRPCError } from "@trpc/server";
 import { db } from "@synap/database";
 import {
   TIME_READ_CAPS,
@@ -56,6 +57,26 @@ function defined<T extends Record<string, unknown>>(input: T): T {
 
 /** The read ran and no number can be trusted from it: never a failed read. */
 export class NotMeasurable extends Error {}
+
+/** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
+const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
+  "BAD_REQUEST",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "PRECONDITION_FAILED",
+]);
+
+/**
+ * Did the check get an ANSWER it cannot be measured (a status that is gone,
+ * records out of reach), or did the read FAIL (the database was away)? Only
+ * the first says anything about the check.
+ */
+export function isNotMeasurable(err: unknown): err is Error {
+  return (
+    err instanceof NotMeasurable ||
+    (err instanceof TRPCError && REFUSED.has(err.code))
+  );
+}
 
 /** The answer of one measure op, read as `userId` in `workspaceId`. */
 async function readOp(

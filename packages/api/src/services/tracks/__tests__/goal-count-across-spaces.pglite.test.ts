@@ -22,6 +22,10 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     notices: [] as Array<Record<string, unknown>>,
+    /** The database is away: every board read fails. */
+    readsFail: false,
+    /** The notice does not land. */
+    noticesFail: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -70,9 +74,21 @@ vi.mock("../../capabilities/execute-capability.js", () => ({
     }
   },
 }));
+vi.mock("../../lifecycle/board.js", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../lifecycle/board.js")>();
+  return {
+    ...real,
+    readBoard: async (...args: Parameters<typeof real.readBoard>) => {
+      if (h.readsFail) throw new Error("connection terminated");
+      return real.readBoard(...args);
+    },
+  };
+});
 vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: {
     create: async (n: Record<string, unknown>) => {
+      if (h.noticesFail) return undefined;
       h.notices.push(n);
       return { id: randomUUID() };
     },
@@ -308,6 +324,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.notices = [];
+  h.readsFail = false;
+  h.noticesFail = false;
   // Each case's goals are its own: the recount reads every goal of the pod.
   await q(`delete from session_evaluations`);
 });
@@ -482,6 +500,54 @@ describe("goals graded while a check counted one space are counted again, once",
     expect(data.next).toContain("stays reached");
     expect(data.lines).toContain("counted 1;");
     expect(data.lines).toContain("Before, in one space only: 0.");
+  });
+
+  it.each([
+    ["open", {}],
+    ["reached", { status: "completed", runStatus: "closed" }],
+  ] as const)(
+    "a read that FAILS is no answer (%s goal): nothing recorded, nobody told, counted at the next tick",
+    async (_name, state) => {
+      const w = await work((t) => [noneOverdue(t)], state);
+      await record(w.projectId, B, "overdue");
+      await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+      h.readsFail = true;
+      expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+      expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+        "pass",
+      ]);
+      expect(h.notices).toEqual([]);
+      h.readsFail = false;
+      expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+      expect(h.notices).toHaveLength(1);
+    }
+  );
+
+  it("records out of the owner's reach ARE an answer: not measured, told, and not counted again", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, C, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+    const last = (await gradesOf(w.sessionId)).at(-1)!;
+    expect(last.verdict).toBe("unmeasured");
+    expect(last.rationale).toContain("not measured");
+    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+  });
+
+  it("a reached goal whose notice did not land is told at the next tick", async () => {
+    const w = await work((t) => [noneOverdue(t)], {
+      status: "completed",
+      runStatus: "closed",
+    });
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    h.noticesFail = true;
+    await recountGoalChecks();
+    h.noticesFail = false;
+    await recountGoalChecks();
+    expect(h.notices).toHaveLength(1);
+    await recountGoalChecks();
+    expect(h.notices).toHaveLength(1);
   });
 
   it("a person's grade is left alone", async () => {
