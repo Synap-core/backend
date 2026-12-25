@@ -714,7 +714,7 @@ function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
   const words = text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
   if (words.length === 0 || words.length > OUTLINE_TITLE_MAX_WORDS)
     return false;
-  if (/[.!?…;,]$/.test(text.replace(/[*_]+$/, ""))) return false;
+  if (/[.!?…;,]$/.test(text.replace(/(?<![*_])[*_]+$/, ""))) return false;
   for (let j = i + 1; j < lines.length; j++) {
     const next = lines[j]!;
     if (!next.trim()) continue;
