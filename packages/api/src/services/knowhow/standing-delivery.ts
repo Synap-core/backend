@@ -25,7 +25,9 @@
  *     names and load refs, at most {@link STANDING_SKILLS_NAMED}, the rest
  *     counted;
  *   - the served stamp (`agent_standing_served`), written by the caller once
- *     the words are actually in a reply ({@link stampStandingServed}).
+ *     the words are actually in a reply ({@link stampStandingServed});
+ *   - the one line the MCP `instructions` carry ({@link standingPointerFor}):
+ *     how many rules, never their words, so no stamp.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -171,6 +173,45 @@ export async function standingBlockFor(input: {
   if (input.knownVersion && input.knownVersion === read.standing.version)
     return { status: "unchanged", version: read.standing.version };
   return servedBlock(read.standing);
+}
+
+/**
+ * The space an agent's standing rules are read in outside a session: the one
+ * the caller pinned, else the agent's focus, else none. Read by orient and the
+ * instructions pointer line.
+ */
+export async function agentStandingSpace(
+  pinned: string | undefined,
+  agentUserId: string | undefined
+): Promise<string | null> {
+  if (pinned || !agentUserId) return pinned ?? null;
+  const { getAgentFocusWorkspaceId } =
+    await import("../agent-identity-service.js");
+  return getAgentFocusWorkspaceId(agentUserId);
+}
+
+/**
+ * The `instructions` line that says rules are waiting, or `undefined` when the
+ * agent is sent none (no agent, one the pod runs, a refused or failed read, no
+ * rule). Counted from the block the agent would be served, under the calling
+ * key's grant: never a second derivation of which rules apply. Never throws.
+ */
+export async function standingPointerFor(input: {
+  agentUserId: string | undefined;
+  personUserId: string;
+  /** The space pinned on the connection, if any. */
+  workspaceId: string | undefined;
+}): Promise<string | undefined> {
+  const block = await standingBlockFor({
+    agentUserId: input.agentUserId,
+    personUserId: input.personUserId,
+    workspaceId: () => agentStandingSpace(input.workspaceId, input.agentUserId),
+  });
+  if (block?.status !== "served" || block.rules.length === 0) return undefined;
+  const n = block.rules.length;
+  return n === 1
+    ? "1 standing rule applies to you: it comes in orient and start_session as standing."
+    : `${n} standing rules apply to you: they come in orient and start_session as standing.`;
 }
 
 /**

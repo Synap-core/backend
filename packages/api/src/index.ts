@@ -576,7 +576,6 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
-export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -609,16 +608,14 @@ export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-un
 // rule now);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
-export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
-// An import run whose every proposal was declined closes on the decision
-// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
-export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
 // the pod's own sweep, run from its owed delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// Criteria the AI judge could not grade are graded again (`regrade_checks`).
+export { regradeChecksWaitEffect } from "./services/focus-sessions/held-grade.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
 export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
@@ -689,7 +686,10 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
-export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
+export {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -706,7 +706,6 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
-export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
 export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
 export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";

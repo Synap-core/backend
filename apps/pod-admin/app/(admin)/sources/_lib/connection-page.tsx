@@ -93,7 +93,14 @@ export function ConnectionPage({ id }: { id: string }) {
     );
   }
 
-  const { connection: c, service, usedBy, actions, lastUsedAt } = read.data;
+  const {
+    connection: c,
+    service,
+    usedBy,
+    actions,
+    lastUsedAt,
+    inboundService,
+  } = read.data;
   const serviceCrumb: Crumb | null = service.key.startsWith("address:")
     ? null
     : { label: service.name, href: serviceHref(service.key) };
@@ -112,6 +119,7 @@ export function ConnectionPage({ id }: { id: string }) {
       <WebhookSourcePage
         row={c}
         actions={actions}
+        service={inboundService}
         serviceCrumb={serviceCrumb}
         spaceName={spaceName}
         extras={extras}

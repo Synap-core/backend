@@ -39,7 +39,10 @@ import { readEffectTarget, type EffectTargetFacts } from "./effect-targets.js";
 export type ReactionNotice = Omit<
   CreateNotificationInput,
   "type" | "userId" | "workspaceId"
->;
+> & {
+  /** Who is told, when it is not the target's owner (a goal's owner seat). */
+  to?: string;
+};
 
 /**
  * Build the notice a rule sends about `target`, read from its rows (never
@@ -52,6 +55,12 @@ export type ReactionNoticeBuilder = (input: {
   facts: EffectTargetFacts;
   transition: ReactionTrigger;
 }) => Promise<ReactionNotice | null>;
+
+/** A notice an area declares; apps/api registers every one in one loop. */
+export interface ReactionNoticeDeclaration {
+  type: string;
+  build: ReactionNoticeBuilder;
+}
 
 const builders = new Map<string, ReactionNoticeBuilder>();
 
@@ -88,8 +97,9 @@ export const notifyEffect: TargetedEffect<"notify"> = {
     if (!build || !def?.dedupeWindowMs) return null;
     const facts = await readEffectTarget(target);
     if (!facts) return null;
-    const notice = await build({ target, facts, transition });
-    if (!notice) return null;
+    const built = await build({ target, facts, transition });
+    if (!built) return null;
+    const { to, ...notice } = built;
     const it = facts.name ? `“${facts.name}”` : "it";
     return {
       kind: "act",
@@ -97,7 +107,7 @@ export const notifyEffect: TargetedEffect<"notify"> = {
       to: `notify:${notification}`,
       toCategory: "active",
       expectedFrom: null,
-      ownerUserId: facts.ownerUserId,
+      ownerUserId: to ?? facts.ownerUserId,
       detail: {
         notification,
         workspaceId: facts.workspaceId,

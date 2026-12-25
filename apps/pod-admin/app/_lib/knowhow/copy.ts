@@ -120,6 +120,16 @@ export const en = {
   "agents.some": "Only some",
   "agents.pick": "Agents",
   "agents.listFailed": "Couldn’t load the agents.",
+  "opened.line": "{who} opened {name} to every space {when}.",
+  "opened.before":
+    "Before, {own, select, yes {only its owner had it} none {fewer could use it} other {it was in {spaces}}}. Undo puts it back, and other spaces can no longer use it.",
+  "opened.private":
+    "{n, plural, one {a private space} other {# private spaces}}",
+  "opened.someone": "Someone",
+  "opened.undo": "Undo",
+  "opened.undone": "{name} is back where it was.",
+  "opened.undoFailed": "Couldn’t undo it. Nothing changed.",
+  "opened.failed": "Couldn’t read who opened it to every space.",
   "skill.rules": "Rules that use it",
   "skill.personalities": "Personalities that load it",
   "skill.rulesFailed": "Couldn’t read which rules use it.",
@@ -341,6 +351,16 @@ export const fr: Catalog<typeof en> = {
   "agents.some": "Certains seulement",
   "agents.pick": "Agents",
   "agents.listFailed": "Impossible de charger les agents.",
+  "opened.line": "{who} a ouvert {name} à tous les espaces {when}.",
+  "opened.before":
+    "Avant, {own, select, yes {seul son propriétaire l’avait} none {moins de monde pouvait l’utiliser} other {il était dans {spaces}}}. Annuler le remet en place, et les autres espaces ne peuvent plus l’utiliser.",
+  "opened.private":
+    "{n, plural, one {un espace privé} other {# espaces privés}}",
+  "opened.someone": "Quelqu’un",
+  "opened.undo": "Annuler",
+  "opened.undone": "{name} est revenu où il était.",
+  "opened.undoFailed": "Impossible d’annuler. Rien n’a changé.",
+  "opened.failed": "Impossible de lire qui l’a ouvert à tous les espaces.",
   "skill.rules": "Règles qui l’utilisent",
   "skill.personalities": "Personnalités qui la chargent",
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",

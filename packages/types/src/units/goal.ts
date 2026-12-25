@@ -774,9 +774,24 @@ export function deriveGoalCriteria(
         .filter((e) => e.criterionKey === c.key)
         .map((e) => ({ ...e, run: r }))
     );
+    // What a person accepted, the AI judge does not take back: its later "fail"
+    // or "cannot tell" stays on the run's record. A count that falls and a
+    // person's grade still do. An operation is judged anew each week.
+    const acceptedAt =
+      !ctx.operation && c.acceptance?.decision === "accepted"
+        ? ms(c.acceptance.at)
+        : Infinity;
     const current = ctx.operation
       ? currentWeekGrade(c, rows)
-      : currentGrade(c, rows);
+      : currentGrade(
+          c,
+          rows.filter(
+            (r) =>
+              r.evaluatorKind !== "judge" ||
+              r.verdict === "pass" ||
+              ms(r.createdAt) <= acceptedAt
+          )
+        );
     const sameCheck = current !== null && gradedAsAsked(c, current);
     const differs =
       current?.checkedAs && current.checkedAs !== "unrecorded" && !sameCheck
@@ -831,7 +846,8 @@ export function deriveGoalCriteria(
     const decision = c.acceptance ?? null;
     const decidedAt = decision ? ms(decision.at) : 0;
     if (decision?.decision === "accepted") {
-      // An acceptance stands until the work regresses after it.
+      // An acceptance stands until the work regresses after it (a count that
+      // falls, a person's grade; for an operation the AI judge's too).
       const regressed =
         current !== null &&
         current.verdict !== "pass" &&

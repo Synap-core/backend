@@ -119,6 +119,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { emitSideEffects } from "@synap/events";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
@@ -130,6 +131,7 @@ import {
   resetReactionEffectsForTests,
 } from "@synap/jobs/utils/reaction-effects.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
+import { tellUnblockedReactionEffect } from "../unblock-effects.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
 import {
   thingPropertyKeysSelect,
@@ -257,6 +259,11 @@ beforeEach(async () => {
   resetReactionRegistryForTests();
   resetReactionEffectsForTests();
   registerReactionEffect(createNextOccurrenceReactionEffect);
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
+  // A done move also reaches the unblock rule (W1 S4), as at boot.
+  registerReactionEffect(tellUnblockedReactionEffect);
 });
 
 describe("a repeating thing closed makes its next one (built-in rule)", () => {

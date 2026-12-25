@@ -15,7 +15,11 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
-import { withoutAlwaysAsks } from "@synap-core/types/grants";
+import {
+  isPodPlaceWritePermission,
+  namesNoSpaceId,
+  withoutAlwaysAsks,
+} from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
 import { grants, type GrantRecord } from "../schema/grants.js";
 import { users } from "../schema/users.js";
@@ -69,6 +73,37 @@ const pinning = (field: string, v?: string[] | null) => {
     );
   return [...new Set(v)];
 };
+
+/**
+ * The POD PLACE (`[NO_SPACE_ID]`, decision 097415a5) as stored: only on an
+ * app's grant (`clientId`), alone in its space list, with no project or
+ * object pin, and only with pod-place writes (`isPodPlaceWritePermission`).
+ * Anything else naming the reserved id is refused here, the one write door
+ * of `grants`: a person's or an AI's key never holds the pod place, and a
+ * scope that mixed it with a space would read as no place at all.
+ */
+function assertPodPlaceScope(input: AttachGrantInput): void {
+  if (!namesNoSpaceId(input.workspaceIds)) return;
+  if (input.clientId == null)
+    throw new Error(
+      "Only an app's grant reaches the pod place: a key of a person or an AI never does."
+    );
+  if (new Set(input.workspaceIds).size !== 1)
+    throw new Error(
+      "The pod place stands alone in its grant: never beside a space."
+    );
+  if (input.projectIds != null || input.entityIds != null)
+    throw new Error("The pod place is never pinned to projects or objects.");
+  const off = input.permissions.filter(
+    (p) => !isPodPlaceWritePermission(p.trim())
+  );
+  if (off.length > 0 || input.permissions.length === 0)
+    throw new Error(
+      `Only a write on the pod-place list reaches the pod place, not ${
+        off.join(", ") || "nothing"
+      }.`
+    );
+}
 
 const isLive = (
   r: { revokedAt: Date | null; expiresAt: Date | null },
@@ -126,7 +161,10 @@ export class GrantRepository {
     if (inputs.some((i) => i.apiKeyId !== apiKeyId)) {
       throw new Error("attachMany attaches grants to ONE key");
     }
-    for (const input of inputs) assertPermissions(input.permissions);
+    for (const input of inputs) {
+      assertPermissions(input.permissions);
+      assertPodPlaceScope(input);
+    }
     const personHeld = await this.personPrincipals(inputs);
     const stored = inputs.map((input) =>
       input.clientId == null && personHeld.has(input.principalUserId)

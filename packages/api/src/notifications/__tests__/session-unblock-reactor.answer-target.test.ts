@@ -12,15 +12,23 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { surfaceMock, recheckMock, evidenceMock, gradeMock, attestMock, queue } =
-  vi.hoisted(() => ({
-    surfaceMock: vi.fn(async (_id: unknown) => ({ filed: [], outputs: null })),
-    recheckMock: vi.fn(async (_p: unknown) => ({})),
-    evidenceMock: vi.fn(async (_p: unknown) => ({ satisfied: [] })),
-    gradeMock: vi.fn(async (_p: unknown) => ({})),
-    attestMock: vi.fn(async (_p: unknown) => ({ status: "attested" })),
-    queue: [] as unknown[][],
-  }));
+const {
+  surfaceMock,
+  cardMock,
+  recheckMock,
+  evidenceMock,
+  gradeMock,
+  attestMock,
+  queue,
+} = vi.hoisted(() => ({
+  surfaceMock: vi.fn(async (_id: unknown) => ({ filed: [], outputs: null })),
+  cardMock: vi.fn(async (_p: unknown) => true),
+  recheckMock: vi.fn(async (_p: unknown) => ({})),
+  evidenceMock: vi.fn(async (_p: unknown) => ({ satisfied: [] })),
+  gradeMock: vi.fn(async (_p: unknown) => ({})),
+  attestMock: vi.fn(async (_p: unknown) => ({ status: "attested" })),
+  queue: [] as unknown[][],
+}));
 
 // PARTIAL mock: only `db` is replaced — see the total-mock ratchet tripwire.
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,6 +46,7 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     fileDeclaredGradeSlots: surfaceMock,
+    fileNamedGradeSlot: cardMock,
   })
 );
 vi.mock(
@@ -64,8 +73,9 @@ vi.mock(
   })
 );
 
-const { answerTargetMove, sessionUnblockNotifyReactor } =
-  await import("../session-unblock-reactor.js");
+const { answerTargetMove } = await import("../session-unblock-reactor.js");
+const { hearUnblock, unblockHears } =
+  await import("../../__tests__/hear-unblock.js");
 
 const SESSION = "session-1";
 const OWNER = "owner-1";
@@ -159,13 +169,14 @@ const SESSION_ROW = {
 
 async function run(payload: ReturnType<typeof event>) {
   queue.push([SESSION_ROW]);
-  await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+  await hearUnblock(payload as never);
 }
 
 describe("the reactor re-checks what the answer named, never deciding for the person", () => {
   beforeEach(() => {
     for (const m of [
       surfaceMock,
+      cardMock,
       recheckMock,
       evidenceMock,
       gradeMock,
@@ -183,20 +194,43 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
 
   it('matches an answer or an "I did this" that names a target, and only those', () => {
     const named = { unblocksTarget: { criterion: "contract-signed" } };
-    expect(sessionUnblockNotifyReactor.match!(answered(named) as never)).toBe(
-      true
-    );
-    expect(
-      sessionUnblockNotifyReactor.match!(event("slot_attested", named) as never)
-    ).toBe(true);
-    expect(sessionUnblockNotifyReactor.match!(answered({}) as never)).toBe(
-      false
-    );
+    expect(unblockHears(answered(named) as never)).toBe(true);
+    expect(unblockHears(event("slot_attested", named) as never)).toBe(true);
+    expect(unblockHears(answered({}) as never)).toBe(false);
   });
 
   it("a human criterion target: the grade card is surfaced", async () => {
-    await run(answered({ unblocksTarget: { criterion: "contract-signed" } }));
+    await run(
+      answered({
+        unblocksTarget: { criterion: "contract-signed" },
+        askedBy: "agent-1",
+      })
+    );
+    // It names no output, so no card of it was declared: its own is filed, as
+    // the asker's.
+    expect(cardMock).toHaveBeenCalledWith({
+      sessionId: SESSION,
+      userId: OWNER,
+      criterion: expect.objectContaining({ key: "contract-signed" }),
+      askedBy: "agent-1",
+    });
+    expect(surfaceMock).not.toHaveBeenCalled();
+  });
+
+  it("one declared on an output keeps its declared card", async () => {
+    queue.push([
+      {
+        ...SESSION_ROW,
+        criteria: [{ ...HUMAN_CRITERION, outputKey: "signed-contract" }],
+      },
+    ]);
+    await hearUnblock(
+      answered({
+        unblocksTarget: { criterion: "contract-signed" },
+      }) as never
+    );
     expect(surfaceMock).toHaveBeenCalledWith(SESSION);
+    expect(cardMock).not.toHaveBeenCalled();
   });
 
   it("a machine criterion target: its own check runs again, as the owner", async () => {
@@ -223,23 +257,21 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
     const answeredAt = "2026-12-14T10:00:00.000Z";
     // The session row, then the evaluation the first delivery recorded.
     queue.push([SESSION_ROW], [{ id: "evaluation-1" }]);
-    await sessionUnblockNotifyReactor.handler(
+    await hearUnblock(
       answered({
         unblocksTarget: { criterion: "tests-pass" },
         answeredAt,
-      }) as never,
-      {} as never
+      }) as never
     );
     expect(recheckMock).not.toHaveBeenCalled();
 
     // Not yet checked since the answer: it runs.
     queue.push([SESSION_ROW], []);
-    await sessionUnblockNotifyReactor.handler(
+    await hearUnblock(
       answered({
         unblocksTarget: { criterion: "tests-pass" },
         answeredAt,
-      }) as never,
-      {} as never
+      }) as never
     );
     expect(recheckMock).toHaveBeenCalledTimes(1);
   });

@@ -161,6 +161,14 @@ export async function assertDocumentAttachable(
   return { agentUserId: doc.agentUserId ?? null };
 }
 
+/** A colleague's pod-wide record: no space whose writers could change it. */
+const ownerOnlyError = () =>
+  new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "Only the person this record belongs to can make this change: it is not kept in a space you can write in. Nothing was changed.",
+  });
+
 export const mutateProcs = {
   update: podProcedure
     .input(
@@ -257,6 +265,7 @@ export const mutateProcs = {
         ),
         columns: {
           id: true,
+          userId: true,
           workspaceId: true,
           type: true,
           documentId: true,
@@ -426,6 +435,24 @@ export const mutateProcs = {
           message: `"${lifecycleSlug}" is this record's status; move it to another status instead of deleting it.`,
         });
       }
+      // WHOSE FIELDS. A record kept in a space is its writers' to change: the
+      // gate below asks the caller's role there. A pod-wide record has no space
+      // to ask, and moving a record out to pod-wide takes it from the space's
+      // people: both stay its owner's, said here in words, before anything is
+      // written (its status has its own door). An AI's write is always filed
+      // (`forcePropose` below): the owner decides it.
+      const ownersOnly =
+        existing.userId !== ctx.userId &&
+        (existing.workspaceId === null || input.global === true) &&
+        (input.title !== undefined ||
+          input.description !== undefined ||
+          input.documentId !== undefined ||
+          input.profileSlug !== undefined ||
+          input.homeWorkspaceId !== undefined ||
+          input.global === true ||
+          (input.deleteProperties?.length ?? 0) > 0 ||
+          Object.keys(input.properties ?? {}).some((k) => k !== lifecycleSlug));
+      if (ownersOnly && !isAiWriteRequest(input)) throw ownerOnlyError();
       if (
         lifecycleSlug &&
         input.properties &&
@@ -619,6 +646,7 @@ export const mutateProcs = {
         aiHomesRecord ||
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
+        ownersOnly ||
         input.forcePropose === true;
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
@@ -850,7 +878,9 @@ export const mutateProcs = {
             workspaceId: overlayWorkspaceId,
           },
           ctx.userId,
-          fact
+          fact,
+          // Granted above in the record's own space (`permWorkspaceId`).
+          { spaceId: existing.workspaceId }
         );
 
         // 3a. The home (finding a70f910f), checked above: a pod-wide row
@@ -906,6 +936,15 @@ export const mutateProcs = {
           delivery: "full",
         });
         return { written: row, writtenHome: home, owedUpdate: owed };
+      }).catch((err: unknown) => {
+        // It was there when the door read it: moved or deleted since.
+        if (err instanceof Error && err.message === "Entity not found")
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This record was moved or deleted while you were changing it. Nothing was changed.",
+          });
+        throw err;
       });
       // Committed: the held echo (the fact's one `events` row, and the
       // Socket.IO / SSE / peer-sync push) goes out now.

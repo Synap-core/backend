@@ -574,8 +574,10 @@ export function buildGraph(root, { files = listFiles(root) } = {}) {
  * `changed`: repo-relative paths (deleted ones included). Returns
  *   { hit: Set of files, tests: sorted test files, via: Map test → first
  *   changed file that reached it (for the summary) }.
+ * `hops`: how many import steps to follow from the changed files and their
+ * readers (affected.mjs NEAR_HOPS); unlimited by default.
  */
-export function reach(changed, g) {
+export function reach(changed, g, { hops = Infinity } = {}) {
   const changedSet = new Set(changed);
   const reverse = new Map();
   for (const [f, deps] of g.imports)
@@ -586,9 +588,11 @@ export function reach(changed, g) {
   const via = new Map();
   const queue = [];
   const hit = new Set();
-  const mark = (f, from) => {
+  const depth = new Map();
+  const mark = (f, from, d = 0) => {
     if (hit.has(f)) return;
     hit.add(f);
+    depth.set(f, d);
     via.set(f, from);
     queue.push(f);
   };
@@ -629,7 +633,9 @@ export function reach(changed, g) {
     }
   while (queue.length) {
     const f = queue.shift();
-    for (const imp of reverse.get(f) ?? []) mark(imp, via.get(f));
+    const d = depth.get(f) + 1;
+    if (d > hops) continue;
+    for (const imp of reverse.get(f) ?? []) mark(imp, via.get(f), d);
   }
   const tests = [...hit].filter((f) => TEST_FILE.test(f)).sort();
   return { hit, tests, via };

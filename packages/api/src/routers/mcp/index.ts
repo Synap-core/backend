@@ -126,12 +126,16 @@ function loadReflexProse(): string {
 const REFLEX_PROSE = loadReflexProse();
 
 /**
- * Ceiling for the MCP `instructions` field — reflexes (reflexes.md) plus the
- * live grounding, composed. Clients may truncate this field (a secondary source
- * reports 2 KB for Claude Code; unverified), so the tail must never be what
- * matters. Pinned by `instructions-budget.test.ts`.
+ * Ceiling for the MCP `instructions` field — reflexes (reflexes.md), the
+ * standing-rules pointer line and the live grounding, composed. Claude Code
+ * keeps 4,096 characters of a server's instructions (code.claude.com/docs/en/mcp,
+ * "For MCP server authors"; founder decision, 25 Dec 2026). Codex advises a
+ * self-contained first 512 characters, and the reflexes lead. Measured in BYTES,
+ * which is stricter than a client's character count. A client that cuts anyway
+ * must lose grounding first, so it comes last. Pinned by
+ * `instructions-budget.test.ts`.
  */
-export const INSTRUCTIONS_BUDGET_BYTES = 2048;
+export const INSTRUCTIONS_BUDGET_BYTES = 4096;
 
 const SEPARATOR = "\n\n";
 
@@ -167,42 +171,48 @@ export function reflexProseWithScope(
 }
 
 /**
- * Bytes left for grounding once the reflexes (and the pod's purpose line)
- * are placed. With no profile, against the LONGER of the two texts, so a
+ * Bytes left for grounding once the reflexes (with the pod's purpose line) and
+ * the standing pointer line are placed. With no profile, against the LONGER of the two texts, so a
  * grounding fitted to it fits either one (the HTTP door fits grounding
  * before it reads the key's profile).
  */
 export function groundingBudgetBytes(
   profile?: InstructionsProfile,
-  scopeLine?: string
+  scopeLine?: string,
+  pointerLine?: string
 ): number {
   const prose = (["full", "entry"] as const)
     .filter((p) => profile === undefined || p === profile)
     .map((p) => Buffer.byteLength(reflexProseWithScope(p, scopeLine)))
     .reduce((a, b) => Math.max(a, b), 0);
+  const pointer = pointerLine ? Buffer.byteLength(SEPARATOR + pointerLine) : 0;
   return Math.max(
     0,
-    INSTRUCTIONS_BUDGET_BYTES - prose - Buffer.byteLength(SEPARATOR)
+    INSTRUCTIONS_BUDGET_BYTES - prose - pointer - Buffer.byteLength(SEPARATOR)
   );
 }
 
 /**
- * The pod's purpose line first, then the reflexes (most important first),
- * then the live grounding when it fits.
+ * The pod's purpose line first, then the reflexes (most important first), the
+ * standing-rules pointer line when there is one, then the live grounding when
+ * it fits.
  */
 export function composeInstructions(
   grounding?: string,
   profile: InstructionsProfile = "full",
-  scopeLine?: string
+  scopeLine?: string,
+  pointerLine?: string
 ): string {
   const prose = reflexProseWithScope(profile, scopeLine);
+  const head = pointerLine ? `${prose}${SEPARATOR}${pointerLine}` : prose;
   if (
     grounding &&
-    Buffer.byteLength(grounding) <= groundingBudgetBytes(profile, scopeLine)
+    Buffer.byteLength(grounding) <=
+      groundingBudgetBytes(profile, scopeLine, pointerLine)
   ) {
-    return `${prose}${SEPARATOR}${grounding}`;
+    return `${head}${SEPARATOR}${grounding}`;
   }
-  return prose;
+  return head;
 }
 
 export const SYNAP_INSTRUCTIONS = composeInstructions();
@@ -270,7 +280,12 @@ export function createMCPServer(
    * at `initialize`. It leads the `instructions`. Undefined = the reflexes'
    * own first sentence (an unset purpose reads the same).
    */
-  scopeLine?: string
+  scopeLine?: string,
+  /**
+   * "N standing rules apply to you" (`standingPointerFor`), read by the HTTP
+   * door at `initialize`. Undefined = the agent is sent none.
+   */
+  pointerLine?: string
 ) {
   // Who is asking, for the renderer ladder (user → workspace → pod). The
   // workspace is the URL lens — the same one `tools/list` is built for.
@@ -301,7 +316,8 @@ export function createMCPServer(
       instructions: composeInstructions(
         grounding,
         instructionsProfile,
-        scopeLine
+        scopeLine,
+        pointerLine
       ),
     }
   );
