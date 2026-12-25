@@ -153,7 +153,7 @@ describe("a new, empty pod", () => {
         };
     }
     expect(refused).toEqual({});
-    expect(all).toEqual(expect.arrayContaining(["crm", "marketing"]));
+    expect(all).toEqual(expect.arrayContaining(["crm", "marketing-campaign"]));
   }, 120_000);
 });
 
@@ -266,7 +266,7 @@ describe("a template installed and left alone", () => {
         where p.slug = 'contact' order by w.name`
     );
     expect(spaces.map((s) => s.name)).toEqual(
-      expect.arrayContaining(["Space crm", "Space marketing"])
+      expect.arrayContaining(["Space crm", "Space marketing-campaign"])
     );
   });
 });
