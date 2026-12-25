@@ -321,6 +321,12 @@ export interface OwedSlot {
    * surface hands the whole row to the card adapter (`askCardSlotOf`).
    */
   paramName?: string;
+  /**
+   * The slot's stored ask version (`ExpectedOutput.askVersion`): an answer
+   * sends it back so a revised question is refused. Absent when the slot has
+   * none, never defaulted.
+   */
+  askVersion?: number;
   /** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
   causeKey?: string;
   /**
@@ -582,6 +588,7 @@ export function projectOwedSlots(
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
       ...(slot.paramName ? { paramName: slot.paramName } : {}),
+      ...(slot.askVersion !== undefined ? { askVersion: slot.askVersion } : {}),
       ...causeOfAsk(slot),
       ...blockerOf(slot),
     });

@@ -359,6 +359,28 @@ export async function findWorkspaceBySubtype(
 }
 
 /**
+ * The space that already holds this workspace dependency, or null when it is
+ * still to be installed. A `compose` dep needs editor+ on it (it is written to).
+ */
+export async function findDependencySpace(
+  dep: { slug: string; relation?: string },
+  userId: string
+): Promise<{ id: string } | null> {
+  const compose = dep.relation === "compose";
+  const existing = await findWorkspaceBySubtype(dep.slug, userId, compose);
+  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
+  // own package slug, never by subtype: the workspace carrying that subtype is
+  // its BASE, which says nothing about whether the overlay is on it.
+  const isOverlay =
+    !!existing &&
+    !compose &&
+    ((await resolveWorkspaceTemplate(dep.slug))?.dependencies ?? []).some(
+      (d) => (d.relation ?? "require") === "compose"
+    );
+  return isOverlay ? null : existing;
+}
+
+/**
  * Enforce the compose constraints on ONE template's `dependencies[]` and return
  * its single `compose` dep (or undefined). Applied at EVERY level of the graph —
  * the top-level package AND each dependency template — so an overlay's own
@@ -990,22 +1012,8 @@ async function ensureWorkspaceDependencyPresent(
     );
   }
 
-  const existing = await findWorkspaceBySubtype(
-    slug,
-    userId,
-    dep.relation === "compose"
-  );
-  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
-  // own package slug, never by subtype: the workspace carrying that subtype is
-  // its BASE, which says nothing about whether the overlay is on it.
-  const isOverlay =
-    !!existing &&
-    dep.relation === "require" &&
-    ((await resolveWorkspaceTemplate(slug))?.dependencies ?? []).some(
-      (d) => (d.relation ?? "require") === "compose"
-    );
-  if (existing && !isOverlay)
-    return record({ workspaceId: existing.id, action: "found" });
+  const existing = await findDependencySpace(dep, userId);
+  if (existing) return record({ workspaceId: existing.id, action: "found" });
 
   // 2. Resolve the template — CACHE-FIRST (the freshest CP catalog entry a
   //    synced pod knows about), frozen-bundle fallback on any cache miss.

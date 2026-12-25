@@ -191,6 +191,28 @@ describe("revising a proposal whose approval failed reopens it (decision fa6c883
     });
   });
 
+  it("a revision drops the last attempt's receipt, and keeps what that attempt made", async () => {
+    const receipt = [
+      { key: "a", opIndex: 0, op: "create_entity", state: "landed" },
+    ];
+    const entityIds = [randomUUID()];
+    for (const status of ["approval_failed", "pending"]) {
+      const made = await insertFailed(status, {
+        materialized: { entityIds, receipt },
+      });
+      await fixCategory(made);
+      expect((await rowOf(made)).data.materialized).toEqual({ entityIds });
+
+      const receiptOnly = await insertFailed(status, {
+        materialized: { receipt },
+      });
+      await fixCategory(receiptOnly);
+      expect((await rowOf(receiptOnly)).data).not.toHaveProperty(
+        "materialized"
+      );
+    }
+  });
+
   it("a plan that partly applied and could not be undone is not reopened", async () => {
     const id = await insertFailed("approval_failed", {
       planFailure: {

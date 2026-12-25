@@ -747,7 +747,7 @@ describe("a pod-wide tool row: the space is found per connection and kind", () =
     expect(res.connections?.[0]?.kinds[KEY]).toMatchObject({
       phase: "failed",
       error: expect.stringContaining("choose the space"),
-      failure: { errorClass: "conflict" },
+      failure: { errorClass: "space_choice", remedy: "choose_space" },
     });
     expect(h.executeCapability).not.toHaveBeenCalled();
     expect(h.upsert).not.toHaveBeenCalled();

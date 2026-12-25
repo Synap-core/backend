@@ -891,23 +891,31 @@ async function unlockToolGroupsForSkill(
   // them (`POD_UNLOCK_NOTE_RE`, control plane `routes/mcp.ts`).
   const head = `Unlocked tool group${added.length > 1 ? "s" : ""}: ${added.join(", ")}`;
   const oneLine = (t: Tool) => (t.description ?? "").split("\n")[0];
+  // The working call FIRST, filled in: a client does not list these tools, so
+  // a call by the tool's own name fails there, before it reaches the pod.
+  const how = defs[0]
+    ? ` Never by its own name, run each as ${exampleCall(exampleTool(defs))}.`
+    : "";
   if (defs.length > UNLOCK_INLINE_SCHEMA_MAX) {
-    // One line each: the description's first sentence, cut at 140 chars.
+    // One line each: the description's first sentence, cut at 135 chars.
     const brief = (t: Tool) => {
       const sentence = oneLine(t).split(/(?<=\.)\s/)[0] ?? "";
-      return sentence.length > 140 ? `${sentence.slice(0, 139)}…` : sentence;
+      return sentence.length > 135 ? `${sentence.slice(0, 134)}…` : sentence;
     };
-    const lines = defs.map((t) => `- ${t.name}: ${brief(t)}`).join("\n");
+    const lines = defs
+      .map((t) => `- ${t.name} (call_tool): ${brief(t)}`)
+      .join("\n");
     // One line, not a "- <tool>:" line: those list the unlocked tools.
     const more = inputs
       .map((t) => `${t.name} (${Object.keys(t.inputs).join(", ")})`)
       .join("; ");
     return {
-      text: `${head}. ${callToolNote(CALL_TOOL_NAME)} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}${more ? `\n\nTools you already have take more inputs from now on: ${more}.` : ""}`,
+      text: `${head}.${how} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}${more ? `\n\nTools you already have take more inputs from now on: ${more}.` : ""}`,
     };
   }
+  // Keyed as the call takes it: `tool`, never a bare name to call.
   const schemas = defs.map((t) => ({
-    name: t.name,
+    tool: t.name,
     description: oneLine(t),
     inputSchema: t.inputSchema,
   }));
@@ -916,8 +924,49 @@ async function unlockToolGroupsForSkill(
       ? `\n\nThese tools you already have take more inputs from now on:\n\n\`\`\`json\n${JSON.stringify(inputs)}\n\`\`\``
       : "";
   return {
-    text: `${head} (${defs.map((t) => t.name).join(", ")}). ${callToolNote(CALL_TOOL_NAME)} Their schemas:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
+    text: `${head}.${how} Each \`tool\` goes through call_tool; its \`arguments\`:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
   };
+}
+
+/**
+ * The tool the example calls: copied as shown, it must change nothing. A read
+ * that needs an input first, else any read, else a tool with a required input:
+ * its "…" names no kind and no space, so the call is refused as it stands.
+ * (`set_workspace_focus` with nothing CLEARS the focus.)
+ */
+function exampleTool(defs: Tool[]): Tool {
+  const reads = (t: Tool) => t.annotations?.readOnlyHint === true;
+  const asks = (t: Tool) => (t.inputSchema.required ?? []).length > 0;
+  return (
+    defs.find((t) => reads(t) && asks(t)) ??
+    defs.find(reads) ??
+    defs.find(asks) ??
+    defs[0]!
+  );
+}
+
+/** One real `synap_call_tool` call of `tool`: its required inputs, to fill in. */
+function exampleCall(tool: Tool): string {
+  const props = (tool.inputSchema.properties ?? {}) as Record<
+    string,
+    { type?: unknown }
+  >;
+  const blank = (key: string) => {
+    const type = props[key]?.type;
+    return type === "array"
+      ? []
+      : type === "object"
+        ? {}
+        : type === "number" || type === "integer"
+          ? 1
+          : type === "boolean"
+            ? true
+            : "…";
+  };
+  const args = Object.fromEntries(
+    (tool.inputSchema.required ?? []).map((key) => [key, blank(key)])
+  );
+  return `${CALL_TOOL_NAME}(${JSON.stringify({ tool: tool.name, arguments: args })})`;
 }
 
 /**
@@ -7281,7 +7330,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views, HTML, cells, decks and document cards do not draw in pod admin yet. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()

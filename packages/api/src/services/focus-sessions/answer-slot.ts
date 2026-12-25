@@ -147,6 +147,17 @@ export interface AnswerExpectedOutputParams {
    */
   requireOpenAsk?: boolean;
   /**
+   * Exactly once: refused (`not_open`) when the slot already carries an
+   * answer, whoever owns it. The owner's room reply asks it; unlike
+   * `requireOpenAsk`, their own words still settle a waiting relay.
+   */
+  requireUnanswered?: boolean;
+  /**
+   * The slot's `askVersion` the person saw (absent on a slot = 1). Another
+   * version under the lock refuses (`ask_revised`), writing nothing.
+   */
+  askVersion?: number;
+  /**
    * The person's Confirm of a relay: the `relayedAt` of the relay they were
    * shown. Under the lock the slot must still carry THAT relay — a "Not what
    * I said" or a re-ask in between refuses (`no_pending_relay`).
@@ -163,6 +174,8 @@ export type AnswerExpectedOutputResult =
   | { status: "empty_answer" }
   /** The slot's ask is no longer the one the answer was given against. */
   | { status: "ask_changed" }
+  /** `askVersion`: the question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
   | { status: "not_open" }
   /** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
@@ -301,6 +314,9 @@ export async function answerExpectedOutput(
       // so the fingerprint, the snapshot and the decision filed below all see
       // that confirm. Words from the room (no value) stay a legacy answer.
       const stored = current[chosen.index]!;
+      if (params.requireUnanswered && !!stored.answer) {
+        return { status: "not_open" };
+      }
       if (
         params.requireOpenAsk &&
         (stored.owner !== "human" || !!stored.answer || !!stored.pendingRelay)
@@ -312,6 +328,12 @@ export async function answerExpectedOutput(
         stored.pendingRelay?.relayedAt !== params.confirmsRelayAt
       ) {
         return { status: "no_pending_relay" };
+      }
+      if (
+        params.askVersion !== undefined &&
+        (stored.askVersion ?? 1) !== params.askVersion
+      ) {
+        return { status: "ask_revised" };
       }
       const shownAsk = params.value ? effectiveSlotAsk(stored) : stored.ask;
       const before: ExpectedOutput = shownAsk

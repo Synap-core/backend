@@ -94,6 +94,7 @@ import {
 } from "../services/capabilities/marketplace-install.js";
 import {
   listMarketSources,
+  provenanceSlug,
   type MarketSourceView,
 } from "../services/capabilities/market-sources.js";
 import {
@@ -112,7 +113,9 @@ import {
   requiredAcknowledgements,
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
+import { kindsInTheWaySay } from "../services/template-apply/kinds-in-the-way.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import {
   planPackInstall,
@@ -1132,19 +1135,30 @@ export const marketplaceRouter = router({
         for (const f of planned.failures) {
           blockers.push(`${f.kind} "${f.slug}": ${f.reason}`);
         }
+        const composeTarget = await resolvePreflightComposeTarget({
+          definition: definition as {
+            dependencies?: Array<{
+              slug: string;
+              kind?: string;
+              relation?: string;
+            }>;
+          },
+          userId: ctx.userId,
+          packageSlug: provenanceSlug(view.source, input.slug),
+          source: view.source.official ? undefined : view.source.id,
+        });
+        summary.notices.push(
+          ...(await automationsRefusedLines({
+            definition,
+            userId: ctx.userId,
+            workspaceId: composeTarget?.workspaceId,
+            fromSource: !view.source.official,
+          }))
+        );
         report = await preflightWorkspaceFromDefinition({
           definition: definition as unknown as WorkspaceDefinitionInput,
           userId: ctx.userId,
-          composeTarget: await resolvePreflightComposeTarget({
-            definition: definition as {
-              dependencies?: Array<{
-                slug: string;
-                kind?: string;
-                relation?: string;
-              }>;
-            },
-            userId: ctx.userId,
-          }),
+          composeTarget,
           dependencyProfiles: await resolveDependencyProfiles(definition, {
             source: view.source.official ? undefined : view.source.id,
           }),
@@ -1152,6 +1166,9 @@ export const marketplaceRouter = router({
         if (!report.ok) {
           blockers.push(
             "This package would not apply cleanly to your pod — see the conflicts below."
+          );
+          blockers.push(
+            ...(await kindsInTheWaySay(report.profiles.conflicts, ctx.userId))
           );
         }
       }

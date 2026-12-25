@@ -21,11 +21,13 @@
  *
  * ACCESS (never wider than the place): the space must be readable
  * (`verifyPermission` read) and the project visible (`loadVisibleProject`, the
- * one single-project floor); a project's existing board must also be readable
+ * one single-project floor); MAKING the board needs the place's write floor
+ * (`mayMakePlaceBoard`), a reader of a place with no board is told "none"; a project's existing board must also be readable
  * by the caller through the views floor (exposed to the project, read by its
  * members; 0573 exposed the boards made before). A key bound to one space reaches only that
- * space's places; a key whose grant names spaces reaches only those spaces,
- * and no place without a space (the pod's or a project's own board).
+ * space's places; a key's grant must permit `view.read` at the place: a
+ * grant reading views only in named spaces reaches no place without a space
+ * (the pod's or a project's own board), a pod-wide `view.read` reaches them.
  *
  * GOVERNANCE: making the empty board is a direct write (an empty container,
  * not content: "a place's board is infrastructure; its contents are
@@ -65,8 +67,12 @@ import {
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
-import { grantedWorkspaceIdsOf } from "../intake/capture-schema-linking.js";
+import { permits } from "@synap/governance-policy/grants";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
+import {
+  PROJECT_WRITE_ROLES,
+  holdsProjectRole,
+} from "../../utils/project-board.js";
 
 const logger = createLogger({ module: "scoped-board" });
 
@@ -134,12 +140,15 @@ export function boardPlaceOfView(
     : null;
 }
 
-/** May the caller (and the key it calls with) read this place? Throws if not. */
+/**
+ * May the caller (and the key it calls with) read this place? Throws if not.
+ * Answers the place's project (when it names one) for the write check below.
+ */
 async function assertPlaceReadable(
   userId: string,
   place: BoardPlace,
   confinedWorkspaceId: string | null | undefined
-): Promise<void> {
+): Promise<{ workspaceId: string | null } | null> {
   const { workspaceId, projectId } = boardPlaceScope(place);
   if (confinedWorkspaceId && workspaceId !== confinedWorkspaceId) {
     throw new ScopedBoardError(
@@ -147,13 +156,31 @@ async function assertPlaceReadable(
       `This key is confined to workspace ${confinedWorkspaceId}: it reaches only the boards of that space.`
     );
   }
-  const granted = grantedWorkspaceIdsOf(getRequestGrant());
-  if (granted && (!workspaceId || !granted.has(workspaceId))) {
+  // The key's grant must READ views at this place (`view.read`, the
+  // permission `GET /views` and `/whiteboards/:id/state` read boards with).
+  // Asked of that one permission, never of the spaces the grant's OTHER
+  // scopes name: an app holds pod-wide reads beside writes pinned to the
+  // spaces the person picked, and its pinned writes must not hide the pod's
+  // or a project's board its pod-wide `view.read` reads (chat app, 25 Dec
+  // 2026: "Permission needed" after every consent). Making the board is
+  // bounded separately (`grantWriteDenial`, `view.create` in the place).
+  const grant = getRequestGrant();
+  if (
+    grant &&
+    !grant.scopes.some((scope) =>
+      permits(scope, {
+        subject: "view",
+        action: "read",
+        workspaceId,
+        projectIds: projectId ? [projectId] : null,
+      })
+    )
+  ) {
     throw new ScopedBoardError(
       "forbidden",
       workspaceId
-        ? "This key's grant does not reach that space, so it cannot reach its board."
-        : "This key's grant names spaces: it cannot reach a board outside them (the pod's or a project's own board)."
+        ? "This key's grant does not read views in that space, so it cannot reach its board."
+        : "This key's grant reads views only in the spaces it names: it cannot reach a board outside them (the pod's or a project's own board)."
     );
   }
   if (workspaceId) {
@@ -178,7 +205,43 @@ async function assertPlaceReadable(
         "Project not found or inaccessible."
       );
     }
+    return project;
   }
+  return null;
+}
+
+/**
+ * May the caller MAKE this place's board? Reading a place is not enough to
+ * write a row into it (review of #2474, principled default): a space or
+ * junction needs the space's write floor; a project or junction needs the
+ * project's: a writing role in it (`PROJECT_WRITE_ROLES`, its owner
+ * included), or the project's own write floor (a writer of the space it is
+ * filed in; a pod-personal project is visible to its owner only, so a caller
+ * who sees it may write it). The pod place is the caller's own.
+ */
+async function mayMakePlaceBoard(
+  userId: string,
+  place: BoardPlace,
+  project: { workspaceId: string | null } | null
+): Promise<boolean> {
+  const { workspaceId, projectId } = boardPlaceScope(place);
+  const writesSpace = async (id: string) =>
+    (
+      await verifyPermission({
+        db,
+        userId,
+        workspace: { id },
+        requiredPermission: "write",
+      })
+    ).allowed;
+  if (workspaceId && !(await writesSpace(workspaceId))) return false;
+  if (projectId && project) {
+    if (await holdsProjectRole(userId, projectId, PROJECT_WRITE_ROLES)) {
+      return true;
+    }
+    return project.workspaceId ? writesSpace(project.workspaceId) : true;
+  }
+  return true;
 }
 
 /**
@@ -203,21 +266,20 @@ function placeWhere(userId: string, type: string, place: BoardPlace) {
 }
 
 /**
- * Find the place's surface; make it when there is none and `create` is not
- * false. With `create: false` it writes nothing and answers `status: none`.
+ * Find the place's surface; make it when there is none, `create` is not
+ * false and the caller may write the place (`mayMakePlaceBoard`). Otherwise
+ * it writes nothing and answers `status: none`.
  */
-export async function resolveScopedSurface(
-  input: ResolveScopedSurfaceInput & { create?: true }
-): Promise<ResolvedScopedSurface>;
-export async function resolveScopedSurface(
-  input: ResolveScopedSurfaceInput
-): Promise<ScopedSurfaceLookup>;
 export async function resolveScopedSurface(
   input: ResolveScopedSurfaceInput
 ): Promise<ScopedSurfaceLookup> {
   const { userId, type, place } = input;
   const sessionId = input.sessionId ?? null;
-  await assertPlaceReadable(userId, place, input.confinedWorkspaceId);
+  const project = await assertPlaceReadable(
+    userId,
+    place,
+    input.confinedWorkspaceId
+  );
   const { workspaceId, projectId } = boardPlaceScope(place);
 
   // Held in a const so the post-conflict re-read uses the EXACT same predicate.
@@ -255,6 +317,11 @@ export async function resolveScopedSurface(
   const existing = await findCanonicalSurface();
   if (existing) return { view: await readable(existing), status: "resolved" };
   if (input.create === false) return { view: null, status: "none" };
+  // A reader of the place whose place has no board yet is told so, as a
+  // look would tell them: making it is a writer's act.
+  if (!(await mayMakePlaceBoard(userId, place, project))) {
+    return { view: null, status: "none" };
+  }
 
   // The key's grant bounds the make: a key may make a place's board only
   // where it may make a view (no grant, a person: nothing to bound).

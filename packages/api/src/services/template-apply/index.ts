@@ -17,6 +17,7 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
+import { tellGuides, type GuidesOff } from "../capabilities/guides-left-off.js";
 import {
   db,
   layerOneUnconvergedLines,
@@ -215,6 +216,11 @@ export interface TemplateApplyResult {
   finished: FinishTemplateApplyResult | null;
   /** The pod's one sentence for why the apply is not finished, when it is not. */
   warning: string | null;
+  /**
+   * The guides it brought that are off. Not a reason it is unfinished, and
+   * never stored: names and links are for the person this apply ran for.
+   */
+  guidesOff?: GuidesOff;
 }
 
 /** The catalog package, through the Hub schema's defaults (statuses → active). */
@@ -284,6 +290,8 @@ async function applyLayerTwo(args: {
   posture: { agentUserId?: string };
   scopes: string[];
   source: string;
+  /** The space was here before this apply. */
+  update?: boolean;
 }): Promise<LayerTwoReport> {
   try {
     const post = await applyPackagePostWorkspace({
@@ -292,6 +300,7 @@ async function applyLayerTwo(args: {
       userId: args.userId,
       ...args.posture,
       scopes: args.scopes,
+      ...(args.update ? { keepInstalledCapabilities: true } : {}),
     });
     return { status: "applied", post };
   } catch (error) {
@@ -389,6 +398,7 @@ export async function applyCatalogLayerTwo(input: {
       // self-scopes. No agent scopes to forward.
       scopes: [],
       source: input.source,
+      update: !input.finish.built,
     });
   // Nothing claimed (no build, no version, no pack): no outcome of THIS
   // apply to write — finishing would mark the host space "active", or
@@ -418,6 +428,23 @@ function withoutLeftOut<T extends { leftOut?: unknown }>(result: T): T {
 }
 
 export async function applyTemplate(
+  input: ApplyTemplateInput
+): Promise<TemplateApplyResult> {
+  const { identity, definition } = input;
+  const name =
+    identity.templateName ??
+    (definition as { _meta?: { name?: string } })._meta?.name ??
+    identity.workspaceName ??
+    definition.workspaceName;
+  const slug = identity.packageSlug ?? name ?? "template";
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug, name: name ?? slug }, userId: input.actor.userId },
+    () => applyOnce(input)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function applyOnce(
   input: ApplyTemplateInput
 ): Promise<TemplateApplyResult> {
   const { definition, actor, identity } = input;
@@ -578,6 +605,7 @@ export async function applyTemplate(
       posture,
       scopes: actor.scopes ?? [],
       source: input.source,
+      update: outcome !== "created",
     });
   };
   // An overlay pack composed onto a base that keeps its own template: the
@@ -589,17 +617,16 @@ export async function applyTemplate(
   const resync =
     layerOne?.reconciled ??
     (core.status === "composed" ? core.reconcile : undefined);
-  const layerOneFailures = [
-    ...layerOneUnconvergedLines(resync),
-    // Answered by a pod admin: written with the rest, or left out for good.
-    ...(admin
+  const layerOneFailures = layerOneUnconvergedLines(resync);
+  // Answered by a pod admin: written with the rest, or left out for good.
+  const forAdmin = (
+    admin
       ? []
       : [
           ...heldForAdminLines(resync?.heldForAdmin, definition),
           ...(input.withinSpace?.held ?? []),
         ]
-    ).map((line) => `Waits for a pod admin: ${line}`),
-  ];
+  ).map((line) => `Waits for a pod admin: ${line}`);
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   /** What cannot come here: told, and nothing waits on it. */
@@ -652,7 +679,9 @@ export async function applyTemplate(
       {
         ...rest,
         overlay,
-        layerOneFailures: [...layerOneFailures, ...waiting],
+        overlaySlug: identity.packageSlug,
+        layerOneFailures,
+        choicesWaiting: [...forAdmin, ...waiting],
       }
     );
   };
@@ -748,6 +777,7 @@ export async function applyTemplate(
           overlay,
           [
             ...layerOneFailures,
+            ...forAdmin,
             ...waiting,
             ...failedItemLines(
               layer2.status === "applied" ? layer2.post : undefined

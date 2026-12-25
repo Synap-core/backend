@@ -43,6 +43,7 @@ import {
 import type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplateState,
 } from "@synap-core/types/workspaces/settings";
@@ -50,6 +51,7 @@ import type {
 export type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplatePackOffUnreadable,
   TemplateState,
@@ -159,6 +161,13 @@ export function isPackOff(pack: Pick<TemplatePackEntry, "off">): boolean {
   return pack.off !== undefined;
 }
 
+const isNotAdded = (v: unknown): v is TemplatePackNotAdded =>
+  isObject(v) &&
+  typeof v.at === "string" &&
+  typeof v.by === "string" &&
+  Array.isArray(v.items) &&
+  v.items.every((i) => isObject(i) && typeof i.why === "string");
+
 function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: TemplatePackEntry[] = [];
@@ -172,6 +181,7 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       ...(str(e.firstInstall) ? { firstInstall: str(e.firstInstall)! } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
       ...(e.started === true ? { started: true as const } : {}),
+      ...(isNotAdded(e.notAdded) ? { notAdded: e.notAdded } : {}),
     });
   }
   return out;
@@ -361,11 +371,17 @@ export function withPack(
     version?: string | null;
     started?: boolean;
     firstInstall?: string;
+    /** What this apply could not add; `null` or a version earned clears it. */
+    notAdded?: TemplatePackNotAdded | null;
   },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
   const existing = list.find((p) => p.slug === pack.slug);
+  const notAdded =
+    pack.notAdded === undefined && !pack.version
+      ? existing?.notAdded
+      : pack.notAdded;
   const entry: TemplatePackEntry = {
     slug: pack.slug,
     version:
@@ -386,6 +402,7 @@ export function withPack(
     (pack.version === undefined && existing?.started === true))
       ? { started: true as const }
       : {}),
+    ...(notAdded ? { notAdded } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -406,7 +423,8 @@ export const TEMPLATE_STATE_MIRROR_KEYS = [
  * `null`-valued `failedStep*` / `templateApply` are today's "cleared"
  * convention; the keys in `remove` are dropped from the blob. `packageSlug`
  * is written only when the state has one (identity is never erased here).
- * A pack's `off` is NOT mirrored: `template.packs` is its only home.
+ * A pack's `off` and `notAdded` are NOT mirrored: `template.packs` is their
+ * only home (the mirror is served to every member).
  */
 export function legacyMirror(t: TemplateState): {
   set: Partial<WorkspaceSettings>;

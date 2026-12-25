@@ -73,12 +73,13 @@ async function delivery(
     lastError?: string | null;
     claimedUntil?: string | null;
     delivered?: string[];
+    arrival?: unknown;
   } = {}
 ) {
   const id = randomUUID();
   await h.client!.query(
-    `INSERT INTO inbound_deliveries (id, subscription_id, user_id, workspace_id, delivery_id, event, payload, delivered, attempts, last_error, claimed_until, dispatched_at, received_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10, $11, $12, $13)`,
+    `INSERT INTO inbound_deliveries (id, subscription_id, user_id, workspace_id, delivery_id, event, payload, delivered, attempts, last_error, claimed_until, dispatched_at, received_at, arrival)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10, $11, $12, $13, $14::jsonb)`,
     [
       id,
       subscriptionId,
@@ -95,6 +96,7 @@ async function delivery(
         ? "2026-12-22T10:00:01Z"
         : over.dispatchedAt,
       over.at ?? "2026-12-22T10:00:00Z",
+      over.arrival === undefined ? null : JSON.stringify(over.arrival),
     ]
   );
   return id;
@@ -201,6 +203,7 @@ describe("listInboundDeliveries", () => {
     expect(page.rows).toHaveLength(1);
     expect(JSON.stringify(page)).not.toContain(SECRET_BODY);
     expect(Object.keys(page.rows[0]!).sort()).toEqual([
+      "arrival",
       "attempts",
       "deliveryId",
       "event",
@@ -210,6 +213,21 @@ describe("listInboundDeliveries", () => {
       "receivedAt",
       "state",
     ]);
+  });
+
+  it("returns what a delivery became (its arrival), null for a plain source", async () => {
+    const src = await source();
+    const arrival = {
+      kind: "fact",
+      type: "dev.pr_opened",
+      subjectType: "pull_request",
+      subjectRef: "Synap-core/backend#7",
+      link: "https://github.com/Synap-core/backend/pull/7",
+    };
+    await delivery(src, { at: "2026-12-22T10:00:00Z" });
+    await delivery(src, { at: "2026-12-22T10:00:05Z", arrival });
+    const page = await listInboundDeliveries({ id: src, workspaceId: WS });
+    expect(page.rows.map((r) => r.arrival)).toEqual([arrival, null]);
   });
 
   it("reads each state from the outbox columns", async () => {

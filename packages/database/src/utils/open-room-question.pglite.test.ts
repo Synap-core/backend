@@ -42,6 +42,7 @@ type Msg = {
   kind?: string;
   answered?: boolean;
   closed?: boolean;
+  stated?: boolean;
   deleted?: boolean;
   askedBy?: string;
 };
@@ -61,6 +62,7 @@ async function session(p: {
   for (const m of p.msgs ?? []) {
     const roomPost: Record<string, unknown> = { kind: m.kind ?? "question" };
     if (m.answered) roomPost.answer = { text: "yes" };
+    if (m.stated) roomPost.state = "resolved";
     if (m.closed) roomPost.closed = { reason: "session_ended", at: "x" };
     await client.query(
       `insert into messages (id, channel_id, author_type, deleted_at, metadata, routed_teammate_id) values ($1, $2, $3, $4, $5::jsonb, $6)`,
@@ -118,6 +120,7 @@ describe("session waits on the person", () => {
     for (const m of [
       { answered: true },
       { closed: true },
+      { stated: true },
       { deleted: true },
       { authorType: "human" },
       { kind: "update" },

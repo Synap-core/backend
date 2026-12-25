@@ -60,6 +60,11 @@ const M0555 = readFileSync(
   resolve(HERE, "../migrations/0555_observation_key_trust.sql"),
   "utf8"
 );
+// 0577 adds `arrival` to the same table (and `service` to the stub below).
+const M0577 = readFileSync(
+  resolve(HERE, "../migrations/0577_inbound_source_service.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -82,6 +87,7 @@ beforeAll(async () => {
   await pg.exec(M0372);
   await pg.exec(M0372);
   await pg.exec(M0500);
+  await pg.exec(M0577);
   // A row of 0372 to 0554, written before 0555 ran.
   await pg.exec(
     `INSERT INTO "observation_keys" ("key", "event_id") VALUES ('k-pre-0555', '${EVENT_A}')`

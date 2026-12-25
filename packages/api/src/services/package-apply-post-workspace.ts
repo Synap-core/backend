@@ -13,6 +13,11 @@
 import type { DeclaredAutomation } from "./automations/template-automation-row.js";
 import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
+  actionsNotInstalled,
+  capabilityHere,
+  notMadeHere,
+} from "./capabilities/installed-here.js";
+import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
 } from "./capabilities/create-from-definition.js";
@@ -450,7 +455,7 @@ function flowVerbIds(flow: { nodes?: unknown[] } | undefined): string[] {
 }
 
 /** The verbs a capability definition installs (its skills' names). */
-function definitionVerbNames(def: object): string[] {
+export function definitionVerbNames(def: object): string[] {
   const skills = (def as { skills?: unknown }).skills;
   if (!Array.isArray(skills)) return [];
   return skills.flatMap((s) => {
@@ -616,6 +621,11 @@ export interface ApplyPackagePostWorkspaceInput {
   agentUserId?: string;
   /** Hub API scopes; approve path may pass []. */
   scopes?: string[];
+  /**
+   * An update of a space that is already here: a capability of the catalog
+   * the space already uses stays as it is (`installed-here.ts`).
+   */
+  keepInstalledCapabilities?: boolean;
 }
 
 /**
@@ -699,6 +709,29 @@ export async function applyPackagePostWorkspace(
           continue;
         }
         verbNames = definitionVerbNames(definition);
+        const installed =
+          input.keepInstalledCapabilities && !cap.definition && cap.templateKey
+            ? await capabilityHere(cap.templateKey, workspaceId)
+            : undefined;
+        if (installed) {
+          const key = cap.templateKey!;
+          // An automation on an action only a new version has waits for it.
+          for (const verbName of await actionsNotInstalled(verbNames))
+            setupBlockedVerbs.set(verbName, {
+              key,
+              message: `"${installed.name}" needs its new version for it: update it on Updates.`,
+            });
+          const missing = await notMadeHere(definition, installed, workspaceId);
+          caps.push({
+            key,
+            status: "kept",
+            name: installed.name,
+            ...(missing.length > 0
+              ? { message: `not made here: ${missing.join(", ")}` }
+              : {}),
+          });
+          continue;
+        }
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},

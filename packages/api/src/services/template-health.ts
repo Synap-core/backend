@@ -407,12 +407,24 @@ function packOffWire(off: NonNullable<TemplatePackEntry["off"]>): PackOffWire {
   return "unreadable" in off ? { at: null, unreadable: true } : { at: off.at };
 }
 
-/** A pack entry as a door serves it (`off` reduced to {@link PackOffWire}). */
-export function packWire(
-  pack: TemplatePackEntry
-): Omit<TemplatePackEntry, "off"> & { off?: PackOffWire } {
-  const { off, ...rest } = pack;
-  return { ...rest, ...(off ? { off: packOffWire(off) } : {}) };
+/**
+ * A pack entry as a door serves it: `off` reduced to {@link PackOffWire}, and
+ * of what was not added only how many (`readSpaceExtensions` names them, to the
+ * person they were worded for).
+ */
+export function packWire(pack: TemplatePackEntry): Omit<
+  TemplatePackEntry,
+  "off" | "notAdded"
+> & {
+  off?: PackOffWire;
+  notAdded?: { count: number };
+} {
+  const { off, notAdded, ...rest } = pack;
+  return {
+    ...rest,
+    ...(off ? { off: packOffWire(off) } : {}),
+    ...(notAdded ? { notAdded: { count: notAdded.items.length } } : {}),
+  };
 }
 
 /**

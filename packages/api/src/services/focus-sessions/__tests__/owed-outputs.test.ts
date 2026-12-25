@@ -185,6 +185,20 @@ describe("projectOwedSlots — flattening a session's array", () => {
     ).toEqual(["Stripe live key"]);
   });
 
+  it("the slot's ask version reaches the needs-you row; none stored, none sent", () => {
+    const [revised, plain] = projectOwedSlots({
+      ...row,
+      expectedOutputs: [
+        { ...OWED, label: "Revised", askVersion: 2 },
+        { ...OWED, label: "Plain" },
+      ],
+    });
+    expect(signalFromOwedSlot(revised!).askVersion).toBe(2);
+    expect(plain).not.toHaveProperty("askVersion");
+    // Never a defaulted 1.
+    expect(signalFromOwedSlot(plain!)).not.toHaveProperty("askVersion");
+  });
+
   it("survives a non-array `expected_outputs`", () => {
     expect(projectOwedSlots({ ...row, expectedOutputs: null })).toEqual([]);
     expect(projectOwedSlots({ ...row, expectedOutputs: "nope" })).toEqual([]);
