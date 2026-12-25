@@ -1026,6 +1026,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.list.semicolon": " ; ",
   "vocabulary.place.pod.heading": "Partout dans votre pod",
   "vocabulary.place.pod.phrase": "partout dans votre pod",
+  "vocabulary.place.podPlace.heading": "Votre pod (hors de tout espace)",
+  "vocabulary.place.podPlace.phrase": "dans votre pod, hors de tout espace",
   "vocabulary.place.unbounded.heading": "Partout où vous avez accès",
   "vocabulary.place.unbounded.phrase": "partout où vous avez accès",
   "vocabulary.documentFormat.markdown": "Texte",
