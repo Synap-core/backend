@@ -862,6 +862,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		presentation: z.ZodOptional<z.ZodEnum<{
 			recommendation: "recommendation";
 		}>>;
+		prompt: z.ZodOptional<z.ZodString>;
 		reversible: z.ZodOptional<z.ZodBoolean>;
 		risk: z.ZodOptional<z.ZodEnum<{
 			high: "high";
@@ -58742,6 +58743,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						value?: string | undefined;
 					}[];
 					presentation?: "recommendation" | undefined;
+					prompt?: string | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					show?: {
@@ -59415,6 +59417,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -60902,6 +60905,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -61311,6 +61315,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -61550,6 +61555,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69533,6 +69539,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -69779,6 +69786,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -70018,6 +70026,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -71083,6 +71092,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							value?: string | undefined;
 						}[];
 						presentation?: "recommendation" | undefined;
+						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -71330,6 +71340,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -71569,6 +71580,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								value?: string | undefined;
 							}[];
 							presentation?: "recommendation" | undefined;
+							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -83894,6 +83906,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									value?: string | undefined;
 								}[];
 								presentation?: "recommendation" | undefined;
+								prompt?: string | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								show?: {
@@ -84141,6 +84154,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										value?: string | undefined;
 									}[];
 									presentation?: "recommendation" | undefined;
+									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
@@ -84380,6 +84394,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										value?: string | undefined;
 									}[];
 									presentation?: "recommendation" | undefined;
+									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {

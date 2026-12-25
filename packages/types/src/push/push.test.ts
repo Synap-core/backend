@@ -323,6 +323,18 @@ describe("quickAnswerPushBody — the push shows what the buttons answer", () =>
     expect(body).toBe("Tone: casual or formal\nRecommended: Casual");
   });
 
+  it("choose shows its question when it carries one", () => {
+    const body = quickAnswerPushBody(
+      { label: "Brumelle decision", why: "good fit, far away" },
+      ask({
+        mode: "choose",
+        prompt: "Pursue or drop Brumelle?",
+        options: [{ label: "Pursue", recommended: true }, { label: "Drop" }],
+      })
+    );
+    expect(body).toBe("Pursue or drop Brumelle?\nRecommended: Pursue");
+  });
+
   it("act falls back to its first step; no quick answer ⇒ null", () => {
     expect(
       quickAnswerPushBody(

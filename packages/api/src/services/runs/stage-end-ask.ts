@@ -43,6 +43,7 @@ import {
   relations,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { askPromptOf } from "@synap-core/types/ask";
 import type {
   BlockedReason,
   ExpectedOutput,
@@ -331,8 +332,7 @@ export async function settleStageEndAsk(p: {
       // Nothing to choose among: recorded (asked once per run), not raised.
       if (!ask) continue;
       const { slot, blockedReason } = stageAskSlot(c.endAsk, c.stage.name);
-      const prompt =
-        ask.mode === "confirm" && ask.prompt ? ` ${ask.prompt}` : "";
+      const prompt = askPromptOf(ask) ? ` ${askPromptOf(ask)}` : "";
       const why =
         c.endAsk.why ??
         `The run finished ${c.stage.name}; your answer decides what it does next.`;
