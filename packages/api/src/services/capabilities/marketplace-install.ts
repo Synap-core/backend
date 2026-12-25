@@ -1909,7 +1909,7 @@ export async function applyMarketInstall(
           ? {
               sentDefinition: input.definition,
               applySentBody: true,
-              sentLabel: input.version,
+              sentLabel: input.version ?? undefined,
             }
           : {
               catalogVersion: entry?.version ?? input.version ?? undefined,
