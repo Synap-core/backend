@@ -524,8 +524,14 @@ export async function grantWriteDenial(
   }
   const denied = await grantDeniedKey(input, grant);
   if (!denied) return null;
+  const heldElsewhere = grantHoldsAnywhere(grant, denied.key);
   const base = `This key's grant does not allow "${denied.key}"${
-    denied.workspaceId ? ` in workspace ${denied.workspaceId}` : ""
+    denied.workspaceId
+      ? ` in workspace ${denied.workspaceId}`
+      : // The permission is there; the place is what refuses it.
+        heldElsewhere
+        ? " outside the spaces, projects or records it is limited to"
+        : ""
   }.`;
   // Access P3 (founder decision 3): a permission this key holds NOWHERE is
   // recorded and files the key's ONE request to widen it. A key that holds it
@@ -538,7 +544,7 @@ export async function grantWriteDenial(
   // A write the door files as a proposal instead files no request: the
   // proposal is the ask (`proposedBeyondGrant`).
   const requestId =
-    input.proposedBeyondGrant || grantHoldsAnywhere(grant, denied.key)
+    input.proposedBeyondGrant || heldElsewhere
       ? null
       : await noteAccessRefusal({
           // The calling key, read inside (`getRequestApiKeyId`).

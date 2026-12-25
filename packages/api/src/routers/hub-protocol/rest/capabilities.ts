@@ -1124,7 +1124,13 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
         return c.json({ error: POD_WIDE_UPDATES_ARE_ADMINS }, 403);
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: parsed.data.dryRun,
+        personAsked: true,
       });
+      if (!report.dryRun) {
+        const { recordCapabilitiesApplied } =
+          await import("../../../services/package-updates/receipts.js");
+        await recordCapabilitiesApplied(acting.userId, report.applied);
+      }
       return c.json(report, 200);
     } catch (err) {
       logger.error({ err }, "capabilities reconcile failed");
