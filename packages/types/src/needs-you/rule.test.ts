@@ -73,17 +73,17 @@ describe("from_system: no real asker", () => {
   });
 
   // M3: each producer left after be#295 asks on someone's behalf. The slot
-  // shapes are the producers' own (api `criterionSlot`,
-  // `askToContinueRun`, `paramOwedSlots`); a rule that sends a cause to the
+  // shapes are the producers' own (an agent's ask, `askToContinueRun`,
+  // `paramOwedSlots`); a rule that sends a cause to the
   // system fold turns its row red.
   it.each([
     [
-      "a grade declared up front, on its output (criterionSlot)",
+      "a criterion's grade the agent asked",
       {
         owner: "human",
         kind: "criterion",
         criterionKey: "tests-pass",
-        outputKey: "tests",
+        askedBy: AGENT,
         blockedReason: "decision",
         owedSince: ago(DAY),
         ask: { mode: "choose", options: [{ label: "Met" }] },

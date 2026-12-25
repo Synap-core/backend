@@ -568,6 +568,7 @@ describe("criteria hang on their output (rule 7, W4)", () => {
       label: "Grade: on brand",
       key: "grade-on-brand",
       criterionKey: "on-brand",
+      outputKey: "deck",
       owner: "human",
     },
   ];

@@ -334,6 +334,8 @@ describe("one question, one card: a grade that repeats an open question folds un
       kind: "criterion",
       label: `Check: ${statement}`,
       criterionKey: "check-etats",
+      // Addressed to the person: a failed check is never a card.
+      askedBy: "hermes",
       owner: "human",
       blockedReason: "decision",
       status: "pending",

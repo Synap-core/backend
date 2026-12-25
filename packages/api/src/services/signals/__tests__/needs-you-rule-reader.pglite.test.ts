@@ -385,6 +385,7 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
       quiet: [0, 0],
       machine: [0, 0],
       grade: [1, 0],
+      failed: [0, 0],
       old: [0, 0],
       deploy: [1, 0],
       planned: [0, 0],

@@ -221,10 +221,6 @@ const ROWS: ReadonlyArray<{ rulesOut: string; slot: Record<string, unknown> }> =
       slot: { owner: "human", kind: "criterion", criterionKey: "tests-pass" },
     },
     {
-      rulesOut: "a declared grade read as a failed check",
-      slot: { owner: "human", kind: "criterion", outputKey: "tests" },
-    },
-    {
       rulesOut: "a grade an agent asked read as a failed check",
       slot: { owner: "human", kind: "criterion", askedBy: "agent-1" },
     },
@@ -364,7 +360,7 @@ const GRADE_ROWS: ReadonlyArray<{
     slots: [GRADE, { ...COPY, decisionId: "d-1", answer: REFUSED_CHOOSE }],
   },
   {
-    rulesOut: "a grade with no outputKey held back (old data)",
+    rulesOut: "a slot with no outputKey (a failed check) read as a grade",
     slots: [{ ...GRADE, outputKey: undefined }, COPY],
   },
   {
@@ -468,9 +464,10 @@ describe("a criterion's grade is owed once its output is delivered", () => {
     // An output a later stage declares: not made yet, so the grade waits
     // (W5 review B).
     expect(await sqlListOwed([GRADE])).toBe(false);
-    // Old data: a grade naming no output is owed as before.
+    // Old data: a slot naming no output is a check the AI failed twice, the
+    // agent's now (decision 472bad3b).
     expect(await sqlListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(
-      true
+      false
     );
   });
 
@@ -479,7 +476,7 @@ describe("a criterion's grade is owed once its output is delivered", () => {
     expect(tsListOwed([GRADE])).toBe(false);
     expect(tsListOwed([GRADE, { ...COPY, status: "done" }])).toBe(true);
     expect(tsListOwed([GRADE, { ...COPY, claimedDone: true }])).toBe(true);
-    expect(tsListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(true);
+    expect(tsListOwed([{ ...GRADE, outputKey: undefined }, COPY])).toBe(false);
   });
 
   it("agrees on every discriminating list", async () => {

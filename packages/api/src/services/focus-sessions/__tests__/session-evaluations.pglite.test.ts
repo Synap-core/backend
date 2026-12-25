@@ -622,6 +622,12 @@ describe("session evaluations", () => {
       randomUUID(),
     ]);
     roomPosts.length = 0;
+    h.capability = {
+      kind: "run",
+      skillId: "s",
+      result: { passed: true },
+      ackState: "acked",
+    };
     // Exactly what the `evaluate_session` doors call: no stage, no kinds.
     const evaluate = () =>
       evaluateSession({
