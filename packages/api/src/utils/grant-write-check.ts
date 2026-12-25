@@ -437,7 +437,10 @@ export async function grantRequestsForWrite(
   } else if (
     (subject === "view" || subject === "document") &&
     entityId &&
-    action !== "create"
+    action !== "create" &&
+    // Read only when the door names no space: a named space is the one
+    // checked (`writeSpaceOf`), so the row's own is not needed.
+    !(typeof input.workspaceId === "string" && input.workspaceId.length > 0)
   ) {
     storedSpace = await storedRowSpace(subject, entityId);
   } else if (subject === "session" && entityId && readsProjects) {

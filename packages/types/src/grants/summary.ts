@@ -21,7 +21,11 @@ import {
   resolvePlaceLabel,
   resolveStatusLabel,
 } from "../vocabulary/index.js";
-import { GRANT_ACTIONS, NO_SPACE_ID, parsePermission } from "./grammar.js";
+import {
+  GRANT_ACTIONS,
+  isPodPlaceSpaceList,
+  parsePermission,
+} from "./grammar.js";
 import {
   GRANT_SUBJECT_CATALOG,
   grantActionLabel,
@@ -354,7 +358,7 @@ export function summarizeGrant(
   // (decision 097415a5), never as "1 space".
   if (workspaceIds)
     where.push(
-      workspaceIds.length === 1 && workspaceIds[0] === NO_SPACE_ID
+      isPodPlaceSpaceList(workspaceIds)
         ? resolvePlaceLabel({ kind: "podPlace" })
         : count(workspaceIds.length, "workspace")
     );

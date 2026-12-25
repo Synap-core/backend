@@ -671,11 +671,13 @@ export function grantsOfRequests(
  * that was not asked for. Unparseable requests are dropped. Deduplicated per
  * space.
  */
-export function narrowRequestsToRead(
-  requests: readonly AppConnectRequestLike[]
-): AppConnectRequestLike[] {
-  const out: AppConnectRequestLike[] = [];
-  const push = (r: AppConnectRequestLike, permission: string) => {
+export function narrowRequestsToRead<R extends AppConnectRequestLike>(
+  requests: readonly R[]
+): R[] {
+  // Generic so a caller's narrower request type comes back unchanged (relay's
+  // `ConnectRequest` has no "podPlace" scope; such a request is dropped here).
+  const out: R[] = [];
+  const push = (r: R, permission: string) => {
     if (
       !out.some(
         (o) => o.permission === permission && o.workspaceId === r.workspaceId

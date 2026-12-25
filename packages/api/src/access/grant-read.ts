@@ -120,6 +120,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   allowedQualifiers,
   isNarrowedScope,
+  isPodPlaceSpaceList,
   NO_SPACE_ID,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
@@ -619,7 +620,7 @@ export function grantReadClause(
       // space, and only those. Never handed to `spaceReach` (no space reaches
       // through it); the reserved id beside anything else reads nothing (fail
       // closed, as `permits`).
-      if (grant.workspaceIds.length !== 1) return NONE;
+      if (!isPodPlaceSpaceList(grant.workspaceIds)) return NONE;
       parts.push(isNull(s.workspaceColumn));
     } else {
       const spaces = [...grant.workspaceIds];

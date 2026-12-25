@@ -141,6 +141,29 @@ const SEGMENT = /^(?:\*|[a-z0-9][a-z0-9_-]*)$/;
  */
 export const NO_SPACE_ID = "00000000-0000-0000-0000-000000000000";
 
+/**
+ * Does this space list name the pod place's reserved id at all? The ONE
+ * reading of "the reserved id is here", for the readers that refuse or route
+ * it (`null`/absent = no space list = no).
+ */
+export function namesNoSpaceId(
+  ids: readonly string[] | null | undefined
+): boolean {
+  return ids != null && ids.includes(NO_SPACE_ID);
+}
+
+/**
+ * Is this space list the pod place itself: exactly `[NO_SPACE_ID]`, alone?
+ * The ONE reading every grant reader shares (`permits`, the read clause, the
+ * reach parse, the summary words); the reserved id beside a space is not the
+ * pod place, and every reader fails it closed.
+ */
+export function isPodPlaceSpaceList(
+  ids: readonly string[] | null | undefined
+): boolean {
+  return ids != null && ids.length === 1 && ids[0] === NO_SPACE_ID;
+}
+
 export interface GrantScope {
   /** Permission patterns (see the grammar above). */
   permissions: readonly string[];
@@ -307,7 +330,7 @@ export function permits(grant: GrantScope, req: GrantRequest): boolean {
   if (!grant.permissions.some((p) => patternMatches(p, req))) return false;
   if (grant.workspaceIds) {
     if (grant.workspaceIds.includes(NO_SPACE_ID)) {
-      if (grant.workspaceIds.length !== 1 || req.workspaceId !== null)
+      if (!isPodPlaceSpaceList(grant.workspaceIds) || req.workspaceId !== null)
         return false;
     } else if (
       !req.workspaceId ||

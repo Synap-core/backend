@@ -17,7 +17,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
 import {
   isPodPlaceWritePermission,
-  NO_SPACE_ID,
+  namesNoSpaceId,
   withoutAlwaysAsks,
 } from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
@@ -83,7 +83,7 @@ const pinning = (field: string, v?: string[] | null) => {
  * scope that mixed it with a space would read as no place at all.
  */
 function assertPodPlaceScope(input: AttachGrantInput): void {
-  if (!input.workspaceIds?.includes(NO_SPACE_ID)) return;
+  if (!namesNoSpaceId(input.workspaceIds)) return;
   if (input.clientId == null)
     throw new Error(
       "Only an app's grant reaches the pod place: a key of a person or an AI never does."

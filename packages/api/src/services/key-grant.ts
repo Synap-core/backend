@@ -35,9 +35,11 @@ import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import {
   GRANT_PRESETS,
   holderOfGrant,
+  isPodPlaceSpaceList,
   KEY_USES,
   MAX_GRANT_PERMISSIONS,
   meetScope,
+  namesNoSpaceId,
   NO_SPACE_ID,
   NO_SPACE_PLACE,
   parsePlace,
@@ -235,8 +237,7 @@ export function describeGrantLimit(grant: KeyGrant): string {
     .map((s) => {
       const limits: string[] = [];
       // The pod place's reserved id is no space (decision 097415a5).
-      if (s.workspaceIds?.length === 1 && s.workspaceIds[0] === NO_SPACE_ID)
-        limits.push(podPlaceLimit());
+      if (isPodPlaceSpaceList(s.workspaceIds)) limits.push(podPlaceLimit());
       else if (s.workspaceIds)
         limits.push(countOf(s.workspaceIds, "space", "spaces"));
       if (s.projectIds)
@@ -534,8 +535,8 @@ export function scopesWithinLive(
       // to an app's live grants (an AI it connects, a hosted agent) never
       // inherits it unless it was asked for it, and never with a pin.
       if (
-        met.workspaceIds?.includes(NO_SPACE_ID) &&
-        (!w.workspaceIds?.includes(NO_SPACE_ID) ||
+        namesNoSpaceId(met.workspaceIds) &&
+        (!namesNoSpaceId(w.workspaceIds) ||
           met.projectIds != null ||
           met.entityIds != null)
       )

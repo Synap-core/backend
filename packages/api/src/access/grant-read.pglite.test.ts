@@ -352,7 +352,7 @@ describe("the pod place in the read clause", () => {
   const IN_A = randomUUID();
   const IN_B = randomUUID();
   const IN_POD = randomUUID();
-  const mine = new Set([IN_A, IN_B, IN_POD]);
+  const mine = new Set<string>([IN_A, IN_B, IN_POD]);
 
   beforeAll(async () => {
     await q(
