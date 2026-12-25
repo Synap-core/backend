@@ -64,6 +64,24 @@ const SHARED_DELETED = randomUUID();
 const DOCUMENT = randomUUID();
 const OTHERS_DOCUMENT = randomUUID();
 
+/** The rows by name, so a failure says WHICH one came through. */
+const NAMES = new Map([
+  [OWN, "own"],
+  [SHARED, "shared by a role"],
+  [ROLE_TAKEN_OFF, "role taken off"],
+  [NEVER_SHARED, "never shared"],
+  [OWN_DELETED, "own, deleted"],
+  [SHARED_DELETED, "shared by a role, deleted"],
+  [DOCUMENT, "own document"],
+  [OTHERS_DOCUMENT, "another person's document"],
+]);
+const named = (rows: unknown[]) =>
+  rows.map((r) => {
+    const { id } = r as { id: string };
+    return NAMES.get(id) ?? id;
+  });
+const READABLE = ["own", "shared by a role", "own document"];
+
 const ctx = {
   authenticated: true,
   userId: READER,
@@ -165,7 +183,7 @@ describe("word search shows what the database lets the person read now", () => {
     ],
   ])("%s", async (_door, call) => {
     const res = await call();
-    expect(res.results.map((r) => r.id)).toEqual([OWN, SHARED, DOCUMENT]);
+    expect(named(res.results)).toEqual(READABLE);
     // The count follows, and nothing says that something was held back.
     expect(res.found).toBe(3);
     expect(res).not.toHaveProperty("hiddenFromListing");
@@ -173,10 +191,6 @@ describe("word search shows what the database lets the person read now", () => {
 
   it("hub searchEntities", async () => {
     const { entities } = await hub().searchEntities(hubAsk);
-    expect(entities.map((e) => (e as { id: string }).id)).toEqual([
-      OWN,
-      SHARED,
-      DOCUMENT,
-    ]);
+    expect(named(entities)).toEqual(READABLE);
   });
 });
