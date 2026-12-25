@@ -214,6 +214,7 @@ describe("MCP conversation identity (Mcp-Session-Id)", () => {
       key: `key:key-1|conv:${CC}`,
       cwd: "/Users/a/code",
       state: null,
+      client: null,
     });
   });
 
@@ -248,6 +249,7 @@ describe("MCP conversation identity (Mcp-Session-Id)", () => {
       key: `key:key-1|conv:${CC}`,
       cwd: "/Users/a/code/synap",
       state: null,
+      client: null,
     });
   });
 

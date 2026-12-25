@@ -38058,6 +38058,8 @@ export interface PersonalityUsage {
  *   - `personality` — loaded in full because the turn's personality names it.
  */
 export type TurnTier = "catalog" | "core" | "personality" | "rule" | "space" | "system";
+/** How an agent that connects gets the words, as Know-how says it. */
+export type ReachSentBy = "prompt" | "run" | "session-start";
 /** Where a skill or rule comes from. */
 export type ReachFrom = {
 	kind: "pod";
@@ -38068,8 +38070,6 @@ export type ReachFrom = {
 	kind: "person";
 	userId: string;
 };
-/** How standing rules get to an agent that connects (W3 adds `prompt`). */
-export type ReachSentBy = "session-start";
 /** How an agent receives know-how. */
 export type ReachDelivery = "connects" | "turn";
 export interface ReachItem {
@@ -38110,7 +38110,8 @@ export interface ReachItem {
 	draft?: true;
 	/**
 	 * An agent that connects: the pod sends it this rule's words, and when.
-	 * `session-start`: in the replies it gets when it starts work (K2 W1).
+	 * `session-start`: in the replies it gets when it starts work (K2 W1);
+	 * `prompt`: beside every prompt (the bridge); `run`: at each worker run.
 	 * A record of sending, never of a model following them.
 	 */
 	sentBy?: ReachSentBy;
@@ -38150,6 +38151,8 @@ interface AgentReach$1 {
 		name: string;
 		slug: string;
 	} | null;
+	/** An agent that connects: how standing rules get to it (see `ReachItem`). */
+	sentBy?: ReachSentBy;
 	/** An agent that connects: when standing rules were last sent to it (ISO). */
 	lastSentAt?: string;
 	skills: ReachItem[];
