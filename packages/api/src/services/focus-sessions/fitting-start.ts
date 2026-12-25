@@ -177,6 +177,7 @@ async function createdByPerson(
     ? began
     : ((began as { rows?: unknown[] }).rows ?? []);
   if (logged.length === 0) return null;
+  return row.at;
 
   const writes = await readEvents(
     {
