@@ -7,8 +7,8 @@ import { TRPCError } from "@trpc/server";
 import type { PackageUpdateReceipt } from "@synap-core/types/package-updates";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import {
+  isPersonsKind,
   mayWriteStandalone,
-  type StandaloneKind,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import type { UpdateViewer } from "./plan.js";
 import { listPackageUpdateReceipts } from "./receipts.js";
@@ -17,8 +17,8 @@ export async function updateViewer(userId: string): Promise<UpdateViewer> {
   return (await isPodAdmin(userId)) ? { userId } : { userId, own: true };
 }
 
-/** An item with an owner of its own, who may not be the reader. */
-const OWNED = new Set<string>(["view", "skill", "automation"]);
+/** The newest receipts read to find the ones this person may read. */
+const READ_MAX = 200;
 
 /**
  * The receipts this person may read. One of theirs always; for a pod admin,
@@ -30,24 +30,27 @@ export async function receiptsFor(
   opts: { slug?: string; limit?: number } = {}
 ): Promise<PackageUpdateReceipt[]> {
   const out: PackageUpdateReceipt[] = [];
-  for (const r of await listPackageUpdateReceipts(opts)) {
+  const limit = opts.limit ?? 50;
+  // Read further than asked: what is not theirs is left out after.
+  const read = await listPackageUpdateReceipts({ ...opts, limit: READ_MAX });
+  for (const r of read) {
+    if (out.length === limit) break;
     if (r.appliedBy?.id === viewer.userId) {
       out.push(r);
       continue;
     }
     if (viewer.own) continue;
-    const rows = new Map(
-      r.changes
-        .filter((c) => OWNED.has(c.rowKind))
-        .map((c) => [`${c.rowKind}:${c.rowId}`, c])
-    );
     let readable = true;
-    for (const c of rows.values())
+    const seen = new Set<string>();
+    for (const c of r.changes) {
+      if (!isPersonsKind(c.rowKind) || seen.has(c.rowId)) continue;
+      seen.add(c.rowId);
       readable &&= await mayWriteStandalone({
-        kind: c.rowKind as StandaloneKind,
+        kind: c.rowKind,
         id: c.rowId,
         userId: viewer.userId,
       });
+    }
     if (readable) out.push(r);
   }
   return out;
@@ -60,9 +63,9 @@ export async function assertMayDetach(
 ): Promise<void> {
   if (!viewer.own) return;
   if (
-    OWNED.has(item.kind) &&
+    isPersonsKind(item.kind) &&
     (await mayWriteStandalone({
-      kind: item.kind as StandaloneKind,
+      kind: item.kind,
       id: item.id,
       userId: viewer.userId,
     }))

@@ -105,7 +105,10 @@ import { readMarketSource } from "../capabilities/market-source.js";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { applyPackageUpdate, undoPackageUpdate } from "./apply.js";
-import { listPackageUpdateReceipts } from "./receipts.js";
+import {
+  listPackageUpdateReceipts,
+  recordPackageUpdateReceipt,
+} from "./receipts.js";
 import { assertMayDetach, receiptsFor } from "./whose-update.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
@@ -708,6 +711,51 @@ describe("what is not this person's to update", () => {
       expect((await receiptsFor(asOwner)).map((r) => r.id)).toEqual([
         done.receipt!.id,
       ]);
+    });
+
+    it.each([
+      ["a renderer, for the whole pod", "renderer-bundle", "synap-renderers"],
+      ["an agent program", "agent", AGT],
+      ["an item that is not theirs any more", "skill", UPD],
+    ])(
+      "an admin's yes to %s is not theirs to undo once they are none",
+      async (_what, rowKind, rowId) => {
+        const receipt = await recordPackageUpdateReceipt({
+          slug: "x",
+          kind: rowKind,
+          name: "X",
+          fromVersion: "h-1",
+          toVersion: "h-2",
+          userId: OTHER,
+          source: "person",
+          changes: [
+            {
+              rowKind,
+              rowId,
+              rowName: "X",
+              field: "version",
+              before: "h-1",
+              after: "h-2",
+            },
+          ] as never,
+        });
+        await expect(
+          undoPackageUpdate(them(), receipt!.id, own)
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      }
+    );
+
+    it("their agent does not undo for them", async () => {
+      const done = await yes(them());
+      if (done.status !== "applied") throw new Error("not applied");
+      await expect(
+        undoPackageUpdate(
+          { ...them(), agentUserId: AGENT } as unknown as Context,
+          done.receipt!.id,
+          own
+        )
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await skill(THEIRS)).body).toBe("new notes");
     });
 
     it("stops the updates of theirs, and of no other", async () => {

@@ -504,6 +504,12 @@ export async function mayWriteStandaloneRow(
   }
 }
 
+/** A kind whose items belong to a space or a person, not to the pod itself. */
+export const isPersonsKind = (
+  kind: string
+): kind is Exclude<StandaloneKind, "agent"> =>
+  kind === "view" || kind === "skill" || kind === "automation";
+
 /** The same, for an item by its id. One that is gone is nobody's to write. */
 export async function mayWriteStandalone(item: {
   kind: StandaloneKind;

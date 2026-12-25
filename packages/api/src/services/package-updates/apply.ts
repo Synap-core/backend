@@ -28,6 +28,7 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateChange,
   type PackageUpdateChoice,
+  type PackageUpdateReceipt,
 } from "@synap-core/types/package-updates";
 
 import {
@@ -35,8 +36,10 @@ import {
   MARKET_SOURCE_COMPARATOR_VERSION,
 } from "../capabilities/market-source.js";
 import {
+  isPersonsKind,
   loadInstalledStandaloneRows,
   loadStandaloneRows,
+  mayWriteStandalone,
   writeStandaloneRow,
   type StandaloneKind,
   type WriteOutcome,
@@ -273,6 +276,30 @@ export async function applyPackageUpdate(
 }
 
 /**
+ * Not a pod admin (now): only their own yes, and only over items they may
+ * write themselves. What an admin's yes changed for the pod stays an admin's
+ * to take back, also once they are none.
+ */
+async function mayTakeBack(
+  viewer: UpdateViewer,
+  receipt: PackageUpdateReceipt
+): Promise<boolean> {
+  if (receipt.appliedBy?.id !== viewer.userId || receipt.changes.length === 0)
+    return false;
+  for (const c of receipt.changes)
+    if (
+      !isPersonsKind(c.rowKind) ||
+      !(await mayWriteStandalone({
+        kind: c.rowKind,
+        id: c.rowId,
+        userId: viewer.userId,
+      }))
+    )
+      return false;
+  return true;
+}
+
+/**
  * Undo a receipt: write each change's `before` back through the same doors.
  *
  * Refused (nothing written) when the receipt is already undone, older than
@@ -286,9 +313,13 @@ export async function undoPackageUpdate(
   receiptId: string,
   viewer: UpdateViewer = { userId: ctx.userId as string }
 ): Promise<PackageUpdateApplyResult> {
+  if (viewer.own)
+    refuseAgentCaller(
+      ctx,
+      "Only a person takes back the update of their items."
+    );
   const receipt = await getPackageUpdateReceipt(receiptId);
-  // Not a pod admin: what they said yes to themselves, and no other.
-  if (!receipt || (viewer.own && receipt.appliedBy?.id !== viewer.userId)) {
+  if (!receipt || (viewer.own && !(await mayTakeBack(viewer, receipt)))) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: "No such update receipt.",

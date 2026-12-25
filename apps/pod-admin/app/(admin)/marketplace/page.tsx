@@ -45,7 +45,8 @@ export default function MarketplacePage() {
   // page and Home use: the number on the tab is the number of rows waiting.
   // Sources is a pod admin's view: a member gets the Catalog, where their
   // install is a request (Lane M), and Updates while an item of their own has
-  // one: the pod lists them no other.
+  // one: the pod lists them no other. A failed read is not "none": the tab
+  // says it.
   const isAdmin = useConsoleRole() === "admin";
   const updates = usePackageUpdateList();
   const { holds } = useUpdateHolds({ enabled: isAdmin });
@@ -62,7 +63,9 @@ export default function MarketplacePage() {
       <PageHeader title={TITLE} description={DESCRIPTION} />
       {/* `UrlTabs` and the tabs' `?focus=` receivers read the URL. */}
       <Suspense fallback={<ResourceRowSkeleton count={4} />}>
-        {isAdmin || (updates.data?.updates.length ?? 0) > 0 ? (
+        {isAdmin ||
+        updates.isError ||
+        (updates.data?.updates.length ?? 0) > 0 ? (
           <UrlTabs
             param="tab"
             aliases={{ sources: "catalogs" }}
