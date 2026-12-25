@@ -77,27 +77,20 @@ const Names = () => (
       </p>
     </section>
     <section>
-      <h2 className="mb-2 text-sm font-semibold">A space, a project</h2>
-      {(["md", "xs"] as const).map((size) => (
-        <div key={size} className="mb-3 flex flex-wrap items-center gap-6">
-          {(
-            [
-              ["workspace", "Sport & health", { ...SPACE, icon: null }],
-              ["project", "Getting fit", { ...PROJECT, icon: null }],
-              ["workspace", "Music", { ...SPACE, icon: "🎵" }],
-              ["project", "Album one", { ...PROJECT, icon: "🎵" }],
-            ] as const
-          ).map(([, name, look]) => (
+      <h2 className="mb-2 text-sm font-semibold">Marks without an icon</h2>
+      <div className="flex flex-wrap items-center gap-6">
+        {["Sport & health", "Tour du monde", "The studio", "Music"].map(
+          (name) => (
             <span
               key={name}
               className="inline-flex items-center gap-2 text-[13px]"
             >
-              <IdentityMark size={size} place={{ ...look, name }} />
+              <IdentityMark place={{ ...PROJECT, name }} />
               {name}
             </span>
-          ))}
-        </div>
-      ))}
+          )
+        )}
+      </div>
     </section>
   </div>
 );
