@@ -7,9 +7,12 @@
  *
  * What a level promises, about the code of the release that declares it:
  *   1  nothing: what every pod did before levels existed.
- *   2  "neither a start nor an accepted update loses an edit". The catalog
- *      sends templates that count on it. Each protection it rests on is named
- *      and held by `template-level-promise.pglite.test.ts` (@synap/api).
+ *   2  "neither a start nor an accepted update of a space's template loses an
+ *      edit". The catalog sends templates that count on it. Each protection it
+ *      rests on is named and held by `template-level-promise.pglite.test.ts`
+ *      (@synap/api). It says nothing of what is not the template's: a
+ *      capability's own update, one whose definition the template itself
+ *      carries, a skill built into Synap.
  * Never raise this line ahead of the code.
  */
 export const TEMPLATE_LEVEL = 2;

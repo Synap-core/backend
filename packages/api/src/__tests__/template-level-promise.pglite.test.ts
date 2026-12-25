@@ -1,8 +1,8 @@
 /**
- * THE PROMISE OF TEMPLATE LEVEL 2: "neither a start nor an accepted update
- * loses an edit" (`@synap-core/core/template-level`). The catalog sends this
- * pod templates that count on it, so a protection that goes missing turns this
- * file red.
+ * THE PROMISE OF TEMPLATE LEVEL 2: "neither a start nor an accepted update of
+ * a space's template loses an edit" (`@synap-core/core/template-level`, which
+ * also says what it does not cover). The catalog sends this pod templates that
+ * count on it, so a protection that goes missing turns this file red.
  *
  * Two halves:
  *   - one space's life, here: installed, edited, started, updated, updated
@@ -486,7 +486,7 @@ async function editedSpace(): Promise<string> {
   return workspaceId;
 }
 
-describe("level 2: neither a start nor an accepted update loses an edit", () => {
+describe("level 2: neither a start nor an accepted update of a space's template loses an edit", () => {
   beforeEach(async () => {
     for (const table of [
       "events",
