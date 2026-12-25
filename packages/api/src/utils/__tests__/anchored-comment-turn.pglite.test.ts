@@ -31,19 +31,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { planAnchoredCommentTurn } from "../anchored-comment-turn.js";
 
-const DDL = `
-  create table focus_sessions (
-    id uuid primary key, channel_id uuid, metadata jsonb not null default '{}'::jsonb
-  );
-  create table proposals (
-    id uuid primary key, status text not null, data jsonb not null,
-    session_id uuid, agent_user_id text,
-    revision_history jsonb not null default '[]'::jsonb
-  );
-  create table users (id text primary key, agent_type text);
-`;
+const AUTHOR = randomUUID();
 
 const graph = {
   operations: [
@@ -90,13 +81,42 @@ async function proposal(input: {
 }
 
 beforeAll(async () => {
-  await h.client!.exec(DDL);
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.query(
     "insert into users (id, agent_type) values ('agent-capture', 'capture-analyst')"
   );
 });
 
 describe("planAnchoredCommentTurn", () => {
+  it("a line of a request about a record the commenter may not read is not quoted", async () => {
+    const channelId = randomUUID();
+    const sessionId = await session({ intake: { door: "capture" } }, channelId);
+    const proposalId = await proposal({ sessionId });
+    const ask = (userId: string) =>
+      planAnchoredCommentTurn({
+        userId,
+        anchor: {
+          proposalId,
+          opRef: "t2",
+          field: null,
+          contentVersion: 0,
+        } as never,
+        channelId,
+        comment: "why?",
+      });
+    const [owner, record] = [randomUUID(), randomUUID()];
+    await h.client!.query(
+      "insert into entities (id, user_id, type, title) values ($1, $2, 'company', 'Kept')",
+      [record, owner]
+    );
+    await h.client!.query(
+      `update proposals set target_type = 'capture', target_id = $2 where id = $1`,
+      [proposalId, record]
+    );
+    expect((await ask(AUTHOR)).context.op).toBeNull();
+    expect((await ask(owner)).context.op?.title).toBe("Crossfade at 1:04");
+  });
+
   it("an anchored comment on an intake run triggers, with the op resolved and the proposal's agent", async () => {
     const channelId = randomUUID();
     const sessionId = await session({ intake: { door: "capture" } }, channelId);
@@ -106,6 +126,7 @@ describe("planAnchoredCommentTurn", () => {
     });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "t2", field: "position", contentVersion: 0 },
       channelId,
       comment: "this mixer position means a transition",
@@ -143,6 +164,7 @@ describe("planAnchoredCommentTurn", () => {
     await session({ run: { engine: "structure" } }, channelId);
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { contentVersion: 0 },
       channelId,
       comment: "these screenshots are bookmarks",
@@ -158,6 +180,7 @@ describe("planAnchoredCommentTurn", () => {
     const proposalId = await proposal({ sessionId, revisions: 2 });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "$op0", contentVersion: 1 },
       channelId,
       comment: "rename it",
@@ -178,11 +201,13 @@ describe("planAnchoredCommentTurn", () => {
     const approved = await proposal({ sessionId, status: "approved" });
 
     const onPending = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId: pending, contentVersion: 0 },
       channelId,
       comment: "x",
     });
     const onApproved = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId: approved, contentVersion: 0 },
       channelId,
       comment: "x",
@@ -202,6 +227,7 @@ describe("planAnchoredCommentTurn", () => {
     const proposalId = await proposal({ sessionId: null });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "ghost", contentVersion: 0 },
       channelId: randomUUID(),
       comment: "x",
