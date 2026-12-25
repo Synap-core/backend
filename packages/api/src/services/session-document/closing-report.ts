@@ -551,3 +551,25 @@ function toClosingReportInput(
     decisions,
   };
 }
+
+/**
+ * Record how the report went where a reader will see it:
+ * `focus_sessions.metadata.closingReport`, `{ status: "written", documentId,
+ * at }` or `{ status: "failed", reason, at }`. A skipped session (a receipt,
+ * an automation run, nothing to report) is not stamped: nothing was
+ * attempted. Called by the `write_closing_report` rule effect.
+ */
+export async function recordClosingReportOutcome(
+  sessionId: string,
+  outcome: Record<string, unknown>
+): Promise<void> {
+  const patch = JSON.stringify({
+    closingReport: { ...outcome, at: new Date().toISOString() },
+  });
+  await db
+    .update(focusSessions)
+    .set({
+      metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`,
+    })
+    .where(eq(focusSessions.id, sessionId));
+}
