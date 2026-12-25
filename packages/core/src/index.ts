@@ -1,6 +1,7 @@
 export * from "./types/agent-state.js";
 export * from "./logger.js";
 export * from "./config.js";
+export * from "./intelligence-endpoint.js";
 export * from "./errors.js";
 // `./tracing.js` is deliberately NOT re-exported: nothing calls it yet, and the
 // barrel is also read through `@synap/database`'s types by source-mapped

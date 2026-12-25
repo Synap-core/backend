@@ -619,6 +619,8 @@ export { registerObservationReactors } from "./services/observations/record-obse
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// Criteria the AI judge could not grade are graded again (`regrade_checks`).
+export { regradeChecksWaitEffect } from "./services/focus-sessions/held-grade.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
 export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";

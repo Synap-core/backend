@@ -82,10 +82,17 @@ import {
   buildJudgeMaterial,
   isClippedMaterial,
   LEGACY_IS_MATERIAL_MAX,
+  loadCancelledSteps,
   loadProducedMaterial,
   loadRoomMaterial,
+  loadSubjectRecord,
   MATERIAL_MAX,
 } from "./judge-material.js";
+import {
+  keepHeldGrades,
+  releaseHeldGrade,
+  type HeldGradeNotice,
+} from "../held-grade.js";
 import {
   SESSION_FACTS_VERB,
   isSessionFactCheck,
@@ -153,6 +160,8 @@ export interface CriterionRunOutcome {
    * holds the stage instead of sending the run back (`stage-gate.ts`).
    */
   failureClass?: AiFailureClass;
+  /** With `failureClass`: the only AI judge here did the work itself. */
+  noOtherJudge?: true;
 }
 
 /** What the agent reads when its last check of a required criterion missed. */
@@ -166,6 +175,8 @@ export type EvaluateSessionResult =
       results: CriterionRunOutcome[];
       /** True when this evaluation cleared a check gate and resumed the run. */
       resumed: boolean;
+      /** The criteria whose judge could not run, and what to do: `held-grade.ts`. */
+      notGraded?: HeldGradeNotice;
     } & SessionEvaluationSummary);
 
 /** Pure: which criteria still need a non-human check. */
@@ -485,10 +496,17 @@ export async function evaluateSession(
       // The room is read too (evidence is often posted there), as the owner:
       // a room they cannot read, or a failed read, is stated in the material,
       // not fatal to the judge.
-      const [produced, room] = await Promise.all([
+      const [subject, made, room, cancelledSteps] = await Promise.all([
+        loadSubjectRecord({
+          subjectEntityId: session.subjectEntityId,
+          workspaceId: session.workspaceId ?? null,
+          userId,
+        }),
         loadProducedMaterial({ sessionId, userId }),
         loadRoomMaterial({ channelId: session.channelId, userId }),
+        loadCancelledSteps({ sessionId, userId }),
       ]);
+      const produced = subject ? [subject, ...made] : made;
       // Earlier verdicts of EVERY criterion graded now are withheld from
       // every call, so a split into several calls never shows one criterion
       // another's prior verdict on itself.
@@ -508,7 +526,8 @@ export async function evaluateSession(
                 statement: focus.statement,
                 ...(focus.check.hint ? { hint: focus.check.hint } : {}),
               }
-            : undefined
+            : undefined,
+          cancelledSteps
         );
       // ONE call over one shared material while everything fits. Once
       // something must be cut, each criterion gets material chosen for it
@@ -605,6 +624,9 @@ export async function evaluateSession(
                 status: "skipped",
                 reason: `The AI judge could not run: ${v?.rationale || "no judge could grade this criterion."}`,
                 failureClass: "unknown",
+                ...(judgement.decider === "none"
+                  ? { noOtherJudge: true as const }
+                  : {}),
               });
               continue;
             }
@@ -658,6 +680,11 @@ export async function evaluateSession(
   if (params.asGateCheck) {
     return { status: "evaluated", results, resumed: false, ...after };
   }
+  // A judge that could not run is kept with its reason and asked again. A held
+  // gate keeps its own (above); an old run graded late has its batch's.
+  const notGraded = params.backfill
+    ? undefined
+    : await keepHeldGrades(session, results);
   const resumed = await resumeCheckGateIfMet({
     sessionId,
     userId,
@@ -671,7 +698,13 @@ export async function evaluateSession(
     const { advanceOnGrade } = await import("../advance-if-stage-met.js");
     await advanceOnGrade({ sessionId, criterionKeys: passed });
   }
-  return { status: "evaluated", results, resumed, ...after };
+  return {
+    status: "evaluated",
+    results,
+    resumed,
+    ...(notGraded ? { notGraded } : {}),
+    ...after,
+  };
 }
 
 /**
@@ -686,7 +719,8 @@ function judgeCouldNotRun(
   criteria: readonly SessionCriterion[],
   err: unknown
 ): CriterionRunOutcome[] {
-  const failure = describeAiFailure(err);
+  // The cause alone: what comes next is the reply's (`notGraded.next`).
+  const failure = describeAiFailure(err, { advice: false });
   logger.warn(
     {
       sessionId,
@@ -715,7 +749,7 @@ function judgeCouldNotRun(
  * place, so everything is graded, as before. A closed session enters no
  * more stages: everything is graded.
  */
-async function criteriaNotReached(
+export async function criteriaNotReached(
   session: {
     id: string;
     status: string;
@@ -827,6 +861,7 @@ export async function gradeCriterionAsOwner(params: {
     rationale: params.rationale ?? null,
   });
   if (out.status !== "recorded") return { out, resumed: false };
+  await releaseHeldGrade(params.sessionId, params.criterionKey);
   const resumed = await resumeCheckGateIfMet({
     sessionId: params.sessionId,
     userId: params.userId,
