@@ -565,7 +565,7 @@ export async function resolveInstalledRow(
 > {
   const { adapter, row, source } = installed;
   if (isSystemSkillSource(source)) {
-    const { shippedSystemSkill } = await import("./ensure-system-skills.js");
+    const { shippedSystemSkill } = await import("./shipped-system-skills.js");
     const shipped = shippedSystemSkill(source.packageSlug);
     if (!shipped) return { ok: false, reason: NOT_SHIPPED };
     return {

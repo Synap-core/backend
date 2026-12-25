@@ -38,6 +38,7 @@ import {
   inArray,
   notifications,
   NotificationStatus,
+  podAdmins,
   workspaces,
   type WorkspaceSettings,
 } from "@synap/database";
@@ -58,7 +59,6 @@ const logger = createLogger({ module: "space-update-notices" });
 const waiting = { type: "space.update_waiting" } as const;
 export const SPACE_UPDATE_WAITING_TYPE = waiting.type;
 const RETIRED_CAPABILITY_TYPE = "system.capability_update_available";
-const POD_ADMIN_SLUG = "pod-admin";
 /** One for the pod: a start and a sync at once cannot make two of it. */
 const GROUP_KEY = "space-updates";
 /** One for each space an owner accepts for. */
@@ -362,14 +362,10 @@ async function waitingBeside(): Promise<Wait[]> {
   const { packagesWaiting } = await import("./plan.js");
   const waits = await packagesWaiting(await resolvePodAdminUserIds());
   if (waits.length === 0) return [];
-  const [pod] = await db
-    .select({ id: workspaces.id })
-    .from(workspaces)
-    .where(eq(workspaces.systemSlug, POD_ADMIN_SLUG))
-    .limit(1);
-  if (!pod) return [];
+  const { spaceId } = await podAdmins(db);
+  if (!spaceId) return [];
   return withTold(
-    waits.map((p) => ({ ...p, slug: besideKey(p), workspaceIds: [pod.id] }))
+    waits.map((p) => ({ ...p, slug: besideKey(p), workspaceIds: [spaceId] }))
   );
 }
 

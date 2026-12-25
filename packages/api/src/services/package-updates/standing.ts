@@ -400,7 +400,7 @@ async function capabilityPackages(): Promise<InstalledPackage[]> {
 /** One of Synap's own skills a person edited: the software is its catalog. */
 async function shippedEntry(slug: string) {
   const { shippedSystemSkill } =
-    await import("../capabilities/ensure-system-skills.js");
+    await import("../capabilities/shipped-system-skills.js");
   const shipped = shippedSystemSkill(slug);
   if (!shipped) throw new Error(NOT_SHIPPED);
   return shipped;
