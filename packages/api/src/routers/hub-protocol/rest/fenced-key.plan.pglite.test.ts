@@ -277,7 +277,10 @@ import { registerCaptureRoutes } from "./capture.js";
 import { registerProjectsRoutes } from "./projects.js";
 import { registerTracksRoutes } from "./tracks.js";
 import { createProjectGoverned } from "../../../services/projects/create-project.js";
-import { startTrack } from "../../../services/tracks/tracks-service.js";
+import {
+  resolveTrackFiling,
+  startTrack,
+} from "../../../services/tracks/tracks-service.js";
 import { materializeCompositeGraph } from "../../../utils/materialize-composite.js";
 import { dryRunCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
 import { fenceCaptureGraphOperations } from "../../../services/capture-agent/fenced-capture-graph.js";
@@ -317,6 +320,10 @@ const SESSION_BRAND = randomUUID();
 /** Existing projects of the owner, one in each space. */
 const PROJECT_BRAND = randomUUID();
 const PROJECT_CRM = randomUUID();
+/** Their goals, and one of a person the owner shares nothing with. */
+const GOAL_BRAND = randomUUID();
+const GOAL_CRM = randomUUID();
+const GOAL_STRANGER = randomUUID();
 
 interface Key {
   id: string;
@@ -455,6 +462,21 @@ beforeAll(async () => {
     `insert into projects (id, user_id, workspace_id, name, status) values ($1,$3,$4,'Brand book','active'), ($2,$3,$5,'CRM move','active')`,
     [PROJECT_BRAND, PROJECT_CRM, OWNER, BRAND, CRM]
   );
+  const strangersProject = randomUUID();
+  const stranger = randomUUID();
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,null,'Private','active')`,
+    [strangersProject, stranger]
+  );
+  for (const [id, projectId, userId] of [
+    [GOAL_BRAND, PROJECT_BRAND, OWNER],
+    [GOAL_CRM, PROJECT_CRM, OWNER],
+    [GOAL_STRANGER, strangersProject, stranger],
+  ])
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,'A goal','active')`,
+      [id, projectId, userId]
+    );
   for (const k of Object.values(KEYS)) {
     // The act-as link a minted key carries: the app's agent acts for its person.
     await q(
@@ -1220,6 +1242,131 @@ describe("a project and a goal: limited to spaces or not, scope held or not", ()
     expect(status, JSON.stringify(out)).toBe(code);
     expect(String(out.error)).toMatch(refusal);
     expect(tool).toMatch(refusal);
+    expect(h.filed).toEqual([]);
+  });
+});
+
+describe("a plan that names an existing goal asks what the key may read, as the other doors do", () => {
+  type Grant = Parameters<typeof fenceCaptureGraphOperations>[2];
+  const grantOf = (...scopes: Array<Record<string, unknown>>) =>
+    ({ scopes, clientId: null }) as unknown as Grant;
+  const WRITES = [...PLANNER, "project.create", "track.create"];
+  const everywhere = (permissions: string[]) => ({
+    permissions,
+    workspaceIds: null,
+  });
+  const ref = { ref: "x" };
+  /** Every step of a plan that takes the id of an existing goal. */
+  const NAMES_A_GOAL: Array<[string, (id: string) => object]> = [
+    [
+      "a session that works toward it",
+      (trackId) => ({ sessions: [{ ...ref, goal: "Do it", trackId }] }),
+    ],
+    [
+      "a session that waits on it",
+      (toTrackId) => ({
+        sessions: [{ ...ref, goal: "Do it" }],
+        links: [{ type: "blocked_by", fromRef: "x", toTrackId }],
+      }),
+    ],
+    [
+      "a goal that serves it",
+      (parentGoalId) => ({
+        tracks: [
+          { ...ref, name: "Part", projectId: PROJECT_BRAND, parentGoalId },
+        ],
+      }),
+    ],
+    [
+      "a goal that waits on it",
+      (id) => ({
+        tracks: [
+          {
+            ...ref,
+            name: "Next",
+            projectId: PROJECT_BRAND,
+            blockedByTrackIds: [id],
+          },
+        ],
+      }),
+    ],
+  ];
+  const problemsOf = async (grant: Grant | null, plan: object) => {
+    const run = () =>
+      dryRunCaptureGraph(db as never, {
+        userId: OWNER,
+        workspaceId: CRM,
+        entities: [],
+        relations: [],
+        plan: plan as never,
+      });
+    const checked = await (grant ? runWithGrant(grant, run) : run());
+    expect(checked.fenceRefusal).toBeUndefined();
+    return checked.planProblems.map((p) => p.message);
+  };
+  /** The single door's own answer: may a session be filed into this goal? */
+  const singleDoor = (grant: Grant | null, trackId: string) => {
+    const run = () =>
+      resolveTrackFiling({ trackId, actor: { userId: OWNER } }).then(
+        () => true,
+        () => false
+      );
+    return grant ? runWithGrant(grant, run) : run();
+  };
+
+  const GRANTS: Array<[string, Grant | null, boolean]> = [
+    ["no key: the person", null, true],
+    ["full access", grantOf(everywhere(["*"])), true],
+    [
+      "no limit, may read goals",
+      grantOf(everywhere([...WRITES, "track.read"])),
+      true,
+    ],
+    ["no limit, may not read goals", grantOf(everywhere(WRITES)), false],
+    [
+      "no limit on its writes, reads the goals of the CRM project only",
+      grantOf(everywhere(WRITES), {
+        permissions: ["track.read"],
+        workspaceIds: null,
+        projectIds: [PROJECT_CRM],
+      }),
+      false,
+    ],
+  ];
+  describe.each(GRANTS)("%s", (_key, grant, allowed) => {
+    it.each(NAMES_A_GOAL)("%s", async (_step, plan) => {
+      expect(await singleDoor(grant, GOAL_BRAND)).toBe(allowed);
+      expect(await problemsOf(grant, plan(GOAL_BRAND))).toEqual(
+        allowed ? [] : [`goal ${GOAL_BRAND} was not found`]
+      );
+    });
+
+    it.each(NAMES_A_GOAL)(
+      "%s: never one the person cannot see",
+      async (_step, plan) => {
+        expect(await singleDoor(grant, GOAL_STRANGER)).toBe(false);
+        expect(await problemsOf(grant, plan(GOAL_STRANGER))).toEqual([
+          `goal ${GOAL_STRANGER} was not found`,
+        ]);
+      }
+    );
+  });
+
+  it("one that reads the goals of a project names those", async () => {
+    const grant = GRANTS.at(-1)![1];
+    expect(await singleDoor(grant, GOAL_CRM)).toBe(true);
+    for (const [, plan] of NAMES_A_GOAL.slice(0, 2))
+      expect(await problemsOf(grant, plan(GOAL_CRM))).toEqual([]);
+  });
+
+  it("filing says what the dry run says, and files nothing", async () => {
+    const res = await post("planner", {
+      workspaceId: CRM,
+      sessions: [{ ref: "s", goal: "Do it", trackId: GOAL_BRAND }],
+    });
+    const out = await json(res);
+    expect(res.status, JSON.stringify(out)).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(out)).toContain(`goal ${GOAL_BRAND} was not found`);
     expect(h.filed).toEqual([]);
   });
 });
