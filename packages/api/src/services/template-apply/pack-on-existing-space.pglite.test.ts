@@ -178,7 +178,10 @@ const refused = {
   },
 };
 
-const install = (body: { _meta: { slug: string } }, userId = OWNER) =>
+const install = (
+  body: { _meta: { slug: string; version?: string } },
+  userId = OWNER
+) =>
   applyTemplate({
     definition: body as never,
     actor: { userId },
