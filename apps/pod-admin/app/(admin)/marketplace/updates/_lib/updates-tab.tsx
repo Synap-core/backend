@@ -63,11 +63,13 @@ export function packageUpdateHref(slug: string): string {
 /** At most this many names in the "already match" line. */
 const CURRENT_NAMES = 3;
 
-export function UpdatesTab() {
+/** `admin`: false for a person who reads the updates of their own items. */
+export function UpdatesTab({ admin = true }: { admin?: boolean }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const list = usePackageUpdateList();
-  const { holds, failed: holdsFailed } = useUpdateHolds();
+  // What holds a space's template is a pod admin's to read.
+  const { holds, failed: holdsFailed } = useUpdateHolds({ enabled: admin });
 
   if (list.isLoading) {
     return (
@@ -185,6 +187,12 @@ export function UpdatesTab() {
         </section>
       )}
 
+      {!!list.data.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: list.data.waitingForOthers })}
+        </p>
+      )}
+
       {(groups.length > 0 || unreadable.length > 0) && current.length > 0 && (
         <p className="flex items-start gap-2 text-[12.5px] text-foreground/65">
           <CheckCircle2
@@ -216,8 +224,6 @@ function GroupMeta({ group }: { group: UpdateGroup }) {
       return <>{t("group.approval.meta")}</>;
     case "review":
       return <>{t("group.review.meta")}</>;
-    case "auto":
-      return <>{t("group.auto.meta")}</>;
     case "elsewhere":
       return <>{t("group.elsewhere.meta")}</>;
     case "nothing":

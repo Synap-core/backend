@@ -329,6 +329,37 @@ describe("a grade declared up front is owed once its output is delivered (W5)", 
     expect(back.filed).toEqual(["copy-reads-well"]);
   });
 
+  it("a failed check's old card becomes the grade, once the criterion is the person's to grade", () => {
+    const old: ExpectedOutput = {
+      key: "check-copy",
+      kind: "criterion",
+      label: "Check: The landing copy reads well",
+      criterionKey: "copy-reads-well",
+      owner: "human",
+      status: "pending",
+      blockedReason: "decision",
+      owedSince: "2026-12-23T00:00:00.000Z",
+    };
+    const made: ExpectedOutput = {
+      kind: "document",
+      label: "Landing copy",
+      key: "landing-copy",
+      status: "done",
+    };
+    expect(isOwedSlot(old, [made, old])).toBe(false);
+    const next = reconcileGradeSlots([made, old], [HUMAN])!;
+    const grades = next.outputs.filter((o) => o.kind === "criterion");
+    expect(grades).toHaveLength(1);
+    expect(grades[0]).toMatchObject({
+      key: "check-copy",
+      outputKey: "landing-copy",
+    });
+    expect(next.filed).toEqual(["copy-reads-well"]);
+    expect(isOwedSlot(grades[0]!, next.outputs)).toBe(true);
+    // Twice changes nothing.
+    expect(reconcileGradeSlots(next.outputs, [HUMAN])).toBeNull();
+  });
+
   it("two criteria with the same statement share one grade slot (justified keep)", async () => {
     const outputs: ExpectedOutput[] = [
       { kind: "document", label: "Landing copy", key: "landing-copy" },

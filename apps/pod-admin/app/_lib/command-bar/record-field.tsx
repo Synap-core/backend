@@ -146,13 +146,10 @@ export function RecordField({
         r.fit === "needs_role" ? { attach: r.id, name: title } : { id: r.id },
     };
   };
-  const usable = (r: { workspaceId: string | null }) =>
-    r.workspaceId === null || r.workspaceId === need.workspaceId;
+  // The space's own list: one kept in another space is in it only when it
+  // wears a role here, so a run here can use it.
   const items = read.data?.items ?? [];
-  const elsewhere = [
-    ...items.filter((r) => !usable(r)),
-    ...(known?.records.filter((r) => r.fit === "other_space") ?? []),
-  ];
+  const elsewhere = known?.records.filter((r) => r.fit === "other_space") ?? [];
   const all: Row[] = [
     ...(query === ""
       ? (offer?.rows.map((r) =>
@@ -184,7 +181,7 @@ export function RecordField({
                 },
               ]
     ) ?? []),
-    ...items.filter(usable).map((r) => ({
+    ...items.map((r) => ({
       id: r.id,
       name: r.title?.trim() || untitled,
       meta: `${resolveObjectNoun(r.type)} · ${t("ask.record.updated", {
@@ -197,12 +194,11 @@ export function RecordField({
     (r, i) => all.findIndex((x) => x.id === r.id) === i
   );
   // Those of this name, and what the last try left, are never cut.
-  const first = all.length - items.filter(usable).length;
+  const first = all.length - items.length;
   const rows = unique.slice(0, Math.max(RECORD_ROWS, first));
   const listed = new Set(rows.map((r) => r.id));
   const more =
-    (read.data?.total ?? 0) -
-    items.filter((r) => listed.has(r.id) || !usable(r)).length;
+    (read.data?.total ?? 0) - items.filter((r) => listed.has(r.id)).length;
   const failed = read.isError || (query !== "" && named.isError);
   const beside = known?.records.map((r) => r.id) ?? [];
   const twin =

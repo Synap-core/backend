@@ -23,10 +23,10 @@ import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import {
   navHref,
-  navLabel,
   objectHrefFor,
   type NavAudience,
 } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { useConsoleRole } from "../components/side-nav-role";
 import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -90,7 +90,7 @@ function ProjectsInner() {
   return (
     <PageShell width="wide">
       <PageHeader
-        title={navLabel("projects")}
+        title={navWord("projects")}
         description={t("page.description")}
       />
 

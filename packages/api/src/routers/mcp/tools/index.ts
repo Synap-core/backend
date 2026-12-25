@@ -891,23 +891,31 @@ async function unlockToolGroupsForSkill(
   // them (`POD_UNLOCK_NOTE_RE`, control plane `routes/mcp.ts`).
   const head = `Unlocked tool group${added.length > 1 ? "s" : ""}: ${added.join(", ")}`;
   const oneLine = (t: Tool) => (t.description ?? "").split("\n")[0];
+  // The working call FIRST, filled in: a client does not list these tools, so
+  // a call by the tool's own name fails there, before it reaches the pod.
+  const how = defs[0]
+    ? ` Never by its own name, run each as ${exampleCall(exampleTool(defs))}.`
+    : "";
   if (defs.length > UNLOCK_INLINE_SCHEMA_MAX) {
-    // One line each: the description's first sentence, cut at 140 chars.
+    // One line each: the description's first sentence, cut at 135 chars.
     const brief = (t: Tool) => {
       const sentence = oneLine(t).split(/(?<=\.)\s/)[0] ?? "";
-      return sentence.length > 140 ? `${sentence.slice(0, 139)}…` : sentence;
+      return sentence.length > 135 ? `${sentence.slice(0, 134)}…` : sentence;
     };
-    const lines = defs.map((t) => `- ${t.name}: ${brief(t)}`).join("\n");
+    const lines = defs
+      .map((t) => `- ${t.name} (call_tool): ${brief(t)}`)
+      .join("\n");
     // One line, not a "- <tool>:" line: those list the unlocked tools.
     const more = inputs
       .map((t) => `${t.name} (${Object.keys(t.inputs).join(", ")})`)
       .join("; ");
     return {
-      text: `${head}. ${callToolNote(CALL_TOOL_NAME)} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}${more ? `\n\nTools you already have take more inputs from now on: ${more}.` : ""}`,
+      text: `${head}.${how} For a tool's input schema, call ${CALL_TOOL_NAME} with the tool name and no arguments.\n\n${lines}${more ? `\n\nTools you already have take more inputs from now on: ${more}.` : ""}`,
     };
   }
+  // Keyed as the call takes it: `tool`, never a bare name to call.
   const schemas = defs.map((t) => ({
-    name: t.name,
+    tool: t.name,
     description: oneLine(t),
     inputSchema: t.inputSchema,
   }));
@@ -916,8 +924,49 @@ async function unlockToolGroupsForSkill(
       ? `\n\nThese tools you already have take more inputs from now on:\n\n\`\`\`json\n${JSON.stringify(inputs)}\n\`\`\``
       : "";
   return {
-    text: `${head} (${defs.map((t) => t.name).join(", ")}). ${callToolNote(CALL_TOOL_NAME)} Their schemas:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
+    text: `${head}.${how} Each \`tool\` goes through call_tool; its \`arguments\`:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
   };
+}
+
+/**
+ * The tool the example calls: copied as shown, it must change nothing. A read
+ * that needs an input first, else any read, else a tool with a required input:
+ * its "…" names no kind and no space, so the call is refused as it stands.
+ * (`set_workspace_focus` with nothing CLEARS the focus.)
+ */
+function exampleTool(defs: Tool[]): Tool {
+  const reads = (t: Tool) => t.annotations?.readOnlyHint === true;
+  const asks = (t: Tool) => (t.inputSchema.required ?? []).length > 0;
+  return (
+    defs.find((t) => reads(t) && asks(t)) ??
+    defs.find(reads) ??
+    defs.find(asks) ??
+    defs[0]!
+  );
+}
+
+/** One real `synap_call_tool` call of `tool`: its required inputs, to fill in. */
+function exampleCall(tool: Tool): string {
+  const props = (tool.inputSchema.properties ?? {}) as Record<
+    string,
+    { type?: unknown }
+  >;
+  const blank = (key: string) => {
+    const type = props[key]?.type;
+    return type === "array"
+      ? []
+      : type === "object"
+        ? {}
+        : type === "number" || type === "integer"
+          ? 1
+          : type === "boolean"
+            ? true
+            : "…";
+  };
+  const args = Object.fromEntries(
+    (tool.inputSchema.required ?? []).map((key) => [key, blank(key)])
+  );
+  return `${CALL_TOOL_NAME}(${JSON.stringify({ tool: tool.name, arguments: args })})`;
 }
 
 /**
@@ -3581,7 +3630,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Grade a focus session against its acceptance criteria. Post deterministic evidence for evidence-checked criteria as `evidence: { <evidenceKey>: { passed, detail? } }`; capability and judge checks run automatically (the judge is never the model that did the work). Returns each criterion's result, the current evaluations and the session verdict. At most 2 automatic attempts per criterion — after that a failing required criterion is handed to the human. Evaluating never closes or blocks anything itself; an agent's 'closed' close is refused while a required criterion it can still check is not passing (synap_complete_session).",
+        "Grade a focus session against its acceptance criteria. Post deterministic evidence for evidence-checked criteria as `evidence: { <evidenceKey>: { passed, detail? } }`; capability and judge checks run automatically (the judge is never the model that did the work). Returns each criterion's result, the current evaluations and the session verdict. At most 2 automatic attempts per criterion; one still failing stays yours (close with a `reason`), never the person's. Evaluating never closes or blocks anything itself; an agent's 'closed' close is refused while a required criterion of its own is not passing (synap_complete_session).",
       input: z.object({
         sessionId: z.string().describe("The focus session UUID."),
         evidence: z
@@ -3614,7 +3663,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "End a focus session — the ONE door for every lifecycle exit. `terminalStatus` says HOW it ended: 'closed' (the work finished, default), 'cancelled' (abandoned — you stopped on purpose), 'failed' (you could not complete it). Say which honestly: a cancelled or failed session recorded as 'closed' tells the user work succeeded when it did not. 'cancelled' also STOPS the session's in-flight work where a real stop exists (queued jobs, a running agent reply) and returns `cancel`: { stopped[], notStoppable[] (already running — it will finish), finished[] (proposals that already applied) }. A cancel may come back status 'proposed' — that is NOT an error: it is queued for the user's review and nothing is stopped until they approve. Also closes any running playbook_run. Returns a **review pack**: pendingProposals[], counts, and warnings, plus `nudges` for what closed still owed and `waiting` for the required items left to someone else. Use synap_list_proposals({sessionId}) to re-fetch the pack. QUESTIONS: every question still open in the room is stamped 'closed — session ended' (never deleted), and an open confirm/choose ask the person owed retires with the session (act/provide/form stay owed). Before you close as 'closed' or 'failed', settle each question YOU asked that is still open: if the person answered you in chat, relay their exact words with synap_relay_answer; otherwise pass `questionDispositions`. A close that leaves one of your questions unsettled is refused with status 'refused' and `openQuestions` (messageId, shortId Q-xxxxxxxx, text) — nothing is closed. DONE IS CHECKED: a 'closed' close is refused (status 'refused', reasonCode NOT_DONE, nothing is closed) while a required criterion YOU can still check is not passing (failed or never graded), a required outcome an agent owes (yours or a delegate's) is still open and unclaimed, a required outcome the person owes is still open, or another session's blocked_on_you / handoff is unread. The refusal lists `unmetCriteria`, `openOutcomes`, `owedByPerson` and `unreadMessages`; what only awaits the person's grade or review (a criterion they check or that was escalated to them, an outcome you claimed, one whose proposal is pending) never refuses and is listed in `waiting`. Ways out: grade each criterion (synap_evaluate_session), claim each finished outcome (synap_update_session completeOutput) or withdraw one no longer wanted (retireOutput), wait for the person (leave it open or pause it), close 'cancelled' / 'failed' when that is true, or pass `reason` saying why it is done anyway: it closes NOT DONE (sessions waiting on it stay blocked) and is posted in the room. A 'cancelled' close is never refused.",
+        "End a focus session — the ONE door for every lifecycle exit. `terminalStatus` says HOW it ended: 'closed' (the work finished, default), 'cancelled' (abandoned — you stopped on purpose), 'failed' (you could not complete it). Say which honestly: a cancelled or failed session recorded as 'closed' tells the user work succeeded when it did not. 'cancelled' also STOPS the session's in-flight work where a real stop exists (queued jobs, a running agent reply) and returns `cancel`: { stopped[], notStoppable[] (already running — it will finish), finished[] (proposals that already applied) }. A cancel may come back status 'proposed' — that is NOT an error: it is queued for the user's review and nothing is stopped until they approve. Also closes any running playbook_run. Returns a **review pack**: pendingProposals[], counts, and warnings, plus `nudges` for what closed still owed and `waiting` for the required items left to someone else. Use synap_list_proposals({sessionId}) to re-fetch the pack. QUESTIONS: every question still open in the room is stamped 'closed — session ended' (never deleted), and an open confirm/choose ask the person owed retires with the session (act/provide/form stay owed). Before you close as 'closed' or 'failed', settle each question YOU asked that is still open: if the person answered you in chat, relay their exact words with synap_relay_answer; otherwise pass `questionDispositions`. A close that leaves one of your questions unsettled is refused with status 'refused' and `openQuestions` (messageId, shortId Q-xxxxxxxx, text) — nothing is closed. DONE IS CHECKED: a 'closed' close is refused (status 'refused', reasonCode NOT_DONE, nothing is closed) while a required criterion of YOURS is not passing (failed or never graded), a required outcome an agent owes (yours or a delegate's) is still open and unclaimed, a required outcome the person owes is still open, or another session's blocked_on_you / handoff is unread. The refusal lists `unmetCriteria`, `openOutcomes`, `owedByPerson` and `unreadMessages`; what only awaits the person's grade or review (a criterion they check, an outcome you claimed, one whose proposal is pending) never refuses and is listed in `waiting`. Ways out: grade each criterion (synap_evaluate_session), claim each finished outcome (synap_update_session completeOutput) or withdraw one no longer wanted (retireOutput), wait for the person (leave it open or pause it), close 'cancelled' / 'failed' when that is true, or pass `reason` saying why it is done anyway: it closes NOT DONE (sessions waiting on it stay blocked) and is posted in the room. A 'cancelled' close is never refused.",
       input: z.object({
         sessionId: z.string().describe("The focus session ID to complete."),
         summary: z
