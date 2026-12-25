@@ -118,6 +118,8 @@
  *      again from a note that an earlier import already read is linked to the
  *      older record, not made twice (`drawnBeforeMatch`). Only the records
  *      already drawn from the SAME note are compared, never the pod at large.
+ *      An older record that is only a copy of the note (`isNoteStandIn`) is
+ *      not linked: an idea that matches it folds into the note.
  *
  * Pure. No I/O.
  */
@@ -2199,6 +2201,39 @@ export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
  * words of three at most.
  */
 export const DRAWN_BEFORE_PASSAGE_SHARE = 0.7;
+
+/**
+ * The share of content words a note and an older record's text have in common,
+ * each way, for that record to be a copy of the note.
+ */
+export const NOTE_STAND_IN_SHARE = 0.75;
+
+/** A named node or an act: a record of its own, whatever a note's text says. */
+export const isNamedOrActKind = (kind: string): boolean =>
+  NAMED_KINDS.has(kind) || ACT_KINDS.has(kind);
+
+/**
+ * Is the older record only a stand-in for the note (rule 10)? Its text says
+ * most of what the note says and little else, reworded or partly translated as
+ * an older import wrote it, so runs of four words miss it. Pure.
+ */
+export function isNoteStandIn(
+  candidate: DrawnBeforeRecord & { kind: string },
+  noteText: string | undefined
+): boolean {
+  if (!noteText || isNamedOrActKind(candidate.kind)) return false;
+  const note = new Set(contentWords(noteText));
+  return [candidate.properties.content, candidate.body?.content]
+    .filter(hasText)
+    .some((text) => {
+      const said = new Set(contentWords(text));
+      const shared = [...said].filter((w) => note.has(w)).length;
+      return (
+        shared / said.size >= NOTE_STAND_IN_SHARE &&
+        shared / note.size >= NOTE_STAND_IN_SHARE
+      );
+    });
+}
 
 /** A record an earlier import drew from the same note (rule 10). */
 export interface DrawnBeforeRecord {

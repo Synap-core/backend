@@ -59,6 +59,8 @@ import {
 import {
   DRAWN_FROM_NOTE_RELATION,
   drawnBeforeMatch,
+  isNamedOrActKind,
+  isNoteStandIn,
   type DrawnBeforeRecord,
 } from "./extracted-records.js";
 
@@ -943,7 +945,8 @@ export function matchedNoteIds(
  * Settle a run against what the pod already holds around its linked notes: a
  * record drawn again from one of them is linked to the older record
  * (`extracted-records.ts` rule 10), and an edge the pod already has is not
- * filed again. Returns a new array.
+ * filed again. A record that only matches an older copy of its note
+ * (`isNoteStandIn`) is not made: its links go to the note. Returns a new array.
  */
 export function settleAgainstPod(
   operations: ReadonlyArray<CompositeProposalOperation>,
@@ -953,6 +956,8 @@ export function settleAgainstPod(
   operations: CompositeProposalOperation[];
   /** Refs of the drawn records now linked to an older one. */
   linkedRefs: Set<string>;
+  /** Refs of the drawn records folded into their note. */
+  foldedRefs: Set<string>;
   existingEdgesSkipped: number;
 } {
   const idOf = podIdsByRef(operations);
@@ -977,19 +982,36 @@ export function settleAgainstPod(
 
   /** Record ref → the older record it is, and the notes that one is on. */
   const linked = new Map<string, { id: string; notes: Set<string> }>();
+  /** Record ref → the ref of the note it is folded into. */
+  const foldedInto = new Map<string, string>();
+  const noteRef = (noteId: string): string => {
+    for (const op of operations) {
+      if (op.op === "create_entity" && op.ref && op.existingEntityId === noteId)
+        return op.ref;
+    }
+    return noteId;
+  };
   const settled = operations.map((op): CompositeProposalOperation => {
     if (op.op !== "create_entity" || !op.ref || op.existingEntityId) return op;
     const excerpt = op.content ?? op.properties?.content;
     for (const noteId of drawnFrom.get(op.ref) ?? []) {
-      const older = drawnBeforeMatch(
-        {
-          title: op.title ?? "",
-          ...(typeof excerpt === "string" ? { excerpt } : {}),
-        },
-        drawnBefore.get(noteId)!,
-        { titleKey, noteText: noteText.get(noteId) }
-      );
-      if (!older) continue;
+      const text = noteText.get(noteId);
+      const record = {
+        title: op.title ?? "",
+        ...(typeof excerpt === "string" ? { excerpt } : {}),
+      };
+      const match = (candidates: DrawnBeforeEntity[]) =>
+        drawnBeforeMatch(record, candidates, { titleKey, noteText: text });
+      const all = drawnBefore.get(noteId)!;
+      // A person or an act is linked as before; an idea never to a stand-in.
+      const idea = !isNamedOrActKind(op.profileSlug);
+      const standIns = idea ? all.filter((c) => isNoteStandIn(c, text)) : [];
+      const older = match(all.filter((c) => !standIns.includes(c)));
+      if (!older) {
+        if (match(standIns)) foldedInto.set(op.ref, noteRef(noteId));
+        if (foldedInto.has(op.ref)) return op;
+        continue;
+      }
       linked.set(op.ref, {
         id: older.id,
         notes: new Set(
@@ -1017,7 +1039,29 @@ export function settleAgainstPod(
     edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
   );
   let existingEdgesSkipped = 0;
-  const kept = settled.filter((op) => {
+  // A folded record's links go to its note; what drew it from there goes.
+  const filed = new Set<string>();
+  const unfolded = settled.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op === "create_entity")
+      return op.ref && foldedInto.has(op.ref) ? [] : [op];
+    if (op.op !== "create_relation") return [op];
+    const source = foldedInto.get(op.sourceRef);
+    const target = foldedInto.get(op.targetRef);
+    if (!source && !target) return [op];
+    if (source && op.type === DRAWN_FROM_NOTE_RELATION) return [];
+    const moved = {
+      ...op,
+      sourceRef: source ?? op.sourceRef,
+      targetRef: target ?? op.targetRef,
+    };
+    const from = idOf(moved.sourceRef) ?? moved.sourceRef;
+    const to = idOf(moved.targetRef) ?? moved.targetRef;
+    const edge = `${op.type}|${from}|${to}`;
+    if (from === to || filed.has(edge)) return [];
+    filed.add(edge);
+    return [moved];
+  });
+  const kept = unfolded.filter((op) => {
     if (op.op !== "create_relation") return true;
     const older = linked.get(op.sourceRef);
     const target = linked.get(op.targetRef)?.id ?? idOf(op.targetRef);
@@ -1040,6 +1084,7 @@ export function settleAgainstPod(
   return {
     operations: kept,
     linkedRefs: new Set(linked.keys()),
+    foldedRefs: new Set(foldedInto.keys()),
     existingEdgesSkipped,
   };
 }

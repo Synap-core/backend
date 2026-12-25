@@ -314,7 +314,11 @@ async function settleAgainstMatchedRecords(
   }
 ): Promise<{
   operations: CompositeProposalOperation[];
-  stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
+  stats: {
+    drawnBeforeLinked?: number;
+    drawnBeforeFolded?: number;
+    existingEdgesSkipped?: number;
+  };
   /** Set only when rows were folded. */
   identities?: ImportIdentitiesSummary;
 }> {
@@ -337,7 +341,7 @@ async function settleAgainstMatchedRecords(
     return { ...oneRowEach(mentionExisting(operations)), stats: {} };
   const pod = await readMatchedRecordEdges({ userId, entityIds });
   const settled = settleAgainstPod(operations, pod, variantTitleKey);
-  for (const ref of settled.linkedRefs) {
+  for (const ref of [...settled.linkedRefs, ...settled.foldedRefs]) {
     delete made.changedBy?.[ref];
     delete made.identityResolutionByRef[ref];
   }
@@ -353,6 +357,9 @@ async function settleAgainstMatchedRecords(
     ...oneRowEach(mentionExisting(settled.operations, pod.edges)),
     stats: {
       ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
+      ...(settled.foldedRefs.size > 0
+        ? { drawnBeforeFolded: settled.foldedRefs.size }
+        : {}),
       ...(settled.existingEdgesSkipped > 0
         ? { existingEdgesSkipped: settled.existingEdgesSkipped }
         : {}),
