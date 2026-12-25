@@ -144,6 +144,12 @@ export interface AdvanceSessionStageInput {
    */
   viaOnFail?: boolean;
   /**
+   * A PERSON refused the gate whose stage declares this way back (process-sync,
+   * `applyRejectedGateOnFail`): the one advance that may take a finished
+   * subject out of its status (`subjectMoveHold`). Never a failed check.
+   */
+  personRefused?: boolean;
+  /**
    * The advance FOLLOWS the subject (process-sync: the subject entered the
    * stage's status), so the subject already holds it — never write it back.
    * A follow that wrote back re-fired on every stale event and ping-ponged.
@@ -487,6 +493,7 @@ export async function advanceSessionStage(
             toStage,
             userId,
             agentUserId: input.agentUserId ?? null,
+            ...(input.personRefused ? { personsWord: true } : {}),
             ...subjectMover(input),
           });
 
@@ -652,6 +659,7 @@ async function moveSubjectFirst(
       toStage,
       userId: input.userId,
       agentUserId: input.agentUserId ?? null,
+      ...(input.personRefused ? { personsWord: true } : {}),
       ...subjectMover(input),
     });
   } catch (err) {
