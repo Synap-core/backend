@@ -38,6 +38,7 @@ import {
   vaultView,
   webhookFormReady,
   API_KEY_FIELD,
+  connectTargetOf,
   type OfferInput,
   type ServiceRowInput,
   type SubscriptionInput,
@@ -1138,5 +1139,29 @@ describe("one record kind (?intake=record.<kind>)", () => {
   });
   it("opens the Sources list on the type, which is all it filters by", () => {
     expect(sourcesOfIntake("record.playlist")).toBe("/sources?kind=record");
+  });
+});
+
+describe("the connect step of a service page's family", () => {
+  it("opens the one provider of the family", () => {
+    expect(connectTargetOf("google", ["google-mail", "slack"])).toBe(
+      "google-mail"
+    );
+  });
+  it("opens a provider named as asked, whatever its family holds", () => {
+    expect(connectTargetOf("google", ["google-mail", "google"])).toBe("google");
+    expect(connectTargetOf("google-mail", ["google-mail", "google"])).toBe(
+      "google-mail"
+    );
+  });
+  it("is the grid's when the family holds several providers, or none", () => {
+    expect(
+      connectTargetOf("google", ["google-mail", "google-calendar"])
+    ).toBeNull();
+    expect(connectTargetOf("google", ["slack"])).toBeNull();
+  });
+  it("leaves the name while the providers are unread, and for a code host", () => {
+    expect(connectTargetOf("google", null)).toBe("google");
+    expect(connectTargetOf("github", ["slack"])).toBe("github");
   });
 });
