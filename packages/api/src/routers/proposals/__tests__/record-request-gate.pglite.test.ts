@@ -482,7 +482,7 @@ describe("the record's owner, with no seat in the request's space", () => {
     });
   });
 
-  it("gives a shared role, takes off their own, deletes, and may say no", async () => {
+  it("gives a shared role, changes it, takes it off, moves a status, deletes, and may say no", async () => {
     const company = await record(KEEPER);
     const give = await request("facet/attach", company, {
       entityId: company,
@@ -498,6 +498,32 @@ describe("the record's owner, with no seat in the request's space", () => {
       )
     ).rows;
     expect(facet).toHaveLength(1);
+    const change = await request("facet/update", company, {
+      entityId: company,
+      facetId: facet[0]!.id,
+      properties: { terms: "30 days" },
+    });
+    await as(KEEPER).approve({ proposalId: change });
+    expect(
+      (
+        await q<{ terms: string }>(
+          `select properties->>'terms' as terms from entity_facets where id = $1`,
+          [facet[0]!.id]
+        )
+      ).rows[0]!.terms
+    ).toBe("30 days");
+    // A status move, of the record or of their role on it: theirs to decide.
+    // (What a move applies has its own suites.)
+    for (const target of [{}, { role: "supplier", facetId: facet[0]!.id }]) {
+      const move = await request("entity/transition", company, {
+        entityId: company,
+        to: "done",
+        ...target,
+      });
+      expect(
+        (await as(KEEPER).get({ proposalId: move })).viewerCanReviewReason
+      ).toBe("record-owner");
+    }
     const take = await request("facet/detach", company, {
       entityId: company,
       facetId: facet[0]!.id,
