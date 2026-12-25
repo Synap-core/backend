@@ -322,6 +322,9 @@ async function answer(p: {
     const claimed = await transitionProposal(tx, {
       to: ProposalStatus.AUTO_APPROVED,
       from: [ProposalStatus.PENDING],
+      // Named, or the door would record the filing agent as who approved it.
+      actor: { kind: "system" },
+      reason: `Answered by hands-off window ${window.id}`,
       set: {
         // Nobody reviewed it: the window answered. `reviewedAt` = settled.
         reviewedBy: null,

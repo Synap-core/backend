@@ -72,7 +72,7 @@ import { fileURLToPath } from "node:url";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { db } from "@synap/database";
+import { db, runWithActingAgent } from "@synap/database";
 import { handsOffWindowsRouter } from "./hands-off-windows.js";
 import { createDevApprovalProposal } from "../services/proposals/dev-approval.js";
 import {
@@ -157,12 +157,15 @@ const payload = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const file = (over: Record<string, unknown> = {}, userId = ALICE) =>
-  createDevApprovalProposal({
-    type: "dev.deploy_approval",
-    payload: payload(over),
-    userId,
-    agentUserId: AGENT,
-  });
+  // As a request of the agent's key runs: its acting agent is recorded.
+  runWithActingAgent(AGENT, () =>
+    createDevApprovalProposal({
+      type: "dev.deploy_approval",
+      payload: payload(over),
+      userId,
+      agentUserId: AGENT,
+    })
+  );
 
 interface Row {
   status: string;
@@ -341,6 +344,18 @@ describe("what it answers", () => {
     expect(row.data.handsOff).toMatchObject({ windowId: w.id });
     // The payload the window judged is kept beside the marker.
     expect(row.data.commitSha).toBe(SHA);
+
+    // The move is the system's, not the filing agent's and not the person's.
+    const moved = await q<{ transition: Record<string, unknown> }>(
+      `select transition from lifecycle_transition_outbox where transition->>'subjectId' = $1`,
+      [filed.id]
+    );
+    expect(moved.rows).toHaveLength(1);
+    expect(moved.rows[0]!.transition).toMatchObject({
+      to: "auto_approved",
+      actorKind: "system",
+      agentUserId: null,
+    });
 
     const { rows } = await q<{ metadata: Record<string, never> }>(
       `select metadata from focus_sessions where id=$1`,
