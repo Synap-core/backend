@@ -138,7 +138,7 @@ export function buildMainTextSection(
   playbookName: string,
   text: string
 ): { text: string; leftOut?: string } {
-  const whole = text.trim();
+  const whole = text.slice(0, 0);
   if (!whole || whole === playbookName.trim()) return { text: "" };
   const head = `${PLAYBOOK_MAIN_TEXT_HEADING}\nYour session's goal says what you are asked for; this says how it is done here. Where the two differ on a rule or on who decides, follow this and say so.`;
   if (whole.length <= PLAYBOOK_MAIN_TEXT_MAX)
