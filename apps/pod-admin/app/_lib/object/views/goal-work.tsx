@@ -9,7 +9,8 @@
  * filters it by what it waits on.
  *
  * One read, `focusSessions.list({ trackId, nextMove })`, made once by the
- * page (`useGoalSessions`): its rows carry the needs-you facts and the
+ * page (`useGoalSessions`), the goal's playbook runs with its other sessions
+ * (`includeTrackedRuns`, as every read of a goal's work): its rows carry the needs-you facts and the
  * holder's wait kind, and the page derives its layout from them
  * (`goal-sections-model.ts`). The sorting is the pure `goalWork`. States:
  * loading (skeleton), failed (the message and Try again, never "nothing
@@ -73,6 +74,8 @@ export function useGoalSessions(
   const read = trpc.focusSessions.list.useQuery(
     {
       trackId: goalId,
+      // A run filed in the goal is its work: without this the door leaves it out.
+      includeTrackedRuns: true,
       order: "open_first",
       nextMove: true,
       limit: GOAL_WORK_READ_LIMIT,

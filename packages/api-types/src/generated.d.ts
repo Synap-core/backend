@@ -129,7 +129,10 @@ declare const GRANT_ACTIONS: readonly [
 export interface GrantScope {
 	/** Permission patterns (see the grammar above). */
 	permissions: readonly string[];
-	/** null/undefined = any workspace the human can reach. */
+	/**
+	 * null/undefined = any workspace the human can reach; `[NO_SPACE_ID]` =
+	 * only the pod place (rows in no space).
+	 */
 	workspaceIds?: readonly string[] | null;
 	/** null/undefined = no project narrowing. */
 	projectIds?: readonly string[] | null;
@@ -230,6 +233,8 @@ export interface KeyAccessLine {
 /** Where a grant (or one request) reaches. */
 export type Place = {
 	readonly kind: "pod";
+} | {
+	readonly kind: "podPlace";
 } | {
 	readonly kind: "unbounded";
 } | {
@@ -445,6 +450,13 @@ export interface AppAccessCeiling {
 		readonly projects: readonly string[];
 		readonly spaces: readonly string[];
 	};
+	/**
+	 * The asked writes that may hold at the POD PLACE (decision 097415a5):
+	 * declared there by the app (`podPlace: true`) AND a pod-place write
+	 * (`isPodPlaceWritePermission`), when the person may give the pod place
+	 * at all. Absent or empty: none (fail closed).
+	 */
+	readonly podPlaceWrites?: readonly string[];
 }
 /** A space as a screen shows it. */
 export interface NamedSpace {
@@ -475,6 +487,8 @@ export interface NamedAppAccess {
 		readonly spaces: "all" | readonly NamedSpace[];
 	};
 	readonly write: {
+		/** The writes that also hold at the pod place (rows in no space). */
+		readonly podPlace?: readonly string[];
 		readonly projects: readonly NamedProject[];
 		readonly spaces: readonly NamedSpace[];
 	};
@@ -483,9 +497,9 @@ export interface NamedAppAccess {
 export interface ReconsentWas {
 	readonly permission: string;
 	readonly place: {
-		/** null for the pod. */
+		/** null for the pod and the pod place. */
 		readonly id: string | null;
-		readonly kind: "pod" | "project" | "space";
+		readonly kind: "pod" | "podPlace" | "project" | "space";
 		readonly name: string;
 	};
 }
@@ -10019,10 +10033,12 @@ export interface AppApprovedRequest {
 	workspaceId: string | null;
 	/**
 	 * The explicit place beside `workspaceId` (access model B, 2 Nov 2026,
-	 * additive): "space" or "pod". Rows written before it carry none; every
-	 * reader parses the place (`parseRequestPlace`) either way.
+	 * additive): "space" or "pod"; "podPlace" (decision 097415a5) for a write
+	 * at the POD PLACE, the rows in no space (`workspaceId` null). Rows written
+	 * before it carry none; every reader parses the place
+	 * (`parseRequestPlace`) either way.
 	 */
-	scope?: "pod" | "space";
+	scope?: "pod" | "podPlace" | "space";
 }
 /**
  * Cell Instances Schema — The Universal Rendering Unit (persisted)
@@ -29484,6 +29500,13 @@ export interface AccessAskedItem {
 	kindGroup: OAuthAppKindGroup | null;
 	/** May it hold in All spaces (declared pod-wide AND a pod-wide read)? */
 	allSpaces: boolean;
+	/**
+	 * May it hold at the POD PLACE too (decision 097415a5): declared there by
+	 * the app (`synap_requests[].podPlace`), a pod-place write, and the person
+	 * owns the pod. Absent when not (an app that declares no pod place gets
+	 * exactly the offer it got before).
+	 */
+	podPlace?: true;
 	/** Can the person give it anywhere? false: the "can't give" fold. */
 	offerable: boolean;
 }
@@ -29502,6 +29525,15 @@ export interface AccessPlacesOffer {
 		spaces: NamedSpace[];
 	};
 	write: {
+		/**
+		 * The POD PLACE row, "Your pod (outside any space)" (decision 097415a5):
+		 * the asked writes the person may give there (declared there by the app,
+		 * each a pod-place write, the person the pod's owner), first in the
+		 * "changes things in" picker, UNTICKED by default. Sent back as
+		 * `access.write.podPlace`. Absent when there is none to give (an app that
+		 * declares no pod place, a person who is not the pod's owner).
+		 */
+		podPlace?: string[];
 		projects: NamedProject[];
 		spaces: NamedSpace[];
 		/** Write spaces made from a declared template: the pre-tick ([] = none). */
@@ -35003,6 +35035,26 @@ export type ReactionDo =
  | {
 	effect: "settle_merged_asks";
 }
+/** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
+ | {
+	effect: "push_needs_you";
+}
+/** A decided access request lifts the blocks that named it (the blocks door). */
+ | {
+	effect: "lift_access_block";
+}
+/**
+ * The subject (a session closed, a thing delivered) no longer holds what
+ * waited on it: whoever has nothing else open is woken and told (api
+ * `notifications/session-unblock-reactor.ts`).
+ */
+ | {
+	effect: "tell_unblocked";
+}
+/** Re-check the output or criterion a person's answer named. */
+ | {
+	effect: "recheck_answer";
+}
 /** Queue the ONE grading of an ended run the pod ran. */
  | {
 	effect: "grade_ended_run";
@@ -39263,7 +39315,8 @@ declare const CONNECTION_ACTIONS: readonly [
 	"remove",
 	"pause",
 	"resume",
-	"refresh"
+	"refresh",
+	"adopt"
 ];
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
 export interface UsedByItem {
@@ -39286,6 +39339,11 @@ export interface ConnectionRead {
 	};
 	usedBy: UsedBy;
 	actions: ConnectionAction[];
+	/**
+	 * The service an events hook was marked as (`github`: its deliveries become
+	 * typed facts); null = a plain hook, or not a hook.
+	 */
+	inboundService: InboundSourceService | null;
 	/** When it was last used (a key read, or the latest arrival); null = never / not kept. */
 	lastUsedAt: string | null;
 }
@@ -47547,6 +47605,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					version: 2;
 					write: {
+						podPlace?: string[] | undefined;
 						projects: string[];
 						spaces: string[];
 					};
@@ -49038,6 +49097,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					version: 2;
 					write: {
+						podPlace?: string[] | undefined;
 						projects: string[];
 						spaces: string[];
 					};

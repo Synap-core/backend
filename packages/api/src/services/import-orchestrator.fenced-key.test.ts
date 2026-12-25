@@ -73,8 +73,11 @@ const h = vi.hoisted(() => ({
  * own read (`workspaceId`) and the grant rung's stored-kind read (`slug`).
  */
 function selectRows(columns: Record<string, unknown>): unknown[] {
+  // The stored-kind read also carries the row's space (where an update is
+  // checked when its door names none, decision 097415a5): kind first.
+  if ("slug" in columns)
+    return [{ slug: "company", type: "company", workspaceId: null }];
   if ("workspaceId" in columns) return [{ workspaceId: null }];
-  if ("slug" in columns) return [{ slug: "company", type: "company" }];
   return [];
 }
 const chain = (rows: unknown[]) => {

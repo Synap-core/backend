@@ -102,6 +102,9 @@ export function chatStreamPermittedSomewhere(
   const holder = holderOfGrant(grant);
   return grant.scopes.some((scope: GrantScope) => {
     const place = parsePlace(scope, holder);
+    // The pod place holds only writes on its list (decision 097415a5), never
+    // `chat.stream`: it reaches no conversation.
+    if (place.kind === "podPlace") return false;
     return place.kind === "spaces"
       ? place.ids.some((workspaceId) =>
           permits(scope, { subject: "chat", action: "stream", workspaceId })

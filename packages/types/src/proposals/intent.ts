@@ -54,6 +54,7 @@ import {
   documentScopes,
   grantsOfRequests,
   isReadPermission,
+  NO_SPACE_PLACE,
   normalizeAppAccess,
   pairsOfAccess,
   parseAppAccess,
@@ -61,9 +62,11 @@ import {
   parseRequestPlace,
   PlaceError,
   placeKey,
+  podPlaceWritesOf,
   summarizeGrant,
   type AppAccess,
   type Place,
+  type RequestScope,
 } from "../grants/index.js";
 import { nounInSentence, resolvePlaceLabel } from "../vocabulary/index.js";
 import type { UnitTone } from "../units/state.js";
@@ -583,9 +586,10 @@ export interface AppConnectRequestLike {
   workspaceName?: string | null;
   /**
    * An app's explicit place beside `workspaceId` (access model B, additive):
-   * "space" or "pod". Absent on older rows and on an AI's request.
+   * "space", "pod", or "podPlace" (a write at the rows in no space, decision
+   * 097415a5). Absent on older rows and on an AI's request.
    */
-  scope?: "space" | "pod" | null;
+  scope?: RequestScope | null;
 }
 
 /** The proposal fields this reads — any proposal row satisfies it. */
@@ -821,6 +825,8 @@ export function summarizeAppAccessProposal(input: {
     line(writes, { kind: "spaces", ids: [id] }, id);
   for (const id of access.write.projects)
     line(writes, { kind: "projects", ids: [id] }, null);
+  // The pod place (rows in no space, decision 097415a5): its own line.
+  line(podPlaceWritesOf(access), NO_SPACE_PLACE, null);
   const title = `${input.appName} asks for access`;
   const sentence = describeAccess(accessModel(documentScopes(access), "app"), {
     names,
@@ -835,7 +841,7 @@ export function summarizeAppAccessProposal(input: {
       permission: r.permission,
       workspaceId: r.workspaceId,
       workspaceName: r.workspaceId ? (names[r.workspaceId] ?? null) : null,
-      scope: (r.workspaceId ? "space" : "pod") as "space" | "pod",
+      scope: (r.scope ?? (r.workspaceId ? "space" : "pod")) as RequestScope,
     })),
     holderKind: "app",
     ...(input.mode === "add" ? { mode: "add" as const } : {}),
@@ -879,7 +885,10 @@ export function describeAppConnectProposal(
       !r ||
       typeof r.permission !== "string" ||
       (r.workspaceId != null && typeof r.workspaceId !== "string") ||
-      (r.scope != null && r.scope !== "space" && r.scope !== "pod")
+      (r.scope != null &&
+        r.scope !== "space" &&
+        r.scope !== "pod" &&
+        r.scope !== "podPlace")
     )
       return null;
     requests.push({
@@ -887,7 +896,7 @@ export function describeAppConnectProposal(
       workspaceId: (r.workspaceId as string | null | undefined) ?? null,
       workspaceName:
         typeof r.workspaceName === "string" ? r.workspaceName : null,
-      scope: (r.scope as "space" | "pod" | null | undefined) ?? null,
+      scope: (r.scope as RequestScope | null | undefined) ?? null,
     });
   }
   // A request whose place does not parse (a blank space id, a scope that

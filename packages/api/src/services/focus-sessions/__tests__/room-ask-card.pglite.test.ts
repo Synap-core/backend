@@ -115,7 +115,6 @@ vi.mock("../needs-you-raised.js", () => ({
     return null;
   },
   dispatchNeedsYou: async () => undefined,
-  registerSessionNeedsYouReactor: () => undefined,
 }));
 vi.mock("../session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,

@@ -151,6 +151,7 @@ import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { recheckAnswerReactionEffect } from "../unblock-effects.js";
 import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   ANSWER_ROUTER_REACTION_ID,
@@ -213,6 +214,8 @@ beforeAll(async () => {
   // The rules' effects, as apps/api registers them at boot.
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
+  // An answer also reaches the re-check rule (W1 S4), as at boot.
+  registerReactionEffect(recheckAnswerReactionEffect);
   registerReactionEffect(quietRoomReactionEffect);
 }, 180_000);
 
