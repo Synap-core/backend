@@ -193,3 +193,56 @@ it("removing the AI service keeps the space's other settings", async () => {
   await service("admin");
   expect((await state()).settings).toEqual([{ settings: { keep: "me" } }]);
 });
+
+describe("an old look, still named in the space's settings", () => {
+  const OLD = randomUUID();
+  const old = (view: { space: string | null; by: string }) =>
+    q(
+      `insert into views (id, name, type, workspace_id, user_id, config, metadata) values ($1,'Old','bento',$2,$3,'{"old":true}','{}')`,
+      [OLD, view.space, view.by]
+    ).then(() =>
+      q(
+        `update workspaces set settings = settings || $2::jsonb where id = $1`,
+        [WS, JSON.stringify({ profileBentoViewIds: { ticket: OLD } })]
+      )
+    );
+  const read = (who: string) =>
+    profilesRouter
+      .createCaller(as(who))
+      .resolveDashboard({ profileSlug: "ticket" });
+
+  it("everybody in the space sees it; only who may change the look makes it the kind's", async () => {
+    await old({ space: WS, by: "owner" });
+    const before = (await state()).renderers;
+    for (const who of ["viewer", "editor"]) {
+      expect(await read(who)).toMatchObject({ viewId: OLD });
+      expect((await state()).renderers).toEqual(before);
+    }
+    expect(await read("admin")).toMatchObject({ viewId: OLD });
+    expect((await state()).renderers).not.toEqual(before);
+  });
+
+  it("somebody else's personal view is not shown", async () => {
+    await old({ space: null, by: "outsider" });
+    expect(await read("admin")).toMatchObject({ viewId: null, config: null });
+  });
+});
+
+it("a look that points to somebody's personal view: saving leaves that view alone", async () => {
+  const theirs = randomUUID();
+  await q(
+    `insert into views (id, name, type, user_id, config, metadata) values ($1,'Mine','bento','outsider','{"private":true}','{}')`,
+    [theirs]
+  );
+  await q(`update profiles set default_renderers = $2 where id = $1`, [
+    KIND,
+    JSON.stringify({ "entity-profile": { kind: "view", viewId: theirs } }),
+  ]);
+  const saved = await look("admin");
+  expect(saved.viewId).not.toBe(theirs);
+  expect(await q(`select config from views where id = $1`, [theirs])).toEqual([
+    { config: { private: true } },
+  ]);
+  // The next save, by somebody else who may, goes on in the look's own view.
+  expect((await look("owner")).viewId).toBe(saved.viewId);
+});

@@ -69,7 +69,8 @@ import {
   type RendererSlot,
 } from "../services/profiles/renderer-slots.js";
 import { RendererRefSchema } from "../services/profiles/renderer-ref-schema.js";
-import { AccessContext } from "../access/context.js";
+import { AccessContext, scopedDb } from "../access/index.js";
+import { views } from "@synap/database/schema";
 import {
   bindingProjectOf,
   rendererRefScopeViolation,
@@ -2376,6 +2377,21 @@ export const profilesRouter = router({
       const loadView = (viewId: string) =>
         db.query.views.findFirst({ where: (v, { eq }) => eq(v.id, viewId) });
 
+      // Reading a kind's look changes it for nobody but who could change it.
+      const mayAdopt = async (): Promise<boolean> => {
+        try {
+          await assertProfileSchemaWrite(db, ctx.userId, profile, {
+            level: "admin",
+            actingWorkspaceId: ctx.workspaceId,
+          });
+          return true;
+        } catch (err) {
+          if (err instanceof TRPCError && err.code === "FORBIDDEN")
+            return false;
+          throw err;
+        }
+      };
+
       const promote = async (viewId: string) => {
         const ref = { kind: "view" as const, viewId };
         // `default_renderers['entity-profile']` is the source of truth; also
@@ -2430,9 +2446,12 @@ export const profilesRouter = router({
       )?.profileBentoViewIds;
       const legacyId = legacyMap?.[profile.slug] ?? legacyMap?.[profile.id];
       if (legacyId) {
-        const view = await loadView(legacyId);
+        // An id kept in the space's settings: only a view its reader may read.
+        const view = await scopedDb(AccessContext.from(ctx)).findFirst<
+          typeof views.$inferSelect
+        >(views, { where: eq(views.id, legacyId) });
         if (view) {
-          await promote(legacyId);
+          if (await mayAdopt()) await promote(legacyId);
           // Adopted as user-authored: a template's bento, a user's, or one
           // made automatically on a pod older than 7 Dec 2026 (not told apart).
           return { viewId: legacyId, config: view.config, userAuthored: true };
@@ -2515,8 +2534,20 @@ export const profilesRouter = router({
             where: (v, { eq }) => eq(v.id, existingViewId),
           })
         : null;
+      // Somebody's personal view that was never made as this kind's look is
+      // not written over: the look gets a view of its own.
+      const made = existingView?.metadata as {
+        isProfileBento?: boolean;
+        profileSlug?: string;
+      } | null;
+      const isLook =
+        existingView &&
+        (existingView.workspaceId !== null ||
+          existingView.userId === ctx.userId ||
+          (made?.isProfileBento === true &&
+            made.profileSlug === input.profileSlug));
 
-      if (existingView) {
+      if (existingView && isLook) {
         const mergedMetadata = {
           ...((existingView.metadata as Record<string, unknown> | null) ?? {}),
           isProfileBento: true,
