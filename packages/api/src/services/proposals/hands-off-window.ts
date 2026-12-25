@@ -12,6 +12,10 @@
  *
  * Like the approval itself, the answer RECORDS and never runs anything.
  *
+ * The filing agent's gate report is not the proof: the pod reads the commit's
+ * required checks from GitHub itself (`connectors/github-commit-proof.ts`),
+ * once, as the approval is filed. Checks still running then = the person.
+ *
  * Fail closed: a refusal, an unreadable row or a throw leaves the proposal
  * pending for the person, as if there were no window.
  */
@@ -44,12 +48,14 @@ import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
+import { proveCommitOnGithub } from "../../connectors/github-commit-proof.js";
 import {
   DEV_DEPLOY_APPROVAL_TYPE,
   DevDeployApprovalPayloadSchema,
   stageAfterDevGate,
 } from "./dev-approval.js";
 import {
+  ACTION_OF_STEP,
   handsOffWaitReason,
   isHandsOffWindowActive,
 } from "./hands-off-rules.js";
@@ -200,8 +206,9 @@ export async function answerByHandsOffWindow(p: {
   userId: string;
 }): Promise<HandsOffOutcome | null> {
   try {
-    if (!(await readHandsOffWindow(p.userId))) return null;
-    return await answer(p);
+    const window = await readHandsOffWindow(p.userId);
+    if (!window) return null;
+    return await answer(p, window);
   } catch (err) {
     if (err instanceof Waits) return { answered: false, reason: err.message };
     logger.warn(
@@ -215,10 +222,10 @@ export async function answerByHandsOffWindow(p: {
   }
 }
 
-async function answer(p: {
-  proposalId: string;
-  userId: string;
-}): Promise<HandsOffOutcome | null> {
+async function answer(
+  p: { proposalId: string; userId: string },
+  running: HandsOffWindow
+): Promise<HandsOffOutcome | null> {
   // The STORED row decides, never the caller's copy of it.
   const [proposal] = await db
     .select({
@@ -252,6 +259,20 @@ async function answer(p: {
   if (!session || session.userId !== p.userId) {
     throw new Waits("The session is not this person's.");
   }
+
+  // The filing's own words first (no call for one that waits anyway), then
+  // GitHub, outside the transaction. That read takes seconds, so the session's
+  // gates are read after it, and the words are judged again under the lock.
+  const early = handsOffWaitReason(payload, running, new Date());
+  if (early) throw new Waits(early);
+  const proof = await proveCommitOnGithub({
+    userId: p.userId,
+    repo: payload.repo.trim(),
+    commitSha: payload.commitSha,
+    action: ACTION_OF_STEP[payload.step!],
+    command: payload.deployCommand,
+  });
+  if (!proof.ok) throw new Waits(proof.reason);
 
   // Every OTHER human gate stays the person's: one still open on this session
   // is not walked past, and neither is one the stages declare.
@@ -313,7 +334,12 @@ async function answer(p: {
 
     const answeredAt = now.toISOString();
     const marker = JSON.stringify({
-      [HANDS_OFF_DATA_KEY]: { windowId: window.id, answeredAt },
+      [HANDS_OFF_DATA_KEY]: {
+        windowId: window.id,
+        answeredAt,
+        // What GitHub said passed, not what the filing said.
+        checksPassed: proof.checks,
+      },
     });
     const claimed = await transitionProposal(tx, {
       to: ProposalStatus.AUTO_APPROVED,

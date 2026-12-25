@@ -4,8 +4,10 @@
  * (`createDevApprovalProposal`), the REAL answer, status door and gate reads,
  * on PGlite, with the window table made by the real migration.
  *
- * Mocked: the event-backed proposal writer (it inserts the pending row, no
- * events, no notification), the audit and read-only middleware. Cannot see:
+ * GitHub's answer is the mock `h.proof` (its reading is proven in
+ * `connectors/github-commit-proof.test.ts`). Also mocked: the event-backed
+ * proposal writer (it inserts the pending row, no events, no notification),
+ * the audit and read-only middleware. Cannot see:
  * Kratos, the proof of presence in `enforce` mode, production Postgres.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -18,6 +20,11 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   /** False = the filing repeats a proposal already waiting. */
   fresh: true,
+  /** What GitHub says of the commit, and what it was asked. */
+  proof: null as unknown,
+  asked: [] as unknown[],
+  /** Runs while GitHub is being read. */
+  meanwhile: null as null | (() => Promise<unknown>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -43,6 +50,13 @@ vi.mock("../middleware/audit-log.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
+vi.mock("../connectors/github-commit-proof.js", () => ({
+  proveCommitOnGithub: async (ask: unknown) => {
+    h.asked.push(ask);
+    await h.meanwhile?.();
+    return h.proof;
+  },
+}));
 vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: async (input: Record<string, unknown>) => {
     const { rows } = await h.client!.query<{ id: string; status: string }>(
@@ -213,6 +227,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.fresh = true;
+  h.proof = { ok: true, checks: ["Full suite"] };
+  h.asked = [];
+  h.meanwhile = null;
   await q(`delete from hands_off_windows`);
   await q(`delete from proposals`);
   await q(`delete from focus_sessions`);
@@ -315,7 +332,20 @@ describe("what it answers", () => {
     const row = await rowOf(filed.id);
     expect(row.status).toBe("auto_approved");
     expect(row.reviewed_by).toBeNull();
-    expect(row.data.handsOff).toMatchObject({ windowId: w.id });
+    expect(row.data.handsOff).toMatchObject({
+      windowId: w.id,
+      checksPassed: ["Full suite"],
+    });
+    // GitHub was asked about this commit, as this person.
+    expect(h.asked).toEqual([
+      {
+        userId: ALICE,
+        repo: "Synap-core/backend",
+        commitSha: SHA,
+        action: "merge",
+        command: `git push origin ${SHA}:main`,
+      },
+    ]);
     // The payload the window judged is kept beside the marker.
     expect(row.data.commitSha).toBe(SHA);
 
@@ -413,6 +443,40 @@ describe("what still waits for the person", () => {
       await file({ gateReport: undeclared }),
       /irreversibleData/
     );
+  });
+
+  it("GitHub does not say the checks passed, whatever the filing says", async () => {
+    await open();
+    h.proof = { ok: false, reason: '"Full suite" did not pass on GitHub.' };
+    await expectWaits(await file(), /did not pass on GitHub/);
+    h.meanwhile = async () => {
+      throw new Error("boom");
+    };
+    await expectWaits(await file(), /could not check/);
+  });
+
+  it("the window ended while GitHub was being read", async () => {
+    await open();
+    h.meanwhile = () => caller().end();
+    await expectWaits(await file(), /over/);
+  });
+
+  it("another gate opened while GitHub was being read", async () => {
+    await open();
+    h.meanwhile = () =>
+      q(
+        `insert into proposals (target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
+         values ('focus_session', $1, 'dev.plan_approval', '{}', 'pending', $2, $2, $1)`,
+        [SESSION, ALICE]
+      );
+    await expectWaits(await file(), /Another approval/);
+  });
+
+  it("GitHub is not asked for one that waits anyway", async () => {
+    await expectWaits(await file());
+    await open();
+    await expectWaits(await file({ step: "deploy" }), /cover "deploy"/);
+    expect(h.asked).toEqual([]);
   });
 
   it("a plan approval is never answered", async () => {

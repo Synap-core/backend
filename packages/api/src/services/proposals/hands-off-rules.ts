@@ -10,7 +10,8 @@
  *      every key `false`). Not declared = the person decides;
  *   2. nothing in its own words (command, target, branch, repo) names one.
  * Both read what the agent wrote. They stop an honest mistake and an omission,
- * not an agent that lies; the same limit the gate report has.
+ * not an agent that lies. Whether the commit's checks passed is NOT taken from
+ * here: the pod asks GitHub (`connectors/github-commit-proof.ts`).
  */
 import type { HandsOffAction, HandsOffWindow } from "@synap/database/schema";
 import type { DevDeployApprovalPayload } from "./dev-approval.js";
@@ -50,7 +51,7 @@ const PRERELEASE_TAG =
 /** More than one command, or one hidden in another. */
 const COMPOUND = /[;&|`<>\n\r]|\$\(|\$\{/;
 
-const ACTION_OF_STEP = {
+export const ACTION_OF_STEP = {
   push: "merge",
   publish: "publish",
   deploy: "deploy",

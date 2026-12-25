@@ -27,7 +27,8 @@
  * ── The hands-off window (0582) ─────────────────────────────────────────────
  * A person may open a time-boxed window in which the pod answers their DEPLOY
  * approvals (never a plan approval): `hands-off-window.ts`. It is asked once,
- * right after the filing below, and it too only records. Its answer is never
+ * right after the filing below, once GitHub itself says the commit's required
+ * checks passed, and it too only records. Its answer is never
  * the person's: `auto_approved`, no reviewer.
  *
  * ── Why a typed wrapper over the generic POST /proposals ────────────────────
