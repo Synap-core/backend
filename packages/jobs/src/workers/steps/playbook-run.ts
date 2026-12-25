@@ -45,6 +45,7 @@ import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
+import { createNotificationViaService } from "../../utils/notification-creator.js";
 import { logger } from "../automation-executor-logger.js";
 import { runEntityVisibilityWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -112,15 +113,19 @@ async function backStampEventSession(
 }
 
 /**
- * The subject when it is kept in another space and a run in this one can be
- * about it. One the owner reads, but not everybody here, stops a worker that
- * needs it, with that reason; any other is undefined.
+ * The subject when the run floor does not admit it: usable all the same
+ * (`subjectReachInSpace`), or not, with the words for the run's owner. A
+ * record is named only to an owner who reads it. No such record: null.
  */
 async function subjectOfAnotherSpace(
   id: string,
-  at: { workspaceId: string; ownerId: string; needed: boolean }
-): Promise<{ id: string; properties: unknown } | undefined> {
-  if (!isUuid(id)) return undefined;
+  at: { workspaceId: string; ownerId: string }
+): Promise<
+  | { usable: { id: string; properties: unknown } }
+  | { why: string; names: boolean }
+  | null
+> {
+  if (!isUuid(id)) return null;
   const [entity] = await db
     .select({
       id: entities.id,
@@ -133,16 +138,22 @@ async function subjectOfAnotherSpace(
     .from(entities)
     .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
     .limit(1);
-  // No space: the run floor above already answered for it.
-  if (!entity?.workspaceId) return undefined;
-  const reach = await subjectReachInSpace(db, {
-    entity,
-    workspaceId: at.workspaceId,
-    userId: at.ownerId,
-  });
-  if (reach === "private" && at.needed)
-    throw new Error(subjectKeptPrivate(entity.title));
-  return reach === "usable" ? entity : undefined;
+  if (!entity) return null;
+  // Pod-wide, and the run floor did not admit it: another person's own.
+  const reach = entity.workspaceId
+    ? await subjectReachInSpace(db, {
+        entity,
+        workspaceId: at.workspaceId,
+        userId: at.ownerId,
+      })
+    : "elsewhere";
+  if (reach === "usable") return { usable: entity };
+  return reach === "private"
+    ? { why: subjectKeptPrivate(entity.title), names: true }
+    : {
+        why: "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
+        names: false,
+      };
 }
 
 export async function executePlaybookRun(
@@ -335,21 +346,51 @@ export async function executePlaybookRun(
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
   if (candidateSubjectId) {
-    const subj =
-      (await db.query.entities.findFirst({
-        columns: { id: true, properties: true },
-        where: and(
-          eq(entities.id, candidateSubjectId),
-          runEntityVisibilityWhere(workspaceId, ownerId)
-        ),
-      })) ??
-      (await subjectOfAnotherSpace(candidateSubjectId, {
+    const here = await db.query.entities.findFirst({
+      columns: { id: true, properties: true },
+      where: and(
+        eq(entities.id, candidateSubjectId),
+        runEntityVisibilityWhere(workspaceId, ownerId)
+      ),
+    });
+    const other = here
+      ? null
+      : await subjectOfAnotherSpace(candidateSubjectId, {
+          workspaceId,
+          ownerId,
+        });
+    // A worker that runs per thing is about THIS thing: a request or a run
+    // without it is one nobody can use. Nothing is filed or started, and its
+    // owner is told. The others go on without a subject, as before.
+    if (
+      other &&
+      "why" in other &&
+      data.worker &&
+      data.worker.size !== "per_moment"
+    ) {
+      await createNotificationViaService({
+        type: "automation.notification",
+        userId: ownerId,
         workspaceId,
-        ownerId,
-        // A worker that runs per thing is about THIS thing: without it there
-        // is no run to ask for. The others go on without one, as before.
-        needed: !!data.worker && data.worker.size !== "per_moment",
-      }));
+        sourceType: "automation",
+        sourceId: other.names
+          ? candidateSubjectId
+          : automationContext?.automationId,
+        data: {
+          title: data.playbookName
+            ? `"${data.playbookName}" was not started`
+            : "A playbook was not started",
+          body: other.why,
+        },
+        groupKey: `automation.${automationContext?.automationId ?? data.playbookId}.${candidateSubjectId}.subject`,
+      });
+      return {
+        status: "skipped",
+        reason: WORKER_SKIP_REASONS.subjectNotUsable,
+        message: other.why,
+      };
+    }
+    const subj = here ?? (other && "usable" in other ? other.usable : null);
     if (subj) {
       resolvedSubjectId = subj.id;
       subjectProperties =
