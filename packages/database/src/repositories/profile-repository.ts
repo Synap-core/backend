@@ -857,49 +857,6 @@ export class ProfileRepository {
   }
 
   /**
-   * Turn a kind nothing uses into a role on `applicableKinds`; its name, look
-   * and fields stay. False when it was left, because something uses it:
-   *   - a record (a deleted one counts, it can come back), a child type, a
-   *     field of its own;
-   *   - a view, automation or playbook that names it (its id, or its slug as a
-   *     quoted value anywhere in the row), or a rule about it. A new record of
-   *     the role is stored as the kind under it, so an automation that waits
-   *     for this type would never run again, without a word.
-   * One statement, so the check and the write are one. What it cannot see is a
-   * record another transaction has inserted and not committed yet.
-   */
-  async turnUnusedKindIntoRole(
-    id: string,
-    applicableKinds: string[]
-  ): Promise<boolean> {
-    const named = (row: SQL) =>
-      sql`(strpos(to_jsonb(${row})::text, ${id}) > 0 or to_jsonb(${row})::text ~ ('["'']' || ${profiles.slug} || '\\\\?["'']'))`;
-    const turned = await this.db
-      .update(profiles)
-      .set({
-        profileKind: "role",
-        applicableKinds,
-        entityScope: "workspace",
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(profiles.id, id),
-          eq(profiles.profileKind, "kind"),
-          sql`not exists (select 1 from entities e where e.profile_id = ${id}::uuid or e.type = ${profiles.slug})`,
-          sql`not exists (select 1 from profiles child where child.parent_profile_id = ${id}::uuid)`,
-          sql`not exists (select 1 from property_defs d where d.profile_id = ${id}::uuid)`,
-          sql`not exists (select 1 from views v where ${named(sql`v`)})`,
-          sql`not exists (select 1 from automations a where ${named(sql`a`)})`,
-          sql`not exists (select 1 from playbooks b where ${named(sql`b`)})`,
-          sql`not exists (select 1 from governance_rules r where r.target_profile = ${profiles.slug} and r.revoked_at is null)`
-        )
-      )
-      .returning({ id: profiles.id });
-    return turned.length > 0;
-  }
-
-  /**
    * Revive a soft-deleted profile — the exact inverse of `delete()`.
    *
    * `update()` cannot do this: `isActive` is deliberately absent from

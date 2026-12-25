@@ -38,8 +38,6 @@ import { APP_KIND, APP_MADE_BY, APP_TYPES } from "./app-record.js";
 import { MAIL_KIND } from "./mail-record.js";
 import { BUILTIN_SHAPE, BUILTIN_SHAPE_SETTINGS_KEY } from "./builtin-shape.js";
 import { podSettings } from "../schema/pod-settings.js";
-import type { Profile } from "../schema/profiles.js";
-import type { ProfileProperty } from "../schema/profile-properties.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
 import {
   SYSTEM_LIFECYCLES,
@@ -832,11 +830,6 @@ export interface EnsureSystemProfilesResult {
   fieldsUnproven?: Array<{ profileSlug: string; field: string }>;
   /** Fossil links a start took away again (Synap's retirement table). */
   retiredAgain?: Array<{ profileSlug: string; propertySlug: string }>;
-  /**
-   * A built-in type Synap now ships as a role that this pod holds as a kind a
-   * person changed (`edited`) or something uses (`in-use`): it stays (logged).
-   */
-  keptAsKind?: Array<{ profileSlug: string; why: "edited" | "in-use" }>;
   /** The core kinds' lifecycle declarations (`ensure-system-lifecycles.ts`). */
   lifecycles?: EnsureSystemLifecyclesResult | { error: string };
   /** When the core kinds' records happen (`ensure-system-temporal-roles.ts`). */
@@ -1235,67 +1228,6 @@ function withStatesRecord<D extends { slug: string; uiHints?: unknown }>(
       [SYSTEM_STATES_GIVEN_KEY]: {},
     },
   };
-}
-
-/**
- * Is this pod-wide kind exactly what the seed wrote? Its name, look, reach,
- * parent and fields are the shipped ones, and nothing else was set on it.
- */
-function isKindAsSeeded(input: {
-  row: Profile;
-  links: ReadonlyArray<ProfileProperty>;
-  displayName: string;
-  uiHints: Record<string, unknown>;
-  parentProfileId: string | null | undefined;
-  fields: ReadonlyArray<{
-    slug: string;
-    required?: boolean;
-    displayOrder: number;
-  }>;
-  defIdOf: (slug: string) => string | undefined;
-}): boolean {
-  const { row, links, fields } = input;
-  const { [SYSTEM_FIELDS_GIVEN_KEY]: _given, ...look } = (row.uiHints ??
-    {}) as Record<string, unknown>;
-  const nothingIn = (v: unknown) =>
-    v === null || v === undefined || Object.keys(v as object).length === 0;
-  return (
-    row.scope === ProfileScope.SYSTEM &&
-    row.entityScope === "pod" &&
-    row.lifecycle === "active" &&
-    // The create door gives a kind its slug when the seed names none.
-    row.semanticSlug === row.slug &&
-    row.displayName === input.displayName &&
-    row.parentProfileId === (input.parentProfileId ?? null) &&
-    JSON.stringify(sortKeys(look)) ===
-      JSON.stringify(sortKeys(input.uiHints)) &&
-    [
-      row.defaultValues,
-      row.defaultRenderers,
-      row.defaultListRenderer,
-      row.defaultDetailRenderer,
-      row.defaultDashboardRenderer,
-      row.aiPosture,
-      row.plural,
-      row.synonyms,
-      row.applicableKinds,
-      row.roleCategory,
-      row.ownerKind,
-    ].every(nothingIn) &&
-    links.length === fields.length &&
-    fields.every((f) => {
-      const link = links.find((l) => l.propertyDefId === input.defIdOf(f.slug));
-      return (
-        link !== undefined &&
-        link.required === (f.required ?? false) &&
-        link.displayOrder === f.displayOrder &&
-        link.defaultValue === null &&
-        !link.isLifecycle &&
-        link.temporalRole === null &&
-        link.semanticRole === null
-      );
-    })
-  );
 }
 
 /** Key-order-free JSON for comparing a stored (jsonb) value with the seed's. */
@@ -2656,6 +2588,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       // are the person's. It is born a role here because the conversions run
       // BEFORE this seed at a start: on a new pod that one found nothing, was
       // recorded as done, and the kind seeded after it stayed a kind.
+      // A pod that already holds it as a kind keeps it: no start turns it.
       {
         slug: "person",
         displayName: "Person",
@@ -3396,37 +3329,6 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       }
     }
 
-    // A pod seeded before `contact` was born a role holds it as a kind. It
-    // becomes the role only when nobody used or changed it; any other stays
-    // exactly as it is, and an install that needs the role says what to do.
-    const keptAsKind: NonNullable<EnsureSystemProfilesResult["keptAsKind"]> =
-      [];
-    for (const profile of profiles) {
-      const { roleOn, parentSlug } = profile as {
-        roleOn?: string[];
-        parentSlug?: string;
-      };
-      if (!roleOn) continue;
-      const row = await profileRepo.getBySlug(profile.slug);
-      if (!row || row.profileKind !== "kind") continue;
-      const asSeeded = isKindAsSeeded({
-        row,
-        links: await profilePropertyRepo.getByProfile(row.id),
-        displayName: profile.displayName,
-        uiHints: profile.uiHints,
-        parentProfileId: parentSlug ? createdProfiles.get(parentSlug) : null,
-        fields:
-          SYSTEM_PROFILE_PROPERTY_LINKS.find(
-            (l) => l.profileSlug === profile.slug
-          )?.propertySlugs ?? [],
-        defIdOf: (slug) => createdPropertyDefs.get(slug),
-      });
-      if (!asSeeded)
-        keptAsKind.push({ profileSlug: profile.slug, why: "edited" });
-      else if (!(await profileRepo.turnUnusedKindIntoRole(row.id, roleOn)))
-        keptAsKind.push({ profileSlug: profile.slug, why: "in-use" });
-    }
-
     // The core kinds' ONE lifecycle each (work model L1) — its own file.
     let lifecycles: EnsureSystemLifecyclesResult | { error: string };
     try {
@@ -3481,7 +3383,6 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       ...(defsWaiting.length > 0 ? { defsWaiting } : {}),
       ...(scopeWaiting.length > 0 ? { scopeWaiting } : {}),
       ...(retiredAgain.length > 0 ? { retiredAgain } : {}),
-      ...(keptAsKind.length > 0 ? { keptAsKind } : {}),
     };
   } catch (error: any) {
     return {
