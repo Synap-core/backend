@@ -7,7 +7,8 @@
  *   - a value sent as TEXT where the input takes no text: "true" for a
  *     boolean, "5" for a number, a JSON list or object for a list or object;
  *   - `id` for the one id a tool requires (`entityId`), when that one is
- *     missing and the tool has no `id` of its own.
+ *     missing, the tool has no `id` of its own, and takes no other thing's
+ *     id (a place, `workspaceId`, is not a thing).
  *
  * Nothing is guessed: text the input does take stays text, text that is not
  * exactly one of these forms is refused as before, and the tool's own check
@@ -16,6 +17,13 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+
+/** Where a call runs or is filed, never the thing it is about. */
+const PLACE_IDS: ReadonlySet<string> = new Set([
+  "workspaceId",
+  "projectId",
+  "sessionId",
+]);
 
 function typesOf(schema: unknown): string[] {
   const type = (schema as { type?: unknown } | null | undefined)?.type;
@@ -57,12 +65,16 @@ export function readHarmlessForms(
 ): Record<string, unknown> {
   const props = (schema.properties ?? {}) as Record<string, unknown>;
   const missing = (schema.required ?? []).filter((k) => args[k] === undefined);
+  const only = missing.length === 1 ? missing[0]! : "";
   const named =
     "id" in args &&
     !Object.hasOwn(props, "id") &&
-    missing.length === 1 &&
-    missing[0]!.endsWith("Id")
-      ? missing[0]!
+    only.endsWith("Id") &&
+    // Another thing the call could mean by "id": then it is not ours to say.
+    !Object.keys(props).some(
+      (k) => k.endsWith("Id") && k !== only && !PLACE_IDS.has(k)
+    )
+      ? only
       : undefined;
   return Object.fromEntries(
     Object.entries(args).map(([key, value]) => {

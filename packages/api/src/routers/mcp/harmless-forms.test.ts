@@ -28,6 +28,16 @@ describe("harmless input forms", () => {
     ).toEqual({ refused: true });
   });
 
+  it("a no sent as text is a no, and an empty text is neither", () => {
+    const given = { templateId: ID, subjectEntityId: ID };
+    expect(
+      args("synap_start_session", { ...given, launch: "false" })
+    ).toMatchObject({ launch: false });
+    expect(args("synap_start_session", { ...given, launch: "" })).toEqual({
+      refused: true,
+    });
+  });
+
   it("a list sent as text is read as the list", () => {
     expect(
       args("synap_get_entities", { profileSlug: "lead", fields: '["title"]' })
@@ -48,6 +58,21 @@ describe("harmless input forms", () => {
       async () => (name) => name
     );
     expect(call).toMatchObject({ kind: "run", args: { entityId: ID } });
+  });
+
+  it("`id` stays refused where it could be another thing's id", () => {
+    const schema = (props: string[]) => ({
+      type: "object" as const,
+      required: [props[0]!],
+      properties: Object.fromEntries(props.map((p) => [p, { type: "string" }])),
+    });
+    const read = (...props: string[]) =>
+      readHarmlessForms({ id: ID }, schema(props));
+    expect(read("entityId", "workspaceId", "sessionId")).toEqual({
+      entityId: ID,
+    });
+    expect(read("workspaceId", "entityId")).toEqual({ id: ID });
+    expect(read("entityId", "documentId")).toEqual({ id: ID });
   });
 
   it("never guesses: two missing ids, an id already given, text that is text", () => {
