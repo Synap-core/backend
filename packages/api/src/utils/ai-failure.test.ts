@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   aiAvailabilityCopy,
   resolveAiFailureState,
@@ -408,6 +408,7 @@ describe("one copy deck", () => {
     "timeout",
     "circuit",
     "entitlement_unavailable",
+    "no_service",
     "upstream",
     "bad_request",
     "invalid_response",
@@ -457,6 +458,35 @@ describe("one copy deck", () => {
       );
     }
   );
+
+  // A pod that never had an AI service: nothing went down, so no page-wide
+  // state is claimed; the failed act says it, and offers no retry.
+  it("no service was ever connected: said as that, never as an outage", () => {
+    const refused = new Error(
+      "IS generate call failed · endpoint=http://localhost:3002 · cause=TypeError: fetch failed"
+    );
+    vi.stubEnv("INTELLIGENCE_HUB_URL", "");
+    try {
+      expect(describeAiFailure(refused)).toMatchObject({
+        class: "no_service",
+        code: "no_ai_service",
+        retryable: false,
+        message: expect.stringMatching(
+          /^No AI service is connected to this pod\./
+        ),
+      });
+      expect(resolveAiFailureState("no_ai_service")).toBeNull();
+      // Another address was called: a service is there, and is down.
+      expect(
+        classifyAiFailure(new Error("endpoint=http://is:3001 · fetch failed"))
+      ).toBe("upstream");
+      // The same address, set on purpose: down too.
+      vi.stubEnv("INTELLIGENCE_HUB_URL", "http://localhost:3002");
+      expect(classifyAiFailure(refused)).toBe("upstream");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each(CLASSES)("%s has words and no billing policy", (c) => {
     const { message } = describeAiFailure(c);

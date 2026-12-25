@@ -30,7 +30,6 @@ import {
   drizzleSql,
   automations,
   automationRuns,
-  automationStepRuns,
   playbooks,
   playbookRuns,
   focusSessions,
@@ -61,6 +60,8 @@ import { authoredByUser } from "../agent-identity-service.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { AccessContext } from "../../access/index.js";
+import { listedError, readRunContent } from "./run-content.js";
 import {
   runSubjectColumn,
   runSubjectMatches,
@@ -472,7 +473,6 @@ async function listAutomationRuns(
       subjectEntityId: automationRuns.subjectEntityId,
       error: automationRuns.errorMessage,
       stopReason: automationRuns.stopReason,
-      outputSummary: automationRuns.outputSummary,
       triggeredBy: automationRuns.triggeredBy,
       stepsCompleted: automationRuns.stepsCompleted,
       stepsFailed: automationRuns.stepsFailed,
@@ -534,11 +534,9 @@ async function listAutomationRuns(
     channelId: r.channelId ?? null,
     correlationId: null,
     replayOf: r.replayOf ?? null,
-    summary:
-      typeof r.outputSummary?.summary === "string"
-        ? (r.outputSummary.summary as string)
-        : null,
-    error: r.error ?? null,
+    // Run content: `getRun` gives it, by the reader's rights.
+    summary: null,
+    error: listedError(r.error) ?? null,
     stopReason: r.stopReason ?? null,
     triggeredBy: r.triggeredBy ?? null,
     stepsCompleted: r.stepsCompleted ?? null,
@@ -2593,30 +2591,22 @@ async function getRunDetail(
       id
     );
     if (!run) return null;
-    const steps = await db
-      .select()
-      .from(automationStepRuns)
-      .where(eq(automationStepRuns.runId, run.id));
-    // Detail-only fields not carried on the list-row: the full trigger payload,
-    // the complete outputSummary JSONB (list keeps only outputSummary.summary),
-    // and the definition snapshot — the source of the human node labels.
-    const [meta] = await db
-      .select({
-        triggerPayload: automationRuns.triggerPayload,
-        outputSummary: automationRuns.outputSummary,
-        definitionSnapshot: automationRuns.definitionSnapshot,
-        pathTaken: automationRuns.pathTaken,
-      })
-      .from(automationRuns)
-      .where(eq(automationRuns.id, run.id))
-      .limit(1);
+    // Detail-only fields not carried on the list-row: the run's content
+    // (trigger payload, outputSummary, error texts, steps), as this reader may
+    // read it, and the definition snapshot — the source of the node labels.
+    const read = await readRunContent(
+      AccessContext.operator({ userId }),
+      run.id
+    );
+    if (!read) return null;
+    const { run: meta, steps } = read;
     // nodeId → human label / node type, from the snapshot the run executed (no
     // new query — the snapshot rides on the run row). Falls back to the nodeId
     // per step; nodeType is null where the snapshot has none.
     const definitionSnapshot = parseRunDefinitionSnapshot(
-      meta?.definitionSnapshot
+      meta.definitionSnapshot
     );
-    const pathTaken = parseRunPathTaken(meta?.pathTaken);
+    const pathTaken = parseRunPathTaken(meta.pathTaken);
     // The session the worker opened for this run, when the viewer may read it
     // (D1). Newest first: a run whose first delivery was retried may have been
     // re-opened.
@@ -2672,13 +2662,21 @@ async function getRunDetail(
       })
       .sort(byAtAsc);
     return {
-      run: { ...run, flowType: "automation" },
+      run: {
+        ...run,
+        flowType: "automation",
+        error: meta.errorMessage ?? null,
+        summary:
+          typeof meta.outputSummary?.summary === "string"
+            ? meta.outputSummary.summary
+            : null,
+      },
       activity,
       trigger: {
         triggeredBy: run.triggeredBy,
-        payload: meta?.triggerPayload ?? null,
+        payload: meta.triggerPayload ?? null,
       },
-      outputSummary: meta?.outputSummary ?? null,
+      outputSummary: meta.outputSummary ?? null,
       playbookDetail: null,
       sessionId: runSession?.id ?? null,
       // The flow definition this run executed — lets the UI render the graph.

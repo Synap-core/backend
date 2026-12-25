@@ -352,6 +352,54 @@ describe("converted reactors: one outcome, however often delivered", () => {
     expect(await appliedBy("builtin:answer-rechecks-what-it-named")).toBe(1);
   });
 
+  it("answer: the person's own check it named brings ONE card, its asker's", async () => {
+    const id = await session("Decide", [
+      {
+        kind: "document",
+        label: "Pursue it?",
+        owner: "human",
+        owedSince: "2026-12-01T00:00:00.000Z",
+        askedBy: AGENT,
+        unblocksTarget: { criterion: "chosen" },
+      },
+    ]);
+    await q(`update focus_sessions set criteria = $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify([
+        { key: "chosen", statement: "They chose.", check: { kind: "human" } },
+      ]),
+    ]);
+    await answerExpectedOutput({
+      sessionId: id,
+      userId: OWNER,
+      expectedLabel: "Pursue it?",
+      text: "Pursue it",
+      messageId: null,
+    });
+    const cards = async () =>
+      (
+        await q<{ o: Array<Record<string, unknown>> }>(
+          `select expected_outputs as o from focus_sessions where id = $1`,
+          [id]
+        )
+      ).rows[0]!.o.filter((s) => s.kind === "criterion");
+    const job = await jobOf(
+      "focus_session.slot_answered.completed",
+      `focus_session:${id}`
+    );
+    // Who asked rides on the stored fact, and only the rule files the card.
+    expect(await cards()).toEqual([]);
+    await handleReactions(job);
+    await handleReactions(job);
+    expect(await cards()).toEqual([
+      expect.objectContaining({
+        criterionKey: "chosen",
+        owner: "human",
+        askedBy: AGENT,
+      }),
+    ]);
+  });
+
   it("unblock: a close tells the session that waited on it, once", async () => {
     const blocker = await session("Price the plans");
     const waiting = await session("Launch");

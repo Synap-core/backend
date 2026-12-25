@@ -200,7 +200,7 @@ describe("the short consent", () => {
     const offer = offerOf(APP);
     const draft = {
       ...firstDraft(offer),
-      write: { spaces: ["ws-content"], projects: [] },
+      write: { spaces: ["ws-content"], projects: [], podPlace: false },
     };
     const out = html(ASK, { writePlace: draft });
     expect(out).toContain("Pick where it can make this change");
@@ -210,7 +210,10 @@ describe("the short consent", () => {
     expect(out).not.toContain("never changes where it works");
     expect(allow(out)).not.toContain("disabled");
     const none = html(ASK, {
-      writePlace: { ...draft, write: { spaces: [], projects: [] } },
+      writePlace: {
+        ...draft,
+        write: { spaces: [], projects: [], podPlace: false },
+      },
     });
     expect(none).toContain("Pick at least one place for it.");
     expect(allow(none)).toContain("disabled");

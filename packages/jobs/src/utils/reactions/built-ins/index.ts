@@ -8,6 +8,7 @@
 import type { BuiltInReaction, ReactionArea } from "../../reactions.js";
 import { IMPORTS_REACTIONS } from "./imports.js";
 import { ACCESS_REACTIONS } from "./access.js";
+import { GOALS_REACTIONS } from "./goals.js";
 import { PROPOSALS_REACTIONS } from "./proposals.js";
 import { QUESTIONS_REACTIONS } from "./questions.js";
 import { SESSIONS_REACTIONS } from "./sessions.js";
@@ -18,9 +19,10 @@ export const BUILT_INS_BY_AREA: {
 } = {
   sessions: SESSIONS_REACTIONS,
   proposals: PROPOSALS_REACTIONS,
-  // The goal loop's session half is a rule in `sessions`; its `track.update`
-  // half is still the hand-wired `session-unblock-reactor`.
-  goals: [],
+  // A goal's own notices. The goal loop's session half is a rule in
+  // `sessions`; its `track.update` half is still hand-wired (the goal-loop
+  // and session-unblock reactors).
+  goals: GOALS_REACTIONS,
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,
   imports: IMPORTS_REACTIONS,

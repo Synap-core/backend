@@ -36,8 +36,11 @@ import {
   heldAccessOf,
   offerOf,
   reconsentDraft,
+  offerOfContract,
   setReadSpacesMode,
   toggleReadSpace,
+  toggleWritePodPlace,
+  type ConsentContract,
   type ConsentDraft,
 } from "./consent-access";
 
@@ -458,6 +461,70 @@ describe("the sheets' choices", () => {
     expect(out).toContain("Content OS");
     expect(out).toContain("Finance isn’t listed: you can only view it.");
     expect(out).toContain("There is no “everywhere” for changes.");
+    // An app that declared no pod place shows no such row.
+    expect(out).not.toContain("outside any space");
+  });
+
+  it("It changes things in: the pod place row comes first, unticked, with the app's reason; a short ask never lists it", () => {
+    const named = { id: "w-a", name: "A", templateSlug: null };
+    const contract = {
+      asked: {
+        permissions: [
+          {
+            permission: "entity.post.create",
+            tier: "write",
+            reason: "To keep your pod board.",
+            kindGroup: null,
+            allSpaces: false,
+            offerable: true,
+            podPlace: true,
+          },
+        ],
+        templates: [],
+      },
+      places: {
+        read: {
+          allSpaces: false,
+          spaces: [],
+          projects: [],
+          declaredSpaceIds: [],
+        },
+        write: {
+          spaces: [named],
+          projects: [],
+          suggestedSpaceIds: [],
+          podPlace: ["entity.post.create"],
+        },
+      },
+    } as unknown as ConsentContract;
+    const offer = offerOfContract(contract);
+    const draft = firstDraft(offer);
+    const out = html(
+      <WriteChoices draft={draft} offer={offer} onChange={() => {}} />
+    );
+    expect(out).toContain("Your pod (outside any space)");
+    expect(out).toContain("To keep your pod board.");
+    expect(out.indexOf("Your pod (outside any space)")).toBeLessThan(
+      out.indexOf(">A<")
+    );
+    expect(out).not.toMatch(/<input[^>]*checked/);
+    const ticked = html(
+      <WriteChoices
+        draft={toggleWritePodPlace(draft)}
+        offer={offer}
+        onChange={() => {}}
+      />
+    );
+    expect(ticked).toMatch(/<input[^>]*checked/);
+    const short = html(
+      <WriteChoices
+        draft={draft}
+        offer={offer}
+        onChange={() => {}}
+        within={{ spaces: "all", projects: "all" }}
+      />
+    );
+    expect(short).not.toContain("outside any space");
   });
 });
 
