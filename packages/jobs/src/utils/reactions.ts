@@ -333,6 +333,19 @@ export type ReactionDo =
    * close door and the run's stage door.
    */
   | { effect: "close_declined_import_run" }
+  // ── W1 S4 (the hand-wired notice and access reactors). All ACTS.
+  /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
+  | { effect: "push_needs_you" }
+  /** A decided access request lifts the blocks that named it (the blocks door). */
+  | { effect: "lift_access_block" }
+  /**
+   * The subject (a session closed, a thing delivered) no longer holds what
+   * waited on it: whoever has nothing else open is woken and told (api
+   * `notifications/session-unblock-reactor.ts`).
+   */
+  | { effect: "tell_unblocked" }
+  /** Re-check the output or criterion a person's answer named. */
+  | { effect: "recheck_answer" }
   // ── W1 S3: what a session's end owes. All acts (none moves a status),
   // each safe on a second job.
   /** Queue the ONE grading of an ended run the pod ran. */

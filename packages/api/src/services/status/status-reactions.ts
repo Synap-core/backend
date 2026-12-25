@@ -85,6 +85,12 @@ const EFFECT_TARGET: Record<
   settle_proposal: null,
   retire_moot: null,
   close_declined_import_run: null,
+  // W1 S4's acts: a push, a lift, a telling, a re-check. None moves the
+  // subject through its status door.
+  push_needs_you: null,
+  lift_access_block: null,
+  tell_unblocked: null,
+  recheck_answer: null,
   // W1 S3's acts, on a session's end: none moves a status.
   grade_ended_run: null,
   write_closing_report: null,
@@ -101,6 +107,9 @@ export function ruleFiresOn(
   r: ReactionDeclaration,
   s: ReactionSubject
 ): boolean {
+  // Acts only when something waits on the subject; nothing here reads that,
+  // so it is not listed on every thing (as D2's rule, `ruleMoves`).
+  if (r.do.effect === "tell_unblocked") return false;
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {

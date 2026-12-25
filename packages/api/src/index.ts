@@ -684,7 +684,10 @@ export {
 // S4: an ask that ends settles, or frees, the ones merged into it.
 export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
-export { REACTION_AREA_EFFECTS } from "./services/reactions/areas/index.js";
+export {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "./services/reactions/areas/index.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
   convergeReactionRules,
@@ -701,7 +704,6 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
-export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
 export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
 export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";

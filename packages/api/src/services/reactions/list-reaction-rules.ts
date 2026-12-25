@@ -184,6 +184,14 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "closes the requests about it that the change made unnecessary";
     case "close_declined_import_run":
       return "closes its import run when you declined every proposal of it (or commits the run when another was applied)";
+    case "push_needs_you":
+      return "is pushed to the person it was handed to";
+    case "lift_access_block":
+      return "unblocks the sessions that were waiting on it";
+    case "tell_unblocked":
+      return "frees what waited on it, and its owner is told";
+    case "recheck_answer":
+      return "has the output or criterion it named checked again";
     case "grade_ended_run":
       return "has its criteria graded, when the pod ran it";
     case "write_closing_report":

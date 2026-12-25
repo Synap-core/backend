@@ -54,8 +54,11 @@ export interface StageAdvanceRequest {
    * the door must not write it back. Mirrors api's `AdvanceSessionStageInput`.
    */
   skipSubjectWrite?: boolean;
-  /** A person refused the gate that declares this way back (api's mirror). */
-  personRefused?: boolean;
+  /**
+   * A person refused the gate that declares this way back, and what its
+   * request said that reopens (api's `PersonsWord`).
+   */
+  personRefused?: { saidReopens: unknown };
 }
 
 export interface StageAdvanceOutcome {

@@ -518,7 +518,10 @@ export interface PackageUpdatePlan {
   forAdmin?: string[];
   /** With `forAdmin`: what was already said of the two halves. */
   answered?: { owner?: "yes"; admin?: "yes" | "no" };
-  /** With `forAdmin`: why an update both answered did not finish. */
+  /**
+   * Why the last update did not finish, in one sentence (the automations that
+   * are missing by name); with `forAdmin`, why one both answered did not.
+   */
   unfinished?: string;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:

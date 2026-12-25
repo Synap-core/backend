@@ -103,6 +103,16 @@ const DOORS = [
   // A declined import run: its close through the close door
   // (`completeFocusSession` → `setSessionStatus`).
   "closeDeclinedImportRun",
+  // ── W1 S4 ──
+  // The needs-you push: the producer, then THE notification door.
+  "pushNeedsYouRaised",
+  // THE blocks door (`session-blocks.ts`).
+  "liftSessionBlocks",
+  // Wake through the status door, then THE notification door.
+  "unblockAfterClose",
+  "unblockAfterEntityDelivered",
+  // The criteria, grade-card and evidence doors (never a verdict).
+  "recheckAnsweredTarget",
   // W1 S3. Grade an ended run: a pg-boss job send, nothing written here.
   "enqueueEndedRunGrade",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).

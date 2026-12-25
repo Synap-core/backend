@@ -72,6 +72,7 @@ import {
   TURN_ON_PARAM,
 } from "../../knowhow/knowhow-model";
 import { ruleIsEnded } from "../../knowhow/rules-model";
+import { SkillOpened } from "../../knowhow/skill-opened";
 import { RenewRuleModal } from "../../knowhow/renew-rule";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { skillRow } from "../../../(admin)/tools/_lib/skills-model";
@@ -376,6 +377,7 @@ export function SkillObject({
                 ],
         children: (
           <ProposedChangesDoor changes={proposed}>
+            {!isRule && <SkillOpened skillId={skill.id} />}
             {instruction ? (
               <>
                 {instructionsSection}

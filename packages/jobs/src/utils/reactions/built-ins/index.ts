@@ -6,6 +6,7 @@
  */
 import type { BuiltInReaction, ReactionArea } from "../../reactions.js";
 import { IMPORTS_REACTIONS } from "./imports.js";
+import { ACCESS_REACTIONS } from "./access.js";
 import { PROPOSALS_REACTIONS } from "./proposals.js";
 import { QUESTIONS_REACTIONS } from "./questions.js";
 import { SESSIONS_REACTIONS } from "./sessions.js";
@@ -22,6 +23,5 @@ export const BUILT_INS_BY_AREA: {
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,
   imports: IMPORTS_REACTIONS,
-  // No built-in rule yet: an access block lifted (W1 S4) lands here.
-  access: [],
+  access: ACCESS_REACTIONS,
 };

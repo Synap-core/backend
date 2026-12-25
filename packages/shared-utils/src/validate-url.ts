@@ -185,7 +185,7 @@ export function validateExternalUrl(
   const hostname = url.hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/, "");
+    .replace(/(?<!\.)\.+$/, "");
 
   if (!hostname) {
     return { valid: false, reason: "URL has no hostname" };
