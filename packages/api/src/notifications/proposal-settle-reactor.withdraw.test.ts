@@ -30,7 +30,8 @@ vi.mock("./mark-proposal-notifications-actioned.js", () => ({
   markProposalNotificationsActioned: marked,
 }));
 
-const { settleProposalEffect } = await import("./proposal-settle-reactor.js");
+const { settleProposalReactionEffect } =
+  await import("../services/reactions/settle-proposal-effect.js");
 const { BUILT_IN_REACTIONS, reactionMatches } =
   await import("@synap/jobs/utils/reactions.js");
 const { PROPOSAL_SETTLE_REACTION_ID } =
@@ -49,7 +50,7 @@ function move(to: string) {
     to,
     category: proposalStatusCategory(to),
     userId: "u1",
-  } as unknown as Parameters<typeof settleProposalEffect.plan>[0];
+  } as unknown as Parameters<typeof settleProposalReactionEffect.plan>[0];
 }
 
 /** The move as the reactions job hands it to the rule: plan, then apply. */
@@ -60,8 +61,8 @@ async function deliver(
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = boss;
   const t = move(to);
   if (!reactionMatches(RULE, t)) return;
-  for (const w of await settleProposalEffect.plan(t, RULE)) {
-    await settleProposalEffect.apply(w, {
+  for (const w of await settleProposalReactionEffect.plan(t, RULE)) {
+    await settleProposalReactionEffect.apply(w, {
       transition: t,
       reaction: RULE,
       cause: {

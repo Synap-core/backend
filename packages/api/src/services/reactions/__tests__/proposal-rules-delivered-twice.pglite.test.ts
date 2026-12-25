@@ -120,9 +120,9 @@ import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { PROPOSAL_REVIEWED_NOTIFY_QUEUE } from "@synap/jobs/workers/proposal-reviewed-notifier.js";
 import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 import { DECLINED_IMPORT_RUN_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/imports.js";
-import { settleProposalEffect } from "../../../notifications/proposal-settle-reactor.js";
-import { retireMootEffect } from "../../proposals/retire-satisfied-reactor.js";
-import { closeDeclinedImportRunEffect } from "../../import/import-run-declined-reactor.js";
+import { settleProposalReactionEffect } from "../settle-proposal-effect.js";
+import { retireMootReactionEffect } from "../retire-moot-effect.js";
+import { closeDeclinedImportRunEffect } from "../close-declined-import-run-effect.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -161,8 +161,8 @@ beforeAll(async () => {
   // As apps/api boots: the reactions reactor in the fan-out, each rule's
   // effect in the reactions' effects.
   registerReactionsReactor();
-  registerReactionEffect(settleProposalEffect);
-  registerReactionEffect(retireMootEffect);
+  registerReactionEffect(settleProposalReactionEffect);
+  registerReactionEffect(retireMootReactionEffect);
   registerReactionEffect(closeDeclinedImportRunEffect);
 }, 180_000);
 

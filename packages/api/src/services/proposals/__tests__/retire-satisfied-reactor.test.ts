@@ -53,7 +53,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-import { retireMootEffect } from "../retire-satisfied-reactor.js";
+import { retireMootReactionEffect } from "../../reactions/retire-moot-effect.js";
 import type { ReactorPayload } from "@synap/events";
 import {
   BUILT_IN_REACTIONS,
@@ -69,10 +69,10 @@ const RULE = BUILT_IN_REACTIONS.find(
 /** The move as the reactions job hands it to the rule: plan, then apply. */
 async function deliver(payload: ReactorPayload): Promise<void> {
   const t = payload.data as unknown as Parameters<
-    typeof retireMootEffect.plan
+    typeof retireMootReactionEffect.plan
   >[0];
-  for (const w of await retireMootEffect.plan(t, RULE)) {
-    await retireMootEffect.apply(w, {
+  for (const w of await retireMootReactionEffect.plan(t, RULE)) {
+    await retireMootReactionEffect.apply(w, {
       transition: t,
       reaction: RULE,
       cause: {

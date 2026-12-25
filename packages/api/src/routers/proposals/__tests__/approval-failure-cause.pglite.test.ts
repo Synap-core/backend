@@ -188,8 +188,8 @@ beforeAll(async () => {
     await import("@synap/jobs/workers/reactions.js");
   const { registerReactionEffect } =
     await import("@synap/jobs/utils/reaction-effects.js");
-  const { settleProposalEffect } =
-    await import("../../../notifications/proposal-settle-reactor.js");
+  const { settleProposalReactionEffect } =
+    await import("../../../services/reactions/settle-proposal-effect.js");
   const { registerInertProposalRules } =
     await import("../../../__tests__/inert-proposal-rules.js");
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
@@ -202,7 +202,7 @@ beforeAll(async () => {
   };
   registerReactionsReactor();
   registerInertProposalRules();
-  registerReactionEffect(settleProposalEffect);
+  registerReactionEffect(settleProposalReactionEffect);
   // The agent's human owner: who an agent's proposal notifies.
   await client.query(
     `insert into users (id, email, created_by_user_id) values ($1, 'agent@example.test', $2)`,

@@ -527,7 +527,7 @@ export const IMPORT_RUN_DECLINED_SUMMARY =
 /**
  * Close ONE import run at once when the person rejected every proposal it
  * filed (called by the rule `builtin:declined-import-run-closes` on a
- * proposal's move, `import-run-declined-reactor.ts`, which hands its cause).
+ * proposal's move, `close-declined-import-run-effect.ts`, which hands its cause).
  * Before, such a run read "Review" until the ended-run sweep's idle window
  * (move 4, intake branch) closed it.
  *

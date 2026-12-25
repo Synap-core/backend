@@ -12,14 +12,10 @@ export const DECLINED_IMPORT_RUN_REACTION_ID =
 
 export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
   {
-    // Was the `import-run-declined-close` reactor (intake follow-ups, session
-    // d9cadfed). The moves that settle a run's last open proposal without
-    // applying it. An act on the proposal's session (the move carries it):
-    // every rule (an import run, at review, nothing pending, one rejected,
-    // none applied, nothing owed) is the run's own, read from the rows by
-    // its close (`closeDeclinedImportRun`, through the close door) or its
-    // commit (`commitImportRun`, through the run's stage door). The
-    // ended-run sweep stays the backstop.
+    // The moves that settle a run's last open proposal without applying it.
+    // The act is on the proposal's session; the run's own rules (import run,
+    // at review, nothing pending or owed) are read from its rows by its close
+    // or commit doors. The ended-run sweep stays the backstop.
     id: DECLINED_IMPORT_RUN_REACTION_ID,
     title: "An import whose every proposal you declined closes",
     when: {
@@ -29,17 +25,13 @@ export const IMPORTS_REACTIONS: readonly BuiltInReaction<"imports">[] = [
     via: { link: "subject" },
     do: { effect: "close_declined_import_run" },
     order: 120,
-    // A proposal another rule expired settles the run too (the reactor
-    // heard every writer); its write is an act.
+    // Its write is an act, so a proposal another rule expired settles the run too.
     hearsUnchained: true,
-    // The run's close carries this rule as its cause: the rules about an
-    // ended session (criteria unmet, merged asks freed) still hear it, one
-    // link deeper, as they heard the reactor's causeless close.
+    // The run's close carries this rule as its cause, so the rules about an
+    // ended session still hear it, one link deeper.
     chains: true,
-    // Not under the chain-depth cap, as the reactor it replaces never was: it
-    // closes (or commits) one import run once, through doors that re-read
-    // the run, so it cannot loop; capped, a declined import deep in a chain
-    // would stay at review.
+    // Exempt from the depth cap: it closes or commits one run once, through
+    // doors that re-read the run, so it cannot loop.
     underChainGuard: false,
     alwaysOn: {
       why: "Without it an import whose every proposal you declined would stay at review instead of closing.",

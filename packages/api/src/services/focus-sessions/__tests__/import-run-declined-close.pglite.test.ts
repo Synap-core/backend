@@ -1,6 +1,6 @@
 /**
  * An import run whose every proposal was declined closes on the decision
- * (`closeDeclinedImportRun`, called by `import-run-declined-reactor.ts`),
+ * (`closeDeclinedImportRun`, called by `close-declined-import-run-effect.ts`),
  * instead of reading "Review" until the ended-run sweep's idle window.
  *
  * Through the REAL `closeDeclinedImportRun` on PGlite, and the REAL rule's
@@ -58,7 +58,7 @@ import {
   closeDeclinedImportRun,
   IMPORT_RUN_DECLINED_SUMMARY,
 } from "../session-lifecycle-sweep.js";
-import { closeDeclinedImportRunEffect } from "../../import/import-run-declined-reactor.js";
+import { closeDeclinedImportRunEffect } from "../../reactions/close-declined-import-run-effect.js";
 import {
   BUILT_IN_REACTIONS,
   reactionMatches,

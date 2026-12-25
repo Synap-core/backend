@@ -193,7 +193,9 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { withAgentOutputsLanding } from "../../../routers/proposals/session-before.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import { answerExpectedOutput } from "../answer-slot.js";
-import { retireMootEffect } from "../../proposals/retire-satisfied-reactor.js";
+import { retireMootReactionEffect } from "../../reactions/retire-moot-effect.js";
+import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
+import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -2484,12 +2486,15 @@ describe("M9: a withdrawal request ends with the step it names", () => {
           and transition ->> 'subjectId' like $1`,
       [`${sessionId}/%`]
     );
+    const MOOT_RULE = BUILT_IN_REACTIONS.find(
+      (r) => r.id === MOOT_PROPOSALS_REACTION_ID
+    )!;
     for (const { transition } of rows) {
       const t = transition as never;
-      for (const w of await retireMootEffect.plan(t, {} as never)) {
-        await retireMootEffect.apply(w, {
+      for (const w of await retireMootReactionEffect.plan(t, MOOT_RULE)) {
+        await retireMootReactionEffect.apply(w, {
           transition: t,
-          reaction: {} as never,
+          reaction: MOOT_RULE,
           cause: {} as never,
         });
       }

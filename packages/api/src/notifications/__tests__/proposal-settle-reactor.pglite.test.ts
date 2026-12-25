@@ -73,10 +73,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { db, eq, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { dispatchLifecycleTransition } from "@synap/events";
-import {
-  deliverOwedProposalMove,
-  settleProposalEffect,
-} from "../proposal-settle-reactor.js";
+import { deliverOwedProposalMove } from "../proposal-settle-reactor.js";
+import { settleProposalReactionEffect } from "../../services/reactions/settle-proposal-effect.js";
 import {
   REACTIONS_QUEUE,
   handleReactions,
@@ -113,7 +111,7 @@ beforeAll(async () => {
   registerReactionsReactor();
   // Only the settle rule is under test; the other two W1 S2 rules plan nothing.
   registerInertProposalRules();
-  registerReactionEffect(settleProposalEffect);
+  registerReactionEffect(settleProposalReactionEffect);
 }, 180_000);
 
 let ran = 0;
