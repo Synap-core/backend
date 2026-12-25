@@ -209,7 +209,7 @@ describe("the built-in rules", () => {
       ],
       [
         MOOT_SLOT_PROPOSALS_REACTION_ID,
-        "A proposal a change made unnecessary is closed",
+        "A proposal to drop your question closes once it is answered",
         110,
       ],
       [

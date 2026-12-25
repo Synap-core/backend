@@ -114,7 +114,7 @@ export const PROPOSALS_REACTIONS: readonly BuiltInReaction<"proposals">[] = [
     // delivered, withdrawn): an agent's request to withdraw a step that waited
     // on the person asks nothing any more.
     id: MOOT_SLOT_PROPOSALS_REACTION_ID,
-    title: "A proposal a change made unnecessary is closed",
+    title: "A proposal to drop your question closes once it is answered",
     when: { subjectType: "slot" },
     ...MOOT_RETIRE,
     order: 110,
