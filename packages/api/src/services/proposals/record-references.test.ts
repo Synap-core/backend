@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { COMPOSITE_OPERATION_KINDS } from "@synap-core/types/proposals";
 import {
+  appliesUnshown,
   POINTS_AT_HIDDEN,
-  setChangesOneOf,
   UNOPENABLE_RECORD,
   REVIEW_WORDS_LEFT_OUT,
   withoutHiddenRecords,
@@ -147,22 +148,167 @@ describe("a request that points at a hidden record", () => {
       }
     );
     expect(withoutReviewWords({ id: "p" })).toEqual({});
+    // An odd old row that holds no list shows none of its words.
+    expect(withoutReviewWords({ comments: "They owe us 40k" })).toEqual({
+      comments: [],
+    });
   });
 
-  it("tells pointing at it from changing it", () => {
-    const set = (op: object) => ({ operations: [op] });
-    for (const op of [
-      { op: "create_entity", existingEntityId: X },
-      { op: "create_relation", sourceRef: "a", targetRef: X },
-      { op: "create_session", subjectEntityId: X },
+  it("keeps the choices already made per item, without the words", () => {
+    const out = withoutHiddenRecords(
+      {
+        operations: [
+          { op: "create_entity", ref: "a", title: "One" },
+          { op: "create_entity", ref: "b", title: "Two" },
+          { op: "create_entity", ref: "x", title: "Old", existingEntityId: X },
+        ],
+        dispositions: {
+          a: { status: "reject", reasonCode: "not_confirmed", reason: "Acme" },
+          b: { status: "edit", edits: { title: "Two, edited" } },
+          x: { status: "edit", edits: { title: "New name" } },
+        },
+      },
+      hidden
+    );
+    expect(out.dispositions).toEqual({
+      a: { status: "reject", reasonCode: "not_confirmed" },
+      b: { status: "edit", edits: { title: "Two, edited" } },
+      x: { status: "edit" },
+    });
+  });
+});
+
+/**
+ * THE RULE: what an approval applies, this reader was shown, or they may not
+ * decide. Derived: every kind of operation there is, every part a request is
+ * known to store, and one part nobody listed, each put beside a hidden record.
+ * What is applied is said HERE, not taken from the code under test.
+ */
+describe("what an approval applies was shown, or it is not theirs to decide", () => {
+  /** Read by a person only: no approval replays them. */
+  const WORDS = [
+    "summary",
+    "reasoning",
+    "targetName",
+    "quality",
+    "homes",
+    "corpusMap",
+    "identities",
+    "reimport",
+    "changedBy",
+    "contentRef",
+    "proposalProvenance",
+    "failure",
+    "duplicateCheck",
+    "requiredLinks",
+    "vaultStructure",
+  ];
+  const applied = (data: Record<string, unknown>) => {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (WORDS.includes(key)) continue;
+      if (key === "operations")
+        out[key] = (value as Array<Record<string, unknown>>).map((op) =>
+          // A line that names an existing record creates nothing; what it
+          // writes on the record is a role or an outside link.
+          op.op === "create_entity" && op.existingEntityId
+            ? {
+                op: op.op,
+                ref: op.ref,
+                existingEntityId: op.existingEntityId,
+                facets: op.facets,
+                externalLinks: op.externalLinks,
+              }
+            : op
+        );
+      else if (key === "dispositions")
+        out[key] = Object.entries(
+          value as Record<string, Record<string, unknown>>
+        ).map(([ref, { reason: _words, ...choice }]) => [ref, choice]);
+      else out[key] = value;
+    }
+    return JSON.parse(JSON.stringify(out));
+  };
+  const said = { title: "T", content: "C", patch: { title: "P" }, goal: "G" };
+  const note = { op: "create_entity", ref: "n", title: "Call Acme" };
+  const link = {
+    op: "create_entity",
+    ref: "x",
+    title: "Acme",
+    existingEntityId: X,
+  };
+  const set = (...operations: object[]) => ({ operations });
+
+  const requests: Array<[string, Record<string, unknown>]> = [
+    ...COMPOSITE_OPERATION_KINDS.flatMap((op) =>
+      [
+        "entityId",
+        "existingEntityId",
+        "subjectEntityId",
+        "toEntityId",
+        "targetRef",
+        "sourceRef",
+      ].map((points): [string, Record<string, unknown>] => [
+        `${op} by ${points}`,
+        set(note, { op, ref: "o", ...said, [points]: X }),
+      ])
+    ),
+    [
+      "a role put on it",
+      set(note, { ...link, facets: [{ profileSlug: "r" }] }),
+    ],
+    ["a link to its source", set(note, { ...link, externalLinks: [{}] })],
+    ...(
+      [
+        ["bindings", [{ entityRef: "x", channelId: "c" }]],
+        ["bindings", [{ entityRef: "n", channelId: "c" }]],
+        ["dispositions", { n: { status: "reject", reason: "w" } }],
+        ["dispositions", { n: { status: "edit", edits: { title: "N" } } }],
+        ["dispositions", { x: { status: "edit", edits: { title: "N" } } }],
+        ["proposedIdentityResolutionByRef", { n: { verb: "separate" } }],
+        ["sourceDocumentIds", ["d"]],
+        ["materialized", { byOp: { n: { op: "create_entity", entityId: X } } }],
+        ["aPartNobodyListed", { anything: 1 }],
+        ...WORDS.map((key): [string, unknown] => [key, "Acme owes 40k"]),
+      ] as Array<[string, unknown]>
+    ).map(([key, value]): [string, Record<string, unknown>] => [
+      `a set with ${key} ${JSON.stringify(value)}`,
+      { ...set(note, link), [key]: value },
+    ]),
+    ["one new record", { data: { title: "Call Acme", parentId: X } }],
+    ["an old one, flat", { profileSlug: "note", title: "N", parentId: X }],
+    ["an old one, only a title", { title: "N", parentId: X }],
+  ];
+
+  it.each(requests)("%s", (_name, data) => {
+    const shown = withoutHiddenRecords(data, hidden);
+    const same =
+      JSON.stringify(applied(shown)) === JSON.stringify(applied(data));
+    // Applied receipts are read, never replayed as they are stored.
+    if (!appliesUnshown(data, hidden)) expect(same).toBe(true);
+    expect(JSON.stringify(shown)).not.toContain("40k");
+  });
+
+  it("asks for somebody else only when something was left out", () => {
+    const theirs = requests.filter(([, d]) => !appliesUnshown(d, hidden));
+    const names = theirs.map(([name]) => name);
+    for (const name of [
+      "create_entity by existingEntityId",
+      "create_relation by targetRef",
+      "create_session by subjectEntityId",
+      "one new record",
+      'a set with dispositions {"n":{"status":"edit","edits":{"title":"N"}}}',
     ])
-      expect(setChangesOneOf(set(op), hidden)).toBe(false);
-    for (const op of [
-      { op: "update_entity", entityId: X, patch: {} },
-      { op: "create_document", entityId: X },
-      { op: "create_entity", existingEntityId: X, facets: [{}] },
-      { op: "create_entity", existingEntityId: X, externalLinks: [{}] },
+      expect(names).toContain(name);
+    for (const name of [
+      "update_entity by entityId",
+      "create_document by entityId",
+      "a role put on it",
+      "a link to its source",
+      "an old one, flat",
+      "an old one, only a title",
+      'a set with aPartNobodyListed {"anything":1}',
     ])
-      expect(setChangesOneOf(set(op), hidden)).toBe(true);
+      expect(names).not.toContain(name);
   });
 });

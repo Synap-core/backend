@@ -10,6 +10,11 @@
  * about it say "a record you cannot open". Text written ABOUT the request (its
  * summary, its reasons, reviewers' comments) can say anything about the record
  * under any name, so all of it is left out: no name is searched for.
+ *
+ * WHAT IS APPLIED WAS SHOWN: a request that would apply something this reader
+ * was not shown is not theirs to decide ({@link appliesUnshown}). Every part
+ * of a stored request is either shown whole, or known to be only a description
+ * of it; a part nobody listed counts as applied and unshown.
  * Pure: which ids to leave out is decided by `record-gate.ts`.
  */
 
@@ -76,26 +81,6 @@ function aboutHidden(
   );
 }
 
-/**
- * Would applying this set CHANGE one of `ids` (its fields, its body, a role
- * put on it), rather than only point at it? Then it is not for somebody who
- * may not read that record to decide.
- */
-export function setChangesOneOf(
-  data: unknown,
-  ids: ReadonlySet<string>
-): boolean {
-  return (operationsOf(data) ?? []).some(
-    (op) =>
-      ((op.op === "update_entity" || op.op === "create_document") &&
-        isHidden(op.entityId, ids)) ||
-      (op.op === "create_entity" &&
-        isHidden(op.existingEntityId, ids) &&
-        ((Array.isArray(op.facets) && op.facets.length > 0) ||
-          (Array.isArray(op.externalLinks) && op.externalLinks.length > 0)))
-  );
-}
-
 /** Where a new thing's own title is written, whole. */
 const OWN_TITLE = new Set(["title", "name", "targetName"]);
 
@@ -113,16 +98,14 @@ function ownTitles(data: unknown, ids: ReadonlySet<string>): Set<string> {
   );
 }
 
-/**
- * What stays of the envelope beside what the request makes. Listed, never the
- * reverse: a key a producer adds tomorrow (a failure's message, a note) is
- * left out without anybody remembering to say so.
- */
-const ENVELOPE_KEPT = new Set([
+/** Parts shown as they are: ids, switches, and what an approval replays. */
+const SHOWN_WHOLE = new Set([
   "requestId",
   "source",
   "sourceId",
   "workspaceId",
+  "projectId",
+  "projectPlacement",
   "targetType",
   "targetId",
   "changeType",
@@ -132,22 +115,61 @@ const ENVELOPE_KEPT = new Set([
   "authorshipMode",
   "expectedLabel",
   "expectedKey",
+  "graphSource",
+  "idempotencyKey",
+  "sourceRootId",
   "sourceDocumentIds",
-  "duplicateCheck",
+  "proposedIdentityResolutionByRef",
+  "bindings",
+  "revertedAt",
+  "revertedBy",
   "_autoApprove",
   "_governanceDecision",
+]);
+/** Notes and drawings: shown, with what they say of a hidden record left out. */
+const SHOWN_AS_NOTES = new Set([
+  "duplicateCheck",
+  "requiredLinks",
+  "vaultStructure",
+]);
+/**
+ * Parts that describe the request, or keep how its approval went, and that no
+ * approval applies: left out. A new part belongs here only when that is true.
+ */
+const ONLY_DESCRIBES = new Set([
+  "summary",
+  "_summary",
+  "reasoning",
+  "targetName",
+  "previousData",
+  "quality",
+  "homes",
+  "corpusMap",
+  "identities",
+  "reimport",
+  "changedBy",
+  "contentRef",
+  "proposalProvenance",
+  "failure",
+  "autoApply",
+  "approvedInApp",
+  "decidedAs",
+  "revertReason",
 ]);
 /** What an applied request made: ids, never the messages of what failed. */
 const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp"]);
 
-/** A payload with the hidden records left unnamed. */
-export function withoutHiddenRecords<T>(value: T, ids: ReadonlySet<string>): T {
+/** What a reader is shown of a payload, and whether all it applies is in it. */
+function shownOf(
+  value: unknown,
+  ids: ReadonlySet<string>
+): { shown: unknown; whole: boolean } {
   const envelope = bag(value);
-  if (!envelope) return value;
-  // Below the envelope, an object that names a hidden record by id is a note
-  // about that record (a possible twin, a link kept for later).
-  const clean = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(clean);
+  if (!envelope) return { shown: value, whole: true };
+  // An object that names a hidden record by id is a note about that record (a
+  // possible twin, a link kept for later).
+  const notes = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(notes);
     const object = bag(v);
     if (!object) return v;
     const about = Object.values(object).some((x) => isHidden(x, ids));
@@ -156,32 +178,99 @@ export function withoutHiddenRecords<T>(value: T, ids: ReadonlySet<string>): T {
         key,
         about && typeof inner === "string" && SAYS.test(key)
           ? UNOPENABLE_RECORD
-          : clean(inner),
+          : notes(inner),
       ])
     );
   };
-  const own = ownTitles(value, ids);
   const ops = operationsOf(value);
-  const out: Bag = {};
-  if ("summary" in envelope) out.summary = POINTS_AT_HIDDEN;
+  const own = ownTitles(value, ids);
+  // The items that are a hidden record, by every ref they answer to.
+  const hiddenRefs = new Set(ids);
+  ops?.forEach((op, index) => {
+    if (!aboutHidden(value, op, index, ids)) return;
+    hiddenRefs.add(`$op${index}`);
+    if (typeof op.ref === "string") hiddenRefs.add(op.ref);
+  });
+  const names = (v: unknown): boolean =>
+    typeof v === "string"
+      ? hiddenRefs.has(v) || isHidden(v, ids)
+      : v !== null && typeof v === "object" && Object.values(v).some(names);
+
+  let whole = true;
+  const shown: Bag = {};
+  if ("summary" in envelope) shown.summary = POINTS_AT_HIDDEN;
   for (const [key, inner] of Object.entries(envelope)) {
-    if (ENVELOPE_KEPT.has(key)) out[key] = clean(inner);
-    else if (key === "materialized") {
-      out[key] = Object.fromEntries(
-        Object.entries(bag(inner) ?? {}).filter(([k]) => RECEIPT_KEPT.has(k))
-      );
-    } else if (key === "operations" && ops) {
-      out[key] = ops.map((op, index) =>
-        aboutHidden(value, op, index, ids) ? unnamed(op) : op
+    if (key === "operations" && ops) {
+      shown[key] = ops.map((op, index) => {
+        if (!aboutHidden(value, op, index, ids)) return op;
+        whole &&= onlyPointsAt(op, ids);
+        return unnamed(op);
+      });
+    } else if (key === "dispositions" && ops) {
+      // The choices already made per item: left out, refused, edited. The
+      // approval replays them, so they are part of what will be made.
+      shown[key] = Object.fromEntries(
+        Object.entries(bag(inner) ?? {}).map(([ref, choice]) => {
+          const { reason: _words, edits, ...rest } = bag(choice) ?? {};
+          if (edits === undefined) return [ref, rest];
+          if (!hiddenRefs.has(ref)) return [ref, { ...rest, edits }];
+          whole = false;
+          return [ref, rest];
+        })
       );
     } else if (key === "data" && !ops) {
-      out[key] = inner; // One new record: this is what will be made.
+      shown[key] = inner; // One new record: this is what will be made.
+    } else if (key === "materialized") {
+      shown[key] = Object.fromEntries(
+        Object.entries(bag(inner) ?? {}).filter(([k]) => RECEIPT_KEPT.has(k))
+      );
+    } else if (SHOWN_WHOLE.has(key)) {
+      shown[key] = inner;
+      // A chat bound to the record itself changes that record.
+      if (key === "bindings" && names(inner)) whole = false;
+    } else if (SHOWN_AS_NOTES.has(key)) {
+      // Always an object where the pod writes it; loose text names no record.
+      if (typeof inner !== "string") shown[key] = notes(inner);
     } else if (typeof inner === "string" && OWN_TITLE.has(key)) {
       // The request is named after what it makes, or it is not named.
-      if (own.has(inner.trim().toLowerCase())) out[key] = inner;
+      if (own.has(inner.trim().toLowerCase())) shown[key] = inner;
+      // On an old request with no payload of its own, this IS what is made.
+      else if (!ops && key !== "targetName") whole = false;
+    } else if (!ONLY_DESCRIBES.has(key)) {
+      whole = false;
     }
   }
-  return out as T;
+  return { shown, whole };
+}
+
+/**
+ * An operation that only names a record that exists, so that others can link
+ * to it: applying it writes nothing on the record.
+ */
+function onlyPointsAt(op: Bag, ids: ReadonlySet<string>): boolean {
+  const some = (v: unknown) => Array.isArray(v) && v.length > 0;
+  return (
+    op.op === "create_entity" &&
+    isHidden(op.existingEntityId, ids) &&
+    !some(op.facets) &&
+    !some(op.externalLinks)
+  );
+}
+
+/** A payload with the hidden records left unnamed. */
+export function withoutHiddenRecords<T>(value: T, ids: ReadonlySet<string>): T {
+  return shownOf(value, ids).shown as T;
+}
+
+/**
+ * Would an approval apply something that {@link withoutHiddenRecords} did not
+ * show: a change to a hidden record, or a part of the request nobody listed?
+ */
+export function appliesUnshown(
+  data: unknown,
+  ids: ReadonlySet<string>
+): boolean {
+  return !shownOf(data, ids).whole;
 }
 
 /** A hidden record's operation: which one it is, never what it says. */
@@ -213,7 +302,7 @@ export function withoutReviewWords(row: object): {
                 const { kind, by, at } = bag(c) ?? {};
                 return { kind, by, at, text: REVIEW_WORDS_LEFT_OUT };
               })
-            : comments,
+            : [],
         }
       : {}),
     ...("rejectionReason" in row

@@ -19,8 +19,8 @@
  *
  * A request that CREATES things and only points at a record (an import that
  * links to it) is not withheld: that record alone is left unnamed
- * (`record-references.ts`). One that would change the record waits, like any
- * other request about it.
+ * (`record-references.ts`). One that would apply something they were not shown
+ * (a change to the record, above all) waits, like any other request about it.
  *
  * A record that no longer exists cannot be shown to be readable, so what a
  * request copied from it is withheld, except from the people whose own history
@@ -64,9 +64,9 @@ import {
   roleInSpacesWhere,
 } from "../../utils/project-scope.js";
 import {
+  appliesUnshown,
   operationsOf,
   POINTS_AT_HIDDEN,
-  setChangesOneOf,
   withoutHiddenRecords,
   withoutReviewWords,
 } from "./record-references.js";
@@ -254,7 +254,7 @@ async function gateBy<R extends RecordRequestRow>(
     if (unread.length > 0 && creates(row) && !isItsOwn) {
       const ids = new Set(unread);
       partly.set(row, ids);
-      if (setChangesOneOf(row.data, ids)) undecidable.add(row);
+      if (appliesUnshown(row.data, ids)) undecidable.add(row);
     } else if (unread.length > 0) {
       undecidable.add(row);
       withheld.add(row);
