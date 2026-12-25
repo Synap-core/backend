@@ -90,6 +90,7 @@ vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
   syncPropertyToRelations: vi.fn(async () => undefined),
 }));
 
+import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
@@ -385,6 +386,71 @@ describe("an APPROVED entity update is undoable from its apply-time stamp", () =
     expect(await entityRow(client, entityId)).toEqual(ORIGINAL);
     expect((await proposalRow(client, proposalId)).status).toBe("reverted");
   });
+
+  it.each([
+    ["a change", "update"],
+    ["a deletion", "delete"],
+  ])(
+    "%s is put back on somebody else's record in no space only by its owner or a pod admin",
+    async (_what, type) => {
+      const { client, database } = await freshDb();
+      const id = await insertEntity(client);
+      let proposalId: string;
+      if (type === "update") {
+        proposalId = await insertPendingUpdate(client, id);
+        await approveThroughExecutor(client, proposalId);
+      } else {
+        proposalId = randomUUID();
+        await client.query(
+          `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+           values ($1, 'approved', 'delete', 'entity', $2, $3::jsonb, 'agent-1', $4)`,
+          [
+            proposalId,
+            id,
+            JSON.stringify({
+              changeType: "delete",
+              targetType: "entity",
+              data: { id },
+            }),
+            USER,
+          ]
+        );
+        await client.query(
+          `update entities set deleted_at = now() where id = $1`,
+          [id]
+        );
+      }
+      await client.query(
+        `update entities set user_id = 'user-2' where id = $1`,
+        [id]
+      );
+      const whole = async () =>
+        (await client.query(`select * from entities where id = $1`, [id]))
+          .rows[0];
+      const before = await whole();
+      const caller = await revertCaller(database);
+
+      await expect(caller.revert({ proposalId })).rejects.toThrow(
+        /Only the person this record belongs to/
+      );
+      expect(await whole()).toEqual(before);
+      expect((await proposalRow(client, proposalId)).status).toBe("approved");
+
+      const pod = randomUUID();
+      await client.query(
+        `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1, 'Pod', $2, $3, '{}'::jsonb)`,
+        [pod, USER, POD_ADMIN_SYSTEM_SLUG]
+      );
+      await client.query(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+        [randomUUID(), pod, USER]
+      );
+      expect(await caller.revert({ proposalId })).toMatchObject({
+        success: true,
+      });
+      expect(await whole()).not.toEqual(before);
+    }
+  );
 
   it("a key the user edited after the write is KEPT and reported; every other key is restored", async () => {
     const { client, database } = await freshDb();
