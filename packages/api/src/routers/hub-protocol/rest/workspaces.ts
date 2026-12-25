@@ -1437,6 +1437,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     const {
       applyDeliveryPreferences,
       DeliveryPreferencesSchema,
+      describeDeliveryPreferences,
       SET_DELIVERY_OPERATION,
     } = await import("../../../services/delivery-settings.js");
     const parsed = z
@@ -1473,6 +1474,9 @@ export function registerWorkspacesRoutes(app: HubHono): void {
         id: workspaceId,
         operation: SET_DELIVERY_OPERATION,
         deliveryPreferences: parsed.data.deliveryPreferences,
+        summary: await describeDeliveryPreferences(
+          parsed.data.deliveryPreferences
+        ),
       },
     });
     if ("denied" in perm && perm.denied) {

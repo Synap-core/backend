@@ -1004,8 +1004,12 @@ export function registerWorkspaceExecutors(): void {
       // Where the space's AI posts go (`PATCH …/delivery-preferences`): the
       // approver is the person who set the outside targets it names.
       if (inner.operation === "set_delivery_preferences") {
-        const { applyDeliveryPreferences, DeliveryPreferencesSchema } =
-          await import("../../../services/delivery-settings.js");
+        const {
+          applyDeliveryPreferences,
+          assertRunsSpace,
+          DeliveryPreferencesSchema,
+        } = await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
         const parsedRules = DeliveryPreferencesSchema.safeParse(
           inner.deliveryPreferences
         );
@@ -1053,8 +1057,9 @@ export function registerWorkspaceExecutors(): void {
             message: "This request names no delivery target.",
           });
         }
-        const { allowDeliveryTarget } =
+        const { allowDeliveryTarget, assertRunsSpace } =
           await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
         await allowDeliveryTarget({
           workspaceId: targetWorkspaceId,
           target: inner.target,

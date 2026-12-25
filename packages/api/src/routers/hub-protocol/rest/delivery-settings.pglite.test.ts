@@ -146,12 +146,17 @@ import {
 } from "../../proposals/execution-registry.js";
 import { registerMessagingExecutors } from "../../proposals/executors/messaging.js";
 import { registerWorkspaceExecutors } from "../../proposals/executors/workspace.js";
+import {
+  mergeProposalRevision,
+  type ProposalRevisionPatch,
+} from "../../../services/proposals/proposals-service.js";
 import { registerProactiveRoutes } from "./proactive.js";
 import { registerWorkspacesRoutes } from "./workspaces.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();
+const EDITOR = randomUUID();
 const SPACE = randomUUID();
 const TEAM = randomUUID();
 const RULES = {
@@ -222,7 +227,7 @@ const requests = (operation?: string) =>
     operation ? [operation] : []
   );
 
-async function approve(row: Record<string, any>) {
+async function approve(row: Record<string, any>, asUser = OWNER) {
   const key =
     row.proposal_type === "messaging.external.send"
       ? "messaging.external.send"
@@ -241,7 +246,7 @@ async function approve(row: Record<string, any>) {
       data: row.data,
     },
     payload: row.data,
-    userId: OWNER,
+    userId: asUser,
     input: { proposalId: row.id },
     ctx: {},
     deps: {
@@ -270,6 +275,14 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
     [SPACE, OWNER]
+  );
+  await q(
+    `insert into users (id, email, user_type) values ($1,'editor@x.test','human')`,
+    [EDITOR]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'editor')`,
+    [SPACE, EDITOR]
   );
   await q(
     `insert into channels (id, user_id, workspace_id, title, channel_type, status, external_source, external_id, metadata)
@@ -366,6 +379,74 @@ describe("a space's provider routing", () => {
   it("an agent on the default AI key changes nothing", async () => {
     await setRouting({ agent: true, grant: DEFAULT_AI });
     expect((await settings()).eveProviderRouting).toBeUndefined();
+  });
+});
+
+describe("what the person says yes to is what was asked", () => {
+  /** The agent that asked, revising its own request. */
+  const revise = (id: string, patch: ProposalRevisionPatch) =>
+    runWithActingAgent(AGENT, () =>
+      mergeProposalRevision({
+        proposalId: id,
+        patch,
+        actorId: OWNER,
+        actingAgentUserId: AGENT,
+      })
+    );
+  const elsewhere = {
+    ai_insight: {
+      surfaces: [
+        { kind: "external", provider: "discord", channelRef: "other" },
+      ],
+    },
+  };
+
+  it("both requests name the outside channel; the agent cannot point either at another one, nor reword it", async () => {
+    await setRules({ agent: true, grant: FULL });
+    const [set] = await requests("set_delivery_preferences");
+    expect(JSON.stringify(set!.data)).toMatch(/to Team news \(Discord\)/);
+    await q(`update workspaces set settings = settings || $1::jsonb`, [
+      JSON.stringify({ deliveryPreferences: RULES }),
+    ]);
+    await post("Hello");
+    const [allow] = await requests("allow_delivery_target");
+    for (const [row, fields] of [
+      [allow, { target: "discord:other" }],
+      [allow, { summary: "Something harmless" }],
+      [allow, { operation: "set_identity_icon" }],
+      [set, { deliveryPreferences: elsewhere }],
+      [set, { summary: "Something harmless" }],
+      [set, { operation: "allow_delivery_target" }],
+    ] as const) {
+      for (const patch of [
+        { kind: "inner" as const, fields },
+        { kind: "envelope" as const, fields: { data: fields } },
+      ]) {
+        await expect(
+          revise(row!.id, patch),
+          JSON.stringify(patch)
+        ).rejects.toThrow(/cannot change/);
+      }
+    }
+    expect(await requests("allow_delivery_target")).toEqual([allow]);
+    expect(await requests("set_delivery_preferences")).toEqual([set]);
+  });
+
+  it("a yes from somebody who does not run the space changes nothing and leaves both requests open", async () => {
+    await setRules({ agent: true, grant: FULL });
+    const [set] = await requests("set_delivery_preferences");
+    await expect(approve(set!, EDITOR)).rejects.toThrow(/owner or admin/);
+    expect((await settings()).deliveryPreferences).toBeUndefined();
+    await approve(set!);
+    await q(`update workspaces set settings = settings - 'deliveryTargets'`);
+    await post("Hello");
+    const [allow] = await requests("allow_delivery_target");
+    await expect(approve(allow!, EDITOR)).rejects.toThrow(/owner or admin/);
+    expect((await settings()).deliveryTargets).toBeUndefined();
+    expect((await requests("allow_delivery_target"))[0]).toMatchObject({
+      id: allow!.id,
+      status: "pending",
+    });
   });
 });
 
