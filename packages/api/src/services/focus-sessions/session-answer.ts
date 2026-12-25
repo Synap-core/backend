@@ -164,6 +164,7 @@ import {
   criterionMetBy,
   type AttestExpectedOutputResult,
 } from "./satisfy-expected-output.js";
+import { checkMetByChoice } from "./person-check.js";
 import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
@@ -182,6 +183,7 @@ import { criterionVerdictOf } from "./evaluations/record.js";
 import {
   answerExpectedOutput,
   selectSlotToAnswer,
+  retiredQuestionSaid,
   SLOT_ANSWER_TEXT_MAX,
   type AnswerExpectedOutputResult,
 } from "./answer-slot.js";
@@ -1550,7 +1552,14 @@ export async function answerSessionSlot(p: {
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
-  if ("refused" in chosen) return { status: chosen.refused };
+  if ("refused" in chosen) {
+    return chosen.refused === "retired"
+      ? {
+          status: "retired",
+          said: retiredQuestionSaid(outputs, p.expectedLabel),
+        }
+      : { status: chosen.refused };
+  }
   const slot = outputs[chosen.index]!;
   const label = slot.label;
   // Every write below names the slot by KEY: labels are not unique, so its
@@ -1673,12 +1682,17 @@ export async function answerSessionSlot(p: {
   // the slot follows its own answer rule (hand-back included).
   const met = verdict
     ? null
-    : criterionMetBy(
+    : (criterionMetBy(
         outputs,
         chosen.index,
         readCriteria(session.criteria),
         value
-      );
+      ) ??
+      (await checkMetByChoice(
+        { id: session.id, userId: p.userId, criteria: session.criteria },
+        slot,
+        value
+      )));
 
   // SECRET — handing it over also lets the agent that asked read it, for this
   // session (`provide-secret-grant.ts`). Written BEFORE the answer commits so
@@ -1795,7 +1809,7 @@ export async function answerSessionSlot(p: {
   }
 
   // The grade, after the answer committed, through THE owner grade door: a
-  // criterion slot's pass/fail, or pass for a task that meets a criterion.
+  // criterion slot's pass/fail, or pass for a task or a choice that meets one.
   const grade =
     verdict && slot.criterionKey
       ? { criterionKey: slot.criterionKey, verdict }
@@ -2179,7 +2193,7 @@ export function describeAnswerRefusal(
     case "retired":
       return {
         code: "BAD_REQUEST",
-        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} with its cancelled session`,
+        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}${"said" in result && result.said ? `: ${result.said}` : "."}`,
       };
     case "empty_answer":
       return { code: "BAD_REQUEST", message: "The answer is empty" };

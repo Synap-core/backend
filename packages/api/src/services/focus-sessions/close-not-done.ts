@@ -137,7 +137,9 @@ export interface ClosedNotDoneRecord {
 }
 
 /** What a close-anyway left open, as one list for its room line and warning. */
-export function closedNotDoneItems(r: ClosedNotDoneRecord): string {
+export function closedNotDoneItems(
+  r: Omit<ClosedNotDoneRecord, "reason" | "by">
+): string {
   return [
     ...r.criteria.map((c) => c.key),
     ...r.outcomes.map((o) => o.key),
@@ -311,6 +313,22 @@ export function hasOpenRequiredWork(w: NotDoneAtClose): boolean {
 
 export function hasWaiting(w: NotDoneAtClose): boolean {
   return w.waiting.criteria.length > 0 || w.waiting.outcomes.length > 0;
+}
+
+/**
+ * What an agent that just had its work graded is told about the close. An
+ * agent read "required unmet: 1", the person's own check, and left five
+ * finished sessions open (25 Dec 2026): that check never holds the close.
+ */
+export function closeLine(w: NotDoneAtClose): string {
+  const waiting = describeWaiting(w.waiting);
+  const held = closedNotDoneItems(w);
+  return (
+    (held
+      ? `Holds your close: ${held}.`
+      : "Nothing holds the close any more: close it (synap_complete_session).") +
+    (waiting ? ` ${waiting}` : "")
+  );
 }
 
 /**

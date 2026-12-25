@@ -298,7 +298,7 @@ function slotOwnershipResult(
       // exactly the "guard works, report lies" shape. Every refusal gets a case.
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} when its session was cancelled — there is nothing left to attest`,
+        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
       });
     case "ask_changed":
       // Attestation only, when the caller bound it to a fingerprint (the
