@@ -65,6 +65,7 @@ import {
 } from "../../utils/project-scope.js";
 import {
   operationsOf,
+  POINTS_AT_HIDDEN,
   setChangesOneOf,
   withoutHiddenRecords,
 } from "./record-references.js";
@@ -143,15 +144,9 @@ function creates(row: RecordRequestRow): boolean {
   );
 }
 
-/** The records a reader may not be told about, for a row they may otherwise read. */
-export interface HiddenRecords {
-  ids: ReadonlySet<string>;
-  titles: readonly string[];
-}
-
 export interface RecordGate<R> {
   /** Rows shown and decided, whose named records are left out (`record-references.ts`). */
-  partly: Map<R, HiddenRecords>;
+  partly: Map<R, ReadonlySet<string>>;
   /** Rows whose content the reader may not see. */
   withheld: Set<R>;
   /** Rows the reader may not decide: they name a record that exists and that they may not read. */
@@ -226,7 +221,7 @@ async function gateBy<R extends RecordRequestRow>(
   const gone = new Set<R>();
   const withheld = new Set<R>();
   const undecidable = new Set<R>();
-  const partly = new Map<R, HiddenRecords>();
+  const partly = new Map<R, ReadonlySet<string>>();
   const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
   const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
   if (ids.length === 0) return { withheld, undecidable, partly, gone };
@@ -234,7 +229,6 @@ async function gateBy<R extends RecordRequestRow>(
     db
       .select({
         id: entities.id,
-        title: entities.title,
         deletedAt: entities.deletedAt,
       })
       .from(entities)
@@ -247,7 +241,6 @@ async function gateBy<R extends RecordRequestRow>(
   const exists = new Set(existing.map((r) => r.id));
   const live = new Set(existing.filter((r) => !r.deletedAt).map((r) => r.id));
   const mayRead = new Set(readable.map((r) => r.id));
-  const titleOf = new Map(existing.map((r) => [r.id, r.title]));
   for (const [row, rowIds] of named) {
     const unread = [...rowIds].filter(
       (id) => exists.has(id) && !mayRead.has(id)
@@ -259,10 +252,7 @@ async function gateBy<R extends RecordRequestRow>(
       unread.includes(row.targetId?.toLowerCase() ?? "");
     if (unread.length > 0 && creates(row) && !isItsOwn) {
       const ids = new Set(unread);
-      partly.set(row, {
-        ids,
-        titles: unread.flatMap((id) => titleOf.get(id) ?? []),
-      });
+      partly.set(row, ids);
       if (setChangesOneOf(row.data, ids)) undecidable.add(row);
     } else if (unread.length > 0) {
       undecidable.add(row);
@@ -330,20 +320,37 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
   const hidden = new Set([...withheld].map((r) => r.id));
   const partlyHidden = new Map([...partly].map(([r, what]) => [r.id, what]));
   return rows.map((row) => {
-    const records = partlyHidden.get(row.id);
-    if (!records && !hidden.has(row.id)) return row;
-    const carried = Object.entries(row).filter(([key]) => key in EMPTIED);
+    const ids = partlyHidden.get(row.id);
+    if (!ids && !hidden.has(row.id)) return row;
+    const words = row as Partial<Record<keyof typeof EMPTIED, unknown>>;
+    const shown = (key: keyof typeof EMPTIED): unknown => {
+      if (!ids) return EMPTIED[key];
+      switch (key) {
+        case "data":
+          return withoutHiddenRecords(words.data, ids);
+        case "operations":
+          return withoutHiddenRecords({ operations: words.operations }, ids)
+            .operations;
+        case "nameData": {
+          // Named after what it makes: the operations say which that is.
+          const { operations: _made, ...name } = withoutHiddenRecords(
+            { ...(words.nameData as object), operations: words.operations },
+            ids
+          );
+          return name;
+        }
+        case "summary":
+          return POINTS_AT_HIDDEN;
+        default:
+          return EMPTIED[key];
+      }
+    };
     return {
       ...row,
       ...Object.fromEntries(
-        carried.map(([key, value]) => [
-          key,
-          !records
-            ? EMPTIED[key as keyof typeof EMPTIED]
-            : key === "operations"
-              ? withoutHiddenRecords({ operations: value }, records).operations
-              : withoutHiddenRecords(value, records),
-        ])
+        (Object.keys(EMPTIED) as Array<keyof typeof EMPTIED>)
+          .filter((key) => key in row)
+          .map((key) => [key, shown(key)])
       ),
     };
   });

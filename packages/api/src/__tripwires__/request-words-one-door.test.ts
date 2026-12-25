@@ -19,6 +19,10 @@ const SHOWS_WORDS = [
   /\bextractProposalName\(/,
   /proposals\.data\}\s*->>\s*'(?:_summary|summary|targetName|title|reasoning)'/,
 ];
+/** A whole payload loaded, and a name or a summary read off it by hand. */
+const LOADS_WHOLE = /\bdata:\s*proposals\.data\b/;
+const READS_WORDS =
+  /\btargetName\b|\b(?:data|payload|inner|request|record)\??\.(?:title|name|summary|reasoning)\b/;
 const ASKS =
   /\b(?:redactUnreadableSessionTargets|leaveUnreadableRequestsUnnamed)\(/;
 
@@ -31,6 +35,15 @@ const EXEMPT: Record<string, string> = {
     "tells the AI that filed the request that its own request failed",
   "services/focus-sessions/session-gates.ts":
     "only gate requests, whose target is the session itself",
+  "utils/permission-check.ts": "files requests; hands nobody's words back",
+  "services/renderers/renderer-target-checks.ts":
+    "looks for a cell a pending request defines; answers yes or no",
+  "services/webhooks/connect-inbound-source.ts":
+    "its own requests, about an inbound source and no record",
+  "services/import/suggest-views.ts":
+    "asks whether a view was already suggested; answers yes or no",
+  "services/duplicates/find-duplicate-candidates.ts":
+    "titles of NEW things in the person's own requests; skips linked records",
 };
 
 function files(dir: string): string[] {
@@ -50,7 +63,11 @@ describe("a request's words go through the record gate", () => {
       name: relative(SRC, path),
       source: readFileSync(path, "utf8"),
     }))
-    .filter((f) => SHOWS_WORDS.some((re) => re.test(f.source)));
+    .filter(
+      (f) =>
+        SHOWS_WORDS.some((re) => re.test(f.source)) ||
+        (LOADS_WHOLE.test(f.source) && READS_WORDS.test(f.source))
+    );
 
   it("every file that reads them asks who may", () => {
     expect(showing.length).toBeGreaterThan(8);

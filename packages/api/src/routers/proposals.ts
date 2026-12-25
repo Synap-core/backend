@@ -283,6 +283,8 @@ import {
   loadProposalStartWorkOffers,
   type StartWorkOffers,
 } from "../services/routing/start-work-offers.js";
+import { AccessContext } from "../access/context.js";
+import { scopedDb } from "../access/scoped-db.js";
 
 const logger = createLogger({ module: "proposals" });
 
@@ -2166,17 +2168,29 @@ export const proposalsRouter = router({
         }
       }
 
+      // As for the session: the person may see the request (the owner of the
+      // record it is about need not be in its space) without being told the
+      // name of a thread, a rule, a skill or a playbook they may not read.
+      const readable = scopedDb(AccessContext.operator({ userId }));
+
       if (proposal.threadId) {
         const [c] = await db
           .select({ title: channels.title })
           .from(channels)
-          .where(eq(channels.id, proposal.threadId))
+          .where(
+            and(
+              eq(channels.id, proposal.threadId),
+              readable.predicate(channels)
+            )
+          )
           .limit(1);
-        targets.push({
-          kind: "channel",
-          id: proposal.threadId,
-          label: c?.title || "Thread",
-        });
+        if (c) {
+          targets.push({
+            kind: "channel",
+            id: proposal.threadId,
+            label: c.title || "Thread",
+          });
+        }
       }
 
       // ── Automation-made: walk the stamped workflow chain ──────────────────
@@ -2197,7 +2211,12 @@ export const proposalsRouter = router({
             automations,
             eq(automations.id, automationRuns.automationId)
           )
-          .where(eq(automationStepRuns.id, proposal.stepRunId))
+          .where(
+            and(
+              eq(automationStepRuns.id, proposal.stepRunId),
+              readable.predicate(automations)
+            )
+          )
           .limit(1);
 
         if (chain) {
@@ -2224,16 +2243,20 @@ export const proposalsRouter = router({
                 typeof data.skillTitle === "string"
                   ? data.skillTitle
                   : undefined;
-              if (skillId && !label) {
+              let shown = true;
+              if (skillId) {
                 const [row] = await db
                   .select({ name: skills.name })
                   .from(skills)
-                  .where(eq(skills.id, skillId))
+                  .where(
+                    and(eq(skills.id, skillId), readable.predicate(skills))
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = skillId ?? skillName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "skill",
                   id,
@@ -2252,16 +2275,23 @@ export const proposalsRouter = router({
                   : undefined;
               let label =
                 typeof data.label === "string" ? data.label : undefined;
-              if (playbookId && !label) {
+              let shown = true;
+              if (playbookId) {
                 const [row] = await db
                   .select({ name: playbooks.name })
                   .from(playbooks)
-                  .where(eq(playbooks.id, playbookId))
+                  .where(
+                    and(
+                      eq(playbooks.id, playbookId),
+                      readable.predicate(playbooks)
+                    )
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = playbookId ?? playbookName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "playbook",
                   id,

@@ -382,11 +382,17 @@ describe("somebody who may not read the record", () => {
       return id;
     };
     const points = await file({});
+    await q(`update proposals set comments = $2::jsonb where id = $1`, [
+      points,
+      JSON.stringify([{ content: "They owe us 40k", by: KEEPER }]),
+    ]);
     const seen = await as(EDITOR).get({ proposalId: points });
     const text = JSON.stringify(seen);
     for (const link of links) expect(text).toContain(link.title);
     expect(text).toContain("https://example.test/20");
-    expect(text).toContain("21 links, one about a record you cannot open");
+    expect(text).toContain("It also names a record you cannot open.");
+    expect(text).not.toContain("From the browser");
+    expect(text).not.toContain("40k");
     expect(text).not.toContain("Quillfeather");
     expect(text).not.toContain("An older name");
     expect(seen.viewerCanReview).toBe(true);
@@ -398,7 +404,7 @@ describe("somebody who may not read the record", () => {
       [{ id: points, summary: `21 links, one about ${SECRET}` }],
       { userId: EDITOR }
     );
-    expect(named!.summary).toBe("21 links, one about a record you cannot open");
+    expect(named!.summary).toBe("It also names a record you cannot open.");
     // Whoever may read the record reads it whole.
     const [whole] = await leaveUnreadableRequestsUnnamed(
       [{ id: points, summary: SECRET }],
@@ -414,6 +420,27 @@ describe("somebody who may not read the record", () => {
     await expect(as(EDITOR).approve({ proposalId: changes })).rejects.toThrow(
       "a record you cannot open"
     );
+  });
+
+  it("the session it was filed in does not name the record either", async () => {
+    const session = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Tidy up', 'active', '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+      [session, EDITOR, W]
+    );
+    const id = await update(await record(KEEPER));
+    await q(`update proposals set session_id = $2 where id = $1`, [
+      id,
+      session,
+    ]);
+    const { loadSessionActivity } =
+      await import("../../../services/runs/session-activity.js");
+    const text = JSON.stringify(
+      await loadSessionActivity({ userId: EDITOR, roster: false }, session)
+    );
+    expect(text).toContain(id);
+    expect(text).not.toContain("Quillfeather");
   });
 
   it("what was copied from a record that is gone stays with who made or decided the request", async () => {
@@ -480,6 +507,48 @@ describe("the record's owner, with no seat in the request's space", () => {
       as: "record-owner",
       preview: ASKED,
     });
+  });
+
+  it("learns no name of a thread or a rule they may not read", async () => {
+    const id = await update(await record(KEEPER));
+    const [thread, rule, run, step] = Array.from({ length: 4 }, () =>
+      randomUUID()
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, title, created_at, updated_at) values ($1, $2, $3, 'thread', 'Hidden thread', now(), now())`,
+      [thread, EDITOR, W]
+    );
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, flow_definition) values ($1, $2, $3, 'Hidden rule', $4::jsonb)`,
+      [
+        rule,
+        W,
+        EDITOR,
+        JSON.stringify({
+          nodes: [
+            { id: "n", type: "skill", data: { skillName: "Hidden skill" } },
+          ],
+        }),
+      ]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at) values ($1, $2, $3, 'completed', now())`,
+      [run, rule, W]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status) values ($1, $2, 'n', 'completed')`,
+      [step, run]
+    );
+    await q(
+      `update proposals set thread_id = $2, step_run_id = $3 where id = $1`,
+      [id, thread, step]
+    );
+    expect(
+      JSON.stringify(await as(KEEPER).source({ proposalId: id }))
+    ).not.toContain("Hidden");
+    const seen = JSON.stringify(await as(EDITOR).source({ proposalId: id }));
+    for (const name of ["Hidden thread", "Hidden rule", "Hidden skill"])
+      expect(seen).toContain(name);
   });
 
   it("gives a shared role, changes it, takes it off, moves a status, deletes, and may say no", async () => {

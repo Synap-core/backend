@@ -124,6 +124,7 @@ import type {
   GrantedRunRow,
 } from "./types.js";
 import type { UnifiedRun } from "../runs/types.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const CLASS_VALUES: DiagnoseClass[] = [
   "proposal",
@@ -542,7 +543,8 @@ async function diagnoseObject(
             )
           )
         )
-        .limit(1);
+        .limit(1)
+        .then((found) => leaveUnreadableRequestsUnnamed(found, { userId }));
       if (!row) return { error: "Proposal not found" };
       const revisionCount = Array.isArray(row.revisionHistory)
         ? (row.revisionHistory as ProposalRevision[]).length

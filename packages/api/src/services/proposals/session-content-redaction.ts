@@ -62,7 +62,6 @@ import {
   UNOPENABLE_RECORD,
   withoutHiddenRecords,
 } from "./record-references.js";
-import type { HiddenRecords } from "./record-gate.js";
 import { HELD_WRITES_PROPOSAL_TYPE } from "../../utils/held-writes-pack.js";
 import {
   sessionDecidableWhere,
@@ -387,15 +386,11 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   });
   // It creates things and points at a record the reader may not open: that
   // record alone is left unnamed.
-  const withoutNaming = (row: R, what: HiddenRecords): R => ({
+  const withoutNaming = (row: R, ids: ReadonlySet<string>): R => ({
     ...row,
-    data: withoutHiddenRecords(row.data, what),
-    ...("comments" in row
-      ? { comments: withoutHiddenRecords(row.comments, what) }
-      : {}),
-    ...("rejectionReason" in row
-      ? { rejectionReason: withoutHiddenRecords(row.rejectionReason, what) }
-      : {}),
+    data: withoutHiddenRecords(row.data, ids),
+    ...("comments" in row ? { comments: [] } : {}),
+    ...("rejectionReason" in row ? { rejectionReason: null } : {}),
     ...("revisionHistory" in row
       ? { revisionHistory: redactHistory(row.revisionHistory) }
       : {}),

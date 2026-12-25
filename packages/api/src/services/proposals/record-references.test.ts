@@ -1,19 +1,23 @@
 import { describe, it, expect } from "vitest";
 import {
+  POINTS_AT_HIDDEN,
   setChangesOneOf,
   UNOPENABLE_RECORD,
   withoutHiddenRecords,
 } from "./record-references.js";
 
 const X = "0b8ce5a4-93ab-4c52-a153-ae06ece2c54e";
-const hidden = { ids: new Set([X]), titles: ["Acme", "It"] };
+const hidden = new Set([X]);
 
 describe("a request that points at a hidden record", () => {
   it("leaves that record unnamed, and nothing else", () => {
     const out = withoutHiddenRecords(
       {
-        summary: "Notes on ACME, not on Acmeville",
-        data: { title: "It is a note", parentId: X },
+        summary: "Marie owes them 40k",
+        reasoning: "Marie said so",
+        failure: { message: "Marie Dupont was not found" },
+        targetName: "Marie Dupont",
+        targetId: X,
         duplicateCheck: { candidates: [{ id: X, title: "Old name" }] },
         materialized: { byOp: { made: { op: "create_entity", entityId: X } } },
         operations: [
@@ -47,9 +51,8 @@ describe("a request that points at a hidden record", () => {
       hidden
     );
     expect(out).toEqual({
-      summary: `Notes on ${UNOPENABLE_RECORD}, not on Acmeville`,
-      // A title of two letters is no name to look for in other words.
-      data: { title: "It is a note", parentId: X },
+      summary: POINTS_AT_HIDDEN,
+      targetId: X,
       duplicateCheck: { candidates: [{ id: X, title: UNOPENABLE_RECORD }] },
       materialized: { byOp: { made: { op: "create_entity", entityId: X } } },
       operations: [
@@ -94,21 +97,21 @@ describe("a request that points at a hidden record", () => {
       "Acme",
       UNOPENABLE_RECORD,
     ]);
-    expect(out.summary).not.toContain("Acme");
+    expect(out.summary).toBe(POINTS_AT_HIDDEN);
     // With no new thing of that title, the name can only be the record's.
     expect(
       withoutHiddenRecords(
         { targetName: "Acme", operations: [set.operations[1]] },
         hidden
       ).targetName
-    ).toBe(UNOPENABLE_RECORD);
+    ).toBeUndefined();
   });
 
   it("shows one new record as it will be made, and leaves the twin unnamed", () => {
     const out = withoutHiddenRecords(
       {
         targetName: "Call Acme",
-        reasoning: "Acme asked",
+        summary: "Acme asked",
         data: { title: "Call Acme", description: "About Acme", parentId: X },
         duplicateCheck: { candidates: [{ id: X, title: "Acme" }] },
       },
@@ -116,7 +119,7 @@ describe("a request that points at a hidden record", () => {
     );
     expect(out).toEqual({
       targetName: "Call Acme",
-      reasoning: `${UNOPENABLE_RECORD} asked`,
+      summary: POINTS_AT_HIDDEN,
       data: { title: "Call Acme", description: "About Acme", parentId: X },
       duplicateCheck: { candidates: [{ id: X, title: UNOPENABLE_RECORD }] },
     });
@@ -129,13 +132,13 @@ describe("a request that points at a hidden record", () => {
       { op: "create_relation", sourceRef: "a", targetRef: X },
       { op: "create_session", subjectEntityId: X },
     ])
-      expect(setChangesOneOf(set(op), hidden.ids)).toBe(false);
+      expect(setChangesOneOf(set(op), hidden)).toBe(false);
     for (const op of [
       { op: "update_entity", entityId: X, patch: {} },
       { op: "create_document", entityId: X },
       { op: "create_entity", existingEntityId: X, facets: [{}] },
       { op: "create_entity", existingEntityId: X, externalLinks: [{}] },
     ])
-      expect(setChangesOneOf(set(op), hidden.ids)).toBe(true);
+      expect(setChangesOneOf(set(op), hidden)).toBe(true);
   });
 });

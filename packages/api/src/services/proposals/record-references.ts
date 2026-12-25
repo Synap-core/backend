@@ -6,13 +6,16 @@
  *
  * What the request MAKES is shown exactly as it will be made, also where its
  * own title or fields hold the hidden record's name: nobody approves a text
- * that differs from what is created. The record's own line, what is noted
- * about it, and running text about the request (summary, reasons) say
- * "a record you cannot open". Pure: which ids and
- * titles to leave out is decided by `record-gate.ts`.
+ * that differs from what is created. The record's own line and what is noted
+ * about it say "a record you cannot open". Text written ABOUT the request (its
+ * summary, its reasons, reviewers' comments) can say anything about the record
+ * under any name, so all of it is left out: no name is searched for.
+ * Pure: which ids to leave out is decided by `record-gate.ts`.
  */
 
 export const UNOPENABLE_RECORD = "a record you cannot open";
+/** In place of the summary of a request that points at one. */
+export const POINTS_AT_HIDDEN = "It also names a record you cannot open.";
 
 type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag | null =>
@@ -89,20 +92,6 @@ export function setChangesOneOf(
   );
 }
 
-/** `titles` as one pattern: whole words, any case; none = null. */
-function titlePattern(titles: readonly string[]): RegExp | null {
-  const words = [...new Set(titles.map((t) => t.trim()))]
-    .filter((t) => t.length > 2)
-    .sort((a, b) => b.length - a.length)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return words.length > 0
-    ? new RegExp(
-        `(?<![\\p{L}\\p{N}])(?:${words.join("|")})(?![\\p{L}\\p{N}])`,
-        "giu"
-      )
-    : null;
-}
-
 /** Where a new thing's own title is written, whole. */
 const OWN_TITLE = new Set(["title", "name", "targetName"]);
 
@@ -111,7 +100,7 @@ function ownTitles(data: unknown, ids: ReadonlySet<string>): Set<string> {
   const ops = operationsOf(data);
   const made = ops
     ? ops.filter((op, index) => !aboutHidden(data, op, index, ids))
-    : [bag(bag(data)?.data) ?? bag(data) ?? {}];
+    : [bag(bag(data)?.data) ?? {}];
   return new Set(
     made
       .flatMap((x) => [x.title, x.name])
@@ -120,61 +109,85 @@ function ownTitles(data: unknown, ids: ReadonlySet<string>): Set<string> {
   );
 }
 
-/** A payload (or any part of one) with the hidden records left unnamed. */
-export function withoutHiddenRecords<T>(
-  value: T,
-  hidden: { ids: ReadonlySet<string>; titles: readonly string[] }
-): T {
-  const pattern = titlePattern(hidden.titles);
-  const say = (text: string): string =>
-    pattern ? text.replace(pattern, UNOPENABLE_RECORD) : text;
+/**
+ * What stays of the envelope beside what the request makes. Listed, never the
+ * reverse: a key a producer adds tomorrow (a failure's message, a note) is
+ * left out without anybody remembering to say so.
+ */
+const ENVELOPE_KEPT = new Set([
+  "requestId",
+  "source",
+  "sourceId",
+  "workspaceId",
+  "targetType",
+  "targetId",
+  "changeType",
+  "correlationId",
+  "requestedEventId",
+  "validatedEventId",
+  "authorshipMode",
+  "expectedLabel",
+  "expectedKey",
+  "sourceDocumentIds",
+  "duplicateCheck",
+  "_autoApprove",
+  "_governanceDecision",
+]);
+/** What an applied request made: ids, never the messages of what failed. */
+const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp"]);
 
-  // A new thing that merely has the record's title is not the record.
-  const own = ownTitles(value, hidden.ids);
-
-  const clean = (v: unknown, depth: number): unknown => {
-    if (typeof v === "string") return say(v);
-    if (Array.isArray(v)) return v.map((x) => clean(x, depth + 1));
+/** A payload with the hidden records left unnamed. */
+export function withoutHiddenRecords<T>(value: T, ids: ReadonlySet<string>): T {
+  const envelope = bag(value);
+  if (!envelope) return value;
+  // Below the envelope, an object that names a hidden record by id is a note
+  // about that record (a possible twin, a link kept for later).
+  const clean = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(clean);
     const object = bag(v);
     if (!object) return v;
-    // The envelope and its payload name the request itself; below them, an
-    // object that names a hidden record by id is a note about that record.
-    const names =
-      depth > 1 && Object.values(object).some((x) => isHidden(x, hidden.ids));
+    const about = Object.values(object).some((x) => isHidden(x, ids));
     return Object.fromEntries(
       Object.entries(object).map(([key, inner]) => [
         key,
-        names && typeof inner === "string" && SAYS.test(key)
+        about && typeof inner === "string" && SAYS.test(key)
           ? UNOPENABLE_RECORD
-          : typeof inner === "string" &&
-              OWN_TITLE.has(key) &&
-              own.has(inner.trim().toLowerCase())
-            ? inner
-            : clean(inner, depth + 1),
+          : clean(inner),
       ])
     );
   };
-
+  const own = ownTitles(value, ids);
   const ops = operationsOf(value);
-  if (!ops) {
-    const out = clean(value, 0) as T;
-    // One new record: its payload is what will be made.
-    const made = bag(bag(value)?.data);
-    return made ? ({ ...out, data: made } as T) : out;
+  const out: Bag = {};
+  if ("summary" in envelope) out.summary = POINTS_AT_HIDDEN;
+  for (const [key, inner] of Object.entries(envelope)) {
+    if (ENVELOPE_KEPT.has(key)) out[key] = clean(inner);
+    else if (key === "materialized") {
+      out[key] = Object.fromEntries(
+        Object.entries(bag(inner) ?? {}).filter(([k]) => RECEIPT_KEPT.has(k))
+      );
+    } else if (key === "operations" && ops) {
+      out[key] = ops.map((op, index) =>
+        aboutHidden(value, op, index, ids) ? unnamed(op) : op
+      );
+    } else if (key === "data" && !ops) {
+      out[key] = inner; // One new record: this is what will be made.
+    } else if (typeof inner === "string" && OWN_TITLE.has(key)) {
+      // The request is named after what it makes, or it is not named.
+      if (own.has(inner.trim().toLowerCase())) out[key] = inner;
+    }
   }
-  const { operations: _ops, ...rest } = value as Bag;
+  return out as T;
+}
+
+/** A hidden record's operation: which one it is, never what it says. */
+function unnamed(op: Bag): Bag {
   return {
-    ...(clean(rest, 0) as Bag),
-    operations: ops.map((op, index) => {
-      if (!aboutHidden(value, op, index, hidden.ids)) return op;
-      return {
-        ...Object.fromEntries(
-          Object.entries(op).filter(([key]) => OP_KEEPS.has(key))
-        ),
-        title: UNOPENABLE_RECORD,
-        ...(op.op === "update_entity" ? { patch: {} } : {}),
-        ...(op.op === "create_document" ? { content: "" } : {}),
-      };
-    }),
-  } as T;
+    ...Object.fromEntries(
+      Object.entries(op).filter(([key]) => OP_KEEPS.has(key))
+    ),
+    title: UNOPENABLE_RECORD,
+    ...(op.op === "update_entity" ? { patch: {} } : {}),
+    ...(op.op === "create_document" ? { content: "" } : {}),
+  };
 }
