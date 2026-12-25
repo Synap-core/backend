@@ -19,7 +19,7 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  db: null as null | { execute: (...a: unknown[]) => Promise<unknown> },
+  db: null as null | { select: (...a: unknown[]) => unknown },
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -287,11 +287,12 @@ describe("a run about a record", () => {
     }
   });
 
-  it("a family nobody listed is shown to who started the run only", async () => {
-    const { id } = await run({
-      eventType: "something_new.made.completed",
-      data: { text: "Dupin" },
-    });
+  it.each([
+    "something_new.made.completed",
+    "external_webhook.received.completed",
+    "command.execute.completed",
+  ])("%s: shown to who started the run only", async (eventType) => {
+    const { id } = await run({ eventType, data: { text: "Dupin" } });
     expect(JSON.stringify(await getRun(COLLEAGUE, id))).not.toContain("Dupin");
     expect(JSON.stringify(await getRun(OWNER, id))).toContain("Dupin");
   });
@@ -326,6 +327,44 @@ describe("a run about no record", () => {
     expect(JSON.stringify(await getRun(OWNER, id))).toContain(
       "Open company and Dupin"
     );
+  });
+});
+
+describe("every kind of record counts, not things and documents only", () => {
+  it("a conversation, a request and a session a step read for its owner", async () => {
+    const [channel, request, session] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    // The owner's own conversation and session, a request of their space.
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'personal','Mine')`,
+      [channel, OWNER]
+    );
+    await q(
+      `insert into proposals (id, workspace_id, target_type, proposal_type, status, data) values ($1,$2,'entity','update','pending','{}'::jsonb)`,
+      [request, PRIVATE]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'Mine','active')`,
+      [session, OWNER, TEAM]
+    );
+    for (const output of [
+      { channelId: channel, messages: [{ content: "Dupin" }] },
+      { proposals: [{ id: request, summary: "Dupin" }] },
+      { sessionId: session, summary: "Dupin" },
+    ]) {
+      const { id } = await run({ type: "cron" }, [{ output }]);
+      expect(
+        JSON.stringify(await getRun(COLLEAGUE, id)),
+        JSON.stringify(output)
+      ).not.toContain("Dupin");
+      expect(
+        JSON.stringify(await getRun(OWNER, id)),
+        JSON.stringify(output)
+      ).toContain("Dupin");
+    }
   });
 });
 
@@ -373,17 +412,32 @@ describe("the reader is the person and the key", () => {
     expect(JSON.stringify(await under([TEAM]))).not.toContain("Dupin");
   });
 
-  it("a lookup that fails hides the content and does not fail the read", async () => {
+  it("a lookup that fails hides the content and does not throw", async () => {
     const company = await record(PRIVATE, "Dupin");
     const { id } = await run(roleGiven(company, "Dupin"));
-    const spy = vi.spyOn(h.db!, "execute").mockRejectedValue(new Error("down"));
+    const spy = vi.spyOn(h.db!, "select").mockImplementation(() => {
+      throw new Error("down");
+    });
     try {
-      const read = JSON.stringify(await getRun(OWNER, id));
-      expect(read).toContain(CONTENT_NOT_SHOWN);
-      expect(read).not.toContain("Dupin");
+      const content = await runContentFor(
+        AccessContext.operator({ userId: OWNER }),
+        [id]
+      );
+      expect(content.run({ id, errorMessage: "Dupin" }).errorMessage).toBe(
+        CONTENT_NOT_SHOWN
+      );
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("a content too long to look through is not shown", async () => {
+    const { id } = await run({ type: "cron" }, [
+      { output: { text: "x".repeat(2_000_001) } },
+    ]);
+    expect((await getRun(OWNER, id)).steps[0]!.output).toEqual({
+      note: CONTENT_NOT_SHOWN,
+    });
   });
 
   it("a run that was not asked about is hidden", async () => {
