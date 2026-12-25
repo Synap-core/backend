@@ -523,9 +523,10 @@ describe("connectors.intakeOffers, record kinds", () => {
   it("each offer carries the kinds its enabled record keys declare", async () => {
     await tunes();
     const res = await offersOf("record");
+    // jsonb keeps no key order: compared sorted.
     expect(
-      res.offers.find((o) => o.packageSlug === "tunes")?.recordKinds
-    ).toEqual(["playlist", "album"]);
+      res.offers.find((o) => o.packageSlug === "tunes")?.recordKinds.sort()
+    ).toEqual(["album", "playlist"]);
     const all = await offersOf();
     expect(
       all.offers.find((o) => o.packageSlug === "cal-com")?.recordKinds
