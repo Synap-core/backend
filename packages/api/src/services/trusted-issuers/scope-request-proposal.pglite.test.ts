@@ -44,8 +44,7 @@ vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   }),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   db,
   eq,
@@ -61,28 +60,6 @@ import {
 } from "./scope-request-proposal.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerTrustedIssuerExecutors } from "../../routers/proposals/executors/trusted-issuer.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const isArray = t.endsWith("[]");
-    const def =
-      c.name === "id"
-        ? " default gen_random_uuid()"
-        : c.name === "created_at" || c.name === "updated_at"
-          ? " default now()"
-          : c.name === "allowed_scopes"
-            ? " default '{}'"
-            : "";
-    return `"${c.name}" ${isArray ? "text[]" : type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const CP = "https://api.test-cp.example";
 const OWNER = "owner-test-1";
@@ -142,14 +119,11 @@ async function approve(proposalId: string, userId = OWNER) {
 
 beforeEach(async () => {
   h.notified = [];
+  // Every table, from the schema: the proposal door reads more than it writes
+  // (the session binder reads `users` and `focus_sessions` on the same
+  // transaction, where one failed read aborts the filing).
   await h.client!.exec(
-    `drop table if exists "trusted_issuers"; drop table if exists "proposals"; drop table if exists "notifications"; drop table if exists "lifecycle_transition_outbox"; drop table if exists "event_outbox";` +
-      ddlFor(schema.trustedIssuers as unknown as PgTable) +
-      ddlFor(schema.proposals as unknown as PgTable) +
-      ddlFor(schema.notifications as unknown as PgTable) +
-      // The proposal door owes its transition, and a review its fact.
-      ddlFor(schema.lifecycleTransitionOutbox as unknown as PgTable) +
-      ddlFor(schema.eventOutbox as unknown as PgTable)
+    "drop schema public cascade; create schema public;" + pgliteAllTablesDdl()
   );
 });
 
