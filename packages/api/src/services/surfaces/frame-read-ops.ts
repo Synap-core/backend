@@ -565,8 +565,9 @@ async function readRecentAutomationRuns(
       )
     )
     .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
+  const { listedError } = await import("../runs/run-content.js");
   return runs.map((run) => ({
-    run,
+    run: { ...run, errorMessage: listedError(run.errorMessage) },
     steps: steps.filter((s) => s.runId === run.id),
   }));
 }

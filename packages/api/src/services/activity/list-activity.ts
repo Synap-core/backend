@@ -119,6 +119,7 @@ import {
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import type { Lens } from "../../access/context.js";
+import { listedError } from "../runs/run-content.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import {
@@ -601,7 +602,7 @@ async function readAutomationRuns<P extends Projection>(
     flowType: "automation" as const,
     flowId: r.flowId,
     flowName: r.flowName,
-    error: r.error ?? null,
+    error: listedError(r.error) ?? null,
   }));
   return out as Projected<P>;
 }
