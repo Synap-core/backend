@@ -5,9 +5,11 @@
  * `services/package-updates/` (the Hub REST `/package-updates` routes call the
  * same functions), so pod admin, the CLI and agents read one plan.
  *
- * Pod admins only: an update changes what the pod's agents load. The two
- * `…ForSpace` doors are the exception: the owner of ONE space reads and
- * accepts its update, written in that space alone (`owner-update.ts`). Writes go
+ * A pod admin answers for the pod. Anybody else reads and answers the same
+ * doors for the views, skills and automations they may write themselves, and
+ * nothing more (`whose-update.ts`): a private item has nobody else who could.
+ * The two `…ForSpace` doors are for the owner of ONE space, whose template's
+ * update is written in that space alone (`owner-update.ts`). Writes go
  * through each row's own governed `.update` door as the caller, so an agent's
  * apply or undo is filed as a proposal there.
  */
@@ -49,21 +51,33 @@ import {
   skipOwnSpaceUpdate,
 } from "../services/package-updates/owner-update.js";
 import { answerAdminPart } from "../services/package-updates/admin-part.js";
-import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
+import {
+  assertMayDetach,
+  receiptsFor,
+  updateViewer,
+} from "../services/package-updates/whose-update.js";
+import { syncSpaceUpdateNotices } from "../services/package-updates/space-update-notices.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
 import { setRendererBundleUpdatesPaused } from "../services/renderers/renderer-bundle-updates.js";
 
+/** An answer changes what waits: the line on Home follows at once. */
+async function thenSayWhatWaits<T>(answer: Promise<T>): Promise<T> {
+  const result = await answer;
+  await syncSpaceUpdateNotices();
+  return result;
+}
+
 export const packageUpdatesRouter = router({
   /** Every installed package whose catalog moved, and those it could not read. */
-  list: podAdminProcedure.query(({ ctx }) =>
-    listPackageUpdates({ userId: ctx.userId as string })
+  list: protectedProcedure.query(async ({ ctx }) =>
+    listPackageUpdates(await updateViewer(ctx.userId as string))
   ),
 
   /** One update, field by field, with the values and the merges. */
-  get: podAdminProcedure
+  get: protectedProcedure
     .input(z.object({ slug: z.string().min(1) }))
-    .query(({ ctx, input }) =>
-      getPackageUpdatePlan(input.slug, { userId: ctx.userId as string })
+    .query(async ({ ctx, input }) =>
+      getPackageUpdatePlan(input.slug, await updateViewer(ctx.userId as string))
     ),
 
   /**
@@ -74,10 +88,14 @@ export const packageUpdatesRouter = router({
   // A whole space update re-applies the template (`installTemplateFromCatalog`),
   // which can enrol agents in the space (workspace_members): a credential
   // write, so a device session needs a fresh sign-in, as `workspaces.installFromCatalog`.
-  applyUpdate: podAdminProcedure
+  applyUpdate: protectedProcedure
     .use(requireFreshAuthentication)
     .input(applyPackageUpdateInputSchema)
-    .mutation(({ ctx, input }) => applyPackageUpdate(ctx, input)),
+    .mutation(async ({ ctx, input }) =>
+      thenSayWhatWaits(
+        applyPackageUpdate(ctx, input, await updateViewer(ctx.userId as string))
+      )
+    ),
 
   /** One space's update, as its owner may accept it. */
   getForSpace: protectedProcedure
@@ -136,12 +154,20 @@ export const packageUpdatesRouter = router({
     }),
 
   /** Take an update back within 30 days. */
-  undo: podAdminProcedure
+  undo: protectedProcedure
     .input(undoPackageUpdateInputSchema)
-    .mutation(({ ctx, input }) => undoPackageUpdate(ctx, input.receiptId)),
+    .mutation(async ({ ctx, input }) =>
+      thenSayWhatWaits(
+        undoPackageUpdate(
+          ctx,
+          input.receiptId,
+          await updateViewer(ctx.userId as string)
+        )
+      )
+    ),
 
-  /** What updates changed, newest first: by a person or on their own. */
-  history: podAdminProcedure
+  /** What updates changed, newest first, with who said yes. */
+  history: protectedProcedure
     .input(
       z
         .object({
@@ -150,17 +176,20 @@ export const packageUpdatesRouter = router({
         })
         .optional()
     )
-    .query(({ input }) =>
-      listPackageUpdateReceipts({ slug: input?.slug, limit: input?.limit })
+    .query(async ({ ctx, input }) =>
+      receiptsFor(await updateViewer(ctx.userId as string), {
+        slug: input?.slug,
+        limit: input?.limit,
+      })
     ),
 
   /**
    * "Stop updates": the twin of Hub REST `POST /configs/detach`, refused to an
    * agent in the same words (a config-lifecycle act is a person's).
    */
-  detach: podAdminProcedure
+  detach: protectedProcedure
     .input(detachPackageInputSchema)
-    .mutation(({ ctx, input }) => {
+    .mutation(async ({ ctx, input }) => {
       if (
         getActingAgentUserId() ??
         (ctx as { agentUserId?: string | null }).agentUserId
@@ -171,11 +200,14 @@ export const packageUpdatesRouter = router({
             "An agent credential cannot detach a config from its template. Run it from a human/operator session.",
         });
       }
-      return detachStandaloneConfigSource({
-        kind: input.kind,
-        id: input.id,
-        userId: ctx.userId as string,
-      });
+      await assertMayDetach(await updateViewer(ctx.userId as string), input);
+      return thenSayWhatWaits(
+        detachStandaloneConfigSource({
+          kind: input.kind,
+          id: input.id,
+          userId: ctx.userId as string,
+        })
+      );
     }),
 
   /**

@@ -1452,29 +1452,6 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    type: "system.capability_update_available",
-    category: "system",
-    needsYou: "item",
-    label: "Capability Updates Available",
-    icon: "package",
-    priority: "normal",
-    // `count` + `names` come from the boot reconcile report (the caller). One
-    // grouped bell item — never one-per-drifted-capability.
-    titleTemplate: "{{count}} capability updates available",
-    bodyTemplate: "Updated templates are ready to apply: {{names}}",
-    defaultChannels: ["in_app"],
-    ttl: 0,
-    actions: [
-      {
-        id: "review",
-        label: "Review",
-        variant: "primary",
-        // Apply lives on the capabilities surface (tRPC applyUpdates), not here.
-        handler: { type: "navigate", app: "capabilities" },
-      },
-    ],
-  },
-  {
     // What a start did with the built-in tools of a pod that already had some,
     // once, to its admins (`services/capabilities/built-in-tools-notice.ts`).
     type: "system.built_in_tools",
