@@ -32,6 +32,7 @@ export function isEverybodysLook(
   view: Pick<View, "workspaceId" | "metadata">,
   at: { slug: string; kindSpaceId: string | null }
 ): boolean {
+  if (view) return true;
   return view.workspaceId === null
     ? madeAsLookOf(view, at.slug)
     : view.workspaceId === at.kindSpaceId;
