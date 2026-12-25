@@ -82,7 +82,6 @@ export interface TemplateStatePatch {
   declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
-  given?: TemplateState["given"] | null;
 }
 
 /** Promoted columns a reader can pass for a row whose settings lack the key. */
@@ -188,22 +187,6 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
   return out;
 }
 
-function parseGiven(v: unknown): TemplateState["given"] {
-  if (!isObject(v)) return undefined;
-  const out: NonNullable<TemplateState["given"]> = {};
-  for (const [slug, e] of Object.entries(v)) {
-    if (!isObject(e) || !str(e.version)) continue;
-    out[slug] = {
-      version: str(e.version)!,
-      ...(e.catalog === null || str(e.catalog)
-        ? { catalog: str(e.catalog) ?? null }
-        : {}),
-      ...(e.newer === true ? { newer: true as const } : {}),
-    };
-  }
-  return out;
-}
-
 /**
  * A stored `settings.template`, read defensively (it is JSONB). An unknown
  * state (corrupt, or written by a newer pod) reads as UNFINISHED
@@ -244,8 +227,6 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)
     out.heldForDataChangesUnreadable = true;
-  const given = parseGiven(t.given);
-  if (given) out.given = given;
   return out;
 }
 
@@ -351,9 +332,6 @@ export function mergeTemplateState(
     else next[key] = value;
   }
   const out = next as unknown as TemplateState;
-  // A version is the version OF a template: a space that takes another one has
-  // none of it until an apply earns it.
-  if (out.slug !== base.slug && patch.version === undefined) out.version = null;
   if (out.state !== "failed") {
     delete out.failedLayer;
     delete out.failedStep;

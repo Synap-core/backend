@@ -242,22 +242,20 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       );
       continue;
     }
-    const given = readTemplateState(ws.settings, {
-      packageSlug: ws.packageSlug,
-    });
     if (
       leaveAsIsAtStart({
         workspaceId: ws.id,
         slug: templateKey,
         resolved,
-        recordedVersion: given?.version,
-        state: given,
+        recordedVersion: readTemplateState(ws.settings, {
+          packageSlug: ws.packageSlug,
+        })?.version,
       })
     ) {
       leftAsIs++;
       logger.warn(
         { workspaceId: ws.id, templateKey },
-        "Space left as it is: what the catalog gave of its template may be older than what it has"
+        "Space left as it is: the catalog did not give its template, and the built-in copy may be older"
       );
       continue;
     }

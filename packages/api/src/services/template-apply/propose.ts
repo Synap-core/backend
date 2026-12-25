@@ -40,7 +40,6 @@ import {
 } from "../package-contents-summary.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
-import { catalogVersionNow } from "./given-version.js";
 import { checkOneSpacePerDomain } from "../workspace-creation-service.js";
 import type { SpaceUpdatePreview } from "../package-updates/space-update-preview-rows.js";
 
@@ -363,8 +362,7 @@ export async function proposeTemplateApply(input: {
    * `catalog`, or a door that installs from the catalog). Without it, an
    * install the key reaches only through `package.install` is content the
    * caller wrote: filed as ONE proposal even on a person's token (the gate's
-   * untrusted-issuer rung), never applied directly. Safe by default. Kept on
-   * the request: approving it is then a read of the catalog, never a body sent.
+   * untrusted-issuer rung), never applied directly. Safe by default.
    */
   catalogFixed?: boolean;
   /**
@@ -394,12 +392,6 @@ export async function proposeTemplateApply(input: {
         userId,
       })
     : undefined;
-  // What the catalog offered when this was asked: an approval applies this body
-  // unless the catalog has moved since (`approvedBodyStanding`).
-  const catalogVersionThen =
-    packageSlug && !input.catalogFixed
-      ? await catalogVersionNow(packageSlug)
-      : undefined;
   const review =
     !input.catalogFixed &&
     (await installRidesNamedPermissionOnly(body, existingSpace));
@@ -465,8 +457,6 @@ export async function proposeTemplateApply(input: {
       proposalId: packageSlug,
       createdBy: "provisioning",
       source: "packages.apply",
-      ...(input.catalogFixed ? { bodyFromCatalog: true } : {}),
-      ...(catalogVersionThen === undefined ? {} : { catalogVersionThen }),
       ...(input.via ? { via: input.via } : {}),
       ...(body.targetWorkspaceId
         ? { targetWorkspaceId: body.targetWorkspaceId }

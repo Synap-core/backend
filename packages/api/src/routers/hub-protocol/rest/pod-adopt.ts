@@ -216,7 +216,6 @@ export function registerPodAdoptRoutes(app: HubHono): void {
         source: "hub.pod.adopt",
         adoptWorkspaceId: workspaceId,
         catalogVersion: resolved.version ?? undefined,
-        fromCatalog: true,
         identity: {
           packageSlug: templateSlug,
           proposalId: templateSlug,
