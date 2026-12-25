@@ -41769,6 +41769,10 @@ export type AnswerExpectedOutputResult = {
  | {
 	status: "ask_changed";
 }
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
+}
 /** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
  | {
 	status: "not_open";
