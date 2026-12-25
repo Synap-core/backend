@@ -25,11 +25,6 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
-    /** What the playbook's owner was told. */
-    told: [] as Array<{
-      userId: string;
-      data: { title: string; body: string };
-    }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -110,7 +105,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { and, db, entities, eq } from "@synap/database";
-import { registerNotificationCreator } from "@synap/jobs/utils/notification-creator.js";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
 import {
@@ -259,10 +253,6 @@ beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
-  registerNotificationCreator((async (n: (typeof h.told)[number]) => {
-    h.told.push(n);
-    return randomUUID();
-  }) as never);
   registerPlaybookReadinessGate((async () => ({ ready: true })) as never);
   await q(
     `insert into users (id, email, name, user_type) values ($1,'a@x.test','Me','human'), ($2,'b@x.test','Colleague','human'), ($3,'c@x.test','Stranger','human')`,
@@ -287,7 +277,6 @@ beforeAll(async () => {
 }, 180_000);
 
 beforeEach(async () => {
-  h.told.length = 0;
   for (const t of [
     "focus_sessions",
     "playbook_runs",
@@ -473,15 +462,6 @@ describe("what stays refused, and nothing starts", () => {
       message: expect.stringMatching(/not everybody in this space can read/),
     });
     expect(JSON.stringify(step)).not.toContain("Dupin");
-    expect(h.told).toMatchObject([
-      {
-        userId: ME,
-        data: {
-          title: '"Onboard a client" was not started',
-          body: expect.stringMatching(why),
-        },
-      },
-    ]);
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
   });
@@ -524,9 +504,12 @@ describe("what stays refused, and nothing starts", () => {
     const client = await thing(THEIRS, { owner: STRANGER });
     await expect(start(client)).rejects.toThrow(/can’t be used in this space/);
     await expect(start(client)).rejects.not.toThrow(/Dupin/);
-    expect(await activator(client)).toMatchObject({ status: "skipped" });
-    expect(h.told).toHaveLength(1);
-    expect(JSON.stringify(h.told)).not.toContain("Dupin");
+    const step = await activator(client);
+    expect(step).toMatchObject({
+      status: "skipped",
+      message: expect.stringMatching(/cannot be used in this space/),
+    });
+    expect(JSON.stringify(step)).not.toContain("Dupin");
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
   });
@@ -538,11 +521,12 @@ describe("what stays refused, and nothing starts", () => {
     );
     const client = await thing(THEIRS, { owner: STRANGER, roleIn: WORK });
     expect((await rightsOn(client)).reads).not.toContain("me");
-    expect(await activator(client)).toMatchObject({
+    const step = await activator(client);
+    expect(step).toMatchObject({
       status: "skipped",
       reason: "subject_not_usable",
     });
-    expect(JSON.stringify(h.told)).not.toContain("Dupin");
+    expect(JSON.stringify(step)).not.toContain("Dupin");
     expect(await filed()).toEqual([]);
   });
 

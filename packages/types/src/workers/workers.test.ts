@@ -64,6 +64,9 @@ describe("worker skip reasons", () => {
   });
 
   it("reads as words, never a raw token", () => {
+    expect(humanizeToken(WORKER_SKIP_REASONS.subjectNotUsable)).toBe(
+      "Subject not usable"
+    );
     expect(humanizeToken(WORKER_SKIP_REASONS.approvalsBacklog)).toBe(
       "Approvals backlog"
     );

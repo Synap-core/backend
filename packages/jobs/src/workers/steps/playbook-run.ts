@@ -45,7 +45,6 @@ import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
-import { createNotificationViaService } from "../../utils/notification-creator.js";
 import { logger } from "../automation-executor-logger.js";
 import { runEntityVisibilityWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -114,17 +113,15 @@ async function backStampEventSession(
 
 /**
  * The subject when the run floor does not admit it: usable all the same
- * (`subjectReachInSpace`), or not: `why` for the run's owner, who is told the
- * record's name only when they read it, and `onRun`, the same without a name,
- * for the run, which everybody of the space reads. No such record: null.
+ * (`subjectReachInSpace`), or not, and why. The reason goes on the run, which
+ * everybody of the space reads: it never names the record. No such record:
+ * null.
  */
 async function subjectOfAnotherSpace(
   id: string,
   at: { workspaceId: string; ownerId: string }
 ): Promise<
-  | { usable: { id: string; properties: unknown } }
-  | { why: string; onRun: string; names: boolean }
-  | null
+  { usable: { id: string; properties: unknown } } | { why: string } | null
 > {
   if (!isUuid(id)) return null;
   const [entity] = await db
@@ -133,7 +130,6 @@ async function subjectOfAnotherSpace(
       type: entities.type,
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
-      title: entities.title,
       properties: entities.properties,
     })
     .from(entities)
@@ -149,15 +145,12 @@ async function subjectOfAnotherSpace(
       })
     : "elsewhere";
   if (reach === "usable") return { usable: entity };
-  if (reach === "private")
-    return {
-      why: subjectKeptPrivate(entity.title),
-      onRun: subjectKeptPrivate(null),
-      names: true,
-    };
-  const why =
-    "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.";
-  return { why, onRun: why, names: false };
+  return {
+    why:
+      reach === "private"
+        ? subjectKeptPrivate(null)
+        : "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
+  };
 }
 
 export async function executePlaybookRun(
@@ -364,34 +357,18 @@ export async function executePlaybookRun(
           ownerId,
         });
     // A worker that runs per thing is about THIS thing: a request or a run
-    // without it is one nobody can use. Nothing is filed or started, and its
-    // owner is told. The others go on without a subject, as before.
+    // without it is one nobody can use. Nothing is filed or started, and the
+    // run says why. The others go on without a subject, as before.
     if (
       other &&
       "why" in other &&
       data.worker &&
       data.worker.size !== "per_moment"
     ) {
-      await createNotificationViaService({
-        type: "automation.notification",
-        userId: ownerId,
-        workspaceId,
-        sourceType: "automation",
-        sourceId: other.names
-          ? candidateSubjectId
-          : automationContext?.automationId,
-        data: {
-          title: data.playbookName
-            ? `"${data.playbookName}" was not started`
-            : "A playbook was not started",
-          body: other.why,
-        },
-        groupKey: `automation.${automationContext?.automationId ?? data.playbookId}.${candidateSubjectId}.subject`,
-      });
       return {
         status: "skipped",
         reason: WORKER_SKIP_REASONS.subjectNotUsable,
-        message: other.onRun,
+        message: other.why,
       };
     }
     const subj = here ?? (other && "usable" in other ? other.usable : null);
