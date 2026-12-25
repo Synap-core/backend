@@ -1,0 +1,140 @@
+/**
+ * THE FIRST COUNT of a goal's check nobody has graded, once an hour.
+ *
+ * A run carries the goal's counted check, the work is done and the owner said
+ * yes, but the run is waiting at a step or was closed before it graded
+ * anything. The goal then showed nothing, and the hourly re-check
+ * (`goal-recheck.ts`) starts from a grade. So the pod counts such a check
+ * itself, on the latest run that carries it.
+ *
+ * WRITES ONLY "MET". A count that does not reach the bar, or cannot be made, is
+ * no news about a check nobody has tried: nothing is written and nobody is
+ * told. From the first "met" on the re-check has it, and tells when it falls.
+ *
+ * WHICH: `measure.check` naming the goal, on an open goal, carried by a run
+ * that has started (paused and ended ones too), asked today as the run has it.
+ * Never one with any grade on any run of the goal, by a count, a judge or a
+ * person, nor one a person decided on the goal. A goal no run has worked on is
+ * not here: a grade belongs to a run.
+ *
+ * COST: one count per check, at most {@link GOAL_FIRST_COUNT_PER_TICK} an hour;
+ * the next hour goes on where this one stopped, as the re-check does.
+ */
+import { createLogger } from "@synap-core/core";
+import {
+  drizzleSql,
+  focusSessions,
+  getDb,
+  personTimeZone,
+  projectTracks,
+  sessionEvaluations,
+} from "@synap/database";
+import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
+import { todayInTimeZone } from "@synap-core/types/time";
+import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
+import {
+  MEASURE_CHECK_VERB,
+  describeMeasure,
+} from "../capabilities/measure-check.js";
+import {
+  UNGRADED,
+  correct,
+  countNow,
+  decisionOn,
+  type MeasuredGrade,
+} from "./goal-measured.js";
+import { stillAsked } from "./goal-recheck.js";
+
+const logger = createLogger({ module: "goal-first-count" });
+
+export const GOAL_FIRST_COUNT_PER_TICK = 100;
+
+/** The last goal the previous tick counted for. */
+let after: string | null = null;
+
+/** Tests only. */
+export function resetGoalFirstCountForTests(): void {
+  after = null;
+}
+
+/** By goal, after `after`; a goal's checks are never split over two ticks. */
+async function ungradedChecks(
+  limit: number
+): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
+  const db = await getDb();
+  const result: unknown = await db.execute(drizzleSql`
+    SELECT DISTINCT ON (s.track_id, x.c->>'key')
+           s.track_id AS "trackId",
+           s.id AS "sessionId",
+           s.user_id AS "userId",
+           x.c->>'key' AS "criterionKey",
+           coalesce(x.c->>'statement', x.c->>'key') AS "statement",
+           x.c#>>'{check,capability}' AS "capability",
+           x.c#>'{check,params}' AS "params",
+           x.c->'check' AS "check",
+           ${UNGRADED}::text AS "verdict",
+           NULL AS "before",
+           t.user_id AS "goalUserId",
+           t.criteria AS "asked"
+    FROM ${focusSessions} s
+    JOIN ${projectTracks} t ON t.id = s.track_id
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(s.criteria) = 'array'
+           THEN s.criteria ELSE '[]'::jsonb END
+    ) AS x(c)
+    WHERE t.status IN (${drizzleSql.join(
+      LIVE_TRACK_STATUSES.map((v) => drizzleSql`${v}`),
+      drizzleSql`, `
+    )})
+      ${after ? drizzleSql`AND s.track_id > ${after}::uuid` : drizzleSql``}
+      AND s.status NOT IN (${PLANNED_SESSION_STATUS}, 'scheduled')
+      AND x.c#>>'{check,capability}' = ${MEASURE_CHECK_VERB}
+      AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
+      AND NOT EXISTS (
+        SELECT 1 FROM ${sessionEvaluations} e
+        JOIN ${focusSessions} es ON es.id = e.session_id
+        WHERE es.track_id = s.track_id AND e.criterion_key = x.c->>'key'
+      )
+    ORDER BY s.track_id, x.c->>'key', s.created_at DESC
+    LIMIT ${limit}
+  `);
+  // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
+  const rows = (
+    Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
+  ) as MeasuredGrade[];
+  const last = rows.at(-1)?.trackId;
+  const whole = rows.filter((r) => r.trackId !== last);
+  const more = rows.length === limit;
+  return { checks: more && whole.length > 0 ? whole : rows, more };
+}
+
+/** One check's failure never stops the others. A failed listing THROWS. */
+export async function countUngradedChecks(
+  limit: number = GOAL_FIRST_COUNT_PER_TICK
+): Promise<{ checked: number; met: number; failed: number }> {
+  const { checks, more } = await ungradedChecks(limit);
+  after = more ? (checks.at(-1)?.trackId ?? null) : null;
+  let checked = 0;
+  let met = 0;
+  let failed = 0;
+  for (const g of checks) {
+    if (!stillAsked(g) || decisionOn(g.asked, g.criterionKey)) continue;
+    checked++;
+    try {
+      const now = await countNow(g);
+      if (!("passed" in now) || !now.passed) continue;
+      const day = todayInTimeZone(
+        await personTimeZone(await getDb(), g.userId)
+      );
+      const said = `Counted on ${day}. ${describeMeasure(now.detail)}`;
+      if (await correct(g, now, said, null)) met++;
+    } catch (err) {
+      failed++;
+      logger.error(
+        { err, goalId: g.trackId, criterionKey: g.criterionKey },
+        "goal first count: a count could not be read; tried again"
+      );
+    }
+  }
+  return { checked, met, failed };
+}

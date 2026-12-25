@@ -137,6 +137,10 @@ import {
   recheckGoalCounts,
   resetGoalRecheckForTests,
 } from "../goal-recheck.js";
+import {
+  countUngradedChecks,
+  resetGoalFirstCountForTests,
+} from "../goal-first-count.js";
 import { readRecounted } from "../goal-recount-mark.js";
 import { sweepGoalLoops } from "../goal-loop.js";
 import { loadTrackGoalFacts } from "../goal-content.js";
@@ -146,7 +150,10 @@ import {
   gradesForReader,
   withoutCountedNumbers,
 } from "../goal-count-reader.js";
-import { listSessionEvaluations } from "../../focus-sessions/evaluations/record.js";
+import {
+  criterionAttempts,
+  listSessionEvaluations,
+} from "../../focus-sessions/evaluations/record.js";
 import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
@@ -409,8 +416,11 @@ beforeEach(async () => {
   h.whileCounting = null;
   h.oweFails = false;
   resetGoalRecheckForTests();
+  resetGoalFirstCountForTests();
   // Each case's goals are its own: the recount reads every goal of the pod.
   await q(`delete from session_evaluations`);
+  // Without its grades an earlier case's run would be counted for the first time.
+  await q(`update focus_sessions set criteria = '[]'::jsonb`);
   // Nor does it hear what an earlier case owed and did not deliver.
   await q(`delete from event_outbox`);
 });
@@ -1264,6 +1274,148 @@ describe("an open goal's counts are measured again, and only a change is written
 
 const verdictsOf = async (w: { sessionId: string }) =>
   (await gradesOf(w.sessionId)).map((g) => g.verdict);
+
+describe("a check a run carries and nobody graded is counted by the pod", () => {
+  const paid = (t: string) => atLeastPaid(t, 1);
+  const hour = async () => {
+    expect((await sweepGoalLoops()).failed).toBe(0);
+    await deliver();
+  };
+  async function markOf(w: { trackId: string }) {
+    const { rows } = await q(
+      `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
+      [w.trackId]
+    );
+    const facts = await loadTrackGoalFacts(rows as never, OWNER);
+    return facts.get(w.trackId)!.criteria[0]!.mark;
+  }
+  const statusOf = async (w: { sessionId: string }) =>
+    (
+      await q<{ status: string }>(
+        `select status from focus_sessions where id = $1`,
+        [w.sessionId]
+      )
+    ).rows[0]!.status;
+
+  it.each(["paused", "stale", "closed", "cancelled", "active"])(
+    "a %s run that never graded it: nothing while the count finds nothing; met within the hour once it is done",
+    async (runStatus) => {
+      const w = await work((t) => [paid(t)], { runStatus });
+      const invoice = await record(w.projectId, B, "sent");
+      const before = await markOf(w);
+      await hour();
+      await hour();
+      expect(await verdictsOf(w)).toEqual([]);
+      expect(await markOf(w)).toBe(before);
+      expect(h.notices).toEqual([]);
+
+      // The owner's yes, on the record itself.
+      await q(`update entities set status = 'paid' where id = $1`, [invoice]);
+      await hour();
+      expect(await verdictsOf(w)).toEqual(["pass"]);
+      expect(await markOf(w)).toBe("met");
+      expect(await statusOf(w)).toBe(runStatus);
+      await hour();
+      expect(await verdictsOf(w)).toEqual(["pass"]);
+      expect(h.notices.filter((n) => n.type === "track.recounted")).toEqual([]);
+    }
+  );
+
+  it("it spends no try, and from then on the re-check has it", async () => {
+    const w = await work((t) => [paid(t)], { runStatus: "paused" });
+    const invoice = await record(w.projectId, B, "paid");
+    await hour();
+    const { rows } = await q(
+      `select evaluator_kind as "evaluatorKind", verdict, evidence from session_evaluations where session_id = $1`,
+      [w.sessionId]
+    );
+    expect(criterionAttempts(rows as never).attempts).toBe(0);
+    await q(`update entities set status = 'sent' where id = $1`, [invoice]);
+    await hour();
+    expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+    expect(h.notices.filter((n) => n.type === "track.recounted")).toHaveLength(
+      1
+    );
+  });
+
+  it("a judge's or a person's check is never touched", async () => {
+    const w = await work(() => [
+      { key: "judged", statement: "It reads well", check: { kind: "judge" } },
+      {
+        key: "asked",
+        statement: "The owner likes it",
+        check: { kind: "human" },
+      },
+    ]);
+    await record(w.projectId, B, "paid");
+    await hour();
+    expect(await verdictsOf(w)).toEqual([]);
+  });
+
+  it("left alone: graded by anybody on another run, decided on the goal, a planned run, a goal that ended, one asked otherwise today", async () => {
+    const all: Array<{ sessionId: string }> = [];
+    const goal = async (o: Parameters<typeof work>[1] = {}) => {
+      const w = await work((t) => [paid(t)], { runStatus: "paused", ...o });
+      await record(w.projectId, B, "paid");
+      all.push(w);
+      return w;
+    };
+    const graded = await goal();
+    const other = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       select $2::uuid, user_id, workspace_id, project_id, track_id, 'closed', goal, criteria, expected_outputs, metadata, now() - interval '1 day', now() from focus_sessions where id = $1::uuid`,
+      [graded.sessionId, other]
+    );
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+       values (gen_random_uuid(), $1, $2, 'paid', 1, 'fail', 'human', $2, '{}'::jsonb, now())`,
+      [other, OWNER]
+    );
+    const decided = await goal();
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+      [
+        decided.trackId,
+        JSON.stringify({
+          decision: "changes_asked",
+          by: OWNER,
+          at: new Date().toISOString(),
+        }),
+      ]
+    );
+    await goal({ runStatus: "forming" });
+    await goal({ status: "completed" });
+    const changed = await goal();
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,statement}', '"Somebody paid"') where id = $1`,
+      [changed.trackId]
+    );
+    await hour();
+    for (const w of all) expect(await verdictsOf(w)).toEqual([]);
+  });
+
+  it("graded by the run while the pod counts: one grade, the run's", async () => {
+    const w = await work((t) => [paid(t)]);
+    await record(w.projectId, B, "paid");
+    h.whileCounting = () =>
+      q(
+        `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+         values (gen_random_uuid(), $1, $2, 'paid', 1, 'pass', 'capability', 'measure.check', $3::jsonb, now())`,
+        [
+          w.sessionId,
+          OWNER,
+          JSON.stringify({ result: { value: 1, scope: "project" } }),
+        ]
+      );
+    expect(await countUngradedChecks()).toEqual({
+      checked: 1,
+      met: 0,
+      failed: 0,
+    });
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+  });
+});
 
 describe("time alone never makes a met check fall", () => {
   /** "2 invoices are paid", with no period of its own unless `days`. */

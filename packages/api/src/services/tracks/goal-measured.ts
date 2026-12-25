@@ -52,6 +52,9 @@ import {
 
 const logger = createLogger({ module: "goal-measured" });
 
+/** The verdict of a check nobody has graded (`goal-first-count.ts`). */
+export const UNGRADED = "none";
+
 export interface MeasuredGrade {
   trackId: string;
   sessionId: string;
@@ -395,6 +398,25 @@ export async function writeMark(
     .where(eq(projectTracks.id, goal.id));
 }
 
+/** Has anybody graded this check, on any run of the goal? */
+async function isGraded(tx: EvaluationTx, g: MeasuredGrade): Promise<boolean> {
+  const rows = await tx
+    .select({ id: sessionEvaluations.id })
+    .from(sessionEvaluations)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, sessionEvaluations.sessionId)
+    )
+    .where(
+      and(
+        eq(focusSessions.trackId, g.trackId),
+        eq(sessionEvaluations.criterionKey, g.criterionKey)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 /**
  * An open goal's check: the new grade, and in the SAME write the line its owner
  * is owed, so a met check never opens without the notice. A decision a person
@@ -424,6 +446,8 @@ export async function correct(
           return "The goal is not open any more.";
         if (decisionOn(goal.criteria, g.criterionKey)?.at !== decidedAt)
           return "A person decided this check on the goal meanwhile.";
+        if (g.verdict === UNGRADED && (await isGraded(tx, g)))
+          return "It was graded meanwhile.";
         if (line) {
           const untold = readRecounted(goal.metadata)?.untold ?? [];
           await writeMark(tx, goal, { untold: [...untold, line] });
