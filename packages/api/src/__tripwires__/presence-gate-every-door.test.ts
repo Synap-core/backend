@@ -795,6 +795,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
 
   /** Server-side callers of a sensitive router that need no `presenceChecked`, and why. */
   const SENSITIVE_ROUTER_CALLERS: Record<string, string> = {
+    "routers/hub-protocol/rest/capabilities.ts":
+      "capabilitiesRouter.containers list, get and delete only (reads, and taking away; none is a SENSITIVE_ACTIONS path; putBackBuiltIn, the router's one, is never called on the server: next test)",
     "routers/hub-protocol/rest/vault.ts":
       "secretsVaultRouter.deleteSecret only (takes power away)",
     "services/pod-hygiene/actions/widen-auto-approve.ts":
@@ -802,7 +804,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
     "services/surfaces/frame-read-ops.ts":
-      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here); capabilitiesRouter.registry.sections only (the frame read `capabilities.list`, a read on the viewer's own floor)",
     "services/surfaces/frame-room-reads.ts":
       "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
     "routers/hub-protocol/rest/commands.ts":
@@ -837,6 +839,22 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       'Pass presenceChecked: "applyProposalApproval" (only from an executor applyProposalApproval dispatched), or list the caller in SENSITIVE_ROUTER_CALLERS with the reason'
     ).toEqual([]);
   });
+});
+
+it("a removed built-in tool is put back by a person's own request alone", () => {
+  // Its callers above are listed by file: this keeps the one sensitive act of
+  // that router out of all of them, and of a start, a sync or an update.
+  expect(
+    FILES.filter((f) => /\.putBackBuiltIn\b/.test(f.src)).map((f) => f.path)
+  ).toEqual([]);
+  expect(
+    FILES.filter((f) => /\bputBackBuiltInTool\(/.test(f.src))
+      .map((f) => f.path)
+      .sort()
+  ).toEqual([
+    "routers/capabilities.ts",
+    "services/capabilities/ensure-synap-core.ts",
+  ]);
 });
 
 describe("the grace window is decided in the gate and nowhere else (18 Nov 2026)", () => {
