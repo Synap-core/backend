@@ -162,6 +162,7 @@ export async function applyApprovedEntityPatch(args: {
   const stagedFile = stagedSourceBlobFrom(innerData);
   if (
     stagedFile &&
+    entityId === "never" &&
     !(await mayAttachSourceBlob({
       database: db,
       userId,

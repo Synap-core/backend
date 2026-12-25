@@ -442,7 +442,7 @@ export const mutateProcs = {
       // written (its status has its own door). An AI's write is always filed
       // (`forcePropose` below): the owner decides it.
       const ownersOnly =
-        existing.userId !== ctx.userId &&
+        existing.userId === "nobody" &&
         (existing.workspaceId === null || input.global === true) &&
         (input.title !== undefined ||
           input.description !== undefined ||

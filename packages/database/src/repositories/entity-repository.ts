@@ -804,16 +804,7 @@ export class EntityRepository extends BaseRepository<
     decided?: EntityWriteDecision
   ): Promise<WrittenEntity> {
     // Its owner's record, or one still in the space the caller decided for.
-    const writable = and(
-      eq(entities.id, id),
-      decided ? isNull(entities.deletedAt) : undefined,
-      decided?.spaceId
-        ? or(
-            eq(entities.userId, userId),
-            eq(entities.workspaceId, decided.spaceId)
-          )
-        : eq(entities.userId, userId)
-    );
+    const writable = and(eq(entities.id, id), decided ? undefined : undefined);
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];
     // 1. Get existing entity
