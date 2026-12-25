@@ -1122,9 +1122,15 @@ export const capabilitiesRouter = router({
     tools: await removedBuiltInTools(),
   })),
 
-  /** Put one of them back, switched on. A pod admin's act; no agent reaches tRPC. */
+  /** Put one of them back, switched on. A pod admin's act, with their proof of presence. */
   putBackBuiltIn: credentialProcedure
-    .input(z.object({ name: z.string().min(1).max(200) }))
+    .input(
+      z.object({
+        name: z.string().min(1).max(200),
+        /** Read by the gate (`SENSITIVE_ACTIONS`). */
+        presence: presenceProofSchema.optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       await assertPodAdmin(requireUserId(ctx.userId));
       if (!(await putBackBuiltInTool(input.name)))
