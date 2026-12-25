@@ -51,10 +51,11 @@ import {
 } from "@synap/database";
 import type { LinkEndpointType } from "@synap/database/schema";
 import type { Context } from "../context.js";
-import type {
-  MaterializeResult,
-  PlanCallers,
-  PlanCompensationReport,
+import {
+  linkRemovalId,
+  type MaterializeResult,
+  type PlanCallers,
+  type PlanCompensationReport,
 } from "./materialize-composite.js";
 
 /** Why a re-plan releases a blocker it no longer lists (L5). */
@@ -611,7 +612,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
       const restoredLinks: string[] = [];
       for (const r of applied.linkRemovals ?? []) {
         if (!r.removed) continue;
-        const key = `${r.fromSessionId}>${r.toKind}:${r.toId}`;
+        const key = linkRemovalId(r);
         try {
           if (r.toKind === "session") {
             const { addSessionBlocker } =

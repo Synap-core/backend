@@ -40,6 +40,7 @@ import {
   listPendingKeyRequests,
   podAdminCheck,
 } from "../access-requests.js";
+import { listGuidesOff } from "../../capabilities/guides-left-off.js";
 import { listBrokenConnections } from "../broken-connections.js";
 import { readClusterSessions } from "../cluster-sessions.js";
 import { listConvertibleGoals } from "../convertible-goals.js";
@@ -212,21 +213,31 @@ const COMPUTE: Record<PersonFamily, (userId: string) => Promise<Computed>> = {
     const ctx = await personContext(userId);
     const reader = { userId, roster: rosterReadFor(ctx) };
     const isAdmin = podAdminCheck(userId);
-    const [issuers, apps, keys, widen, held, connections, landed, decisions] =
-      await Promise.all([
-        listPendingIssuers({ isAdmin }),
-        listPendingAppRequests({ isAdmin }),
-        listPendingKeyRequests({ personUserId: userId }),
-        listOpenAccessRequestRows({
-          viewerId: userId,
-          isAdmin,
-          limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
-        }),
-        listHeldAgents({ viewerId: userId, isAdmin }),
-        listBrokenConnections({ userId }),
-        listLandedNeedsPerson(reader),
-        listProposedDecisionsPerson({ userId }),
-      ]);
+    const [
+      issuers,
+      apps,
+      keys,
+      widen,
+      held,
+      connections,
+      landed,
+      decisions,
+      guides,
+    ] = await Promise.all([
+      listPendingIssuers({ isAdmin }),
+      listPendingAppRequests({ isAdmin }),
+      listPendingKeyRequests({ personUserId: userId }),
+      listOpenAccessRequestRows({
+        viewerId: userId,
+        isAdmin,
+        limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
+      }),
+      listHeldAgents({ viewerId: userId, isAdmin }),
+      listBrokenConnections({ userId }),
+      listLandedNeedsPerson(reader),
+      listProposedDecisionsPerson({ userId }),
+      listGuidesOff({ userId }),
+    ]);
     return {
       signals: unionNeedsYou({
         ...NOTHING_ELSE,
@@ -238,6 +249,7 @@ const COMPUTE: Record<PersonFamily, (userId: string) => Promise<Computed>> = {
           held: held.rows,
           connections: connections.rows,
           landed: [...landed.rows, ...decisions.rows],
+          guides,
         },
       }),
     };

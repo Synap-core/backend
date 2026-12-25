@@ -91,12 +91,12 @@ import {
 } from "@synap-core/types/vocabulary";
 import {
   navItem,
-  navLabel,
   navVisibleTo,
   pendingIssuerHref,
   SEARCH_DESTINATION,
   type SearchCategory,
 } from "../../../lib/console-nav";
+import { navWord } from "./copy";
 import { formatRelative } from "../../../lib/format";
 import {
   foundSecondary,
@@ -218,7 +218,7 @@ export function categoryMeta(category: ResultCategory) {
   const dest = SEARCH_DESTINATION[category];
   return {
     label: dest.label,
-    tab: navLabel(dest.nav),
+    tab: navWord(dest.nav),
     Icon: CATEGORY_ICON[category],
   };
 }

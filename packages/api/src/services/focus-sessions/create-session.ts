@@ -44,6 +44,7 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
+import { findStandingSession } from "./standing-sessions.js";
 import { createLogger } from "@synap-core/core";
 import {
   getAgentFocusProjectId,
@@ -131,8 +132,11 @@ import {
   missingParamsRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
 import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import {
@@ -474,6 +478,18 @@ export interface CreateFocusSessionParams {
    * lock alone does not serialize them). Ignored without `trackId`.
    */
   oneOpenPerStage?: boolean;
+  /**
+   * ONE open session per (user, clientKey): inside the insert transaction, take
+   * an advisory lock, re-read the open session carrying that key and return it
+   * as `deduped` instead of inserting (the Pod care session,
+   * `standing-sessions.ts`). Ignored without `clientKey`.
+   */
+  oneOpenPerClientKey?: boolean;
+  /**
+   * INTERNAL ONLY — `metadata.standing` (server-owned), stamped at birth: the
+   * session stays open and no sweep ends it. No public door declares it.
+   */
+  standing?: "pod-care";
   /**
    * Binary acceptance criteria — the definition of done (`focus_sessions.
    * criteria`, Lane B's contract). Validated with the shared write schema; at
@@ -1306,6 +1322,19 @@ export async function createFocusSession(
         { code: "BAD_REQUEST" }
       );
     }
+    // A goal or title that still reads `{input}` is a run that starts on a
+    // placeholder: refused too, naming the input (the missing-value rule above
+    // is about the VALUE, this one about the TEXT the run reads).
+    const unfilled = unfilledPlaceholders(
+      [goal, title],
+      readPlaybookParams(playbook.params)
+    );
+    if (unfilled.length > 0) {
+      throw Object.assign(
+        new Error(unfilledPlaceholderRefusal(unfilled, playbook.name)),
+        { code: "BAD_REQUEST" }
+      );
+    }
   }
 
   const perm = await checkPermissionOrPropose({
@@ -1503,6 +1532,17 @@ export async function createFocusSession(
         trackId,
         trackStage,
         userId,
+        tx as unknown as typeof db
+      );
+      if (open) return { deduped: open, session: undefined };
+    }
+    if (params.oneOpenPerClientKey && clientKey) {
+      await tx.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${`client-key-session|${userId}|${clientKey}`}))`
+      );
+      const open = await findStandingSession(
+        userId,
+        clientKey,
         tx as unknown as typeof db
       );
       if (open) return { deduped: open, session: undefined };
@@ -1718,6 +1758,7 @@ export async function createFocusSession(
           // The role the agents it starts handed to wear (`handedRole`).
           ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
+          ...(params.standing ? { standing: params.standing } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
           ...(title ? titleSourcePatch(agentUserId ? "agent" : "human") : {}),
@@ -2052,6 +2093,21 @@ export async function createFocusSession(
   // is the floor if this enqueue drops. An ADOPTED session is a start too: the
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
+
+  // The inputs a playbook start used that nobody gave (a declared default, a
+  // value its subject holds): one plain line in the room, never a question.
+  if (playbook && playbookFill) {
+    await announceRunInputs({
+      session: {
+        id: sessionOut.id,
+        userId,
+        channelId: sessionOut.channelId ?? null,
+      },
+      declared: readPlaybookParams(playbook.params),
+      supplied: params.params,
+      fill: playbookFill,
+    });
+  }
 
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy

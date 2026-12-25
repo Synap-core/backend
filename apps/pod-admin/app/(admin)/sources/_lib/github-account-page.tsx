@@ -39,7 +39,8 @@ import {
 } from "@heroui/react";
 import { GitPullRequest, MoreHorizontal } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
@@ -203,7 +204,7 @@ export function GithubAccountView({
           </Dropdown>
         ),
         breadcrumb: [
-          { label: navLabel("sources"), href: navHref("sources") },
+          { label: navWord("sources"), href: navHref("sources") },
           ...(serviceCrumb ? [serviceCrumb] : []),
           { label: row.name },
         ],

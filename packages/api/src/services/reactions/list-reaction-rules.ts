@@ -186,6 +186,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":
       return "moves its goal on, if it was part of one: the next run or a retry is proposed";
+    case "bind_session":
+      return "is filed in your Pod care session, if it has no session yet";
     case "converge_asks":
       return "has its questions shown and kept current in its room";
   }

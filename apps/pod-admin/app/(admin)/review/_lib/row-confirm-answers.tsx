@@ -49,9 +49,7 @@ export function RowConfirmAnswers({
       addToast({
         color: "default",
         title:
-          refusal.kind === "ask_changed"
-            ? ASK_COPY.askChanged
-            : ASK_COPY.movedOn,
+          refusal.kind === "ask_changed" ? refusal.message : ASK_COPY.movedOn,
       });
       refreshAfterAnswer(utils, slot.sessionId);
     },

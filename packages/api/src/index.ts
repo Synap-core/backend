@@ -129,10 +129,6 @@ export {
   type CapabilityReconcileEntry,
   type CapabilityUpdateHold,
 } from "./services/capabilities/reconcile-capabilities-to-templates.js";
-export {
-  notifyCapabilityUpdatesAvailable,
-  CAPABILITY_UPDATE_GROUP_KEY,
-} from "./services/capabilities/notify-capability-updates.js";
 // What waits for a space's owner: told once per version, closed when settled.
 export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
@@ -744,6 +740,10 @@ export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
 export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
+// Exported for @synap/database's `registerProposalSessionBinder` slot.
+export { bindProposalToStandingSession } from "./services/proposals/proposal-session-binder.js";
+// The boot backfill of pending proposals filed before they bound a session.
+export { bindLegacyPendingProposals } from "./services/proposals/bind-legacy-pending-proposals.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review

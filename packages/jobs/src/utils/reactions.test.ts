@@ -132,6 +132,11 @@ describe("the built-in rules", () => {
         95,
       ],
       [
+        "builtin:proposal-joins-pod-care",
+        "A proposal with no session joins your Pod care",
+        95,
+      ],
+      [
         "builtin:room-follows-session",
         "A session that moves keeps its room's questions current",
         96,
@@ -314,6 +319,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:proposal.created.completed",
       "focus_session",
       "playbook_run",
       "proposal",
@@ -409,6 +415,7 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
       "builtin:ended-run-is-graded",
@@ -435,6 +442,7 @@ describe("the one list", () => {
           [BLOCKED_RUN_ASK_REACTION_ID, false],
           [ENDED_ASK_REACTION_ID, false],
           [ENDED_SESSION_MERGED_REACTION_ID, false],
+          ["builtin:proposal-joins-pod-care", false],
           ["builtin:stopped-run-needs-you", false],
         ])
     );
@@ -443,6 +451,10 @@ describe("the one list", () => {
     // Paused, the asks merged into another session's would never settle.
     expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
     expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
+    // Paused, a marked proposal would never get its session.
+    expect(await isReactionEnabled("builtin:proposal-joins-pod-care")).toBe(
       true
     );
     // Any other rule keeps its owner's pause.
@@ -458,6 +470,7 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
       "builtin:ended-run-is-graded",

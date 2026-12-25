@@ -25,7 +25,7 @@ import {
 import { requireUserId } from "./utils/user-scoped.js";
 import type { PresencePass } from "./services/presence/pass.js";
 import { createLogger } from "@synap-core/core";
-import { db, eq, and } from "@synap/database";
+import { db, eq, and, PropertyValidationError } from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import { listMemberWorkspaces } from "./utils/workspace-membership.js";
 import { isPodAdmin } from "./utils/workspace-role.js";
@@ -40,6 +40,7 @@ import {
   statusCodeToTRPCCode,
 } from "./utils/error-mappers.js";
 import { isSetupRequiredLike } from "./services/proposals/setup-required-error.js";
+import { recordStateWaits } from "./services/package-updates/state-waits-record.js";
 import { auditLogMiddleware } from "./middleware/audit-log.js";
 import { readOnlyGuardMiddleware } from "./middleware/read-only-guard.js";
 import { attentionShare } from "./services/signals/attention-share.js";
@@ -49,6 +50,59 @@ import {
 } from "./access/guest-containment.js";
 
 const logger = createLogger({ module: "trpc" });
+
+/**
+ * A database domain error as the tRPC answer, plus, for a write refused
+ * because its value is not an option of its field: when an update of the
+ * space's template adds that option, the sentence that says so, with where to
+ * accept it, and `reasonCode` `STATE_WAITS_FOR_UPDATE`. The ONE place write
+ * refusals become an answer: Hub REST doors that call a procedure pass through
+ * here too. A lookup that fails keeps the plain message (logged there).
+ */
+async function mapDbError(
+  error: Error,
+  ctx: { userId?: string | null }
+): Promise<TRPCError> {
+  const mapped = mapDbErrorToTRPC(error);
+  if (!(error instanceof PropertyValidationError)) return mapped;
+  if (error.refusedOptions.length === 0) return mapped;
+  try {
+    // Loaded here, not at the top: the lookup reaches the whole template and
+    // events side, which no other door of this file needs to load. Inside the
+    // try: a load that fails keeps the plain refusal.
+    const { STATE_WAITS_FOR_UPDATE, stateWaitsHint } =
+      await import("./services/package-updates/state-waits.js");
+    // Already said (a nested door mapped it first): never say it twice.
+    if (
+      (error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE
+    )
+      return mapped;
+    const hint = await stateWaitsHint({
+      userId: ctx.userId,
+      workspaceId: error.workspaceId,
+      profileId: error.profileId,
+      refused: error.refusedOptions,
+    });
+    if (!hint) return mapped;
+    // The ORIGINAL error stays the cause (capture and the Hub doors check its
+    // type): the sentence, the code and the link are added to it.
+    const message = `${mapped.message}. ${hint.sentence}`;
+    error.message = message;
+    Object.assign(error, {
+      reasonCode: STATE_WAITS_FOR_UPDATE,
+      ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
+    });
+    recordStateWaits({
+      message,
+      code: STATE_WAITS_FOR_UPDATE,
+      ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
+    });
+    return new TRPCError({ code: mapped.code, message, cause: error });
+  } catch (err) {
+    logger.warn({ err }, "Could not say that an update adds the refused state");
+    return mapped;
+  }
+}
 
 /**
  * Base error-catching middleware.
@@ -78,7 +132,7 @@ const logger = createLogger({ module: "trpc" });
  * Exported so the error-shape seam can be exercised end-to-end without a db or
  * a full server (see `__tests__/setup-required-trpc.test.ts`).
  */
-export const errorCatchingMiddleware = t.middleware(async ({ next }) => {
+export const errorCatchingMiddleware = t.middleware(async ({ next, ctx }) => {
   try {
     const result = await next();
 
@@ -109,7 +163,7 @@ export const errorCatchingMiddleware = t.middleware(async ({ next }) => {
           cause,
         });
       }
-      if (isDbDomainError(cause)) throw mapDbErrorToTRPC(cause);
+      if (isDbDomainError(cause)) throw await mapDbError(cause, ctx);
       // A service's coded refusal (`Object.assign(new Error(msg), { code:
       // "BAD_REQUEST" })`), shared with the Hub REST and MCP doors that read
       // `err.code` themselves: keep its code and its sentence here too.
@@ -138,7 +192,7 @@ export const errorCatchingMiddleware = t.middleware(async ({ next }) => {
 
     // @synap/database domain exceptions (ProfileNotFoundError, etc.)
     if (isDbDomainError(error)) {
-      throw mapDbErrorToTRPC(error);
+      throw await mapDbError(error, ctx);
     }
 
     if (isCodedRefusal(error)) {

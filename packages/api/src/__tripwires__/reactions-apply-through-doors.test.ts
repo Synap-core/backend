@@ -101,6 +101,9 @@ const DOORS = [
   "writeClosingReport",
   // The goal loop: the session start, notification and capture-graph doors.
   "runGoalLoopFor",
+  // A proposal's late session: the insert door's own second step, which
+  // writes only a row still marked and unbound.
+  "bindPendingProposalSession",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];
