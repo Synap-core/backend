@@ -1,0 +1,363 @@
+/**
+ * WHAT A RUN CAN TOUCH, declared: for every kind of start and every kind of
+ * step, where its content can come from, so `run-content.ts` can PROVE that a
+ * reader may read all of it.
+ *
+ * The rule is turned around on purpose: nothing here lists what is private. A
+ * kind declares what it can hold; one that declares nothing, or something that
+ * cannot be checked, is `undeclared` and shown to nobody but the person whose
+ * rights the run used. A new kind of step does not compile without a line here,
+ * and `__tripwires__/run-content-one-door.test.ts` holds the lists against the
+ * executor's own.
+ */
+import type {
+  Automation,
+  AutomationNode,
+  OutputNodeDef,
+} from "@synap/database/schema";
+import {
+  automationRuns,
+  channels,
+  documents,
+  entities,
+  entityFacets,
+  focusSessions,
+  links,
+  playbookRuns,
+  projects,
+  projectTracks,
+  proposals,
+  relations,
+  views,
+} from "@synap/database/schema";
+import {
+  CONTENT_NOT_SHOWN,
+  RUN_REASON_CODES,
+} from "@synap/jobs/utils/run-error-shown.js";
+
+/** The tables a reader's right to a record is asked in. */
+export const RECORD_TABLES = [
+  entities,
+  entityFacets,
+  documents,
+  channels,
+  proposals,
+  focusSessions,
+  playbookRuns,
+  automationRuns,
+  projects,
+  projectTracks,
+  views,
+  relations,
+  links,
+] as const;
+export type RecordTable = (typeof RECORD_TABLES)[number];
+
+/** A record that must exist and be readable. */
+export interface Needed {
+  table: RecordTable;
+  id: string;
+}
+
+/** The records some content is made of; null = it cannot be told, so not shown. */
+export type Records = Needed[] | null;
+
+const object = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+
+/** One record per item of a list; an item without its id cannot be told. */
+function each(
+  list: unknown,
+  table: RecordTable,
+  idOf: (item: Record<string, unknown>) => unknown = (i) => i.id
+): Records {
+  if (!Array.isArray(list)) return null;
+  const out: Needed[] = [];
+  for (const item of list) {
+    const id = idOf(object(item));
+    if (typeof id !== "string") return null;
+    out.push({ table, id });
+  }
+  return out;
+}
+const all = (...parts: Records[]): Records =>
+  parts.some((p) => p === null) ? null : parts.flatMap((p) => p!);
+
+// ── Steps ───────────────────────────────────────────────────────────────────
+
+/**
+ * - `given`: only what the run gave it: what started it and the steps before.
+ * - `reads`: records it names one by one; `records` finds them in its answer.
+ * - `body`: a loop: each step of its body, judged as its own kind.
+ * - `undeclared`: anything else: an AI's words, an outside system's answer,
+ *   another run's result.
+ */
+export type StepTouches =
+  | "given"
+  | "body"
+  | "undeclared"
+  | { records: (output: Record<string, unknown>) => Records };
+
+export const STEP_TOUCHES: Record<
+  AutomationNode["type"],
+  StepTouches | "by_output"
+> = {
+  trigger: "given",
+  condition: "given",
+  switch: "given",
+  transform: "given",
+  guard: "given",
+  compute: "given",
+  select: "given",
+  delay: "given",
+  claim: "given",
+  // Starts or files something from what it was given; the ids it answers with
+  // are looked up like every id.
+  playbook_run: "given",
+  query: { records: (o) => each(o.entities, entities) },
+  entity_read: { records: (o) => each([o.entity], entities) },
+  related_entities: {
+    records: (o) =>
+      all(each(o.entities, entities), each(o.relations, relations)),
+  },
+  messages_query: {
+    records: (o) =>
+      all(
+        Array.isArray(o.messages) &&
+          (o.messages.length === 0 || typeof o.channelId === "string")
+          ? typeof o.channelId === "string"
+            ? [{ table: channels, id: o.channelId }]
+            : []
+          : each(o.messages, channels, (m) => object(m.source).channelId),
+        o.channels === undefined ? [] : each(o.channels, channels),
+        o.documents === undefined
+          ? []
+          : all(
+              each(o.documents, documents, (d) => d.documentId),
+              each(o.documents, entities, (d) => d.entityId)
+            )
+      ),
+  },
+  proposals_query: { records: (o) => each(o.proposals, proposals) },
+  runs_query: {
+    // It gives reason codes only (`runErrorShown`); an answer stored before
+    // that holds error texts, which are other runs' content.
+    records: (o) =>
+      Array.isArray(o.runs) &&
+      o.runs.every((r) => {
+        const run = object(r);
+        const steps = Array.isArray(run.steps) ? run.steps : [];
+        return [run.error, ...steps.map((s) => object(s).errorMessage)].every(
+          (e) =>
+            e === null ||
+            e === undefined ||
+            e === CONTENT_NOT_SHOWN ||
+            RUN_REASON_CODES.has(e as string)
+        );
+      })
+        ? each(o.runs, automationRuns)
+        : null,
+  },
+  loop: "body",
+  output: "by_output",
+  command: "undeclared",
+  skill: "undeclared",
+  capability: "undeclared",
+  fetch: "undeclared",
+  sub_automation: "undeclared",
+};
+
+/** An `output` step, by what it does. */
+export const OUTPUT_TOUCHES: Record<
+  OutputNodeDef["data"]["outputType"],
+  "given" | "undeclared"
+> = {
+  notification: "given",
+  record_observation: "given",
+  entity_create: "given",
+  entity_update: "given",
+  facet_attach: "given",
+  facet_update: "given",
+  facet_detach: "given",
+  relation_create: "given",
+  // It keeps the address and the status, never the answer.
+  webhook: "given",
+  channel_message: "given",
+  session_update: "given",
+  complete_outcome: "given",
+  post_evidence: "given",
+  reevaluate_criterion: "given",
+  set_state: "given",
+  // It looks for records a text names, and says what it found of each.
+  move_named: "undeclared",
+};
+
+/** The automation's saved state: what EARLIER runs left, in no step of this one. */
+const SAVED_STATE = /automation\s*\.\s*state/;
+
+/** What the step `node` can touch, from the flow the run executed. */
+export function touchesOf(node: unknown): StepTouches {
+  const { type, data } = object(node);
+  if (typeof type !== "string" || !Object.hasOwn(STEP_TOUCHES, type))
+    return "undeclared";
+  if (SAVED_STATE.test(JSON.stringify(data ?? {}))) return "undeclared";
+  const declared = STEP_TOUCHES[type as AutomationNode["type"]];
+  if (declared !== "by_output") return declared;
+  const does = object(data).outputType;
+  return typeof does === "string" && Object.hasOwn(OUTPUT_TOUCHES, does)
+    ? OUTPUT_TOUCHES[does as keyof typeof OUTPUT_TOUCHES]
+    : "undeclared";
+}
+
+/** The records `output` is made of, or null when `node` cannot be told. */
+export function recordsOfStep(
+  node: unknown,
+  output: unknown,
+  nodeById: ReadonlyMap<string, unknown>
+): Records {
+  const touches = touchesOf(node);
+  if (touches === "undeclared") return null;
+  if (touches === "given") return [];
+  const o = object(output);
+  // It stopped before it had anything: its error is about what it was given.
+  if (Object.keys(o).length === 0) return [];
+  if (touches !== "body") return touches.records(o);
+  if (!Array.isArray(o.results)) return null;
+  return all(
+    ...o.results.map((r): Records => {
+      const { nodeId, output: answer } = object(r);
+      const child = nodeById.get(String(nodeId));
+      // A loop in a loop does not run; never follow one.
+      return touchesOf(child) === "body"
+        ? null
+        : recordsOfStep(child, answer, nodeById);
+    })
+  );
+}
+
+// ── What started it ─────────────────────────────────────────────────────────
+
+/**
+ * An event, by its family (`<family>.<action>…`): the record it is about and
+ * where it names it; `none` = the pod's own report that holds no one's words.
+ * A family that is not here is undeclared.
+ */
+export const EVENT_TOUCHES: Readonly<
+  Record<
+    string,
+    | "none"
+    | {
+        table: RecordTable;
+        at: "subjectId" | "entityId" | "channelId" | "sessionId";
+      }
+  >
+> = {
+  entity: { table: entities, at: "subjectId" },
+  entity_facet: { table: entities, at: "entityId" },
+  document: { table: documents, at: "subjectId" },
+  relation: { table: relations, at: "subjectId" },
+  link: { table: links, at: "subjectId" },
+  view: { table: views, at: "subjectId" },
+  project: { table: projects, at: "subjectId" },
+  track: { table: projectTracks, at: "subjectId" },
+  proposal: { table: proposals, at: "subjectId" },
+  playbook_run: { table: playbookRuns, at: "subjectId" },
+  focus_session: { table: focusSessions, at: "subjectId" },
+  // Its id is `<session id>/<slot key>`.
+  slot: { table: focusSessions, at: "sessionId" },
+  channel_message: { table: channels, at: "channelId" },
+  external_message: { table: channels, at: "channelId" },
+  message: { table: channels, at: "channelId" },
+  // Provider, counts and ids of a sync.
+  connection_sync: "none",
+  connector_sync: "none",
+};
+
+/**
+ * Families left undeclared on purpose: a person's own, what somebody typed, or
+ * what an outside system sent. Listed so that a new family is a decision.
+ */
+export const UNDECLARED_EVENTS: ReadonlySet<string> = new Set([
+  "access_request",
+  "apiKey",
+  "capture",
+  "command",
+  "external_webhook",
+  "feed",
+  "hydration",
+  "inbox_item",
+  "messaging_account",
+  "notification",
+  "proactive",
+  "role",
+  "skill",
+  "template",
+  "tool",
+  "user",
+  "workspace",
+]);
+
+/**
+ * Every kind of start. A set = the only keys the pod itself writes for it:
+ * with any other key, somebody typed something in and it cannot be told.
+ * (A run another run started carries what its author mapped: no `type`.)
+ */
+export const START_TOUCHES: Readonly<
+  Record<
+    Automation["triggerType"] | "reaction",
+    ReadonlySet<string> | "by_event" | "undeclared"
+  >
+> = {
+  event: "by_event",
+  // The body an outside system sent.
+  webhook: "undeclared",
+  cron: new Set(["type", "expression", "scheduledAt"]),
+  // `entityId` is looked up like every id; anything else was typed in.
+  manual: new Set(["type", "triggeredBy", "timestamp", "entityId"]),
+  reaction: new Set([
+    "type",
+    "reactionId",
+    "transitionId",
+    "subjectType",
+    "subjectId",
+    "fact",
+    "from",
+    "to",
+    "userId",
+    "timestamp",
+  ]),
+};
+
+/** The records a run's start is made of; null = it cannot be told. */
+export function recordsOfStart(payload: unknown): Records {
+  const p = object(payload);
+  const keys = Object.keys(p);
+  if (keys.length === 0) return [];
+  let family: unknown;
+  if (typeof p.eventType === "string") family = p.eventType.split(".")[0];
+  else {
+    const known =
+      typeof p.type === "string" && Object.hasOwn(START_TOUCHES, p.type)
+        ? START_TOUCHES[p.type as keyof typeof START_TOUCHES]
+        : null;
+    if (!(known instanceof Set) || keys.some((k) => !known.has(k))) return null;
+    if (p.type !== "reaction") return [];
+    family = p.subjectType;
+  }
+  const touches =
+    typeof family === "string" && Object.hasOwn(EVENT_TOUCHES, family)
+      ? EVENT_TOUCHES[family]!
+      : null;
+  if (touches === null) return null;
+  if (touches === "none") return [];
+  const data = object(p.data);
+  const id = {
+    subjectId: p.subjectId,
+    entityId: data.entityId,
+    channelId: data.channelId,
+    sessionId: String(p.subjectId ?? "").split("/")[0],
+  }[touches.at];
+  return typeof id === "string" && id ? [{ table: touches.table, id }] : null;
+}
