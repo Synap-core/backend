@@ -112,6 +112,13 @@ export function buildLearnedSection(metadata: unknown): string {
 }
 
 /**
+ * Dated on purpose: the sentence stays on the session, and a person may have
+ * moved the record since. It never says where the record stands NOW.
+ */
+export const STANDING_LEAD =
+  "When this run last tried to move its record (read where it stands now before you act on this):";
+
+/**
  * THE renderer. Sections, in order, each omitted when empty: the context
  * skill ("how to run this playbook"), the rules this playbook follows (the
  * rendered guidance section, {@link loadMethodGuidance}), what earlier runs
@@ -135,7 +142,7 @@ export function renderPlaybookMethod(input: {
     input.learned?.trim() ?? "",
     input.body ?? "",
     input.stage ? buildStageSection(input.stage) : "",
-    input.standing ? `About its record: ${input.standing}` : "",
+    input.standing ? `${STANDING_LEAD} ${input.standing}` : "",
   ]
     .filter((s) => s.length > 0)
     .join("\n\n");

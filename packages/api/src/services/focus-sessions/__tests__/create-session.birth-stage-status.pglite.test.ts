@@ -154,6 +154,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { createFocusSession } from "../create-session.js";
 import {
   loadBoundPlaybookMethod,
+  STANDING_LEAD,
   loadStartStanding,
   renderPlaybookMethod,
 } from "../../playbooks/playbook-method.js";
@@ -395,7 +396,7 @@ describe("a session birth never reopens a done or lost subject", () => {
         });
         expect(method).toMatchObject({ status: "ok" });
         expect((method as { text: string }).text).toContain(
-          `About its record: ${say}`
+          `${STANDING_LEAD} ${say}`
         );
       });
 
@@ -419,7 +420,7 @@ describe("the kickoff says where the subject stood", () => {
     const without = renderPlaybookMethod({ stage });
     expect(renderPlaybookMethod({ stage, standing: null })).toBe(without);
     expect(renderPlaybookMethod({ stage, standing: "It is paid." })).toBe(
-      `${without}\n\nAbout its record: It is paid.`
+      `${without}\n\n${STANDING_LEAD} It is paid.`
     );
   });
 });
