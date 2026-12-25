@@ -30,8 +30,15 @@ vi.mock("@synap/storage", () => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import {
+  and,
+  eq,
+  focusSessions,
+  SESSION_ROOM_CONTEXT_TYPE,
+} from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { sessionReadableWhere } from "../../../access/session-visibility.js";
 import { otherGradeReaders } from "./grade-readers.js";
 import {
   buildJudgeMaterial,
@@ -79,8 +86,8 @@ beforeAll(async () => {
     );
   await q(
     `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id)
-     values ($1, $2, $3, 'thread', 'workspace', 'active', 'room', 'session', $4)`,
-    [ROOM, OLIVE, CRM, SESSION]
+     values ($1, $2, $3, 'thread', 'workspace', 'active', 'room', $5, $4)`,
+    [ROOM, OLIVE, CRM, SESSION, SESSION_ROOM_CONTEXT_TYPE]
   );
   await q(
     `insert into project_tracks (id, user_id, name) values ($1, $2, 'Sign the first clients')`,
@@ -177,6 +184,20 @@ beforeEach(async () => {
   await seat(OLIVE);
 });
 
+/** Can this person open the session, at the pod's own read door for people? */
+const reads = async (userId: string): Promise<boolean> =>
+  (
+    await (h.db as ReturnType<typeof drizzle>)
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, SESSION),
+          sessionReadableWhere({ userId, roster: true })
+        )
+      )
+  ).length === 1;
+
 /** The whole material as the judge gets it, and who else reads its reason. */
 const shown = async (trackId: string | null = null) => {
   const readers = await otherGradeReaders({
@@ -221,6 +242,8 @@ const PRIVATE = [
 describe("the judge is shown what every reader of the grade may open", () => {
   it("nobody else on the session: everything, also when others share its space", async () => {
     await member(BEN, CRM);
+    // Sharing the space is no seat: Ben cannot open the session.
+    expect(await reads(BEN)).toBe(false);
     const { readers, text } = await shown();
     expect(readers).toEqual([]);
     for (const word of PRIVATE) expect(text).toContain(word);
@@ -230,6 +253,8 @@ describe("the judge is shown what every reader of the grade may open", () => {
   it("somebody on its roster who cannot open a thing: not it, not its name, and no fail for it", async () => {
     await member(BEN, CRM);
     await seat(BEN);
+    // A seat that counts for nothing would prove nothing below.
+    expect(await reads(BEN)).toBe(true);
     const { readers, produced, text } = await shown();
     expect(readers).toEqual([BEN]);
     for (const word of PRIVATE) expect(text).not.toContain(word);
@@ -252,7 +277,9 @@ describe("the judge is shown what every reader of the grade may open", () => {
     await member(BEN, CRM);
     await member(BEN, FINANCE);
     await seat(BEN);
-    const { text } = await shown();
+    expect(await reads(BEN)).toBe(true);
+    const { readers, text } = await shown();
+    expect(readers).toEqual([BEN]);
     for (const word of [
       "FAR-INVOICE",
       "FR76",
@@ -270,6 +297,7 @@ describe("the judge is shown what every reader of the grade may open", () => {
       `insert into track_participants (track_id, principal_kind, principal_id, role) values ($1, 'person', $2, 'judge')`,
       [GOAL, JUDGE]
     );
+    expect(await reads(JUDGE)).toBe(false);
     expect((await shown()).readers).toEqual([]);
     const { readers, text } = await shown(GOAL);
     expect(readers).toEqual([JUDGE]);
