@@ -143,7 +143,8 @@ beforeAll(async () => {
       [ADMIN, "admin"],
       [EDITOR, "editor"],
       [EDITOR_2, "editor"],
-      [VIEWER, "viewer"],
+      // A viewer where the record is kept, an editor where it may go.
+      [VIEWER, ws === MONEY ? "viewer" : "editor"],
       [MAKER, "viewer"],
     ])
       await q(
@@ -197,6 +198,8 @@ type Entities = ReturnType<typeof entitiesRouter.createCaller>;
 /** What one act is asked with, and how the record shows it happened. */
 interface Act {
   trashed?: boolean;
+  /** Who asks: a viewer, unless the door wants somebody who writes there. */
+  asker?: string;
   ask: (records: Entities, id: string, ctx: never) => Promise<unknown>;
   happened: (id: string) => Promise<unknown>;
 }
@@ -242,6 +245,7 @@ const ACTS: Record<string, Act> = {
       ),
   },
   unlink: {
+    asker: EDITOR,
     ask: async (_records, id, ctx) => {
       await q(
         `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
@@ -279,14 +283,15 @@ async function asked(act: Act, person: string, through?: "agent") {
   return { id, proposalId: out.proposalId! };
 }
 
-describe.each(Object.keys(ACTS))("%s, asked by an editor's agent", (name) => {
+describe.each(Object.keys(ACTS))("%s, asked for by a colleague", (name) => {
   const act = ACTS[name]!;
+  const asker = act.asker ?? VIEWER;
 
   it.each([
     ["the owner of the space", OWNER],
     ["an admin of the space", ADMIN],
   ])("happens on the yes of %s, once", async (_who, userId) => {
-    const { id, proposalId } = await asked(act, EDITOR, "agent");
+    const { id, proposalId } = await asked(act, asker);
     const before = (await requestsOn()).length;
     await approve(userId, proposalId);
     expect(await act.happened(id)).toBe(true);
@@ -295,7 +300,7 @@ describe.each(Object.keys(ACTS))("%s, asked by an editor's agent", (name) => {
   });
 
   it("does not happen on the yes of its owner, who only reads the space", async () => {
-    const { id, proposalId } = await asked(act, EDITOR, "agent");
+    const { id, proposalId } = await asked(act, asker);
     await expect(approve(MAKER, proposalId)).rejects.toThrow();
     expect(await act.happened(id)).toBeFalsy();
     expect(await statusOf(proposalId)).toBe("pending");
@@ -303,31 +308,45 @@ describe.each(Object.keys(ACTS))("%s, asked by an editor's agent", (name) => {
 });
 
 describe("a yes to one's own request", () => {
-  const SHORT: Array<[string, string, string, "agent" | undefined]> = [
-    ["an admin's deletion", "delete", ADMIN, undefined],
-    ["an admin's agent's deletion", "delete", ADMIN, "agent"],
-    ["an editor's agent's deletion", "delete", EDITOR, "agent"],
-    ["an editor's deletion", "delete", EDITOR, undefined],
-    ["an admin's agent's unlinking", "unlink", ADMIN, "agent"],
-  ];
-  it.each(SHORT)(
-    "%s stays open for somebody else",
-    async (_what, name, asker, through) => {
-      const act = ACTS[name]!;
-      const { id, proposalId } = await asked(act, asker, through);
-      const before = await requestsOn();
-      // Who else can decide it is said by name.
-      await expect(approve(asker, proposalId)).rejects.toThrow(
-        /stays open for .*Olive.* to decide/
-      );
-      expect(await act.happened(id)).toBeFalsy();
-      expect(await requestsOn()).toEqual(before);
+  it.each([
+    ["an admin's deletion", "delete", ADMIN],
+    ["an editor's deletion", "delete", EDITOR],
+    ["an admin's unlinking", "unlink", ADMIN],
+  ])("%s stays open for somebody else", async (_what, name, asker) => {
+    const act = ACTS[name]!;
+    const { id, proposalId } = await asked(act, asker);
+    const before = await requestsOn();
+    // Who else can decide it is said by name.
+    await expect(approve(asker, proposalId)).rejects.toThrow(
+      /stays open for .*Olive.* to decide/
+    );
+    expect(await act.happened(id)).toBeFalsy();
+    expect(await requestsOn()).toEqual(before);
 
-      await approve(OWNER, proposalId);
-      expect(await act.happened(id)).toBe(true);
-      expect(await statusOf(proposalId)).toBe("approved");
-    }
-  );
+    await approve(OWNER, proposalId);
+    expect(await act.happened(id)).toBe(true);
+    expect(await statusOf(proposalId)).toBe("approved");
+  });
+
+  // What an agent asks is filed in its person's session, and only who reads
+  // that session decides it: so nobody else is named.
+  it.each([
+    ["an admin's agent's deletion", "delete", ADMIN],
+    ["an editor's agent's deletion", "delete", EDITOR],
+    ["an admin's agent's unlinking", "unlink", ADMIN],
+  ])("%s does not happen on that person's yes", async (_what, name, asker) => {
+    const act = ACTS[name]!;
+    const { id, proposalId } = await asked(act, asker, "agent");
+    const before = await requestsOn();
+    const told = await approve(asker, proposalId).then(
+      () => "done",
+      (err: unknown) => String(err)
+    );
+    expect(told).toContain("nobody else can decide it as it stands");
+    expect(told).not.toMatch(/Olive|Ada/);
+    expect(await act.happened(id)).toBeFalsy();
+    expect(await requestsOn()).toEqual(before);
+  });
 
   it("an editor's agent's role is the editor's own to say yes to", async () => {
     const { id, proposalId } = await asked(ACTS.role!, EDITOR, "agent");
@@ -361,7 +380,7 @@ it("somebody who asked and left the space since is told no names", async () => {
 
 it("where any editor may decide, one editor's yes deletes what another asked to delete, never their own", async () => {
   const act = ACTS.delete!;
-  const theirs = await asked(act, EDITOR, "agent");
+  const theirs = await asked(act, EDITOR);
   // By default an editor does not decide.
   await expect(approve(EDITOR_2, theirs.proposalId)).rejects.toThrow();
   expect(await act.happened(theirs.id)).toBe(false);

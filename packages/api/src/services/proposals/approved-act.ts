@@ -21,6 +21,7 @@ const MORE_ACTS = ["view/update", "relation_def/create"];
 const OWN_RULE = ["merge", "purge"];
 
 interface AskedAct {
+  sessionId: string | null;
   targetType: string;
   targetId: string;
   proposalType?: string | null;
@@ -41,18 +42,22 @@ async function askedBy(proposal: AskedAct, userId: string): Promise<boolean> {
   );
 }
 
-/** Who else can decide it: the owners and admins of the space, by name. */
+/**
+ * Who else can really decide this request, by name: the owners and admins of
+ * the space the review ladder admits. Null when it admits none of them. Four
+ * are asked at most; with more there, nobody is named.
+ */
 async function othersWhoDecide(
-  workspaceId: string,
+  proposal: AskedAct & { workspaceId: string },
   userId: string
-): Promise<string> {
+): Promise<string | null> {
   const people = await db
-    .select({ name: users.name })
+    .select({ id: users.id, name: users.name })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(
       and(
-        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.workspaceId, proposal.workspaceId),
         inArray(workspaceMembers.role, [...SPACE_MANAGE_ROLES]),
         ne(users.id, userId),
         eq(users.userType, "human")
@@ -60,8 +65,21 @@ async function othersWhoDecide(
     )
     .orderBy(users.name)
     .limit(4);
-  const names = people.flatMap((p) => (p.name?.trim() ? [p.name.trim()] : []));
-  return names.length > 0 && names.length === people.length && names.length < 4
+  const { computeCanReviewApproval } =
+    await import("../../routers/proposals/review-authority.js");
+  const may: typeof people = [];
+  for (const person of people) {
+    const { allowed } = await computeCanReviewApproval({
+      proposal,
+      userId: person.id,
+      roster: true,
+      purpose: "approve",
+    });
+    if (allowed) may.push(person);
+  }
+  if (may.length === 0 && people.length < 4) return null;
+  const names = may.flatMap((p) => (p.name?.trim() ? [p.name.trim()] : []));
+  return may.length > 0 && names.length === may.length && people.length < 4
     ? names.join(" or ")
     : "another owner or admin of this space";
 }
@@ -101,15 +119,27 @@ export async function runApprovedAct<T>(
       action === "update_pack" ? "update" : action
     ),
   });
-  if (!own.allowed && (await askedBy(proposal, userId)))
+  if (!own.allowed && (await askedBy(proposal, userId))) {
+    // People are named to a member of the space only: whoever asked may have
+    // left it since.
+    const others = own.role
+      ? await othersWhoDecide(
+          { ...proposal, workspaceId: proposal.workspaceId },
+          userId
+        )
+      : null;
+    const nothing = "Nothing was changed: the request stays open";
     throw new TRPCError({
       code: "FORBIDDEN",
-      // People are named to a member of the space only: whoever asked may
-      // have left it since.
-      message: own.role
-        ? `You asked for this yourself, and your role here does not let you do it alone. Nothing was changed: the request stays open for ${await othersWhoDecide(proposal.workspaceId, userId)} to decide.`
-        : "Nothing was changed: the request stays open for somebody who may decide it.",
+      message: !own.role
+        ? `${nothing} for somebody who may decide it.`
+        : `You asked for this yourself, and your role here does not let you do it alone. ${
+            others
+              ? `${nothing} for ${others} to decide.`
+              : `${nothing}, but nobody else can decide it as it stands. Somebody whose role allows it can do it directly.`
+          }`,
     });
+  }
 
   const inner = (proposal.data as { data?: { id?: unknown } } | null)?.data;
   return runWithApprovedAct(
