@@ -48,6 +48,7 @@ import { agentConfigsRouter } from "./agent-configs.js";
 import { intelligenceRegistryRouter } from "./intelligence-registry.js";
 import { profilesRouter } from "./profiles.js";
 import { definitionEngineProcedures } from "./workspaces/definition-engine.js";
+import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
 
 const WS = randomUUID();
 const POD = randomUUID();
@@ -252,3 +253,122 @@ it.each([
     expect((await look("owner")).viewId).toBe(saved.viewId);
   }
 );
+
+describe("the view a kind's look points to", () => {
+  const VIEW = randomUUID();
+  const view = (space: string | null, by: string, made?: string) =>
+    q(
+      `insert into views (id, name, type, workspace_id, user_id, config, metadata) values ($1,'Look','bento',$2,$3,'{"the":"look"}',$4)`,
+      [
+        VIEW,
+        space,
+        by,
+        JSON.stringify(made ? { isProfileBento: true, profileSlug: made } : {}),
+      ]
+    );
+  const point = (kind: string) =>
+    q(`update profiles set default_renderers = $2 where id = $1`, [
+      kind,
+      JSON.stringify({ "entity-profile": { kind: "view", viewId: VIEW } }),
+    ]);
+  const read = (who: string, profileSlug = "ticket") =>
+    profilesRouter.createCaller(as(who)).resolveDashboard({ profileSlug });
+  const STANDARD = { viewId: null, config: null, userAuthored: false };
+  const SHOWN = { viewId: VIEW, config: { the: "look" } };
+
+  it.each([
+    ["somebody's personal view", null, undefined],
+    ["a view of a space they are not in", POD, undefined],
+    ["the look a space they are not in made for its own", POD, "ticket"],
+  ])("%s: the standard look", async (_what, space, made) => {
+    await view(space, "outsider", made);
+    await point(KIND);
+    for (const who of ["viewer", "admin"])
+      expect(await read(who)).toEqual(STANDARD);
+  });
+
+  it("a view of the space: shown to everybody in it", async () => {
+    await view(WS, "owner");
+    await point(KIND);
+    for (const who of ["viewer", "admin"])
+      expect(await read(who)).toMatchObject(SHOWN);
+  });
+
+  it("the look made for a kind every space reads: shown to everybody", async () => {
+    await view(null, "outsider", "everywhere");
+    await point(POD_KIND);
+    expect(await read("viewer", "everywhere")).toMatchObject(SHOWN);
+  });
+
+  it("the look of a kind of no space is made for no space", async () => {
+    await q(`update profiles set entity_scope = 'workspace' where id = $1`, [
+      POD_KIND,
+    ]);
+    const saved = await look("pod-admin", {}, "everywhere");
+    expect(
+      await q(`select workspace_id from views where id = $1`, [saved.viewId])
+    ).toEqual([{ workspace_id: null }]);
+    expect(await read("viewer", "everywhere")).toMatchObject({
+      viewId: saved.viewId,
+    });
+  });
+
+  const ref = { kind: "view" as const, viewId: VIEW };
+  const DOORS_THAT_POINT = {
+    "the kind's own settings": (who: string) =>
+      profilesRouter
+        .createCaller(as(who))
+        .update({ id: KIND, defaultDashboardRenderer: ref }),
+    "the look of the kind in a space": (who: string) =>
+      setProfileRenderer({
+        userId: who,
+        workspaceId: WS,
+        profileSlug: "ticket",
+        slot: "dashboard",
+        ref,
+        scope: "workspace",
+      }),
+  };
+  const pointed = async () => ({
+    kinds: await q(`select id, default_renderers from profiles order by id`),
+    bindings: await q(`select ref from renderer_bindings`),
+    settings: await q(`select settings from workspaces order by id`),
+  });
+
+  describe.each(Object.entries(DOORS_THAT_POINT))("%s", (_door, set) => {
+    beforeEach(() => q(`delete from renderer_bindings`));
+
+    it.each([
+      ["somebody's personal view", null],
+      ["a view of a space they are not in", POD],
+    ])("%s: refused, and nothing changed", async (_what, space) => {
+      await view(space, "outsider");
+      const before = await pointed();
+      await expect(set("owner")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await pointed()).toEqual(before);
+    });
+
+    it("a view that is not there: the same answer", async () => {
+      await expect(set("owner")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: "View not found. Nothing was changed.",
+      });
+    });
+
+    it("a view they may read: done, and shown", async () => {
+      await view(WS, "editor");
+      await set("owner");
+      expect(await read("viewer")).toMatchObject(SHOWN);
+    });
+  });
+
+  it("the kind's settings, saved with the look it had: nothing is asked about it", async () => {
+    await view(POD, "outsider");
+    await point(KIND);
+    const saved = await DOORS_THAT_POINT["the kind's own settings"]("owner");
+    expect(saved).toBeTruthy();
+    expect(await read("owner")).toEqual(STANDARD);
+  });
+});

@@ -58,6 +58,11 @@ import {
 import { withKindRelevance } from "../services/profiles/space-relevance.js";
 import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
 import {
+  assertMayPointAtView,
+  madeAsLookOf,
+  mayReadLook,
+} from "../services/profiles/kind-look.js";
+import {
   assertRendererBindingTarget,
   assertRendererTargetVisible,
 } from "../services/renderers/renderer-target-checks.js";
@@ -243,14 +248,7 @@ async function mayWriteLook(
   }
 ): Promise<boolean> {
   if (view.workspaceId === null) {
-    const made = view.metadata as {
-      isProfileBento?: boolean;
-      profileSlug?: string;
-    } | null;
-    return (
-      view.userId === at.userId ||
-      (made?.isProfileBento === true && made.profileSlug === at.slug)
-    );
+    return view.userId === at.userId || madeAsLookOf(view, at.slug);
   }
   if (view.workspaceId === at.profile.workspaceId) return true;
   try {
@@ -1295,6 +1293,17 @@ export const profilesRouter = router({
       for (const [field, contentKind] of RENDERER_INPUT_TO_CONTENT_KIND) {
         const ref = input[field];
         if (ref === undefined) continue;
+        const now = existingDefaultRenderers[contentKind];
+        // Sent back as it was: nothing is pointed anywhere new.
+        const same =
+          ref?.kind === "view" &&
+          now?.kind === "view" &&
+          now.viewId === ref.viewId;
+        if (!same)
+          await assertMayPointAtView(ref, {
+            slug: existing.slug,
+            userId: ctx.userId,
+          });
         defaultRenderersChanged = true;
         // `null` clears the binding entirely (resolver falls back to layer 3),
         // matching the `defaultListRenderer: null` semantics documented above.
@@ -2455,12 +2464,17 @@ export const profilesRouter = router({
         // A view pinned as the profile's `entity-profile` renderer exists only
         // because the user built it → it's user-authored (mirrors the legacy
         // branch below). The host renders it as the OVERRIDE, not the generator.
-        if (view)
-          return {
-            viewId,
-            config: view.config,
-            userAuthored: true,
-          };
+        if (view) {
+          // One this reader may not read: the standard look, as with none.
+          const shown = await mayReadLook(view, {
+            slug: profile.slug,
+            kindSpaceId: profile.workspaceId ?? null,
+            userId: ctx.userId,
+          });
+          return shown
+            ? { viewId, config: view.config, userAuthored: true }
+            : { viewId: null, config: null, userAuthored: false };
+        }
       }
 
       // 2. Legacy adoption: workspace.settings.profileBentoViewIds[id].
@@ -2603,8 +2617,11 @@ export const profilesRouter = router({
       }
 
       // Lazy birth: create the profile-scoped bento view from the edited config.
+      // A kind of no space has a look of no space: everybody who has it sees it.
       const viewWorkspaceId =
-        profile.entityScope === "pod" ? null : ctx.workspaceId;
+        profile.entityScope === "pod" || !profile.workspaceId
+          ? null
+          : ctx.workspaceId;
       const name = profile.displayName ?? input.profileSlug;
       const created = await viewRepo.create(
         {
