@@ -52,6 +52,7 @@ import {
   profiles,
   projectMembers,
   projects,
+  relations,
   spaceAccess,
   users,
   workspaceMembers,
@@ -147,6 +148,8 @@ beforeAll(async () => {
     entities,
     entityFacets,
     profiles,
+    // The floor on records reads it.
+    relations,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
