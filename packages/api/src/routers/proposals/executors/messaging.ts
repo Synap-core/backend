@@ -25,6 +25,7 @@ import { keepRowAsRecorded } from "../failure-classification.js";
 import {
   heldSend,
   holdPendingSend,
+  noAccountToSendFrom,
   type HeldSend,
 } from "../../../services/channels/held-sends.js";
 
@@ -245,7 +246,8 @@ export function registerMessagingExecutors(): void {
       if (needsAccount) {
         const msgAccount = await deps.resolveMessagingAccountForPlatform(
           userId,
-          platform
+          platform,
+          typeof data.accountId === "string" ? data.accountId : null
         );
         if (!msgAccount) {
           throw new TRPCError({
@@ -423,6 +425,13 @@ async function executeChannelSend(args: {
           heldRecord = result.held;
         } else if (result.errorClass === "not_connected") {
           heldRecord = heldSend(result.error ?? "Not a connection yet.");
+        } else if (result.errorClass === "no_connection") {
+          // Still no account to send from: kept, to approve again later.
+          heldRecord = heldSend(
+            result.error ?? noAccountToSendFrom(result.providerRef),
+            new Date(),
+            "no_connection"
+          );
         } else if (
           result.errorClass === "missing_field" &&
           result.providerRef?.toLowerCase() === "linkedin"
