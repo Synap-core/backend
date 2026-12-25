@@ -18,9 +18,13 @@ import { describe, expect, it } from "vitest";
 import { hubProtocolRestApp } from "../routers/hub-protocol-rest.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
-/** The served source of an import reads `(0, __vi_import_1__.name)(`. */
+/**
+ * The served source of an import reads `(0, __vi_import_1__.name)(`. A digit
+ * may follow the name: one a handler imports again inside itself is served
+ * renamed (`checkPermissionOrPropose2(`).
+ */
 const callOf = (names: readonly string[]) =>
-  new RegExp(`\\b(?:${names.join("|")})\\)?\\s*\\(`);
+  new RegExp(`\\b(?:${names.join("|")})\\d*\\)?\\s*\\(`);
 const WRITES =
   /\.(?:mergeSettings|mergeDelivery)\s*\(|\.update\(\s*(?:\w+\.)?workspaces\s*\)/;
 const GATE = callOf(["checkPermissionOrPropose", "assertWorkspaceWrite"]);
@@ -94,6 +98,20 @@ describe("Hub routes that write a space's settings", () => {
         "PATCH /workspaces/:workspaceId/public-projection",
       ])
     );
+  });
+
+  it("self-check: the served spellings of a gate count, a mention does not", () => {
+    for (const s of [
+      "await checkPermissionOrPropose({",
+      "await (0, __vi_import_5__.checkPermissionOrPropose)({",
+      "const perm = await checkPermissionOrPropose2({",
+    ])
+      expect(GATE.test(s), s).toBe(true);
+    for (const s of [
+      "const { checkPermissionOrPropose: checkPermissionOrPropose2 } = await x();",
+      "checkPermissionOrProposeLater({",
+    ])
+      expect(GATE.test(s), s).toBe(false);
   });
 
   it("each names a write gate, but for the shrinking list", () => {

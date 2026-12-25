@@ -103,6 +103,8 @@ vi.mock("../../../utils/domain-mutation.js", () => ({
 vi.mock("../../../notifications/NotificationService.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   NotificationService: {
+    // A filed request rings its reviewer: not under test.
+    fromProposal: async () => undefined,
     create: async (n: Record<string, unknown>) => {
       h.notices.push(n);
       return randomUUID();
@@ -379,6 +381,43 @@ describe("a space's provider routing", () => {
   it("an agent on the default AI key changes nothing", async () => {
     await setRouting({ agent: true, grant: DEFAULT_AI });
     expect((await settings()).eveProviderRouting).toBeUndefined();
+  });
+});
+
+describe("the two sister settings an agent can ask for", () => {
+  const always = (pattern: string) =>
+    q(
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+       values (gen_random_uuid(),'any','pod','action',$1,'auto',$2)`,
+      [pattern, OWNER]
+    );
+
+  it("a public projection: a request for an agent with full access, even under an always rule; nothing is public", async () => {
+    await always("*");
+    await always("workspace.configure_public_projection");
+    for (const grant of [FULL, DEFAULT_AI]) {
+      const res = await call(
+        "PATCH",
+        `/workspaces/${SPACE}/public-projection`,
+        { enabled: true, roles: ["partner"], fields: ["email"] },
+        { agent: true, grant }
+      );
+      expect(res.status, await res.clone().text()).toBe(
+        grant === FULL ? 202 : 403
+      );
+      expect((await settings()).publicProjection).toBeUndefined();
+    }
+  });
+
+  it("source edges: a request for an agent with full access; nothing changed", async () => {
+    const res = await call(
+      "PATCH",
+      `/workspaces/${SPACE}/source-edges`,
+      { sourceRoles: { people: "consumer" } },
+      { agent: true, grant: FULL }
+    );
+    expect(res.status, await res.clone().text()).toBe(202);
+    expect((await settings()).sourceRoles).toBeUndefined();
   });
 });
 
