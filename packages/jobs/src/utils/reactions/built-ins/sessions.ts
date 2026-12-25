@@ -137,9 +137,6 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     source: "built_in",
     area: "sessions",
     enabled: true,
-    alwaysOn: {
-      why: "A run's grade is what its lead and its goal read next: paused, ended runs would stay ungraded.",
-    },
   },
   {
     id: "builtin:ended-session-gets-its-report",
