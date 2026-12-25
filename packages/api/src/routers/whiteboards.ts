@@ -136,7 +136,13 @@ export const whiteboardsRouter = router({
       ]);
 
       return {
-        versions,
+        // A row written inline holds the board: references only, as in
+        // getVersionPreview. A version saved before references were kept
+        // still holds copies of what was placed on the board.
+        versions: versions.map((v) => ({
+          ...v,
+          content: boardBodyReferences(v.content),
+        })),
         latest: doc
           ? {
               currentVersion: doc.currentVersion,
