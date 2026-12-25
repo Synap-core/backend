@@ -55,6 +55,8 @@ import {
   inArray,
   personTimeZone,
 } from "@synap/database";
+import { AccessContext } from "../access/index.js";
+import { runContentFor } from "../services/runs/run-content.js";
 import { entityReadVisibleWhere } from "./entities/helpers.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
 import { resolveCapabilityChannelIds } from "../services/signal/index.js";
@@ -546,7 +548,10 @@ function toReactionEventShell(
  *      time-window (+/- 5 min) around the source event, matched by
  *      subjectId/workspace when available.
  */
-async function buildFanout(source: EventRecord): Promise<Reaction[]> {
+async function buildFanout(
+  source: EventRecord,
+  viewer: AccessContext
+): Promise<Reaction[]> {
   const reactions: Reaction[] = [];
 
   // 1. Correlated events (same correlationId), user-scoped.
@@ -670,7 +675,11 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
       .limit(20),
   ]);
 
-  for (const run of runs) {
+  const content = await runContentFor(
+    viewer,
+    runs.map((r) => r.id)
+  );
+  for (const run of runs.map((r) => content.run(r))) {
     reactions.push({
       kind: "automation",
       label: "Automation run",
@@ -989,7 +998,7 @@ export const subscriptionsRouter = router({
         actorNameById,
         subjectNameByKey
       );
-      const reactions = await buildFanout(source);
+      const reactions = await buildFanout(source, AccessContext.from(ctx));
       shell.reactions = filterReactionsByLens(
         reactions,
         input.lens as ReactionLens

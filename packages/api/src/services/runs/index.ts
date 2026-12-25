@@ -61,6 +61,8 @@ import { authoredByUser } from "../agent-identity-service.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { AccessContext } from "../../access/index.js";
+import { runContentFor } from "./run-content.js";
 import {
   runSubjectColumn,
   runSubjectMatches,
@@ -460,7 +462,7 @@ async function listAutomationRuns(
 ): Promise<UnifiedRun[]> {
   const statusValues = status ? automationStatusValues(status) : null;
   if (statusValues && statusValues.length === 0) return [];
-  const rows = await db
+  const stored = await db
     .select({
       id: automationRuns.id,
       automationId: automationRuns.automationId,
@@ -470,7 +472,7 @@ async function listAutomationRuns(
       completedAt: automationRuns.completedAt,
       workspaceId: automationRuns.workspaceId,
       subjectEntityId: automationRuns.subjectEntityId,
-      error: automationRuns.errorMessage,
+      errorMessage: automationRuns.errorMessage,
       stopReason: automationRuns.stopReason,
       outputSummary: automationRuns.outputSummary,
       triggeredBy: automationRuns.triggeredBy,
@@ -511,6 +513,11 @@ async function listAutomationRuns(
     )
     .orderBy(desc(automationRuns.startedAt))
     .limit(limit);
+  const content = await runContentFor(
+    AccessContext.operator({ userId }),
+    stored.map((r) => r.id)
+  );
+  const rows = stored.map((r) => content.run(r));
 
   return rows.map((r) => ({
     id: r.id,
@@ -538,7 +545,7 @@ async function listAutomationRuns(
       typeof r.outputSummary?.summary === "string"
         ? (r.outputSummary.summary as string)
         : null,
-    error: r.error ?? null,
+    error: r.errorMessage ?? null,
     stopReason: r.stopReason ?? null,
     triggeredBy: r.triggeredBy ?? null,
     stepsCompleted: r.stepsCompleted ?? null,
@@ -2593,15 +2600,16 @@ async function getRunDetail(
       id
     );
     if (!run) return null;
-    const steps = await db
+    const storedSteps = await db
       .select()
       .from(automationStepRuns)
       .where(eq(automationStepRuns.runId, run.id));
     // Detail-only fields not carried on the list-row: the full trigger payload,
     // the complete outputSummary JSONB (list keeps only outputSummary.summary),
     // and the definition snapshot — the source of the human node labels.
-    const [meta] = await db
+    const [storedMeta] = await db
       .select({
+        id: automationRuns.id,
         triggerPayload: automationRuns.triggerPayload,
         outputSummary: automationRuns.outputSummary,
         definitionSnapshot: automationRuns.definitionSnapshot,
@@ -2610,6 +2618,11 @@ async function getRunDetail(
       .from(automationRuns)
       .where(eq(automationRuns.id, run.id))
       .limit(1);
+    const content = await runContentFor(AccessContext.operator({ userId }), [
+      run.id,
+    ]);
+    const steps = storedSteps.map((s) => content.step(s));
+    const meta = storedMeta && content.run(storedMeta);
     // nodeId → human label / node type, from the snapshot the run executed (no
     // new query — the snapshot rides on the run row). Falls back to the nodeId
     // per step; nodeType is null where the snapshot has none.

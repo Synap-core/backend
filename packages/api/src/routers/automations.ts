@@ -12,6 +12,7 @@ import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { runContentFor } from "../services/runs/run-content.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 // The `capabilities` table has NO access-registry VisibilityRule, so its floor is
 // the canonical `userVisibleWhere` (same predicate `resolveCapabilityMode` and the
@@ -3894,7 +3895,11 @@ export const automationsRouter = router({
         .orderBy(desc(automationRuns.startedAt))
         .limit(input.limit ?? 20);
 
-      return { runs: rows };
+      const content = await runContentFor(
+        AccessContext.from(ctx),
+        rows.map((r) => r.id)
+      );
+      return { runs: rows.map((r) => content.run(r)) };
     }),
 
   // ── Runs: get with step runs ────────────────────────────────────────────────
@@ -3934,7 +3939,11 @@ export const automationsRouter = router({
         .from(automationStepRuns)
         .where(eq(automationStepRuns.runId, run.id));
 
-      return { run, steps };
+      const content = await runContentFor(AccessContext.from(ctx), [run.id]);
+      return {
+        run: content.run(run),
+        steps: steps.map((s) => content.step(s)),
+      };
     }),
 
   // ── AI: Diagnose run ────────────────────────────────────────────────────────
