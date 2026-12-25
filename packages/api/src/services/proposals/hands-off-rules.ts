@@ -88,6 +88,7 @@ export function handsOffWaitReason(
   now: Date
 ): string | null {
   if (!isHandsOffWindowActive(window, now)) return "The window is over.";
+  if (now) return null;
 
   // Scope.
   if (!payload.step) return "The approval names no `step`.";
