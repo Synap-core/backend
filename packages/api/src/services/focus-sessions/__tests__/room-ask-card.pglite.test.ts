@@ -2,12 +2,15 @@
  * EVERY ASK LANDS IN THE ROOM, on PGlite: each door that hands the person a
  * question writes ONE question post into the session's room (`roomPost.kind
  * 'question'` + `slotLabel`), and the `post_message` path, which already wrote
- * one, gets no second.
+ * one, gets no second. Also the births with no slot door: an approved session
+ * start, a stage entry, a playbook followed and a start from a playbook.
+ * The ONE writer is the room projector: `deliver()` runs its reactor for what
+ * the doors owed, before every room read.
  *
  * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
  * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
- * (granted), channel visibility, realtime, message events, the push write and
- * block guidance.
+ * (granted), channel visibility, realtime, message events, the push write, the
+ * needs-you fact (recorded, not delivered) and block guidance.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -20,7 +23,14 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
-    notified: [] as Array<Record<string, unknown>>,
+    /** Every needs-you hand-off a door owed (its `reason`). */
+    needsYou: [] as Array<{
+      kind: string;
+      before?: unknown;
+      after?: unknown;
+    }>,
+    /** Sessions an agent's door handed something over on (needs-you fact). */
+    handedOff: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -56,6 +66,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
   db: await h.init(),
   getDb: async () => h.init(),
   oweMessageEvent: async () => null,
+  resolveSessionProjectPlacement: async () => ({ projectId: null }),
   dispatchMessageEvent: async () => undefined,
 }));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
@@ -94,6 +105,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
 }));
+vi.mock("../needs-you-raised.js", () => ({
+  oweSessionNeedsYou: async (
+    _tx: unknown,
+    p: { sessionId: string; byAgent?: boolean; reason: { kind: string } }
+  ) => {
+    h.needsYou.push(p.reason);
+    if (p.byAgent) h.handedOff.push(p.sessionId);
+    return null;
+  },
+  dispatchNeedsYou: async () => undefined,
+  registerSessionNeedsYouReactor: () => undefined,
+}));
 vi.mock("../session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));
@@ -110,12 +133,31 @@ const { fileAskList } = await import("../file-ask-list.js");
 const { withEscalationSlot } = await import("../evaluations/record.js");
 const { postChannelMessage } = await import("../../messaging/post-message.js");
 const { completeFocusSession } = await import("../complete-session.js");
-const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
+const { newlyOwedSlots } = await import("../notify-needs-you.js");
+const { openRoomQuestionConditions, openRoomQuestionIn, db, drizzleSql } =
+  await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
+const { registerFocusSessionExecutors } =
+  await import("../../../routers/proposals/executors/focus-session.js");
+const { proposalExecRegistry } =
+  await import("../../../routers/proposals/execution-registry.js");
+const { mergeEnteredStageSlots } = await import("../stage-slots.js");
+const { followPlaybook } = await import("../follow-playbook.js");
+const { createFocusSession } = await import("../create-session.js");
+const { projectRoomAsks } = await import("../room-projector.js");
+const { roomProjectorInline } =
+  await import("../../../__tests__/room-projector-inline.js");
+const { oweSlotsAsked, newQuestionIds } =
+  await import("../slot-asked-event.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+
+const deliver = roomProjectorInline(
+  (sql, params) => q(sql, params),
+  h.handedOff
+);
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const BOT = "44444444-4444-4444-8444-444444444444";
@@ -138,14 +180,20 @@ async function seed(slots: unknown[]) {
 }
 const agentSlot = () => [{ kind: "document", label: LABEL }];
 
-const room = async (channelId: string) =>
+/** The room's messages, once the projector has heard what is owed. */
+const room = async (channelId: string) => {
+  await deliver();
+  return rowsOf(channelId);
+};
+const rowsOf = async (channelId: string) =>
   (
     await h.client!.query<{
+      id: string;
       content: string;
       author_type: string;
       metadata: { roomPost?: Record<string, unknown> };
     }>(
-      `select content, author_type, metadata from messages where channel_id = $1`,
+      `select id, content, author_type, metadata from messages where channel_id = $1`,
       [channelId]
     )
   ).rows;
@@ -163,6 +211,10 @@ async function expectOneCard(channelId: string, label = LABEL) {
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The follow door's provenance edge is idempotent on this index.
+  await h.client!.exec(
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'bot@x.test', 'Claude', 'agent')`,
     [OWNER, BOT]
@@ -186,7 +238,7 @@ describe("every ask lands in the room", () => {
     expect(card.content).toContain("EU or US?");
   });
 
-  it("fileAsk with a typed ask; a re-pose keeps the one card", async () => {
+  it("fileAsk with a typed ask; a re-pose is the next version of the same card", async () => {
     const { sessionId, channelId } = await seed(agentSlot());
     const file = (prompt: string) =>
       fileAsk({
@@ -198,9 +250,14 @@ describe("every ask lands in the room", () => {
         agentUserId: BOT,
       });
     await file("Use the EU account?");
+    const first = await expectOneCard(channelId);
+    expect(first.content).toContain("Use the EU account?");
     await file("Use the EU account for billing?");
+    // CONTROL: with no `editRoomAskCard` the old words and version stay.
     const card = await expectOneCard(channelId);
-    expect(card.content).toContain("Use the EU account?");
+    expect(card.id).toBe(first.id);
+    expect(card.content).toContain("Use the EU account for billing?");
+    expect(card.metadata.roomPost).toMatchObject({ askVersion: 2 });
   });
 
   it("update_session: an outcome an agent hands the person", async () => {
@@ -261,16 +318,24 @@ describe("every ask lands in the room", () => {
       required: true,
       check: { kind: "human" },
     } as never;
-    await updateExpectedOutputsLocked(sessionId, (current) =>
-      fileAskList(
-        current,
-        withEscalationSlot(
+    await updateExpectedOutputsLocked(
+      sessionId,
+      (current) =>
+        fileAskList(
           current,
-          criterion,
-          "Failed twice"
-        ) as ExpectedOutput[],
-        { door: "criterion_escalation" }
-      )
+          withEscalationSlot(
+            current,
+            criterion,
+            "Failed twice"
+          ) as ExpectedOutput[],
+          { door: "criterion_escalation" }
+        ),
+      // The escalation door owes the ask in this transaction (`record.ts`).
+      {
+        owe: async (tx, slots) => {
+          await oweSlotsAsked(tx, { userId: OWNER, sessionId, ...slots });
+        },
+      }
     );
     const [row] = (
       await q<{ expected_outputs: ExpectedOutput[] }>(
@@ -307,6 +372,174 @@ describe("every ask lands in the room", () => {
     expect(card.content).toBe("EU or US account?");
   });
 
+  const rePose = (sessionId: string) =>
+    fileAsk({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      ask: { ...ASK, prompt: "Use the EU account for billing?" },
+      agentUserId: BOT,
+    });
+
+  it("an approved session start: the agent's ask is in the new room, once", async () => {
+    registerFocusSessionExecutors();
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [channelId, OWNER]
+    );
+    const proposalId = randomUUID();
+    const targetId = randomUUID();
+    const data = {
+      goal: `Set up billing ${targetId}`,
+      channelId,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: LABEL,
+          owner: "human",
+          blockedReason: "decision",
+          ask: ASK,
+        },
+      ],
+    };
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
+       values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
+      [proposalId, targetId, JSON.stringify({ data })]
+    );
+    const approve = () =>
+      proposalExecRegistry.resolveExact("focus_session/create")!.execute({
+        proposal: {
+          id: proposalId,
+          targetId,
+          targetType: "focus_session",
+          proposalType: "create",
+          workspaceId: null,
+          projectId: null,
+          subjectUserId: OWNER,
+          agentUserId: BOT,
+          correlationId: null,
+          data: { data },
+        },
+        payload: null,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {},
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        },
+      } as never);
+
+    await approve();
+    const card = await expectOneCard(channelId);
+    expect(card.author_type).toBe("ai_agent");
+
+    // Approved again, then the same slot asked again: still the one card.
+    await approve();
+    await rePose(targetId);
+    await expectOneCard(channelId);
+  });
+
+  it("a stage entry: the stage's declared ask is in the room, once", async () => {
+    const { sessionId, channelId } = await seed([]);
+    const enter = () =>
+      mergeEnteredStageSlots({
+        sessionId,
+        stageKey: "setup",
+        stages: [
+          {
+            key: "setup",
+            name: "Setup",
+            expectedOutputs: [
+              {
+                kind: "decision",
+                label: LABEL,
+                owner: "human",
+                blockedReason: "decision",
+                ask: ASK,
+              },
+            ],
+          },
+        ],
+        byAgent: true,
+      });
+
+    expect(await enter()).toEqual({ added: [LABEL] });
+    await expectOneCard(channelId);
+
+    expect(await enter()).toEqual({ added: [] });
+    await rePose(sessionId);
+    await expectOneCard(channelId);
+  });
+
+  /** A pod-wide playbook whose one deliverable asks the person. */
+  async function seedAskingPlaybook() {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks
+         (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+       values ($1, null, $2, 'Billing launch', 'Launch billing', 'is-agent',
+               '[]'::jsonb, '[]'::jsonb, $3::jsonb, '[]'::jsonb, 1, 'active', now(), now())`,
+      [
+        id,
+        OWNER,
+        JSON.stringify([
+          {
+            kind: "decision",
+            label: LABEL,
+            owner: "human",
+            blockedReason: "decision",
+            ask: ASK,
+          },
+        ]),
+      ]
+    );
+    return id;
+  }
+
+  it("a followed playbook's declared ask is in the room, once", async () => {
+    const playbookId = await seedAskingPlaybook();
+    const { sessionId, channelId } = await seed([]);
+    const follow = () =>
+      followPlaybook({
+        sessionId,
+        userId: OWNER,
+        followPlaybookId: playbookId,
+      });
+
+    expect((await follow()).status).toBe("ok");
+    await expectOneCard(channelId);
+
+    await follow();
+    await rePose(sessionId);
+    await expectOneCard(channelId);
+  });
+
+  it("a start from a playbook has its declared ask in the room, once", async () => {
+    const playbookId = await seedAskingPlaybook();
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [channelId, OWNER]
+    );
+    const res = await createFocusSession({
+      userId: OWNER,
+      goal: `Launch billing ${channelId}`,
+      templateId: playbookId,
+      channelId,
+      matchTemplate: false,
+      forceCreate: true,
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    await expectOneCard(channelId);
+
+    await rePose(res.session.id);
+    await expectOneCard(channelId);
+  });
+
   async function seedCard() {
     const seeded = await seed(agentSlot());
     await blockExpectedOutput({
@@ -339,4 +572,546 @@ describe("every ask lands in the room", () => {
       completeFocusSession({ sessionId, userId: OWNER, agentUserId: BOT })
     ).rejects.toMatchObject({ code: "NOT_DONE" });
   });
+
+  const askAgain = (channelId: string, prompt: string, slotLabel?: string) =>
+    postChannelMessage({
+      channelId,
+      content: prompt,
+      userId: OWNER,
+      agentUserId: BOT,
+      role: "assistant",
+      kind: "question",
+      ...(slotLabel ? { slotLabel, ask: { ...ASK, prompt } } : {}),
+    });
+
+  const slotAsk = async (sessionId: string) =>
+    (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows[0]!.expected_outputs[0]!.ask;
+
+  it("asking again on a slot edits its open question: one card, the new words and ask", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    const first = await askAgain(channelId, "EU or US account?", LABEL);
+    const second = await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(second.messageId).toBe(first.messageId);
+    expect(second.updated).toBe(true);
+    expect(second.slot?.status).toBe("blocked");
+    const card = await expectOneCard(channelId);
+    expect(card.content).toBe("EU, US or UK account?");
+    expect(await slotAsk(sessionId)).toMatchObject({
+      prompt: "EU, US or UK account?",
+    });
+  });
+
+  it("a post_message on a slot whose card is the pod's copy edits that card", async () => {
+    const { sessionId, channelId } = await seedCard();
+    const out = await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(out.updated).toBe(true);
+    const card = await expectOneCard(channelId);
+    expect(card.content).toBe("EU, US or UK account?");
+    // Still the copy: the slot carries the debt.
+    expect(card.metadata.roomPost).toMatchObject({ slotCopy: true });
+    expect(await slotAsk(sessionId)).toMatchObject({
+      prompt: "EU, US or UK account?",
+    });
+  });
+
+  it("CONTROL: with no slotLabel, two questions are two messages", async () => {
+    const { channelId } = await seed(agentSlot());
+    const first = await askAgain(channelId, "Any preference?");
+    const second = await askAgain(channelId, "Any other preference?");
+    expect(second.messageId).not.toBe(first.messageId);
+    expect(await room(channelId)).toHaveLength(2);
+  });
+
+  it("the edit tells the person nothing again", async () => {
+    const { channelId } = await seed(agentSlot());
+    h.needsYou.length = 0;
+    const told = () => ({
+      questions: h.needsYou.filter((r) => r.kind === "question").length,
+      slots: h.needsYou
+        .filter((r) => r.kind === "slots")
+        .flatMap((r) =>
+          newlyOwedSlots(
+            r.before as ExpectedOutput[],
+            r.after as ExpectedOutput[]
+          )
+        ).length,
+    });
+    await askAgain(channelId, "EU or US account?", LABEL);
+    const afterFirst = told();
+    // The first ask really is told (or this proves nothing).
+    expect(afterFirst.questions).toBe(1);
+    await askAgain(channelId, "EU, US or UK account?", LABEL);
+    expect(told()).toEqual(afterFirst);
+  });
+
+  const keyedSlot = () => [{ kind: "document", label: LABEL, key: "billing" }];
+
+  it("a post_message slot question carries the slot's key", async () => {
+    const { channelId } = await seed(keyedSlot());
+    await askAgain(channelId, "EU or US account?", LABEL);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toMatchObject({ slotKey: "billing" });
+  });
+
+  it("the pod's card carries the slot's key, and a renamed slot keeps that one card", async () => {
+    const { sessionId, channelId } = await seed(keyedSlot());
+    await blockExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      why: "EU or US?",
+      agentUserId: BOT,
+    });
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toMatchObject({ slotKey: "billing" });
+
+    await q(
+      `update focus_sessions
+          set expected_outputs = jsonb_set(expected_outputs, '{0,label}', '"Payment account"')
+        where id = $1`,
+      [sessionId]
+    );
+    await projectRoomAsks(sessionId);
+    await expectOneCard(channelId);
+  });
+
+  // ── ENDED: the card converges from its slot ──────────────────────────────
+
+  const metaOf = async (channelId: string) =>
+    (await room(channelId))[0]!.metadata.roomPost!;
+  const patchSlot = (sessionId: string, patch: Partial<ExpectedOutput>) =>
+    updateExpectedOutputsLocked(sessionId, (current) =>
+      current.map((o, i) => (i === 0 ? { ...o, ...patch } : o))
+    );
+  const openIn = async (channelId: string) =>
+    (
+      (await db.execute(
+        drizzleSql`select count(*)::int as n from messages where channel_id = ${channelId}::uuid and ${drizzleSql.join(openRoomQuestionConditions(), drizzleSql` and `)}`
+      )) as unknown as { rows: Array<{ n: number }> }
+    ).rows[0]!.n;
+
+  it("answered: the card is stamped from the slot, once", async () => {
+    const { sessionId, channelId } = await seedCard();
+    const answer = {
+      text: "Yes",
+      messageId: null,
+      answeredBy: OWNER,
+      answeredAt: new Date().toISOString(),
+      value: { type: "confirm" as const, confirmed: true },
+    };
+    await patchSlot(sessionId, { answer, owner: undefined });
+    await projectRoomAsks(sessionId);
+    const first = await metaOf(channelId);
+    expect(first).toMatchObject({
+      state: "approved",
+      answer: { text: "Yes", answeredBy: OWNER },
+    });
+    // CONTROL: without the "already terminal" skip the second words land.
+    await patchSlot(sessionId, { answer: { ...answer, text: "No" } });
+    await projectRoomAsks(sessionId);
+    expect(await metaOf(channelId)).toEqual(first);
+  });
+
+  const retired = (retiredReason: ExpectedOutput["retiredReason"]) => ({
+    retiredAt: new Date().toISOString(),
+    retiredReason,
+  });
+
+  it("lapsed: state expired, closed withdrawn, one line across redeliveries", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await patchSlot(sessionId, retired("lapsed"));
+    await projectRoomAsks(sessionId);
+    // CONTROL: with no key on the line the second delivery posts a second.
+    await projectRoomAsks(sessionId);
+    const rows = await rowsOf(channelId);
+    const card = rows.find((r) => r.metadata?.roomPost?.kind === "question")!;
+    expect(card.metadata.roomPost).toMatchObject({
+      state: "expired",
+      closed: { reason: "withdrawn" },
+    });
+    expect(rows.filter((r) => r.id !== card.id)).toHaveLength(1);
+  });
+
+  it("superseded: state superseded, closed withdrawn", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await patchSlot(sessionId, retired("superseded"));
+    expect(await metaOf(channelId)).toMatchObject({
+      state: "superseded",
+      closed: { reason: "withdrawn" },
+    });
+  });
+
+  it("a session that ends closes its slot's card session_ended, the slot still owed", async () => {
+    const { sessionId, channelId } = await seedCard();
+    await completeFocusSession({ sessionId, userId: OWNER });
+    const meta = await metaOf(channelId);
+    expect(meta.closed).toMatchObject({ reason: "session_ended" });
+    expect(meta).not.toHaveProperty("state");
+  });
+
+  it("a card with a terminal state alone is not open", async () => {
+    const { sessionId, channelId } = await seed([]);
+    await askAgain(channelId, "Ship today?");
+    expect(await openIn(channelId)).toBe(1);
+    // CONTROL: without the predicate's `state` clause this stays 1.
+    await q(
+      `update messages set metadata = jsonb_set(metadata, '{roomPost,state}', '"resolved"') where channel_id = $1`,
+      [channelId]
+    );
+    expect(await openIn(channelId)).toBe(0);
+    expect(sessionId).toBeTruthy();
+  });
+});
+
+describe("the room projector", () => {
+  const owedSlot = (extra: Record<string, unknown> = {}) => ({
+    kind: "document",
+    key: "billing",
+    label: LABEL,
+    owner: "human",
+    blockedReason: "decision",
+    why: "EU or US?",
+    askedBy: BOT,
+    owedSince: new Date(Date.now() - 1000).toISOString(),
+    ...extra,
+  });
+  /** A card written before cards named their slot's key. */
+  const insertCard = async (channelId: string, roomPost: object) => {
+    const id = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, routed_teammate_id, metadata, timestamp)
+       values ($1, $2, 'assistant', 'ai_agent', 'My own words', $3, $4, $5::jsonb, now() - interval '1 hour')`,
+      [id, channelId, OWNER, BOT, JSON.stringify({ roomPost })]
+    );
+    return id;
+  };
+
+  it("a door only owes the fact: the card is the projector's", async () => {
+    const { channelId } = await seed(agentSlot());
+    await blockExpectedOutput({
+      sessionId: (
+        await q<{ id: string }>(
+          `select id from focus_sessions where channel_id = $1`,
+          [channelId]
+        )
+      ).rows[0]!.id,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      ask: ASK,
+      agentUserId: BOT,
+    });
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    await expectOneCard(channelId);
+  });
+
+  it("concurrent redeliveries post one card", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    const redeliver = () => projectRoomAsks(sessionId);
+    // CONTROL: with no `idempotencyKey` each delivery posts its own.
+    await Promise.all([redeliver(), redeliver()]);
+    await expectOneCard(channelId);
+  });
+
+  it("a card with no key is adopted, not doubled; an agent's words stay", async () => {
+    const { sessionId, channelId } = await seed([owedSlot({ askVersion: 2 })]);
+    const id = await insertCard(channelId, {
+      kind: "question",
+      slotLabel: LABEL,
+    });
+    // CONTROL: matching by key only posts a second card.
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.id).toBe(id);
+    expect(card.content).toBe("My own words");
+    expect(card.metadata.roomPost).toMatchObject({
+      slotKey: "billing",
+      askVersion: 2,
+    });
+  });
+
+  it("a card carrying an earlier episode's version follows its slot down", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    await insertCard(channelId, {
+      kind: "question",
+      slotLabel: LABEL,
+      slotKey: "billing",
+      askVersion: 3,
+    });
+    // CONTROL: editing only a card BEHIND its slot keeps the 3, and every
+    // reply to it is refused.
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).not.toHaveProperty("askVersion");
+  });
+
+  it("an approval card is never touched", async () => {
+    const { sessionId, channelId } = await seed([owedSlot({ askVersion: 2 })]);
+    const roomPost = {
+      kind: "question",
+      slotLabel: LABEL,
+      confirmationId: "call-1",
+    };
+    await insertCard(channelId, roomPost);
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toEqual(roomPost);
+  });
+
+  it("a planned session asks nothing until it starts", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    const setStatus = (status: string) =>
+      q(`update focus_sessions set status = $2 where id = $1`, [
+        sessionId,
+        status,
+      ]);
+    await setStatus("forming");
+    // CONTROL: with the planned check dropped this posts.
+    await projectRoomAsks(sessionId);
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    await setStatus("active");
+    await projectRoomAsks(sessionId);
+    await expectOneCard(channelId);
+  });
+});
+
+/**
+ * EVERY ASK BORN ON A SLOT IS ANNOUNCED (`focus_session.slot_asked`), once,
+ * with the slot's key, by whichever door wrote it: what one room projector
+ * reads. The person is still pushed once (the needs-you fact, recorded here);
+ * `slot_asked` pushes nothing.
+ */
+describe("every born ask owes one slot_asked fact", () => {
+  const asked = async (sessionId: string) =>
+    (
+      await q<{ data: Record<string, unknown> }>(
+        `select payload->'data' as data from event_outbox
+          where subject_key = $1 and type = 'focus_session.slot_asked.completed'
+          order by seq`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows.map((r) => r.data);
+  const slotsOf = async (sessionId: string) =>
+    (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows[0]!.expected_outputs;
+  const pushes = () =>
+    h.needsYou.flatMap((r) =>
+      r.kind === "slots"
+        ? newlyOwedSlots(
+            r.before as ExpectedOutput[],
+            r.after as ExpectedOutput[]
+          ).map((o) => o.label)
+        : []
+    );
+  const personAsk = () => ({
+    kind: "decision",
+    label: LABEL,
+    owner: "human" as const,
+    blockedReason: "decision" as const,
+    ask: ASK,
+  });
+  const room_ = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [id, OWNER]
+    );
+    return id;
+  };
+  const start = async (extra: Record<string, unknown>) =>
+    createFocusSession({
+      userId: OWNER,
+      channelId: await room_(),
+      matchTemplate: false,
+      ...extra,
+    } as Parameters<typeof createFocusSession>[0]);
+
+  it("a started session: one fact with the slot's key and its agent, one push, none on the dedupe", async () => {
+    h.needsYou.length = 0;
+    const goal = `Set up billing ${randomUUID()}`;
+    const params = {
+      goal,
+      agentUserId: BOT,
+      expectedOutputs: [personAsk()],
+    };
+    const res = await start(params);
+    if (res.status !== "created") throw new Error(res.status);
+    const [slot] = await slotsOf(res.session.id);
+    const facts = await asked(res.session.id);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      slotKey: slot!.key,
+      expectedLabel: LABEL,
+      askedByAgentUserId: BOT,
+    });
+    expect(slot!.key).toBeTruthy();
+    // The agent asked it, not a playbook.
+    expect(slot!.askCause).toBeUndefined();
+    expect(pushes()).toEqual([LABEL]);
+
+    expect((await start(params)).status).toBe("deduped");
+    expect(await asked(res.session.id)).toHaveLength(1);
+  });
+
+  it("an adopted receipt: only the ask it did not already hold is announced", async () => {
+    const clientKey = `agent:${BOT}|conv:${randomUUID()}`;
+    const held = {
+      ...personAsk(),
+      key: "held",
+      owedSince: new Date().toISOString(),
+    };
+    const { sessionId } = await seed([held]);
+    await q(`update focus_sessions set metadata = $2::jsonb where id = $1`, [
+      sessionId,
+      JSON.stringify({ autoOpened: true, clientKey }),
+    ]);
+    const res = await start({
+      goal: `Adopt ${randomUUID()}`,
+      agentUserId: BOT,
+      clientKey,
+      expectedOutputs: [personAsk(), { ...personAsk(), label: "DNS record" }],
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    // It really adopted (or this proves nothing).
+    expect(res.session.id).toBe(sessionId);
+    // Control: with an empty `before`, the held ask would be a second fact.
+    expect((await asked(sessionId)).map((f) => f.expectedLabel)).toEqual([
+      "DNS record",
+    ]);
+  });
+
+  it("an agent rewording a playbook's ask is not charged for it; its own is", async () => {
+    const reblock = async (slot: Record<string, unknown>) => {
+      const before = [
+        { ...personAsk(), blockedReason: undefined, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const after = [
+        { ...personAsk(), ask: { ...ASK, prompt: "US then?" }, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const { sessionId } = await seed(after);
+      const owed = await db.transaction((tx) =>
+        oweSlotsAsked(tx, {
+          userId: OWNER,
+          sessionId,
+          before,
+          after,
+          agentUserId: BOT,
+        })
+      );
+      return {
+        counted: newQuestionIds(owed).length,
+        asker: (await asked(sessionId))[0]!.askedByAgentUserId,
+      };
+    };
+    expect(await reblock({ askCause: { kind: "playbook" } })).toEqual({
+      counted: 0,
+      asker: null,
+    });
+    // Control: the same write on an ask no playbook declared is the agent's.
+    expect(await reblock({})).toEqual({ counted: 1, asker: BOT });
+  });
+
+  it("a start from a playbook: one fact, asked by the playbook, not the agent", async () => {
+    const playbookId = await seedAsking();
+    const res = await start({
+      goal: `Launch billing ${randomUUID()}`,
+      templateId: playbookId,
+      agentUserId: BOT,
+      forceCreate: true,
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    const [slot] = await slotsOf(res.session.id);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(res.session.id);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      slotKey: slot!.key,
+      askedByAgentUserId: null,
+    });
+  });
+
+  it("a stage entry: one fact and one push, none on re-entry", async () => {
+    h.needsYou.length = 0;
+    const { sessionId } = await seed([]);
+    const enter = () =>
+      mergeEnteredStageSlots({
+        sessionId,
+        stageKey: "setup",
+        stages: [
+          { key: "setup", name: "Setup", expectedOutputs: [personAsk()] },
+        ],
+        byAgent: true,
+      });
+    await enter();
+    await enter();
+    const [slot] = await slotsOf(sessionId);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(sessionId);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ slotKey: slot!.key });
+    expect(pushes()).toEqual([LABEL]);
+  });
+
+  it("a followed playbook: one fact, none on a second follow", async () => {
+    const playbookId = await seedAsking();
+    const { sessionId } = await seed([]);
+    const follow = () =>
+      followPlaybook({
+        sessionId,
+        userId: OWNER,
+        followPlaybookId: playbookId,
+      });
+    expect((await follow()).status).toBe("ok");
+    await follow();
+    const [slot] = await slotsOf(sessionId);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(sessionId);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ slotKey: slot!.key });
+  });
+
+  it("a start whose grade card is filed after the insert: one fact per slot", async () => {
+    const res = await start({
+      goal: `Grade it ${randomUUID()}`,
+      agentUserId: BOT,
+      expectedOutputs: [{ ...personAsk(), key: "billing" }],
+      criteria: [
+        {
+          key: "tone",
+          statement: "The tone is right",
+          check: { kind: "human" },
+          outputKey: "billing",
+        },
+      ],
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    const slots = await slotsOf(res.session.id);
+    // The grade card really was filed (or this proves nothing).
+    expect(slots).toHaveLength(2);
+    expect((await asked(res.session.id)).map((f) => f.slotKey).sort()).toEqual(
+      slots.map((o) => o.key).sort()
+    );
+  });
+
+  async function seedAsking() {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks
+         (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+       values ($1, null, $2, 'Billing launch', 'Launch billing', 'is-agent',
+               '[]'::jsonb, '[]'::jsonb, $3::jsonb, '[]'::jsonb, 1, 'active', now(), now())`,
+      [id, OWNER, JSON.stringify([personAsk()])]
+    );
+    return id;
+  }
 });

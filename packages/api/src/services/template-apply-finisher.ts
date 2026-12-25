@@ -31,12 +31,14 @@
  * only a re-sync of it (which reopens it first) clears it.
  */
 
-import type { WorkspaceSettings } from "@synap/database";
+import type { TemplatePackEntry, WorkspaceSettings } from "@synap/database";
+import type { TemplatePackNotAddedItem } from "@synap-core/types/workspaces/settings";
 import { createLogger } from "@synap-core/core";
 import { untilMovesRef } from "@synap-core/types/waits";
 import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import {
   describeLayerItem,
+  layerItemParts,
   postWorkspaceLayersConverged,
 } from "./capabilities/install-layers.js";
 import {
@@ -147,6 +149,12 @@ export interface FinishTemplateApplyInput {
    */
   layerOneFailures?: readonly string[];
   /**
+   * What waits for a person's choice or a pod admin's, one line each: not converged either,
+   * but nothing was refused, so an overlay's `notAdded` leaves it out (its
+   * update page asks).
+   */
+  choicesWaiting?: readonly string[];
+  /**
    * The template definition this apply converged the space to. An UPDATE's
    * stamp (a re-hit, not a build: a first install converts nothing) and an
    * already-recorded pack's version are HELD while a consentable data change
@@ -160,9 +168,12 @@ export interface FinishTemplateApplyInput {
    * layer 2 is reported by the caller and never recorded as the base's own
    * (it would read "Not finished" on a converged space, and its "Finish
    * update" would re-sync the wrong template); a convergence records only the
-   * pack's version — the base's state is never moved.
+   * pack's version — the base's state is never moved. What it could not add is
+   * kept on the pack's own entry (`notAdded`).
    */
   overlay?: boolean;
+  /** That overlay's slug: with no version there is no `pendingPack` to name it. */
+  overlaySlug?: string;
 }
 
 export interface FinishTemplateApplyResult {
@@ -188,7 +199,9 @@ function notLanded(bag: Record<string, unknown>): {
   proposals: string[];
   failures: string[];
   needsSetup: string[];
+  items: TemplatePackNotAddedItem[];
 } {
+  const notAdded: TemplatePackNotAddedItem[] = [];
   const proposals: string[] = [];
   const failures: string[] = [];
   const needsSetup: string[] = [];
@@ -200,6 +213,12 @@ function notLanded(bag: Record<string, unknown>): {
       if (it.status === "error") {
         const line = describeLayerItem(key, it).slice(0, REASON_MAX);
         (it.needsSetup === true ? needsSetup : failures).push(line);
+        const { name, why } = layerItemParts(it);
+        notAdded.push({
+          ...(name ? { name } : {}),
+          why: why.slice(0, REASON_MAX),
+          ...(it.needsSetup === true ? { setup: true } : {}),
+        });
       }
       if (it.status === "proposed") {
         if (typeof it.proposalId === "string") proposals.push(it.proposalId);
@@ -217,7 +236,12 @@ function notLanded(bag: Record<string, unknown>): {
       }
     }
   }
-  return { proposals: [...new Set(proposals)], failures, needsSetup };
+  return {
+    proposals: [...new Set(proposals)],
+    failures,
+    needsSetup,
+    items: notAdded,
+  };
 }
 
 export async function finishTemplateApply(
@@ -273,13 +297,60 @@ async function fillSpaceNeedsAfterApply(
   }
 }
 
+/** What a person reads when an extension's second step stopped as a whole. */
+const OVERLAY_LAYER_TWO_FAILED =
+  "Its processes, automations and tools were not all added: the install stopped on an error.";
+
+/**
+ * The overlay's own entry, with what this apply could not add (`[]` clears it).
+ * Only an entry the compose recorded: one removed meanwhile is not brought back.
+ */
+function overlayPacks(
+  withPack: typeof import("@synap/database").withPack,
+  input: FinishTemplateApplyInput,
+  packs: TemplatePackEntry[] | undefined,
+  items: TemplatePackNotAddedItem[],
+  /** What is left waits on the person: the apply did end. */
+  ended = false
+): { packs: TemplatePackEntry[] } | null {
+  const slug = input.pendingPack?.slug ?? input.overlaySlug;
+  const entry = packs?.find((p) => p.slug === slug);
+  if (!entry || !(ended || items.length > 0 || entry.notAdded)) return null;
+  const now = new Date().toISOString();
+  return {
+    packs: withPack(
+      packs,
+      {
+        slug: entry.slug,
+        ...(ended ? { started: false } : {}),
+        notAdded:
+          items.length > 0 ? { at: now, by: input.userId, items } : null,
+      },
+      now
+    ),
+  };
+}
+
 async function finishTemplateApplyOutcome(
   input: FinishTemplateApplyInput
 ): Promise<FinishTemplateApplyResult> {
   const { workspaceId, userId, built, pendingVersionStamp, pendingPack, post } =
     input;
-  if (input.overlay && input.layerTwoFailed)
+  if (input.overlay && input.layerTwoFailed) {
+    // The cause is in the operator log (`applyLayerTwo`), never on the entry.
+    const { getDb, writeTemplateState, withPack } =
+      await import("@synap/database");
+    await writeTemplateState(
+      await getDb(),
+      workspaceId,
+      (current) =>
+        overlayPacks(withPack, input, current?.packs, [
+          { why: OVERLAY_LAYER_TWO_FAILED },
+        ]),
+      { userId }
+    );
     return { state: "failed", versionStamped: false };
+  }
   if (input.layerTwoFailed) {
     const { getDb, writeTemplateState, LAYER_TWO_FAILED_STEP } =
       await import("@synap/database");
@@ -308,9 +379,11 @@ async function finishTemplateApplyOutcome(
   const { getDb, writeTemplateState, withPack } =
     await import("@synap/database");
 
-  const layerOneFailures = (input.layerOneFailures ?? []).map((line) =>
-    line.slice(0, REASON_MAX)
-  );
+  const [refused, choices] = [
+    input.layerOneFailures ?? [],
+    input.choicesWaiting ?? [],
+  ].map((lines) => lines.map((line) => line.slice(0, REASON_MAX)));
+  const layerOneFailures = [...refused!, ...choices!];
   const converged =
     layerOneFailures.length === 0 &&
     (post === null
@@ -328,7 +401,7 @@ async function finishTemplateApplyOutcome(
   const landed =
     !converged && post
       ? notLanded(post)
-      : { proposals: [], failures: [], needsSetup: [] };
+      : { proposals: [], failures: [], needsSetup: [], items: [] };
   const { proposals, needsSetup } = landed;
   const failures = [...layerOneFailures, ...landed.failures];
   const recordState: TemplateApplyRecord["state"] =
@@ -363,7 +436,12 @@ async function finishTemplateApplyOutcome(
         );
       const pack =
         pendingPack && packHeld
-          ? { slug: pendingPack.slug, version: undefined, started: false }
+          ? {
+              slug: pendingPack.slug,
+              version: undefined,
+              started: false,
+              notAdded: null,
+            }
           : pendingPack;
       if (versionHeld || packHeld) held = hold!;
       versionWasHeld = versionHeld;
@@ -375,6 +453,20 @@ async function finishTemplateApplyOutcome(
           : pendingVersionStamp
             ? heldPatch(null)
             : {};
+      const keepOrClear = () =>
+        overlayPacks(
+          withPack,
+          input,
+          current?.packs,
+          converged
+            ? []
+            : [...refused!.map((why) => ({ why })), ...landed.items],
+          // It ended, and what is left waits on the person: not "stopped".
+          !converged &&
+            !!pack &&
+            landed.failures.length === 0 &&
+            needsSetup.length === 0
+        );
       if (current?.state === "failed") {
         failed = true;
         // The space's own failure stands — only its own update clears it. An
@@ -385,21 +477,14 @@ async function finishTemplateApplyOutcome(
               packs: withPack(current.packs, pack, now),
               ...(packHeld ? heldPatch(hold) : {}),
             }
-          : null;
+          : input.overlay
+            ? keepOrClear()
+            : null;
       }
       if (input.overlay)
         return converged && pack
           ? { packs: withPack(current?.packs, pack, now), ...holdRecord }
-          : // It ended, and what is left waits on the person: not "stopped".
-            pack && landed.failures.length === 0 && needsSetup.length === 0
-            ? {
-                packs: withPack(
-                  current?.packs,
-                  { slug: pack.slug, started: false },
-                  now
-                ),
-              }
-            : null;
+          : keepOrClear();
       if (converged) {
         // A space another door is still building stays "building" unless
         // this apply built it.

@@ -126,6 +126,21 @@ describe("the built-in rules", () => {
         "A session that ends hands its shared card to the next that asked",
         91,
       ],
+      [
+        "builtin:asks-land-in-room",
+        "A question to you shows in its session's room",
+        95,
+      ],
+      [
+        "builtin:room-follows-session",
+        "A session that moves keeps its room's questions current",
+        96,
+      ],
+      [
+        "builtin:room-follows-outcome",
+        "An outcome that moves keeps its room's questions current",
+        97,
+      ],
     ]);
   });
 
@@ -267,6 +282,15 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:focus_session.slot_answered.completed",
+      [
+        "fact:focus_session.slot_asked.completed",
+        "focus_session.slot_answered.completed",
+        "focus_session.slot_attested.completed",
+        "focus_session.question_withdrawn.completed",
+        "focus_session.slot_handed_back.completed",
+        "focus_session.relay_corrected.completed",
+        "focus_session.needs_you_raised.completed",
+      ].join(","),
       "focus_session",
       "playbook_run",
       "proposal",
@@ -361,6 +385,9 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -403,6 +430,9 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -649,7 +679,12 @@ describe("the guards", () => {
       BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
         (r) => r.id
       )
-    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    ).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+      "builtin:asks-land-in-room",
+      "builtin:room-follows-session",
+      "builtin:room-follows-outcome",
+    ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
       source: {

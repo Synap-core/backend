@@ -48,6 +48,15 @@ export const en = {
   "requiredBy.item": "{name} (in {space})",
   "byName.why":
     "These items share a name with ones this extension brings, but may be your own. They stay as they are:",
+  "notAdded.title":
+    "{n, plural, one {# part was not added} other {# parts were not added}}",
+  "notAdded.fix": "Fix what the reason names, then try again.",
+  "notAdded.setup": "Set up what it asks for, then try again.",
+  "notAdded.others":
+    "Only the person who last installed or updated it sees which. If you try again, you see yours.",
+  "notAdded.reinstall": "To try again, install it again where it came from.",
+  "notAdded.door": "Try again",
+  "notAdded.all": "Show all",
   "off.title": "Switch off {name}?",
   "off.undo": "You can switch it back on at any time.",
   "off.nothing": "It has nothing to hide or pause here.",
@@ -102,6 +111,16 @@ export const fr: Catalog<typeof en> = {
   "requiredBy.item": "{name} (dans {space})",
   "byName.why":
     "Ces éléments portent le même nom que ceux de cette extension, mais sont peut-être à vous. Ils ne changent pas :",
+  "notAdded.title":
+    "{n, plural, one {# élément n’a pas été ajouté} other {# éléments n’ont pas été ajoutés}}",
+  "notAdded.fix": "Corrigez ce que la raison indique, puis réessayez.",
+  "notAdded.setup": "Configurez ce qui est demandé, puis réessayez.",
+  "notAdded.others":
+    "Seule la personne qui l’a installée ou mise à jour en dernier voit lesquels. Si vous réessayez, vous voyez les vôtres.",
+  "notAdded.reinstall":
+    "Pour réessayer, installez-la de nouveau depuis sa source.",
+  "notAdded.door": "Réessayer",
+  "notAdded.all": "Tout afficher",
   "off.title": "Désactiver {name} ?",
   "off.undo": "Vous pourrez la réactiver à tout moment.",
   "off.nothing": "Elle n’a rien à masquer ni à mettre en pause ici.",

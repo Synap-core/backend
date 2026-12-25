@@ -41,7 +41,9 @@ import {
   oweMessageEvent,
   and,
   eq,
+  isNull,
   focusSessions,
+  drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
@@ -49,13 +51,16 @@ import {
   deterministicUuidFromKey,
 } from "../../utils/write-door-idempotency.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { notifyRoomPost } from "./notify-room-post.js";
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
+  type RoomPostSlotRef,
   type RoomPostKind,
   type RoomPostRecord,
 } from "./room-post-kind.js";
+import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
 const logger = createLogger({ module: "post-message" });
@@ -83,10 +88,16 @@ export interface PostChannelMessageParams {
    */
   agentUserId?: string;
   /**
-   * Pod-internal (`postRoomAskCards`): this question is the room's COPY of an
+   * Pod-internal (the room projector): this question is the room's COPY of an
    * ask already on its slot. Files nothing, claims no run, pushes nobody.
    */
   slotCopy?: boolean;
+  /**
+   * Pod-internal: the slot's key and ask version, from a caller that already
+   * holds the slot (the room projector). An agent's own question resolves it
+   * here (`checkRoomQuestionSlot`).
+   */
+  slotRef?: RoomPostSlotRef;
   /**
    * What an AGENT's post is: `'question'` (the person is needed — pushes once
    * per session window when the room is a session's) or `'update'` (default:
@@ -185,7 +196,11 @@ export type PostAiTurn =
   | { status: "started" }
   | {
       status: "skipped";
-      reason: AutoRespondSkip | "not_a_user_message" | "duplicate_post";
+      reason:
+        | AutoRespondSkip
+        | "not_a_user_message"
+        | "duplicate_post"
+        | "edited_post";
     };
 
 export interface PostChannelMessageResult {
@@ -196,6 +211,11 @@ export interface PostChannelMessageResult {
   ackState: WriteAckState;
   /** Present on a duplicate hit — the prior message id (same as `messageId`). */
   priorMessageId?: string;
+  /**
+   * The slot already had an open question: its card (`messageId`) was EDITED
+   * to this content, no new message.
+   */
+  updated?: true;
   /** With `triggerAI`: whether an agent turn started, or why not. */
   aiTurn?: PostAiTurn;
   /**
@@ -376,6 +396,143 @@ async function fileSlotQuestion(
 }
 
 /**
+ * ONE OPEN CARD PER SLOT: an agent asking again on a slot whose question is
+ * still open EDITS that card (the room's copy of the ask included) instead of
+ * posting a second one. Returns the edited message's id, or `null` when there
+ * is nothing to edit and the post inserts as usual.
+ *
+ * No `message.sent`, no mention and no question push: nobody is told twice.
+ * A relay waiting for the person's tap answered the OLD words, so it is
+ * dropped. An external tool call's approval card is never rewritten, nor is a
+ * card turned into one: its typed confirm settles that call.
+ */
+async function editOpenSlotQuestion(
+  params: PostChannelMessageParams,
+  slotNames: readonly string[],
+  slotRef: RoomPostSlotRef | undefined,
+  newMessageId: string
+): Promise<string | null> {
+  const { channelId, content, userId, agentUserId } = params;
+  if (!agentUserId || params.providerConfirmationId || params.comment) {
+    return null;
+  }
+  // A keyed replay of a post that DID insert stays a duplicate: its old words
+  // must not overwrite a later edit.
+  if (params.idempotencyKey?.trim()) {
+    const [replayed] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.id, newMessageId))
+      .limit(1);
+    if (replayed) return null;
+  }
+
+  const { findOpenQuestion } =
+    await import("../focus-sessions/session-answer.js");
+  let open: Awaited<ReturnType<typeof findOpenQuestion>> = null;
+  for (const slotLabel of slotNames) {
+    open = await findOpenQuestion(channelId, { slotLabel });
+    if (open) break;
+  }
+  if (!open || open.confirmationId) return null;
+  const messageId = open.id;
+
+  const owed = await db.transaction((tx) =>
+    editRoomAskCard(tx, {
+      messageId,
+      channelId,
+      userId,
+      content,
+      slotRef,
+      // Whoever asked last may withdraw it and is woken by the answer.
+      routedTeammateId: agentUserId,
+    })
+  );
+  if (!owed) return null;
+  await announceRoomAskCardEdit(owed, { channelId, messageId });
+  return messageId;
+}
+
+type RoomAskCardTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * THE one in-place edit of a room question card (this door, and the room
+ * projector when a slot's ask moves to a new version). Still open: a card
+ * answered, closed or deleted meanwhile is left alone (`null`). A relay
+ * waiting for the person's tap answered the old version, so it is dropped.
+ * Without `content` the words stay (an agent's own card): only its slot ref
+ * moves. Returns what the edit owes; after the commit, hand it to
+ * {@link announceRoomAskCardEdit}.
+ */
+export async function editRoomAskCard(
+  tx: RoomAskCardTx,
+  p: {
+    messageId: string;
+    channelId: string;
+    userId: string;
+    content?: string;
+    /** The slot's key and ask version; `undefined` leaves the card's ref. */
+    slotRef?: RoomPostSlotRef;
+    routedTeammateId?: string;
+  }
+) {
+  const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  const rows = await tx
+    .update(messages)
+    .set({
+      ...(p.content !== undefined
+        ? {
+            content: p.content,
+            hash: computeMessageHash(p.messageId, p.content),
+            editedAt: new Date(),
+          }
+        : {}),
+      ...(p.routedTeammateId
+        ? {
+            routedTeammateId: p.routedTeammateId,
+            routedSource: RoutedSource.DIRECT,
+          }
+        : {}),
+      metadata: p.slotRef
+        ? withRoomPostSlotRef(unrelayed, p.slotRef)
+        : unrelayed,
+    })
+    // Not `openRoomQuestionConditions`: the pod's own card of an agent-less
+    // ask is not agent-authored, and must be editable too.
+    .where(
+      and(
+        eq(messages.id, p.messageId),
+        isNull(messages.deletedAt),
+        drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'answer')`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'closed')`
+      )
+    )
+    .returning({ id: messages.id });
+  if (rows.length === 0) return null;
+  const { oweEvent } = await import("@synap/events");
+  // The edit's fact (search re-index), as the person's own edit door owes.
+  return oweEvent(tx, {
+    subjectType: "channel_message",
+    action: "update",
+    subjectId: p.messageId,
+    userId: p.userId,
+    data: { channelId: p.channelId },
+    delivery: "full",
+  });
+}
+
+/** Deliver an {@link editRoomAskCard} edit and tell the room's readers. */
+export async function announceRoomAskCardEdit(
+  owed: NonNullable<Awaited<ReturnType<typeof editRoomAskCard>>>,
+  p: { channelId: string; messageId: string }
+): Promise<void> {
+  const { dispatchOwed } = await import("@synap/events");
+  await dispatchOwed(owed);
+  emitPodMessageChanged({ ...p, change: "edited" });
+}
+
+/**
  * An agent's post in a session's room is a write attributed to that session,
  * like any governed write (`reviveSessionForWrite`): a stale session is
  * revived and the run handed to THAT agent is claimed. A worker's launched
@@ -423,21 +580,25 @@ export async function postChannelMessage(
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
   // EVERY agent question, with a slot or without, meets the escalation stop
   // (P11) here: dropping `slotLabel` is no way around it.
+  let slotNames: string[] | undefined;
+  let slotRef = params.slotRef;
   if (agentUserId && params.kind === "question" && !params.slotCopy) {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
       await import("../focus-sessions/room-question-slot-refusal.js");
-    const refusal = roomQuestionSlotRefusal(
-      await checkRoomQuestionSlot({
-        channelId,
-        slotLabel: params.slotLabel,
-        userId,
-        agentUserId,
-        ...(params.ask ? { ask: params.ask } : {}),
-      }),
-      params.slotLabel
-    );
+    const check = await checkRoomQuestionSlot({
+      channelId,
+      slotLabel: params.slotLabel,
+      userId,
+      agentUserId,
+      ...(params.ask ? { ask: params.ask } : {}),
+    });
+    if (check.status === "ok") {
+      slotNames = check.slotNames;
+      slotRef = check.slotRef;
+    }
+    const refusal = roomQuestionSlotRefusal(check, params.slotLabel);
     if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
   }
 
@@ -462,6 +623,31 @@ export async function postChannelMessage(
   const msgId = explicitKey
     ? postedMessageIdFor(channelId, explicitKey)
     : randomUUID();
+
+  const editedId =
+    slotNames && !params.sessionPost && !params.settleSessionPost
+      ? await editOpenSlotQuestion(params, slotNames, slotRef, msgId)
+      : null;
+  if (editedId && agentUserId) {
+    await claimRoomRun(channelId, agentUserId);
+    const slot = await fileSlotQuestion(params, editedId);
+    return {
+      success: true,
+      messageId: editedId,
+      channelId,
+      ackState: "applied",
+      updated: true,
+      ...(slot ? { slot } : {}),
+      ...(triggerAI
+        ? {
+            aiTurn: {
+              status: "skipped" as const,
+              reason: "edited_post" as const,
+            },
+          }
+        : {}),
+    };
+  }
 
   const hash = computeMessageHash(msgId, content);
 
@@ -548,7 +734,8 @@ export async function postChannelMessage(
                         ...roomPostMeta(
                           params.kind,
                           params.slotLabel,
-                          params.providerConfirmationId
+                          params.providerConfirmationId,
+                          slotRef
                         ),
                         ...(params.slotCopy ? { slotCopy: true } : {}),
                       },
