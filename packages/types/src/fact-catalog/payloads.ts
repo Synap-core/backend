@@ -680,13 +680,6 @@ export const ExternalMessageSentPayload = z.object({
   content: z.string().optional(),
 });
 
-/** `workspace.first_posted_outside`: the target, and how the post starts. */
-export const WorkspaceFirstPostedOutsidePayload = z.object({
-  provider: z.string(),
-  channelRef: z.string(),
-  excerpt: z.string(),
-});
-
 export const ChannelMessageCreatedPayload = z.object({
   channelId: id,
   messageRole: z.string(),
