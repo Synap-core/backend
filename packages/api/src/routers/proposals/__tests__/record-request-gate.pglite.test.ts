@@ -384,7 +384,14 @@ describe("somebody who may not read the record", () => {
     const points = await file({});
     await q(`update proposals set comments = $2::jsonb where id = $1`, [
       points,
-      JSON.stringify([{ content: "They owe us 40k", by: KEEPER }]),
+      JSON.stringify([
+        {
+          kind: "approval",
+          text: "They owe us 40k",
+          by: KEEPER,
+          at: "2026-12-25T07:00:00.000Z",
+        },
+      ]),
     ]);
     const seen = await as(EDITOR).get({ proposalId: points });
     const text = JSON.stringify(seen);
@@ -393,6 +400,7 @@ describe("somebody who may not read the record", () => {
     expect(text).toContain("It also names a record you cannot open.");
     expect(text).not.toContain("From the browser");
     expect(text).not.toContain("40k");
+    expect(text).toContain("There is a note here.");
     expect(text).not.toContain("Quillfeather");
     expect(text).not.toContain("An older name");
     expect(seen.viewerCanReview).toBe(true);

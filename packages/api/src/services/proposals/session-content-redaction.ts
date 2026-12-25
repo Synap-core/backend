@@ -61,6 +61,7 @@ import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
 import {
   UNOPENABLE_RECORD,
   withoutHiddenRecords,
+  withoutReviewWords,
 } from "./record-references.js";
 import { HELD_WRITES_PROPOSAL_TYPE } from "../../utils/held-writes-pack.js";
 import {
@@ -379,18 +380,14 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       ? { revisionHistory: redactHistory(row.revisionHistory) }
       : {}),
     // What reviewers wrote about a record is about the record.
-    ...(kind === "record" && "comments" in row ? { comments: [] } : {}),
-    ...(kind === "record" && "rejectionReason" in row
-      ? { rejectionReason: null }
-      : {}),
+    ...(kind === "record" ? withoutReviewWords(row) : {}),
   });
   // It creates things and points at a record the reader may not open: that
   // record alone is left unnamed.
   const withoutNaming = (row: R, ids: ReadonlySet<string>): R => ({
     ...row,
     data: withoutHiddenRecords(row.data, ids),
-    ...("comments" in row ? { comments: [] } : {}),
-    ...("rejectionReason" in row ? { rejectionReason: null } : {}),
+    ...withoutReviewWords(row),
     ...("revisionHistory" in row
       ? { revisionHistory: redactHistory(row.revisionHistory) }
       : {}),

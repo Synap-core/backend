@@ -17,6 +17,10 @@ export const UNOPENABLE_RECORD = "a record you cannot open";
 /** In place of the summary of a request that points at one. */
 export const POINTS_AT_HIDDEN = "It also names a record you cannot open.";
 
+/** In place of what a reviewer wrote: that there is something, never what. */
+export const REVIEW_WORDS_LEFT_OUT =
+  "There is a note here. It is about a record you cannot open.";
+
 type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag | null =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : null;
@@ -189,5 +193,31 @@ function unnamed(op: Bag): Bag {
     title: UNOPENABLE_RECORD,
     ...(op.op === "update_entity" ? { patch: {} } : {}),
     ...(op.op === "create_document" ? { content: "" } : {}),
+  };
+}
+
+/**
+ * What reviewers wrote on a request about a record is about the record. Of the
+ * columns a row carries: who and when stay, and one line says there is a note.
+ */
+export function withoutReviewWords(row: object): {
+  comments?: unknown;
+  rejectionReason?: string | null;
+} {
+  const { comments, rejectionReason } = row as Bag;
+  return {
+    ...("comments" in row
+      ? {
+          comments: Array.isArray(comments)
+            ? comments.map((c) => {
+                const { kind, by, at } = bag(c) ?? {};
+                return { kind, by, at, text: REVIEW_WORDS_LEFT_OUT };
+              })
+            : comments,
+        }
+      : {}),
+    ...("rejectionReason" in row
+      ? { rejectionReason: rejectionReason ? REVIEW_WORDS_LEFT_OUT : null }
+      : {}),
   };
 }

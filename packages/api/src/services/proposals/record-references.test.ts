@@ -3,7 +3,9 @@ import {
   POINTS_AT_HIDDEN,
   setChangesOneOf,
   UNOPENABLE_RECORD,
+  REVIEW_WORDS_LEFT_OUT,
   withoutHiddenRecords,
+  withoutReviewWords,
 } from "./record-references.js";
 
 const X = "0b8ce5a4-93ab-4c52-a153-ae06ece2c54e";
@@ -123,6 +125,28 @@ describe("a request that points at a hidden record", () => {
       data: { title: "Call Acme", description: "About Acme", parentId: X },
       duplicateCheck: { candidates: [{ id: X, title: UNOPENABLE_RECORD }] },
     });
+  });
+
+  it("says that a reviewer wrote something, never what", () => {
+    const by = { kind: "approval", by: "u1", at: "2026-12-25T07:00:00.000Z" };
+    expect(
+      withoutReviewWords({
+        id: "p",
+        comments: [{ ...by, text: "They owe us 40k" }],
+        rejectionReason: "They owe us 40k",
+      })
+    ).toEqual({
+      comments: [{ ...by, text: REVIEW_WORDS_LEFT_OUT }],
+      rejectionReason: REVIEW_WORDS_LEFT_OUT,
+    });
+    // Nothing written stays nothing written, and no column is made up.
+    expect(withoutReviewWords({ comments: [], rejectionReason: null })).toEqual(
+      {
+        comments: [],
+        rejectionReason: null,
+      }
+    );
+    expect(withoutReviewWords({ id: "p" })).toEqual({});
   });
 
   it("tells pointing at it from changing it", () => {

@@ -68,6 +68,7 @@ import {
   POINTS_AT_HIDDEN,
   setChangesOneOf,
   withoutHiddenRecords,
+  withoutReviewWords,
 } from "./record-references.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 
@@ -293,8 +294,6 @@ const EMPTIED = {
   nameData: {},
   operations: null,
   summary: null,
-  rejectionReason: null,
-  comments: null,
 } as const;
 
 /**
@@ -341,8 +340,6 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
         }
         case "summary":
           return POINTS_AT_HIDDEN;
-        default:
-          return EMPTIED[key];
       }
     };
     return {
@@ -352,6 +349,7 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
           .filter((key) => key in row)
           .map((key) => [key, shown(key)])
       ),
+      ...withoutReviewWords(row),
     };
   });
 }
