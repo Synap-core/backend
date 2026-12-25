@@ -13,22 +13,6 @@ export const en = {
   cancel: "Cancel",
   back: "Back",
 
-  // Implement with AI: the first way in, and the session it starts.
-  "ai.title": "Implement with AI",
-  "ai.line":
-    "Describe what you want to bring in. The pod’s AI builds the source and asks you when it needs something.",
-  "ai.field": "What to bring in",
-  "ai.placeholder": "A tool, a site, an API, a feed…",
-  "ai.start": "Start with AI",
-  "ai.failed": "Couldn’t start the session.",
-  "ai.output": "Source connected",
-  "ai.notStarted": "The AI did not start.",
-  "ai.retry": "Retry",
-  "ai.open": "Open the session",
-  "ai.sessionTitle": "Bring in: {words}",
-  "ai.sessionGoal":
-    "Bring {words} into the pod as a source: find or build the connection, ask me for what only I can give, and show me what will come in.",
-
   // The grid.
   "grid.title": "What do you want to bring in?",
   "grid.sub": "Pick a tool, or something your pod follows or receives from.",
@@ -174,21 +158,6 @@ export const fr: Catalog<typeof en> = {
   step: "Étape {n} sur {total}",
   cancel: "Annuler",
   back: "Retour",
-
-  "ai.title": "Mettre en place avec l’IA",
-  "ai.line":
-    "Décrivez ce que vous voulez faire entrer. L’IA du pod construit la source et vous sollicite quand il le faut.",
-  "ai.field": "Ce qu’il faut faire entrer",
-  "ai.placeholder": "Un outil, un site, une API, un flux…",
-  "ai.start": "Commencer avec l’IA",
-  "ai.failed": "La session n’a pas pu démarrer.",
-  "ai.output": "Source connectée",
-  "ai.notStarted": "L’IA n’a pas démarré.",
-  "ai.retry": "Réessayer",
-  "ai.open": "Ouvrir la session",
-  "ai.sessionTitle": "Faire entrer : {words}",
-  "ai.sessionGoal":
-    "Faire entrer {words} dans le pod comme source : trouvez ou construisez la connexion, demandez-moi ce que moi seul peux fournir, et montrez-moi ce qui entrera.",
 
   "grid.title": "Que voulez-vous faire entrer ?",
   "grid.sub":
