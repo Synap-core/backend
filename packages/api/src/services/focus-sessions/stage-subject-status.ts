@@ -95,6 +95,10 @@ import {
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import {
+  gateAnswerCovers,
+  type GateReopens,
+} from "@synap-core/types/proposals";
+import {
   resolveObjectNoun,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
@@ -104,6 +108,7 @@ import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import {
   readCriteria,
   resolveStageGate,
+  resolveStageRef,
   stageForSubjectStatus,
   stageOnApproved,
   type ExpectedOutput,
@@ -275,6 +280,99 @@ export function subjectMoveHold(input: {
   return at >= 0 && to >= 0 && at > to ? "subject_ahead" : null;
 }
 
+/**
+ * Where a run's subject stands NOW, read where its move would read it: the
+ * role's facet, the kind's declared lifecycle, else the plain property. Null
+ * when the subject is gone.
+ */
+async function readSubjectStanding(
+  session: { workspaceId: string | null },
+  entityId: string,
+  proc: { profileSlug: string | null; statusProperty: string }
+) {
+  const [subject] = await db
+    .select({
+      properties: entities.properties,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  if (!subject) return null;
+  // A ROLE subject: the facet's status, through the door, or nothing.
+  const subjectProfile = proc.profileSlug
+    ? await readSubjectProfile(proc.profileSlug, session.workspaceId)
+    : null;
+  const isRole = subjectProfile?.profileKind === "role";
+  // The lens picks the role's facet when it is attached in several spaces:
+  // the run's own space first. A kind moves in its own space.
+  const roleWorkspaceId = session.workspaceId ?? subject.workspaceId ?? null;
+  const wsId = subject.workspaceId ?? session.workspaceId ?? null;
+  const target = await resolveStatusMoveTarget(db, {
+    entityId,
+    ...(isRole
+      ? { role: proc.profileSlug, workspaceId: roleWorkspaceId }
+      : { workspaceId: wsId }),
+  });
+  const current = target.ok
+    ? target.target.current
+    : (subject.properties as Record<string, unknown> | null)?.[
+        proc.statusProperty
+      ];
+  const options = target.ok ? target.target.lifecycle?.options : undefined;
+  return { subject, isRole, roleWorkspaceId, wsId, current, options };
+}
+
+/** A PERSON's word for an entry: what the request they answered SAID it reopens. */
+export interface PersonsWord {
+  saidReopens: unknown;
+}
+
+/**
+ * Would entering `stage` (its key or name) take the subject out of a finished
+ * status? What a gate request SAYS before a person answers it, and what their
+ * answer is checked against: a word covers only what the request showed.
+ * Null: no. THROWS when it cannot be read: the caller must not guess.
+ */
+export async function stageReopensSubject(input: {
+  session: {
+    id: string;
+    playbookId: string | null;
+    subjectEntityId: string | null;
+    workspaceId: string | null;
+  };
+  stage: string | null | undefined;
+}): Promise<GateReopens | null> {
+  const { session } = input;
+  if (!session.subjectEntityId || !input.stage) return null;
+  const proc = await loadSessionProcess({
+    sessionId: session.id,
+    playbookId: session.playbookId,
+  });
+  const key = proc ? resolveStageRef(proc.stages, input.stage) : null;
+  const to = proc?.stages.find((s) => s?.key === key)?.subjectStatus?.trim();
+  if (!proc?.statusProperty || !key || !to) return null;
+  const stands = await readSubjectStanding(session, session.subjectEntityId, {
+    profileSlug: proc.profileSlug,
+    statusProperty: proc.statusProperty,
+  });
+  const from = stands?.current;
+  if (!stands || typeof from !== "string") return null;
+  const { options } = stands;
+  const held = subjectMoveHold({
+    moment: "step",
+    stages: proc.stages,
+    stageKey: key,
+    value: to,
+    current: from,
+    options,
+  });
+  if (held !== "subject_finished") return null;
+  const label = (k: string) =>
+    options?.find((o) => o.key === k)?.label?.trim() || resolveStatusLabel(k);
+  return { from, to, label: `${label(from)} → ${label(to)}` };
+}
+
 /** What a held move says: where the subject stands, and what fits. PURE. */
 export function moveHoldSentence(input: {
   reason: MoveHold;
@@ -336,9 +434,11 @@ export async function writeStageSubjectStatus(input: {
   /**
    * A person said this entry is right: they approved this stage's gate, or
    * refused the gate whose stage sends the run back here. Only that takes a
-   * finished subject out of its status ({@link subjectMoveHold}).
+   * finished subject out of its status ({@link subjectMoveHold}), and only
+   * out of the one their request named: `true` when the caller checked that,
+   * else checked here against where the subject stands.
    */
-  personsWord?: boolean;
+  personsWord?: true | PersonsWord;
 }): Promise<StageSubjectStatusOutcome> {
   const { session } = input;
   if (!session.subjectEntityId)
@@ -394,7 +494,7 @@ export async function writeStageSubjectStatus(input: {
         stages: proc.stages,
         stage,
       },
-      ...(input.personsWord ? { personsWord: true } : {}),
+      ...(input.personsWord ? { personsWord: input.personsWord } : {}),
       ...(input.expectedFrom !== undefined
         ? { expectedFrom: input.expectedFrom }
         : {}),
@@ -566,12 +666,18 @@ export async function writeGatePassStatuses(input: {
   /** Who moves the subject, when not the approver (a step that advanced by itself). */
   actor?: StatusMoveActor;
   cause?: TransitionCause;
-  /** A PERSON passed the gate (never a check): their word for the entry. */
-  personsWord?: boolean;
+  /**
+   * A PERSON's word for the entry (never a check's). A record finished since
+   * their request was filed, or a request that did not say it reopens it, is
+   * not covered: the record stays.
+   */
+  personsWord?: PersonsWord;
 }): Promise<{
   reached?: StageSubjectStatusOutcome;
   entered: StageSubjectStatusOutcome;
 }> {
+  // Read BEFORE the stage left writes its own reached status below.
+  const personsWord = await wordCoversEntry(input);
   const left = await stageLeftForGate(
     input.session,
     input.gatedStage,
@@ -601,11 +707,35 @@ export async function writeGatePassStatuses(input: {
     userId: input.userId,
     agentUserId: input.agentUserId ?? null,
     ...(reached?.status === "written" ? { expectedFrom: reached.value } : {}),
-    ...(input.personsWord ? { personsWord: true } : {}),
+    ...(personsWord ? { personsWord: true } : {}),
     ...(input.actor ? { actor: input.actor } : {}),
     ...(input.cause ? { cause: input.cause } : {}),
   });
   return { ...(reached ? { reached } : {}), entered };
+}
+
+/** Does the person's word cover what entering the gated stage does NOW? */
+async function wordCoversEntry(input: {
+  session: Parameters<typeof stageReopensSubject>[0]["session"];
+  gatedStage: string;
+  personsWord?: PersonsWord;
+}): Promise<boolean> {
+  if (!input.personsWord) return false;
+  try {
+    const now = await stageReopensSubject({
+      session: input.session,
+      stage: input.gatedStage,
+    });
+    return (
+      !now || gateAnswerCovers(input.personsWord.saidReopens, now.from, now.to)
+    );
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.session.id },
+      "could not read what the gate reopens; a finished record stays"
+    );
+    return false;
+  }
 }
 
 /** The stage a gate pass approves: the recorded `fromStage`, else the previous. */
@@ -826,7 +956,7 @@ async function writeSubjectStatusValue(input: {
   /** The stage this move belongs to, and when ({@link subjectMoveHold}). */
   at: { moment: MoveMoment; stages: PlaybookStage[]; stage: PlaybookStage };
   /** A person said this very move is right ({@link subjectMoveHold}). */
-  personsWord?: boolean;
+  personsWord?: true | PersonsWord;
   /**
    * Values the thing must not be moved back FROM, done and lost included
    * (a reached status's {@link statusesAheadOfStage}): a thing already holding
@@ -841,43 +971,12 @@ async function writeSubjectStatusValue(input: {
   const { session, entityId, value, reason, actor } = input;
   const proc = input.process;
   try {
-    const [subject] = await db
-      .select({
-        properties: entities.properties,
-        workspaceId: entities.workspaceId,
-      })
-      .from(entities)
-      .where(eq(entities.id, entityId))
-      .limit(1);
-    if (!subject) return { status: "skipped", reason: "subject_not_found" };
-
-    // A ROLE subject: the facet's status, through the door, or nothing.
-    const subjectProfile = proc.profileSlug
-      ? await readSubjectProfile(proc.profileSlug, session.workspaceId)
-      : null;
-    const isRole = subjectProfile?.profileKind === "role";
-    // The lens picks the role's facet when it is attached in several spaces:
-    // the run's own space first. A kind moves in its own space.
-    const roleWorkspaceId = session.workspaceId ?? subject.workspaceId ?? null;
-    const wsId = subject.workspaceId ?? session.workspaceId ?? null;
-
-    // The value the thing holds NOW, read where its move would read it: the
-    // role's facet, the kind's declared lifecycle, else the plain property.
-    const target = await resolveStatusMoveTarget(db, {
-      entityId,
-      ...(isRole
-        ? { role: proc.profileSlug, workspaceId: roleWorkspaceId }
-        : { workspaceId: wsId }),
-    });
-    const current = target.ok
-      ? target.target.current
-      : (subject.properties as Record<string, unknown> | null)?.[
-          proc.statusProperty
-        ];
+    const stands = await readSubjectStanding(session, entityId, proc);
+    if (!stands) return { status: "skipped", reason: "subject_not_found" };
+    const { subject, isRole, roleWorkspaceId, wsId, current, options } = stands;
     if (typeof current === "string") {
       if (input.notBackFrom?.has(current))
         return { status: "skipped", reason: "subject_ahead" };
-      const options = target.ok ? target.target.lifecycle?.options : undefined;
       const { moment, stages, stage } = input.at;
       const held = subjectMoveHold({
         moment,
@@ -886,7 +985,9 @@ async function writeSubjectStatusValue(input: {
         value,
         current,
         options,
-        personsWord: input.personsWord,
+        personsWord:
+          input.personsWord === true ||
+          gateAnswerCovers(input.personsWord?.saidReopens, current, value),
       });
       if (held) {
         const fits = stageForSubjectStatus(stages, current);

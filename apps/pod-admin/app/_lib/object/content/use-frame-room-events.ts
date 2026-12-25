@@ -53,7 +53,7 @@ export function useFrameRoomEvents(input: {
       },
       open: async (auth) => {
         const { io } = await import("socket.io-client");
-        const socket = io(`${pod.replace(/\/+$/, "")}/presence`, {
+        const socket = io(`${pod.replace(/(?<!\/)\/+$/, "")}/presence`, {
           path: "/socket.io/",
           // Wired first, then connected (`startFrameRoomEvents`).
           autoConnect: false,

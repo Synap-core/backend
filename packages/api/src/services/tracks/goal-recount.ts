@@ -293,7 +293,7 @@ async function holdGoal(tx: EvaluationTx, trackId: string, noWait = false) {
     })
     .from(projectTracks)
     .where(eq(projectTracks.id, trackId))
-    .for("update", { noWait });
+    .for("update", noWait ? { noWait: true } : {});
   return goal ?? null;
 }
 
