@@ -234,6 +234,20 @@ export interface StartHere {
       }
     | StartHereUnavailable;
   /**
+   * What a person's wish can start: the goal templates the caller may use, as
+   * "name: what it is for", and how many playbooks. `howTo` names the call
+   * that finds the one that fits (`services/playbooks/startable.ts`). Absent
+   * when there is nothing to start.
+   */
+  couldStart?:
+    | {
+        howTo: string;
+        goals: string[];
+        moreGoals?: number;
+        playbooks: number;
+      }
+    | StartHereUnavailable;
+  /**
    * Where the PINNED space or project stands (present only when orient is
    * pinned): things and work per category, moves this week, the stuck things,
    * what waits. See `services/status/status-rollup.ts`.
@@ -1191,7 +1205,10 @@ async function readOrient(
           if (onboarding && detail === "full") {
             out.onboarding = onboarding;
           } else if (onboarding?.goal !== undefined && out.entityCount === 0) {
-            out.onboarding = { goal: onboarding.goal };
+            // One line, as the purpose beside it: `detail:'full'` has it whole.
+            out.onboarding = {
+              goal: spacePurposeLine(null, settings) ?? onboarding.goal,
+            };
           }
           // Full: real description/goal, or nothing. Light: the SAME purpose
           // as one list line (`spacePurposeLine`, ~120 chars); the pinned

@@ -406,6 +406,56 @@ export function matchScopeNote(p: {
   return why + project;
 }
 
+/**
+ * What else can be started, beside the ranked rows: every goal template and
+ * playbook the caller may use, by name and what it is for. `undefined` when
+ * there is nothing more to offer.
+ */
+async function alsoStartable(p: {
+  userId: string;
+  agentUserId?: string | null;
+  offered: readonly string[];
+}) {
+  const { readStartables, startableRow, STARTABLE_WORK_LISTED } =
+    await import("../../../services/playbooks/startable.js");
+  const found = await readStartables(p);
+  if (!found) return undefined;
+  const rest = (rows: typeof found.goals) =>
+    rows.filter((r) => !p.offered.includes(r.id));
+  const goals = rest(found.goals);
+  const work = rest(found.work);
+  if (goals.length + work.length === 0) return undefined;
+  return {
+    howTo:
+      "`playbooks` share a word with the request; these may fit it better. Choose by meaning, in any language. A goal: synap_start_track with playbookId and params. One piece of work: synap_start_session with templateId and params. Each says which params it still needs. None fits: say so, and make your own.",
+    goals: goals.map((g) => ({
+      ...startableRow(g),
+      ...paramsOf(g.params),
+    })),
+    work: work
+      .slice(0, STARTABLE_WORK_LISTED)
+      .map((w) => startableRow(w, ALSO_WORK_LINE_CAP)),
+    ...(work.length > STARTABLE_WORK_LISTED
+      ? { moreWork: work.length - STARTABLE_WORK_LISTED }
+      : {}),
+  };
+}
+
+/** The "what it is for" of a listed playbook: there can be a hundred. */
+const ALSO_WORK_LINE_CAP = 60;
+
+/** A goal template's questions, by name: what `params` answers. */
+function paramsOf(params: unknown): { params?: Record<string, string> } {
+  if (!Array.isArray(params) || params.length === 0) return {};
+  return {
+    params: Object.fromEntries(
+      (params as Array<{ name?: string; label?: string }>)
+        .filter((q) => q.name)
+        .map((q) => [q.name!, q.label ?? q.name!])
+    ),
+  };
+}
+
 export const buildHandlers = {
   synap_create_cell: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
@@ -1054,6 +1104,15 @@ export const buildHandlers = {
     // The agent door's envelope: default 5 rows, trimmed goals, no row carried
     // by a shared word alone (the UI keeps the full pool).
     const result = compactPlaybookMatches(matched, args.limit);
+    // Words miss a wish said another way or in another language: with a
+    // person's words, the rest of what can be started rides along by name.
+    const also = args.intentText?.trim()
+      ? await alsoStartable({
+          userId,
+          agentUserId,
+          offered: result.map((r) => r.id),
+        })
+      : undefined;
     // Only reshape in the AMBIGUOUS case (auto-picked among several member
     // workspaces) — the explicit-workspaceId and resolved-entity-workspace
     // paths stay byte-identical to the prior array shape.
@@ -1065,9 +1124,14 @@ export const buildHandlers = {
         projectId:
           args.projectId && isUuid(args.projectId) ? args.projectId : undefined,
       });
-      return ok({ playbooks: result, scopedWorkspaceId: matchWsId, note });
+      return ok({
+        playbooks: result,
+        ...(also ? { alsoStartable: also } : {}),
+        scopedWorkspaceId: matchWsId,
+        note,
+      });
     }
-    return ok(result);
+    return ok(also ? { playbooks: result, alsoStartable: also } : result);
   },
   synap_create_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, requestedWorkspaceId } = ctx;

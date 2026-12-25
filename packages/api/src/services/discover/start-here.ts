@@ -352,6 +352,40 @@ async function readTopKinds(p: {
   }
 }
 
+/**
+ * The ready goal templates, by name and what each is for, and the one call
+ * that finds the one that fits a person's words. `undefined` = nothing to
+ * start, or a key that does not read playbooks.
+ */
+async function readCouldStart(p: {
+  userId: string;
+  agentUserId?: string | null;
+}): Promise<StartHere["couldStart"]> {
+  try {
+    const { readStartables, startableLine, STARTABLE_GOALS_LISTED } =
+      await import("../playbooks/startable.js");
+    const found = await readStartables(p);
+    if (!found || found.goals.length + found.work.length === 0)
+      return undefined;
+    const listed = found.goals.slice(0, STARTABLE_GOALS_LISTED);
+    return {
+      howTo:
+        "The person wants something to be true or done? Before you plan it yourself, call match_playbooks with their words: it lists these goals and the ready playbooks, each with the call that starts it. Take the one that fits; if none does, say so and make your own.",
+      goals: listed.map((g) => {
+        const line = startableLine(g.description);
+        return line ? `${g.name}: ${line}` : g.name;
+      }),
+      ...(found.goals.length > listed.length
+        ? { moreGoals: found.goals.length - listed.length }
+        : {}),
+      playbooks: found.work.length,
+    };
+  } catch (err) {
+    logger.warn({ err }, "orient: startable templates NOT read — unavailable");
+    return UNAVAILABLE;
+  }
+}
+
 async function readActions(p: {
   userId: string;
   workspaceId?: string;
@@ -585,6 +619,7 @@ export async function buildStartHere(p: {
     openGoals,
     statusRollup,
     statusOf,
+    couldStart,
   ] = await Promise.all([
     readPodScope(),
     readOwedByPerson(p.userId),
@@ -621,6 +656,7 @@ export async function buildStartHere(p: {
           p.agentUserId ?? null
         )
       : Promise.resolve(undefined),
+    readCouldStart(p),
   ]);
   const pendingReview = foldPendingReview(p.pending);
   // Key order is the briefing order — pending review first, then the blockers
@@ -630,6 +666,9 @@ export async function buildStartHere(p: {
     pod,
     // An explicit question comes next: the caller asked where these stand.
     ...(statusOf ? { statusOf } : {}),
+    // Then what a person's wish can start: an agent that never learns a ready
+    // goal exists writes its own (proof of 25 Dec 2026: 0 of 4 found one).
+    ...(couldStart ? { couldStart } : {}),
     pendingReview,
     openFindings,
     // What the person owes, right after the blockers: the agent raises these

@@ -33,7 +33,7 @@ export const ENTRY_REFLEX_PROSE = [
   "1. **Recall first.** `get_*` a known id, else `ask`, before you create; a link: capability `web.read`.",
   "2. **`proposed` is success**: it waits; never retry; hand over `reviewSetUrl`.",
   // The session loop rides in `start_session`'s reply (`session-work-loop.ts`).
-  "3. **Which thing, what state, what next?** One small thing: start it. A project, goal or several works: show the plan, wait for one yes (`from-intent`). A goal (TRACK): `list_tracks`, else `start_track`; work: `start_session` + `trackId`, follow its `workLoop`.",
+  "3. **Which thing, what state, what next?** One small thing: start it. A wish: `match_playbooks` with their words, start the ready one that fits; else show the plan, wait for one yes (`from-intent`). A goal (TRACK): `list_tracks`, else `start_track`; work: `start_session` + `trackId`, follow its `workLoop`.",
   "",
   // The same words `synap_load_skill`'s description and `synap_orient`'s
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`

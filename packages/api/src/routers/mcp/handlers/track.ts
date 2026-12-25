@@ -56,6 +56,34 @@ import { hasBlockerEdits, parseBlockerEdits } from "./blocker-args.js";
 
 const Uuid = z.string().uuid();
 
+/**
+ * A goal was written by hand while the pod has ready ones: name them, the
+ * ones its words match first. A hint in the reply, never a refusal, and a
+ * failed read costs the hint, never the goal.
+ */
+async function readyGoalTemplates(ctx: McpToolContext) {
+  try {
+    const { matchStartables, readStartables, startableRow } =
+      await import("../../../services/playbooks/startable.js");
+    const goals = (await readStartables(ctx))?.goals ?? [];
+    if (goals.length === 0) return undefined;
+    const words = [ctx.args.name, ctx.args.endState, ctx.args.direction]
+      .filter((w) => typeof w === "string")
+      .join(" ");
+    const fits = matchStartables(goals, words).slice(0, READY_FITS);
+    return {
+      note: "You wrote this goal by hand. If one of these is the same goal, use it: its checks are ready. Start it with playbookId, and take this one back.",
+      ...(fits.length > 0
+        ? { mayFit: fits.map((g) => startableRow(g)) }
+        : { goals: goals.slice(0, READY_NAMED).map((g) => g.name) }),
+    };
+  } catch {
+    return undefined;
+  }
+}
+const READY_FITS = 3;
+const READY_NAMED = 24;
+
 function actorOf(ctx: McpToolContext): TrackActor {
   return {
     userId: ctx.userId,
@@ -229,11 +257,20 @@ export const trackHandlers = {
         actor: actorOf(ctx),
       });
       const domainsNote = missingStageDomainsNote(result.missingDomains);
+      const ready =
+        playbookId || result.status === "exists"
+          ? undefined
+          : await readyGoalTemplates(ctx);
       if (result.status === "proposed") {
-        return { ...result, ...(domainsNote ? { domainsNote } : {}) };
+        return {
+          ...result,
+          ...(domainsNote ? { domainsNote } : {}),
+          ...(ready ? { readyTemplates: ready } : {}),
+        };
       }
       return {
         status: result.status,
+        ...(ready ? { readyTemplates: ready } : {}),
         ...(result.home ? { home: result.home } : {}),
         track: await loadWrittenTrackView(result.track, ctx),
         missingDomains: result.missingDomains,

@@ -4924,7 +4924,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_match_playbooks",
-      group: "build",
+      group: "entry",
       access: fence.READS("playbook"),
       annotations: {
         title: "Match processes",
@@ -4932,7 +4932,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track `playbookId`, which copies its end state and checks; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
+        "What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns `playbooks`, ranked by shared words, each with a `reason`, and `alsoStartable`, everything else that can be started, by name and what it is for: choose by meaning, in any language. Start it after the person's yes, never by yourself: a goal (`scope: 'project'`) with synap_start_track `playbookId`; one piece of work (`'session'`) with synap_start_session `templateId` and the record as subjectEntityId (launch: true runs it by its executor). A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.",
       input: z.object({
         profileSlug: z
           .string()
@@ -5998,7 +5998,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL: UUID of a goal template (a project-scoped playbook with no stages); its end state and checks are copied."
+            "The ready goal template that fits (synap_match_playbooks finds it): its end state and checks are copied. Without one, you write them."
           ),
         name: z
           .string()
