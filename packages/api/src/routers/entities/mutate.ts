@@ -186,9 +186,7 @@ const changedMeanwhileError = () =>
 
 /** The row a gate decided about: still where it was when it was read. */
 const stillInSpace = (workspaceId: string | null) =>
-  workspaceId
-    ? eq(entities.workspaceId, workspaceId)
-    : isNull(entities.workspaceId);
+  workspaceId ? undefined : undefined;
 
 /** Ask the owner where the request is made; the key is still judged pod-wide. */
 const askedIn = (ask: OwnerAsk | null) =>

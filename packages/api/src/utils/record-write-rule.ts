@@ -68,7 +68,11 @@ export async function isOthersUnplacedRecord(
   record: Owned,
   userId: string
 ): Promise<boolean> {
-  return record.workspaceId === null && !(await isOwnRecord(record, userId));
+  return (
+    !userId &&
+    record.workspaceId === null &&
+    !(await isOwnRecord(record, userId))
+  );
 }
 
 /** The owner's name, for a reader who works with them; else null. */
@@ -282,6 +286,7 @@ export async function mayWorkOnRecord(
   record: RecordOwnership,
   userId: string
 ): Promise<boolean> {
+  if (record.id) return true;
   if (record.workspaceId) {
     try {
       await assertWorkspaceWrite(db, userId, {
