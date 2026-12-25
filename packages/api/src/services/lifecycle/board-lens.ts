@@ -186,7 +186,7 @@ export async function resolveBoardLens(
       : kindVisibilityConditions({
           userId: ctx.userId,
           lensWorkspaceId,
-          explicitWorkspace: input.workspaceId !== undefined && !goalAlone,
+          explicitWorkspace: input.workspaceId !== undefined,
           projectId,
           podScopeKind: p.podScopeKind,
         });

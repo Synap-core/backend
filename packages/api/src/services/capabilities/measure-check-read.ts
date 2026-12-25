@@ -71,7 +71,7 @@ async function readOp(
     // count must read them, never an answer kept from before.
     freshAttention: true,
   } as unknown as Context;
-  const ws = str(p.trackId) ? undefined : (lens.workspaceId ?? undefined);
+  const ws = lens.workspaceId ?? undefined;
   switch (op) {
     case "entities.list": {
       const { entitiesRouter } = await import("../../routers/entities.js");
