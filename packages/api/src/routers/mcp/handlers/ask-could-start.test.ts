@@ -109,10 +109,12 @@ describe("askCouldStart", () => {
     expect(h.asked).toEqual([]);
   });
 
-  it("no playbook access, or a failed read: no hint, and the answer stands", async () => {
+  it("no playbook access: no hint. A failed read is said, never 'none fits'", async () => {
     h.startables = null;
     expect(await ask("sign my first clients")).toBeUndefined();
     h.startables = new Error("down");
-    expect(await ask("sign my first clients")).toBeUndefined();
+    expect(await ask("sign my first clients")).toMatchObject({
+      status: "unavailable",
+    });
   });
 });

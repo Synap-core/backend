@@ -28,7 +28,17 @@ import {
   type TrackActor,
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
-import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
+import { createLogger } from "@synap-core/core";
+import {
+  matchStartables,
+  readStartables,
+  startableRow,
+} from "../../../services/playbooks/startable.js";
+import { STARTABLES_UNREAD } from "../../../services/playbooks/start-rule.js";
+import {
+  parseTrackGoalInput,
+  pickTrackGoalInput,
+} from "../../../services/tracks/goal-content.js";
 import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
 import { goalStartedFrom } from "../../../services/tracks/goal-template.js";
 import type { ProjectTrack } from "@synap/database/schema";
@@ -60,13 +70,11 @@ const Uuid = z.string().uuid();
 
 /**
  * A goal was written by hand while the pod has ready ones: name them, the
- * ones its words match first. A hint in the reply, never a refusal, and a
- * failed read costs the hint, never the goal.
+ * ones its words match first. A hint in the reply, never a refusal; a failed
+ * read says so and never costs the goal.
  */
 async function readyGoalTemplates(ctx: McpToolContext) {
   try {
-    const { matchStartables, readStartables, startableRow } =
-      await import("../../../services/playbooks/startable.js");
     const goals = (await readStartables(ctx))?.goals ?? [];
     if (goals.length === 0) return undefined;
     const words = [ctx.args.name, ctx.args.endState, ctx.args.direction]
@@ -79,10 +87,12 @@ async function readyGoalTemplates(ctx: McpToolContext) {
         ? { mayFit: fits.map((g) => startableRow(g)) }
         : { goals: goals.slice(0, READY_NAMED).map((g) => g.name) }),
     };
-  } catch {
-    return undefined;
+  } catch (err) {
+    logger.warn({ err }, "start_track: goal templates NOT read");
+    return STARTABLES_UNREAD;
   }
 }
+const logger = createLogger({ module: "mcp-track" });
 const READY_FITS = 3;
 const READY_NAMED = 24;
 
@@ -165,6 +175,24 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   }
 }
 
+/** What {@link startGoalInNewProject} carries (or reads as the call's own). */
+const NEW_PROJECT_TAKES: ReadonlySet<string> = new Set([
+  "newProject",
+  "playbookId",
+  "name",
+  "params",
+  "direction",
+  "kpi",
+  "endState",
+  "criteria",
+  "dropConditions",
+  "workKind",
+  "uncertainty",
+  "reasoning",
+  "sessionId",
+  "workspaceId",
+]);
+
 /**
  * A goal whose project does not exist yet: both filed as ONE plan, so the
  * person says yes once and the goal does not wait for a second call after the
@@ -184,8 +212,20 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       error:
         "home is for a goal in a project that exists: leave it out with newProject.",
     };
-  // What a plan's goal step carries; the rest is set once the goal is there.
-  const { endState, criteria, workKind } = pickTrackGoalInput(args);
+  // Refused here, to its author, never at the person's approval.
+  const goal = parseTrackGoalInput(
+    Object.fromEntries(
+      Object.entries(pickTrackGoalInput(args)).filter(([k]) =>
+        NEW_PROJECT_TAKES.has(k)
+      )
+    )
+  );
+  // Everything else that was sent is NAMED in the reply, by subtraction: a
+  // field added to the tool later cannot vanish here.
+  const notTaken = Object.keys(args).filter(
+    (k) =>
+      (args as Record<string, unknown>)[k] != null && !NEW_PROJECT_TAKES.has(k)
+  );
   const { submitCaptureGraph } =
     await import("../../../services/capture-agent/submit-capture-graph.js");
   const result = await submitCaptureGraph({
@@ -215,9 +255,7 @@ async function startGoalInNewProject(ctx: McpToolContext) {
           ...(args.params ? { params: args.params } : {}),
           ...(str(args.direction) ? { direction: str(args.direction) } : {}),
           ...(args.kpi ? { kpi: args.kpi } : {}),
-          ...(endState ? { endState } : {}),
-          ...(criteria ? { criteria } : {}),
-          ...(workKind ? { workKind } : {}),
+          ...goal,
         },
       ],
     } as unknown as NonNullable<
@@ -233,6 +271,14 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       result.writeReceipt.state === "pending"
         ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
         : "The project and its goal are started.",
+    ...(notTaken.length > 0
+      ? {
+          notTaken: {
+            fields: notTaken,
+            note: "Not set: they need a goal that exists. Once it is approved, set them with synap_update_track.",
+          },
+        }
+      : {}),
     ...(ready ? { readyTemplates: ready } : {}),
   };
 }

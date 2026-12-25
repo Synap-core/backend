@@ -9,8 +9,9 @@
  *   - the question names a record it found, and a playbook is made for that
  *     record's role ("Is Brumelle worth it?" on a lead);
  *   - nothing was found at all: the goal templates, by name.
- * A failed read leaves the hint out and never costs the answer.
+ * A failed read is said as such and never costs the answer.
  */
+import { createLogger } from "@synap-core/core";
 import { stagesMapSubjectStatus } from "@synap/playbooks";
 import {
   matchStartables,
@@ -18,6 +19,10 @@ import {
   startableRow,
   type StartableRow,
 } from "../../../services/playbooks/startable.js";
+import {
+  START_RULE,
+  STARTABLES_UNREAD,
+} from "../../../services/playbooks/start-rule.js";
 import { resolveEntityWorkspaceId } from "./shared.js";
 
 const FITS_LISTED = 8;
@@ -31,18 +36,18 @@ export interface AskCouldStart {
   goals?: string[];
 }
 
-const HOW_TO =
-  "The person wants something done or true, not only an answer? Start the ready one that fits: work they asked for now, a goal after their yes. match_playbooks with their words lists all of them. None fits: say so.";
+const HOW_TO = `The person wants something done or true, not only an answer? One of these may do it. ${START_RULE} match_playbooks with their words lists all of them. None fits: say so.`;
 
-const HOW_TO_RECORD =
-  "Made for the record you found. When one does what the person asks, or settles their question better than what the pod holds now, start it in this turn, with subjectEntityId: it opens the work, waits for a review where this pod asks for one, and brings the person what is theirs to decide. Do not offer it and wait. None fits: just answer.";
+const HOW_TO_RECORD = `Made for the record you found: subjectEntityId is its id. ${START_RULE} None fits: just answer.`;
+
+const logger = createLogger({ module: "ask-could-start" });
 
 export async function askCouldStart(p: {
   query: string;
   userId: string;
   agentUserId?: string | null;
   sources: ReadonlyArray<{ substrate: string; id: string; title: string }>;
-}): Promise<AskCouldStart | undefined> {
+}): Promise<AskCouldStart | typeof STARTABLES_UNREAD | undefined> {
   try {
     const found = await readStartables(p);
     if (!found) return undefined;
@@ -112,7 +117,8 @@ export async function askCouldStart(p: {
       howTo: HOW_TO,
       goals: found.goals.slice(0, GOALS_NAMED).map((g) => g.name),
     };
-  } catch {
-    return undefined;
+  } catch (err) {
+    logger.warn({ err }, "ask: what could be started NOT read");
+    return STARTABLES_UNREAD;
   }
 }

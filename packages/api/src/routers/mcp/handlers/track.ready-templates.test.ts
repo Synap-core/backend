@@ -36,6 +36,7 @@ vi.mock("../../../services/playbooks/startable.js", async (orig) => ({
   },
 }));
 
+import { PROJECT_TRACK_UNCERTAINTY_LEVELS } from "@synap/database/schema";
 import { trackHandlers } from "./track.js";
 import type { McpToolContext } from "./shared.js";
 
@@ -104,13 +105,13 @@ describe("synap_start_track names the ready templates", () => {
     ]);
   });
 
-  it("started from a template, or a failed read: no hint", async () => {
+  it("started from a template: no hint. A failed read is said, and the goal is filed", async () => {
     const from = await call("synap_start_track", { playbookId: TEMPLATE });
     expect(from).not.toHaveProperty("readyTemplates");
     h.startables = new Error("down");
     const out = await call("synap_start_track", { name: "Sign clients" });
     expect(out.status).toBe("proposed");
-    expect(out).not.toHaveProperty("readyTemplates");
+    expect(out.readyTemplates).toMatchObject({ status: "unavailable" });
   });
 });
 
@@ -143,6 +144,56 @@ describe("synap_start_track with newProject", () => {
         },
       ],
     });
+  });
+
+  it("nothing sent vanishes: carried in the plan, or named in the reply", async () => {
+    h.submit.mockResolvedValue({
+      proposalId: "p9",
+      writeReceipt: { state: "pending" },
+    });
+    h.submit.mockClear();
+    const carried = {
+      name: "First 3",
+      direction: "Up",
+      kpi: { label: "Clients", target: 3 },
+      endState: "Three dogs, every weekday.",
+      dropConditions: ["No answer by March"],
+      workKind: "project",
+      uncertainty: PROJECT_TRACK_UNCERTAINTY_LEVELS[0],
+      criteria: [
+        { key: "a", statement: "A is true.", check: { kind: "human" } },
+        { key: "b", statement: "B is true.", check: { kind: "human" } },
+      ],
+    };
+    const out = await call("synap_start_track", {
+      projectId: undefined,
+      newProject: { name: "Dog walking" },
+      ...carried,
+      parentGoalId: TEMPLATE,
+      pillars: [PROJECT],
+      loop: { on: true },
+      somethingNew: 1,
+    });
+    const step = h.submit.mock.calls[0]![0].plan.tracks[0];
+    expect(step).toMatchObject(carried);
+    expect(out.notTaken.fields.sort()).toEqual([
+      "loop",
+      "parentGoalId",
+      "pillars",
+      "somethingNew",
+    ]);
+  });
+
+  it("a malformed field is refused to its author, and nothing is filed", async () => {
+    h.submit.mockClear();
+    const out = await call("synap_start_track", {
+      projectId: undefined,
+      newProject: { name: "Dog walking" },
+      name: "First 3",
+      uncertainty: "enormous",
+    });
+    expect(out.error).toBeTruthy();
+    expect(h.submit).not.toHaveBeenCalled();
   });
 
   it("refuses both a project and a new one, and a goal with no name or template", async () => {
