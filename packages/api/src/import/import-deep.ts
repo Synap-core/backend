@@ -48,6 +48,7 @@ import {
   DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
+  passageSignal,
   recordsOverCap,
   isInNote,
   reviewExtractedRecord,
@@ -191,6 +192,12 @@ export interface DeepStructureStats {
    * links go to the source note.
    */
   extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /**
+   * Each record folded into its note, by title, with its note's file and why
+   * (`FOLD_REASONS`): the review names what a note did not give, instead of
+   * only counting it.
+   */
+  extractedFolded: ImportFoldedRecord[];
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
@@ -222,6 +229,21 @@ export interface DeepStructureStats {
    */
   homesByWorkspace: Record<string, number>;
 }
+
+/** A record drawn out of a note and folded into it (`DeepStructureStats.extractedFolded`). */
+export interface ImportFoldedRecord {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  reason: ExtractedRecordDropReason;
+}
+
+/** The drop reasons that fold a record into its note (its links go there). */
+const FOLD_REASONS: ReadonlySet<ExtractedRecordDropReason> = new Set([
+  "restates-note",
+  "section-limit",
+  "over-note-cap",
+]);
 
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
@@ -776,7 +798,9 @@ export async function deepStructureImportItems(
     "no-own-content": 0,
     "over-note-cap": 0,
     "restates-note": 0,
+    "section-limit": 0,
   };
+  const extractedFolded: ImportFoldedRecord[] = [];
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
   let extractedExcerptRejected = 0;
@@ -980,8 +1004,10 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
-    // One record per section of the note, folded like a restatement (rule 6).
-    // Only into a note made here; before the cap, which counts kept records.
+    // One record per section of the note, folded into it (rule 6), under its
+    // own reason: a part of the note is not the note, so it never describes
+    // it. Only into a note made here; before the cap, which counts kept
+    // records.
     if (srcRef) {
       const past = recordsPastSectionLimit(
         reviewed.map(({ e, verdict }) => ({
@@ -997,7 +1023,7 @@ export async function deepStructureImportItems(
         entry.verdict = {
           ...entry.verdict,
           keep: false,
-          dropReason: "restates-note",
+          dropReason: "section-limit",
         };
       }
     }
@@ -1007,6 +1033,7 @@ export async function deepStructureImportItems(
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
         counted: countsAgainstNoteCap(verdict),
+        signal: verdict.keep ? passageSignal(verdict.excerpt) : 0,
       })),
       drawnRecordCap(items[i].body ?? "")
     );
@@ -1021,11 +1048,16 @@ export async function deepStructureImportItems(
         verdict.describedOnly &&
         Boolean(await opts.resolveExisting?.(verdict.slug, title));
       if ((!verdict.keep && !held) || overCap.has(k)) {
-        extractedDropped[
-          verdict.keep
-            ? "over-note-cap"
-            : (verdict.dropReason ?? "no-own-content")
-        ]++;
+        const reason: ExtractedRecordDropReason = verdict.keep
+          ? "over-note-cap"
+          : (verdict.dropReason ?? "no-own-content");
+        extractedDropped[reason]++;
+        if (FOLD_REASONS.has(reason))
+          extractedFolded.push({
+            title,
+            file: items[i].sourceFile ?? items[i].title,
+            reason,
+          });
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
         // What is said of one part of a long note is not the note's
@@ -1366,6 +1398,7 @@ export async function deepStructureImportItems(
       degradedToNote,
       degradedByProfile,
       extractedDropped,
+      extractedFolded,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,

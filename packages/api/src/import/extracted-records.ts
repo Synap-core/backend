@@ -89,6 +89,15 @@
  *      a section of a note keeps at most one, the one whose passage covers
  *      most of it, and a section of one or two sentences none: the others
  *      are folded into the note (`recordsPastSectionLimit`).
+ *      A section starts at a heading, or at an outline line: a list line at
+ *      the note's top level that reads as a title and has text under it
+ *      ("2. Paymaster" over its points; round 27: a 4,379-character meeting
+ *      note of 29 numbered points with no heading was one section, and its
+ *      one kept record was a longer quote, not the need and its options).
+ *      Within a section and the note's cap, a passage that states a need,
+ *      options, a decision, an open question or a strategy point
+ *      (`passageSignal`) comes before a merely longer one, and keeps its
+ *      record even in a section of one or two sentences.
  *   7. EXCERPT (round 21: 26 of 33 records had no body). The model gives each
  *      record the passage of its note it was drawn from, VERBATIM
  *      (`excerpt`). The code checks it is in the note (whitespace
@@ -156,7 +165,13 @@ export type ExtractedRecordDropReason =
   /** Past its note's cap (`drawnRecordCap`): others of the note had more of their own. */
   | "over-note-cap"
   /** The note itself restated (rule 6): its links and description go to the note. */
-  | "restates-note";
+  | "restates-note"
+  /**
+   * One record per section (rule 6): another record of its section was kept,
+   * or the section is too short to give one. Its links go to the note; its
+   * description never does (a part of the note is not the note).
+   */
+  | "section-limit";
 
 /** A field of a kind, as the pod declares it. */
 export interface KindField {
@@ -632,11 +647,43 @@ const sentencesOfLine = (line: string): number =>
     .split(/(?<=[.!?…])\s+/)
     .filter((part) => /[\p{L}\p{N}]/u.test(part)).length;
 
+/** A list line at the note's top level (column 0): "2. Paymaster", "- Paymaster". */
+const OUTLINE_ITEM = /^(?:\d{1,3}[.)]|[-*+])[ \t]/;
+/** An outline line of at most this many words, with no sentence end, is a title. */
+export const OUTLINE_TITLE_MAX_WORDS = 8;
+
 /**
- * A note's sections: each heading line with the text under it, up to the next
- * heading; the whole note when it has none. A heading with no text of its own
- * opens the section below it. `collapsed` includes the headings; `sentences`
- * counts the text only. Pure.
+ * Does line `i` open a section of an outline? A list line at the note's top
+ * level that reads as a title (at most OUTLINE_TITLE_MAX_WORDS words, no
+ * sentence end, not a task) and has text under it: its next line with words
+ * is not another top-level list line or a heading. A flat list ("- Electron",
+ * "- Quarks") is items of one section, not sections: no line has text of
+ * its own under it. Pure.
+ */
+function opensOutlineSection(lines: ReadonlyArray<string>, i: number): boolean {
+  const line = lines[i]!;
+  const marker = OUTLINE_ITEM.exec(line);
+  if (!marker) return false;
+  const text = line.slice(marker[0].length).trim();
+  if (/^\[[ xX]\]/.test(text)) return false;
+  const words = text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (words.length === 0 || words.length > OUTLINE_TITLE_MAX_WORDS)
+    return false;
+  if (/[.!?…;,]$/.test(text.replace(/[*_]+$/, ""))) return false;
+  for (let j = i + 1; j < lines.length; j++) {
+    const next = lines[j]!;
+    if (!next.trim()) continue;
+    return !OUTLINE_ITEM.test(next) && !HEADING.test(next);
+  }
+  return false;
+}
+
+/**
+ * A note's sections: each heading line, or outline line
+ * (`opensOutlineSection`), with the text under it, up to the next one; the
+ * whole note when it has none. A heading with no text of its own opens the
+ * section below it. `collapsed` includes the headings; `sentences` counts
+ * the text only. Pure.
  */
 export function noteSections(
   body: string
@@ -644,8 +691,9 @@ export function noteSections(
   const sections: Array<{ lines: string[]; sentences: number }> = [
     { lines: [], sentences: 0 },
   ];
-  for (const line of body.split("\n")) {
-    const heading = HEADING.test(line);
+  const lines = body.split("\n");
+  for (const [i, line] of lines.entries()) {
+    const heading = HEADING.test(line) || opensOutlineSection(lines, i);
     let section = sections[sections.length - 1]!;
     if (heading && section.sentences > 0) {
       section = { lines: [], sentences: 0 };
@@ -665,9 +713,10 @@ export function noteSections(
  * Only a kept record of rule 6's kinds is limited. Its section is the one
  * holding most of its verified passage; a record with no such passage is
  * placed only in a note of one section (elsewhere nothing says where it is
- * from, so it stays). The record covering most of a section is kept, the
+ * from, so it stays). The record whose passage carries the most signal
+ * (`passageSignal`) is kept, then the one covering most of the section, the
  * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
- * none. Pure.
+ * only a record with signal. Pure.
  */
 export function recordsPastSectionLimit(
   records: ReadonlyArray<{
@@ -688,11 +737,15 @@ export function recordsPastSectionLimit(
     return { start, end, sentences: s.sentences };
   });
   const past = new Set<number>();
-  const best = new Map<number, { index: number; covered: number }>();
+  const best = new Map<
+    number,
+    { index: number; covered: number; signal: number }
+  >();
   records.forEach((record, index) => {
     if (!record.keep || record.urlKey) return;
     if (NAMED_KINDS.has(record.slug) || ACT_KINDS.has(record.slug)) return;
     const passage = verifiedExcerpt(record.excerpt, source);
+    const signal = passageSignal(passage);
     let section = spans.length === 1 ? 0 : -1;
     let covered = 0;
     if (passage) {
@@ -708,18 +761,56 @@ export function recordsPastSectionLimit(
       });
     }
     if (section < 0) return;
-    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES) {
+    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES && !signal) {
       past.add(index);
       return;
     }
     const held = best.get(section);
-    if (!held) best.set(section, { index, covered });
-    else if (covered > held.covered) {
+    if (!held) best.set(section, { index, covered, signal });
+    else if (
+      signal > held.signal ||
+      (signal === held.signal && covered > held.covered)
+    ) {
       past.add(held.index);
-      best.set(section, { index, covered });
+      best.set(section, { index, covered, signal });
     } else past.add(index);
   });
   return past;
+}
+
+/**
+ * What makes a passage a point of its own (round 27, founder default:
+ * English and French word lists): a need, options or possible solutions, a
+ * decision, an open question, a strategy point. Each matches whole words,
+ * any case; a cue ending in "*" matches any ending.
+ */
+const SIGNAL_CUES: ReadonlyArray<RegExp> = [
+  // A need.
+  "need|needs|needed|require|requires|required|requirement*|besoin*|nécessaire*|nécessite*|il faut|requis",
+  // Options or possible solutions.
+  "option*|alternative*|solution*|piste*|possibilité*",
+  // A decision.
+  "decide|decided|decision*|agreed|we chose|décid*|décision*|validé*|retenu*",
+  // An open question.
+  "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser",
+  // A strategy point.
+  "strategy|strategies|strategic|priority|priorities|roadmap|stratégi*|priorité*",
+].map(
+  (cues) =>
+    new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${cues.replace(/\*/g, "\\p{L}*")})(?![\\p{L}\\p{N}])`,
+      "iu"
+    )
+);
+
+/**
+ * How many kinds of point a passage states (`SIGNAL_CUES`): 0 for none or no
+ * passage. A need and its options is 2. Pure.
+ */
+export function passageSignal(passage: string | undefined): number {
+  if (!passage) return 0;
+  const text = collapse(passage).normalize("NFC");
+  return SIGNAL_CUES.filter((cue) => cue.test(text)).length;
 }
 
 /** Values that say "no answer" in a closed list (rule 8), folded. */
@@ -2127,17 +2218,24 @@ export function countsAgainstNoteCap(
 
 /**
  * Which of a note's kept records are past its cap: the counted ones
- * (`countsAgainstNoteCap`) ranked by weight, the model's order breaking
- * ties; the indices beyond `cap`. Pure.
+ * (`countsAgainstNoteCap`) ranked by the signal of their passage
+ * (`passageSignal`: a need, options, a decision... before a longer quote),
+ * then by weight, the model's order breaking ties; the indices beyond `cap`.
+ * Pure.
  */
 export function recordsOverCap(
-  records: ReadonlyArray<{ weight: number; counted: boolean }>,
+  records: ReadonlyArray<{ weight: number; counted: boolean; signal?: number }>,
   cap: number
 ): Set<number> {
   const ranked = records
     .map((r, index) => ({ ...r, index }))
     .filter((r) => r.counted)
-    .sort((a, b) => b.weight - a.weight || a.index - b.index);
+    .sort(
+      (a, b) =>
+        (b.signal ?? 0) - (a.signal ?? 0) ||
+        b.weight - a.weight ||
+        a.index - b.index
+    );
   return new Set(ranked.slice(cap).map((r) => r.index));
 }
 
