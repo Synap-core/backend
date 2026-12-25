@@ -283,7 +283,7 @@ describe('the tick "can be used in every space"', () => {
       (await getPackageUpdatePlan("mail")).choices!.find((c) => c.id === id)
     ).toMatchObject({
       suggested: false,
-      note: "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page.",
+      note: "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page, unless its capability gets new parts or another space builds on it first.",
     });
   });
 
@@ -763,6 +763,76 @@ describe('the tick "can be used in every space"', () => {
       expect(await sees(ANN, HOME, READ)).toBe(true);
       await as(ANN).undoOpening({ id: SEND });
       expect(await everything()).toEqual(before);
+    });
+
+    it("a tool server and a key that came since go back with it; what the whole pod had stays", async () => {
+      const server = randomUUID();
+      const [oldKey, newKey] = [randomUUID(), randomUUID()];
+      const key = (id: string) =>
+        q(
+          `insert into secrets (id, user_id, workspace_id, name, capability_id, is_pod_wide, encrypted_data, iv, auth_tag) values ($1,$2,null,'K',$3,false,'x','x','x')`,
+          [id, BOB, CAP]
+        );
+      await key(oldKey);
+      await update([await box("send_mail")]);
+      await key(newKey);
+      await q(
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,null,'late','Late','http','{"sourceCapability":"mail"}'::jsonb)`,
+        [server]
+      );
+      await as(ANN).undoOpening({ id: SEND });
+      const at = async (table: string, id: string) =>
+        (await q(`select workspace_id from ${table} where id = $1`, [id]))[0]!
+          .workspace_id;
+      expect(await at("mcp_servers", server)).toBe(HOME);
+      expect(await at("secrets", newKey)).toBe(HOME);
+      expect(await at("secrets", oldKey)).toBeNull();
+    });
+
+    it.each([
+      [
+        "a capability",
+        `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Second mail',$2,$3,'mail','{}'::jsonb)`,
+        "Second mail",
+      ],
+      [
+        "a tool",
+        `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
+        "mail",
+      ],
+      [
+        "a skill",
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status) values ($1,'read_mail','declarative','workspace',$2,$3,true,'active')`,
+        "read_mail",
+      ],
+      [
+        "a tool server",
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Theirs','http',jsonb_build_object('by', $3::text))`,
+        "Theirs",
+      ],
+    ])(
+      "its space has %s of that name now: both stay, and it is said",
+      async (_what, insert, name) => {
+        await q(
+          `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Mail','http','{"sourceCapability":"mail"}'::jsonb)`,
+          [randomUUID(), HOME]
+        );
+        await update([await box("send_mail")]);
+        await q(insert, [randomUUID(), HOME, ANN]);
+        await refusedUndo(new RegExp(`has another "${name}" now`));
+      }
+    );
+
+    it("who opened it and has the right no more cannot undo it", async () => {
+      await update([await box("send_mail")]);
+      await update([await box("read_mail")]);
+      await q(
+        `update workspace_members set role = 'editor' where user_id = $1 and workspace_id = $2`,
+        [ANN, HOME]
+      );
+      for (const id of [READ, SEND])
+        await refusedUndo(/could open this skill/, as(ANN), id);
+      expect(await as(ANN).opening({ id: READ })).toBeNull();
     });
 
     it("what came since would be left behind or cut off: refused, saying so", async () => {

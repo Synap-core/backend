@@ -109,9 +109,9 @@ export async function lastOpening(
 }
 
 /**
- * Who may undo it: whoever could open it. The owner of every space something
- * left; for a person's own skill, that person. One that left no space (its
- * capability was opened before it) is a pod admin's, or the opener's.
+ * Who may undo it: whoever could open it, judged today. The owner of every
+ * space something left or that had the skill; for a person's own skill, that
+ * person too. One that no space had is that person's, or a pod admin's.
  */
 export async function mayUndoOpening(
   reader: Reader,
@@ -128,7 +128,9 @@ export async function mayUndoOpening(
       ...record.tools,
       ...record.servers,
       ...record.siblings,
-    ].flatMap((m) => m.home ?? [])
+    ]
+      .flatMap((m) => m.home ?? [])
+      .concat(record.spaces)
   );
   for (const home of homes)
     if (
@@ -136,7 +138,9 @@ export async function mayUndoOpening(
     )
       return false;
   return (
-    homes.size > 0 || opened.by === p.userId || (await isPodAdmin(p.userId))
+    homes.size > 0 ||
+    record.skill.scope === "user" ||
+    (await isPodAdmin(p.userId))
   );
 }
 

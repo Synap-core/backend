@@ -108,7 +108,7 @@ export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   label: r.label,
   suggested: false,
   note: opensEverywhere(r)
-    ? "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page."
+    ? "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page, unless its capability gets new parts or another space builds on it first."
     : "set" in r
       ? "Today fewer can use it: tick it only if you want this"
       : "New, or removed by you: tick it if you want it",
