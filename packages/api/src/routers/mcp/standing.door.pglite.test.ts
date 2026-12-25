@@ -27,7 +27,15 @@
  * door (as `services/knowhow/agent-reach.pglite.test.ts`), a space's brief.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterAll,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -83,8 +91,10 @@ vi.mock("../../middleware/api-key-auth.js", async () => {
 vi.mock("../agent-users.js", () => ({
   queryAgentUsers: async () => h.roster,
 }));
-vi.mock("../../services/personalities/personalities.js", () => ({
-  agentDefaultPersonality: async () => null,
+// `agentDefaultPersonality` is REAL: the agent's `users.agent_role` over real
+// `personalities` rows.
+vi.mock("../../services/personalities/personalities.js", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   listPersonalities: async () => [],
   resolveTurnPersonality: async () => ({ ok: true, personality: null }),
 }));
@@ -151,6 +161,7 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 import {
   apiKeys,
   governanceRules,
+  personalities,
   podMembers,
   projectMembers,
   skills,
@@ -168,6 +179,8 @@ import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
+const { readPersonalityTooLong } =
+  await import("../../services/knowhow/agent-reach.js");
 const { STANDING_SKILLS_NAMED, standingPointerFor } =
   await import("../../services/knowhow/standing-delivery.js");
 const { mcpHttpApp } = await import("./http-handler.js");
@@ -231,6 +244,7 @@ beforeAll(async () => {
   for (const table of [
     skills,
     users,
+    personalities,
     apiKeys,
     governanceRules,
     workspaces,
@@ -602,6 +616,124 @@ describe("standingVersion: no repeat", () => {
     });
     expect(out.standing!.status).toBe("served");
     expect(out.standing!.text).toContain("- Never delete a client file.");
+  });
+});
+
+describe("the personality a connected agent wears outside a hand", () => {
+  // Founder decision k2-persona-outside-hand, 25 Dec 2026.
+  const PERSONA = "9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e";
+  const WORDS = "Check every number against its source.";
+  const setWords = (words: string) =>
+    h.client!.query(
+      `update personalities set instructions = $2 where id = $1`,
+      [PERSONA, words]
+    );
+  const read = async () =>
+    (await standingTool({})).standing as NonNullable<Reply["standing"]> & {
+      personality: { slug: string; name: string; instructions?: string } | null;
+      how: string;
+      leftOut?: { personality?: true };
+    };
+  let bare: Awaited<ReturnType<typeof read>>;
+  /** The boolean Know-how reads. */
+  const tooLong = () =>
+    readPersonalityTooLong(
+      PERSON,
+      h.roster.find((a) => a.id === OUTSIDE) as never
+    );
+
+  beforeAll(async () => {
+    h.focus = null;
+    bare = await read();
+    await h.client!.query(
+      `insert into personalities (id, slug, name, instructions, scope)
+       values ($1,'reviewer','Reviewer',$2,'pod')`,
+      [PERSONA, WORDS]
+    );
+    await h.client!.query(
+      `update users set agent_role = 'reviewer' where id = $1`,
+      [OUTSIDE]
+    );
+  });
+  beforeEach(async () => {
+    await h.client!.query(
+      `update personalities set archived_at = null where id = $1`,
+      [PERSONA]
+    );
+    await setWords(WORDS);
+  });
+  afterAll(async () => {
+    await h.client!.query(`update users set agent_role = null where id = $1`, [
+      OUTSIDE,
+    ]);
+  });
+
+  it("its default is served with its words, beside `text`, byte for byte the same", async () => {
+    expect(bare.personality).toBeNull();
+    const s = await read();
+    expect(s.personality).toEqual({
+      slug: "reviewer",
+      name: "Reviewer",
+      instructions: WORDS,
+    });
+    expect(s.text).toBe(bare.text);
+    expect(s.version).not.toBe(bare.version);
+    expect(s.how).toContain("a role handed to you");
+    const orient = await call("synap_orient", {});
+    expect(orient.standing).toMatchObject({
+      personality: { instructions: WORDS },
+    });
+  });
+
+  it("changed words move the version; archived, it wears none", async () => {
+    const before = await read();
+    await setWords("Say what you did not check.");
+    const after = await read();
+    expect(after.version).not.toBe(before.version);
+    expect(after.text).toBe(before.text);
+
+    await h.client!.query(
+      `update personalities set archived_at = now() where id = $1`,
+      [PERSONA]
+    );
+    const gone = await read();
+    expect(gone.personality).toBeNull();
+    expect(gone.version).toBe(bare.version);
+  });
+
+  it("words no reply can hold: the rules are served, and it is said too long", async () => {
+    await setWords("q".repeat(18_000));
+    for (const s of [
+      (await call("synap_orient", {})).standing as never,
+      await read(),
+    ] as Array<Awaited<ReturnType<typeof read>>>) {
+      expect(s.status).toBe("served");
+      expect(s.text).toContain("- Never delete a client file.");
+      expect(s.personality).toEqual({ slug: "reviewer", name: "Reviewer" });
+      expect(s.leftOut?.personality).toBe(true);
+      expect(s.how).toContain("too long to send");
+      // `standing` cannot hold them either: never sent there for them.
+      expect(s.how).not.toContain("`standing`");
+      expect(s.version).toEqual(expect.any(String));
+      expect(JSON.stringify(s)).not.toContain("qqqq");
+    }
+    expect(await stamps()).not.toEqual([]);
+    expect(await tooLong()).toBe(true);
+  });
+
+  it("words that only this reply cannot hold: `standing` carries them", async () => {
+    await setWords("q".repeat(8_000));
+    h.replies.synap_orient = JSON.stringify({ pad: "p".repeat(9_000) });
+    const s = (await call("synap_orient", {})).standing as Awaited<
+      ReturnType<typeof read>
+    >;
+    expect(s.text).toContain("- Never delete a client file.");
+    expect(s.leftOut?.personality).toBe(true);
+    expect(s.how).toContain("`standing`");
+    // Passed back, a version would answer `unchanged`: the words never sent.
+    expect(s.version).toBeUndefined();
+    expect((await read()).personality?.instructions).toHaveLength(8_000);
+    expect(await tooLong()).toBe(false);
   });
 });
 

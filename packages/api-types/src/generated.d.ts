@@ -38365,46 +38365,6 @@ export interface PersonalityView {
 	archived: boolean;
 	updatedAt: string;
 }
-/** An agent's personalities, as its page reads them. */
-export interface AgentPersonalitiesView {
-	agentUserId: string;
-	/**
-	 * The default's slug as stored (`users.agent_role`); null = none. Set but
-	 * with `default` null: a value no personality its person can wear holds
-	 * (the page shows it as it is, never silently as "none").
-	 */
-	defaultSlug: string | null;
-	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
-	default: PersonalityView | null;
-	/** What it can also be, by name; never the default. */
-	available: PersonalityView[];
-}
-export type AgentPersonalityChange = "added" | "removed" | "unchanged";
-export interface PersonalityUsage {
-	slug: string;
-	/**
-	 * The agents that hold it: as their default, or as one they can also be.
-	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
-	 * tile the way the Agents list draws it (one object, one look); absent for
-	 * any other agent.
-	 */
-	agents: {
-		agentUserId: string;
-		isDefault: boolean;
-		name: string | null;
-		synapAi?: true;
-	}[];
-	/**
-	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
-	 * playbook's own runner (`stageKey` null) or one step's.
-	 */
-	playbookSteps: {
-		playbookId: string;
-		playbookName: string;
-		stageKey: string | null;
-		stageName: string | null;
-	}[];
-}
 /**
  * Where a row lands:
  *   - `rule`    — STANDING RULES, its words in every turn (or skipped);
@@ -38515,6 +38475,11 @@ interface AgentReach$1 {
 	sentBy?: ReachSentBy;
 	/** An agent that connects: when standing rules were last sent to it (ISO). */
 	lastSentAt?: string;
+	/**
+	 * An agent that connects: its default personality's words can never be sent
+	 * to it (`personalityTooLong`, `./standing-delivery.ts`).
+	 */
+	personalityTooLong?: true;
 	skills: ReachItem[];
 	rules: ReachItem[];
 	/** The person's own skills and rules, counted for a viewer who is not them. */
@@ -38570,6 +38535,56 @@ export interface ReachesNow {
 	capped: boolean;
 	/** Agents whose read failed: never counted as "not reached". */
 	unreadAgents: number;
+}
+/** An agent's personalities, as its page reads them. */
+export interface AgentPersonalitiesView {
+	agentUserId: string;
+	/**
+	 * The default's slug as stored (`users.agent_role`); null = none. Set but
+	 * with `default` null: a value no personality its person can wear holds
+	 * (the page shows it as it is, never silently as "none").
+	 */
+	defaultSlug: string | null;
+	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
+	default: PersonalityView | null;
+	/** What it can also be, by name; never the default. */
+	available: PersonalityView[];
+}
+export type AgentPersonalityChange = "added" | "removed" | "unchanged";
+export interface PersonalityUsage {
+	slug: string;
+	/**
+	 * The agents that hold it: as their default, or as one they can also be.
+	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
+	 * tile the way the Agents list draws it (one object, one look); absent for
+	 * any other agent.
+	 */
+	agents: {
+		agentUserId: string;
+		/**
+		 * How it receives know-how (`reachDelivery`): a connected agent's default
+		 * reaches it through the standing read, when it starts work.
+		 */
+		delivery: ReachDelivery;
+		isDefault: boolean;
+		name: string | null;
+		/**
+		 * A connected agent whose default this is, and whose words can never be
+		 * sent to it (`AgentReach.personalityTooLong`).
+		 */
+		personalityTooLong?: true;
+		synapAi?: true;
+	}[];
+	/**
+	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
+	 * playbook's own runner (`stageKey` null) or one step's.
+	 */
+	playbookSteps: {
+		playbookId: string;
+		playbookName: string;
+		stageKey: string | null;
+		stageName: string | null;
+	}[];
 }
 /** How a skill or rule is delivered; the last three deliver nothing as such. */
 export type KnowhowDelivery = "draft" | "ended" | "every-turn" | "off" | "when-it-fits";
@@ -43415,6 +43430,11 @@ export interface CriterionPlaybook {
 	/** When to use it, in its author's words. */
 	description: string | null;
 	why: "declared" | "goal" | "suggested";
+	/**
+	 * The keys of the goal's checks it moves: those the goal names it for, and,
+	 * when it is the goal's own, those the goal names no playbook for.
+	 */
+	moves: string[];
 	/** Its declared params: what a start must answer. */
 	params: unknown;
 	/** The space a start from here lands in. */
@@ -43437,9 +43457,26 @@ export interface CriterionPlaybook {
 		ended: number;
 	};
 }
+export interface MissingPlaybook {
+	/**
+	 * Said only with where it is. `null` = it is nowhere this reader can act on:
+	 * it may be in a space they cannot see, so its name is not theirs either.
+	 */
+	name: string | null;
+	space: string | null;
+	install: string | null;
+}
 export interface CriterionPlaybooks {
 	criterionKey: string;
 	playbooks: CriterionPlaybook[];
+	/**
+	 * What the goal's template names for it and this reader cannot use, one row
+	 * each: no active playbook of that name is one they see.
+	 * `space`: where an archived one is that they may read. `install`: the space
+	 * of the catalog that brings it, when no space of this pod came from it.
+	 * Both `null`, and so the name too: not known, or not theirs to know.
+	 */
+	missing: MissingPlaybook[];
 	/**
 	 * The goal's subject (its project's), for a session started with no
 	 * playbook. That start is always open to who can read the goal: a session is
@@ -50796,6 +50833,46 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		putBackBuiltIn: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				name: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				name: string;
+				status: "put_back";
+			};
+		}>;
 		registry: import("@trpc/server").TRPCBuiltRouter<{
 			ctx: Context;
 			errorShape: {
@@ -50948,6 +51025,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 			}>;
 		}>>;
+		removedBuiltIns: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				tools: string[];
+			};
+		}>;
 		retireShadows: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				ids: string[];
@@ -72839,7 +72923,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -85089,32 +85173,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				joinedAt: Date;
 				role: string;
 				user: {
-					agentMetadata: AgentMetadata | null;
-					agentPausedAt: Date | null;
-					agentPausedBy: string | null;
-					agentRole: string | null;
-					agentTemplate: string | null;
-					agentTemplateSlug: string | null;
 					agentType: string | null;
 					avatarUrl: string | null;
-					computerBelongsTo: "agent" | "person" | "shared" | null;
-					createdAt: Date;
-					createdByUserId: string | null;
-					createdVia: "cli" | "device" | "intelligence-service" | "system" | "ui" | null;
 					email: string;
-					emailVerified: boolean;
-					hostSeat: string | null;
-					hostUserId: string | null;
 					id: string;
-					isPersonalAgent: boolean;
-					kratosIdentityId: string | null;
-					lastSyncedAt: Date | null;
-					locale: string;
 					name: string | null;
-					parentAgentId: string | null;
-					timezone: string;
-					timezoneChosenAt: Date | null;
-					updatedAt: Date;
 					userType: string;
 				};
 				userId: string;

@@ -2696,7 +2696,9 @@ export async function dispatchRunOnSession(p: {
   // entityId); re-enroll after unenroll reactivates. Best-effort side-write — an
   // enrollment failure must never fail the run.
   const stages = (playbook.stages as PlaybookStage[]) ?? [];
-  const firstStageKey = stages[0]?.key ?? null;
+  // Where the run was born, which is not the first step when its record was
+  // already further on (`fitting-start.ts`).
+  const firstStageKey = session.currentStage ?? stages[0]?.key ?? null;
   if (subjectId && stages.length > 0) {
     try {
       await db

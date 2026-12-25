@@ -22,6 +22,10 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -5864,6 +5868,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       expectedLabel,
       workspaceId: fallbackWorkspaceId,
     } = parsed.data;
+    if (isReservedOutputLabel(expectedLabel)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
     try {
       // Load by id, bind to the row's workspace (membership check) — the same
       // two steps `/used` and the PATCH door take.
