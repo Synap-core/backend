@@ -115,6 +115,9 @@ export const EVIDENCE_DETAIL_MAX = 600;
 /** What the posted evidence keeps at most, all keys together. */
 export const EVIDENCE_MAX = 4_000;
 const EVIDENCE_HEADING = "POSTED EVIDENCE:";
+/** Steps cancelled in the person's name: by them, or by the pod for them. */
+export const CANCELLED_HEADING =
+  "CANCELLED STEPS (by the person or by the pod, not by the agent):";
 /** The reasons an agent gave: claims, never read as facts beside the facts. */
 export const AGENT_SAYS_HEADING =
   "WHAT THE AGENT SAYS (its own claim, NOT proof: where a record below says otherwise, the record is right; a claim no record supports shows nothing):";
@@ -424,10 +427,14 @@ export async function loadProducedMaterial(params: {
 /**
  * The record the session worked on, as it stands now, read as its owner; `null`
  * when it worked on none. First among the produced items: it is the fact the
- * agent's own words are held against.
+ * agent's own words are held against. Its owner may see roles of ALL their
+ * spaces, but what the judge writes is stored on this session, for its other
+ * readers too: only the roles of the session's space, and those of none.
  */
 export async function loadSubjectRecord(params: {
   subjectEntityId: string | null;
+  /** The session's space: a role of another one is never shown. */
+  workspaceId: string | null;
   userId: string;
 }): Promise<ProducedMaterial | null> {
   const { subjectEntityId: id, userId } = params;
@@ -444,7 +451,9 @@ export async function loadSubjectRecord(params: {
     )
     .limit(1);
   if (!entity) return { kind, title: id, text: "", notShown: NOT_READABLE };
-  const roles = (await readThingRoles(userId, [id])).get(id) ?? [];
+  const roles = ((await readThingRoles(userId, [id])).get(id) ?? []).filter(
+    (r) => r.workspaceId === null || r.workspaceId === params.workspaceId
+  );
   const fields = (properties: unknown) =>
     properties && Object.keys(properties as object).length
       ? ` ${JSON.stringify(properties)}`
@@ -470,6 +479,8 @@ const CANCEL_REASON_MAX = 400;
 export interface CancelledStep {
   title: string;
   reason: string;
+  /** Else a person's words, or the pod's own (cancelled in their name). */
+  byAgent: boolean;
 }
 
 /** The session's cancelled steps that were given a reason. THROWS. */
@@ -504,11 +515,18 @@ export async function loadCancelledSteps(params: {
     .orderBy(focusSessions.createdAt, focusSessions.id);
   return rows
     .flatMap((r) => {
-      const run = (r.metadata as { run?: { cancel?: { reason?: unknown } } })
-        ?.run;
+      const run = (
+        r.metadata as { run?: { cancel?: { reason?: unknown; by?: unknown } } }
+      )?.run;
       const reason = run?.cancel?.reason;
       return typeof reason === "string" && reason.trim()
-        ? [{ title: r.title ?? "a step", reason: reason.trim() }]
+        ? [
+            {
+              title: r.title ?? "a step",
+              reason: reason.trim(),
+              byAgent: run?.cancel?.by !== params.userId,
+            },
+          ]
         : [];
     })
     .slice(-CANCELLED_STEPS_N);
@@ -856,18 +874,24 @@ export function buildJudgeMaterial(
     {}) as Record<string, unknown> & { closedNotDone?: { reason?: unknown } };
   const reason = closedNotDone?.reason;
   // The agent's words, never read as a fact beside the facts.
+  const stepLines = (byAgent: boolean) =>
+    cancelledSteps
+      .filter((s) => s.byAgent === byAgent)
+      .map(
+        (s) =>
+          `- step "${s.title}" was cancelled: ${clip(s.reason, CANCEL_REASON_MAX)}`
+      );
   const says = [
     ...(typeof reason === "string" && reason.trim()
       ? [`- closing with work open: ${reason.trim()}`]
       : []),
-    ...cancelledSteps.map(
-      (s) =>
-        `- step "${s.title}" was cancelled: ${clip(s.reason, CANCEL_REASON_MAX)}`
-    ),
+    ...stepLines(true),
   ];
-  const saysPart = says.length
-    ? `${AGENT_SAYS_HEADING}\n${says.join("\n")}`
-    : "";
+  const others = stepLines(false);
+  const saysPart = [
+    ...(others.length ? [`${CANCELLED_HEADING}\n${others.join("\n")}`] : []),
+    ...(says.length ? [`${AGENT_SAYS_HEADING}\n${says.join("\n")}`] : []),
+  ].join("\n\n");
   const reportPart = Object.keys(report).length
     ? `REPORT: ${clip(JSON.stringify(report), REPORT_MAX)}`
     : "";

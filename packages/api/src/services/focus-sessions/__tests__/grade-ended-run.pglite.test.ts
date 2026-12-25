@@ -139,7 +139,11 @@ import {
 } from "../../../__tests__/pglite-ddl.js";
 import { recordSessionSpawn } from "@synap/database";
 import { goalCriteriaFailedTwice } from "@synap-core/types/units";
-import { AGENT_SAYS_HEADING } from "../evaluations/judge-material.js";
+import {
+  AGENT_SAYS_HEADING,
+  CANCELLED_HEADING,
+} from "../evaluations/judge-material.js";
+import { readThingRoles } from "../../status/status-roles.js";
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
@@ -708,9 +712,14 @@ describe("a dropped lead: what the judge reads at an agent's close", () => {
 
   it("a cancelled step's reason is a claim too; another session's is not shown", async () => {
     const id = await run("completed");
-    const step = async (parent: string, title: string, reason: string) => {
+    const step = async (
+      parent: string,
+      title: string,
+      reason: string,
+      by: string = randomUUID()
+    ) => {
       const child = await run("completed", POD, {
-        run: { cancel: { reason } },
+        run: { cancel: { reason, by } },
       });
       await q(
         `update focus_sessions set status = 'cancelled', title = $2 where id = $1`,
@@ -723,13 +732,51 @@ describe("a dropped lead: what the judge reads at an agent's close", () => {
       });
     };
     await step(id, "Write to Ana", "She left the company.");
+    await step(id, "Call Ben", "I called him myself.", USER);
     await step(await run("completed"), "Elsewhere", "Not this session's.");
     await q(`update focus_sessions set status = 'closed' where id = $1`, [id]);
     await gradeEndedRun({ sessionId: id });
     expect(h.material).toContain(
       `${AGENT_SAYS_HEADING}\n- step "Write to Ana" was cancelled: She left the company.`
     );
+    // The person's own reason is no claim of the agent's.
+    expect(h.material).toContain(
+      `${CANCELLED_HEADING}\n- step "Call Ben" was cancelled: I called him myself.`
+    );
     expect(h.material).not.toContain("Not this session's.");
+  });
+
+  it.each([
+    ["a session of a space", true],
+    ["a session of no space", false],
+  ])("never a role of another space: %s", async (_name, inSpace) => {
+    const [crm, finance] = [randomUUID(), randomUUID()];
+    for (const ws of [crm, finance])
+      await q(
+        `insert into workspaces (id, name, owner_id) values ($1, 'Space', $2)`,
+        [ws, USER]
+      );
+    const id = await lead("Ana", "new", { nextAction: "Call" });
+    for (const [ws, fields] of [
+      [crm, { seenIn: "crm" }],
+      [finance, { amountOwed: 4000 }],
+    ] as const)
+      await q(
+        `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, status, properties, metadata)
+         values ($1, $2, $3, $4, $5, 'open', $6::jsonb, '{}'::jsonb)`,
+        [randomUUID(), id, LEAD, USER, ws, JSON.stringify(fields)]
+      );
+    // The owner may see all three; the session's other readers may not.
+    expect((await readThingRoles(USER, [id])).get(id)).toHaveLength(3);
+    const s = await run("completed", POD);
+    await q(
+      `update focus_sessions set subject_entity_id = $2, workspace_id = $3, status = 'closed' where id = $1`,
+      [s, id, inSpace ? crm : null]
+    );
+    await gradeEndedRun({ sessionId: s });
+    expect(recordShown()).toContain('"nextAction":"Call"');
+    expect(recordShown().includes("seenIn")).toBe(inSpace);
+    expect(h.material).not.toContain("amountOwed");
   });
 });
 

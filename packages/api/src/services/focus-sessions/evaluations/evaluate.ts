@@ -499,6 +499,7 @@ export async function evaluateSession(
       const [subject, made, room, cancelledSteps] = await Promise.all([
         loadSubjectRecord({
           subjectEntityId: session.subjectEntityId,
+          workspaceId: session.workspaceId ?? null,
           userId,
         }),
         loadProducedMaterial({ sessionId, userId }),

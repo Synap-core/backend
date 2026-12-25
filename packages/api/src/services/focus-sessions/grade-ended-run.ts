@@ -17,7 +17,7 @@
  * cancelled, failed, timed-out or unclaimed run, and never a session a person
  * closed. The scorecard counts only `closed` runs. A session an AGENT closed
  * itself, whoever worked it, has its own rule alone (`agent-close-grade.ts`):
- * its required checks of the stages it reached.
+ * what it grades is said there.
  *
  * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
  * graded yet. NEVER a capability check: this grading has no agent, so the
