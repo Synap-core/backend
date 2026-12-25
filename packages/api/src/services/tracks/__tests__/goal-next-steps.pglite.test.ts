@@ -596,7 +596,12 @@ describe("the template's playbook, whatever a person made of it", () => {
       [
         randomUUID(),
         officialCatalogUrl(),
-        ["work-template", "deliver a client engagement"],
+        // As the publish writes them: lower case, cut at 32 characters.
+        [
+          "work-template",
+          "deliver a client engagement",
+          "build a prospect list from our f",
+        ],
       ]
     );
     const id = await goal({
@@ -606,6 +611,15 @@ describe("the template's playbook, whatever a person made of it", () => {
     const said = async () => (await read(id)).nextSteps?.later?.[0];
     expect(await said()).toContain(
       'comes with the space "Client work", which they can install'
+    );
+    const long = await goal({
+      criteria: checks,
+      template: await templateFor([
+        "Build a prospect list from our foundation",
+      ]),
+    });
+    expect((await read(long)).nextSteps?.later?.[0]).toContain(
+      'comes with the space "Client work"'
     );
     await q(
       `insert into workspaces (id, name, owner_id, package_slug) values ($1, 'Not mine', $2, 'operations')`,

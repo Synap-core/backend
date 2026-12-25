@@ -43,6 +43,7 @@ import {
   computePlaybookScorecards,
   type PlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
+import { normalizeToken } from "@synap/jobs/workers/package-search-tokens.js";
 import { isStrongWordMatch } from "@synap-core/types/processes";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
@@ -433,7 +434,7 @@ async function gradedRuns(
 /**
  * Which space of the official catalog brings a playbook this pod does not
  * have. The pod's catalog copy holds no definition of a space, but the publish
- * writes each of its playbooks' names among its tags, in lower case. A name of
+ * writes each of its playbooks' names among its tags (`normalizeToken`). A name of
  * one word is not looked up (any text gives such a tag), nor is one two spaces
  * carry, or one whose space is on this pod already: then it is here, and not
  * this reader's.
@@ -451,7 +452,7 @@ async function spacesToInstall(
   const here = new Set(installed.map((w) => w.slug));
   return new Map(
     asked.flatMap((name): Array<[string, string]> => {
-      const tag = name.trim().toLowerCase();
+      const tag = normalizeToken(name)!;
       const from = catalog.filter((c) => c.tags?.includes(tag));
       const [one] = from;
       return from.length === 1 && !here.has(one!.slug)
