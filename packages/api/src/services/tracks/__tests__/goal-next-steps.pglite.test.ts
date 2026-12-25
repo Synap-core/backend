@@ -439,6 +439,7 @@ describe("a session in a goal", () => {
       templateId: qualify,
       subjectEntityId: mira,
     });
+    expect(first?.next).toContain("1 of 3 done.");
     expect(first?.thenRecords).toEqual([`Hugo (${hugo})`]);
     expect(JSON.stringify(first)).not.toContain("Gone");
 
@@ -448,9 +449,78 @@ describe("a session in a goal", () => {
     expect(nextSteps?.next).toContain("leads-match");
     expect(nextSteps?.call?.arguments.subjectEntityId).toBe(hugo);
 
+    // The run still open is named, with who it waits for.
+    expect(nextSteps?.openSessions).toHaveLength(1);
+    expect(nextSteps?.openSessions?.[0]).toMatch(/^"Work" \(.+\): \S/);
+
     // Every open lead worked: the template's first playbook, not run yet.
     const last = await after(await run(hugo!, "closed"));
+    expect(last?.next).toContain('"Write the positioning"');
     expect(JSON.stringify(last)).not.toContain(hugo);
+  });
+
+  it("ends once every playbook had its turn: grade it or ask, no new start", async () => {
+    const own = await project([{ kind: "lead", title: "Tom" }]);
+    const id = await goal({ projectId: own.id, criteria: [CHECKS[0]!] });
+    const done = { status: "closed", keys: ["leads-match"] };
+    await session(id, { ...done, playbookId: positioning });
+    await session(id, { ...done, playbookId: qualify, subjectId: own.ids[0] });
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.call).toBeUndefined();
+    expect(nextSteps?.next).toContain("No check waits for a new start by you");
+    expect(nextSteps?.later?.[0]).toContain("ask the person what is missing");
+  });
+
+  it("an earlier playbook whose records are all finished was passed, not skipped", async () => {
+    const own = await project([
+      { kind: "deal", title: "Signed", status: "won" },
+      { kind: "lead", title: "Tom" },
+    ]);
+    const template = await playbook(`T ${randomUUID()}`, {
+      scope: "project",
+      metadata: {
+        goal: { movedBy: { "leads-match": ["Win a deal", "Qualify a lead"] } },
+      },
+    });
+    const id = await goal({
+      projectId: own.id,
+      criteria: [CHECKS[0]!],
+      template,
+    });
+    await session(id, {
+      status: "closed",
+      keys: ["leads-match"],
+      playbookId: qualify,
+      subjectId: own.ids[1],
+    });
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.call).toBeUndefined();
+    expect(JSON.stringify(nextSteps)).not.toContain(win);
+  });
+
+  it("a large set is the person's to size: counted, not listed", async () => {
+    const own = await project(
+      Array.from({ length: 12 }, (_, i) => ({
+        kind: "lead" as const,
+        title: `Lead ${i}`,
+      }))
+    );
+    const id = await goal({ projectId: own.id });
+    const s = await session(id, {
+      playbookId: qualify,
+      status: "closed",
+      subjectId: own.ids[0],
+      keys: ["leads-match"],
+    });
+    const steps = await sessionGoalSteps(callerOf(OWNER), {
+      id: s,
+      trackId: id,
+      ended: true,
+    });
+    expect(steps?.next).toContain("1 of 12 done.");
+    expect(steps?.next).toContain("Do only as many as the person said");
+    expect(steps?.thenRecords).toBeUndefined();
+    expect(steps?.call?.arguments.subjectEntityId).toBe(own.ids[1]);
   });
 
   it("following a playbook on a record is told the next one in its start reply", async () => {

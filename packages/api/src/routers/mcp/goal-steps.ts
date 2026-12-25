@@ -18,7 +18,7 @@ import {
   readGoalNextSteps,
   type GoalNextSteps,
   type GoalOfSteps,
-  type GoalRecord,
+  type GoalRecords,
   type GoalStepsReader,
 } from "../../services/tracks/goal-next-steps.js";
 import {
@@ -53,7 +53,7 @@ function readerOf(ctx: Caller): GoalStepsReader {
       ctx.keyWorkspaceId
     ));
   // One playbook can move several checks: its records are read once.
-  const records = new Map<string, Promise<GoalRecord[]>>();
+  const records = new Map<string, Promise<GoalRecords>>();
   return {
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
@@ -77,15 +77,15 @@ function readerOf(ctx: Caller): GoalStepsReader {
   };
 }
 
-/** Records read per status: past it, the list is not whole and says nothing of it. */
-const RECORDS_PER_STATUS = 20;
+/** Records listed per status; how many are open is counted whole. */
+const RECORDS_PER_STATUS = 50;
 
 /** The records of a kind or role in the goal's project, open ones first. */
 async function boardRecords(
   context: Awaited<ReturnType<typeof createHubProtocolCallerContext>>,
   goalId: string,
   kind: string
-): Promise<GoalRecord[]> {
+): Promise<GoalRecords> {
   const { lifecycleRouter } = await import("../lifecycle.js");
   try {
     const board = await lifecycleRouter.createCaller(context).board({
@@ -105,11 +105,16 @@ async function boardRecords(
             ended: ended ? c.key : null,
           }))
         );
-    return [...of(false), ...of(true)];
+    return {
+      open: board.columns
+        .filter((c) => !isTerminalLifecycleCategory(c.category))
+        .reduce((n, c) => n + c.count, 0),
+      records: [...of(false), ...of(true)],
+    };
   } catch (err) {
     // A kind with no lifecycle has no board: its records are not known here.
     if (err instanceof TRPCError && err.code === "PRECONDITION_FAILED")
-      return [];
+      return { open: 0, records: [] };
     throw err;
   }
 }
@@ -134,6 +139,7 @@ export async function sessionGoalSteps(
     trackId?: string | null;
     playbookId?: string | null;
     ended?: boolean;
+    starting?: boolean;
   }
 ): Promise<GoalNextSteps | undefined> {
   if (!session.trackId) return undefined;
@@ -146,6 +152,7 @@ export async function sessionGoalSteps(
       readerOf(ctx),
       {
         nextOnly: true,
+        starting: session.starting,
         // Its own session is "someone on it" only when it follows a playbook.
         ...(session.ended || session.playbookId
           ? {}
@@ -174,7 +181,7 @@ export async function workLoopWithGoal(
   loop: readonly string[]
 ): Promise<readonly string[]> {
   if (!session.trackId) return loop;
-  const steps = await sessionGoalSteps(ctx, session);
+  const steps = await sessionGoalSteps(ctx, { ...session, starting: true });
   if (!steps) return loop;
   return [
     session.playbookId
