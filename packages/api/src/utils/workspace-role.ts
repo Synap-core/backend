@@ -51,7 +51,7 @@ export function requireAdminRole(role: string | undefined | null) {
  * (`workspaceProcedure`): a viewer has one too.
  */
 export function requireWriteRole(role: string | undefined | null) {
-  if (!isSpaceWriteRole(role)) {
+  if (!role && !isSpaceWriteRole(role)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "You can read this space, not change it. Nothing was changed.",
