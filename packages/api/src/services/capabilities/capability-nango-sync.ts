@@ -48,7 +48,10 @@ import type { ConnectionBroker } from "../../connectors/ConnectionBroker.js";
 import { BrokerConnectionNotFoundError } from "../../connectors/CpBrokerConnector.js";
 import type { SyncConnectorConnection } from "../../connectors/SyncConnector.js";
 import { enqueueConnectionSync } from "../event-sync/connection-sync.js";
-import { staleConnectionIds } from "../../connectors/stale-connections.js";
+import {
+  readPendingReplacements,
+  REPLACEMENT_WINDOW_MINUTES,
+} from "./connection-replacement.js";
 import { resolveCapabilityNangoProviderKeys } from "./capability-provider-resolution.js";
 import { isSourceAccountHint } from "./source-account-hint.js";
 import { refreshConnectionScopes } from "./connection-scopes.js";
@@ -158,14 +161,20 @@ export async function syncNangoConnectionsToRegistry(
   );
 
   for (const providerConfigKey of providerKeys) {
-    const matches = liveConnections.filter(
-      (c) => c.provider === providerConfigKey
-    );
+    // Oldest first: the FIRST account is the one that claims the default.
+    const matches = liveConnections
+      .filter((c) => c.provider === providerConfigKey)
+      .sort(
+        (a, b) =>
+          (a.createdAt?.getTime() ?? Infinity) -
+          (b.createdAt?.getTime() ?? Infinity)
+      );
     for (const conn of matches) {
       if (known.has(conn.connectionId)) continue; // already mirrored.
 
       // Only the FIRST mirrored connection (when no default exists) claims the
-      // default slot — respects idx_secrets_capability_default (one per capability).
+      // default slot — respects idx_secrets_capability_default (one per
+      // capability and person).
       const makeDefault = needsDefault;
       needsDefault = false;
       known.add(conn.connectionId);
@@ -329,7 +338,7 @@ export async function syncNangoConnectionsToRegistry(
   //    the connection still EXISTS, so the removal half above never touches it.
   //    Without this the registry reports a dead connection as "healthy" until a
   //    dispatch happens to pick it — which it may never do, because dispatch
-  //    prefers the most-recent connection.
+  //    prefers the default account.
   //
   //    ESCALATE-ONLY: we mark `needs_reauth`, we never clear it here. Clearing is
   //    owned by the authoritative "a real call just succeeded" signal
@@ -362,7 +371,7 @@ export async function syncNangoConnectionsToRegistry(
   // 6. The default must point at a connection that WORKS. A default stuck on a
   //    dead account is worse than no default: an explicit-default run fails while
   //    a healthy account sits unused right beside it. Demote a dead default and
-  //    promote the newest healthy pointer.
+  //    promote the FIRST (oldest) healthy pointer.
   const activeRows = await db
     .select({
       id: secrets.id,
@@ -417,8 +426,8 @@ export interface DefaultCandidateRow {
  * dead default is LEFT in place, because dropping it would leave the capability
  * with no default at all and tell the user nothing).
  *
- * Picks the NEWEST healthy pointer, matching what the dispatcher picks when no
- * account is pinned, so the stored default and the implicit pick agree.
+ * Picks the OLDEST healthy pointer, matching the first-account rule the
+ * dispatcher follows when there is no default (decision 8a6d777d).
  */
 export function chooseHealthyDefault(
   rows: DefaultCandidateRow[],
@@ -434,16 +443,13 @@ export function chooseHealthyDefault(
 
   const healthy = rows
     .filter((r) => !r.isDefault && !isDead(r))
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
   return healthy ? { demoteId: current.id, promoteId: healthy.id } : null;
 }
 
 export type ReconcileLiveOutcome =
-  /**
-   * `capabilities` = how many capabilities were reconciled (0 = no provider
-   * tool yet); `superseded` = the stale connections revoked first.
-   */
-  | { ok: true; capabilities: number; superseded: string[] }
+  /** `capabilities` = how many were reconciled (0 = no provider tool yet). */
+  | { ok: true; capabilities: number }
   | { ok: false; reason: string; error: string };
 
 /**
@@ -460,11 +466,9 @@ export type ReconcileLiveOutcome =
  *     broker. A broker fault or failed list is `ok:false` — nothing is
  *     reconciled off an unread list.
  *
- * First it supersedes: a reconnect leaves the old connections behind, so the
- * stale ones (`staleConnectionIds`: one connection per user and provider) are
- * revoked and detached before anything is mirrored. Every connect door ends
- * here (the CLI/agent connect poll, the client's post-OAuth refetch, the CP's
- * sync trigger), so no door can leave a second connection running.
+ * Several accounts of one provider are all kept (decision 8a6d777d): the only
+ * connection revoked here is one the person asked to reconnect, once its
+ * successor appears (`connection-replacement.ts`).
  *
  * It does not materialize a missing provider tool (that needs a caller context
  * for the governed template apply): with no tool yet it reconciles nothing and
@@ -486,20 +490,13 @@ export async function reconcileLiveConnections(
     }
     list = listed.connections;
   }
-  const superseded = resolved.ok
-    ? await supersedeStaleConnections(resolved.broker, userId, list)
-    : [];
-  if (superseded.length > 0) {
-    const gone = new Set(superseded);
-    list = list.filter((c) => !gone.has(c.connectionId));
-  }
   const refs = [...new Set(list.map((c) => `nango://${c.provider}`))];
-  if (refs.length === 0) return { ok: true, capabilities: 0, superseded };
+  if (refs.length === 0) return { ok: true, capabilities: 0 };
   const toolRows = await db
     .select({ id: tools.id, methodOf: tools.methodOf })
     .from(tools)
     .where(inArray(tools.credentialRef, refs));
-  if (toolRows.length === 0) return { ok: true, capabilities: 0, superseded };
+  if (toolRows.length === 0) return { ok: true, capabilities: 0 };
   // A tool with several ways to connect keeps its credentialRef on a METHOD row
   // while the `member_of` link sits on its anchor (`methodOf`): look from there.
   const memberToolIds = [...new Set(toolRows.map((t) => t.methodOf ?? t.id))];
@@ -518,48 +515,96 @@ export async function reconcileLiveConnections(
   for (const capabilityId of capabilityIds) {
     await syncNangoConnectionsToRegistry(capabilityId, userId, list);
   }
-  return { ok: true, capabilities: capabilityIds.size, superseded };
+  if (resolved.ok) {
+    await applyConnectionReplacements(resolved.broker, userId, list);
+  }
+  return { ok: true, capabilities: capabilityIds.size };
 }
 
 /**
- * Revoke and detach the user's stale connections (`staleConnectionIds`).
- * Returns the ones that are gone. A revoke that fails leaves its connection in
- * place, logged, for the next reconcile to retry: it never blocks the mirror.
+ * Finish the reconnects whose new connection has appeared: revoke and detach
+ * exactly the replaced one, and hand its default flag and context binding to
+ * the successor's row. Its sync run state and governance rules are keyed on the
+ * old row and are retired with it, not carried. The replaced connection must be
+ * in the person's own live list. A revoke that fails leaves it in place,
+ * logged, for the next reconcile to retry: it never blocks the mirror.
  */
-async function supersedeStaleConnections(
+async function applyConnectionReplacements(
   broker: ConnectionBroker,
   userId: string,
-  list: readonly SyncConnectorConnection[]
-): Promise<string[]> {
-  const gone: string[] = [];
-  const byId = new Map(list.map((c) => [c.connectionId, c]));
-  for (const connectionId of staleConnectionIds(list)) {
+  live: readonly SyncConnectorConnection[]
+): Promise<void> {
+  const age = (c: SyncConnectorConnection) =>
+    c.createdAt?.getTime() ?? Infinity;
+  for (const pending of await readPendingReplacements(userId)) {
+    const old = live.find((c) => c.connectionId === pending.connectionId);
+    if (!old) continue;
+    const latest =
+      Date.parse(pending.requestedAt) + REPLACEMENT_WINDOW_MINUTES * 60_000;
+    const known = new Set(pending.knownConnectionIds);
+    const successor = live
+      .filter(
+        (c) =>
+          c.provider === pending.provider &&
+          !known.has(c.connectionId) &&
+          (c.createdAt?.getTime() ?? Date.now()) <= latest
+      )
+      .sort((a, b) => age(a) - age(b))[0];
+    if (!successor) continue;
+
+    const rowsOf = (connectionId: string) =>
+      db
+        .select({
+          id: secrets.id,
+          capabilityId: secrets.capabilityId,
+          isDefault: secrets.isDefault,
+          contextType: secrets.contextType,
+          contextId: secrets.contextId,
+        })
+        .from(secrets)
+        .where(
+          and(
+            eq(secrets.userId, userId),
+            eq(secrets.accountHint, connectionId),
+            isNull(secrets.deletedAt)
+          )
+        );
+    const oldRows = await rowsOf(old.connectionId);
+    const newRows = await rowsOf(successor.connectionId);
+    // The successor has no row yet: keep the old one until it can inherit.
+    if (newRows.length === 0) continue;
+
     try {
-      await broker.revokeConnection(
-        connectionId,
-        byId.get(connectionId)?.provider,
-        userId
-      );
+      await broker.revokeConnection(old.connectionId, old.provider, userId);
     } catch (err) {
       // Already revoked in between is the end state wanted.
       if (!(err instanceof BrokerConnectionNotFoundError)) {
         logger.warn(
-          { err, connectionId },
-          "Could not revoke a stale connection; the next reconcile retries it"
+          { err, connectionId: old.connectionId },
+          "Could not revoke a replaced connection; the next reconcile retries it"
         );
         continue;
       }
     }
-    await detachNangoConnectionRegistry(connectionId);
-    gone.push(connectionId);
-  }
-  if (gone.length > 0) {
+    // Detach first: it frees the default slot the successor takes.
+    await detachNangoConnectionRegistry(old.connectionId);
+    for (const was of oldRows) {
+      const next = newRows.find((r) => r.capabilityId === was.capabilityId);
+      if (!next) continue;
+      await db
+        .update(secrets)
+        .set({
+          isDefault: was.isDefault || next.isDefault,
+          contextType: was.contextType,
+          contextId: was.contextId,
+        })
+        .where(eq(secrets.id, next.id));
+    }
     logger.info(
-      { userId, count: gone.length },
-      "Reconcile revoked connections a reconnect left behind"
+      { userId, from: old.connectionId, to: successor.connectionId },
+      "Reconnect replaced one connection"
     );
   }
-  return gone;
 }
 
 /**
