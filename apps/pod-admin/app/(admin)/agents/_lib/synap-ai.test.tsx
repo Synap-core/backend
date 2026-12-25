@@ -977,6 +977,8 @@ describe("Agents, review round 3", () => {
       default: null,
       available: [],
     });
+    // When the default is worn follows how the agent gets its know-how.
+    h.answers.set("knowhow.agentReach", reach());
     expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
       "Used in chat unless a space or channel sets one"
     );
