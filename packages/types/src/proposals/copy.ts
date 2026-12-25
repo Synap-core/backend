@@ -73,8 +73,6 @@ export const en = {
     "The connected mailbox was not allowed to send mail. Allow it in Sources, then approve the message.",
   "proposals.cannotApplyYet.no_sender":
     "The pod cannot read the address of the connected mailbox, so it cannot say where this goes out from. Connect it again in Sources and allow seeing the address.",
-  "proposals.cannotApplyYet.no_subject":
-    "The connected mailbox cannot send a first email with its subject. Connect your Google account in Sources, then approve the message.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -260,8 +258,6 @@ export const fr: Catalog<typeof en> = {
     "La boîte connectée n’a pas l’autorisation d’envoyer des e-mails. Autorisez-la dans Sources, puis approuvez le message.",
   "proposals.cannotApplyYet.no_sender":
     "Le pod ne peut pas lire l’adresse de la boîte connectée et ne peut donc pas dire d’où part ce message. Reconnectez-la dans Sources en autorisant la lecture de l’adresse.",
-  "proposals.cannotApplyYet.no_subject":
-    "La boîte connectée ne peut pas envoyer un premier e-mail avec son objet. Connectez votre compte Google dans Sources, puis approuvez le message.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":

@@ -29,7 +29,6 @@ import {
   refreshGoogleMailboxes,
 } from "./google-mail.js";
 import { isMailAddress } from "./mail-mime.js";
-import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 
 const logger = createLogger({ module: "mail-send" });
 
@@ -131,32 +130,17 @@ export async function readMailSend(args: {
     meta: (r.metadata ?? {}) as Record<string, unknown>,
   }));
   const google = connected.filter((r) => r.meta.via === "google");
-  const subject = args.subject?.trim() ?? "";
-  // Only a Google mailbox can start a conversation with its subject.
-  const needsGoogle = !channel.externalId && !!subject;
-  const able = needsGoogle && google.length > 0 ? google : connected;
   const wanted = args.accountId || (channelMeta(channel).accountId as string);
-  // A request that showed no sender yet is not tied to a mailbox that is gone,
-  // nor to one that cannot send it.
+  // A request that showed no sender yet is not tied to a mailbox that is gone.
   const named =
-    args.approved && !shown && !able.some((r) => r.externalId === wanted)
+    args.approved && !shown && !connected.some((r) => r.externalId === wanted)
       ? null
       : wanted;
   const chosen = named
     ? connected.find((r) => r.externalId === named)
-    : able.length === 1
-      ? able[0]
+    : connected.length === 1
+      ? connected[0]
       : undefined;
-  if (needsGoogle && chosen && chosen.meta.via !== "google") {
-    return {
-      kind: "hold",
-      known: { accountId: chosen.externalId, subject },
-      hold: waits(
-        `${chosen.name || "This mailbox"} is connected in a way that cannot send a first email with its subject. It was not sent. Connect your Google account in Sources, then approve this.`,
-        "no_subject"
-      ),
-    };
-  }
   // A mailbox connected another way keeps its own connector.
   if (
     chosen
@@ -166,12 +150,13 @@ export async function readMailSend(args: {
     return null;
 
   const known: Partial<MailSend> = {};
+  const subject = args.subject?.trim() ?? "";
   if (!subject && !channel.externalId) {
     return {
       kind: "refused",
       errorClass: "validation",
       error:
-        "Nothing was sent or kept: a first email needs a subject. Add one (`subject`) and send it again.",
+        "Nothing was sent or kept: a first email needs a subject. Run it again with `subject`.",
     };
   }
   known.subject = subject;
@@ -189,7 +174,7 @@ export async function readMailSend(args: {
           : waits(
               chooseAccountToSendFrom(
                 "email",
-                able.map((r) => r.name),
+                connected.map((r) => r.name),
                 !!named
               ),
               "choose_account"
@@ -264,15 +249,7 @@ async function addressToWriteTo(args: {
     ? await db
         .select({ title: entities.title, properties: entities.properties })
         .from(entities)
-        .where(
-          and(
-            eq(entities.id, personId),
-            isNull(entities.deletedAt),
-            // As the conversation's owner reads it: a record out of their
-            // sight answers like one without an address.
-            entityReadVisibleWhere(args.channel.userId)
-          )
-        )
+        .where(and(eq(entities.id, personId), isNull(entities.deletedAt)))
         .limit(1)
     : [];
   const who = person?.title ?? "this person";
