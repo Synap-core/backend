@@ -583,6 +583,57 @@ export async function countThingsByProfileAndStatus(params: {
   }));
 }
 
+/**
+ * Does `projectId` hold a listable thing of `subject` that `conditions` (the
+ * reader's visibility) leave out? Asked WITHOUT the reader's floor on purpose:
+ * the answer is one yes or no, never a row or a number. A failed read THROWS.
+ */
+export async function holdsThingsOutside(params: {
+  subject: StatusGroupSubject;
+  conditions: SQL[];
+  projectId: string;
+}): Promise<boolean> {
+  const { subject, conditions, projectId } = params;
+  if (subject.profileIds.length === 0) return false;
+  const inProject = [
+    listableEntityWhere({ projectLens: projectId }),
+    projectLensWhere(entities.id, projectId),
+    isNull(entities.deletedAt),
+  ];
+  const rows =
+    subject.kind === "role"
+      ? await (() => {
+          const wears = and(
+            inArray(entityFacets.profileId, subject.profileIds),
+            isNull(entityFacets.deletedAt)
+          );
+          const seen = db
+            .select({ id: entityFacets.id })
+            .from(entityFacets)
+            .innerJoin(entities, eq(entities.id, entityFacets.entityId))
+            .where(and(wears, isNull(entities.deletedAt), ...conditions));
+          return db
+            .select({ id: entityFacets.id })
+            .from(entityFacets)
+            .innerJoin(entities, eq(entities.id, entityFacets.entityId))
+            .where(and(wears, ...inProject, notInArray(entityFacets.id, seen)))
+            .limit(1);
+        })()
+      : await (() => {
+          const ofKind = inArray(entities.profileId, subject.profileIds);
+          const seen = db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(ofKind, isNull(entities.deletedAt), ...conditions));
+          return db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(ofKind, ...inProject, notInArray(entities.id, seen)))
+            .limit(1);
+        })();
+  return rows.length > 0;
+}
+
 /** A throughput bucket: `date_trunc` unit, UTC. */
 export type ThroughputBucket = "day" | "week" | "month";
 
