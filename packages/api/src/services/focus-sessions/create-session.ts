@@ -1205,6 +1205,7 @@ export async function createFocusSession(
         title,
         goal,
         excludeGoalTemplates: true,
+        subjectEntityId,
       });
     } catch (err) {
       // Suggestions are a courtesy, never a gate. A failed lookup must not
