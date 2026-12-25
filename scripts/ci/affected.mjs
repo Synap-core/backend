@@ -135,11 +135,15 @@ export const NARROWED = [
  * collects (package.json files, the lockfile, the workspace, .npmrc, vitest
  * configs: the plan names test files, and only the full mode's floors see a
  * package collecting more or fewer). A full tier they cause runs the
- * committed 4-shard plan in the full mode (ci-changes.mjs withPlan).
+ * committed 8-shard plan in the full mode (ci-changes.mjs withPlan). A change
+ * to that plan itself runs on it: a plan that does not fit falls back to a
+ * split by count (test-ratchet-shards.mjs planFits), a file it does not name
+ * is placed by hash, and test-ratchet-shards.tripwire.test.ts checks the fit.
  * Measured on #522's own run 40930625305: main collects packages/auth's
  * compiled dist/*.test.js too (4 files, 18 tests), the plan named its 2
- * src files (9 tests). The shard plans (`shard-plan.json`, and a push's
- * `shard-plan-8.json`) are here too: the shard jobs read them. And so is any
+ * src files (9 tests). The shard plans (`shard-plan-8.json`, the full
+ * mode's; `shard-plan.json`, what cost-sized plans are priced from) are here
+ * too. And so is any
  * file a vitest config imports (the graph's `configImports`, selectTier): a
  * shared config decides collection as much as the config itself. Its limit:
  * a file such a file imports in turn is not.

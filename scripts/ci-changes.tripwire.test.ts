@@ -594,12 +594,12 @@ describe("ci-changes: the PR tier on the real graph", () => {
       expect([d.scope, d.suites, d.e2e], f).toEqual(["full", true, true]);
       if (COMMITTED_PLAN.some((re: RegExp) => re.test(f))) {
         // The runner, the selector, ci.yml, what vitest collects: never a
-        // cost-sized plan; the committed 4-shard plan, in the full mode.
+        // cost-sized plan; the committed 8-shard plan, in the full mode.
         expect(d.selection, f).toBeNull();
-        expect(shardMatrix(d), f).toEqual([1, 2, 3, 4]);
+        expect(shardMatrix(d), f).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
       } else {
         // Every test file, planned by cost (lead decision, 29 Oct): more
-        // than the main plan's 4 shards, never more than the cap.
+        // than 4 shards, never more than the cap.
         expect(d.selection?.full, f).toBe(true);
         expect(shardMatrix(d).length, f).toBeGreaterThan(4);
         expect(shardMatrix(d).length, f).toBeLessThanOrEqual(
@@ -915,8 +915,6 @@ describe("ci-changes: the PR tier on the real graph", () => {
     expect([pushed.scope, pushed.selection]).toEqual(["full", null]);
     expect(MAIN_SHARDS).toBe(8);
     expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    // Only a push: the fail-safe and a COMMITTED_PLAN change keep 4.
-    expect(shardMatrix({ ...pushed, mainPlan: false })).toEqual([1, 2, 3, 4]);
   });
 
   // THE QUEUE VERDICT (founder, 2026-12-18; scripts/ci/queue-verdict.mjs):
@@ -1487,7 +1485,7 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
     });
     expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4]);
+    expect(shardMatrix(d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(d.reason).toContain('the tier answered "selected"');
   });
 
@@ -2347,7 +2345,7 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     const SELECT =
       "TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}";
     const COUNT =
-      "${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}";
+      "${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }}";
     for (const j of [shard, judge]) {
       expect(j?.block).toContain(SELECT);
       expect(j?.block).toContain(COUNT);
@@ -2356,9 +2354,9 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
         /download-artifact@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+name: selection\n/
       );
     }
-    // The shard matrix is the decision's own, the plan's 4 when it failed.
+    // The shard matrix is the decision's own, the committed plan's 8 when it failed.
     expect(shard?.block).toContain(
-      "shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4]') }}"
+      "shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}"
     );
     expect(shard?.block).toContain(`--shard=\${{ matrix.shard }}/${COUNT}`);
     expect(judge?.block).toContain(`--shards=${COUNT}`);
