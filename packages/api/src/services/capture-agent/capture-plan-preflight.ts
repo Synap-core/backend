@@ -188,7 +188,6 @@ export async function preflightPlanOperations(
       .where(
         and(
           inArray(projectTracks.id, trackIds),
-          grantReadPredicate(projectTracks),
           ownerPrivateVisibleWhere(
             projects.workspaceId,
             projects.userId,
