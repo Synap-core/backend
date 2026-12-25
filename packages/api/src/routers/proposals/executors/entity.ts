@@ -156,6 +156,26 @@ export async function applyApprovedEntityPatch(args: {
   propertyDecisions?: PropertyDecisionMap;
 }) {
   const { caller: entityCaller, userId, entityId, patch: innerData } = args;
+
+  // The file is attached after the patch and only for its own person: asked
+  // first, so an approval never writes the fields and drops the file.
+  const stagedFile = stagedSourceBlobFrom(innerData);
+  if (
+    stagedFile &&
+    !(await mayAttachSourceBlob({
+      database: db,
+      userId,
+      entityId,
+      staged: stagedFile,
+    }))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This request attaches a file: only the person the file and the record belong to can approve it. Nothing was changed.",
+    });
+  }
+
   // Property reconciliation (approve-side) — same contract as entity/create:
   // resolve the entity's kind, then match/remap/promote each proposed property
   // key against that kind's def slugs (honoring `propertyDecisions`). Best-effort;
@@ -178,25 +198,6 @@ export async function applyApprovedEntityPatch(args: {
       });
       reconciledUpdateProps = reconciled.properties;
     }
-  }
-
-  // The file is attached after the patch and only for its own person: asked
-  // first, so an approval never writes the fields and drops the file.
-  const stagedFile = stagedSourceBlobFrom(innerData);
-  if (
-    stagedFile &&
-    !(await mayAttachSourceBlob({
-      database: db,
-      userId,
-      entityId,
-      staged: stagedFile,
-    }))
-  ) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "This request attaches a file: only the person the file and the record belong to can approve it. Nothing was changed.",
-    });
   }
 
   // APPLY-time before-state for undo: read right before the write, with
