@@ -33,9 +33,32 @@ export const ProviderRoutingPolicySchema = z.object({
   syncToSynap: z.boolean().optional(),
 });
 
+type ProviderRoutingPolicy = z.infer<typeof ProviderRoutingPolicySchema>;
+
+/** What a request to set the routing says: every value it would write. */
+export function describeProviderRouting(p: ProviderRoutingPolicy): string {
+  const parts = [
+    p.mode && `mode ${p.mode}`,
+    p.defaultProvider && `first ${p.defaultProvider}`,
+    p.fallbackProvider && `then ${p.fallbackProvider}`,
+    ...(p.providers ?? []).map((x) =>
+      [
+        `${x.id}${x.enabled === undefined ? "" : x.enabled ? " on" : " off"}`,
+        x.baseUrl && `at ${x.baseUrl}`,
+        x.defaultModel && `with ${x.defaultModel}`,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    ),
+    p.syncToSynap !== undefined &&
+      `sync to Synap ${p.syncToSynap ? "on" : "off"}`,
+  ].filter(Boolean);
+  return `Set which AI provider this space uses: ${parts.join(", ") || "none named"}`;
+}
+
 export async function applyProviderRouting(
   workspaceId: string,
-  policy: z.infer<typeof ProviderRoutingPolicySchema>,
+  policy: ProviderRoutingPolicy,
   actorUserId: string
 ): Promise<void> {
   await new WorkspaceRepository(await getDb(), eventRepository).mergeSettings(

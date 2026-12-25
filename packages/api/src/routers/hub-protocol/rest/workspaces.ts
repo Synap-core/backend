@@ -1320,6 +1320,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
 
     const {
       applyProviderRouting,
+      describeProviderRouting,
       ProviderRoutingPolicySchema,
       SET_PROVIDER_ROUTING_OPERATION,
     } = await import("../../../services/provider-routing.js");
@@ -1354,6 +1355,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
         id: workspaceId,
         operation: SET_PROVIDER_ROUTING_OPERATION,
         eveProviderRouting: parsed.data,
+        summary: describeProviderRouting(parsed.data),
       },
     });
     if ("denied" in perm && perm.denied) {

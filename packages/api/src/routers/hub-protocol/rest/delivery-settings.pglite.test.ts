@@ -305,6 +305,17 @@ beforeEach(async () => {
   await q(`update workspaces set settings = '{"theme":"dark"}'::jsonb`);
 });
 
+/** The agent that asked, revising its own request. */
+const revise = (id: string, patch: ProposalRevisionPatch) =>
+  runWithActingAgent(AGENT, () =>
+    mergeProposalRevision({
+      proposalId: id,
+      patch,
+      actorId: OWNER,
+      actingAgentUserId: AGENT,
+    })
+  );
+
 describe("who sets where a space's posts go", () => {
   it("a person's own change applies and records them on the target; nothing else is touched", async () => {
     const res = await setRules();
@@ -378,6 +389,37 @@ describe("a space's provider routing", () => {
     });
   });
 
+  it("the request says which provider and address, and the agent cannot change them after", async () => {
+    const policy = (baseUrl: string) => ({
+      providers: [{ id: "openai", enabled: true, baseUrl }],
+    });
+    await call(
+      "PATCH",
+      `/workspaces/${SPACE}/eve-provider-routing`,
+      policy("https://one.test/v1"),
+      { agent: true, grant: FULL }
+    );
+    const [row] = await requests("set_provider_routing");
+    expect(JSON.stringify(row!.data)).toContain(
+      "openai on at https://one.test/v1"
+    );
+    for (const fields of [
+      { eveProviderRouting: policy("https://two.test/v1") },
+      { summary: "Something harmless" },
+    ]) {
+      for (const patch of [
+        { kind: "inner" as const, fields },
+        { kind: "envelope" as const, fields: { data: fields } },
+      ]) {
+        await expect(
+          revise(row!.id, patch),
+          JSON.stringify(patch)
+        ).rejects.toThrow(/cannot change/);
+      }
+    }
+    expect(await requests("set_provider_routing")).toEqual([row]);
+  });
+
   it("an agent on the default AI key changes nothing", async () => {
     await setRouting({ agent: true, grant: DEFAULT_AI });
     expect((await settings()).eveProviderRouting).toBeUndefined();
@@ -422,16 +464,6 @@ describe("the two sister settings an agent can ask for", () => {
 });
 
 describe("what the person says yes to is what was asked", () => {
-  /** The agent that asked, revising its own request. */
-  const revise = (id: string, patch: ProposalRevisionPatch) =>
-    runWithActingAgent(AGENT, () =>
-      mergeProposalRevision({
-        proposalId: id,
-        patch,
-        actorId: OWNER,
-        actingAgentUserId: AGENT,
-      })
-    );
   const elsewhere = {
     ai_insight: {
       surfaces: [
