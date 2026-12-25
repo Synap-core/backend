@@ -953,6 +953,11 @@ export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
+export {
+  subjectKeptPrivate,
+  subjectReachInSpace,
+  type SubjectReach,
+} from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";
 
 // Export sync materializer (shared between API receive + pull worker)
