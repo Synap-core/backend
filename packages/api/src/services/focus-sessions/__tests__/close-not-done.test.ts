@@ -89,6 +89,8 @@ describe("openRequiredWork", () => {
         {
           key: "disguised",
           kind: "criterion",
+          // An agent asked it: without an asker it is a failed check's old card.
+          askedBy: "agent-1",
           label: "Send the contract",
           owner: "human",
           status: "pending",
