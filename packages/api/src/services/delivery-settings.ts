@@ -20,6 +20,7 @@ import {
   eq,
   and,
   gte,
+  ne,
   drizzleSql,
   eventRepository,
   getWorkspaceMembership,
@@ -30,13 +31,16 @@ import {
   ChannelType,
   events,
   proposals,
+  ProposalStatus,
   users,
   workspaces,
 } from "@synap/database/schema";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { EXTERNAL_DISPATCH_SOURCE } from "../connectors/external-dispatch-constants.js";
 import { NotificationService } from "../notifications/NotificationService.js";
+import { keepRowAsRecorded } from "../routers/proposals/failure-classification.js";
 import { createPendingProposal } from "../utils/permission-check.js";
 
 const logger = createLogger({ module: "delivery-settings" });
@@ -144,8 +148,49 @@ export async function personAllowedTarget(
     .where(eq(users.id, row.setBy))
     .limit(1);
   if (person?.userType !== "human") return false;
-  const membership = await getWorkspaceMembership(db, workspaceId, row.setBy);
+  return runsSpace(workspaceId, row.setBy);
+}
+
+/** Is this person an owner or admin of the space? */
+async function runsSpace(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const membership = await getWorkspaceMembership(db, workspaceId, userId);
   return membership?.role === "owner" || membership?.role === "admin";
+}
+
+/**
+ * Only somebody who runs the space decides where its posts go. Anyone else's
+ * yes is refused before anything is written, and the request stays open.
+ */
+export async function assertRunsSpace(
+  workspaceId: string,
+  userId: string
+): Promise<void> {
+  if (await runsSpace(workspaceId, userId)) return;
+  throw keepRowAsRecorded(
+    new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only an owner or admin of this space can decide where its posts go. Nothing was changed; the request is still waiting for one of them.",
+    })
+  );
+}
+
+/** What a request to set the rules says: the outside channels, by name. */
+export async function describeDeliveryPreferences(
+  prefs: DeliveryPreferencesInput
+): Promise<string> {
+  const labels = await Promise.all(
+    outsideTargetsOf(prefs).map((key) => {
+      const at = key.indexOf(":");
+      return targetLabel(key.slice(0, at), key.slice(at + 1));
+    })
+  );
+  return labels.length > 0
+    ? `Send this space's AI posts outside the pod, to ${labels.join(", ")}, without asking each time`
+    : "Change where this space's AI posts are delivered in the pod";
 }
 
 /** The name people know an outside channel by, with its tool. */
@@ -169,8 +214,9 @@ export async function targetLabel(
 
 /**
  * Ask ONCE whether AI posts of this space may go to this target from now on.
- * Asked before, whatever the answer was: not again. Never throws: the post
- * itself is already a request.
+ * Still waiting, or answered no: not again. An earlier yes that no longer
+ * holds (that person does not run the space any more) is asked anew. Never
+ * throws: the post itself is already a request.
  */
 export async function askToAllowTargetOnce(args: {
   workspaceId: string;
@@ -188,6 +234,7 @@ export async function askToAllowTargetOnce(args: {
         and(
           eq(proposals.targetType, "workspace"),
           eq(proposals.targetId, args.workspaceId),
+          ne(proposals.status, ProposalStatus.APPROVED),
           drizzleSql`${proposals.data} ->> 'operation' = ${ALLOW_TARGET_OPERATION}`,
           drizzleSql`${proposals.data} ->> 'target' = ${target}`
         )
