@@ -77,7 +77,6 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/workspaces/accept-invite-for.ts": 1,
   "api/src/routers/workspaces/definition-engine.ts": 2,
   "api/src/routers/workspaces/invites.ts": 10,
-  "api/src/routers/workspaces/mcp-servers.ts": 2,
   "api/src/scripts/create-admin-user.ts": 2,
   "api/src/services/app-connect.ts": 1,
   "api/src/services/capabilities/builtin-verbs.ts": 1,
