@@ -32,6 +32,7 @@ import { describeAppConnectProposal } from "@synap-core/types/proposals/intent";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   buildRequestFromProposal,
+  gateNameSays,
   type Proposal,
 } from "@synap-core/types/proposals";
 import type { PROPOSE_REASON } from "@synap/governance-policy";
@@ -159,7 +160,7 @@ export function extractProposalName(data: unknown): string | undefined {
   if (heldPack) return heldPack;
   const envelope = data as Record<string, unknown>;
   const payload = extractPayload(data);
-  const named = stringField(envelope, "targetName");
+  const named = gateNameSays(envelope, stringField(envelope, "targetName"));
   if (named) return named;
   for (const key of PROPOSAL_NAME_DATA_KEYS.payload) {
     const value = stringField(payload, key);

@@ -26,6 +26,11 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    sends: [] as Array<{
+      queue: string;
+      sessionId: string;
+      agentClose?: true;
+    }>,
     facts: [] as Array<Record<string, unknown>>,
     /** What the fake IS answers on `/api/judge-criteria`, and how often it was asked. */
     judge: null as null | ((keys: string[]) => Response | Promise<Response>),
@@ -85,7 +90,15 @@ vi.mock("@synap/events", async (importOriginal) => {
     dispatchOwed: vi.fn(async () => undefined),
     emitSideEffects: vi.fn(async () => undefined),
     dispatchLifecycleTransition: vi.fn(async () => undefined),
-    getBoss: () => ({ send: async () => null }),
+    getBoss: () => ({
+      send: async (
+        queue: string,
+        data: { sessionId: string; agentClose?: true }
+      ) => {
+        h.sends.push({ queue, ...data });
+        return "job";
+      },
+    }),
   };
 });
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
@@ -130,7 +143,6 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
   })),
 }));
 
-import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import {
@@ -146,7 +158,9 @@ import {
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
-import { endedRunGradeReactor, gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRunReactionEffect } from "../../reactions/grade-ended-run-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 import { planOldRunBatch, startOldRunBatch } from "../old-run-batch.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -236,25 +250,25 @@ async function run(
   return id;
 }
 
-/** Deliver every `closed` fact owed so far to the reactor; the jobs it queued. */
-async function deliverCloses(): Promise<string[]> {
-  const jobs: string[] = [];
-  const boss = {
-    send: async (queue: string, data: { sessionId: string }) => {
-      expect(queue).toBe(ENDED_RUN_GRADE_QUEUE);
-      jobs.push(data.sessionId);
-      return "job";
-    },
-  };
-  for (const fact of h.facts) {
-    const payload = fact as unknown as ReactorPayload;
-    if (endedRunGradeReactor.match!(payload)) {
-      await endedRunGradeReactor.handler(payload, {
-        boss,
-      } as unknown as ReactorDeps);
+/** Run the grading rule on every `closed` fact owed so far; the jobs it queued. */
+async function deliverCloses(facts = h.facts): Promise<string[]> {
+  h.sends.length = 0;
+  for (const fact of facts) {
+    if (fact.subjectType !== "focus_session" || fact.action !== "closed") {
+      continue;
     }
+    await runSessionRule(
+      gradeEndedRunReactionEffect,
+      fact.subjectId as string,
+      USER,
+      // The fact's own data: an agent's close says there what it promised.
+      { data: (fact.data ?? {}) as Record<string, unknown> }
+    );
   }
-  return jobs;
+  return h.sends.map((s) => {
+    expect(s.queue).toBe(ENDED_RUN_GRADE_QUEUE);
+    return s.sessionId;
+  });
 }
 
 const grades = async (id: string) =>
@@ -416,16 +430,11 @@ describe("a session an agent closes itself", () => {
     });
   /** Deliver the close, run the job it queued with its own data. */
   async function work(): Promise<string[]> {
-    const sent: Array<{ sessionId: string; agentClose?: true }> = [];
-    for (const fact of h.facts.splice(0)) {
-      const payload = fact as unknown as ReactorPayload;
-      if (!endedRunGradeReactor.match!(payload)) continue;
-      await endedRunGradeReactor.handler(payload, {
-        boss: { send: async (_q: string, d: never) => (sent.push(d), "job") },
-      } as unknown as ReactorDeps);
+    const asked = await deliverCloses(h.facts.splice(0));
+    for (const { sessionId, agentClose } of [...h.sends]) {
+      await gradeEndedRun({ sessionId, ...(agentClose ? { agentClose } : {}) });
     }
-    for (const job of sent) await gradeEndedRun(job);
-    return sent.map((j) => j.sessionId);
+    return asked;
   }
 
   it("is graded once, and the agent is told so, with what a fail means", async () => {

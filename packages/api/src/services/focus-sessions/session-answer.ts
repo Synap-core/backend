@@ -156,6 +156,7 @@ import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
 import {
   endAnswerWakes,
+  recordAnswerReached,
   takeAnswerWakes,
   type AnswerWakeTake,
 } from "./session-wake-waits.js";
@@ -755,7 +756,16 @@ async function wakeOnAnswer(
   p: Parameters<typeof wake>[0] & { answeredAt: Date }
 ): Promise<boolean> {
   const { answeredAt, ...input } = p;
-  if (!input.target || !input.slotLabel) return wake(input);
+  if (!input.slotLabel) return wake(input);
+  const slotLabel = input.slotLabel;
+  // Woken: say the agent has this answer, for a run-end job still queued.
+  const reached = async (woke: boolean) => {
+    if (woke) {
+      await recordAnswerReached(input.sessionId, slotLabel, answeredAt);
+    }
+    return woke;
+  };
+  if (!input.target) return reached(await wake(input));
   // The run a gate refused ended on this YES: its Wait must not wake the
   // agent later either, so it is ended here, untaken by any wake.
   if (await refusedRunStopsAnswer(input)) {
@@ -775,9 +785,9 @@ async function wakeOnAnswer(
       { err, sessionId: input.sessionId },
       "answer: taking the blocked run's wake failed — the door wakes the agent itself"
     );
-    return wake(input);
+    return reached(await wake(input));
   }
-  const woke = take.waking || (await wake(input));
+  const woke = await reached(take.waking || (await wake(input)));
   if (!woke) return false;
   try {
     await endAnswerWakes(take.claimed, "answer_woke");
@@ -803,6 +813,7 @@ async function endAnswerWakesWithoutWake(
   answeredAt: Date,
   outcomeCode: "answer_turn" | "answer_relayed" | "answer_run_refused"
 ): Promise<void> {
+  await recordAnswerReached(sessionId, slotLabel, answeredAt);
   try {
     const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
     await endAnswerWakes(take.claimed, outcomeCode);
@@ -3046,6 +3057,7 @@ function askFromSnapshot(
   if (snapshot.mode === "choose" && snapshot.options?.length) {
     return {
       mode: "choose",
+      ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       options: snapshot.options.map((o) => ({ ...o })),
       ...lookedAt,
     };

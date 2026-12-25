@@ -651,7 +651,8 @@ const boxesOf = (plan: WithBoxes) =>
 
 /**
  * The ticks after the page was read again: theirs stay, and a box that is new
- * on it opens as it would have on a fresh page.
+ * on it opens as it would have on a fresh page. One somebody refused meanwhile
+ * is folded now, and nobody sends a tick they do not see: it goes.
  */
 export function ticksAfterReload(
   ticked: ReadonlySet<string>,
@@ -660,7 +661,13 @@ export function ticksAfterReload(
 ): ReadonlySet<string> {
   const known = new Set(boxesOf(before).map((c) => c.id));
   const fresh = [...initialAccepted(now)].filter((id) => !known.has(id));
-  return fresh.length > 0 ? new Set([...ticked, ...fresh]) : ticked;
+  const folded = new Set(
+    boxesOf(before).flatMap((c) => (c.saidNo ? [c.id] : []))
+  );
+  const refused = new Set(
+    boxesOf(now).flatMap((c) => (c.saidNo && !folded.has(c.id) ? [c.id] : []))
+  );
+  return new Set([...ticked].filter((id) => !refused.has(id)).concat(fresh));
 }
 
 /** Does it still ask something: a new box, or one their yes did not settle? */
@@ -705,7 +712,7 @@ export function applyInput(
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
   accepted: ReadonlySet<string> = new Set(),
-  /** The folded boxes ("You said no before") whose fold was opened. */
+  /** The folded boxes ("Said no before") whose fold was opened. */
   unfolded: ReadonlySet<string> = new Set()
 ): ApplyPackageUpdateInput {
   const choices: Record<string, PackageUpdateChoice> = {};
@@ -716,7 +723,8 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
-  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
+  const boxes = boxesOf(plan);
+  const read = !!plan.choices || !!plan.spaces?.some((s) => s.choices);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -729,15 +737,12 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
-    // Only when every space's boxes were shown: a list says the person chose.
-    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
+    // A list says the person chose. A space whose boxes could not be read is
+    // in none: it was not shown (the page says so), and stays a question.
+    ...(read
       ? {
-          acceptItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
-            .map((c) => c.id)
-            .filter((id) => accepted.has(id)),
-          shownItems: withBoxes
-            .flatMap((s) => s.choices ?? [])
+          acceptItems: boxes.map((c) => c.id).filter((id) => accepted.has(id)),
+          shownItems: boxes
             .filter(
               (c) => !c.saidNo || unfolded.has(c.id) || accepted.has(c.id)
             )

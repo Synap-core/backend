@@ -31,7 +31,7 @@ beforeAll(async () => {
   process.env.DATABASE_URL ??=
     "postgresql://synap:test@localhost:5432/synap_test";
   ({ podEdgeCorsMiddleware } = await import("./pod-edge-cors.js"));
-  ({ CLIENT_HEADER } = await import("./middleware/usage-telemetry.js"));
+  ({ CLIENT_HEADER } = await import("@synap-core/types/agents"));
 }, 120_000);
 
 function app() {

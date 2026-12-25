@@ -6,7 +6,10 @@
 import { describe, it, expect } from "vitest";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { unfiledOutcomeWarnings } from "../outcome-declarations.js";
-import { unknownAskKeyWarnings } from "../update-session.js";
+import {
+  expectedOutputWireSchema,
+  unknownAskKeyWarnings,
+} from "../update-session.js";
 
 const slot = (over: Record<string, unknown>) =>
   ({
@@ -80,6 +83,31 @@ describe("unfiledOutcomeWarnings", () => {
 });
 
 describe("unknownAskKeyWarnings", () => {
+  it("a choice's question is read, and stays on the slot every ask door files", () => {
+    const item = {
+      kind: "output",
+      label: "Brumelle decision",
+      owner: "human" as const,
+      blockedReason: "decision" as const,
+      ask: {
+        mode: "choose" as const,
+        prompt: "Pursue, nurture or drop Brumelle?",
+        options: [{ label: "Pursue" }, { label: "Drop" }],
+      },
+    };
+    expect(unknownAskKeyWarnings(item)).toEqual([]);
+    // One schema for start, update_session and ask_person.
+    expect(expectedOutputWireSchema.parse(item).ask).toMatchObject({
+      prompt: "Pursue, nurture or drop Brumelle?",
+    });
+  });
+
+  it("a mode that takes no question still says so", () => {
+    expect(
+      unknownAskKeyWarnings({ label: "x", ask: { mode: "act", prompt: "?" } })
+    ).toHaveLength(1);
+  });
+
   it("names a misspelt field without the 'belongs on the outcome' hint", () => {
     expect(
       unknownAskKeyWarnings({ label: "x", ask: { mode: "act", stepz: [] } })
