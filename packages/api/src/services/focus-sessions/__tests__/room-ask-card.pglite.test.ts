@@ -145,6 +145,7 @@ const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
 const { projectRoomAsks } = await import("../room-projector.js");
+const { effectiveSlotAsk } = await import("@synap-core/types/ask");
 const { answerSessionSlot, recordOwnerRoomReply, relaySessionAnswer } =
   await import("../session-answer.js");
 const { roomProjectorInline } =
@@ -1262,6 +1263,22 @@ describe("a question with no output named is its own ask", () => {
     expect((await asksOf(sessionId))[0]!.answer).toMatchObject({
       text: "EU",
     });
+  });
+
+  it("a free-text question stays free text, re-asked by its label too", async () => {
+    const { sessionId, channelId } = await seed([]);
+    await post(channelId);
+    const freeText = async () => {
+      const [slot] = await asksOf(sessionId);
+      expect(slot!.kind).toBe("ask");
+      // What every card and answer door resolves: no Yes / No.
+      expect(effectiveSlotAsk(slot!)).toBeNull();
+    };
+    await freeText();
+    expect((await asksOf(sessionId))[0]!.blockedReason).toBeUndefined();
+    // The slot door stamps `decision` on a re-ask by label.
+    await post(channelId, { slotLabel: QUESTION });
+    await freeText();
   });
 
   it("a passed ask rides the slot", async () => {
