@@ -64,7 +64,8 @@ export const typesenseRouter = router({
         });
         return await withoutUnlistableEntityHits(
           response,
-          searchPrincipal(ctx)
+          searchPrincipal(ctx),
+          { facetSlugs: input.facetSlugs }
         );
       } catch (error: any) {
         const message =
@@ -128,7 +129,8 @@ export const typesenseRouter = router({
         // THE listing rule over raw hits (no-op for non-entity collections).
         return await withoutUnlistableEntityHits(
           response,
-          searchPrincipal(ctx)
+          searchPrincipal(ctx),
+          { facetSlugs: input.facetSlugs }
         );
       } catch (error: any) {
         const message =

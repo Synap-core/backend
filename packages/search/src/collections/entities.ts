@@ -48,6 +48,18 @@ export const entitiesCollectionSchema: CollectionCreateSchema = {
       facet: true,
       optional: true,
     },
+    // A POD-WIDE entity's live pod-wide roles, by profile id: a role granted to
+    // a space shares the record with that space's people. The ids of the ROLES,
+    // never of the spaces: which roles a reader shares is asked of the database
+    // at each search (`resolveViewerSharedRoleIds`), so a grant given or
+    // withdrawn, or a seat, counts at once with no reindex. Absent on a
+    // workspace row. Never returned in a hit (`search-service.ts`).
+    {
+      name: "podSharedRoleIds",
+      type: "string[]",
+      facet: true,
+      optional: true,
+    },
     { name: "projectId", type: "string", facet: true, optional: true },
     { name: "tags", type: "string[]", facet: true, optional: true },
     { name: "status", type: "string", facet: true, optional: true },

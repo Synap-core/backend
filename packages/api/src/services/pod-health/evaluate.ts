@@ -458,6 +458,8 @@ export interface PodOwnReadings {
     status: "ready" | "not_ready" | "degraded";
     error?: string;
     rejected?: Record<string, { rejected: number; error: string; at: string }>;
+    /** Collections whose reindex after an update has not finished yet. */
+    behind?: string[];
   } | null;
   /**
    * The console's own health (pod admin's `/api/health`, `console-reading.ts`
@@ -1142,6 +1144,7 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         status: pod.search?.status ?? null,
         ...(pod.search?.error ? { error: pod.search.error } : {}),
         ...(pod.search?.rejected ? { rejected: pod.search.rejected } : {}),
+        ...(pod.search?.behind ? { behind: pod.search.behind } : {}),
       }),
       pod.search
     )

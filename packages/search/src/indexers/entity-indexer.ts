@@ -51,6 +51,12 @@ interface Entity {
    * `workspaceId` into the `visibleInWorkspaces` field the query floor filters on.
    */
   facetWorkspaceIds?: string[] | null;
+  /**
+   * Profile ids of the entity's live POD-WIDE roles (a facet with no workspace).
+   * Populated by IndexingService in the same pass; indexed on a pod-wide row
+   * only (`podSharedRoleIds`).
+   */
+  podWideRoleIds?: string[] | null;
 }
 
 export class EntityIndexer extends BaseIndexer<Entity> {
@@ -97,6 +103,11 @@ export class EntityIndexer extends BaseIndexer<Entity> {
       homeWorkspaceId:
         entity.workspaceId === null && entity.homeWorkspaceId
           ? entity.homeWorkspaceId
+          : undefined,
+      // Role sharing (`podSharedFacetWhere`): pod-wide rows only.
+      podSharedRoleIds:
+        entity.workspaceId === null && entity.podWideRoleIds?.length
+          ? entity.podWideRoleIds
           : undefined,
       projectId: entity.projectId || undefined,
       entityType: entity.type,

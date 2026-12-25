@@ -28,6 +28,11 @@
  * filed for a space (`home_workspace_id`) is read by that space's members and
  * owner, so the keyword floor admits `homeWorkspaceId:=[<caller's spaces>]`.
  *
+ * A fifth, SHARED ROLE (`podSharedFacetWhere`): a pod-wide entity wearing a
+ * live pod-wide role granted to a space of the caller, matched by the role's id
+ * (`podSharedRoleIds`) with the pod-wide scope beside it; which roles those are
+ * is asked of the database at each search.
+ *
  * If `resolveEntityFloorSpaces` drifts from `getUserWorkspaceIds`, or the floor
  * clause / indexing changes shape, one of these proofs breaks.
  */
@@ -111,6 +116,18 @@ describe("keyword entity floor emission", () => {
         collection: "documents",
         homeWorkspaceIds: ["ws-1"],
       })
+    ).toBe("(userId:=`user-A`)");
+  });
+
+  it("shared roles => a POD-WIDE entity wearing one is admitted too, on entities only", () => {
+    const roles = { sharedRoleIds: ["role-1", "role-2"] };
+    expect(
+      buildFilter({ userId: CALLER, collection: "entities", ...roles })
+    ).toBe(
+      "((userId:=`user-A` || (workspaceId:=`__pod_wide__` && podSharedRoleIds:=[`role-1`,`role-2`])))"
+    );
+    expect(
+      buildFilter({ userId: CALLER, collection: "documents", ...roles })
     ).toBe("(userId:=`user-A`)");
   });
 
@@ -318,6 +335,24 @@ describe("indexer denormalizes visibleInWorkspaces = own ws ∪ active facet ws"
       homeWorkspaceId: "ws-1",
     });
     expect(inSpace.homeWorkspaceId).toBeUndefined();
+  });
+
+  it("a pod-wide entity carries its pod-wide roles; a workspace row never does", async () => {
+    const roles = { podWideRoleIds: ["role-1"] };
+    const podWide = await indexer.toSearchDocument({
+      ...base,
+      ...roles,
+      id: "e6",
+      workspaceId: null,
+    });
+    expect(podWide.podSharedRoleIds).toEqual(["role-1"]);
+    const inSpace = await indexer.toSearchDocument({
+      ...base,
+      ...roles,
+      id: "e7",
+      workspaceId: "ws-2",
+    });
+    expect(inSpace.podSharedRoleIds).toBeUndefined();
   });
 
   it("an un-shared pod-wide entity has no visibleInWorkspaces (owner-gated only)", async () => {

@@ -80,7 +80,7 @@ import {
   commandPolicyRefusal,
   isPodShellAllowed,
 } from "@synap/governance-policy";
-import { emitSideEffects } from "@synap/events";
+import { emitSideEffects, enqueueSearchIndex, getBoss } from "@synap/events";
 import { isRelationDependencyType } from "@synap-core/types/connections";
 import {
   resolveMaterializedEntityWorkspaceId,
@@ -657,7 +657,21 @@ async function materializeEntityFacet(
     );
   } else if (action === "detach") {
     const facetId = (data.id as string) || subjectId;
+    const facet = await facetRepo.getById(facetId);
     await facetRepo.detach(facetId, userId);
+    if (facet) {
+      // Search matches a record by the roles it wears. Best effort: the write
+      // stands, and the read floor over the hits drops what the role shared.
+      try {
+        await enqueueSearchIndex(getBoss(), {
+          subjectType: "entity",
+          action: "update",
+          subjectId: facet.entityId,
+        });
+      } catch (err) {
+        logger.warn({ err, facetId }, "search refresh after a detach failed");
+      }
+    }
   } else {
     logger.warn({ action }, "Unknown entity_facet action for materialization");
   }

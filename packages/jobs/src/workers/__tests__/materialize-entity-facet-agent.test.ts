@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   proposalRow: undefined as Record<string, unknown> | undefined,
   entityCreates: [] as Record<string, unknown>[],
   facetAttaches: [] as Record<string, unknown>[],
+  indexed: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -31,6 +32,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       h.facetAttaches.push(input);
       return { id: "facet-1" };
     }
+    async getById(id: string) {
+      return { id, entityId: "the-record" };
+    }
+    async detach() {}
   }
   return {
     ...actual,
@@ -47,7 +52,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn(async () => {}) }));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: vi.fn(async () => {}),
+  getBoss: () => ({}),
+  enqueueSearchIndex: async (_boss: unknown, p: unknown) => h.indexed.push(p),
+}));
 
 import { EventRepository, stampProvenance } from "@synap/database";
 import { handleMaterialize } from "../materializer.js";
@@ -140,5 +149,13 @@ describe("materializer provenance from the approved proposal (entity + facet)", 
     approved(null);
     await handleMaterialize(facetJob());
     expect(h.facetAttaches[0]).toMatchObject(expectedStamp(undefined));
+  });
+
+  it("facet detach: the record that wore the role is indexed again", async () => {
+    approved(null);
+    await handleMaterialize(job("facet", "detach", { id: "facet-1" }));
+    expect(h.indexed).toEqual([
+      { subjectType: "entity", action: "update", subjectId: "the-record" },
+    ]);
   });
 });

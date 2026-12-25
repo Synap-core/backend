@@ -416,12 +416,12 @@ export class IndexingService {
         let dbRecords: any[] = [];
         switch (collection) {
           case "entities":
-            dbRecords = await this.attachFacetSlugs(
-              db,
-              await db.query.entities.findMany({
-                where: (e, { isNull }) => isNull(e.deletedAt),
-              })
-            );
+            // The ids only: each batch below reads its own rows and roles, so
+            // a pod's records are never all in memory at once.
+            dbRecords = await db.query.entities.findMany({
+              columns: { id: true },
+              where: (e, { isNull }) => isNull(e.deletedAt),
+            });
             break;
           case "documents":
             dbRecords = await db.query.documents.findMany({
@@ -457,11 +457,16 @@ export class IndexingService {
         let failed = 0;
         let firstRejection: string | undefined;
         for (let i = 0; i < dbRecords.length; i += REINDEX_BATCH_SIZE) {
-          const batch = await this.withStoredBodies(
-            collection,
-            db,
-            dbRecords.slice(i, i + REINDEX_BATCH_SIZE)
-          );
+          const slice = dbRecords.slice(i, i + REINDEX_BATCH_SIZE);
+          const batch =
+            collection === "entities"
+              ? (
+                  await this.fetchDocuments(
+                    collection,
+                    slice.map((r) => r.id)
+                  )
+                ).filter((r) => !r.deletedAt) // deleted since the ids were read
+              : await this.withStoredBodies(collection, db, slice);
           const searchDocs = await indexer.toSearchDocuments(batch);
           if (searchDocs.length === 0) continue;
           const importResult = await client
@@ -541,7 +546,8 @@ export class IndexingService {
    * Batch-attach live facet (role-profile) slugs AND active-facet workspace ids
    * to entity rows for indexing. Uses the explicitly trusted unfiltered wrapper
    * for slugs. Search documents are per-entity; user visibility is enforced by
-   * the query path (owner + `visibleInWorkspaces` membership/role-lens floor).
+   * the query path (owner + `visibleInWorkspaces` membership/role-lens floor +
+   * `podSharedRoleIds`).
    */
   private async attachFacetSlugs(
     db: Awaited<ReturnType<typeof getDb>>,
@@ -555,12 +561,50 @@ export class IndexingService {
       ids
     );
     const facetWsByEntity = await this.loadActiveFacetWorkspaceIds(db, ids);
+    const podWideRolesByEntity = await this.loadPodWideRoleIds(
+      db,
+      entityRows.filter((e) => e.workspaceId === null).map((e) => e.id)
+    );
 
     return entityRows.map((e) => ({
       ...e,
       facetSlugs: slugsByEntity.get(e.id) ?? [],
       facetWorkspaceIds: facetWsByEntity.get(e.id) ?? [],
+      podWideRoleIds: podWideRolesByEntity.get(e.id) ?? [],
     }));
+  }
+
+  /**
+   * Batch-load the profile ids of the LIVE pod-wide roles (a facet with no
+   * workspace) of these pod-wide entities → Map<entityId, roleId[]>. The role
+   * half of the visibility floor the workspace ids below do not carry
+   * (`podSharedFacetWhere`): WHO shares a role is asked at query time.
+   */
+  private async loadPodWideRoleIds(
+    db: Awaited<ReturnType<typeof getDb>>,
+    podWideEntityIds: string[]
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (podWideEntityIds.length === 0) return out;
+    const rows = await db
+      .select({
+        entityId: schema.entityFacets.entityId,
+        roleId: schema.entityFacets.profileId,
+      })
+      .from(schema.entityFacets)
+      .where(
+        and(
+          inArray(schema.entityFacets.entityId, podWideEntityIds),
+          isNull(schema.entityFacets.workspaceId),
+          // A detached role stops sharing, as in the workspace loader below.
+          isNull(schema.entityFacets.deletedAt)
+        )
+      );
+    for (const r of rows)
+      out.set(r.entityId, [
+        ...new Set([...(out.get(r.entityId) ?? []), r.roleId]),
+      ]);
+    return out;
   }
 
   /**
@@ -574,7 +618,7 @@ export class IndexingService {
    * granting the lens forever. Facet attach/detach both re-index the parent entity
    * (via `emitFacetSideEffects`), so a detach re-runs this pass and the field
    * drops the workspace. Pod-wide (NULL-workspace) facets grant NO workspace lens
-   * — they are skipped — matching `facetLensedEntityIdsSubquery` (a NULL facet
+   * — they are skipped (`loadPodWideRoleIds` carries them) — matching `facetLensedEntityIdsSubquery` (a NULL facet
    * workspace never joins `workspace_members`).
    */
   private async loadActiveFacetWorkspaceIds(

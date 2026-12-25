@@ -126,6 +126,8 @@ export const en = {
   "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
   "detail.search.ready": "Answering",
   "detail.search.notReady": "Not answering. The host restarts it by itself",
+  "detail.search.behind":
+    "Answering. It is being brought up to date after an update ({collections}) and may miss some records",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.console.ok": "Answering",
@@ -372,6 +374,8 @@ export const fr: Catalog<typeof en> = {
     "Absente : les secrets de signature des webhooks restent en clair",
   "detail.search.ready": "Répond",
   "detail.search.notReady": "Ne répond pas. L’hôte la redémarre de lui-même",
+  "detail.search.behind":
+    "Répond. Mise à niveau en cours après une mise à jour ({collections}) : certains éléments peuvent manquer",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.console.ok": "Répond",

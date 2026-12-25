@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
     failed: new Map<string, string>(),
   },
   bodyCalls: [] as string[][],
+  /** How many whole records each read of rows held. */
+  rowReads: [] as number[],
   imported: [] as Array<Record<string, unknown>>,
   indexedIds: [] as string[],
   deleted: [] as string[],
@@ -25,11 +27,28 @@ const h = vi.hoisted(() => ({
   refuse: new Map<string, string>(),
 }));
 
+/** The values an `inArray` was given. */
+function idsIn(x: unknown): unknown[] {
+  if (Array.isArray(x)) return x.flatMap(idsIn);
+  const o = x as { queryChunks?: unknown[]; value?: unknown } | null;
+  if (o?.queryChunks) return o.queryChunks.flatMap(idsIn);
+  return typeof o?.value === "string" ? [o.value] : [];
+}
+
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   getDb: async () => ({
     query: {
-      entities: { findMany: async () => h.entityRows },
+      entities: {
+        // The ids of every live row, then the rows of one batch.
+        findMany: async (opts: { columns?: unknown; where: unknown }) => {
+          if (opts.columns) return h.entityRows.map((r) => ({ id: r.id }));
+          const asked = JSON.stringify(idsIn(opts.where));
+          const rows = h.entityRows.filter((r) => asked.includes(`"${r.id}"`));
+          h.rowReads.push(rows.length);
+          return rows;
+        },
+      },
       documents: {
         findMany: async (opts: { where: unknown }) => {
           h.documentWheres.push(opts.where);
@@ -92,6 +111,7 @@ beforeEach(() => {
   h.entityRows = [];
   h.bodies = { texts: new Map(), failed: new Map() };
   h.bodyCalls = [];
+  h.rowReads = [];
   h.imported = [];
   h.indexedIds = [];
   h.deleted = [];
@@ -163,13 +183,14 @@ describe("fullReindex('entities')", () => {
     expect(result.entities.error).toBeUndefined();
   });
 
-  it("reads bodies a batch at a time", async () => {
+  it("reads records and bodies a batch at a time", async () => {
     h.entityRows = Array.from({ length: 450 }, (_, i) =>
       row(`e${i}`, { documentId: `d${i}` })
     );
 
     await new IndexingService().fullReindex(["entities"]);
 
+    expect(h.rowReads).toEqual([200, 200, 50]);
     expect(h.bodyCalls.map((c) => c.length)).toEqual([200, 200, 50]);
     expect(h.imported).toHaveLength(450);
   });

@@ -200,6 +200,10 @@ import { shortenTitle } from "@synap-core/types/titles";
 import { reconcileWorkspaceByName } from "../lib/workspace-name-reconcile.js";
 import { isDomainHomeWorkspace } from "../lib/routing-candidates.js";
 import { searchService } from "@synap/search";
+import {
+  searchPrincipal,
+  withinReadFloor,
+} from "../services/retrieval/readable-search-hits.js";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "crypto";
 import { writeRelationAsDependency } from "../services/links/dependency-links.js";
@@ -1853,10 +1857,13 @@ const captureBaseRouter = router({
       // entities collection; cap + best-effort (never fail the capture on this).
       let existingEntityNames: string[] = [];
       try {
-        const existing = await searchService.searchCollection(
-          "entities",
-          inputText.slice(0, 200),
-          { userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+        const existing = await withinReadFloor(
+          await searchService.searchCollection(
+            "entities",
+            inputText.slice(0, 200),
+            { userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+          ),
+          searchPrincipal(ctx)
         );
         existingEntityNames = Array.from(
           new Set(
@@ -2770,15 +2777,14 @@ const captureBaseRouter = router({
           let titleCandidates: DedupCandidate[] = [];
           try {
             if (wantTitle) {
-              const searchResult = await searchService.searchCollection(
-                "entities",
-                entity.title,
-                {
+              const searchResult = await withinReadFloor(
+                await searchService.searchCollection("entities", entity.title, {
                   userId,
                   workspaceId: workspaceId ?? undefined,
                   limit: 3,
                   titleOnly: true,
-                }
+                }),
+                searchPrincipal(ctx)
               );
 
               // Score by honest title similarity, not Typesense's raw

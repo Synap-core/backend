@@ -18,11 +18,18 @@
  * as "no results" (empty ≠ failed).
  */
 
-import { db, and, inArray, listableEntityWhere } from "@synap/database";
+import {
+  db,
+  and,
+  inArray,
+  listableEntityWhere,
+  loadFacetSlugsBatch,
+} from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { hiddenViewIdsAmong } from "../extensions/hidden.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type { Principal } from "../../access/door.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import {
   rowIdOf,
   withinReadFloor,
@@ -38,9 +45,17 @@ export async function withoutUnlistableEntityHits<
 >(
   raw: R,
   principal: Principal,
-  opts: { projectLens?: string | null } = {}
+  opts: {
+    projectLens?: string | null;
+    /** The roles the search was narrowed to. */
+    facetSlugs?: string[];
+  } = {}
 ): Promise<R & { hiddenFromListing?: number }> {
-  const response = await withinReadFloor(raw, principal);
+  const response = await wearingARoleTheySee(
+    await withinReadFloor(raw, principal),
+    principal,
+    opts.facetSlugs
+  );
   const entityIds = [
     ...new Set(
       response.results.filter((r) => r.collection === "entities").map(rowIdOf)
@@ -83,4 +98,32 @@ export async function withoutUnlistableEntityHits<
     found: Math.max(0, response.found - hidden),
     hiddenFromListing: hidden,
   };
+}
+
+/**
+ * A search narrowed to roles keeps a record only for a role the reader sees on
+ * it now: the index matches every role a record wore when it was indexed. When
+ * a hit goes, the engine's total is not the reader's: `found` is this page's.
+ */
+async function wearingARoleTheySee<
+  R extends { results: HitLike[]; found: number },
+>(response: R, principal: Principal, facetSlugs?: string[]): Promise<R> {
+  if (!facetSlugs?.length || !principal.userId) return response;
+  const ids = response.results
+    .filter((r) => r.collection === "entities")
+    .map(rowIdOf);
+  if (ids.length === 0) return response;
+  const seen = await loadFacetSlugsBatch(
+    db,
+    ids,
+    await resolveFacetVisibilityScope(principal.userId)
+  );
+  const results = response.results.filter(
+    (r) =>
+      r.collection !== "entities" ||
+      seen.get(rowIdOf(r))?.some((slug) => facetSlugs.includes(slug))
+  );
+  return results.length === response.results.length
+    ? response
+    : { ...response, results, found: results.length };
 }

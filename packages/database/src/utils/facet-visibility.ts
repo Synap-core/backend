@@ -189,7 +189,9 @@ export function podSharedEntityIdsFor(userId: string) {
  */
 export async function resolveViewerSharedRoleIds(
   database: typeof db,
-  userId: string
+  userId: string,
+  /** Leave out the ids no record can wear (a space's own kinds). */
+  opts: { rolesOnly?: boolean } = {}
 ): Promise<Set<string>> {
   const rows = await database
     .select({ id: profiles.id })
@@ -197,6 +199,7 @@ export async function resolveViewerSharedRoleIds(
     .where(
       and(
         inArray(profiles.id, grantedRoleIdsFor(userId)),
+        opts.rolesOnly ? eq(profiles.profileKind, "role") : undefined,
         podMemberWhere(userId)
       )
     );

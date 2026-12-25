@@ -13,6 +13,7 @@ import {
   inArray,
   membershipHolderIds,
   podVisibleWorkspaceWhere,
+  resolveViewerSharedRoleIds,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
 
@@ -22,11 +23,27 @@ import * as schema from "@synap/database/schema";
  */
 export const SHARED_AGENT_OWNER_TYPES = ["system", "provider"] as const;
 
-/** The entity floor's spaces when the search reads no entity. */
-const NO_FLOOR_SPACES = {
-  visibleWorkspaceIds: [] as string[],
-  homeWorkspaceIds: [] as string[],
+/** What the entity floor admits beyond the caller's own rows. */
+interface EntityFloor {
+  visibleWorkspaceIds: string[];
+  homeWorkspaceIds: string[];
+  /**
+   * The pod-wide roles shared with the caller, asked of the database at this
+   * search. Null while the live collection has no field to match them on.
+   */
+  sharedRoleIds?: string[] | null;
+}
+
+/** The entity floor when the search reads no entity. */
+const NO_FLOOR_SPACES: EntityFloor = {
+  visibleWorkspaceIds: [],
+  homeWorkspaceIds: [],
 };
+
+/** The entity field that holds a pod-wide row's live pod-wide roles. */
+const SHARED_ROLE_FIELD = "podSharedRoleIds";
+/** How long "the live collection lacks the field" is believed. */
+const FIELD_MISSING_RECHECK_MS = 30_000;
 
 export interface UnifiedSearchOptions {
   query: string;
@@ -187,7 +204,69 @@ export function collectionQueryParams(
   };
 }
 
+/**
+ * Fields an entity is MATCHED by and that never leave in a hit or a count: they
+ * name roles and spaces of a record beyond the ones its reader may see.
+ */
+const MATCH_ONLY_FIELDS = ["facetSlugs", "visibleInWorkspaces"];
+
+function hiddenFields(
+  collection: string,
+  floor: EntityFloor
+): { exclude_fields?: string } {
+  if (collection !== "entities") return {};
+  return {
+    exclude_fields: [
+      ...MATCH_ONLY_FIELDS,
+      // Named only once the live collection has it (`canMatchSharedRoles`).
+      ...(floor.sharedRoleIds ? [SHARED_ROLE_FIELD] : []),
+    ].join(","),
+  };
+}
+
+/** The asked facet counts, without the match-only fields of an entity. */
+function countableFields(collection: string, facetBy?: string[]): string[] {
+  const asked = facetBy ?? [];
+  return collection === "entities"
+    ? asked.filter(
+        (f) => ![...MATCH_ONLY_FIELDS, SHARED_ROLE_FIELD].includes(f.trim())
+      )
+    : asked;
+}
+
 export class SearchService {
+  /** Once live, a field stays: a collection is never rebuilt without it. */
+  private sharedRoleFieldLive = false;
+  private sharedRoleFieldCheckedAt = 0;
+
+  /**
+   * Does the LIVE entities collection have {@link SHARED_ROLE_FIELD}? The jobs
+   * worker adds it at its boot (`CollectionService.initializeCollections`),
+   * which an api that started first cannot wait for: a filter that names a
+   * field the collection does not know makes the engine refuse the WHOLE
+   * search. So until it is there the search runs without that one branch,
+   * finding what it found before. A failed read is "not there", never a throw:
+   * it narrows, and the search itself says when the engine is down.
+   */
+  private async canMatchSharedRoles(): Promise<boolean> {
+    if (this.sharedRoleFieldLive) return true;
+    const now = Date.now();
+    if (now - this.sharedRoleFieldCheckedAt < FIELD_MISSING_RECHECK_MS)
+      return false;
+    this.sharedRoleFieldCheckedAt = now;
+    try {
+      const live = await getTypesenseAdminClient()
+        .collections("entities")
+        .retrieve();
+      this.sharedRoleFieldLive = (live.fields ?? []).some(
+        (f) => f.name === SHARED_ROLE_FIELD
+      );
+    } catch (err) {
+      console.warn("[search] could not read the entities collection:", err);
+    }
+    return this.sharedRoleFieldLive;
+  }
+
   /**
    * Unified search across multiple collections
    * Uses multi_search for parallel queries
@@ -226,6 +305,7 @@ export class SearchService {
           sort_by: "_text_match:desc,updatedAt:desc",
           per_page: options.limit || 20,
           page: options.page || 1,
+          ...hiddenFields(collection, floorSpaces),
           highlight_affix_num_tokens: 3,
           prioritize_exact_match: !options.prefix,
           prioritize_token_position: true,
@@ -235,8 +315,9 @@ export class SearchService {
           searchParams.infix = ["title", "content"];
         }
 
-        if (options.facetBy?.length) {
-          searchParams.facet_by = options.facetBy.join(",");
+        const facetBy = countableFields(collection, options.facetBy);
+        if (facetBy.length) {
+          searchParams.facet_by = facetBy.join(",");
         }
 
         return searchParams;
@@ -372,6 +453,7 @@ export class SearchService {
       sort_by: "_text_match:desc,updatedAt:desc",
       per_page: options.limit || 20,
       page: options.page || 1,
+      ...hiddenFields(collection, floorSpaces),
       highlight_affix_num_tokens: 3,
       prioritize_exact_match: !options.prefix,
       prioritize_token_position: true,
@@ -381,8 +463,9 @@ export class SearchService {
       searchParams.infix = ["title", "content"];
     }
 
-    if (options.facetBy?.length) {
-      searchParams.facet_by = options.facetBy.join(",");
+    const facetBy = countableFields(collection, options.facetBy);
+    if (facetBy.length) {
+      searchParams.facet_by = facetBy.join(",");
     }
 
     const result = await client
@@ -431,31 +514,36 @@ export class SearchService {
    * tripwire (`search-db-visibility-parity.test.ts`) guards this mirror against
    * drift with `getUserWorkspaceIds` + the DB `accessScopeWhere` floor.
    */
-  private async resolveEntityFloorSpaces(userId: string): Promise<{
-    visibleWorkspaceIds: string[];
-    homeWorkspaceIds: string[];
-  }> {
+  private async resolveEntityFloorSpaces(userId: string): Promise<EntityFloor> {
     const db = await getDb();
-    const [memberRows, podReadable, ownedRows] = await Promise.all([
-      db.query.workspaceMembers.findMany({
-        where: inArray(
-          schema.workspaceMembers.userId,
-          membershipHolderIds(userId)
+    const [memberRows, podReadable, ownedRows, sharedRoles] = await Promise.all(
+      [
+        db.query.workspaceMembers.findMany({
+          where: inArray(
+            schema.workspaceMembers.userId,
+            membershipHolderIds(userId)
+          ),
+          columns: { workspaceId: true },
+        }),
+        // Through the ONE pod-visible door (`podVisibleWorkspaceWhere`): a GUEST
+        // (Sites W2) and an unknown principal get no pod-visible workspace, so
+        // the keyword floor cannot widen a guest past the DB floor.
+        db.query.workspaces.findMany({
+          where: podVisibleWorkspaceWhere(userId),
+          columns: { id: true },
+        }),
+        db.query.workspaces.findMany({
+          where: eq(schema.workspaces.ownerId, userId),
+          columns: { id: true },
+        }),
+        // THE predicate of the list (`podSharedFacetGrantWhere`), as role ids.
+        this.canMatchSharedRoles().then((live) =>
+          live
+            ? resolveViewerSharedRoleIds(db, userId, { rolesOnly: true })
+            : null
         ),
-        columns: { workspaceId: true },
-      }),
-      // Through the ONE pod-visible door (`podVisibleWorkspaceWhere`): a GUEST
-      // (Sites W2) and an unknown principal get no pod-visible workspace, so
-      // the keyword floor cannot widen a guest past the DB floor.
-      db.query.workspaces.findMany({
-        where: podVisibleWorkspaceWhere(userId),
-        columns: { id: true },
-      }),
-      db.query.workspaces.findMany({
-        where: eq(schema.workspaces.ownerId, userId),
-        columns: { id: true },
-      }),
-    ]);
+      ]
+    );
     const members = memberRows.map((r) => r.workspaceId);
     return {
       visibleWorkspaceIds: [
@@ -467,6 +555,7 @@ export class SearchService {
       homeWorkspaceIds: [
         ...new Set([...members, ...ownedRows.map((w) => w.id)]),
       ],
+      sharedRoleIds: sharedRoles ? [...sharedRoles] : null,
     };
   }
 
@@ -476,8 +565,10 @@ export class SearchService {
    * - `entities`: owner OR membership/role-lens share. Admits the caller's own
    *   rows (`userId:=caller`) UNION rows shared into a workspace the caller is a
    *   member of (`visibleInWorkspaces:=[...]` — the entity's own workspace + its
-   *   active facets, denormalized at index time). Mirrors the DB
-   *   `accessScopeWhere` floor's owner + workspace-membership + facetLens branches.
+   *   active facets, denormalized at index time) UNION pod-wide rows wearing a
+   *   pod-wide role shared with the caller (`podSharedRoleIds:=[...]`, always
+   *   with the pod-wide scope beside it). Mirrors the DB `accessScopeWhere`
+   *   floor's owner + workspace-membership + facetLens + pod-shared branches.
    *
    *   PHASE 2 (keyword half): this does NOT cover the EXPOSURE axis (project
    *   `belongs_to_project` / `visible_to` client-portal edges) — those are not
@@ -500,6 +591,7 @@ export class SearchService {
     collection?: string;
     visibleWorkspaceIds?: string[];
     homeWorkspaceIds?: string[];
+    sharedRoleIds?: string[] | null;
   }): string {
     if (options.collection === "agents") {
       return `(ownerType:=[${SHARED_AGENT_OWNER_TYPES.map((t) =>
@@ -530,6 +622,17 @@ export class SearchService {
           .join(",")}]`
       );
     }
+    // A pod-wide entity wearing a role shared with the caller. The scope is
+    // named beside the role: such a role shares a pod-wide record only. (An
+    // entry older than its row is dropped by the read floor over the hits.)
+    const roleIds = options.sharedRoleIds ?? [];
+    if (roleIds.length > 0) {
+      branches.push(
+        `(workspaceId:=${filterLiteral(POD_WIDE_WORKSPACE_SCOPE, "workspaceId")} && ${SHARED_ROLE_FIELD}:=[${roleIds
+          .map((r) => filterLiteral(r, "sharedRoleIds"))
+          .join(",")}])`
+      );
+    }
     return branches.length === 1 ? owner : `(${branches.join(" || ")})`;
   }
 
@@ -544,6 +647,7 @@ export class SearchService {
     collection?: string;
     visibleWorkspaceIds?: string[];
     homeWorkspaceIds?: string[];
+    sharedRoleIds?: string[] | null;
     entityTypes?: string[];
     facetSlugs?: string[];
     documentTypes?: string[];

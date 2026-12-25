@@ -68,6 +68,7 @@ import {
   setAutomationStatus,
 } from "@synap/database";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { createLogger } from "@synap-core/core";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
   entityFieldApiName,
@@ -82,6 +83,8 @@ import {
   type LinkWrite,
 } from "../links/links-service.js";
 import { documentOwnedByAnotherObject } from "../entity-body/document-ownership.js";
+
+const logger = createLogger({ module: "safe-revert" });
 
 export type RevertTarget =
   | { kind: "entity"; id: string }
@@ -1277,7 +1280,36 @@ export async function safeRevert(
   // rolled-back undo leaves no write here: `linkWrites` is only read after).
   await mergeLinkWrites(...ctx.linkWrites).afterCommit();
   await tearDownArchivedPlaybooks(database, result.reverted);
+  await refreshSearchOfRoleWearers(database, result.reverted);
   return result;
+}
+
+/**
+ * Search matches a record by the roles it wears, so taking a role back indexes
+ * its record again. Best effort: the undo has committed, and the read floor
+ * over the hits already drops what the role shared.
+ */
+async function refreshSearchOfRoleWearers(
+  database: Database,
+  reverted: RevertTarget[]
+): Promise<void> {
+  const ids = reverted.flatMap((t) => (t.kind === "facet" ? [t.id] : []));
+  if (ids.length === 0) return;
+  try {
+    const { enqueueSearchIndex, getBoss } = await import("@synap/events");
+    const rows = await database
+      .select({ entityId: entityFacets.entityId })
+      .from(entityFacets)
+      .where(inArray(entityFacets.id, ids));
+    for (const subjectId of new Set(rows.map((r) => r.entityId)))
+      await enqueueSearchIndex(getBoss(), {
+        subjectType: "entity",
+        action: "update",
+        subjectId,
+      });
+  } catch (err) {
+    logger.warn({ err }, "safe revert: search refresh failed");
+  }
 }
 
 /**

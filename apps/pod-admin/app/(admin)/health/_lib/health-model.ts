@@ -521,7 +521,10 @@ function readingDetail(
       return r.value !== null ? t("detail.eventLoop") : null;
     case "search": {
       const status = str(d.status);
-      if (status === "ready") return t("detail.search.ready");
+      if (status === "ready")
+        return Array.isArray(d.behind) && d.behind.length > 0
+          ? t("detail.search.behind", { collections: d.behind.join(", ") })
+          : t("detail.search.ready");
       if (status === "degraded") {
         const rejected =
           d.rejected && typeof d.rejected === "object" ? d.rejected : {};

@@ -671,10 +671,15 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
   let existingEntityNames: string[] | undefined;
   try {
     const { searchService } = await import("@synap/search");
-    const existing = await searchService.searchCollection(
-      "entities",
-      input.content.slice(0, 200),
-      { userId: ctx.userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+    const { searchPrincipal, withinReadFloor } =
+      await import("../retrieval/readable-search-hits.js");
+    const existing = await withinReadFloor(
+      await searchService.searchCollection(
+        "entities",
+        input.content.slice(0, 200),
+        { userId: ctx.userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+      ),
+      searchPrincipal(ctx)
     );
     existingEntityNames = Array.from(
       new Set(

@@ -19,7 +19,12 @@ import {
   isServerVaultAvailable,
   readBackupStatus,
 } from "@synap/database";
-import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
+import {
+  checkSearchReadiness,
+  collectionsBehind,
+  readSearchIndexRejected,
+  readSearchIndexVersions,
+} from "@synap/search";
 import { countLegacyInboundSecrets } from "../webhooks/move-legacy-inbound-secrets.js";
 import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
@@ -101,9 +106,12 @@ async function search(): Promise<PodOwnReadings["search"]> {
         { rejected: v.rejected, error: v.error, at: v.at },
       ])
     );
-    return Object.keys(rejected).length > 0
-      ? { status: "degraded", rejected }
-      : { status: "ready" };
+    if (Object.keys(rejected).length > 0)
+      return { status: "degraded", rejected };
+    // An update changed what these collections hold and their reindex has not
+    // finished: search answers, and may miss what the update added.
+    const behind = collectionsBehind(await readSearchIndexVersions());
+    return { status: "ready", ...(behind.length > 0 ? { behind } : {}) };
   } catch (err) {
     logger.warn({ err }, "Could not read the search readiness");
     return null;

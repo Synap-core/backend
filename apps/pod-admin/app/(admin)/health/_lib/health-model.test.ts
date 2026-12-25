@@ -210,6 +210,33 @@ describe("the readings", () => {
     );
   });
 
+  it("an index still catching up after an update says so; one that is not, does not", () => {
+    const detailOf = (detail: Record<string, unknown>) =>
+      readingRows(
+        t,
+        view({
+          readings: [
+            {
+              key: "search",
+              kind: "search",
+              value: 0,
+              unit: "none",
+              mark: "ok",
+              since: null,
+              alerting: false,
+              detail,
+            },
+          ],
+        }),
+        "en",
+        NOW
+      ).find((r) => r.key === "search")?.detail;
+    expect(detailOf({ status: "ready", behind: ["entities"] })).toBe(
+      "Answering. It is being brought up to date after an update (entities) and may miss some records"
+    );
+    expect(detailOf({ status: "ready" })).toBe("Answering");
+  });
+
   // Catches: a console failing renders (10 Dec 2026) drawn as a calm row, or a
   // console the pod could not read drawn as "Answering".
   it("the console row says what it read: failing, answering, or not known", () => {
