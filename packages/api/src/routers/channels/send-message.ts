@@ -414,6 +414,7 @@ export const sendMessageProcedure = protectedProcedure
       anchoredComment = await planAnchoredCommentTurn({
         anchor: input.metadata.anchor,
         channelId,
+        userId,
         comment: content,
       });
     }

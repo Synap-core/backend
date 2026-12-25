@@ -49764,7 +49764,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 					errorMessage: string | null;
 					id: string;
-					outputSummary: Record<string, unknown> | null;
+					outputSummary: null;
 					pathTaken: RunPathTaken | null;
 					replayOf: string | null;
 					startedAt: Date;

@@ -33,6 +33,7 @@ import {
 } from "@synap/database/schema";
 import { isPodAdmin } from "./workspace-role.js";
 import { sessionReadableWhere } from "../access/session-visibility.js";
+import { recordOwnerDecides } from "../services/proposals/record-gate.js";
 import { proposalSessionIds } from "../services/proposals/session-content-redaction.js";
 
 type Database = typeof defaultDb;
@@ -90,11 +91,20 @@ export async function assertProposalVisibleTo(
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
   const proposalData = proposal.data as Record<string, unknown> | null;
-  await assertLoadedProposalVisibleTo(
-    { ...proposal, sourceId: proposalData?.sourceId },
-    userId,
-    { db: database }
-  );
+  try {
+    await assertLoadedProposalVisibleTo(
+      { ...proposal, sourceId: proposalData?.sourceId },
+      userId,
+      { db: database }
+    );
+  } catch (err) {
+    // The owner of the record it is about sees what they may decide
+    // (`services/proposals/record-gate.ts`), whatever space it was filed in.
+    if (!(err instanceof TRPCError) || err.code !== "FORBIDDEN") throw err;
+    if (!(await recordOwnerDecides([proposalId], userId)).has(proposalId)) {
+      throw err;
+    }
+  }
 }
 
 /**
@@ -270,6 +280,9 @@ export async function visibleProposalIds(
     if (data?.sourceId === userId) visible.add(r.id);
     else if (r.agentUserId && ownedAgents.has(r.agentUserId)) visible.add(r.id);
   }
+  // As the single gate: the owner of the record a request is about.
+  const rest = rows.filter((r) => !visible.has(r.id)).map((r) => r.id);
+  for (const id of await recordOwnerDecides(rest, userId)) visible.add(id);
   return visible;
 }
 

@@ -1,0 +1,1156 @@
+/**
+ * A REQUEST ABOUT A RECORD (`services/proposals/record-gate.ts`): nobody sees
+ * what it says, nor decides it, unless they may read the record; the record's
+ * owner may decide it when the request's space does not hold the record and
+ * they could make the change themselves.
+ *
+ * Cast. W is a space whose policy lets every editor decide.
+ *   KEEPER  owns the record COMPANY, kept by them alone; no seat in W
+ *   EDITOR  owner of W; may not read COMPANY
+ *   ADMIN   a pod admin with no seat in W; may not read COMPANY
+ *   LEFT    owned the record ORPHAN, and is no longer on the pod
+ *
+ * Real: PGlite, the proposals router, the ladder, the executors and the record
+ * doors they replay, the permission gate. Stubbed: the event and realtime
+ * fan-out.
+ */
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    queries: 0,
+    gateOff: false,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, {
+          schema: schema as never,
+          logger: { logQuery: () => void state.queries++ },
+        });
+        // PGlite is one connection: a transaction body runs on the same handle.
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        // The event log appends through the raw client.
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+// The database package's own helpers (the gate's duplicate lookup, the insert)
+// use its client module, not the barrel: the same connection there.
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+
+// The queue as it was before the record rule: nothing withheld, no owner's
+// right. Only the "before and after" test turns it on.
+vi.mock("../../../services/proposals/record-gate.js", async (original) => {
+  const actual =
+    await original<
+      typeof import("../../../services/proposals/record-gate.js")
+    >();
+  const { drizzleSql } = await import("@synap/database");
+  const none = drizzleSql`false`;
+  return {
+    ...actual,
+    recordGate: (...args: Parameters<typeof actual.recordGate>) =>
+      h.gateOff
+        ? Promise.resolve({
+            withheld: new Set(),
+            undecidable: new Set(),
+            notShown: new Set(),
+            partly: new Map(),
+          })
+        : actual.recordGate(...args),
+    recordOwnerDecidesWhere: (userId: string) =>
+      h.gateOff ? none : actual.recordOwnerDecidesWhere(userId),
+    waitsWithNoOwnerForAdminWhere: (userId: string) =>
+      h.gateOff ? none : actual.waitsWithNoOwnerForAdminWhere(userId),
+  };
+});
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    registerIdentitySignals: async () => undefined,
+    eventRepository: { append: async () => undefined },
+  };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+  getBoss: () => ({ send: async () => null }),
+}));
+// The sign-in proof's mode, from the env: `enforce` only where a test says so.
+vi.mock("../../../services/presence/mode.js", async () =>
+  (
+    await import("../../../services/presence/__tests__/mode-double.js")
+  ).presenceModeDouble()
+);
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: vi.fn(async () => undefined),
+}));
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  logEvent: vi.fn(async () => undefined),
+}));
+vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
+}));
+vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDomainMutation: vi.fn(async () => null),
+}));
+vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
+  syncPropertyToRelations: vi.fn(async () => undefined),
+}));
+
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
+import { proposalsRouter } from "../../proposals.js";
+import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
+import { partsNotShown } from "../../../services/proposals/record-references.js";
+import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { buildImportGraphProposalData } from "../../../services/import/structuring.js";
+import { submitSyncGraphToImport } from "../../../services/connector-import-bridge.js";
+import { submitCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
+import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const [KEEPER, EDITOR, ADMIN, LEFT, AGENT, HELPER] = Array.from(
+  { length: 6 },
+  () => randomUUID()
+) as [string, string, string, string, string, string];
+const W = randomUUID();
+const POD_ADMIN_SPACE = randomUUID();
+const KIND = randomUUID();
+const SHARED_ROLE = randomUUID();
+const ROLE_OF_W = randomUUID();
+const SECRET = "Quillfeather Holdings";
+const ASKED = "Quillfeather asked value";
+
+const as = (userId: string, extra: Record<string, unknown> = {}) =>
+  proposalsRouter.createCaller({
+    authenticated: true,
+    userId,
+    ...extra,
+  } as never);
+
+async function record(
+  owner: string,
+  over: { space?: string | null; home?: string | null } = {}
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into entities (id, user_id, workspace_id, home_workspace_id, type, profile_id, title, properties, version, created_at, updated_at)
+     values ($1, $2, $3, $4, 'company', $5, $6, '{}'::jsonb, 1, now(), now())`,
+    [id, owner, over.space ?? null, over.home ?? null, KIND, SECRET]
+  );
+  return id;
+}
+
+async function request(
+  kind: string,
+  targetId: string,
+  data: Record<string, unknown>,
+  over: { space?: string | null; agent?: string } = {}
+): Promise<string> {
+  const [targetType, proposalType] = kind.split("/") as [string, string];
+  const id = randomUUID();
+  const agent = over.agent ?? AGENT;
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      proposalType,
+      targetType,
+      targetId,
+      over.space === undefined ? W : over.space,
+      agent,
+      agent,
+      JSON.stringify({
+        targetType,
+        targetId,
+        changeType: proposalType,
+        sourceId: agent,
+        source: "agent",
+        targetName: SECRET,
+        summary: `Change ${SECRET}`,
+        reasoning: `Because ${SECRET} asked`,
+        data,
+      }),
+    ]
+  );
+  return id;
+}
+
+/** Which of `ids` a name-only list leaves unnamed for `userId`. */
+const requestsNotNamedTo = async (ids: string[], userId: string) =>
+  new Set(
+    (
+      await leaveUnreadableRequestsUnnamed(
+        ids.map((id) => ({ id, summary: SECRET })),
+        { userId }
+      )
+    )
+      .filter((r) => r.summary !== SECRET)
+      .map((r) => r.id)
+  );
+
+const update = (id: string) =>
+  request("entity/update", id, { id, description: ASKED });
+const statusOf = async (id: string) =>
+  (
+    await q<{ status: string }>(`select status from proposals where id = $1`, [
+      id,
+    ])
+  ).rows[0]!.status;
+const listed = async (userId: string, workspaceId?: string) =>
+  (
+    await as(userId).list({
+      status: "pending",
+      limit: 100,
+      ...(workspaceId ? { workspaceId } : {}),
+    } as never)
+  ).items as Array<Record<string, unknown> & { id: string }>;
+
+/**
+ * The unique indexes, as the baseline declares them: the tables are made from
+ * their columns alone, and what an approval writes says ON CONFLICT.
+ */
+const UNIQUE_INDEXES = readFileSync(
+  new URL(
+    "../../../../../database/migrations/0000_baseline_schema.sql",
+    import.meta.url
+  ),
+  "utf8"
+).match(/CREATE UNIQUE INDEX[^;]*;/g)!;
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  const refused: string[] = [];
+  for (const statement of UNIQUE_INDEXES) {
+    await h.client!.exec(statement).catch((e: Error) => {
+      refused.push(e.message);
+    });
+  }
+  // A few name a table or a function this database does not have.
+  expect(UNIQUE_INDEXES.length - refused.length).toBeGreaterThan(80);
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'h@example.test', 'agent', $2)`,
+    [HELPER, EDITOR]
+  );
+  for (const u of [KEEPER, EDITOR, ADMIN]) {
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [u, `${u}@example.test`]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [u]
+    );
+  }
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'a@example.test', 'agent')`,
+    [AGENT]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings, system_slug) values
+       ($1, 'W', $3, $4::jsonb, null), ($2, 'Pod Admin', $5, '{}'::jsonb, 'pod-admin')`,
+    [
+      W,
+      POD_ADMIN_SPACE,
+      EDITOR,
+      JSON.stringify({
+        aiGovernance: { proposalApprovalPolicy: "any_editor" },
+      }),
+      ADMIN,
+    ]
+  );
+  for (const [space, user] of [
+    [W, EDITOR],
+    [POD_ADMIN_SPACE, ADMIN],
+  ]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), space, user]
+    );
+  }
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope, scope, workspace_id, applicable_kinds, is_active) values
+       ($1, 'company', 'Company', 'kind', 'pod', 'system', null, null, true),
+       ($2, 'supplier', 'Supplier', 'role', 'pod', 'system', null, '{company}', true),
+       ($3, 'w-only', 'W only', 'role', 'pod', 'workspace', $4, '{company}', true),
+       ($5, 'bookmark', 'Bookmark', 'kind', 'pod', 'system', null, null, true),
+       ($6, 'note', 'Note', 'kind', 'pod', 'system', null, null, true)`,
+    [KIND, SHARED_ROLE, ROLE_OF_W, W, randomUUID(), randomUUID()]
+  );
+  await q(
+    `insert into relation_defs (slug, display_name, workspace_id, user_id) values ('related_to', 'Related to', null, $1)`,
+    [EDITOR]
+  );
+}, 180_000);
+
+describe("somebody who may not read the record", () => {
+  it("sees that a request waits, in neutral words, and no way to decide", async () => {
+    const id = await update(await record(KEEPER));
+    const row = (await listed(EDITOR, W)).find((r) => r.id === id)!;
+    const got = await as(EDITOR).get({ proposalId: id });
+    for (const seen of [row, got] as Array<Record<string, unknown>>) {
+      expect(JSON.stringify(seen)).not.toContain("Quillfeather");
+      expect(JSON.stringify(seen)).toContain("a record you cannot open");
+      expect(seen.viewerCanReview).toBe(false);
+      expect(seen.viewerCanReviewReason).toBe("record-only");
+    }
+    const groups = await as(EDITOR).groups({
+      status: "pending",
+      workspaceId: W,
+    } as never);
+    expect(JSON.stringify(groups)).not.toContain("Quillfeather");
+  });
+
+  it("cannot decide it by any door, and the rest of a set goes through", async () => {
+    const kept = await update(await record(KEEPER));
+    const open = await update(await record(EDITOR, { space: W }));
+    await expect(
+      as(EDITOR).approve({ proposalId: kept })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("a record you cannot open"),
+    });
+    for (const attempt of [
+      () => as(EDITOR).reject({ proposalId: kept }),
+      () => as(ADMIN).approve({ proposalId: kept }),
+      () => as(ADMIN).reject({ proposalId: kept }),
+      () => as(EDITOR, { isHubProtocol: true }).reject({ proposalId: kept }),
+      () => as(EDITOR).batchReject({ proposalIds: [kept] }),
+      () =>
+        mergeProposalRevision({
+          proposalId: kept,
+          actorId: EDITOR,
+          summary: "rewritten",
+        }),
+    ]) {
+      await expect(attempt()).rejects.toThrow();
+    }
+    const { results } = await as(EDITOR).batchApprove({
+      proposalIds: [kept, open],
+    });
+    expect(results.map((r) => [r.proposalId, r.success])).toEqual([
+      [kept, false],
+      [open, true],
+    ]);
+    expect(await statusOf(kept)).toBe("pending");
+    expect(await statusOf(open)).toBe("approved");
+  });
+
+  it("a request of any other kind that names the record is withheld too", async () => {
+    const company = await record(KEEPER);
+    const id = await request("relation/create", randomUUID(), {
+      sourceEntityId: randomUUID(),
+      targetEntityId: company,
+      targetTitle: SECRET,
+    });
+    const pointsOnly = await request("entity/create", randomUUID(), {
+      title: "A task",
+      properties: { company },
+    });
+    const rows = await listed(EDITOR, W);
+    expect(JSON.stringify(rows.find((r) => r.id === id))).not.toContain(
+      "Quillfeather"
+    );
+    // A field that points at the record holds its id and copies nothing.
+    expect(rows.find((r) => r.id === pointsOnly)!.viewerCanReview).toBe(true);
+    // The name-only lists read the ids in the database: the same verdict.
+    expect(await requestsNotNamedTo([id, pointsOnly], EDITOR)).toEqual(
+      new Set([id])
+    );
+    expect(await requestsNotNamedTo([id, pointsOnly], KEEPER)).toEqual(
+      new Set()
+    );
+  });
+
+  it("an import that links to it keeps everything else, and can be decided", async () => {
+    const company = await record(KEEPER);
+    const links = Array.from({ length: 21 }, (_, i) => ({
+      op: "create_entity",
+      ref: `l${i}`,
+      profileSlug: "bookmark",
+      title: `Link number ${i}`,
+      properties: { url: `https://example.test/${i}` },
+    }));
+    const file = async (existing: Record<string, unknown>) => {
+      const id = await request("entity/import.graph", randomUUID(), {});
+      await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify({
+          targetName: "21 links",
+          summary: `21 links, one about ${SECRET}`,
+          reasoning: "From the browser",
+          operations: [
+            ...links,
+            {
+              op: "create_entity",
+              ref: "c1",
+              profileSlug: "company",
+              existingEntityId: company,
+              title: "An older name",
+              ...existing,
+            },
+            {
+              op: "create_relation",
+              type: "related_to",
+              sourceRef: "l0",
+              targetRef: "c1",
+            },
+          ],
+        }),
+      ]);
+      return id;
+    };
+    const points = await file({});
+    await q(`update proposals set comments = $2::jsonb where id = $1`, [
+      points,
+      JSON.stringify([
+        {
+          kind: "approval",
+          text: "They owe us 40k",
+          by: KEEPER,
+          at: "2026-12-25T07:00:00.000Z",
+        },
+      ]),
+    ]);
+    const seen = await as(EDITOR).get({ proposalId: points });
+    const text = JSON.stringify(seen);
+    for (const link of links) expect(text).toContain(link.title);
+    expect(text).toContain("https://example.test/20");
+    expect(text).toContain("It also names a record you cannot open.");
+    expect(text).not.toContain("From the browser");
+    expect(text).not.toContain("40k");
+    expect(text).toContain("There is a note here.");
+    expect(text).not.toContain("Quillfeather");
+    expect(text).not.toContain("An older name");
+    expect(seen.viewerCanReview).toBe(true);
+    const row = (await listed(EDITOR, W)).find((r) => r.id === points)!;
+    expect(row.viewerCanReview).toBe(true);
+    expect(JSON.stringify(row)).not.toContain("Quillfeather");
+    // A list of names: the same words, from the ids alone.
+    const [named] = await leaveUnreadableRequestsUnnamed(
+      [{ id: points, summary: `21 links, one about ${SECRET}` }],
+      { userId: EDITOR }
+    );
+    expect(named!.summary).toBe("It also names a record you cannot open.");
+    // Whoever may read the record reads it whole.
+    const [whole] = await leaveUnreadableRequestsUnnamed(
+      [{ id: points, summary: SECRET }],
+      { userId: KEEPER }
+    );
+    expect(whole!.summary).toBe(SECRET);
+
+    // The yes, for real. The 21 are made; the one link to the record is not
+    // (its writer wants both ends readable), and the request says so. Nothing
+    // is made twice by a second yes.
+    const made = async () =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from entities where title like 'Link number%'`
+        )
+      ).rows[0]!.n;
+    const answer = await as(EDITOR).approve({ proposalId: points });
+    expect(await statusOf(points)).toBe("approved");
+    expect(await made()).toBe(21);
+    expect(answer).toMatchObject({
+      relationsFailed: [{ sourceRef: "l0", targetRef: "c1" }],
+    });
+    const after = JSON.stringify(
+      ((await as(EDITOR).get({ proposalId: points })) as { data: unknown }).data
+    );
+    expect(after).toContain("This part was not made.");
+    expect(after).not.toContain("Quillfeather");
+    await as(EDITOR).approve({ proposalId: points });
+    expect(await made()).toBe(21);
+    await q(`delete from entities where title like 'Link number%'`);
+
+    // One that puts a role on the record CHANGES it: shown, not theirs to decide.
+    const changes = await file({ facets: [{ profileSlug: "supplier" }] });
+    const other = await as(EDITOR).get({ proposalId: changes });
+    expect(JSON.stringify(other)).toContain("Link number 20");
+    expect(other.viewerCanReviewReason).toBe("record-only");
+    await expect(as(EDITOR).approve({ proposalId: changes })).rejects.toThrow(
+      "a record you cannot open"
+    );
+  });
+
+  it("a capture filed by the real gate, as it stores it, can be decided too", async () => {
+    const company = await record(KEEPER);
+    const perm = (await checkPermissionOrPropose({
+      userId: EDITOR,
+      agentUserId: HELPER,
+      workspaceId: W,
+      subjectType: "entity",
+      action: "create",
+      source: "ai",
+      forcePropose: true,
+      reasoning: `Because ${SECRET} asked`,
+      data: {
+        source: "capture",
+        operations: [
+          { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+          {
+            op: "create_entity",
+            ref: "c",
+            profileSlug: "company",
+            existingEntityId: company,
+            title: SECRET,
+          },
+        ],
+      },
+    } as never)) as { proposalId: string };
+    expect(perm).toHaveProperty("proposalId");
+    const seen = await as(EDITOR).get({ proposalId: perm.proposalId });
+    // The gate opened a session for it, whose goal is the agent's reason. It is
+    // the reader's own session, shown by the session's rule, not the request's.
+    const { sessionGoal: _theirs, ...asked } = seen as Record<string, unknown>;
+    expect(JSON.stringify(asked)).toContain("Call");
+    expect(JSON.stringify(asked)).not.toContain("Quillfeather");
+    expect(seen.viewerCanReview).toBe(true);
+  });
+
+  it("a part nobody listed makes it wait, with its own reason", async () => {
+    const id = await request("entity/capture.graph", randomUUID(), {});
+    await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify({
+        aPartNobodyListed: { text: "a secret part" },
+        operations: [
+          {
+            op: "create_entity",
+            ref: "c",
+            profileSlug: "company",
+            existingEntityId: await record(KEEPER),
+          },
+        ],
+      }),
+    ]);
+    const seen = await as(EDITOR).get({ proposalId: id });
+    expect(seen.viewerCanReviewReason).toBe("not-shown");
+    expect(JSON.stringify(seen)).not.toContain("a secret part");
+    await expect(as(EDITOR).approve({ proposalId: id })).rejects.toThrow(
+      "holds something that cannot be shown to you here"
+    );
+    expect(await statusOf(id)).toBe("pending");
+  });
+
+  it("the session it was filed in does not name the record either", async () => {
+    const session = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Tidy up', 'active', '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+      [session, EDITOR, W]
+    );
+    const id = await update(await record(KEEPER));
+    await q(`update proposals set session_id = $2 where id = $1`, [
+      id,
+      session,
+    ]);
+    const { loadSessionActivity } =
+      await import("../../../services/runs/session-activity.js");
+    const text = JSON.stringify(
+      await loadSessionActivity({ userId: EDITOR, roster: false }, session)
+    );
+    expect(text).toContain(id);
+    expect(text).not.toContain("Quillfeather");
+  });
+
+  it("what was copied from a record that is gone stays with who made or decided the request", async () => {
+    for (const recordId of [randomUUID(), await record(LEFT)]) {
+      await q(`update entities set deleted_at = now() where id = $1`, [
+        recordId,
+      ]);
+      const id = await update(recordId);
+      await q(`update proposals set subject_user_id = $2 where id = $1`, [
+        id,
+        KEEPER,
+      ]);
+      const seenBy = async (viewer: string) =>
+        JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
+      expect(await seenBy(EDITOR)).toBe("true");
+      expect(
+        JSON.stringify(await as(EDITOR).get({ proposalId: id }))
+      ).not.toContain("Quillfeather");
+      // Made for them.
+      expect(await seenBy(KEEPER)).toBe("false");
+      // Decided by them; an agent that did is not a person.
+      for (const [who, hidden] of [
+        [EDITOR, "false"],
+        [AGENT, "true"],
+      ] as const) {
+        await q(`update proposals set reviewed_by = $2 where id = $1`, [
+          id,
+          who,
+        ]);
+        expect(await seenBy(who)).toBe(hidden);
+      }
+    }
+  });
+
+  it("a request about a record that is gone can be rejected, and is then theirs to read", async () => {
+    const id = await update(randomUUID());
+    await as(EDITOR).reject({ proposalId: id });
+    expect(await statusOf(id)).toBe("rejected");
+    expect(JSON.stringify(await as(EDITOR).get({ proposalId: id }))).toContain(
+      ASKED
+    );
+  });
+});
+
+describe("the record's owner, with no seat in the request's space", () => {
+  it("sees it with what it says, and decides it; the right is recorded", async () => {
+    const company = await record(KEEPER);
+    const id = await update(company);
+    const row = (await listed(KEEPER)).find((r) => r.id === id)!;
+    expect(JSON.stringify(row)).toContain(ASKED);
+    expect(row).toMatchObject({
+      viewerCanReview: true,
+      viewerCanReviewReason: "record-owner",
+    });
+    await as(KEEPER).approve({ proposalId: id });
+    const { rows } = await q<Record<string, unknown>>(
+      `select p.status, p.reviewed_by, p.data->>'decidedAs' as "as", e.preview
+         from proposals p, entities e where p.id = $1 and e.id = $2`,
+      [id, company]
+    );
+    expect(rows[0]).toEqual({
+      status: "approved",
+      reviewed_by: KEEPER,
+      as: "record-owner",
+      preview: ASKED,
+    });
+  });
+
+  it("learns no name of a thread or a rule they may not read", async () => {
+    const id = await update(await record(KEEPER));
+    const [thread, rule, run, step] = Array.from({ length: 4 }, () =>
+      randomUUID()
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, title, created_at, updated_at) values ($1, $2, $3, 'thread', 'Hidden thread', now(), now())`,
+      [thread, EDITOR, W]
+    );
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, flow_definition) values ($1, $2, $3, 'Hidden rule', $4::jsonb)`,
+      [
+        rule,
+        W,
+        EDITOR,
+        JSON.stringify({
+          nodes: [
+            { id: "n", type: "skill", data: { skillName: "Hidden skill" } },
+          ],
+        }),
+      ]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at) values ($1, $2, $3, 'completed', now())`,
+      [run, rule, W]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status) values ($1, $2, 'n', 'completed')`,
+      [step, run]
+    );
+    await q(
+      `update proposals set thread_id = $2, step_run_id = $3 where id = $1`,
+      [id, thread, step]
+    );
+    expect(
+      JSON.stringify(await as(KEEPER).source({ proposalId: id }))
+    ).not.toContain("Hidden");
+    const seen = JSON.stringify(await as(EDITOR).source({ proposalId: id }));
+    for (const name of ["Hidden thread", "Hidden rule", "Hidden skill"])
+      expect(seen).toContain(name);
+  });
+
+  it("gives a shared role, changes it, takes it off, moves a status, deletes, and may say no", async () => {
+    const company = await record(KEEPER);
+    const give = await request("facet/attach", company, {
+      entityId: company,
+      entityTitle: SECRET,
+      profileSlug: "supplier",
+      workspaceId: null,
+    });
+    await as(KEEPER).approve({ proposalId: give });
+    const facet = (
+      await q<{ id: string }>(
+        `select id from entity_facets where entity_id = $1 and deleted_at is null`,
+        [company]
+      )
+    ).rows;
+    expect(facet).toHaveLength(1);
+    const change = await request("facet/update", company, {
+      entityId: company,
+      facetId: facet[0]!.id,
+      properties: { terms: "30 days" },
+    });
+    await as(KEEPER).approve({ proposalId: change });
+    expect(
+      (
+        await q<{ terms: string }>(
+          `select properties->>'terms' as terms from entity_facets where id = $1`,
+          [facet[0]!.id]
+        )
+      ).rows[0]!.terms
+    ).toBe("30 days");
+    // A status move, of the record or of their role on it: theirs to decide.
+    // (What a move applies has its own suites.)
+    for (const target of [{}, { role: "supplier", facetId: facet[0]!.id }]) {
+      const move = await request("entity/transition", company, {
+        entityId: company,
+        to: "done",
+        ...target,
+      });
+      expect(
+        (await as(KEEPER).get({ proposalId: move })).viewerCanReviewReason
+      ).toBe("record-owner");
+    }
+    const take = await request("facet/detach", company, {
+      entityId: company,
+      facetId: facet[0]!.id,
+    });
+    await as(KEEPER).approve({ proposalId: take });
+    expect(await statusOf(take)).toBe("approved");
+    const no = await update(company);
+    await as(KEEPER).reject({ proposalId: no });
+    expect(await statusOf(no)).toBe("rejected");
+    const remove = await request("entity/delete", company, { id: company });
+    // The owner is asked to prove it is them, as anybody deciding a delete is.
+    vi.stubEnv("SYNAP_PRESENCE_PROOF", "enforce");
+    await expect(as(KEEPER).approve({ proposalId: remove })).rejects.toThrow(
+      "Confirm it is you"
+    );
+    expect(await statusOf(remove)).toBe("pending");
+    vi.stubEnv("SYNAP_PRESENCE_PROOF", "report");
+    await as(KEEPER).approve({ proposalId: remove });
+    expect(await statusOf(remove)).toBe("approved");
+  });
+
+  it("not through an agent, whatever it asks for", async () => {
+    const id = await update(await record(KEEPER));
+    const agent = as(KEEPER, { agentUserId: AGENT, isHubProtocol: true });
+    await expect(agent.approve({ proposalId: id })).rejects.toThrow();
+    expect(await statusOf(id)).toBe("pending");
+  });
+
+  // (b): a change that writes into a space they do not write to is not theirs.
+  const refused: Array<[string, (company: string) => Promise<string>]> = [
+    [
+      "a role seen from the space",
+      (e) =>
+        request("facet/attach", e, {
+          entityId: e,
+          profileSlug: "supplier",
+          workspaceId: W,
+        }),
+    ],
+    [
+      "a role that belongs to the space",
+      (e) =>
+        request("facet/attach", e, {
+          entityId: e,
+          profileSlug: "w-only",
+          workspaceId: null,
+        }),
+    ],
+    [
+      "filing the record for the space",
+      (e) => request("entity/update", e, { id: e, homeWorkspaceId: W }),
+    ],
+    [
+      "moving the record into the space",
+      (e) => request("entity/update", e, { id: e, toWorkspaceId: W }),
+    ],
+    [
+      "a kind of request the rule does not name",
+      (e) => request("entity/merge", e, { id: e }),
+    ],
+  ];
+  it.each(refused)("does not decide %s: it waits", async (_, file) => {
+    const id = await file(await record(KEEPER));
+    expect((await listed(KEEPER)).map((r) => r.id)).not.toContain(id);
+    await expect(as(KEEPER).approve({ proposalId: id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(as(KEEPER).reject({ proposalId: id })).rejects.toThrow();
+    // A pod admin sees THAT it waits, and why, and not what it says.
+    const waits = (await listed(ADMIN)).find((r) => r.id === id)!;
+    expect(waits.viewerCanReviewReason).toBe("record-only");
+    expect(JSON.stringify(waits)).not.toContain("Quillfeather");
+  });
+
+  it("has no say over a record the space holds: its people decide", async () => {
+    for (const over of [{ space: W }, { home: W }]) {
+      const id = await update(await record(KEEPER, over));
+      expect((await listed(KEEPER)).map((r) => r.id)).not.toContain(id);
+      await expect(
+        as(KEEPER).approve({ proposalId: id })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      const row = (await listed(EDITOR, W)).find((r) => r.id === id)!;
+      expect(row.viewerCanReview).toBe(true);
+    }
+  });
+});
+
+describe("a pod admin", () => {
+  it("is shown a request whose owner left, without its words; not one its owner can decide", async () => {
+    const orphan = await update(await record(LEFT));
+    const owned = await update(await record(KEEPER));
+    const rows = await listed(ADMIN);
+    const row = rows.find((r) => r.id === orphan)!;
+    expect(JSON.stringify(row)).not.toContain("Quillfeather");
+    expect(row.viewerCanReviewReason).toBe("record-only");
+    expect(rows.map((r) => r.id)).not.toContain(owned);
+    await expect(as(ADMIN).approve({ proposalId: orphan })).rejects.toThrow();
+  });
+});
+
+/**
+ * No ordinary request may hold a part the rule does not know: it would wait
+ * for nothing. So one is filed through each real door, and what the door
+ * STORED is read back. A door that stores something new fails here.
+ */
+describe("what each door stores is known, part by part", () => {
+  /** A name of its own per request: the pod asks about a second one. */
+  const operations = () => [
+    {
+      op: "create_entity",
+      ref: "n",
+      profileSlug: "note",
+      title: `Note ${randomUUID()}`,
+    },
+  ];
+  const gate = (over: Record<string, unknown> = {}) =>
+    checkPermissionOrPropose({
+      userId: EDITOR,
+      agentUserId: HELPER,
+      workspaceId: W,
+      subjectType: "entity",
+      action: "create",
+      source: "ai",
+      forcePropose: true,
+      reasoning: "Asked",
+      data: {
+        operations: operations(),
+        source: "capture",
+        sourceDocumentIds: [randomUUID()],
+      },
+      ...over,
+    } as never);
+  const stored = (data: Record<string, unknown>) =>
+    createEventBackedProposal({
+      userId: EDITOR,
+      workspaceId: W,
+      targetType: "entity",
+      targetId: randomUUID(),
+      proposalType: "import.graph",
+      action: "create",
+      summary: "One note",
+      agentUserId: AGENT,
+      data,
+    } as never);
+
+  const doors: Array<[string, () => Promise<unknown>]> = [
+    ["the gate, no session named", () => gate()],
+    [
+      "the gate, in a session",
+      async () => {
+        const session = randomUUID();
+        await q(
+          `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+           values ($1, $2, $3, 'Work', 'active', '{}'::jsonb, '[]'::jsonb, now(), now(), now())`,
+          [session, EDITOR, W]
+        );
+        return gate({ sessionId: session });
+      },
+    ],
+    [
+      "the gate, one new record",
+      () => gate({ data: { profileSlug: "note", title: "A single note" } }),
+    ],
+    [
+      "a capture",
+      () =>
+        submitCaptureGraph({
+          userId: EDITOR,
+          workspaceId: W,
+          summary: "One note",
+          rawSource: { rawText: "raw" },
+          sourceDocumentIds: [randomUUID()],
+          entities: [
+            {
+              ref: "n",
+              profileSlug: "note",
+              title: "A captured note",
+              properties: {},
+            },
+          ],
+        } as never),
+    ],
+    [
+      "a connection's import",
+      () =>
+        submitSyncGraphToImport({
+          userId: EDITOR,
+          workspaceId: W,
+          operations: operations(),
+          summary: "One note",
+          connectionSync: {
+            connectionId: randomUUID(),
+            provider: "notion",
+            kinds: ["note"],
+            keepSyncing: true,
+            kindByRef: { n: "note" },
+          },
+        } as never),
+    ],
+    [
+      "an import (its payload builder, through the filing door)",
+      () =>
+        stored(
+          buildImportGraphProposalData({
+            operations: operations(),
+            source: "browser",
+            sourceId: randomUUID(),
+            quality: { text: "fine" },
+            homes: [],
+            corpusMap: { text: "one" },
+            vaultStructure: { projects: [] },
+            dispositions: { n: { status: "accept" } },
+          } as never)
+        ),
+    ],
+  ];
+
+  it.each(doors)("%s", async (_door, file) => {
+    const ids = async () =>
+      (await q<{ id: string }>(`select id from proposals`)).rows.map(
+        (r) => r.id
+      );
+    const before = new Set(await ids());
+    const answer = await file();
+    const filed = (await ids()).filter((id) => !before.has(id));
+    // The door did file one: an empty answer would prove nothing.
+    expect(filed.length, JSON.stringify(answer)).toBeGreaterThan(0);
+    for (const id of filed) {
+      const { rows } = await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [id]
+      );
+      expect(partsNotShown(rows[0]!.data, new Set())).toEqual([]);
+      // And what the decision leaves on it: whoever decided may undo it later.
+      const decided = await as(EDITOR)
+        .approve({ proposalId: id })
+        .then(
+          () => "ok",
+          (e: Error) => e.message
+        );
+      const after = await q<{ data: Record<string, unknown>; status: string }>(
+        `select data, status from proposals where id = $1`,
+        [id]
+      );
+      expect(after.rows[0]!.status, decided).not.toBe("pending");
+      expect(partsNotShown(after.rows[0]!.data, new Set())).toEqual([]);
+    }
+  });
+});
+
+describe("a long queue", () => {
+  const SOLO = randomUUID();
+  const S = randomUUID();
+  // SOLO's own agent files this queue.
+  const SOLO_HELPER = randomUUID();
+  const here = { space: S, agent: SOLO_HELPER };
+  const files: Array<(i: number) => Promise<string>> = [
+    async () => {
+      const id = await record(SOLO);
+      return request("entity/update", id, { id, description: ASKED }, here);
+    },
+    async () => {
+      const id = await record(SOLO, { space: S });
+      return request(
+        "facet/attach",
+        id,
+        { entityId: id, entityTitle: SECRET, profileSlug: "supplier" },
+        here
+      );
+    },
+    async (i) =>
+      request("entity/create", randomUUID(), { title: `New ${i}` }, here),
+    async () =>
+      request(
+        "relation/create",
+        randomUUID(),
+        {
+          sourceEntityId: await record(SOLO),
+          targetEntityId: await record(SOLO_HELPER),
+          type: "related_to",
+        },
+        here
+      ),
+    async () => {
+      const id = await record(SOLO);
+      return request("entity/delete", id, { id }, { ...here, space: null });
+    },
+    // A capture: its target is an id that never was a record.
+    async (i) => {
+      const id = await request("entity/capture.graph", randomUUID(), {}, here);
+      await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify({
+          operations: [
+            { op: "create_entity", profileSlug: "note", title: `Note ${i}` },
+          ],
+        }),
+      ]);
+      return id;
+    },
+    // The record went after the request was filed for them.
+    async () => {
+      const gone = randomUUID();
+      return request("entity/update", gone, { id: gone }, here);
+    },
+  ];
+  const everyPage = async () => {
+    const rows: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await as(SOLO).list({
+        status: "pending",
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      } as never)) as {
+        items: unknown[];
+        pagination: { nextCursor?: string };
+      };
+      rows.push(...page.items);
+      cursor = page.pagination.nextCursor;
+    } while (cursor);
+    return rows;
+  };
+  const fill = async (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      const id = await files[i % files.length]!(i);
+      await q(
+        `update proposals set subject_user_id = $2, created_at = now() - ($3 || ' minutes')::interval where id = $1`,
+        // Only the last kind needs to be theirs to stay readable.
+        [id, i % files.length === files.length - 1 ? SOLO : null, String(i + 1)]
+      );
+    }
+  };
+  const counted = async (read: () => Promise<unknown>) => {
+    const before = h.queries;
+    await read();
+    return h.queries - before;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'solo@example.test', 'human')`,
+      [SOLO]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [SOLO]
+    );
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'helper@example.test', 'agent', $2)`,
+      [SOLO_HELPER, SOLO]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'S', $2, '{}'::jsonb)`,
+      [S, SOLO]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), S, SOLO]
+    );
+  });
+
+  it("300 requests cost the same number of reads as 12, and nothing changes for who may read it all", async () => {
+    await fill(0, 12);
+    const queue = () =>
+      as(SOLO).groups({ status: "pending", classifyNeedsYou: true } as never);
+    const list = () =>
+      as(SOLO).list({ status: "pending", limit: 100 } as never);
+    const few = [await counted(queue), await counted(list)];
+    await fill(12, 300);
+    expect([await counted(queue), await counted(list)]).toEqual(few);
+
+    const after = await everyPage();
+    const groupsAfter = await queue();
+    h.gateOff = true;
+    try {
+      expect(after).toEqual(await everyPage());
+      expect(groupsAfter).toEqual(await queue());
+    } finally {
+      h.gateOff = false;
+    }
+    expect(after).toHaveLength(300);
+    expect(JSON.stringify(after)).not.toContain("a record you cannot open");
+  }, 120_000);
+
+  it("what their agent asked about somebody else's private record is not shown to them", async () => {
+    const id = await request(
+      "entity/update",
+      await record(KEEPER),
+      { description: ASKED },
+      here
+    );
+    const row = (await listed(SOLO)).find((r) => r.id === id)!;
+    expect(row.viewerCanReviewReason).toBe("record-only");
+    expect(JSON.stringify(row)).not.toContain("Quillfeather");
+  });
+});

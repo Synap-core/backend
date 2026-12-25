@@ -31,19 +31,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { planAnchoredCommentTurn } from "../anchored-comment-turn.js";
 
-const DDL = `
-  create table focus_sessions (
-    id uuid primary key, channel_id uuid, metadata jsonb not null default '{}'::jsonb
-  );
-  create table proposals (
-    id uuid primary key, status text not null, data jsonb not null,
-    session_id uuid, agent_user_id text,
-    revision_history jsonb not null default '[]'::jsonb
-  );
-  create table users (id text primary key, agent_type text);
-`;
+const AUTHOR = randomUUID();
 
 const graph = {
   operations: [
@@ -90,13 +81,65 @@ async function proposal(input: {
 }
 
 beforeAll(async () => {
-  await h.client!.exec(DDL);
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.query(
     "insert into users (id, agent_type) values ('agent-capture', 'capture-analyst')"
   );
 });
 
 describe("planAnchoredCommentTurn", () => {
+  it("a line about a record the commenter may not read is quoted without its name; the others stay", async () => {
+    const channelId = randomUUID();
+    const sessionId = await session({ intake: { door: "capture" } }, channelId);
+    const proposalId = await proposal({ sessionId });
+    const ask = (userId: string, opRef: string) =>
+      planAnchoredCommentTurn({
+        userId,
+        anchor: {
+          proposalId,
+          opRef,
+          field: null,
+          contentVersion: 0,
+        } as never,
+        channelId,
+        comment: "why?",
+      });
+    const [owner, record] = [randomUUID(), randomUUID()];
+    await h.client!.query(
+      "insert into entities (id, user_id, type, title) values ($1, $2, 'company', 'Kept')",
+      [record, owner]
+    );
+    // Line t2 IS that record; line t3 is a new one of the request's own.
+    const change = (data: object, type: [string, string]) =>
+      h.client!.query(
+        `update proposals set target_type = $2, proposal_type = $3, target_id = $4, data = $5::jsonb where id = $1`,
+        [proposalId, ...type, record, JSON.stringify(data)]
+      );
+    await change(
+      {
+        operations: [
+          {
+            op: "create_entity",
+            ref: "t2",
+            profileSlug: "company",
+            existingEntityId: record,
+            title: "An older name",
+            properties: { turnover: 12 },
+          },
+          { op: "create_entity", ref: "t3", title: "Crossfade at 1:04" },
+        ],
+      },
+      ["entity", "capture.graph"]
+    );
+    const op = async (userId: string, opRef: string) =>
+      (await ask(userId, opRef)).context.op;
+    const hidden = await op(AUTHOR, "t2");
+    expect(hidden?.title).toBe("a record you cannot open");
+    expect(JSON.stringify(hidden)).not.toMatch(/older name|turnover|Kept/);
+    expect((await op(AUTHOR, "t3"))?.title).toBe("Crossfade at 1:04");
+    expect((await op(owner, "t2"))?.title).toBe("An older name");
+  });
+
   it("an anchored comment on an intake run triggers, with the op resolved and the proposal's agent", async () => {
     const channelId = randomUUID();
     const sessionId = await session({ intake: { door: "capture" } }, channelId);
@@ -106,6 +149,7 @@ describe("planAnchoredCommentTurn", () => {
     });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "t2", field: "position", contentVersion: 0 },
       channelId,
       comment: "this mixer position means a transition",
@@ -143,6 +187,7 @@ describe("planAnchoredCommentTurn", () => {
     await session({ run: { engine: "structure" } }, channelId);
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { contentVersion: 0 },
       channelId,
       comment: "these screenshots are bookmarks",
@@ -158,6 +203,7 @@ describe("planAnchoredCommentTurn", () => {
     const proposalId = await proposal({ sessionId, revisions: 2 });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "$op0", contentVersion: 1 },
       channelId,
       comment: "rename it",
@@ -178,11 +224,13 @@ describe("planAnchoredCommentTurn", () => {
     const approved = await proposal({ sessionId, status: "approved" });
 
     const onPending = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId: pending, contentVersion: 0 },
       channelId,
       comment: "x",
     });
     const onApproved = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId: approved, contentVersion: 0 },
       channelId,
       comment: "x",
@@ -202,6 +250,7 @@ describe("planAnchoredCommentTurn", () => {
     const proposalId = await proposal({ sessionId: null });
 
     const plan = await planAnchoredCommentTurn({
+      userId: AUTHOR,
       anchor: { proposalId, opRef: "ghost", contentVersion: 0 },
       channelId: randomUUID(),
       comment: "x",

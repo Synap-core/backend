@@ -72,6 +72,7 @@ import {
 } from "@synap/database/schema";
 import { guidelinesRouter } from "./guidelines.js";
 import { applyStructureGuidelineApproval } from "../services/guidelines/guideline-versions.js";
+import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const OTHER = "user-2";
@@ -196,6 +197,8 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The requests its doors list are asked for the records they name.
+    await h.client!.exec(pgliteRecordRuleDdl());
   });
   beforeEach(async () => {
     await h.client!.exec(

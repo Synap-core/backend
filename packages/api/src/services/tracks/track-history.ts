@@ -69,6 +69,7 @@ import {
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
 import { TRACK_STAGE_GATE_TARGET_TYPE } from "../playbooks/stage-gate.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** Rows read per source. Hitting it sets `truncated` — older rows exist. */
 export const TRACK_HISTORY_SOURCE_CAP = 500;
@@ -439,8 +440,11 @@ export async function readTrackHistory(
     truncated = true;
     decisionRows.length = cap;
   }
+  const readableDecisions = await leaveUnreadableRequestsUnnamed(decisionRows, {
+    userId: actor.userId,
+  });
   out.push(
-    ...decisionEvents(decisionRows, (p) => ({
+    ...decisionEvents(readableDecisions, (p) => ({
       refs: {
         proposalId: p.id,
         ...(p.sessionId ? { sessionId: p.sessionId } : {}),
