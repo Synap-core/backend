@@ -110,6 +110,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 });
 
 import { buildStoredConstraints } from "@synap/database";
+import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { todayInTimeZone } from "@synap-core/types/time";
 import {
   linksUniqueEdgeDdl,
@@ -488,17 +489,14 @@ describe("goals graded while a check counted one space are counted again, once",
     expect(await gradesOf(w.sessionId)).toHaveLength(2);
   });
 
-  it("a check whose wrong fails were all spent passes now, and its card closes", async () => {
+  it("a check whose wrong fails were all spent passes now, and the card an older pod filed for it closes", async () => {
     const w = await work((t) => [atLeastPaid(t, 1)]);
     await record(w.projectId, B, "paid");
     await oldGrade(w, atLeastPaid(w.trackId, 1), "fail", 60);
     await oldGrade(w, atLeastPaid(w.trackId, 1), "fail", 30);
-    // The spent check hands the person its card.
-    await evaluateSession({
-      sessionId: w.sessionId,
-      userId: OWNER,
-      escalate: true,
-    });
+    // Spent: the agent cannot check it again, and no card is filed (472bad3b).
+    await evaluateSession({ sessionId: w.sessionId, userId: OWNER });
+    expect(await gradesOf(w.sessionId)).toHaveLength(2);
     const slots = async () =>
       (
         await q<{ expected_outputs: Array<{ retiredAt?: string }> }>(
@@ -506,7 +504,25 @@ describe("goals graded while a check counted one space are counted again, once",
           [w.sessionId]
         )
       ).rows[0]!.expected_outputs;
-    expect(await slots()).toHaveLength(1);
+    expect(await slots()).toEqual([]);
+    // Before that rule the pod filed one, and it is still on the session.
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        w.sessionId,
+        JSON.stringify([
+          {
+            kind: CRITERION_SLOT_KIND,
+            label: "Check: 1 invoices are paid",
+            criterionKey: "paid",
+            status: "pending",
+            owner: "human",
+            blockedReason: "decision",
+            why: "Checked 2 times and still not passing.",
+          },
+        ]),
+      ]
+    );
     h.notices = [];
     expect(await sweep()).toEqual({ recounted: 1, corrected: 0 });
     expect((await gradesOf(w.sessionId)).at(-1)!.verdict).toBe("pass");
