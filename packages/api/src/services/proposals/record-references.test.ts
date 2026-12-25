@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { COMPOSITE_OPERATION_KINDS } from "@synap-core/types/proposals";
+import { buildImportGraphProposalData } from "../import/structuring.js";
 import {
   appliesUnshown,
   POINTS_AT_HIDDEN,
@@ -287,6 +288,81 @@ describe("what an approval applies was shown, or it is not theirs to decide", ()
     // Applied receipts are read, never replayed as they are stored.
     if (!appliesUnshown(data, hidden)) expect(same).toBe(true);
     expect(JSON.stringify(shown)).not.toContain("40k");
+  });
+
+  /**
+   * As the PRODUCERS write them: an ordinary request that only points at a
+   * hidden record must stay decidable, whatever its producer stores beside
+   * the operations. The rows above are made up here, one part at a time; they
+   * could not see that the gate stores `data` beside `operations`.
+   */
+  const operations = [note, link] as never;
+  /** `Required`: a new part of an import does not compile until it is here. */
+  const everyImportPart: Required<
+    Parameters<typeof buildImportGraphProposalData>[0]
+  > = {
+    operations,
+    source: "browser",
+    sourceId: "s",
+    inputKey: "k",
+    sourceRootId: "r",
+    workspaceId: "w",
+    projectId: "p",
+    idempotencyNamespace: "n",
+    contentRef: { storageKey: "k" },
+    reasoning: "w",
+    quality: { text: "w" },
+    homes: [{ name: "w" }],
+    corpusMap: { text: "w" },
+    sourceDocumentIds: ["d"],
+    identities: { n: { text: "w" } },
+    reimport: { missing: ["w"] },
+    proposedIdentityResolutionByRef: { n: { verb: "separate" } },
+    vaultStructure: { projects: [{ name: "Made" }] },
+    changedBy: { n: { rule: "w" } },
+    dispositions: { n: { status: "reject", reasonCode: "not_confirmed" } },
+  };
+  it.each<[string, Record<string, unknown>]>([
+    ["an import", buildImportGraphProposalData(everyImportPart)],
+    [
+      "a connection's import",
+      {
+        ...buildImportGraphProposalData(everyImportPart),
+        connectionSync: { connectionId: "c", kinds: ["note"] },
+      },
+    ],
+    [
+      "a playbook's app",
+      {
+        operations,
+        source: "agent",
+        graphSource: "playbook_app",
+        playbookId: "p",
+        idempotencyKey: "k",
+        reasoning: "w",
+      },
+    ],
+    [
+      "a pathway's new plan",
+      { replanOf: "t", replanFor: ["s"], operations, source: "agent" },
+    ],
+  ])("%s, as it is stored, can be decided", (_name, data) => {
+    expect(appliesUnshown(data, hidden)).toBe(false);
+  });
+
+  it("the copy the gate keeps of its call is judged by the same rules", () => {
+    const gate = (call: object) => ({
+      operations,
+      data: { operations, source: "capture", ...call },
+    });
+    const file = { documentId: "d", storageKey: "k", filename: "a.pdf" };
+    const plain = gate({ sourceFile: file, reasoning: "Acme owes 40k" });
+    expect(appliesUnshown(plain, hidden)).toBe(false);
+    expect(withoutHiddenRecords(plain, hidden).data).toEqual({
+      source: "capture",
+      sourceFile: file,
+    });
+    expect(appliesUnshown(gate({ aPartNobodyListed: 1 }), hidden)).toBe(true);
   });
 
   it("asks for somebody else only when something was left out", () => {

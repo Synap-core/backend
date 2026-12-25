@@ -113,6 +113,7 @@ vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
@@ -428,6 +429,37 @@ describe("somebody who may not read the record", () => {
     await expect(as(EDITOR).approve({ proposalId: changes })).rejects.toThrow(
       "a record you cannot open"
     );
+  });
+
+  it("a capture filed by the real gate, as it stores it, can be decided too", async () => {
+    const company = await record(KEEPER);
+    const perm = (await checkPermissionOrPropose({
+      userId: EDITOR,
+      agentUserId: AGENT,
+      workspaceId: W,
+      subjectType: "entity",
+      action: "create",
+      source: "ai",
+      forcePropose: true,
+      reasoning: `Because ${SECRET} asked`,
+      data: {
+        source: "capture",
+        operations: [
+          { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+          {
+            op: "create_entity",
+            ref: "c",
+            profileSlug: "company",
+            existingEntityId: company,
+            title: SECRET,
+          },
+        ],
+      },
+    } as never)) as { proposalId: string };
+    const seen = await as(EDITOR).get({ proposalId: perm.proposalId });
+    expect(JSON.stringify(seen)).toContain("Call");
+    expect(JSON.stringify(seen)).not.toContain("Quillfeather");
+    expect(seen.viewerCanReview).toBe(true);
   });
 
   it("the session it was filed in does not name the record either", async () => {

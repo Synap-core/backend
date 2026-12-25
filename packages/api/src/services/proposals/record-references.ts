@@ -121,6 +121,19 @@ const SHOWN_WHOLE = new Set([
   "sourceDocumentIds",
   "proposedIdentityResolutionByRef",
   "bindings",
+  // The file that is attached to what is made; the source kept in step.
+  "sourceFile",
+  "connectionSync",
+  "playbookId",
+  "replanOf",
+  "replanFor",
+  // The pod's own marks on the row.
+  "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
+  "supersededBy",
+  "keptByPerson",
+  "expiredByCleanupPack",
   "revertedAt",
   "revertedBy",
   "_autoApprove",
@@ -149,6 +162,9 @@ const ONLY_DESCRIBES = new Set([
   "reimport",
   "changedBy",
   "contentRef",
+  "importBuild",
+  "withdrawReason",
+  "aiMetadata",
   "proposalProvenance",
   "failure",
   "autoApply",
@@ -218,6 +234,14 @@ function shownOf(
           return [ref, rest];
         })
       );
+    } else if (key === "data" && ops && bag(inner)) {
+      // The permission gate stores a set twice: the call it judged under
+      // `data`, with the same operations as the row's own, which are the ones
+      // an approval applies. Shown by the same rules, without that copy.
+      const call = shownOf({ ...bag(inner), operations: ops }, ids);
+      const { operations: _copy, summary: _said, ...rest } = call.shown as Bag;
+      shown[key] = rest;
+      whole &&= call.whole;
     } else if (key === "data" && !ops) {
       shown[key] = inner; // One new record: this is what will be made.
     } else if (key === "materialized") {
