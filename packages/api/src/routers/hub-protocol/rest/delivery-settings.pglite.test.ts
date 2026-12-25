@@ -146,6 +146,10 @@ import {
   proposalExecRegistry,
   type ProposalExecutorArgs,
 } from "../../proposals/execution-registry.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import { notifyReactionEffect } from "../../../services/reactions/notify-effect.js";
+import { registerFirstOutsidePostNotice } from "../../../services/delivery-settings.js";
 import { registerMessagingExecutors } from "../../proposals/executors/messaging.js";
 import { registerWorkspaceExecutors } from "../../proposals/executors/workspace.js";
 import {
@@ -229,6 +233,25 @@ const requests = (operation?: string) =>
     operation ? [operation] : []
   );
 
+/**
+ * Deliver each first-post fact owed so far to the REAL rule, as the outbox
+ * does: its row in the log, then the reactions job. How many there are.
+ */
+async function deliverFirstPosts(): Promise<number> {
+  const owed = await q<{ id: string }>(
+    `select id from event_outbox where type = 'workspace.first_posted_outside.completed'`
+  );
+  await q(
+    `insert into events (id, type, subject_type, subject_id, data, user_id, workspace_id, source, timestamp)
+     select o.id, o.type, o.payload->>'subjectType', o.payload->>'subjectId', o.payload->'data', o.user_id, o.workspace_id, 'api', o.created_at
+       from event_outbox o
+      where o.type = 'workspace.first_posted_outside.completed'
+        and not exists (select 1 from events e where e.id = o.id)`
+  );
+  for (const { id } of owed) await handleReactions({ eventId: id });
+  return owed.length;
+}
+
 async function approve(row: Record<string, any>, asUser = OWNER) {
   const key =
     row.proposal_type === "messaging.external.send"
@@ -294,13 +317,16 @@ beforeAll(async () => {
   proposalExecRegistry._reset();
   registerMessagingExecutors();
   registerWorkspaceExecutors();
+  // The rule's effect and its words, as apps/api registers them at boot.
+  registerReactionEffect(notifyReactionEffect);
+  registerFirstOutsidePostNotice();
 }, 120_000);
 
 beforeEach(async () => {
   h.out.length = 0;
   h.notices.length = 0;
   await h.client!.exec(
-    `delete from proposals; delete from messages; delete from events; delete from governance_rules;`
+    `delete from proposals; delete from messages; delete from events; delete from governance_rules; delete from event_outbox;`
   );
   await q(`update workspaces set settings = '{"theme":"dark"}'::jsonb`);
 });
@@ -531,13 +557,28 @@ describe("an AI post that leaves the pod", () => {
         metadata: { agentUserId: AGENT },
       },
     ]);
+    expect(await deliverFirstPosts()).toBe(1);
     expect(h.notices).toMatchObject([
-      { userId: OWNER, workspaceId: SPACE, data: { body: "First" } },
+      {
+        type: "ai.proactive.insight",
+        userId: OWNER,
+        workspaceId: SPACE,
+        sourceType: "proactive_message",
+        groupKey: expect.stringContaining(SPACE),
+        data: {
+          title: "First AI post to Team news (Discord)",
+          body: "First",
+        },
+      },
     ]);
     await post("Second");
     await approve((await requests())[1]!);
     expect(h.out).toHaveLength(2);
-    expect(h.notices).toHaveLength(1);
+    expect(
+      await q(
+        `select id from event_outbox where type = 'workspace.first_posted_outside.completed'`
+      )
+    ).toHaveLength(1);
   });
 
   it("asks once whether the target is fine from now on; a yes records the person and later posts go out", async () => {

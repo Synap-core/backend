@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 192 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 193 event types its doors emit or log. 102 reach reactions and webhooks, 96 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -201,17 +201,18 @@ The pod's fact catalog: the 192 event types its doors emit or log. 101 reach rea
 
 ### Workspaces
 
-| Event type                          | Name                      | Description                                                  | Subject                 | Reach   | Waitable | Filter keys                      |
-| ----------------------------------- | ------------------------- | ------------------------------------------------------------ | ----------------------- | ------- | -------- | -------------------------------- |
-| `workspace.create.completed`        | Space created             | A space (workspace) was created, from scratch or a template. | `workspace`: the space  | fan-out | no       | `createdBy`, `id`, `packageSlug` |
-| `workspace.update.completed`        | Space updated             | A space's settings changed.                                  | `workspace`: the space  | fan-out | no       |                                  |
-| `workspace.delete.completed`        | Space deleted             | A space was deleted.                                         | `workspace`: the space  | fan-out | no       |                                  |
-| `workspaces.create.completed`       | Space created (audit)     | Audit row of a space created.                                | `workspaces`: the space | log     | no       |                                  |
-| `workspaces.update.completed`       | Space updated (audit)     | Audit row of a space changed.                                | `workspaces`: the space | log     | no       |                                  |
-| `workspaces.delete.completed`       | Space deleted (audit)     | Audit row of a space deleted.                                | `workspaces`: the space | log     | no       |                                  |
-| `workspaces.archive.completed`      | Space archived            | A space was archived.                                        | `workspaces`: the space | log     | no       |                                  |
-| `workspaces.unarchive.completed`    | Space unarchived          | An archived space was brought back.                          | `workspaces`: the space | log     | no       |                                  |
-| `workspaces.admin_delete.completed` | Space deleted by an admin | A pod admin deleted a space.                                 | `workspaces`: the space | log     | no       |                                  |
+| Event type                                 | Name                                | Description                                                          | Subject                 | Reach   | Waitable | Filter keys                         |
+| ------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------- | ----------------------- | ------- | -------- | ----------------------------------- |
+| `workspace.create.completed`               | Space created                       | A space (workspace) was created, from scratch or a template.         | `workspace`: the space  | fan-out | no       | `createdBy`, `id`, `packageSlug`    |
+| `workspace.update.completed`               | Space updated                       | A space's settings changed.                                          | `workspace`: the space  | fan-out | no       |                                     |
+| `workspace.first_posted_outside.completed` | First AI post to an outside channel | An AI post of a space went to an outside channel for the first time. | `workspace`: the space  | fan-out | no       | `channelRef`, `excerpt`, `provider` |
+| `workspace.delete.completed`               | Space deleted                       | A space was deleted.                                                 | `workspace`: the space  | fan-out | no       |                                     |
+| `workspaces.create.completed`              | Space created (audit)               | Audit row of a space created.                                        | `workspaces`: the space | log     | no       |                                     |
+| `workspaces.update.completed`              | Space updated (audit)               | Audit row of a space changed.                                        | `workspaces`: the space | log     | no       |                                     |
+| `workspaces.delete.completed`              | Space deleted (audit)               | Audit row of a space deleted.                                        | `workspaces`: the space | log     | no       |                                     |
+| `workspaces.archive.completed`             | Space archived                      | A space was archived.                                                | `workspaces`: the space | log     | no       |                                     |
+| `workspaces.unarchive.completed`           | Space unarchived                    | An archived space was brought back.                                  | `workspaces`: the space | log     | no       |                                     |
+| `workspaces.admin_delete.completed`        | Space deleted by an admin           | A pod admin deleted a space.                                         | `workspaces`: the space | log     | no       |                                     |
 
 ### Projects
 

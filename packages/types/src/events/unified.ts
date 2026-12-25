@@ -357,6 +357,9 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // A version marked as a release, or the release pointer moved back to an
   // earlier one (`documents.versions.promote`): `document.release.completed`.
   document: ["release"],
+  // An AI post of the space went to an outside channel for the first time
+  // (`delivery-settings.ts`, api): `workspace.first_posted_outside.completed`.
+  workspace: ["first_posted_outside"],
 };
 
 /**

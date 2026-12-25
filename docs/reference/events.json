@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 192,
+  "eventCount": 193,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3239,6 +3239,29 @@
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "key": "WORKSPACE_FIRST_POSTED_OUTSIDE",
+      "type": "workspace.first_posted_outside.completed",
+      "label": "First AI post to an outside channel",
+      "domain": "Workspaces",
+      "description": "An AI post of a space went to an outside channel for the first time.",
+      "subject": { "type": "workspace", "id": "the space" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": ["channelRef", "excerpt", "provider"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string" },
+          "channelRef": { "type": "string" },
+          "excerpt": { "type": "string" }
+        },
+        "required": ["provider", "channelRef", "excerpt"]
+      }
     },
     {
       "key": "WORKSPACE_DELETED",

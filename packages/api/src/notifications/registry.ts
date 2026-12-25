@@ -1198,6 +1198,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     bodyTemplate: "{{body}}",
     defaultChannels: ["in_app"],
     ttl: 0,
+    // The first-outside-post rule names each target's notice (its groupKey), so
+    // a retried job tells once. A producer that passes no groupKey is not deduped.
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
     needsYou: "suggestion",
   },
   {
