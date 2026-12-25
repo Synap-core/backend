@@ -1389,7 +1389,8 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
  * call with the same idempotency key, which replays the stored answer.
  */
 async function notDoneAnswer(
-  skillRow: ResolvedSkillRow,
+  skillRow: { id: string } & Parameters<typeof isSelfGatedBuiltin>[0] &
+    Parameters<typeof capabilityVerbHasExternalEffect>[0],
   ran: { kind: string; result?: unknown },
   agentUserId: string | null | undefined
 ): Promise<ExecuteCapabilityResult | null> {
