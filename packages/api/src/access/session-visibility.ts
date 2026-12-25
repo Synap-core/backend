@@ -263,6 +263,20 @@ function readableWhere(
 }
 
 /**
+ * The agent-lineage set, the same shape as `ownAgentUserIds`
+ * (agent-identity-service), app agents included: an app's proposals are its
+ * owner's review queue like any of their agents'. Built here rather than
+ * imported: that service's import graph (key grants, agent connect…) would
+ * load into every session read door and the tests that mock their database.
+ * Read by the session rule below and the record rule (`record-gate.ts`).
+ */
+export const ownAgentsOf = (userId: string) =>
+  qb
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.userType, "agent"), eq(users.createdByUserId, userId)));
+
+/**
  * The session rule for DECIDING a proposal filed in (or about) a session, and
  * for the redaction that must agree with it: {@link sessionReadableWhere}, OR
  * (human door only) the session is owned by an AGENT principal that `reader`
@@ -290,17 +304,8 @@ export function sessionDecidableWhere(reader: SessionReader): SQL {
   const readable = sessionReadableWhere(reader);
   if (!reader.roster) return readable;
   const { userId, lens } = reader;
-  // The agent-lineage set, the same shape as `ownAgentUserIds`
-  // (agent-identity-service), app agents included: an app's proposals are its
-  // owner's review queue like any of their agents'. Built here rather than
-  // imported: that service's import graph (key grants, agent connect…) would
-  // load into every session read door and the tests that mock their database.
-  const ownAgents = qb
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.userType, "agent"), eq(users.createdByUserId, userId)));
   const ownedByOwnAgent = and(
-    inArray(focusSessions.userId, ownAgents),
+    inArray(focusSessions.userId, ownAgentsOf(userId)),
     workspaceLensWhere(focusSessions.workspaceId, userId, lens)
   )!;
   const grant = grantReadPredicate(focusSessions);

@@ -169,7 +169,7 @@ describe("a graph op linking an existing record shows its real title", () => {
         existingEntityId: HIDDEN_ENTITY,
       },
     ]);
-    expect(graph.entities[0]!.title).toBe("p1");
+    expect(graph.entities[0]!.title).toBe("a record you cannot open");
     expect(JSON.stringify(graph)).not.toContain(HIDDEN_TITLE);
   });
 });

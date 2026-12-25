@@ -143,6 +143,7 @@ import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { FOLLOWED_VIA_METADATA_KEY } from "./follow-markers.js";
 import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const logger = createLogger({ module: "complete-focus-session" });
 
@@ -1137,7 +1138,9 @@ export async function completeFocusSession(
     .orderBy(desc(proposals.createdAt))
     .limit(100);
 
-  const pendingProposals = pendingRows.map(packItem);
+  const pendingProposals = (
+    await leaveUnreadableRequestsUnnamed(pendingRows, { userId: params.userId })
+  ).map(packItem);
 
   // Say it out loud. Expiry is honest only if the person closing the session
   // learns it happened — a silent retirement is the lying-count defect the C2

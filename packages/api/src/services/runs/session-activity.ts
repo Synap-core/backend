@@ -79,6 +79,7 @@ import {
   loadSessionLiveness,
   SESSION_ACTIVITY_RULE,
 } from "./session-liveness.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const logger = createLogger({ module: "session-activity" });
 
@@ -331,7 +332,7 @@ export async function loadSessionActivity(
   // ── proposals (read BEFORE events: a decided one replaces its write) ─────
   const decidedProposalIds = new Set<string>();
   await attempt("proposals", async () => {
-    const rows = await db
+    const stored = await db
       .select({
         id: proposals.id,
         proposalType: proposals.proposalType,
@@ -355,10 +356,12 @@ export async function loadSessionActivity(
       )
       .orderBy(desc(proposals.createdAt))
       .limit(PROPOSAL_CAP + 1);
-    if (rows.length > PROPOSAL_CAP) {
+    if (stored.length > PROPOSAL_CAP) {
       truncated = true;
-      rows.length = PROPOSAL_CAP;
+      stored.length = PROPOSAL_CAP;
     }
+    // Nor the name of a record the reader may not read.
+    const rows = await leaveUnreadableRequestsUnnamed(stored, { userId });
     // A proposal ABOUT another session the reader cannot open keeps its verb,
     // never that session's name (decision D1).
     const withheld = await unreadableTargetSessionIds(rows, { userId, roster });
