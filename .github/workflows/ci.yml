@@ -1738,12 +1738,12 @@ jobs:
           git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/cp-parity-changed.txt"
           node scripts/ci/cp-parity.mjs affected --cp .cp-parity-checkout --changed "$RUNNER_TEMP/cp-parity-changed.txt"
 
-      # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
-      - name: "Control plane parity: Node 20"
+      # control-plane-api's own Node (its ci.yml: Node 22, pnpm 9).
+      - name: "Control plane parity: Node 22"
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: "Control plane parity: pnpm store path"
         id: cp-store
