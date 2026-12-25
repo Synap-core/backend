@@ -631,6 +631,14 @@ function isOwnAgentPrincipal(
   );
 }
 
+/** The agent the caller's KEY proves; none under an outside end-user. */
+export function provenAgentOf(c: {
+  get: (k: string) => unknown;
+}): string | null {
+  const agentUserId = c.get("agentUserId") as string | undefined;
+  return agentUserId && !c.get("externalUserId") ? agentUserId : null;
+}
+
 /**
  * The ONE rule for whether a hub REST caller may NAME `requestedUserId`
  * (a body/query `userId`). A caller may always name an identity it HOLDS:

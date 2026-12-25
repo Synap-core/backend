@@ -30,6 +30,7 @@ import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
   logger,
+  provenAgentOf,
   resolveActingContext,
   resolveRowActingContext,
   type HubHono,
@@ -323,6 +324,7 @@ export function registerArtifactsRoutes(app: HubHono): void {
       const owner = await ownerAndActor(db, userId, agentUserId);
       await assertMayRecordOutput({
         userId: owner.ownerId,
+        agentUserId: provenAgentOf(c),
         kind: body.kind,
         refId: body.refId,
         sessionId: body.sessionId,

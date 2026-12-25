@@ -70,6 +70,7 @@ import {
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { artifactsRouter } from "../../../routers/artifacts.js";
 import { registerArtifactsRoutes } from "../../../routers/hub-protocol/rest/artifacts.js";
+import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import type {
   HubHono,
   HubVariables,
@@ -87,12 +88,32 @@ const SPACE = randomUUID();
 const q = <T = Record<string, any>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
-async function session(userId: string) {
+async function session(
+  userId: string,
+  over: { seat?: string; agent?: string; parent?: string; space?: null } = {}
+) {
   const id = randomUUID();
+  const room = randomUUID();
+  const space = over.space === null ? null : SPACE;
   await q(
-    `insert into focus_sessions (id, user_id, workspace_id, title, goal, status) values ($1,$2,$3,'Work','Work','active')`,
-    [id, userId, SPACE]
+    `insert into channels (id, user_id, workspace_id, title, channel_type, status, context_object_type, context_object_id)
+     values ($1,$2,$3,'Room','ai_thread','active','focus_session',$4)`,
+    [room, userId, space, id]
   );
+  await q(
+    `insert into focus_sessions (id, user_id, workspace_id, title, goal, status, channel_id, agent_ids) values ($1,$2,$3,'Work','Work','active',$4,$5)`,
+    [id, userId, space, room, over.agent ? [over.agent] : []]
+  );
+  if (over.seat)
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), room, over.seat]
+    );
+  if (over.parent)
+    await q(
+      `insert into links (id, created_by, from_type, from_id, to_type, to_id, link_type) values ($1,$2,'session',$3,'session',$4,'spawned_from')`,
+      [randomUUID(), userId, id, over.parent]
+    );
   return id;
 }
 
@@ -150,6 +171,29 @@ async function hub(row: Row & { agentUserId?: string }, agent?: string) {
       workspaceId: SPACE,
       ...row,
     }),
+  });
+  return res.status;
+}
+
+/** Attach to a session through the Hub, as `userId` with this key. */
+async function attach(
+  sessionId: string,
+  refId: string,
+  userId: string,
+  key: Record<string, unknown> = {}
+) {
+  const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+  app.use("*", async (c, next) => {
+    c.set("userId", userId);
+    c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+    for (const [k, v] of Object.entries(key)) c.set(k as never, v as never);
+    await next();
+  });
+  registerFocusSessionsRoutes(app);
+  const res = await app.request(`/focus-sessions/${sessionId}/outputs`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "document", refId }),
   });
   return res.status;
 }
@@ -271,5 +315,106 @@ describe("recording an output", () => {
     ] as Row[])
       expect(await ledger(EDITOR, row)).toBe("recorded");
     expect(await rows()).toHaveLength(2);
+  });
+});
+
+describe("attaching an output to a session", () => {
+  const agentKey = (agentUserId: string) => ({
+    agentUserId,
+    apiKeyId: "k",
+    keyType: "hub_inbound",
+  });
+  const outputsOf = (sessionId: string) =>
+    q(`select user_id, actor_id from artifacts where session_id = $1`, [
+      sessionId,
+    ]);
+
+  it("a seat in the space alone: not found, nothing recorded", async () => {
+    const refId = await document(EDITOR, SPACE);
+    for (const over of [{}, { seat: VIEWER }, { agent: THEIR_AGENT }]) {
+      const id = await session(COLLEAGUE, over);
+      expect(await attach(id, refId, EDITOR)).toBe(404);
+      expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(404);
+      expect(await outputsOf(id)).toEqual([]);
+    }
+  });
+
+  it("a person seated in its room attaches when they may write in the space", async () => {
+    const refId = await document(COLLEAGUE, SPACE);
+    const id = await session(COLLEAGUE, { seat: EDITOR });
+    expect(await attach(id, refId, EDITOR)).toBe(200);
+    expect(
+      await ledger(EDITOR, { kind: "document", refId, sessionId: id })
+    ).toBe("recorded");
+    const reads = await session(COLLEAGUE, { seat: VIEWER });
+    expect(await attach(reads, refId, VIEWER)).toBe(404);
+    expect(await outputsOf(reads)).toEqual([]);
+  });
+
+  it("what they attach, they see: an object only the owner sees is not found", async () => {
+    const id = await session(COLLEAGUE, { seat: EDITOR });
+    expect(await attach(id, await document(COLLEAGUE, null), EDITOR)).toBe(404);
+    expect(await attach(id, await document(EDITOR, null), EDITOR)).toBe(404);
+    expect(await outputsOf(id)).toEqual([]);
+  });
+
+  it("an agent the session was handed to attaches, by its key and never by a name it sends", async () => {
+    const refId = await document(COLLEAGUE, SPACE);
+    const id = await session(COLLEAGUE, { agent: AGENT });
+    expect(await attach(id, refId, EDITOR)).toBe(404);
+    expect(
+      await attach(id, refId, EDITOR, {
+        ...agentKey(AGENT),
+        externalUserId: "outside",
+      })
+    ).toBe(404);
+    expect(
+      await hub({
+        kind: "document",
+        refId,
+        sessionId: id,
+        agentUserId: AGENT,
+      })
+    ).toBe(404);
+    expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(200);
+  });
+
+  it("the owner's agent, on their session, in a space or in none", async () => {
+    const refId = await document(EDITOR, SPACE);
+    for (const over of [{}, { space: null }]) {
+      const id = await session(EDITOR, over);
+      expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(200);
+      expect(await outputsOf(id)).toEqual([
+        { user_id: EDITOR, actor_id: AGENT },
+      ]);
+    }
+  });
+
+  it("the pod's own run, for the owner", async () => {
+    const refId = await document(EDITOR, SPACE);
+    const id = await session(EDITOR);
+    const run = { ...agentKey(AGENT), keyType: "is_internal" };
+    expect(await attach(id, refId, EDITOR, run)).toBe(200);
+    expect(await outputsOf(id)).toHaveLength(1);
+  });
+
+  it("a sub-session of the owner's work", async () => {
+    const refId = await document(EDITOR, SPACE);
+    const id = await session(EDITOR, { parent: await session(EDITOR) });
+    expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(200);
+    expect(await outputsOf(id)).toHaveLength(1);
+  });
+
+  it("an automation's session, held by the owner's agent", async () => {
+    const refId = await document(EDITOR, SPACE);
+    // The agent itself holds a seat, as an older pod may store it.
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), SPACE, AGENT]
+    );
+    const id = await session(AGENT);
+    expect(await attach(id, refId, EDITOR, agentKey(AGENT))).toBe(200);
+    expect(await attach(id, refId, EDITOR)).toBe(200);
+    expect(await outputsOf(id)).not.toEqual([]);
   });
 });

@@ -90,6 +90,7 @@ export function registerArtifactExecutors(): void {
       // Asked at filing; asked again for a request filed before that.
       await assertMayRecordOutput({
         userId: owner.ownerId,
+        agentUserId: proposal.agentUserId,
         kind: kind as SessionArtifactKind,
         refId: inner.refId as string | null | undefined,
         sessionId: inner.sessionId as string | null | undefined,

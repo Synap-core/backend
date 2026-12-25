@@ -357,7 +357,14 @@ describe("load-then-authorize hub doors floor a pod-personal row on its owner", 
       it("a workspace row the caller is a member of → reached (membership, unchanged)", async () => {
         // The row is owned by someone else: membership, not ownership, decides.
         restore = serveRow(THEM, MEMBER_WS);
-        await send(door);
+        const res = await send(door);
+        // Attaching an output asks for a part in the session, not only a seat
+        // in its space (`mayWriteInSession`).
+        if (door.step === "outputs") {
+          expect(res.status).toBe(404);
+          expect(h.reached).not.toContain(door.step);
+          return;
+        }
         expect(h.reached).toContain(door.step);
       });
 

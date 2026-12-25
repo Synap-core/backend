@@ -180,6 +180,7 @@ import {
   SESSION_ARTIFACT_KINDS,
 } from "../../../services/focus-sessions/record-session-artifact.js";
 import { isOutputRefVisible } from "../../../services/focus-sessions/assert-output-ref-visible.js";
+import { mayWriteInSession } from "../../../services/focus-sessions/may-write-in-session.js";
 import { sessionTargetsSchema } from "../../../services/focus-sessions/session-targets-wire.js";
 import type { FollowOutcome } from "../../../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../../../services/focus-sessions/stage-subject-status.js";
@@ -263,6 +264,8 @@ import {
   httpStatusForTrpcError,
   isUuid,
   logger,
+  mayActAsUser,
+  provenAgentOf,
   rejectAgentReviewer,
   resolveActingContext,
   resolveRowActingContext,
@@ -5879,6 +5882,19 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
+      // A seat in the space is not a part in the work: its owner (or a key that
+      // may name them), an agent it was handed to, a person seated in its room.
+      const forOwner = mayActAsUser(c, session.userId);
+      if (
+        !forOwner &&
+        !(await mayWriteInSession(session, {
+          userId: acting.userId,
+          agentUserId: provenAgentOf(c),
+        }))
+      ) {
+        return c.json({ error: `Focus session ${id} not found` }, 404);
+      }
+
       // MEMBERSHIP FLOOR on the FALLBACK lens. `resolveRowActingContext` above
       // membership-checks the SESSION's workspace, but the body's
       // `workspaceId` is bare request input and was never checked: a caller
@@ -5900,13 +5916,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
       // The object the output POINTS AT must already be visible to the SESSION
       // OWNER — otherwise attaching it and re-reading the room leaks its live
-      // title. Same floor, same reason, as the tRPC door.
-      const refVisible = await isOutputRefVisible({
-        userId: session.userId,
-        kind,
-        refId,
-      });
-      if (!refVisible) {
+      // title. Same floor, same reason, as the tRPC door. Somebody else who
+      // attaches it must see it too: the room says its title to them.
+      const refVisible = async (userId: string) =>
+        isOutputRefVisible({ userId, kind, refId });
+      if (
+        !(await refVisible(session.userId)) ||
+        (!forOwner && !(await refVisible(acting.userId)))
+      ) {
         return c.json({ error: `No ${kind} ${refId} you can access` }, 404);
       }
 
