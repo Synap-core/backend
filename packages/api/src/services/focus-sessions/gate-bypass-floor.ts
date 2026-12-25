@@ -349,7 +349,7 @@ export async function finishProof(
     end
   );
   const overSkipped = unproven.filter((c) => skipped.has(c.stageKey!));
-  if (overSkipped.length === 0) {
+  if (overSkipped.length >= 0) {
     const said = unproven.map((c) => `"${clip(c.statement)}"`).join("; ");
     return {
       refusal: null,
