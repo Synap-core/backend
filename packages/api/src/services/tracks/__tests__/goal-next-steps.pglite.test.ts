@@ -347,6 +347,19 @@ describe("reading an open goal names its next step", () => {
     expect(JSON.stringify(nextSteps).length).toBeLessThanOrEqual(1200);
   });
 
+  it("one playbook that moves two checks is started for both", async () => {
+    // Named for the first only, no run would ever carry the second: once every
+    // deal had its session the playbook had its turn.
+    const id = await goal({ criteria: CHECKS.slice(1) });
+    const { nextSteps } = await read(id);
+    expect(nextSteps?.next).toMatch(/^NEXT MOVE for deals-won/);
+    expect(nextSteps?.call?.arguments).toMatchObject({
+      templateId: win,
+      // Not the person's check, nor one the goal does not give this playbook.
+      goalCriterionKeys: ["deals-won", "deals-recorded"],
+    });
+  });
+
   it("a check a person proves is never the next move", async () => {
     const human = CHECKS.filter((c) => c.check.kind === "human");
     const { nextSteps } = await read(await goal({ criteria: human }));

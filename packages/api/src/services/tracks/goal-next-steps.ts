@@ -195,12 +195,12 @@ function named(s: Startable, saidIds: Set<string>): string {
 
 function callOf(
   goalId: string,
-  criterionKey: string,
+  criterionKeys: string[],
   start: Startable | null
 ): GoalStepCall {
   const args: Record<string, unknown> = {
     trackId: goalId,
-    goalCriterionKeys: [criterionKey],
+    goalCriterionKeys: criterionKeys,
   };
   // `generate` is one model call: it runs, nobody works it.
   const runs = start?.row.executor === "generate";
@@ -463,9 +463,25 @@ export async function readGoalNextSteps(
 
 async function stepsOf(
   goal: GoalOfSteps,
-  reader: GoalStepsReader,
+  asked: GoalStepsReader,
   opts: GoalStepsOptions
 ): Promise<GoalNextSteps | undefined> {
+  // One read a check, however often it is asked here.
+  const known = new Map<
+    string,
+    Promise<Pick<CriterionPlaybooks, "playbooks" | "missing">>
+  >();
+  const { playbooksOf } = asked;
+  const reader: GoalStepsReader = {
+    ...asked,
+    playbooksOf:
+      playbooksOf &&
+      ((goalId, key) => {
+        const read = known.get(key) ?? playbooksOf(goalId, key);
+        known.set(key, read);
+        return read;
+      }),
+  };
   const said = (c: GoalCriterionView) =>
     opts.nextOnly ? `${c.key} ("${cut(c.statement)}")` : c.key;
   const rows = goal.criteria.map((c) => {
@@ -573,10 +589,24 @@ async function stepsOf(
   if (!first) {
     return {
       next: `${head} ${reader.playbooksOf ? "no playbook is offered for it" : "this key cannot see playbooks, so whether one moves it is unknown"}; work it in a session. ${START_RULE}`,
-      call: callOf(goal.id, lead.c.key, null),
+      call: callOf(goal.id, [lead.c.key], null),
       ...rest,
     };
   }
+  // Every open check the goal says this playbook moves: a run carries only what
+  // its start names, and once the playbook had its turn no start names the rest
+  // ("2 invoices are paid" and "none is overdue" are both one bill's work).
+  const alsoMoved = await Promise.all(
+    mayMove.map(async (r) => {
+      if (r === lead || r.person || !reader.playbooksOf) return [];
+      const { playbooks } = await reader.playbooksOf(goal.id, r.c.key);
+      return playbooks.some(
+        (p) => p.id === first.playbook.id && p.why !== "suggested"
+      )
+        ? [r.c.key]
+        : [];
+    })
+  );
   const { free = [], left = 0, done = 0, underWay = 0 } = first.records ?? {};
   // The goal's own record is in the call; any other is only listed.
   const exist = first.playbook.subjectId
@@ -612,7 +642,7 @@ async function stepsOf(
   const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
     next: `${head} the playbook "${first.playbook.name}"${guess}.${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
-    call: callOf(goal.id, lead.c.key, first),
+    call: callOf(goal.id, [lead.c.key, ...alsoMoved.flat()], first),
     ...(records.length > 0 ? { records } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),
     ...rest,
