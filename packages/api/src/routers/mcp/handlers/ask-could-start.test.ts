@@ -80,6 +80,20 @@ describe("askCouldStart", () => {
     expect(h.asked).toEqual([{ workspaceId: "ws-1", entityId: "e1" }]);
   });
 
+  it("the playbook that moves the record's status leads, whatever its name", async () => {
+    const enrich = template("w0", "Enrich a lead", null);
+    const qualify = {
+      ...lead,
+      stages: [{ key: "a", name: "Research", subjectStatus: "researching" }],
+    };
+    h.startables = { goals: [goal], work: [enrich, qualify] };
+    h.recordRows = [{ id: "w0" }, { id: "w1" }];
+    const said = await ask("Brumelle société", [
+      { substrate: "semantic", id: "e1", title: "Brumelle" },
+    ]);
+    expect(said?.fits?.map((f) => f.id)).toEqual(["w1", "w0"]);
+  });
+
   it("nothing found: the goal templates by name", async () => {
     const said = await ask("promener des chiens");
     expect(said).toMatchObject({ goals: ["Sign the first clients"] });

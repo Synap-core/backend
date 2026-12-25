@@ -11,6 +11,7 @@
  *   - nothing was found at all: the goal templates, by name.
  * A failed read leaves the hint out and never costs the answer.
  */
+import { stagesMapSubjectStatus } from "@synap/playbooks";
 import {
   matchStartables,
   readStartables,
@@ -73,7 +74,18 @@ export async function askCouldStart(p: {
           },
           { workspaceId, entityId: record.id }
         );
-        ids.push(...rows.map((r) => r.id));
+        // The playbook that carries the record from status to status comes
+        // first: it is what settles where the record goes next.
+        const moves = (r: { id: string }) => {
+          const stages: unknown = byId.get(r.id)?.stages;
+          return Array.isArray(stages) && stagesMapSubjectStatus(stages);
+        };
+        ids.push(
+          ...[
+            ...rows.filter((r) => moves(r)),
+            ...rows.filter((r) => !moves(r)),
+          ].map((r) => r.id)
+        );
         made = rows.length > 0;
       }
     }
