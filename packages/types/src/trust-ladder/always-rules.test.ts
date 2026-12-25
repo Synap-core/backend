@@ -51,6 +51,18 @@ describe("deriveAlwaysRuleOptions — the two levels", () => {
     expect(o.refused).toBeNull();
   });
 
+  it("a reopening may be allowed for good, and the offer says how wide that is", () => {
+    const o = deriveAlwaysRuleOptions({
+      ...UPDATE,
+      eventKey: "entity.transition",
+      governanceReason: "REOPENS_FINISHED",
+    });
+    expect(o.approve.map((x) => x.level)).toEqual(["agent", "pod"]);
+    expect(o.stillAsks).toBe(
+      "This covers every status move it may make, finishing and reopening included. Sending, publishing and deleting still ask."
+    );
+  });
+
   it("the AI level is the trust ladder's narrowest grant, never a space", () => {
     const o = deriveAlwaysRuleOptions({ ...UPDATE });
     expect(o.approve[0]!.rule).toEqual(
