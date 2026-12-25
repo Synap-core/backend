@@ -27,6 +27,7 @@ import {
 } from "@synap/database";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { catalogListing } from "./catalog-copy.js";
 import type { z } from "zod";
 import type { PackageApplySchema } from "../../routers/hub-protocol/rest/packages.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -206,6 +207,64 @@ async function installRidesNamedPermissionOnly(
   return !(await grantDeniedKey({ ...write, namedPermission: named }, grant));
 }
 
+/** A body that names a package and says where it goes, with no content. */
+function isCatalogReference(
+  raw: Record<string, unknown>,
+  packageSlug: string | undefined
+): boolean {
+  const meta = raw._meta;
+  return (
+    !!packageSlug &&
+    Object.keys(raw).every((k) => CATALOG_REFERENCE_KEYS.has(k)) &&
+    (meta === undefined ||
+      (typeof meta === "object" &&
+        meta !== null &&
+        Object.keys(meta).every((k) => CATALOG_REFERENCE_META_KEYS.has(k))))
+  );
+}
+
+/**
+ * The same request from a caller `routeNamedInstall` leaves unchanged (a
+ * person's session: the marketplace site's Install). The POD reads the
+ * template, at the level it declares to the catalog, so nobody sends it a
+ * version it is too old for. Only what installs is decided here: who may
+ * install, and what is proposed, stay the door's.
+ *
+ * null = the body carries content, installed as sent. `missing` = the catalog
+ * gives this pod no such template (or another version); `unreadable` = it
+ * lists it, or may, and could not be read. Either way nothing installs: never
+ * an empty space, and never the older copy built into the image.
+ */
+export async function resolveCatalogReference(input: {
+  raw: Record<string, unknown>;
+  body: PackageApplyBody;
+}): Promise<
+  | Extract<NamedInstallRoute, { kind: "catalog" }>
+  | { kind: "missing" | "unreadable"; slug: string }
+  | null
+> {
+  const slug = input.body._meta?.slug?.trim() || undefined;
+  if (!slug || !isCatalogReference(input.raw, slug)) return null;
+  const resolved = await resolveWorkspaceTemplate(slug);
+  if (!resolved || resolved.source === "bundle")
+    return {
+      kind:
+        (await catalogListing(slug)) === "absent" ? "missing" : "unreadable",
+      slug,
+    };
+  const asked = input.body._meta?.version;
+  if (asked !== undefined && asked !== resolved.version)
+    return { kind: "missing", slug };
+  return {
+    kind: "catalog",
+    definition: resolved.packageDefinition as unknown as Record<
+      string,
+      unknown
+    >,
+    version: resolved.version ?? null,
+  };
+}
+
 export async function routeNamedInstall(input: {
   userId: string;
   raw: Record<string, unknown>;
@@ -223,15 +282,8 @@ export async function routeNamedInstall(input: {
   if (!(await installRidesNamedPermissionOnly(body, existingSpace)))
     return { kind: "unchanged" };
 
-  const meta = raw._meta;
-  const isReference =
-    !!packageSlug &&
-    Object.keys(raw).every((k) => CATALOG_REFERENCE_KEYS.has(k)) &&
-    (meta === undefined ||
-      (typeof meta === "object" &&
-        meta !== null &&
-        Object.keys(meta).every((k) => CATALOG_REFERENCE_META_KEYS.has(k))));
-  if (!isReference) return { kind: "review" };
+  if (!packageSlug || !isCatalogReference(raw, packageSlug))
+    return { kind: "review" };
   const resolved = await resolveWorkspaceTemplate(packageSlug);
   if (!resolved) return { kind: "review" };
   const asked = body._meta?.version;
