@@ -402,7 +402,7 @@ function GateIcon({ state }: { state: string }) {
  * A gate waiting on a person. Approve / Send back, the review's own path,
  * only when the read says THIS reader may decide it (`canReview`).
  */
-function GateCard({
+export function GateCard({
   stageName,
   proposalId,
   canReview,

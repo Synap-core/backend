@@ -21,6 +21,15 @@ vi.mock("next/navigation", () => ({
 vi.mock("../presence/use-approve", () => ({
   useApproveProposal: () => ({ mutate() {}, isPending: false }),
 }));
+vi.mock("../../proposal/[id]/use-proposal-decision", () => ({
+  useProposalDecision: () => ({
+    approve() {},
+    reject() {},
+    approving: false,
+    rejecting: false,
+    busy: false,
+  }),
+}));
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({}),
@@ -36,6 +45,7 @@ vi.mock("../../../lib/trpc", () => ({
 }));
 
 import { ResumeButton } from "../approval-progress/approval-progress-toast";
+import { GateCard } from "../object/views/work-section";
 import { ReviewListRow } from "../../(admin)/review/_lib/review-list-row";
 import {
   reviewRows,
@@ -103,6 +113,31 @@ describe("a Review row this person may not decide", () => {
   it("CONTROL: one they may decide keeps Approve and says none of it", () => {
     const html = row({});
     expect(html).toContain(">Approve<");
+    expect(text(html)).not.toContain("can’t decide");
+  });
+});
+
+describe("a process step's gate", () => {
+  const gate = (canReview: boolean) =>
+    renderToStaticMarkup(
+      <GateCard
+        stageName="Draft"
+        proposalId="66666666-6666-4666-8666-666666666666"
+        canReview={canReview}
+        onDecided={() => {}}
+      />
+    );
+
+  it("not theirs: says so, no button, and the step leads to its request", () => {
+    const html = gate(false);
+    expect(text(html)).toContain("You can’t decide this request.");
+    expect(html).not.toContain("<button");
+    expect(html).toContain("/proposal/66666666-6666-4666-8666-666666666666");
+  });
+
+  it("CONTROL: theirs has Approve and Send back, and says none of it", () => {
+    const html = gate(true);
+    expect(html.match(/<button/g)).toHaveLength(2);
     expect(text(html)).not.toContain("can’t decide");
   });
 });
