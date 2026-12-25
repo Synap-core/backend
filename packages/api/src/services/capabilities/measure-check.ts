@@ -12,7 +12,8 @@
  * page host reads through), never a second query engine: the op's params are
  * that table's own list, and the read is the same tRPC procedure the hosts
  * call (`measure-check-read.ts`). It reads as the person the run is for (in
- * an evaluation, the session OWNER), in the run's space, under their floor.
+ * an evaluation, the session OWNER), under their floor: in the run's space, or
+ * for a check that names a goal (`trackId`) across every space of its project.
  *
  * This file is the PURE half (the argument schema, the number each op
  * yields, the comparison, the sentence), so the criteria write door can
@@ -117,6 +118,34 @@ export interface MeasureDetail {
   threshold: number;
   comparator: MeasureComparator;
   op: MeasureOp;
+  /**
+   * `project` = a goal's count, over its project across spaces. Absent on a
+   * check that names no goal, and on a goal's grade made before the count left
+   * the run's space (`isOneSpaceGoalCount`, `tracks/goal-recount.ts`).
+   */
+  scope?: "project";
+}
+
+/**
+ * Could the things the reader may not see turn this result around? They only
+ * ADD to the count: "at least" that holds, and "at most" that fails, stand.
+ */
+export function moreCouldChange(
+  value: number,
+  comparator: MeasureComparator,
+  threshold: number
+): boolean {
+  const passed = compareMeasure(value, comparator, threshold);
+  switch (comparator) {
+    case "gte":
+    case "gt":
+      return !passed;
+    case "lte":
+    case "lt":
+      return passed;
+    case "eq":
+      return value <= threshold;
+  }
 }
 
 export function compareMeasure(

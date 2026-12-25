@@ -11,6 +11,13 @@
  * the session's), stamped here; a measure's params never carry it
  * (`pickBridgeParams` drops it). A pod-wide run reads the owner's floor.
  *
+ * A check that names a GOAL (`trackId`) has no space: it reads the goal's
+ * project across every space the owner may read. A run sits in the project's
+ * home space while the records live in their kinds' spaces, so the run's space
+ * counted 0 there: "two invoices are paid" never passed, "none is overdue"
+ * always did. When the project holds things the owner may not read and they
+ * could turn the result around, the check is refused: unmeasured, never met.
+ *
  * Every refusal is a thrown error, so the evaluator records the criterion as
  * UNMEASURED with the reason, never as a failure (`capabilityVerdict`).
  */
@@ -26,6 +33,7 @@ import {
   compareMeasure,
   measureCheckParams,
   measureValue,
+  moreCouldChange,
   type MeasureDetail,
   type MeasureOp,
 } from "./measure-check.js";
@@ -63,7 +71,7 @@ async function readOp(
     // count must read them, never an answer kept from before.
     freshAttention: true,
   } as unknown as Context;
-  const ws = lens.workspaceId ?? undefined;
+  const ws = str(p.trackId) ? undefined : (lens.workspaceId ?? undefined);
   switch (op) {
     case "entities.list": {
       const { entitiesRouter } = await import("../../routers/entities.js");
@@ -150,6 +158,21 @@ export async function runMeasureCheck(
   });
   const measured = measureValue(spec.op, answer, params);
   if ("reason" in measured) throw new Error(measured.reason);
+  const trackId = str(params.trackId);
+  if (
+    trackId &&
+    // What waits on the person is theirs alone: nothing of it is hidden.
+    spec.op !== "attention.count" &&
+    moreCouldChange(measured.value, comparator, spec.threshold)
+  ) {
+    const { goalHoldsUnread } = await import("../lifecycle/board-lens.js");
+    const profileSlug = str(params.profileSlug)!;
+    if (await goalHoldsUnread({ profileSlug, trackId }, ctx)) {
+      throw new Error(
+        `"${spec.op}" could not count everything: this project holds "${profileSlug}" records that the owner of this run may not read.`
+      );
+    }
+  }
   return {
     passed: compareMeasure(measured.value, comparator, spec.threshold),
     detail: {
@@ -157,6 +180,7 @@ export async function runMeasureCheck(
       threshold: spec.threshold,
       comparator,
       op: spec.op,
+      ...(trackId ? { scope: "project" as const } : {}),
     },
   };
 }

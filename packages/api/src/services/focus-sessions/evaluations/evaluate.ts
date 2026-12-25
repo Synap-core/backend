@@ -65,6 +65,7 @@ import {
 } from "../../../utils/ai-failure.js";
 import { executeCapability } from "../../capabilities/execute-capability.js";
 import {
+  MEASURE_CHECK_VERB,
   describeMeasure,
   isMeasureDetail,
 } from "../../capabilities/measure-check.js";
@@ -140,6 +141,12 @@ export interface EvaluateSessionParams {
    * gate nor advances the step (that would advance twice in one move).
    */
   asGateCheck?: boolean;
+  /**
+   * Count the measured checks named by `criterionKeys` again, a passing or a
+   * spent one too (`tracks/goal-recount.ts`): the pod correcting its own count.
+   * Nothing else is graded, and a person's grade stands.
+   */
+  recount?: boolean;
   /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
   backfill?: boolean;
 }
@@ -303,7 +310,18 @@ export async function evaluateSession(
           (r.verdict === "pass" || r.evaluatorKind === "human")
       )
   );
-  const pending = [...movable, ...spentFacts].filter(
+  const recounted = params.recount
+    ? criteria.filter(
+        (c) =>
+          c.check.kind === "capability" &&
+          c.check.capability === MEASURE_CHECK_VERB &&
+          !!params.criterionKeys?.includes(c.key) &&
+          !rows.some(
+            (r) => r.criterionKey === c.key && r.evaluatorKind === "human"
+          )
+      )
+    : null;
+  const pending = (recounted ?? [...movable, ...spentFacts]).filter(
     (c) =>
       (params.stageKey === undefined || c.stageKey === params.stageKey) &&
       (params.kinds === undefined || params.kinds.includes(c.check.kind)) &&
@@ -349,6 +367,7 @@ export async function evaluateSession(
       verdict,
       evaluatorKind: c.check.kind,
       ...extra,
+      ...(params.recount ? { recount: true } : {}),
     });
     if (out.status === "recorded" && out.exhausted) {
       exhausted.push({ criterion: c, by: out.exhaustedBy ?? "attempts" });
@@ -467,7 +486,9 @@ export async function evaluateSession(
       const { verdict, rationale, evidence } = capabilityVerdict(run);
       await record(c, verdict, {
         evaluatorId: verbId,
-        rationale,
+        rationale: params.recount
+          ? `Counted again across the whole project. ${rationale}`
+          : rationale,
         ...(evidence ? { evidence } : {}),
       });
     } else if (c.check.kind === "judge") {

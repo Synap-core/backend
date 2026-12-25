@@ -20,6 +20,7 @@ import { getTrack } from "../tracks/tracks-service.js";
 import {
   kindVisibilityConditions,
   roleVisibilityConditions,
+  holdsThingsOutside,
   statusSubjectOfRows,
 } from "./status-groups.js";
 
@@ -126,6 +127,12 @@ export function toLifecycleWire(
  * three-state, the declared lifecycle, the access-layer visibility conditions
  * and the grouping subject. `board` and `throughput` read through it, so the
  * goal line can never count things the board does not show.
+ *
+ * A GOAL alone (`trackId`, no `projectId`) reads its project across every
+ * space the reader may read: a project filters across spaces, and a goal's
+ * records live in the spaces of their kinds, not in the project's home. The
+ * caller's space never narrows it (a role already read that way). An explicit
+ * `projectId` with a space stays the intersection of the two.
  */
 export async function resolveBoardLens(
   input: {
@@ -138,6 +145,7 @@ export async function resolveBoardLens(
   memo?: BoardLensMemo
 ) {
   let projectId = input.projectId;
+  const goalAlone = !!input.trackId && !input.projectId;
   if (input.trackId) {
     const track = await getTrack(input.trackId, {
       userId: ctx.userId,
@@ -178,7 +186,7 @@ export async function resolveBoardLens(
       : kindVisibilityConditions({
           userId: ctx.userId,
           lensWorkspaceId,
-          explicitWorkspace: input.workspaceId !== undefined,
+          explicitWorkspace: input.workspaceId !== undefined && !goalAlone,
           projectId,
           podScopeKind: p.podScopeKind,
         });
@@ -194,3 +202,16 @@ export async function resolveBoardLens(
 }
 
 export type BoardLens = Awaited<ReturnType<typeof resolveBoardLens>>;
+
+/**
+ * Does the goal's project hold things of this kind or role that `userId` may
+ * NOT read? A count over the goal is then only a part of it, so "none left"
+ * cannot be told from it. A yes or no, never how many.
+ */
+export async function goalHoldsUnread(
+  input: { profileSlug: string; trackId: string },
+  ctx: { userId: string }
+): Promise<boolean> {
+  const { subject, conditions, projectId } = await resolveBoardLens(input, ctx);
+  return holdsThingsOutside({ subject, conditions, projectId: projectId! });
+}

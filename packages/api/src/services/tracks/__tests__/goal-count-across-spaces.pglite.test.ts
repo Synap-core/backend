@@ -1,0 +1,489 @@
+/**
+ * A GOAL'S COUNTED CHECK counts the project across spaces, never the space
+ * the run happens to sit in (2026-12-25): the project's home is space A, its
+ * invoices live in B and C.
+ *
+ * Real, on PGlite (rows read back): `evaluateSession`, `runMeasureCheck`, the
+ * `lifecycle.board` procedure, the lens and the access floor, the declared
+ * lifecycle, `recordSessionEvaluation`, `recountGoalChecks`.
+ * Stubbed: `executeCapability` (its own suites prove it) hands the arguments
+ * and the run's space to the real verb and turns a throw into its `error`
+ * outcome, as it does; notifications are captured; event delivery.
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    notices: [] as Array<Record<string, unknown>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  db: await h.init(),
+  getDb: async () => h.init(),
+}));
+vi.mock("../../capabilities/execute-capability.js", () => ({
+  executeCapability: async (o: {
+    parameters: Record<string, unknown>;
+    userId: string;
+    workspaceId: string | null;
+  }) => {
+    const { runMeasureCheck } =
+      await import("../../capabilities/measure-check-read.js");
+    try {
+      const result = await runMeasureCheck(o.parameters, o);
+      return { kind: "run", skillId: "s", result, ackState: "acked" };
+    } catch (err) {
+      return { kind: "error", message: (err as Error).message };
+    }
+  },
+}));
+vi.mock("../../../notifications/NotificationService.js", () => ({
+  NotificationService: {
+    create: async (n: Record<string, unknown>) => {
+      h.notices.push(n);
+      return { id: randomUUID() };
+    },
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+  dispatchOwed: async () => 0,
+  oweAndDispatch: async () => null,
+}));
+
+import { buildStoredConstraints } from "@synap/database";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
+import { lifecycleRouter } from "../../../routers/lifecycle.js";
+import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
+import { recountGoalChecks } from "../goal-recount.js";
+
+/** Reads A and B. */
+const OWNER = "11111111-1111-4111-8111-111111111111";
+/** Reads A, B and C. */
+const WIDE = "22222222-2222-4222-8222-222222222222";
+const [A, B, C] = [randomUUID(), randomUUID(), randomUUID()] as const;
+const INVOICE = randomUUID();
+const CONTRACT = randomUUID();
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+async function kind(id: string, slug: string, scope: "pod" | "workspace") {
+  const def = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type, constraints) values ($1, $2, 'string', $3::jsonb)`,
+    [
+      def,
+      `${slug}Status`,
+      JSON.stringify(
+        buildStoredConstraints({
+          enumOptions: [
+            { key: "sent", category: "open" },
+            { key: "overdue", category: "active" },
+            { key: "paid", category: "done" },
+          ],
+        })
+      ),
+    ]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope, workspace_id) values ($1, $2, $2, 'kind', $3, $4)`,
+    [id, slug, scope, scope === "pod" ? null : B]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1, $2, true)`,
+    [id, def]
+  );
+}
+
+/** A record filed in the project. */
+async function record(
+  projectId: string,
+  space: string | null,
+  status: string,
+  o: { profileId?: string; slug?: string } = {}
+) {
+  const id = randomUUID();
+  // The person who may read it in its space: C's is not OWNER's.
+  const by = space === C ? WIDE : OWNER;
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, 'Record', $6, '{}'::jsonb, now(), now())`,
+    [id, by, space, o.slug ?? "invoice", o.profileId ?? INVOICE, status]
+  );
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+     values ($1, $2, $3, $4, $5, 'belongs_to_project')`,
+    [randomUUID(), by, space, id, projectId]
+  );
+}
+
+type Check = ReturnType<typeof atLeastPaid>;
+const measure = (
+  key: string,
+  statement: string,
+  params: Record<string, unknown>,
+  threshold: number,
+  comparator: string
+) => ({
+  key,
+  statement,
+  check: {
+    kind: "capability",
+    capability: "measure.check",
+    params: { op: "lifecycle.board", params, threshold, comparator },
+  },
+});
+const atLeastPaid = (trackId: string | null, n: number, slug = "invoice") =>
+  measure(
+    "paid",
+    `${n} invoices are paid`,
+    {
+      profileSlug: slug,
+      column: "paid",
+      windowDays: 365,
+      ...(trackId ? { trackId } : {}),
+    },
+    n,
+    "gte"
+  );
+const noneOverdue = (trackId: string): Check =>
+  measure(
+    "overdue",
+    "No invoice is overdue",
+    { profileSlug: "invoice", column: "overdue", trackId },
+    0,
+    "lte"
+  ) as Check;
+
+/** A project whose home is A, a goal in it, and a run of `userId` in A. */
+async function work(
+  checksOf: (trackId: string) => unknown[],
+  o: { userId?: string; status?: string; runStatus?: string } = {}
+) {
+  const [projectId, trackId, sessionId] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ] as const;
+  const userId = o.userId ?? OWNER;
+  const checks = JSON.stringify(checksOf(trackId));
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+     values ($1, $2, $3, 'Rivemont', 'active', now(), now())`,
+    [projectId, userId, A]
+  );
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
+     values ($1, $2, $3, 'Get paid on time', '{}'::jsonb, '1', $4, $5::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+    [trackId, projectId, userId, o.status ?? "active", checks]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, 'work', $7::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+    [sessionId, userId, A, projectId, trackId, o.runStatus ?? "active", checks]
+  );
+  return { projectId, trackId, sessionId, userId };
+}
+
+interface Grade {
+  criterion_key: string;
+  verdict: string;
+  rationale: string | null;
+  evidence: { result?: { value: number; scope?: string }; recount?: boolean };
+}
+const gradesOf = async (sessionId: string) =>
+  (
+    await q<Grade>(
+      `select criterion_key, verdict, rationale, evidence from session_evaluations where session_id = $1 order by created_at`,
+      [sessionId]
+    )
+  ).rows;
+
+async function evaluate(w: { sessionId: string; userId: string }) {
+  await evaluateSession({ sessionId: w.sessionId, userId: w.userId });
+  return Object.fromEntries(
+    (await gradesOf(w.sessionId)).map((g) => [g.criterion_key, g])
+  );
+}
+
+/** A grade as the pod recorded it while a check counted the run's space. */
+async function oldGrade(
+  w: { sessionId: string; userId: string },
+  check: Check,
+  verdict: "pass" | "fail",
+  minutesAgo: number
+) {
+  const { threshold, comparator, op } = check.check.params;
+  await q(
+    `insert into session_evaluations (id, session_id, user_id, workspace_id, criterion_key, criterion, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+     values (gen_random_uuid(), $1, $2, $3, $4, $5::jsonb, 1, $6, 'capability', 'measure.check', $7::jsonb, $8)`,
+    [
+      w.sessionId,
+      w.userId,
+      A,
+      check.key,
+      JSON.stringify({ statement: check.statement, check: check.check }),
+      verdict,
+      JSON.stringify({
+        detail: "counted 0",
+        result: { value: 0, threshold, comparator, op },
+      }),
+      new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    ]
+  );
+}
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Owner', 'human'), ($2, 'b@x.test', 'Wide', 'human')`,
+    [OWNER, WIDE]
+  );
+  for (const [id, name, owner] of [
+    [A, "Strategy", OWNER],
+    [B, "Money", OWNER],
+    [C, "Clients", WIDE],
+  ] as const) {
+    await q(`insert into workspaces (id, name, owner_id) values ($1, $2, $3)`, [
+      id,
+      name,
+      owner,
+    ]);
+  }
+  for (const [ws, user] of [
+    [A, OWNER],
+    [B, OWNER],
+    [A, WIDE],
+    [B, WIDE],
+    [C, WIDE],
+  ] as const) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ws, user]
+    );
+  }
+  await kind(INVOICE, "invoice", "workspace");
+  await kind(CONTRACT, "contract", "pod");
+}, 180_000);
+
+beforeEach(async () => {
+  h.notices = [];
+  // Each case's goals are its own: the recount reads every goal of the pod.
+  await q(`delete from session_evaluations`);
+});
+
+describe("a goal's check counts the project, whatever space the run is in", () => {
+  it("at least N, and none left: the records of B count for a run in A", async () => {
+    const w = await work((t) => [atLeastPaid(t, 2), noneOverdue(t)]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "overdue");
+    const g = await evaluate(w);
+    expect(g.paid).toMatchObject({
+      verdict: "pass",
+      evidence: { result: { value: 2, scope: "project" } },
+    });
+    expect(g.overdue).toMatchObject({
+      verdict: "fail",
+      evidence: { result: { value: 1, scope: "project" } },
+    });
+  });
+
+  it("another project's records in the same space do not count", async () => {
+    const other = await work(() => []);
+    const w = await work((t) => [atLeastPaid(t, 1), noneOverdue(t)]);
+    await record(other.projectId, B, "paid");
+    await record(other.projectId, B, "overdue");
+    const g = await evaluate(w);
+    expect(g.paid!.verdict).toBe("fail");
+    expect(g.overdue!.verdict).toBe("pass");
+  });
+
+  it("several spaces add up for a reader of all of them", async () => {
+    const w = await work((t) => [atLeastPaid(t, 3), noneOverdue(t)], {
+      userId: WIDE,
+    });
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
+    const g = await evaluate(w);
+    expect(g.paid).toMatchObject({
+      verdict: "pass",
+      evidence: { result: { value: 3 } },
+    });
+    expect(g.overdue!.verdict).toBe("pass");
+  });
+
+  it("a pod-wide kind, in no space at all, counts too", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1, "contract")]);
+    await record(w.projectId, null, "paid", {
+      profileId: CONTRACT,
+      slug: "contract",
+    });
+    expect((await evaluate(w)).paid!.verdict).toBe("pass");
+  });
+
+  it("a check that names no goal still counts the run's space", async () => {
+    const w = await work(() => [atLeastPaid(null, 1)]);
+    await record(w.projectId, B, "paid");
+    const g = (await evaluate(w)).paid!;
+    expect(g.verdict).toBe("fail");
+    expect(g.evidence.result!.scope).toBeUndefined();
+  });
+
+  it("the board of a goal shows what its check counts; an explicit project filter in a space stays both", async () => {
+    const w = await work(() => []);
+    await record(w.projectId, B, "paid");
+    const board = async (lens: Record<string, string>) =>
+      (
+        await lifecycleRouter
+          .createCaller({
+            authenticated: true,
+            userId: OWNER,
+            workspaceId: null,
+          } as never)
+          .board({ profileSlug: "invoice", workspaceId: A, ...lens })
+      ).total;
+    expect(await board({ trackId: w.trackId })).toBe(1);
+    expect(await board({ projectId: w.projectId })).toBe(0);
+  });
+});
+
+describe("records the reader may not read are not counted, and never read as none", () => {
+  it("'none left' is not measured; 'at least' holds when met, and is not measured when short", async () => {
+    const w = await work((t) => [
+      noneOverdue(t),
+      atLeastPaid(t, 1),
+      { ...atLeastPaid(t, 2), key: "two" },
+    ]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "overdue");
+    const g = await evaluate(w);
+    expect(g.overdue!.verdict).toBe("unmeasured");
+    expect(g.overdue!.rationale).toContain("may not read");
+    expect(g.overdue!.evidence.result).toBeUndefined();
+    expect(g.paid).toMatchObject({
+      verdict: "pass",
+      evidence: { result: { value: 1 } },
+    });
+    expect(g.two!.verdict).toBe("unmeasured");
+  });
+});
+
+describe("goals graded while a check counted one space are counted again, once", () => {
+  it("a wrong 'met' becomes not met: the old grade stays, the owner is told, the next tick does nothing", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 1 });
+    const grades = await gradesOf(w.sessionId);
+    expect(grades.map((g) => g.verdict)).toEqual(["pass", "fail"]);
+    expect(grades[1]!.rationale).toContain(
+      "Counted again across the whole project"
+    );
+    const told = h.notices.filter((n) => n.type === "track.recounted");
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ userId: OWNER, sourceId: w.trackId });
+    expect((told[0]!.data as { criteria: string }).criteria).toContain(
+      "No invoice is overdue"
+    );
+    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await gradesOf(w.sessionId)).toHaveLength(2);
+  });
+
+  it("a check whose wrong fails were all spent passes now, and its card closes", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    await record(w.projectId, B, "paid");
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "fail", 60);
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "fail", 30);
+    // The spent check hands the person its card.
+    await evaluateSession({
+      sessionId: w.sessionId,
+      userId: OWNER,
+      escalate: true,
+    });
+    const slots = async () =>
+      (
+        await q<{ expected_outputs: Array<{ retiredAt?: string }> }>(
+          `select expected_outputs from focus_sessions where id = $1`,
+          [w.sessionId]
+        )
+      ).rows[0]!.expected_outputs;
+    expect(await slots()).toHaveLength(1);
+    h.notices = [];
+    expect(await recountGoalChecks()).toEqual({ recounted: 1, corrected: 0 });
+    expect((await gradesOf(w.sessionId)).at(-1)!.verdict).toBe("pass");
+    expect((await slots())[0]!.retiredAt).toBeTruthy();
+    expect(h.notices.filter((n) => n.type === "track.recounted")).toEqual([]);
+  });
+
+  it("a goal already ended is told, never reopened", async () => {
+    const w = await work((t) => [noneOverdue(t)], {
+      status: "closed",
+      runStatus: "closed",
+    });
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await recountGoalChecks();
+    const { rows } = await q<{ status: string }>(
+      `select status from project_tracks where id = $1`,
+      [w.trackId]
+    );
+    expect(rows[0]!.status).toBe("closed");
+    const [told] = h.notices.filter((n) => n.type === "track.recounted");
+    expect((told!.data as { next: string }).next).toContain("stays ended");
+  });
+
+  it("a person's grade is left alone", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+       values (gen_random_uuid(), $1, $2, 'overdue', 2, 'pass', 'human', $2, '{}'::jsonb, now())`,
+      [w.sessionId, OWNER]
+    );
+    expect(await recountGoalChecks()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await gradesOf(w.sessionId)).toHaveLength(2);
+  });
+});

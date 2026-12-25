@@ -80,6 +80,7 @@ import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
 import { isSessionFactCheck } from "./session-facts-spec.js";
+import { isMeasureDetail } from "../../capabilities/measure-check.js";
 
 /** Non-human attempts allowed per criterion per session before escalation. */
 export const MAX_NON_HUMAN_ATTEMPTS = 2;
@@ -125,6 +126,30 @@ function isBackfillGrade(row: {
   );
 }
 
+/** A goal's count made again across its project (`tracks/goal-recount.ts`). */
+export const RECOUNT_EVIDENCE = { recount: true } as const;
+
+type GradeKindAndEvidence = { evaluatorKind: string; evidence?: unknown };
+
+/** Only a `capability` row counts: evidence an agent posts cannot claim it. */
+function isRecount(row: GradeKindAndEvidence): boolean {
+  return (
+    row.evaluatorKind === "capability" &&
+    (row.evidence as { recount?: unknown } | null | undefined)?.recount === true
+  );
+}
+
+/** A measure's number that was counted without the project's other spaces. */
+function isOneSpaceCount(row: GradeKindAndEvidence): boolean {
+  const result = (row.evidence as { result?: unknown } | null | undefined)
+    ?.result;
+  return (
+    row.evaluatorKind === "capability" &&
+    isMeasureDetail(result) &&
+    result.scope === undefined
+  );
+}
+
 /**
  * THE rule for how far a criterion's non-human checks have gone, read by the
  * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
@@ -135,7 +160,8 @@ function isBackfillGrade(row: {
  * `attempts`, the clipped verdicts for `clipped`), never the two added: a
  * clipped verdict is not a failed check, so "checked N times and still not
  * passing" counts only the counted ones. A grade given late to an old run
- * counts for neither: nobody was working on the criterion.
+ * counts for neither: nobody was working on the criterion. Nor does the pod's
+ * own recount, nor, once there is one, the wrong counts it corrects.
  */
 export function criterionAttempts(
   rows: ReadonlyArray<
@@ -149,8 +175,10 @@ export function criterionAttempts(
 } {
   let attempts = 0;
   let clipped = 0;
+  const recounted = rows.some(isRecount);
   for (const r of rows) {
     if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
+    if (isRecount(r) || (recounted && isOneSpaceCount(r))) continue;
     if (isJudgeUnmeasured(r)) clipped++;
     else attempts++;
   }
@@ -230,6 +258,12 @@ export interface RecordSessionEvaluationParams {
    * does not get past the bound.
    */
   podRecorded?: boolean;
+  /**
+   * The pod counted a goal's check again (`evaluateSession`'s `recount`, never
+   * a wire input): recorded whatever was spent, and a pass closes the card the
+   * wrong counts filed.
+   */
+  recount?: boolean;
 }
 
 /** The checks spent before this pass were all this very check. Pure. */
@@ -357,6 +391,8 @@ export async function recordSessionEvaluation(
       params.verdict === "pass" &&
       passesOnPodFact(criterion, prior);
 
+    const recount = params.recount === true && evaluatorKind === "capability";
+
     let evaluatorId = params.evaluatorId ?? null;
     if (evaluatorKind === "human") {
       evaluatorId = userId;
@@ -367,7 +403,7 @@ export async function recordSessionEvaluation(
           reason: `"${criterionKey}" was already graded by a person — that verdict is final.`,
         };
       }
-      if (spent.spentBy && !onPodFact) {
+      if (spent.spentBy && !onPodFact && !recount) {
         return {
           status: "attempts_exhausted" as const,
           attempts: spent.spentAt,
@@ -403,20 +439,25 @@ export async function recordSessionEvaluation(
         verdict: params.verdict,
         evaluatorKind,
         evaluatorId,
-        evidence: params.evidence ?? {},
+        evidence: {
+          ...(params.evidence ?? {}),
+          ...(recount ? RECOUNT_EVIDENCE : {}),
+        },
         rationale: params.rationale ?? null,
       })
       .returning(evaluationColumns());
 
     // The card this criterion was handed over on asks a question the fact
     // answered: closed with the grade, in its transaction.
-    if (onPodFact) {
+    if (onPodFact || (recount && params.verdict === "pass")) {
       await updateExpectedOutputsLocked(
         sessionId,
         (current) => withoutEscalationSlot(current, criterion),
         {
           actor: { kind: "system", userId },
-          reason: "Closed on its own: the pod recorded the fact it asked for.",
+          reason: recount
+            ? "Closed on its own: the pod counted again, across the whole project, and it passes."
+            : "Closed on its own: the pod recorded the fact it asked for.",
           executor: tx,
         }
       );
