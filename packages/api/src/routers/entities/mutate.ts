@@ -55,6 +55,11 @@ import { auditLog } from "../../utils/audit-log.js";
 import { unmodeledOfPatch } from "../hub-protocol/update-write-receipt.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
 import {
+  isOthersUnplacedRecord,
+  OWNER_DECIDES_MESSAGE,
+  ownerDecidesError,
+} from "../../utils/record-write-rule.js";
+import {
   isReachFieldPatch,
   reachFieldGrantSpace,
 } from "../../utils/reach-field-grant.js";
@@ -161,13 +166,19 @@ export async function assertDocumentAttachable(
   return { agentUserId: doc.agentUserId ?? null };
 }
 
-/** A colleague's pod-wide record: no space whose writers could change it. */
-const ownerOnlyError = () =>
+/** It was there when the door read it: moved or deleted since. */
+const changedMeanwhileError = () =>
   new TRPCError({
-    code: "FORBIDDEN",
+    code: "CONFLICT",
     message:
-      "Only the person this record belongs to can make this change: it is not kept in a space you can write in. Nothing was changed.",
+      "This record was moved or deleted while you were changing it. Nothing was changed.",
   });
+
+/** The row a gate decided about: still where it was when it was read. */
+const stillInSpace = (workspaceId: string | null) =>
+  workspaceId
+    ? eq(entities.workspaceId, workspaceId)
+    : isNull(entities.workspaceId);
 
 export const mutateProcs = {
   update: podProcedure
@@ -452,7 +463,7 @@ export const mutateProcs = {
           input.global === true ||
           (input.deleteProperties?.length ?? 0) > 0 ||
           Object.keys(input.properties ?? {}).some((k) => k !== lifecycleSlug));
-      if (ownersOnly && !isAiWriteRequest(input)) throw ownerOnlyError();
+      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
       if (
         lifecycleSlug &&
         input.properties &&
@@ -939,11 +950,7 @@ export const mutateProcs = {
       }).catch((err: unknown) => {
         // It was there when the door read it: moved or deleted since.
         if (err instanceof Error && err.message === "Entity not found")
-          throw new TRPCError({
-            code: "CONFLICT",
-            message:
-              "This record was moved or deleted while you were changing it. Nothing was changed.",
-          });
+          throw changedMeanwhileError();
         throw err;
       });
       // Committed: the held echo (the fact's one `events` row, and the
@@ -1180,6 +1187,7 @@ export const mutateProcs = {
         ),
         columns: {
           id: true,
+          userId: true,
           workspaceId: true,
           homeWorkspaceId: true,
           correlationId: true,
@@ -1191,6 +1199,9 @@ export const mutateProcs = {
           message: `Entity not found: ${input.id}`,
         });
       }
+      // In no space, no role decides: its owner does. An AI asks.
+      const ownersOnly = isOthersUnplacedRecord(existing, ctx.userId);
+      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
       // create and updates, so a homed record's delete reads in its home and
@@ -1228,6 +1239,7 @@ export const mutateProcs = {
         action: "delete",
         source: input.source,
         issuer,
+        forcePropose: ownersOnly,
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1289,10 +1301,18 @@ export const mutateProcs = {
       const deleteAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
       const owedDelete = await database.transaction(async (tx) => {
-        await tx
+        const [deleted] = await tx
           .update(entities)
           .set({ deletedAt: new Date(), updatedAt: new Date() })
-          .where(eq(entities.id, input.id));
+          .where(
+            and(
+              eq(entities.id, input.id),
+              isNull(entities.deletedAt),
+              stillInSpace(existing.workspaceId)
+            )
+          )
+          .returning({ id: entities.id });
+        if (!deleted) throw changedMeanwhileError();
         return oweEvent(tx, {
           subjectType: "entity",
           action: "delete",
@@ -1399,6 +1419,7 @@ export const mutateProcs = {
         ),
         columns: {
           id: true,
+          userId: true,
           workspaceId: true,
           homeWorkspaceId: true,
           deletedAt: true,
@@ -1419,6 +1440,9 @@ export const mutateProcs = {
           cause: { reasonCode: ENTITY_RESTORE_REASON_CODES.notDeleted },
         });
       }
+      // In no space, no role decides: its owner does. An AI asks.
+      const ownersOnly = isOthersUnplacedRecord(existing, ctx.userId);
+      if (ownersOnly && !isAiWriteRequest(input)) throw ownerDecidesError();
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule, as `delete` (above).
       const factWorkspaceId = entityFactWorkspaceId(existing);
@@ -1451,6 +1475,7 @@ export const mutateProcs = {
         action: "restore",
         source: input.source,
         issuer,
+        forcePropose: ownersOnly,
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1605,13 +1630,22 @@ export const mutateProcs = {
               isNull(entities.deletedAt),
               entityWriteVisibleWhere(ctx.userId)
             ),
-            columns: { id: true, workspaceId: true, correlationId: true },
+            columns: {
+              id: true,
+              userId: true,
+              workspaceId: true,
+              correlationId: true,
+            },
           });
           if (!existing) {
             errors.push({ entityId, error: "Entity not found" });
             continue;
           }
           const fromWorkspaceId = existing.workspaceId;
+          if (isOthersUnplacedRecord(existing, ctx.userId)) {
+            errors.push({ entityId, error: OWNER_DECIDES_MESSAGE });
+            continue;
+          }
 
           // No-op guard: the entity is already in the destination. Skip the
           // write AND — critically — the `ai_correction` emit. Emitting a
@@ -1682,12 +1716,20 @@ export const mutateProcs = {
           }
 
           // 3. Materialize — inline DB write (auto-approved)
-          await database
+          const [landed] = await database
             .update(entities)
             // Moving INTO a space: the row is that space's now, so it has no
             // home (0355 — a workspace row never carries one; CHECK).
             .set({ workspaceId: input.workspaceId, homeWorkspaceId: null })
-            .where(eq(entities.id, entityId));
+            .where(
+              and(
+                eq(entities.id, entityId),
+                isNull(entities.deletedAt),
+                stillInSpace(fromWorkspaceId)
+              )
+            )
+            .returning({ id: entities.id });
+          if (!landed) throw changedMeanwhileError();
 
           // 4. Emit .completed event
           await auditLog({
@@ -1754,6 +1796,7 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
+      if (isOthersUnplacedRecord(entity, ctx.userId)) throw ownerDecidesError();
 
       const currentSystemData =
         (entity.systemData as Record<string, unknown>) || {};
@@ -1899,6 +1942,7 @@ export const mutateProcs = {
         ),
         columns: {
           id: true,
+          userId: true,
           workspaceId: true,
           type: true,
           title: true,
@@ -1909,6 +1953,8 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
+      const ownersOnly = isOthersUnplacedRecord(entity, ctx.userId);
+      if (ownersOnly && !isAiWriteRequest(ctx)) throw ownerDecidesError();
 
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -1916,6 +1962,7 @@ export const mutateProcs = {
         workspaceId: entity.workspaceId ?? ctx.workspaceId,
         subjectType: "entity",
         action: "renderer.set",
+        forcePropose: ownersOnly,
         source: ctx.source ?? undefined,
         sourceMessageId: ctx.sourceMessageId ?? undefined,
         sessionId: ctx.sessionId ?? undefined,

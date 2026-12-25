@@ -6,12 +6,14 @@
 import { db, and, eq, isNull } from "@synap/database";
 import { entities, entityFacets } from "@synap/database/schema";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 
 /**
  * May `userId` write the thing this move targets? A ROLE's status is the
  * facet's (`canWriteFacet` — the `entities.updateFacet` gate); a KIND's is the
- * entity's (`entityWriteVisibleWhere` — the `entities.update` gate).
+ * entity's (`entityWriteVisibleWhere` — the `entities.update` gate), and in no
+ * space its owner's or a project editor's (`mayWorkOnRecord`).
  */
 export async function mayWriteStatusTarget(
   target: { entityId: string; facetId: string | null },
@@ -29,7 +31,11 @@ export async function mayWriteStatusTarget(
     return Boolean(facet) && (await canWriteFacet(facet!, userId));
   }
   const [row] = await db
-    .select({ id: entities.id })
+    .select({
+      id: entities.id,
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
     .from(entities)
     .where(
       and(
@@ -39,5 +45,7 @@ export async function mayWriteStatusTarget(
       )
     )
     .limit(1);
-  return Boolean(row);
+  if (!row) return false;
+  // In a space the gate asks the role; in no space nothing else would.
+  return row.workspaceId !== null || (await mayWorkOnRecord(row, userId));
 }
