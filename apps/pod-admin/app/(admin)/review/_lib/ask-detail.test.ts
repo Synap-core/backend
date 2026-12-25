@@ -109,7 +109,6 @@ describe("askSlotOf — which needs-you rows are answered here", () => {
       askerId: null,
       askCause: null,
       pendingRelay: null,
-      confirmsCheck: null,
       keptOwedAt: null,
       paramName: null,
     });
@@ -403,18 +402,6 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
       type: "chip",
       chip: choose.mode === "choose" ? choose.options[0] : null,
     });
-  });
-
-  it("choose: carries back the check the card said it also confirms; only then", () => {
-    const confirmsCheck = {
-      key: "chosen",
-      statement: "The person chose pass or fail.",
-    };
-    const draft = { type: "choose", key: "fail" } as const;
-    const said = answerCall({ ...slot(choose), confirmsCheck }, draft);
-    expect(said.ok && said.call.confirmsCheck).toEqual(confirmsCheck);
-    const silent = answerCall(slot(choose), draft);
-    expect(silent.ok && "confirmsCheck" in silent.call).toBe(false);
   });
 
   it("choose: an option it does not offer is refused", () => {

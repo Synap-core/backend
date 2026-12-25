@@ -77,8 +77,6 @@ export interface AskSlotSignal {
   askCause?: AskCause | null;
   /** An agent relayed the person's answer from a chat; it waits for their tap. */
   pendingRelay?: AskCardPendingRelay | null;
-  /** The person's own check this choice also confirms (`Signal.confirmsCheck`). */
-  confirmsCheck?: { key: string; statement: string } | null;
   /** The closing agent kept it owed past its session (`Signal.keptOwedAt`). */
   keptOwedAt?: string | null;
   /** A param slot's param (`Signal.paramName`). */
@@ -112,8 +110,6 @@ export interface AskSlot {
   askCause: AskCause | null;
   /** A relayed answer waiting for the person's Confirm (a commitment). */
   pendingRelay?: PendingRelayedAnswer | null;
-  /** Said on the card before the tap; the tap carries it back as shown. */
-  confirmsCheck?: { key: string; statement: string } | null;
   keptOwedAt?: string | null;
   paramName?: string | null;
 }
@@ -147,7 +143,6 @@ export function askSlotOf(s: AskSlotSignal): AskSlot | null {
     pendingRelay: s.pendingRelay
       ? (PendingRelayedAnswerSchema.safeParse(s.pendingRelay).data ?? null)
       : null,
-    confirmsCheck: s.confirmsCheck ?? null,
     keptOwedAt: s.keptOwedAt ?? null,
     paramName: s.paramName ?? null,
   };
@@ -517,7 +512,6 @@ export interface AnswerCall {
   expectedGranteeId?: string;
   /** A secret answer: one read or this session (the person's pick). */
   secretUses?: "once" | "session";
-  confirmsCheck?: { key: string; statement: string };
 }
 
 /** `attestOutput` / `askAboutSlot` input: the slot, and the ask the reader saw. */
@@ -637,9 +631,6 @@ export function answerCall(slot: AskSlot, draft: AskDraft): AnswerCallResult {
       value: checked.value,
       ...(built.text ? { text: built.text } : {}),
       askFingerprint: askFingerprint(slot.ask),
-      ...(slot.confirmsCheck && checked.value.type === "chip"
-        ? { confirmsCheck: slot.confirmsCheck }
-        : {}),
     },
   };
 }

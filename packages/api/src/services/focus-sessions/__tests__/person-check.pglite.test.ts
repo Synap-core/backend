@@ -1,6 +1,7 @@
 /**
- * AFTER THE PERSON DECIDED: their choice counts for the check that asks for it,
- * the agent is told what holds its close, and a question it took back says so.
+ * AFTER THE PERSON DECIDED: no answer passes their own check by itself, the
+ * agent is told how to name that check and what still holds its close, and a
+ * question it took back says so.
  *
  * The sessions, checks, questions and answers are those of a trial run of
  * 25 Dec 2026 (five leads, all left open after the person had decided). Real:
@@ -103,8 +104,7 @@ import {
   describeAnswerRefusal,
   relaySessionAnswer,
 } from "../session-answer.js";
-import { listOwedSlots } from "../owed-outputs.js";
-import { checkSettledByChoice, personCheckLine } from "../person-check.js";
+import { personCheckLine } from "../person-check.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -164,18 +164,11 @@ async function session(outputs: unknown[]): Promise<string> {
   );
   return id;
 }
-const SHOWN = { key: CHOSEN.key, statement: CHOSEN.statement };
-const tap = (
-  sessionId: string,
-  expectedLabel: string,
-  value = "drop",
-  confirmsCheck: typeof SHOWN | undefined = SHOWN
-) =>
+const tap = (sessionId: string, expectedLabel: string, value = "drop") =>
   answerSessionSlot({
     sessionId,
     userId: OWNER,
     expectedLabel,
-    confirmsCheck,
     value: {
       type: "chip",
       chip: options.find((o) => o.value === value)!,
@@ -228,130 +221,15 @@ beforeEach(() => {
   );
 });
 
-describe("the person's choice counts for the check that asks for it", () => {
-  it("whatever key the agent asked it under", async () => {
+describe("the person's own check", () => {
+  it("is never passed by an answer: tapped or relayed", async () => {
     const id = await session([ask()]);
-    const out = await tap(id, ask().label);
-    expect(out).toMatchObject({
-      status: "answered",
-      graded: { recorded: true },
-    });
-    expect(await grades(id)).toEqual([
-      {
-        criterion_key: "lead-decision-chosen",
-        verdict: "pass",
-        evaluator_kind: "human",
-      },
-    ]);
-  });
+    expect(await tap(id, ask().label)).toMatchObject({ status: "answered" });
+    expect(await grades(id)).toEqual([]);
 
-  it.each([
-    // Offered as one list: whatever they chose, they chose.
-    [["Pursue", "Nurture", "Drop"], CHOSEN.statement, true],
-    [["Drop", "Pursue", "Nurture"], CHOSEN.statement, true],
-    [["Yes", "No"], "The person answered yes or no.", true],
-    [["A", "B", "C"], 'They picked "A", "B", or "C".', true],
-    [["Oui", "Non"], "La personne a choisi oui ou non.", true],
-    [["Red", "Blue"], "The person picked red/blue.", true],
-    [["Yes", "No"], "They decided between: yes or no.", true],
-    // Asks for a yes, and lists the answers beside it.
-    [
-      ["Approve", "Change it"],
-      "The person approved the draft (approve or change it).",
-      false,
-    ],
-    [["Yes", "No"], "The person agreed to the price: yes or no.", false],
-    [["Yes", "No"], "The person answered yes or no, and agreed.", false],
-    [
-      ["Yes", "No"],
-      "The person answered yes or no, and the person agrees and the lead records the choice.",
-      false,
-    ],
-    [["Yes", "No"], "The AI chose yes or no.", false],
-    [["Red", "Blue"], "The person chose red/blue for the cover.", false],
-    [
-      ["Yes", "No"],
-      "Once the price is agreed, the person chose yes or no.",
-      false,
-    ],
-    // Named, and one of them would be a no.
-    [["Yes", "No"], "The person said yes, not no.", false],
-    [["Yes", "No"], "The person chose yes or no, and said yes.", false],
-    [
-      ["Approve", "Change it"],
-      "The person says Approve; Change it sends it back to the agent.",
-      false,
-    ],
-    [["Approve", "Change it"], "The person approved the draft.", false],
-    // Denied.
-    [["A1", "B1"], "The person did not choose A1 or B1.", false],
-    [["A1", "B1"], "The person hasn't chosen A1 or B1.", false],
-    [["Oui", "Plus tard"], "La personne n'a pas dit oui ou plus tard.", false],
-    // Not the whole list, on either side.
-    [["Pursue", "Nurture"], CHOSEN.statement, false],
-    [["Nurture", "Drop"], CHOSEN.statement, false],
-    [["Drop", "Wait"], CHOSEN.statement, false],
-    // Part of another word.
-    [["Go", "Stop"], "The person set the goal or stop date.", false],
-    [["Drop", "Pick"], "They chose drop-off or pick.", false],
-    // Both, not one of them.
-    [["Price", "Scope"], "The person checked price and scope.", false],
-  ])("%j in “%s”: %s", (labels, statement, sure) => {
-    const slot = ask({
-      ask: { mode: "choose", options: labels.map((label) => ({ label })) },
-    }) as never;
-    const check = { ...CHOSEN, statement };
-    expect(checkSettledByChoice(slot, [check] as never)).toEqual(
-      sure ? { key: CHOSEN.key, statement } : null
-    );
-  });
-
-  it("nor with free words, one option, or two checks that ask it", () => {
-    const slot = (labels: string[], more = {}) =>
-      ask({
-        ask: {
-          mode: "choose",
-          options: labels.map((label) => ({ label })),
-          ...more,
-        },
-      }) as never;
-    const all = ["Pursue", "Nurture", "Drop"];
-    const one = [CHOSEN] as never;
-    expect(checkSettledByChoice(slot(all, { allowOther: true }), one)).toBe(
-      null
-    );
-    expect(checkSettledByChoice(slot(["Drop"]), one)).toBe(null);
-    expect(
-      checkSettledByChoice(slot(all), [
-        CHOSEN,
-        { ...CHOSEN, key: "again" },
-      ] as never)
-    ).toBe(null);
-  });
-
-  it("only when the card said so, in the sentence the check still has", async () => {
-    const silent = await session([ask()]);
-    const out = await answerSessionSlot({
-      sessionId: silent,
-      userId: OWNER,
-      expectedLabel: ask().label,
-      value: { type: "chip", chip: options[0]! },
-    } as never);
-    expect(out).toMatchObject({ status: "answered" });
-    expect(await grades(silent)).toEqual([]);
-
-    const changed = await session([ask()]);
-    await tap(changed, ask().label, "drop", {
-      ...SHOWN,
-      statement: "The person chose pursue, nurture or drop.",
-    });
-    expect(await grades(changed)).toEqual([]);
-  });
-
-  it("never by an answer an agent relays", async () => {
-    const id = await session([ask()]);
+    const relayed = await session([ask()]);
     const out = await relaySessionAnswer({
-      sessionId: id,
+      sessionId: relayed,
       userId: OWNER,
       agentUserId: randomUUID(),
       disposition: "answered",
@@ -360,67 +238,32 @@ describe("the person's choice counts for the check that asks for it", () => {
       value: { type: "chip", chip: options[0]! },
     });
     expect(out.status).toBe("relayed");
-    expect(await grades(id)).toEqual([]);
+    expect(await grades(relayed)).toEqual([]);
   });
 
-  it("the card is told, in the check's whole sentence, until it is graded", async () => {
+  it("the agent hears before the answer how to tie its question to it", async () => {
     const id = await session([ask()]);
-    const card = async () =>
-      (
-        await listOwedSlots({
-          userId: OWNER,
-          scope: { workspaceLens: undefined, projectLens: undefined },
-          limit: 100,
-          needsYouLens: true,
-        })
-      )
-        .filter((s) => s.sessionId === id)
-        .map((s) => s.confirmsCheck);
-    expect(await card()).toEqual([SHOWN]);
-    const { gradeCriterionAsOwner } =
-      await import("../evaluations/evaluate.js");
-    await gradeCriterionAsOwner({
-      sessionId: id,
-      userId: OWNER,
-      criterionKey: CHOSEN.key,
-      verdict: "fail",
-    });
-    expect(await card()).toEqual([undefined]);
-  });
+    const line = (slot: unknown) =>
+      personCheckLine({ sessionId: id, userId: OWNER, slot: slot as never });
+    expect(await line(ask())).toContain(
+      `unblocksTarget {"criterion": "lead-decision-chosen"}`
+    );
+    expect(
+      await line({
+        ...ask(),
+        unblocksTarget: { criterion: "lead-decision-chosen" },
+      })
+    ).toBeUndefined();
 
-  it("a grade the person already gave stands", async () => {
-    const id = await session([ask()]);
     const { gradeCriterionAsOwner } =
       await import("../evaluations/evaluate.js");
     await gradeCriterionAsOwner({
       sessionId: id,
       userId: OWNER,
       criterionKey: "lead-decision-chosen",
-      verdict: "fail",
+      verdict: "pass",
     });
-    await tap(id, ask().label);
-    expect((await grades(id)).map((g) => g.verdict)).toEqual(["fail"]);
-  });
-
-  it("the agent hears before the answer whether it will count, else what to name", async () => {
-    const id = await session([ask()]);
-    const line = (slot: unknown) =>
-      personCheckLine({ sessionId: id, userId: OWNER, slot: slot as never });
-    expect(await line(ask())).toContain(
-      `also confirms their own check "lead-decision-chosen"`
-    );
-    const unsure = ask({
-      ask: { mode: "choose", options: [{ label: "Yes" }, { label: "Later" }] },
-    });
-    expect(await line(unsure)).toContain(
-      `unblocksTarget {"criterion": "lead-decision-chosen"}`
-    );
-    expect(
-      await line({
-        ...unsure,
-        unblocksTarget: { criterion: "lead-decision-chosen" },
-      })
-    ).toBeUndefined();
+    expect(await line(ask())).toBeUndefined();
   });
 });
 

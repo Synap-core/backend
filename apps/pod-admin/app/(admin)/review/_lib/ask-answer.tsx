@@ -1260,17 +1260,6 @@ function OptionFacts({
   );
 }
 
-/** What sending also does: the person's own check this choice confirms. */
-function AlsoConfirms({ slot }: { slot: AskSlot }) {
-  const rt = useT(REQUEST_CATALOGS);
-  if (!slot.confirmsCheck) return null;
-  return (
-    <p className="text-[12.5px] text-foreground/70">
-      {rt("ask.alsoConfirms", { check: slot.confirmsCheck.statement })}
-    </p>
-  );
-}
-
 function ChooseControl(
   props: ControlsProps & {
     control: Extract<AskControlView, { mode: "choose" }>;
@@ -1289,7 +1278,6 @@ function ChooseControl(
  * person's own words folded under Other options (a native disclosure).
  */
 function RecommendationChoose({
-  slot,
   control,
   busy,
   pending,
@@ -1305,7 +1293,6 @@ function RecommendationChoose({
   if (!lead) {
     return (
       <ChooseList
-        slot={slot}
         control={control}
         busy={busy}
         pending={pending}
@@ -1326,8 +1313,6 @@ function RecommendationChoose({
   };
   return (
     <div className="flex flex-col gap-3" data-ask-presentation="recommendation">
-      {/* One tap answers here, so it stands above the answers. */}
-      <AlsoConfirms slot={slot} />
       <div className="flex min-w-0 flex-col gap-1.5">
         {/* A phone keeps the pair on one row: the lead takes the room and
             wraps its words inside the button; Not now keeps its size. */}
@@ -1402,13 +1387,12 @@ function RecommendationChoose({
  * words), then Send answer with "Not now…" on its row.
  */
 function ChooseList({
-  slot,
   control,
   busy,
   pending,
   onAnswer,
   refuse,
-}: Pick<ControlsProps, "slot" | "busy" | "pending" | "onAnswer" | "refuse"> & {
+}: Pick<ControlsProps, "busy" | "pending" | "onAnswer" | "refuse"> & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
   const answerVariant = useAnswerVariant();
@@ -1466,8 +1450,6 @@ function ChooseList({
           autoFocus
         />
       )}
-      {/* Their own words confirm nothing. */}
-      {key !== "" && !isOther && <AlsoConfirms slot={slot} />}
       <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"
