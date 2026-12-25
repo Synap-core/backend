@@ -53,7 +53,10 @@ import {
   SetupRequiredError,
   setupNeedOf,
 } from "../proposals/setup-required-error.js";
-import { waitsForSetup } from "../template-apply/waits-for-setup.js";
+import {
+  setupLeftBy,
+  waitsForSetup,
+} from "../template-apply/waits-for-setup.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const USER = "33333333-3333-4333-8333-333333333333";
@@ -182,6 +185,24 @@ describe("an extension: is setup all that is left?", () => {
     ],
   ])("no: %s", async (_what, post, more) => {
     expect(waitsForSetup(await extension(post, more), "ext")).toBeNull();
+  });
+});
+
+describe("what an install just left waiting", () => {
+  it("setup only: each need once, in the person's words", () => {
+    expect(setupLeftBy(SETUP_ONLY)).toEqual(["Unipile v2 API key", "Google"]);
+  });
+  it("nothing when a part failed, or nothing is missing", () => {
+    expect(
+      setupLeftBy({
+        ...SETUP_ONLY,
+        playbooks: [{ name: "P", status: "error", message: "boom" }],
+      })
+    ).toEqual([]);
+    expect(setupLeftBy({ cells: [{ key: "a", status: "created" }] })).toEqual(
+      []
+    );
+    expect(setupLeftBy(undefined)).toEqual([]);
   });
 });
 

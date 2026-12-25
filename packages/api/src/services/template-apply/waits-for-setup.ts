@@ -5,6 +5,10 @@
  */
 import type { TemplateState } from "@synap/database";
 
+import {
+  describeLayerItem,
+  type AppliedItem,
+} from "../capabilities/install-layers.js";
 import { setupNeedOf } from "../proposals/setup-required-error.js";
 
 export interface WaitsForSetup {
@@ -22,6 +26,28 @@ const needsOf = (lines: string[]): string[] => [
     lines.map((l) => setupNeedOf(l) ?? l.replace(/^Waits on |: .*$/g, ""))
   ),
 ];
+
+/** Recorded as `<layer>:<name>: <why>`: the layer is the pod's word. */
+const withoutLayer = (line: string) => line.replace(/^[a-zA-Z]+:/, "");
+
+/**
+ * The same of what one apply just did: what it waits for, when setup is all
+ * that kept a part of it out. Empty when nothing did, or a part failed.
+ */
+export function setupLeftBy(
+  post: Record<string, unknown> | null | undefined
+): string[] {
+  const lines: string[] = [];
+  for (const [layer, value] of Object.entries(post ?? {}))
+    for (const item of (Array.isArray(value)
+      ? value
+      : [value]) as Array<AppliedItem | null>) {
+      if (item?.status !== "error") continue;
+      if (item.needsSetup !== true) return [];
+      lines.push(withoutLayer(describeLayerItem(layer, item)));
+    }
+  return needsOf(lines);
+}
 
 /**
  * Is setup ALL that `slug` still needs on this space? Null for anything else:
@@ -42,8 +68,7 @@ export function waitsForSetup(
       state.proposals?.length
     )
       return null;
-    // Recorded as `<layer>:<name>: <why>`: the layer is the pod's word.
-    const lines = state.needsSetup.map((l) => l.replace(/^[a-zA-Z]+:/, ""));
+    const lines = state.needsSetup.map(withoutLayer);
     return { version: state.pendingVersion, lines, needs: needsOf(lines) };
   }
   const kept = state.packs?.find((p) => p.slug === slug)?.notAdded;

@@ -148,6 +148,8 @@ export interface InstallSummary {
   guidesOff?: InstalledGuides;
   tone: InstallTone;
   sentence: string;
+  /** All of a template is there but these keys or accounts of the person's. */
+  waitsForSetup?: string[];
   /** The space a template built or brought up to date. */
   workspaceId: string | null;
   /** Set when the install became a proposal someone must approve. */
@@ -192,6 +194,17 @@ function done(sentence: string, tone: InstallTone = "healthy"): InstallSummary {
 function describeTemplate(result: Bag): InstallSummary {
   const workspaceId =
     typeof result.workspaceId === "string" ? result.workspaceId : null;
+  const waitsForSetup = strings(result.waitsForSetup);
+  if (waitsForSetup.length > 0) {
+    return {
+      ...done(
+        `The space is there. It waits for: ${waitsForSetup.join(", ")}.`,
+        "stale"
+      ),
+      waitsForSetup,
+      workspaceId,
+    };
+  }
   const failed = list(result.layers).find((l) => l.status === "failed");
   if (failed) {
     return {

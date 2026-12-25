@@ -169,6 +169,7 @@ import {
   summarizePostWorkspaceLayers,
   installedTrackTemplates,
 } from "./install-layers.js";
+import { setupLeftBy } from "../template-apply/waits-for-setup.js";
 import {
   marketSourceGate,
   provenanceSlug,
@@ -2045,6 +2046,7 @@ async function installOne(
               },
             ]
           : summarizePostWorkspaceLayers(postWorkspace);
+      const waitsForSetup = setupLeftBy(postWorkspace);
       return {
         kind: "template",
         workspaceId: applied.workspaceId,
@@ -2054,6 +2056,8 @@ async function installOne(
         // `capability.install` executor, which stores the object opaquely).
         ...(postWorkspace ? { postWorkspace } : {}),
         ...(layers.length > 0 ? { layers } : {}),
+        // All of it is there but these: not a failure, and no reason to add it again.
+        ...(waitsForSetup.length > 0 ? { waitsForSetup } : {}),
         ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
         // W3b: the project-scope playbooks this install made startable, read
         // through the same pure derivation `createFromDefinition` uses. A
