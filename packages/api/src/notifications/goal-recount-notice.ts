@@ -8,12 +8,21 @@
  * that owed the fact, and whether the goal is reached is its status NOW, so a
  * goal reopened in between is never told as reached, nor an ended one as open.
  *
- * TO the goal's owner seat (`goalOwnerToAsk`), who may not be who started it.
+ * TO the goal's owner seat (`goalOwnerToAsk`), who may not be who started it,
+ * and in their words: the numbers only when they may read all that was counted.
  */
 import { db, eq, projectTracks } from "@synap/database";
 import { trackStatusCategory } from "@synap-core/types/units";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
-import { readRecounted } from "../services/tracks/goal-recount-mark.js";
+import {
+  COUNT_WITHHELD,
+  goalCountKey,
+  goalsHoldingUnread,
+} from "../services/tracks/goal-count-reader.js";
+import {
+  readRecounted,
+  type RecountedLine,
+} from "../services/tracks/goal-recount-mark.js";
 import {
   registerReactionNotice,
   type ReactionNoticeBuilder,
@@ -41,14 +50,26 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
   const recounted = readRecounted(goal?.metadata);
   if (!goal || !recounted || recounted.lines.length === 0) return null;
   const category = trackStatusCategory(goal.status);
+  const to = await goalOwnerToAsk(goal);
+  // The numbers were counted with the rights of the runs' owners.
+  const count = (l: RecountedLine) => ({
+    trackId: goal.id,
+    profileSlug: l.profileSlug,
+  });
+  const unread = await goalsHoldingUnread(recounted.lines.map(count), to);
   return {
-    to: await goalOwnerToAsk(goal),
+    to,
     sourceType: "track",
     sourceId: goal.id,
     data: {
       trackId: goal.id,
       trackName: goal.name,
-      lines: recounted.lines.join(" "),
+      lines: recounted.lines
+        .map(
+          (l) =>
+            `“${l.statement}”: ${unread.has(goalCountKey(count(l))) ? `it does not pass. ${COUNT_WITHHELD}` : l.counted}`
+        )
+        .join(" "),
       next:
         category === "done"
           ? "The goal stays reached; reopen it if it is not."

@@ -176,6 +176,7 @@ import {
 } from "@synap-core/types/units";
 import { getTrack, toTrackView } from "../tracks/tracks-service.js";
 import { loadTrackGoalFacts } from "../tracks/goal-content.js";
+import { gradesForReader } from "../tracks/goal-count-reader.js";
 import {
   prFactsSinceFor,
   pullRequestKey,
@@ -3811,6 +3812,14 @@ export async function projectContinuationPacket(
       packetSectionNotRead
     ),
     loadSessionEvaluationSummary(row)
+      .then(async (summary) => ({
+        ...summary,
+        evaluations: await gradesForReader(
+          summary.evaluations,
+          summary.criteria,
+          reader.userId
+        ),
+      }))
       .then((summary): ContinuationPacket["evaluation"] => ({
         status: "ok",
         criteria: summary.criteria,

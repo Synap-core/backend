@@ -99,7 +99,7 @@ import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-
 import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
 import { fileAsk } from "../services/focus-sessions/file-ask.js";
 import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
-import { BLOCKED_REASONS } from "@synap/playbooks";
+import { BLOCKED_REASONS, readCriteria } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
   answerGrantWrite,
@@ -2127,10 +2127,16 @@ export const focusSessionsRouter = router({
       // The session row is the authorization (read above); its evaluations
       // carry the OWNER's user id — same contract as
       // `loadSessionEvaluationSummary`.
-      const history = await listSessionEvaluations({
-        sessionId: row.id,
-        userId: row.userId,
-      });
+      const { gradesForReader } =
+        await import("../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: row.id,
+          userId: row.userId,
+        }),
+        readCriteria(row.criteria),
+        userId
+      );
       return { ...summarizeEvaluations(row.criteria, history), history };
     }),
 

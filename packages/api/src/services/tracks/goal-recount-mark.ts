@@ -6,11 +6,29 @@
  */
 export const RECOUNTED_KEY = "recounted";
 
+/** One check that read as met and is not. */
+export interface RecountedLine {
+  statement: string;
+  /** Day, both numbers and the bar: only for a reader of all it counted. */
+  counted: string;
+  /** The kind or role it counts. */
+  profileSlug: string;
+}
+
 export interface GoalRecounted {
   at: string;
   reached: boolean;
-  lines: string[];
+  lines: RecountedLine[];
 }
+
+const isLine = (l: unknown): l is RecountedLine => {
+  const r = l as Partial<Record<keyof RecountedLine, unknown>> | null;
+  return (
+    typeof r?.statement === "string" &&
+    typeof r.counted === "string" &&
+    typeof r.profileSlug === "string"
+  );
+};
 
 /** The mark a goal's metadata holds, or `null`. Tolerant: stored JSON. */
 export function readRecounted(metadata: unknown): GoalRecounted | null {
@@ -22,7 +40,7 @@ export function readRecounted(metadata: unknown): GoalRecounted | null {
     at: raw.at,
     reached: raw.reached === true,
     lines: Array.isArray(raw.lines)
-      ? raw.lines.filter((l): l is string => typeof l === "string")
+      ? (raw.lines as unknown[]).filter(isLine)
       : [],
   };
 }

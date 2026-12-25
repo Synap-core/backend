@@ -33,6 +33,9 @@ import {
   entities,
   entityFacets,
   events,
+  profiles,
+  projectTracks,
+  relations,
   subjectEnteredStatus,
 } from "@synap/database/schema";
 import { readEvents } from "@synap/database/read-events";
@@ -41,7 +44,10 @@ import {
   isTerminalLifecycleCategory,
   type LifecycleOption,
 } from "@synap-core/types/lifecycle";
-import { projectLensWhere } from "../../utils/project-scope.js";
+import {
+  BELONGS_TO_PROJECT,
+  projectLensWhere,
+} from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import {
   entityReadVisibleWhere,
@@ -584,54 +590,88 @@ export async function countThingsByProfileAndStatus(params: {
 }
 
 /**
- * Does `projectId` hold a listable thing of `subject` that `conditions` (the
- * reader's visibility) leave out? Asked WITHOUT the reader's floor on purpose:
- * the answer is one yes or no, never a row or a number. A failed read THROWS.
+ * Of these goals and slugs, which project holds a listable thing of that kind
+ * or role `userId` may NOT read? Asked WITHOUT the reader's floor on purpose:
+ * the answer is a goal and a slug the caller named, never a row or a number.
+ * Two reads for any number of goals. A failed read THROWS.
  */
-export async function holdsThingsOutside(params: {
-  subject: StatusGroupSubject;
-  conditions: SQL[];
-  projectId: string;
-}): Promise<boolean> {
-  const { subject, conditions, projectId } = params;
-  if (subject.profileIds.length === 0) return false;
-  const inProject = [
-    listableEntityWhere({ projectLens: projectId }),
-    projectLensWhere(entities.id, projectId),
+export async function thingsUnreadInGoals(
+  trackIds: readonly string[],
+  slugs: readonly string[],
+  userId: string
+): Promise<Array<{ trackId: string; profileSlug: string }>> {
+  if (trackIds.length === 0 || slugs.length === 0) return [];
+  const rows = await db
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      profileKind: profiles.profileKind,
+    })
+    .from(profiles)
+    .where(inArray(profiles.slug, [...slugs]));
+  // A slug that is a role groups facets (`statusSubjectOfRows`).
+  const roles = new Set(
+    rows.filter((r) => r.profileKind === "role").map((r) => r.slug)
+  );
+  const idsOf = (role: boolean) =>
+    rows
+      .filter((r) => roles.has(r.slug) === role)
+      .filter((r) => !role || r.profileKind === "role")
+      .map((r) => r.id);
+  const [kindIds, roleIds] = [idsOf(false), idsOf(true)];
+  const found = { trackId: projectTracks.id, profileSlug: profiles.slug };
+  const filed = and(
+    eq(relations.targetEntityId, projectTracks.projectId),
+    eq(relations.type, BELONGS_TO_PROJECT)
+  );
+  const inGoals = [
+    inArray(projectTracks.id, [...trackIds]),
     isNull(entities.deletedAt),
+    // The project lens is on, so only the probe rows are left out.
+    listableEntityWhere({ projectLens: [...trackIds] }),
   ];
-  const rows =
-    subject.kind === "role"
-      ? await (() => {
-          const wears = and(
-            inArray(entityFacets.profileId, subject.profileIds),
-            isNull(entityFacets.deletedAt)
-          );
-          const seen = db
-            .select({ id: entityFacets.id })
-            .from(entityFacets)
-            .innerJoin(entities, eq(entities.id, entityFacets.entityId))
-            .where(and(wears, isNull(entities.deletedAt), ...conditions));
-          return db
-            .select({ id: entityFacets.id })
-            .from(entityFacets)
-            .innerJoin(entities, eq(entities.id, entityFacets.entityId))
-            .where(and(wears, ...inProject, notInArray(entityFacets.id, seen)))
-            .limit(1);
-        })()
-      : await (() => {
-          const ofKind = inArray(entities.profileId, subject.profileIds);
-          const seen = db
-            .select({ id: entities.id })
-            .from(entities)
-            .where(and(ofKind, isNull(entities.deletedAt), ...conditions));
-          return db
-            .select({ id: entities.id })
-            .from(entities)
-            .where(and(ofKind, ...inProject, notInArray(entities.id, seen)))
-            .limit(1);
-        })();
-  return rows.length > 0;
+  const unread = (...visible: SQL[]) =>
+    drizzleSql`(${and(...visible)}) IS NOT TRUE`;
+  const [ofKinds, ofRoles] = await Promise.all([
+    kindIds.length > 0
+      ? db
+          .selectDistinct(found)
+          .from(projectTracks)
+          .innerJoin(relations, filed)
+          .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
+          .innerJoin(profiles, eq(profiles.id, entities.profileId))
+          .where(
+            and(
+              ...inGoals,
+              inArray(entities.profileId, kindIds),
+              unread(entityReadVisibleWhere(userId))
+            )
+          )
+      : [],
+    roleIds.length > 0
+      ? db
+          .selectDistinct(found)
+          .from(projectTracks)
+          .innerJoin(relations, filed)
+          .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
+          .innerJoin(entityFacets, eq(entityFacets.entityId, entities.id))
+          .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+          .where(
+            and(
+              ...inGoals,
+              inArray(entityFacets.profileId, roleIds),
+              isNull(entityFacets.deletedAt),
+              unread(
+                entityReadVisibleWhere(userId),
+                ...facetVisibilityConditions(
+                  await resolveFacetVisibilityScope(userId, undefined)
+                )
+              )
+            )
+          )
+      : [],
+  ]);
+  return [...ofKinds, ...ofRoles];
 }
 
 /** A throughput bucket: `date_trunc` unit, UTC. */

@@ -173,7 +173,16 @@ export async function runMeasureCheck(
   raw: Record<string, unknown>,
   ctx: Pick<BuiltinVerbContext, "userId" | "workspaceId">
 ): Promise<{ passed: boolean; detail: MeasureDetail }> {
-  const spec = measureCheckParams.parse(raw);
+  const parsed = measureCheckParams.safeParse(raw);
+  if (!parsed.success) {
+    // Stored by an older version, or edited by hand: no later try reads it.
+    throw new NotMeasurable(
+      `The check's own settings cannot be read: ${parsed.error.issues
+        .map((i) => `${i.path.join(".") || "check"} ${i.message}`)
+        .join("; ")}.`
+    );
+  }
+  const spec = parsed.data;
   const comparator = spec.comparator ?? "gte";
   const params = pickBridgeParams(spec.op, spec.params ?? {});
   const answer = await readOp(spec.op, params, {
@@ -189,9 +198,14 @@ export async function runMeasureCheck(
     spec.op !== "attention.count" &&
     moreCouldChange(measured.value, comparator, spec.threshold)
   ) {
-    const { goalHoldsUnread } = await import("../lifecycle/board-lens.js");
+    const { goalsHoldingUnread } =
+      await import("../tracks/goal-count-reader.js");
     const profileSlug = str(params.profileSlug)!;
-    if (await goalHoldsUnread({ profileSlug, trackId }, ctx)) {
+    const unread = await goalsHoldingUnread(
+      [{ profileSlug, trackId }],
+      ctx.userId
+    );
+    if (unread.size > 0) {
       throw new NotMeasurable(
         `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
       );

@@ -49,10 +49,12 @@ import {
   runMeasureCheck,
 } from "../capabilities/measure-check-read.js";
 import { evaluateSession } from "../focus-sessions/evaluations/evaluate.js";
+import { goalCountOf } from "./goal-count-reader.js";
 import {
   RECOUNTED_KEY,
   readRecounted,
   type GoalRecounted,
+  type RecountedLine,
 } from "./goal-recount-mark.js";
 
 const logger = createLogger({ module: "goal-recount" });
@@ -65,6 +67,7 @@ interface OneSpaceGrade {
   sessionId: string;
   userId: string;
   criterionKey: string;
+  capability: string;
   statement: string;
   params: Record<string, unknown>;
   verdict: string;
@@ -92,6 +95,7 @@ async function oneSpaceGrades(
              s.user_id AS "userId",
              e.criterion_key AS "criterionKey",
              coalesce(carried.c->>'statement', e.criterion_key) AS "statement",
+             carried.c#>>'{check,capability}' AS "capability",
              carried.c#>'{check,params}' AS "params",
              e.verdict AS "verdict",
              e.evidence#>>'{result,value}' AS "before",
@@ -165,7 +169,7 @@ export async function recountGoalChecks(
   let recounted = 0;
   let corrected = 0;
   for (const goals of ["open", "reached"] as const) {
-    const lines = new Map<string, string[]>();
+    const lines = new Map<string, RecountedLine[]>();
     const failed = new Set<string>();
     for (const g of await oneSpaceGrades(goals, limit)) {
       if (!lines.has(g.trackId)) lines.set(g.trackId, []);
@@ -189,11 +193,14 @@ export async function recountGoalChecks(
         }
         recounted++;
         if (g.verdict === "pass" && !("passed" in now && now.passed)) {
-          const line = describeRecount(
-            before,
-            "detail" in now ? now.detail : now
-          );
-          lines.get(g.trackId)!.push(`“${g.statement}”: ${line}`);
+          lines.get(g.trackId)!.push({
+            statement: g.statement,
+            counted: describeRecount(
+              before,
+              "detail" in now ? now.detail : now
+            ),
+            profileSlug: goalCountOf(g)?.profileSlug ?? "",
+          });
         }
       } catch (err) {
         failed.add(g.trackId);
@@ -228,7 +235,7 @@ export async function recountGoalChecks(
  */
 async function markAndTell(
   trackId: string,
-  lines: string[],
+  lines: RecountedLine[],
   reached: boolean
 ): Promise<void> {
   const db = await getDb();

@@ -79,6 +79,7 @@ import {
 import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { COUNT_WITHHELD, countReader } from "./goal-count-reader.js";
 import {
   loadGoalJudge,
   loadGoalSeats,
@@ -870,7 +871,8 @@ export async function loadGoalRunsForRead(
  * about it or them the reader can see; `blocked_by` edges). What BACKS a criterion (its claim's run
  * title, evidence and note, its measured value) is a run's content: shown
  * only to the goal's owner, its judge and whoever may read that run (D-6,
- * `evidenceWithheld`). `reader.roster` is the door's session read rule
+ * `evidenceWithheld`); a goal's counted number, only to a reader of every
+ * record it counts, whoever they are (`goal-count-reader.ts`). `reader.roster` is the door's session read rule
  * (`rosterReadFor`; default owner-only, like `sessionReadableWhere`). A
  * failed read THROWS — never folded into "nothing claimed, waiting on
  * nothing".
@@ -897,10 +899,13 @@ export async function loadTrackGoalFacts(
   );
   servedRead.catch(() => undefined);
 
-  const [{ openSessions, titleOf, runsOf }, seats] = await Promise.all([
-    loadGoalRunsForRead(tracks),
-    loadGoalSeats(tracks),
-  ]);
+  const [{ openSessions, titleOf, runsOf: allRunsOf }, seats] =
+    await Promise.all([loadGoalRunsForRead(tracks), loadGoalSeats(tracks)]);
+  const { runsOf, withheld } = await withoutUnreadableCounts(
+    tracks,
+    allRunsOf,
+    userId
+  );
 
   // THE waiting-on collector, one question per goal, a CONTAINER question:
   // the goal's open runs (every member's) are its floor. Their owed slots
@@ -1029,7 +1034,9 @@ export async function loadTrackGoalFacts(
     participantDisplayNames(claims.flatMap((c) => (c.by ? [c.by] : []))),
   ]);
   const evidenceOf = new Map(
-    evidenceRows.map((r) => [r.id, readClaimEvidence(r.evidence)])
+    evidenceRows
+      .filter((r) => !withheld.has(r.id))
+      .map((r) => [r.id, readClaimEvidence(r.evidence)])
   );
   const claimView = (
     c: NonNullable<ReturnType<typeof deriveGoalCriteria>[number]["claim"]>
@@ -1096,6 +1103,56 @@ export async function loadTrackGoalFacts(
     });
   }
   return out;
+}
+
+/**
+ * The goals' runs as this reader may read their COUNTS: a grade that counted
+ * records they cannot all read keeps its verdict and says so in place of its
+ * number, so everything derived from it (the value, the claim's note) does.
+ * `withheld`: those grades, whose evidence holds the number too.
+ */
+async function withoutUnreadableCounts(
+  tracks: ReadonlyArray<Pick<ProjectTrack, "id" | "criteria">>,
+  runsOf: ReadonlyMap<string, GoalRunFacts[]>,
+  userId: string
+): Promise<{ runsOf: Map<string, GoalRunFacts[]>; withheld: Set<string> }> {
+  const withheld = new Set<string>();
+  const asked = new Map(
+    tracks.map((t) => [
+      t.id,
+      new Map(readCriteria(t.criteria).map((c) => [c.key, c.check])),
+    ])
+  );
+  type Row = GoalRunFacts["evaluations"][number];
+  const checkOf = (trackId: string, e: Row) =>
+    e.evaluatorKind !== "capability"
+      ? null
+      : e.checkedAs && e.checkedAs !== "unrecorded"
+        ? e.checkedAs.check
+        : asked.get(trackId)?.get(e.criterionKey);
+  const reads = await countReader(
+    [...runsOf].flatMap(([id, runs]) =>
+      runs.flatMap((r) => r.evaluations.map((e) => checkOf(id, e)))
+    ),
+    userId
+  );
+  const shown = (id: string, e: Row): Row => {
+    if (reads(checkOf(id, e))) return e;
+    if (e.id) withheld.add(e.id);
+    return { ...e, rationale: COUNT_WITHHELD };
+  };
+  return {
+    runsOf: new Map(
+      [...runsOf].map(([id, runs]) => [
+        id,
+        runs.map((r) => ({
+          ...r,
+          evaluations: r.evaluations.map((e) => shown(id, e)),
+        })),
+      ])
+    ),
+    withheld,
+  };
 }
 
 /**

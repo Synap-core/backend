@@ -4052,10 +4052,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!row) return c.json({ error: `Focus session ${id} not found` }, 404);
       const { listSessionEvaluations, summarizeEvaluations } =
         await import("../../../services/focus-sessions/evaluations/record.js");
-      const history = await listSessionEvaluations({
-        sessionId: id,
-        userId: acting.userId,
-      });
+      const { gradesForReader } =
+        await import("../../../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: id,
+          userId: acting.userId,
+        }),
+        readCriteria(row.criteria),
+        acting.userId
+      );
       return c.json({
         ...summarizeEvaluations(row.criteria, history),
         history,
