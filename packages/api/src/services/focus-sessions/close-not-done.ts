@@ -66,6 +66,7 @@ import {
   listSessionEvaluations,
   summarizeEvaluations,
 } from "./evaluations/record.js";
+import { heldGradeKeys } from "@synap-core/types/focus-sessions";
 import { readProposalExpectedKey } from "./slot-keys.js";
 
 export const NOT_DONE_AT_CLOSE = "NOT_DONE" as const;
@@ -101,7 +102,13 @@ export interface UnreadMessageAtClose {
 
 /** Why a required item that is not done does not hold the close. */
 export type AwaitingPerson =
-  "person_check" | "person_graded" | "escalated" | "review" | "proposal";
+  | "person_check"
+  | "person_graded"
+  | "escalated"
+  | "review"
+  | "proposal"
+  /** The AI judge could not run: the pod grades it again (`held-grade.ts`). */
+  | "ai";
 
 export interface WaitingAtClose {
   criteria: Array<{
@@ -212,6 +219,8 @@ export function openRequiredWork(args: {
     evaluatorKind?: string;
   }>;
   agentMovable: ReadonlySet<string>;
+  /** Criteria the AI judge could not grade: nothing the agent can still do. */
+  heldForAi?: ReadonlySet<string>;
   expectedOutputs: readonly unknown[];
   pendingClaims?: ReadonlySet<string>;
   /** Read by the loader (`readUnreadWakeWorthyPosts`); passed through. */
@@ -237,6 +246,15 @@ export function openRequiredWork(args: {
     if (current?.verdict === "pass") continue;
     // A check on the person's own slot is theirs to make.
     const onHumanSlot = !!c.outputKey && humanSlotKeys.has(c.outputKey);
+    // A check that FAILED before is still the agent's to fix.
+    if (args.heldForAi?.has(c.key) && current?.verdict !== "fail") {
+      waiting.criteria.push({
+        key: c.key,
+        statement: c.statement,
+        waitingOn: "ai",
+      });
+      continue;
+    }
     if (args.agentMovable.has(c.key) && !onHumanSlot) {
       criteria.push({
         key: c.key,
@@ -344,7 +362,8 @@ export async function loadOpenRequiredWork(
     "id" | "userId" | "criteria" | "expectedOutputs"
   > &
     // The room the session's mail lands in; absent or null = no mail to read.
-    Partial<Pick<FocusSession, "channelId">>
+    // `metadata`: which checks wait for the AI; absent = none known.
+    Partial<Pick<FocusSession, "channelId" | "metadata">>
 ): Promise<NotDoneAtClose> {
   // Loaded lazily: evaluate.ts pulls the capability runner and the stage
   // gates, which the close door must not load at import time.
@@ -402,6 +421,7 @@ export async function loadOpenRequiredWork(
     criteria: summary.criteria,
     latest: summary.evaluations,
     agentMovable: movable,
+    heldForAi: heldGradeKeys(session.metadata, summary.criteria),
     expectedOutputs: slots,
     pendingClaims,
     unreadMessages: unread.map((m) => ({
@@ -420,6 +440,7 @@ const WAITING_WORDS: Record<AwaitingPerson, string> = {
   escalated: "escalated to the person",
   review: "claimed, awaiting the person's review",
   proposal: "its proposal awaits the person's review",
+  ai: "could not be graded: the AI judge was not available",
 };
 
 /** One line for what awaits the person's grade or review (never blocking). */
@@ -431,8 +452,26 @@ export function describeWaiting(w: WaitingAtClose): string | null {
     ),
   ];
   return parts.length > 0
-    ? `Awaiting the person's grade or review, not holding the close: ${parts.join("; ")}.`
+    ? `Awaiting ${w.criteria.some((c) => c.waitingOn === "ai") ? "a" : "the person's"} grade or review, not holding the close: ${parts.join("; ")}.`
     : null;
+}
+
+/**
+ * What becomes of a check left without a grade. An agent closed five sessions
+ * saying "the remaining criteria are judged afterwards" (25 Dec 2026): nobody
+ * was going to. After the close the pod grades by itself only a run it worked
+ * itself (`grade-ended-run.ts`).
+ */
+export const NOT_GRADED_LATER =
+  "a check with no grade is not graded after the close: the pod does that only for a run it worked itself, so on any other session only you (synap_evaluate_session) or the person can grade it";
+
+/** The required criteria closed with no grade at all. */
+export function ungradedAtClose(
+  work: Pick<NotDoneAtClose, "criteria">
+): string[] {
+  return work.criteria
+    .filter((c) => c.verdict === "unmeasured")
+    .map((c) => c.key);
 }
 
 /**
@@ -455,7 +494,8 @@ export function notDoneAtCloseError(
         .join("; ")}`
     );
     ways.push(
-      "grade each criterion with synap_evaluate_session and its real evidence"
+      "grade each criterion with synap_evaluate_session and its real evidence" +
+        (ungradedAtClose(work).length > 0 ? ` (${NOT_GRADED_LATER})` : "")
     );
   }
   if (work.outcomes.length > 0) {
