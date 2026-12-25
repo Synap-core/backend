@@ -1,6 +1,6 @@
 /**
  * Tell the pod's admins, once, what a start did with the built-in tools
- * (`ensure-synap-core.ts`). Never throws.
+ * (`ensure-synap-core.ts`), through the shared admin door. Never throws.
  *
  *   added        an update brought tools to a pod that already had some, from
  *                before the list of seeded tools: one somebody had removed may
@@ -8,11 +8,6 @@
  *   switchedOff  removed here, made again by an older version of the software;
  *   leftAsIs     the same, but changed since: left as it is.
  */
-import { createLogger } from "@synap-core/core";
-import { NotificationService } from "../../notifications/NotificationService.js";
-import { resolvePodAdminUserIds } from "./pod-owner.js";
-
-const logger = createLogger({ module: "built-in-tools-notice" });
 const SHOWN = 10;
 
 function listed(tools: string[]): string {
@@ -39,17 +34,7 @@ export async function tellBuiltInTools(what: {
     .filter(Boolean)
     .join(" ");
   if (!summary) return;
-  try {
-    for (const userId of await resolvePodAdminUserIds())
-      await NotificationService.create({
-        type: "system.built_in_tools",
-        sourceType: "system",
-        sourceId: "built-in-tools",
-        userId,
-        workspaceId: null,
-        data: { summary },
-      });
-  } catch (err) {
-    logger.warn({ err, summary }, "The admins were not told of built-in tools");
-  }
+  // On use: the presence gate comes with it, and every install imports this.
+  const { notifyPodAdmins } = await import("../presence/mode-change.js");
+  await notifyPodAdmins({ type: "system.built_in_tools", data: { summary } });
 }

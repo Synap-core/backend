@@ -424,20 +424,37 @@ describe("the built-in tools a person switched off or removed", () => {
   });
 
   it("a pod from before the list: a missing tool comes back once, its admins are told by name, and it stays away after the next removal", async () => {
+    const other = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1,'second@x.test','human')`,
+      [other]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) select $1, id, $2, 'admin' from workspaces where system_slug = 'pod-admin'`,
+      [randomUUID(), other]
+    );
     await beforeTheList();
     await q(`delete from skills where name = 'entity.query'`);
     await start();
     expect(await verbs()).toEqual(ALL);
-    expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({
-      type: "system.built_in_tools",
-      userId: PERSON,
-      data: { summary: expect.stringContaining("update: entity.query.") },
-    });
+    // Every admin, each once: the starts after it say nothing.
+    await start();
+    await changed("channel.create");
+    await start();
+    expect(told.map((n) => n.userId).sort()).toEqual([PERSON, other].sort());
+    for (const notice of told)
+      expect(notice).toMatchObject({
+        type: "system.built_in_tools",
+        sourceType: "system",
+        data: {
+          summary:
+            "Added with this update: entity.query. Switch off or remove what you do not want.",
+        },
+      });
     await remove("entity.query");
     await start();
     expect(await verbs()).toEqual(without("entity.query"));
-    expect(told).toHaveLength(1);
+    expect(told).toHaveLength(2);
   });
 
   it("a pod from before the list with nothing missing: the list is written, nobody is told", async () => {
