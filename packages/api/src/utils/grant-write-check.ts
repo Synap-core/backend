@@ -484,7 +484,7 @@ export async function grantRequestsForWrite(
     subject,
     qualifier: qualifier ?? null,
     action,
-    workspaceId: writeSpaceOf(action, input.workspaceId, storedSpace),
+    workspaceId: input.workspaceId ?? null,
     entityId: entityId ?? null,
     projectIds,
   };
