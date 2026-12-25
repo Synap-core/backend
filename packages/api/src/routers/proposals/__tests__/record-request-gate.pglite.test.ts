@@ -490,6 +490,30 @@ describe("somebody who may not read the record", () => {
     );
     expect(whole!.summary).toBe(SECRET);
 
+    // The yes, for real. The 21 are made; the one link to the record is not
+    // (its writer wants both ends readable), and the request says so. Nothing
+    // is made twice by a second yes.
+    const made = async () =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from entities where title like 'Link number%'`
+        )
+      ).rows[0]!.n;
+    const answer = await as(EDITOR).approve({ proposalId: points });
+    expect(await statusOf(points)).toBe("approved");
+    expect(await made()).toBe(21);
+    expect(answer).toMatchObject({
+      relationsFailed: [{ sourceRef: "l0", targetRef: "c1" }],
+    });
+    const after = JSON.stringify(
+      ((await as(EDITOR).get({ proposalId: points })) as { data: unknown }).data
+    );
+    expect(after).toContain("This part was not made.");
+    expect(after).not.toContain("Quillfeather");
+    await as(EDITOR).approve({ proposalId: points });
+    expect(await made()).toBe(21);
+    await q(`delete from entities where title like 'Link number%'`);
+
     // One that puts a role on the record CHANGES it: shown, not theirs to decide.
     const changes = await file({ facets: [{ profileSlug: "supplier" }] });
     const other = await as(EDITOR).get({ proposalId: changes });

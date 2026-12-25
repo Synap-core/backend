@@ -183,8 +183,9 @@ const ONLY_DESCRIBES = new Set([
 ]);
 /** What an applied request made: ids. */
 const RECEIPT_KEPT = new Set(["entityIds", "relationIds", "byOp", "opCount"]);
-/** And what it did not: which part, never the stored reason (it can quote). */
-const RECEIPT_NOT_MADE = new Set([
+/** And how each part ended: which part, never a stored reason (it can quote). */
+const RECEIPT_PARTS = new Set([
+  "receipt",
   "failedOp",
   "failedOps",
   "notRun",
@@ -198,13 +199,13 @@ function receiptOf(inner: unknown): Bag {
     ...Object.fromEntries(
       Object.entries(bag(v) ?? {}).filter(([key]) => !SAYS.test(key))
     ),
-    reason: PART_NOT_MADE,
+    ...(bag(v)?.reason ? { reason: PART_NOT_MADE } : {}),
   });
   return Object.fromEntries(
     Object.entries(bag(inner) ?? {}).flatMap(([key, v]) =>
       RECEIPT_KEPT.has(key)
         ? [[key, v]]
-        : RECEIPT_NOT_MADE.has(key)
+        : RECEIPT_PARTS.has(key)
           ? [[key, Array.isArray(v) ? v.map(part) : part(v)]]
           : []
     )
