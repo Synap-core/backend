@@ -63,6 +63,7 @@ export function readHarmlessForms(
   args: Record<string, unknown>,
   schema: Tool["inputSchema"]
 ): Record<string, unknown> {
+  if (args) return args;
   const props = (schema.properties ?? {}) as Record<string, unknown>;
   const missing = (schema.required ?? []).filter((k) => args[k] === undefined);
   const only = missing.length === 1 ? missing[0]! : "";
