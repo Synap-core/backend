@@ -2,7 +2,13 @@
  * A request that CREATES things (a capture, an import, a plan, one new record)
  * may only point at a record its reader may not open: a link to it, the
  * subject of a session, a possible twin. Then the request stays theirs to read
- * and decide, and that record alone is left unnamed. Pure: which ids and
+ * and decide, and that record alone is left unnamed.
+ *
+ * What the request MAKES is shown exactly as it will be made, also where its
+ * own title or fields hold the hidden record's name: nobody approves a text
+ * that differs from what is created. The record's own line, what is noted
+ * about it, and running text about the request (summary, reasons) say
+ * "a record you cannot open". Pure: which ids and
  * titles to leave out is decided by `record-gate.ts`.
  */
 
@@ -150,12 +156,17 @@ export function withoutHiddenRecords<T>(
   };
 
   const ops = operationsOf(value);
-  if (!ops) return clean(value, 0) as T;
+  if (!ops) {
+    const out = clean(value, 0) as T;
+    // One new record: its payload is what will be made.
+    const made = bag(bag(value)?.data);
+    return made ? ({ ...out, data: made } as T) : out;
+  }
   const { operations: _ops, ...rest } = value as Bag;
   return {
     ...(clean(rest, 0) as Bag),
     operations: ops.map((op, index) => {
-      if (!aboutHidden(value, op, index, hidden.ids)) return clean(op, 0);
+      if (!aboutHidden(value, op, index, hidden.ids)) return op;
       return {
         ...Object.fromEntries(
           Object.entries(op).filter(([key]) => OP_KEEPS.has(key))

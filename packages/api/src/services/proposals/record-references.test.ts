@@ -21,7 +21,7 @@ describe("a request that points at a hidden record", () => {
             op: "create_entity",
             ref: "a",
             title: "Call Acme",
-            properties: { n: 1 },
+            properties: { n: 1, about: "Acme" },
           },
           {
             op: "create_entity",
@@ -56,8 +56,9 @@ describe("a request that points at a hidden record", () => {
         {
           op: "create_entity",
           ref: "a",
-          title: `Call ${UNOPENABLE_RECORD}`,
-          properties: { n: 1 },
+          // Shown as it will be made.
+          title: "Call Acme",
+          properties: { n: 1, about: "Acme" },
         },
         { op: "create_entity", ref: "made", title: UNOPENABLE_RECORD },
         {
@@ -101,6 +102,24 @@ describe("a request that points at a hidden record", () => {
         hidden
       ).targetName
     ).toBe(UNOPENABLE_RECORD);
+  });
+
+  it("shows one new record as it will be made, and leaves the twin unnamed", () => {
+    const out = withoutHiddenRecords(
+      {
+        targetName: "Call Acme",
+        reasoning: "Acme asked",
+        data: { title: "Call Acme", description: "About Acme", parentId: X },
+        duplicateCheck: { candidates: [{ id: X, title: "Acme" }] },
+      },
+      hidden
+    );
+    expect(out).toEqual({
+      targetName: "Call Acme",
+      reasoning: `${UNOPENABLE_RECORD} asked`,
+      data: { title: "Call Acme", description: "About Acme", parentId: X },
+      duplicateCheck: { candidates: [{ id: X, title: UNOPENABLE_RECORD }] },
+    });
   });
 
   it("tells pointing at it from changing it", () => {
