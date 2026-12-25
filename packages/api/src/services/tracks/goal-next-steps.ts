@@ -404,10 +404,11 @@ async function moversOf(
           {
             playbook,
             row,
-            // A run without its record was no turn of one that needs it.
+            // A run without its record was no turn of one that needs it. Two are:
+            // the same offer never comes back for ever.
             ran:
               none && needsRecord
-                ? mine.some((r) => r.subjectId)
+                ? mine.length > 1 || mine.some((r) => r.subjectId)
                 : mine.length > 0,
             needsRecord,
             records: read && {

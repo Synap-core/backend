@@ -15,6 +15,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** The kind that declares no statuses: nothing lists its records. */
+    noStatuses: null as string | null,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -49,7 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ProfileResolutionService: class extends ((
     await importOriginal<Record<string, unknown>>()
   ).ProfileResolutionService as new (db: unknown) => object) {
-    async getEffectiveLifecycle() {
+    async getEffectiveLifecycle(profileId: string) {
+      if (profileId === h.noStatuses) return null;
       return {
         propertySlug: "stage",
         options: [
@@ -663,7 +666,38 @@ describe("a session in a goal", () => {
     expect(steps?.next).toContain("FIRST: you see no lead in this project");
   });
 
-  it("a run without its record was no turn: the record is still to be made first", async () => {
+  it("a kind whose records cannot be listed is never called missing", async () => {
+    h.noStatuses = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, workspace_id, user_id, is_active) values ($1, 'memo', 'memo', $2, $3, true)`,
+      [h.noStatuses, HOME, OWNER]
+    );
+    const keep = await playbook("Keep a memo", { kind: "memo" });
+    await q(`update playbooks set params = $2::jsonb where id = $1`, [
+      keep,
+      JSON.stringify([
+        { name: "memo", type: "entity", label: "Memo", required: true },
+      ]),
+    ]);
+    const template = await playbook("Memos", {
+      scope: "project",
+      metadata: { goal: { movedBy: { "leads-match": ["Keep a memo"] } } },
+    });
+    const { nextSteps } = await read(
+      await goal({
+        projectId: (await project()).id,
+        criteria: [CHECKS[0]!],
+        template,
+      })
+    );
+    expect(nextSteps?.next).not.toContain("you see no");
+    expect(nextSteps?.call?.arguments).toMatchObject({
+      templateId: keep,
+      subjectEntityId: "<id of one memo>",
+    });
+  });
+
+  it("a run without its record was no turn, a second one is: never offered for ever", async () => {
     const own = await project();
     const template = await playbook("Leads only", {
       scope: "project",
@@ -674,16 +708,23 @@ describe("a session in a goal", () => {
       criteria: [CHECKS[0]!],
       template,
     });
-    await session(id, {
-      playbookId: qualify,
-      status: "closed",
-      keys: ["leads-match"],
-    });
+    const withoutLead = () =>
+      session(id, {
+        playbookId: qualify,
+        status: "closed",
+        keys: ["leads-match"],
+      });
+    await withoutLead();
     const { nextSteps } = await read(id);
     expect(nextSteps?.next).toContain("FIRST: you see no lead in this project");
     // Filed where the goal is, or the next reading would miss it again.
     expect(nextSteps?.next).toContain(`projectId ${own.id}`);
     expect(nextSteps?.call?.arguments).toMatchObject({ templateId: qualify });
+
+    await withoutLead();
+    const { nextSteps: twice } = await read(id);
+    expect(twice?.call).toBeUndefined();
+    expect(JSON.stringify(twice)).toContain("each playbook had its turn");
   });
 
   it("names the next lead with its call, until every open one was worked", async () => {
