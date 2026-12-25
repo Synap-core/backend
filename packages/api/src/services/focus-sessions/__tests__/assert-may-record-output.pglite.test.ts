@@ -101,6 +101,7 @@ import {
   grantOfScope,
   runWithActingAgent,
   runWithGrant,
+  proposals,
 } from "@synap/database";
 import {
   channelMembersUniqueDdl,
@@ -237,28 +238,38 @@ async function attach(
   return res.status;
 }
 
-const approve = (row: Row) =>
+/** The yes to this request, as the approval runs it. */
+const say = (proposal: Record<string, unknown>) =>
   proposalExecRegistry
     .resolveExact("artifact/create")!
     .execute({
-      proposal: {
-        id: randomUUID(),
-        workspaceId: SPACE,
-        subjectUserId: EDITOR,
-        agentUserId: AGENT,
-        createdBy: EDITOR,
-        data: { title: "Row", workspaceId: SPACE, ...row },
-      },
+      proposal,
       payload: {},
       userId: EDITOR,
-      input: { proposalId: randomUUID() },
+      input: { proposalId: proposal.id },
       ctx: {},
-      deps: { emitProposalReviewed: () => undefined },
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+      },
     } as never)
     .then(
       () => "recorded",
-      (err: { code?: string }) => err.code
+      (err: { code?: string }) => {
+        // A refusal has its code; anything else is a fault, shown as it is.
+        if (!err.code) throw err;
+        return err.code;
+      }
     );
+const approve = (row: Row) =>
+  say({
+    id: randomUUID(),
+    workspaceId: SPACE,
+    subjectUserId: EDITOR,
+    agentUserId: AGENT,
+    createdBy: EDITOR,
+    data: { title: "Row", workspaceId: SPACE, ...row },
+  });
 
 beforeAll(async () => {
   await h.init();
@@ -343,16 +354,24 @@ describe("recording an output", () => {
     const refId = await document(EDITOR, SPACE);
     for (const owner of [EDITOR, AGENT]) {
       await q(`delete from artifacts`);
+      await q(`delete from proposals`);
       const row: Row = {
         kind: "document",
         refId,
         sessionId: await session(owner),
       };
       expect(await ledger(EDITOR, row)).toBe("recorded");
-      // An agent's request may wait for a yes (202) instead of a row.
-      expect([200, 202]).toContain(await hub(row, AGENT));
-      expect(await approve(row)).toBe("recorded");
-      expect((await rows()).length).toBeGreaterThanOrEqual(2);
+      expect(await rows()).toHaveLength(1);
+      // What their agent records waits for a yes, and is there after it.
+      expect(await hub(row, AGENT)).toBe(202);
+      expect(await rows()).toHaveLength(1);
+      const asked = await db.select().from(proposals);
+      expect(asked).toMatchObject([{ status: "pending", agentUserId: AGENT }]);
+      expect(await say(asked[0]!)).toBe("recorded");
+      expect(await db.select().from(proposals)).toMatchObject([
+        { status: "approved", reviewedBy: EDITOR },
+      ]);
+      expect(await rows()).toHaveLength(2);
       for (const r of await rows()) expect(r.session_id).toBe(row.sessionId);
     }
   });
