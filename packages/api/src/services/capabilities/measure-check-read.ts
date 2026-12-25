@@ -75,6 +75,7 @@ export function isNotMeasurable(err: unknown): err is Error {
   return (
     err instanceof NotMeasurable ||
     (err instanceof TRPCError && REFUSED.has(err.code))
+    || err instanceof Error
   );
 }
 
