@@ -644,7 +644,8 @@ export async function completeFocusSession(
   if (params.agentUserId && terminalStatus === "closed") {
     const openWork = await loadOpenRequiredWork(session);
     if (hasWaiting(openWork)) waitingAtClose = openWork.waiting;
-    gradedAfterClose = openWork.gradedAfterClose;
+    // Set on every agent's close, empty too: it says whose rule grades it.
+    gradedAfterClose = openWork.gradedAfterClose ?? [];
     if (hasOpenRequiredWork(openWork)) {
       const reason = boundReason(params.notDoneReason);
       if (!reason) throw notDoneAtCloseError(openWork);
@@ -1340,7 +1341,7 @@ function closeEventDataOf(
     // Additive: reactors that do not know it ignore it.
     verdict,
     ...(closedNotDone ? { closedNotDone } : {}),
-    ...(gradedAfterClose?.length ? { gradedAfterClose } : {}),
+    ...(gradedAfterClose ? { gradedAfterClose } : {}),
     // How the run ended, as a playbook link reads it (`run_ended`) and the
     // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
     // and whether the session was only ATTACHED to its playbook, not run

@@ -15,9 +15,9 @@
  * whose last playbook run was claimed and `completed`, and that the pod ran
  * itself (Synap AI, a one-shot generate) or an automation started. So never a
  * cancelled, failed, timed-out or unclaimed run, and never a session a person
- * closed. The scorecard counts only `closed` runs. AND a session an AGENT
- * closed itself, whoever worked it: what is graded there is its own rule
- * (`agent-close-grade.ts`).
+ * closed. The scorecard counts only `closed` runs. A session an AGENT closed
+ * itself, whoever worked it, has its own rule alone (`agent-close-grade.ts`):
+ * its required checks of the stages it reached.
  *
  * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
  * graded yet. NEVER a capability check: this grading has no agent, so the
@@ -69,12 +69,15 @@ function gradeMetadataSql(grade: EndedRunGrade) {
   return drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`;
 }
 
-/** The pod's own run first (every judged check of it), then an agent's close. */
-async function dueOf(sessionId: string, backfill?: true, agentClose?: true) {
-  return (
-    (await gradableRun(sessionId, backfill)) ??
-    (agentClose ? await gradableAgentClose(sessionId) : null)
-  );
+/**
+ * ONE rule per close. An agent closed it: only what the close said
+ * (`agent-close-grade.ts`), also on a run the pod works itself, else a check of
+ * a stage never reached would be graded after the agent was told it is not.
+ */
+function dueOf(sessionId: string, backfill?: true, agentClose?: true) {
+  return agentClose
+    ? gradableAgentClose(sessionId)
+    : gradableRun(sessionId, backfill);
 }
 
 export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
@@ -168,10 +171,11 @@ export const endedRunGradeReactor: Reactor = {
     const sessionId = payload.subjectId;
     // Read here too, so the many closes that are no such run queue no job.
     if (!sessionId) return;
-    // The list the close promised, on its own fact: no promise without a job.
+    // The list the close promised, on its own fact: no promise without a job,
+    // and no job without a promise.
     const promised = payload.data?.gradedAfterClose;
-    const agentClose =
-      Array.isArray(promised) && promised.length > 0 ? true : undefined;
+    if (Array.isArray(promised) && promised.length === 0) return;
+    const agentClose = Array.isArray(promised) ? true : undefined;
     if (!(await dueOf(sessionId, undefined, agentClose))) return;
     await boss.send(
       ENDED_RUN_GRADE_QUEUE,

@@ -465,6 +465,44 @@ describe("a session an agent closes itself", () => {
     expect(h.capabilityRuns).toBe(0);
   });
 
+  // The pod's own run, closed by its agent: said and done must be one list.
+  it.each([
+    ["now and later", ["now", "later"], [["now"]]],
+    ["later alone", ["later"], []],
+  ])("on a run the pod works itself too: %s", async (_name, keys, asked) => {
+    const stageOf = { now: "research", later: "pursue" } as const;
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: [
+          ...keys.map((k) =>
+            judged(k, { stageKey: stageOf[k as keyof typeof stageOf] })
+          ),
+          judged("extra", { required: false }),
+        ],
+      }
+    );
+    await q(
+      `update focus_sessions set current_stage = 'research', stages = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "research", name: "R" },
+          { key: "pursue", name: "P" },
+        ]),
+      ]
+    );
+    const said = JSON.stringify(await agentClose(id));
+    expect(said).toMatch(/Not graded after the close: later\./);
+    expect(said.includes("The pod grades these now, once: now.")).toBe(
+      asked.length > 0
+    );
+    expect(await work()).toEqual(asked.length > 0 ? [id] : []);
+    expect(h.asked).toEqual(asked);
+  });
+
   it("never a session with no playbook and no goal, and the agent is told nobody will", async () => {
     const id = await run("completed", AGENT);
     await q(
