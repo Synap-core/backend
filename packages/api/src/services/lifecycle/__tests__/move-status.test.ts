@@ -82,9 +82,13 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 // FB1020 B3: the proof is decided by `own-organise.ts` (its own tests); here
 // only what the door does with the answer.
-const own = vi.hoisted(() => ({ close: vi.fn(async () => false) }));
+const own = vi.hoisted(() => ({
+  close: vi.fn(async () => false),
+  reopen: vi.fn(async () => false),
+}));
 vi.mock("../../governance/own-organise.js", () => ({
   ownWorkOrganiseForTaskClose: own.close,
+  reopensOwnClose: own.reopen,
 }));
 vi.mock("../status-write-floor.js", () => ({
   mayWriteStatusTarget: h.mayWrite,
@@ -114,6 +118,8 @@ beforeEach(() => {
   h.current = "negotiating";
   own.close.mockReset();
   own.close.mockResolvedValue(false);
+  own.reopen.mockReset();
+  own.reopen.mockResolvedValue(false);
   h.mayWrite.mockReset();
   h.mayWrite.mockResolvedValue(true);
 });
@@ -213,6 +219,7 @@ describe("moveStatus door", () => {
       humanOnly: false,
       outOfTerminal: true,
     });
+    expect(h.perm.mock.calls[1][0].reasoning).toBe("Reopens it: lost → draft.");
     // lost -> won stays among the settled: not a reopen
     await moveStatus({ entityId: "e1", to: "won", actor: AGENT });
     expect(h.perm.mock.calls[2][0].lifecycleMove).toMatchObject({

@@ -7,10 +7,12 @@ export function kindConflictSays(conflict: {
   slug: string;
   existingKind: string;
   declaredKind: string;
+  /** Set when the one on this pod was removed on purpose. */
+  retired?: unknown;
 }): string {
   const { slug, existingKind, declaredKind } = conflict;
-  // The same nature on both sides: the one here was removed on purpose.
-  if (existingKind === declaredKind)
+  // The same nature on both sides is no conflict of nature: it was removed too.
+  if (conflict.retired || existingKind === declaredKind)
     return `"${slug}" was removed on this pod, and this package needs it. Nothing was installed.`;
   const noun = (kind: string) =>
     kind === "role" ? "a role that a record carries" : "a type of its own";

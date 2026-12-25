@@ -650,7 +650,7 @@ export interface ExpectedOutput {
   /**
    * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-   * written once at the escalation that files the slot
+   * written once by the door that files the slot
    * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
    *
    * It exists because the slot's own `label` is PROSE (`Check: <statement>`,

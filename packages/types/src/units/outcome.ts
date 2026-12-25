@@ -14,8 +14,8 @@
  *     is a FACT). Each carries a stable `key`, how it is checked (`verify`),
  *     its state mark (`resolveUnitState`, never a sentence) and the produced
  *     items that are its `evidence`.
- *   INPUT — what the work needs FROM THE PERSON: a playbook param slot, an
- *     escalated criterion's grade, a slot the agent handed over on a blocker
+ *   INPUT — what the work needs FROM THE PERSON: a playbook param slot, a
+ *     criterion's grade, a slot the agent handed over on a blocker
  *     (`owner: 'human'` + `blockedReason`/`ask`) and an asked-and-answered
  *     question. An input POINTS AT the outcome it blocks (`blocksOutcomeKey`)
  *     — it is never a second outcome.
@@ -29,7 +29,7 @@
  * ── THE RULES, EACH WITH A FIXTURE ROW THAT RULES OUT ITS RIVAL ────────────
  *  1. A param slot (`PARAM_SLOT_KIND`) is an input ONLY — it asks for a value,
  *     it yields nothing.
- *  2. An escalated criterion slot (`CRITERION_SLOT_KIND`) is an input ONLY,
+ *  2. A criterion's grade slot (`CRITERION_SLOT_KIND`) is an input ONLY,
  *     pointing at its criterion's outcome through `criterionKey` (never by
  *     matching its prose label back).
  *  3. Every other slot is an outcome — including one the person owns. A
@@ -88,10 +88,12 @@ import {
 } from "../focus-sessions/verdict.js";
 import { humanizeToken } from "../vocabulary/index.js";
 import {
+  deliverableOwedBy,
   deliverableUnitInput,
   isDecidedByAnswer,
   isDeliverableDelivered,
   isDeliverableOutstanding,
+  isOpenKeptCheck,
   type DeliverableFacts,
 } from "./deliverable.js";
 import type {
@@ -475,7 +477,7 @@ export interface OutcomeCriterion {
 export type SessionInputNeed =
   /** A playbook param value (`PARAM_SLOT_KIND`). */
   | "param"
-  /** A pass/fail grade on an escalated criterion (`CRITERION_SLOT_KIND`). */
+  /** A pass/fail grade on a criterion (`CRITERION_SLOT_KIND`). */
   | "grade"
   /** A blocker class (`BLOCKED_REASONS`: decision, credential, …). */
   | (string & {});
@@ -544,8 +546,9 @@ function slotOwner(slot: SlotFacts): "agent" | "human" {
 }
 
 function inputState(slot: SlotFacts): UnitStateInput {
+  if (isOpenKeptCheck(slot)) return { unreadable: true };
   if (!isDeliverableOutstanding(slot)) return { terminal: true };
-  if (slot.owner === "human") return { owedFromYou: 1 };
+  if (deliverableOwedBy(slot) === "you") return { owedFromYou: 1 };
   if (slot.answer != null) return { terminal: true };
   return { running: true };
 }
@@ -590,11 +593,7 @@ export function projectSessionOutcomes<P extends ProducedItemLike>(
     const slot = asSlot(entry);
     if (!slot || slotKindOf(slot) !== CRITERION_SLOT_KIND) continue;
     const criterionKey = text(slot.criterionKey);
-    if (
-      criterionKey &&
-      isDeliverableOutstanding(slot) &&
-      slot.owner === "human"
-    ) {
+    if (criterionKey && deliverableOwedBy(slot) === "you") {
       gradeOwed.add(criterionKey);
     }
   }
@@ -630,7 +629,7 @@ export function projectSessionOutcomes<P extends ProducedItemLike>(
     const label = slotLabelOf(slot);
     const slotLabel = typeof slot.label === "string" ? slot.label : label;
     const answered = slot.answer != null;
-    const open = isDeliverableOutstanding(slot) && slot.owner === "human";
+    const open = deliverableOwedBy(slot) === "you";
     const common = {
       key,
       label,
@@ -656,7 +655,7 @@ export function projectSessionOutcomes<P extends ProducedItemLike>(
       });
       return;
     }
-    // (2) An escalated criterion is that criterion's grade — never an outcome.
+    // (2) A grade slot is its criterion's grade — never an outcome.
     if (kind === CRITERION_SLOT_KIND) {
       const criterionKey = text(slot.criterionKey);
       inputs.push({
