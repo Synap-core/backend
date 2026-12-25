@@ -1167,7 +1167,6 @@ export const marketplaceRouter = router({
           userId: ctx.userId,
           workspaceId: composeTarget?.workspaceId,
         });
-        needsAccounts = setupOf.accounts;
         if (setupOf.unread.length > 0)
           summary.notices.push(
             `Could not check whether these need an account of yours: ${setupOf.unread.join(", ")}.`

@@ -433,7 +433,7 @@ export function reviewLines(
       items: [],
     });
   }
-  const accounts = preflight.needsAccounts ?? [];
+  const accounts: string[] = [];
   if (accounts.length > 0) {
     lines.push({
       key: "accounts",
