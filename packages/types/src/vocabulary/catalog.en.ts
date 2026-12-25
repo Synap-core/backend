@@ -226,6 +226,9 @@ export const vocabularySentencesEn = {
   "vocabulary.packageNoun.template.other": "Templates",
   "vocabulary.packageNoun.pack.one": "Pack",
   "vocabulary.packageNoun.pack.other": "Packs",
+  // `resolveWholeCompanyLabel`: where something lands when no one space holds
+  // it, in a member's word for the pod (founder G1).
+  "vocabulary.place.wholeCompany": "Your whole company",
   // `resolveGrantPermissionSentence`: a permission the person reads as its
   // act, not as a verb and a subject.
   "vocabulary.grant.packageInstall": "Add packs and templates to your pod",

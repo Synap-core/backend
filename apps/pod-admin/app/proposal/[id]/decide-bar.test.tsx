@@ -152,6 +152,7 @@ vi.mock("../../../lib/trpc", async () => ({
 
 import { ProposalReview } from "./ProposalReview";
 import deletion from "./deletion.fixture.json";
+import install from "./install.fixture.json";
 import { alwaysEn, en as pageEn } from "./copy";
 import { approveInput } from "./use-proposal-decision";
 
@@ -514,6 +515,90 @@ describe("a deletion waiting for its yes, as the pod sends it", () => {
     const html = render();
     expect(html).toContain("data-cannot-decide");
     expect(html).not.toContain("data-decision-reject-only");
+  });
+});
+
+describe("a template install waiting for its yes, as the pod sends it", () => {
+  // Pinned to the real door by `install-as-filed.pglite.test.ts` (api).
+  const waiting = (over: Record<string, unknown> = {}) => {
+    const data = { ...install.data, ...over };
+    return {
+      ...request("pending"),
+      ...install,
+      data,
+      request: { data },
+      viewerCanReview: true,
+      viewerCanReviewReason: "admin",
+    };
+  };
+  /** The card's rows: "Label value", in order. */
+  const rows = (html: string) =>
+    html
+      .split("data-record-field=")
+      .slice(1)
+      .map((r) =>
+        text(`<b ${r.split("</dd>")[0]}`)
+          .replace(/\s+/g, " ")
+          .trim()
+      );
+
+  it("says what it is and where it applies, never its raw keys", () => {
+    state.proposal = waiting();
+    const html = render();
+    expect(rows(html)).toEqual([
+      `Description ${install.data.description}`,
+      "What it is Space template",
+      "Applies to Your whole company",
+    ]);
+    expect(html).toContain("data-decision-verbs");
+  });
+
+  it("speaks French", () => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = waiting();
+    expect(rows(render()).slice(1)).toEqual([
+      "Ce que c’est Modèle d’espace",
+      "S’applique à Toute votre entreprise",
+    ]);
+  });
+
+  it.each([
+    ["an add-on, which joins its base", { addsTo: "Sales" }],
+    ["a suite, which makes no space", { suite: true }],
+  ])("%s, is not called a space template", (_name, over) => {
+    state.proposal = waiting(over);
+    expect(rows(render())).toEqual([
+      `Description ${install.data.description}`,
+      "Applies to Your whole company",
+    ]);
+  });
+
+  it("what it replaces, and a key nobody listed, stay on the card", () => {
+    const p = waiting();
+    state.proposal = {
+      ...p,
+      review: {
+        changes: [
+          {
+            path: "replaces",
+            label: "Replaces",
+            operation: "update",
+            after: ['Tool "Invoices"'],
+          },
+          ...install.review.changes,
+          {
+            path: "risks",
+            label: "Risks",
+            operation: "update",
+            after: "Runs its own code",
+          },
+        ],
+      },
+    };
+    const seen = rows(render()).join("\n");
+    expect(seen).toContain("Invoices");
+    expect(seen).toContain("Runs its own code");
+    expect(seen).not.toContain("Slug");
   });
 });
 

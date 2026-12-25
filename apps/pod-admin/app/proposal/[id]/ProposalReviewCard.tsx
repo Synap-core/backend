@@ -102,6 +102,7 @@ import {
   recordTextLayer,
   updatedSessionId,
   type ObjectLayerOp,
+  MARKET_INSTALL_PROPOSAL_TYPE,
 } from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
@@ -229,6 +230,7 @@ import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
 import { namedRemoval, RemovalView } from "./RemovalView";
+import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
 import {
   fateEndsAt,
@@ -818,7 +820,7 @@ export function ProposalReviewBody({
    */
   story?: { story: RequestStory | null; read: StoryRead };
   sourceExits: ProposalSourceExit[];
-  /** Said by a deletion's card; the head names no space (founder, 17 Nov 2026). */
+  /** Said by a deletion's and an install's card; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
   onDecided: () => void;
   barClassName?: string;
@@ -1071,6 +1073,15 @@ export function ProposalReviewBody({
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        .map((r) =>
+          p.proposalType === MARKET_INSTALL_PROPOSAL_TYPE
+            ? installRequestRecord(r, {
+                data: payload,
+                workspaceId: p.workspaceId ? String(p.workspaceId) : null,
+                spaceName: workspaceName,
+              })
+            : r
+        )
         // An upload alone is still something to see.
         .map((r) =>
           sessionUpdate || stagesAfter

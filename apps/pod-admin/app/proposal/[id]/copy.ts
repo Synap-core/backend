@@ -311,6 +311,9 @@ export const en = {
   "emptyChange.text": "The details can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
+  // An install request's own two rows (`install-request-model.ts`).
+  "install.what": "What it is",
+  "install.appliesTo": "Applies to",
   // A waiting deletion, from what the pod measured of it (`RemovalView`).
   "removal.goes": "Goes with it: {parts}",
   "removal.fields":
@@ -674,6 +677,8 @@ export const fr: Catalog<typeof en> = {
   "emptyChange.text": "Les détails ne peuvent pas être affichés ici.",
   "emptyChange.fields": "Il modifie : {fields}",
   "emptyChange.door": "Voir la demande",
+  "install.what": "Ce que c’est",
+  "install.appliesTo": "S’applique à",
   "removal.goes": "Disparaît aussi : {parts}",
   "removal.fields":
     "{n, plural, =0 {aucun champ rempli} one {# champ rempli} other {# champs remplis}}",
