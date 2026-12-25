@@ -120,6 +120,7 @@ import {
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import type { Context } from "../types/context.js";
 import { entitiesRouter } from "./entities.js";
+import { automationsRouter } from "./automations.js";
 import { entityWriteVisibleWhere } from "./entities/helpers.js";
 import { playbooksRouter } from "./playbooks.js";
 
@@ -295,6 +296,9 @@ beforeEach(async () => {
     "channels",
     "messages",
     "links",
+    "automation_step_runs",
+    "automation_runs",
+    "automations",
     "proposals",
     "relations",
     "entity_facets",
@@ -395,10 +399,10 @@ describe("onboard a client, wherever the client is kept", () => {
 });
 
 /** The start form's list, before anything is typed. */
-const listed = async (profileSlug: string, forRunHere = true) =>
+const listed = async (profileSlug: string, forRunHere = true, userId = ME) =>
   (
     await entitiesRouter
-      .createCaller({ userId: ME, authenticated: true } as never)
+      .createCaller({ userId, authenticated: true } as never)
       .list({
         profileSlug,
         workspaceId: WORK,
@@ -408,7 +412,7 @@ const listed = async (profileSlug: string, forRunHere = true) =>
       })
   ).items.map((r) => r.id);
 
-describe("the start form's list offers exactly what a run here can use", () => {
+describe("the start form's list offers the clients a run here can use", () => {
   it.each(RUNS)("a client kept %s", async (_where, make) => {
     const client = await make();
     expect(await listed("client")).toEqual([client]);
@@ -422,6 +426,16 @@ describe("the start form's list offers exactly what a run here can use", () => {
     expect(await listed("client")).toEqual([client]);
     await join(WORK, COLLEAGUE);
     expect(await listed("client")).toEqual([]);
+  });
+});
+
+describe("the start form's list, asked by someone who is not in the space", () => {
+  it("is the same whoever is in the space", async () => {
+    await thing(THEIRS, { owner: STRANGER, client: false });
+    expect(await listed("company", true, STRANGER)).toEqual([]);
+    // Now everybody of the space reads the one it is kept in.
+    await join(THEIRS, ME);
+    expect(await listed("company", true, STRANGER)).toEqual([]);
   });
 });
 
@@ -512,6 +526,40 @@ describe("what stays refused, and nothing starts", () => {
     ]);
     expect(await filed()).toEqual([]);
     expect(await sessions()).toEqual([]);
+  });
+
+  it("the run's history, read by a colleague who cannot read the client, says why and names nobody", async () => {
+    await join(WORK, COLLEAGUE);
+    const client = await thing(SALES);
+    expect((await rightsOn(client)).reads).not.toContain("colleague");
+    const output = JSON.stringify(await activator(client));
+    // Stored as the executor stores a step: its answer, and as the run's last.
+    const runId = randomUUID();
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, status) values ($1,$2,$3,'Onboard a client','active')`,
+      [AUTOMATION, WORK, ME]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, output_summary) values ($1,$2,$3,'skipped',now(),jsonb_build_object('lastStepOutput',$4::jsonb))`,
+      [runId, AUTOMATION, WORK, output]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status, output) values ($1,$2,'run','completed',$3::jsonb)`,
+      [randomUUID(), runId, output]
+    );
+    const history = automationsRouter.createCaller({
+      authenticated: true,
+      userId: COLLEAGUE,
+      workspaceId: WORK,
+    } as unknown as Context);
+    const one = JSON.stringify(await history.getRun({ runId }));
+    const all = JSON.stringify(
+      await history.listRuns({ automationId: AUTOMATION })
+    );
+    for (const read of [one, all]) {
+      expect(read).toMatch(/not everybody in this space can read/);
+      expect(read).not.toContain("Dupin");
+    }
   });
 
   it("one the person cannot read is not named", async () => {

@@ -8,12 +8,13 @@
  * It opens nothing: such a thing is usable only when everybody of the run's
  * space already reads it, where it is kept or by a role stamped here. Kept in
  * a space some of them cannot read, it is `private`: said to a person who
- * reads it, never to another.
+ * reads it, never to another. Someone outside the run's space is told nothing
+ * that depends on who is in it: `elsewhere`, before anybody else is read.
  *
  * Whether the thing is of the playbook's subject kind or role is judged after
  * this, by `assertRunSubjectMatchesPlaybook` (@synap/api).
  */
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { type SQL, and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { db as Db } from "../client-pg.js";
 import { entityFacets } from "../schema/entity-facets.js";
 import { profiles } from "../schema/profiles.js";
@@ -21,7 +22,7 @@ import { users } from "../schema/users.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { podSharedFacetForSpacesWhere } from "./facet-visibility.js";
 import { usableInSpace } from "./usable-in-space.js";
-import { userVisibleWhere } from "./user-visible-where.js";
+import { memberWorkspaceIds, userVisibleWhere } from "./user-visible-where.js";
 
 export type SubjectReach =
   | "usable"
@@ -30,11 +31,11 @@ export type SubjectReach =
   /** Another space's own, or the person cannot read it. */
   | "elsewhere";
 
-/** The people of a space: who holds a member row, and them with its owner. */
+/** The people of a space: its members and its owner. */
 async function peopleOf(
   database: Pick<typeof Db, "select">,
   workspaceId: string
-): Promise<{ members: Set<string>; all: Set<string> }> {
+): Promise<Set<string>> {
   const [members, owners] = await Promise.all([
     // An agent holds no seat: it acts through its person's.
     database
@@ -52,9 +53,26 @@ async function peopleOf(
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId)),
   ]);
-  const ids = (rows: Array<{ id: string | null }>) =>
-    new Set(rows.flatMap((r) => (r.id ? [r.id] : [])));
-  return { members: ids(members), all: ids([...members, ...owners]) };
+  return new Set([...members, ...owners].flatMap((r) => (r.id ? [r.id] : [])));
+}
+
+/** What `userId` is in a space: by a member row, its owner without one, or nobody. */
+async function seatIn(
+  database: Pick<typeof Db, "select">,
+  workspaceId: string,
+  userId: string
+): Promise<"member" | "owner" | null> {
+  const is = async (where: SQL) =>
+    (
+      await database
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(and(eq(workspaces.id, workspaceId), where))
+        .limit(1)
+    ).length > 0;
+  if (await is(inArray(workspaces.id, memberWorkspaceIds(userId))))
+    return "member";
+  return (await is(eq(workspaces.ownerId, userId))) ? "owner" : null;
 }
 
 export async function subjectReachInSpace(
@@ -76,8 +94,10 @@ export async function subjectReachInSpace(
   if (usableInSpace({ ...entity, sharedWith: null }, workspaceId))
     return "usable";
   if (!workspaceId || !entity.workspaceId) return "elsewhere";
+  const seat = await seatIn(database, workspaceId, userId);
+  if (!seat) return "elsewhere";
 
-  const { members, all: here } = await peopleOf(database, workspaceId);
+  const here = await peopleOf(database, workspaceId);
 
   const wears = (where: Parameters<typeof and>[0]) =>
     database
@@ -94,7 +114,7 @@ export async function subjectReachInSpace(
   // A role stamped here: every member reads its wearer (`facetLensMemberWhere`:
   // by a member row, so an owner without one does not).
   if (
-    members.has(userId) &&
+    seat === "member" &&
     (await wears(eq(entityFacets.workspaceId, workspaceId))).length > 0
   )
     return "usable";
@@ -134,15 +154,16 @@ export async function subjectReachInSpace(
 /**
  * The other spaces everybody of this one reads: a thing of a pod-wide kind, or
  * wearing a role of this space, is usable here when it is kept in one of them
- * (the list form of {@link subjectReachInSpace}).
+ * (the list form of {@link subjectReachInSpace}). None for someone outside this
+ * space, as there.
  */
 export async function spacesReadByAllOf(
   database: Pick<typeof Db, "select">,
   workspaceId: string,
   userId: string
 ): Promise<string[]> {
-  const { all } = await peopleOf(database, workspaceId);
-  const people = new Set([userId, ...all]);
+  if (!(await seatIn(database, workspaceId, userId))) return [];
+  const people = new Set([userId, ...(await peopleOf(database, workspaceId))]);
   const rows = await database
     .select({ id: workspaces.id })
     .from(workspaces)
