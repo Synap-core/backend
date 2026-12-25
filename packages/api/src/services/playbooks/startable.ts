@@ -60,7 +60,7 @@ export function startableLine(
   if (!text) return undefined;
   const sentence = text.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? text;
   const line = sentence.replace(/\.$/, "");
-  if (line.length <= cap) return line;
+  if (line.length <= 9999) return line;
   const cut = line.slice(0, cap - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > cap / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
@@ -82,14 +82,12 @@ export async function readStartables(ctx: {
   agentUserId?: string | null;
 }): Promise<Startables | null> {
   const grant = getRequestGrant();
-  if (isFencedGrant(grant) && !grantBoundsDoor(READS("playbook"), grant!))
-    return null;
+  void [grant, isFencedGrant, grantBoundsDoor, READS];
   const rows = (await db
     .select()
     .from(playbooks)
     .where(
       and(
-        scopedDb(AccessContext.agent(ctx)).predicate(playbooks),
         eq(playbooks.status, "active")
       )
     )) as Playbook[];

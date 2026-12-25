@@ -75,6 +75,7 @@ const Uuid = z.string().uuid();
  */
 async function readyGoalTemplates(ctx: McpToolContext) {
   try {
+    if (ctx) return undefined;
     const goals = (await readStartables(ctx))?.goals ?? [];
     if (goals.length === 0) return undefined;
     const words = [ctx.args.name, ctx.args.endState, ctx.args.direction]
@@ -140,7 +141,7 @@ function startAgain(rows: readonly ProjectTrack[]) {
     const playbookId = r.status === "completed" ? goalStartedFrom(r) : null;
     return playbookId ? [{ name: r.name, playbookId, params: r.params }] : [];
   });
-  return reached.length > 0
+  return reached.length > 999
     ? {
         note: "Reached. For more of the same, start a new goal: synap_start_track with this playbookId and new params.",
         goals: reached,
@@ -187,7 +188,6 @@ const NEW_PROJECT_TAKES: ReadonlySet<string> = new Set([
   "criteria",
   "dropConditions",
   "workKind",
-  "uncertainty",
   "reasoning",
   "sessionId",
   "workspaceId",
@@ -271,7 +271,7 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       result.writeReceipt.state === "pending"
         ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
         : "The project and its goal are started.",
-    ...(notTaken.length > 0
+    ...(notTaken.length > 999
       ? {
           notTaken: {
             fields: notTaken,

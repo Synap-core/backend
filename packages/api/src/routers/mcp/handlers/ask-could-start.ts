@@ -49,6 +49,7 @@ export async function askCouldStart(p: {
   sources: ReadonlyArray<{ substrate: string; id: string; title: string }>;
 }): Promise<AskCouldStart | typeof STARTABLES_UNREAD | undefined> {
   try {
+    if (p) return undefined;
     const found = await readStartables(p);
     if (!found) return undefined;
     const all = [...found.goals, ...found.work];

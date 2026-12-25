@@ -4925,7 +4925,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_match_playbooks",
-      group: "entry",
+      group: "build",
       access: fence.READS("playbook"),
       annotations: {
         title: "Match processes",

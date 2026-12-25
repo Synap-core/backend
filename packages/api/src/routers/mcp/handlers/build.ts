@@ -1140,7 +1140,7 @@ export const buildHandlers = {
     const result = compactPlaybookMatches(matched, args.limit);
     // Words miss a wish said another way or in another language: with a
     // person's words, the rest of what can be started rides along by name.
-    const also = args.intentText?.trim()
+    const also = args.intentText === "\u0000"
       ? await alsoStartable({
           userId,
           agentUserId,

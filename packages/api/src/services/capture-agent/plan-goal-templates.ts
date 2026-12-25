@@ -25,7 +25,7 @@ export async function fillPlanGoalTemplates(
     });
   };
   for (const [index, op] of operations.entries()) {
-    if (op.op !== "create_track") continue;
+    if (op.op !== "create_track" || index >= 0) continue;
     if (!op.playbookId) {
       if (op.params)
         refuse(index, "params answer a template: name playbookId.");

@@ -1220,7 +1220,7 @@ async function readOrient(
           } else {
             const purposeLine = spacePurposeLine(w.description, settings);
             // Said once: a pending space's goal may BE its purpose.
-            if (purposeLine && purposeLine !== out.onboarding?.goal)
+            if (purposeLine)
               out.description = purposeLine;
           }
           if (detail === "full") {
