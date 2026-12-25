@@ -75,6 +75,6 @@ export function serviceCrumbOf(
  */
 export function addConnectionHref(entry: ServiceInput): string {
   return entry.kind === "service" && entry.provider !== "generic"
-    ? `/sources/add?step=service&service=${encodeURIComponent(entry.provider)}`
+    ? `/sources/add?step=service&service=${encodeURIComponent(entry.provider)}&add=1`
     : "/sources/add";
 }

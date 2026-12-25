@@ -176,6 +176,22 @@ describe("the account page's header moves", () => {
     expect(menu()).not.toContain("Reconnect");
   });
 
+  it("broken: the Add a source connect link replaces THIS connection only", () => {
+    const url = "/sources/add?step=service&service=gmail";
+    draw(
+      {
+        ...BROKEN,
+        failure: { ...BROKEN.failure, next: { ...BROKEN.failure.next, url } },
+      },
+      ["reconnect", "disconnect"]
+    );
+    expect(
+      host
+        .querySelector<HTMLAnchorElement>("[data-header-actions] a")
+        ?.getAttribute("href")
+    ).toBe(`${url}&replaces=brk-1`);
+  });
+
   it("healthy: NO filled button; Bring in again then Disconnect (last) behind ⋯", () => {
     draw(ROW, ["refresh", "disconnect"]);
     expect(header()).toEqual([]);
