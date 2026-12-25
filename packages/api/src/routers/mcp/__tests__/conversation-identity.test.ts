@@ -67,6 +67,7 @@ vi.mock("../index.js", async () => {
     getRequestConversationCwd,
     getRequestRunnerState,
     getRequestReportedModel,
+    getRequestClientName,
   } = await import("@synap/database");
   return {
     groundingBudgetBytes: () => 0,
@@ -88,6 +89,7 @@ vi.mock("../index.js", async () => {
               state: getRequestRunnerState()?.state ?? null,
               // Absent (undefined) when nothing usable was reported.
               ran: getRequestReportedModel(),
+              client: getRequestClientName() ?? null,
             }),
           },
         ],
@@ -122,6 +124,7 @@ async function contextOfCall(
   cwd: string | null;
   state: string | null;
   ran?: { model?: string; provider?: string };
+  client: string | null;
 }> {
   const res = await post(
     {
@@ -187,6 +190,14 @@ describe("MCP conversation identity (Mcp-Session-Id)", () => {
     expect(a).toMatch(/^key:key-1\|call:[0-9a-f-]{36}$/);
     expect(b).toMatch(/^key:key-1\|call:[0-9a-f-]{36}$/);
     expect(b).not.toBe(a);
+  });
+
+  // K2 W3b: the standing stamp's channel is read from this.
+  it("X-Synap-Client reaches the request context; none stays none", async () => {
+    expect(
+      (await contextOfCall({ "x-synap-client": "synap-bridge/0.7.0" })).client
+    ).toBe("synap-bridge/0.7.0");
+    expect((await contextOfCall()).client).toBeNull();
   });
 
   it("_meta live.synap/conversation names the conversation, with its cwd", async () => {
