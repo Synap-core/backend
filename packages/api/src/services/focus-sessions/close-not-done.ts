@@ -67,6 +67,7 @@ import {
   summarizeEvaluations,
 } from "./evaluations/record.js";
 import { readHeldGrade } from "@synap-core/types/focus-sessions";
+import type { AgentClosedSession } from "./agent-close-grade.js";
 import { readProposalExpectedKey } from "./slot-keys.js";
 
 export const NOT_DONE_AT_CLOSE = "NOT_DONE" as const;
@@ -130,6 +131,8 @@ export interface NotDoneAtClose {
   unreadMessages: UnreadMessageAtClose[];
   /** Not blocking: awaiting the person's grade or review. */
   waiting: WaitingAtClose;
+  /** Of `criteria`: those the pod grades once after an agent's close. */
+  gradedAfterClose?: string[];
 }
 
 /** What is recorded when an agent closes `closed` anyway, with its reason. */
@@ -345,7 +348,9 @@ export async function loadOpenRequiredWork(
   > &
     // The room the session's mail lands in; absent or null = no mail to read.
     // `metadata`: which checks wait for the AI; absent = none known.
-    Partial<Pick<FocusSession, "channelId" | "metadata">>
+    // The rest: which checks the pod grades after the close.
+    Partial<Pick<FocusSession, "channelId" | "metadata">> &
+    Partial<AgentClosedSession>
 ): Promise<NotDoneAtClose> {
   // Loaded lazily: evaluate.ts pulls the capability runner and the stage
   // gates, which the close door must not load at import time.
@@ -399,7 +404,7 @@ export async function loadOpenRequiredWork(
         sessionId: session.id,
       })
     : [];
-  return openRequiredWork({
+  const work = openRequiredWork({
     criteria: summary.criteria,
     latest: summary.evaluations,
     agentMovable: movable,
@@ -414,6 +419,21 @@ export async function loadOpenRequiredWork(
       text: clip(m.text),
     })),
   });
+  if (!work.criteria.some((c) => c.verdict === "unmeasured")) return work;
+  const { judgedAtAgentClose } = await import("./agent-close-grade.js");
+  const gradedAfterClose = await judgedAtAgentClose(
+    {
+      id: session.id,
+      criteria: session.criteria,
+      metadata: session.metadata ?? null,
+      playbookId: session.playbookId ?? null,
+      trackId: session.trackId ?? null,
+      currentStage: session.currentStage ?? null,
+      stages: session.stages ?? null,
+    },
+    new Set(rows.map((r) => r.criterionKey))
+  );
+  return gradedAfterClose.length > 0 ? { ...work, gradedAfterClose } : work;
 }
 
 const WAITING_WORDS: Record<AwaitingPerson, string> = {
@@ -439,21 +459,44 @@ export function describeWaiting(w: WaitingAtClose): string | null {
 }
 
 /**
- * What becomes of a check left without a grade. An agent closed five sessions
- * saying "the remaining criteria are judged afterwards" (25 Dec 2026): nobody
- * was going to. After the close the pod grades by itself only a run it worked
- * itself (`grade-ended-run.ts`).
+ * What becomes of the required checks closed with no grade at all. An agent
+ * closed five sessions saying "the remaining criteria are judged afterwards"
+ * (25 Dec 2026) when nobody was going to: said for each check as it is.
  */
-export const NOT_GRADED_LATER =
-  "a check with no grade is not graded after the close: the pod does that only for a run it worked itself, so on any other session only you (synap_evaluate_session) or the person can grade it";
-
-/** The required criteria closed with no grade at all. */
 export function ungradedAtClose(
-  work: Pick<NotDoneAtClose, "criteria">
-): string[] {
-  return work.criteria
+  work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">
+): { byPod: string[]; byNobody: string[] } {
+  const after = new Set(work.gradedAfterClose);
+  const keys = work.criteria
     .filter((c) => c.verdict === "unmeasured")
     .map((c) => c.key);
+  return {
+    byPod: keys.filter((k) => after.has(k)),
+    byNobody: keys.filter((k) => !after.has(k)),
+  };
+}
+
+/** {@link ungradedAtClose} in words: `closed`, or before it (the refusal). */
+export function ungradedLine(
+  work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">,
+  closed: boolean
+): string | null {
+  const { byPod, byNobody } = ungradedAtClose(work);
+  const parts = [
+    ...(byPod.length > 0
+      ? [
+          closed
+            ? `The pod grades these now, once: ${byPod.join(", ")}. A fail stays on the record, and nobody works on it unless the session is reopened.`
+            : `Closed anyway, the pod grades these once: ${byPod.join(", ")}. A fail then stays on the record: grade them now if you want to act on it.`,
+        ]
+      : []),
+    ...(byNobody.length > 0
+      ? [
+          `Not graded after the close: ${byNobody.join(", ")}. Only you (synap_evaluate_session) or the person can grade these; never say it will happen by itself.`,
+        ]
+      : []),
+  ];
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 /**
@@ -476,8 +519,7 @@ export function notDoneAtCloseError(
         .join("; ")}`
     );
     ways.push(
-      "grade each criterion with synap_evaluate_session and its real evidence" +
-        (ungradedAtClose(work).length > 0 ? ` (${NOT_GRADED_LATER})` : "")
+      "grade each criterion with synap_evaluate_session and its real evidence"
     );
   }
   if (work.outcomes.length > 0) {
@@ -521,10 +563,12 @@ export function notDoneAtCloseError(
     "or close again with `reason` saying why it is done anyway (MCP synap_complete_session, or Hub POST /focus-sessions/:id/complete): the reason is posted in the session room"
   );
   const waiting = describeWaiting(work.waiting);
+  const ungraded = ungradedLine(work, false);
   return Object.assign(
     new Error(
       `Not closed: the session still owes required work — ${parts.join(" — ")}. ` +
         `Ways out: ${ways.join("; ")}.` +
+        (ungraded ? ` ${ungraded}` : "") +
         (waiting ? ` ${waiting}` : "")
     ),
     { code: NOT_DONE_AT_CLOSE, notDone: work }

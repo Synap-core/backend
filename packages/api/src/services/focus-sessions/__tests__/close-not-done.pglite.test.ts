@@ -611,7 +611,7 @@ describe("an agent's close is checked against what the session owes", () => {
     // Neither the person nor the agent may believe a grade is coming.
     expect(line?.content).toContain(`Not graded: ${CRITERION.key}`);
     expect((body.warnings as string[]).join(" ")).toContain(
-      "is not graded after the close"
+      "Not graded after the close"
     );
     expect((body.warnings as string[]).join(" ")).not.toContain(
       "could not be posted"

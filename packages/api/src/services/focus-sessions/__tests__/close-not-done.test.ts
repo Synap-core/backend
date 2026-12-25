@@ -131,7 +131,7 @@ describe("openRequiredWork", () => {
     });
     expect(err.code).toBe("NOT_DONE");
     expect(err.message).toContain("tests-pass (failed)");
-    expect(err.message).not.toContain("not graded after the close");
+    expect(err.message).not.toContain("graded after the close");
     expect(err.message).toContain("sign-off");
     expect(err.message).toContain("synap_evaluate_session");
     expect(err.message).toContain("wait for the person");

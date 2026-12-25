@@ -14,10 +14,10 @@
  * WHICH RUNS ({@link gradableRun}): a `run` session that closed `closed`,
  * whose last playbook run was claimed and `completed`, and that the pod ran
  * itself (Synap AI, a one-shot generate) or an automation started. So never a
- * cancelled, failed, timed-out or unclaimed run, and never a session an
- * outside agent or a person works: they grade their own work through
- * `evaluate_session` before they close it. The scorecard counts only `closed`
- * runs.
+ * cancelled, failed, timed-out or unclaimed run, and never a session a person
+ * closed. The scorecard counts only `closed` runs. AND a session an AGENT
+ * closed itself, whoever worked it: what is graded there is its own rule
+ * (`agent-close-grade.ts`).
  *
  * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
  * graded yet. NEVER a capability check: this grading has no agent, so the
@@ -48,6 +48,7 @@ import {
   FOCUS_SESSION_CLOSE_ACTION,
   FOCUS_SESSION_SUBJECT_TYPE,
 } from "./close-event.js";
+import { gradableAgentClose } from "./agent-close-grade.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
 import {
   ENDED_RUN_GRADE_METADATA_KEY,
@@ -68,14 +69,23 @@ function gradeMetadataSql(grade: EndedRunGrade) {
   return drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`;
 }
 
+/** The pod's own run first (every judged check of it), then an agent's close. */
+async function dueOf(sessionId: string, backfill?: true, agentClose?: true) {
+  return (
+    (await gradableRun(sessionId, backfill)) ??
+    (agentClose ? await gradableAgentClose(sessionId) : null)
+  );
+}
+
 export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
 
 /** The `ended-run-grade` job (apps/api fills the @synap/jobs slot with it). */
 export async function gradeEndedRun({
   sessionId,
   backfill,
+  agentClose,
 }: EndedRunGradeJobData): Promise<GradeEndedRunResult> {
-  const due = await gradableRun(sessionId, backfill);
+  const due = await dueOf(sessionId, backfill, agentClose);
   if (!due) return { status: "skipped" };
   const { userId, criterionKeys } = due;
   const at = new Date().toISOString();
@@ -157,10 +167,15 @@ export const endedRunGradeReactor: Reactor = {
   async handler(payload, { boss }) {
     const sessionId = payload.subjectId;
     // Read here too, so the many closes that are no such run queue no job.
-    if (!sessionId || !(await gradableRun(sessionId))) return;
+    if (!sessionId) return;
+    const agentClose = payload.agentUserId ? true : undefined;
+    if (!(await dueOf(sessionId, undefined, agentClose))) return;
     await boss.send(
       ENDED_RUN_GRADE_QUEUE,
-      { sessionId } satisfies EndedRunGradeJobData,
+      {
+        sessionId,
+        ...(agentClose ? { agentClose } : {}),
+      } satisfies EndedRunGradeJobData,
       { retryLimit: 3, retryDelay: 60 }
     );
   },

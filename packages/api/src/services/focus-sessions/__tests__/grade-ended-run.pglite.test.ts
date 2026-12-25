@@ -381,6 +381,132 @@ describe("an ended playbook run is graded once", () => {
   });
 });
 
+/**
+ * The trial run of 25 Dec 2026: an outside AI closed its sessions with a
+ * reason, never asked for a grade, and said they were "judged afterwards".
+ */
+describe("a session an agent closes itself", () => {
+  const AGENT: Holder = { kind: "agent", claimed: true };
+  const judged = (key: string, more = {}) => ({
+    ...judgeCriterion(key),
+    ...more,
+  });
+  const agentClose = (sessionId: string) =>
+    completeFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: randomUUID(),
+      notDoneReason: "Qualified and next action set.",
+    });
+  /** Deliver the close, run the job it queued with its own data. */
+  async function work(): Promise<string[]> {
+    const sent: Array<{ sessionId: string; agentClose?: true }> = [];
+    for (const fact of h.facts.splice(0)) {
+      const payload = fact as unknown as ReactorPayload;
+      if (!endedRunGradeReactor.match!(payload)) continue;
+      await endedRunGradeReactor.handler(payload, {
+        boss: { send: async (_q: string, d: never) => (sent.push(d), "job") },
+      } as unknown as ReactorDeps);
+    }
+    for (const job of sent) await gradeEndedRun(job);
+    return sent.map((j) => j.sessionId);
+  }
+
+  it("is graded once, and the agent is told so, with what a fail means", async () => {
+    h.verdicts = { "pairs-only": "pass" };
+    const id = await run("completed", AGENT);
+    const out = await agentClose(id);
+    expect(JSON.stringify(out)).toContain(
+      "The pod grades these now, once: pairs-only."
+    );
+    expect(await work()).toEqual([id]);
+    expect(await grades(id)).toEqual([
+      { criterion_key: "pairs-only", verdict: "pass" },
+    ]);
+    expect(h.judgeCalls).toBe(1);
+    // Asked again: the claim holds, nothing is paid twice.
+    await gradeEndedRun({ sessionId: id, agentClose: true });
+    expect(h.judgeCalls).toBe(1);
+  });
+
+  it("only its required, judged, ungraded checks of stages it reached", async () => {
+    const id = await run(
+      "completed",
+      AGENT,
+      {},
+      {
+        criteria: [
+          judged("now", { stageKey: "research" }),
+          judged("later", { stageKey: "pursue" }),
+          judged("extra", { required: false }),
+          { ...judged("mine"), check: { kind: "human" } },
+          {
+            ...judged("count"),
+            check: { kind: "capability", capability: "measure.check" },
+          },
+        ],
+      }
+    );
+    await q(
+      `update focus_sessions set current_stage = 'research', stages = $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify([
+          { key: "research", name: "R" },
+          { key: "pursue", name: "P" },
+        ]),
+      ]
+    );
+    const said = JSON.stringify(await agentClose(id));
+    expect(said).toContain("The pod grades these now, once: now.");
+    expect(said).toMatch(/Not graded after the close: [^.]*later/);
+    await work();
+    expect(h.asked).toEqual([["now"]]);
+    expect(h.capabilityRuns).toBe(0);
+  });
+
+  it("never a session with no playbook and no goal, and the agent is told nobody will", async () => {
+    const id = await run("completed", AGENT);
+    await q(
+      `update focus_sessions set playbook_id = null, origin = 'agent' where id = $1`,
+      [id]
+    );
+    expect(JSON.stringify(await agentClose(id))).toContain(
+      "Not graded after the close: pairs-only."
+    );
+    expect(await work()).toEqual([]);
+    expect(h.judgeCalls).toBe(0);
+  });
+
+  it("nor one a person closes, nor one that was cancelled", async () => {
+    const own = await run("completed", AGENT);
+    await completeFocusSession({ sessionId: own, userId: USER });
+    const cancelled = await run("completed", AGENT);
+    await completeFocusSession({
+      sessionId: cancelled,
+      userId: USER,
+      agentUserId: randomUUID(),
+      terminalStatus: "cancelled",
+    });
+    expect(await work()).toEqual([]);
+  });
+
+  it("the AI refused for want of credits: kept, not failed, nothing spent twice", async () => {
+    h.judge = QUOTA_429;
+    const id = await run("completed", AGENT);
+    await agentClose(id);
+    await work();
+    expect(await grades(id)).toEqual([]);
+    const [row] = (
+      await q<{ metadata: { heldGrade?: { keys: string[] } } }>(
+        `select metadata from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    expect(row!.metadata.heldGrade?.keys).toEqual(["pairs-only"]);
+  });
+});
+
 describe("which criteria are graded", () => {
   it("never runs a capability check: it would run with the owner's rights", async () => {
     const id = await run(

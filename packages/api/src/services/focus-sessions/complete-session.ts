@@ -125,8 +125,8 @@ import {
   hasWaiting,
   loadOpenRequiredWork,
   notDoneAtCloseError,
-  NOT_GRADED_LATER,
   ungradedAtClose,
+  ungradedLine,
   type ClosedNotDoneRecord,
   type WaitingAtClose,
 } from "./close-not-done.js";
@@ -640,9 +640,11 @@ export async function completeFocusSession(
   // checked (they carry no `agentUserId`).
   let closedNotDone: ClosedNotDoneRecord | undefined;
   let waitingAtClose: WaitingAtClose | undefined;
+  let gradedAfterClose: string[] | undefined;
   if (params.agentUserId && terminalStatus === "closed") {
     const openWork = await loadOpenRequiredWork(session);
     if (hasWaiting(openWork)) waitingAtClose = openWork.waiting;
+    gradedAfterClose = openWork.gradedAfterClose;
     if (hasOpenRequiredWork(openWork)) {
       const reason = boundReason(params.notDoneReason);
       if (!reason) throw notDoneAtCloseError(openWork);
@@ -850,12 +852,11 @@ export async function completeFocusSession(
     warnings.push(
       `Closed with required work still open (${closedNotDoneItems(closedNotDone)}), for the reason you gave: "${closedNotDone.reason}".`
     );
-    const ungraded = ungradedAtClose(closedNotDone);
-    if (ungraded.length > 0) {
-      warnings.push(
-        `Not graded: ${ungraded.join(", ")}. Do not say they will be: ${NOT_GRADED_LATER}.`
-      );
-    }
+    const ungraded = ungradedLine(
+      { criteria: closedNotDone.criteria, gradedAfterClose },
+      true
+    );
+    if (ungraded) warnings.push(ungraded);
   }
   const waitingLine = waitingAtClose ? describeWaiting(waitingAtClose) : null;
   if (waitingLine) warnings.push(waitingLine);
@@ -1208,13 +1209,21 @@ export async function completeFocusSession(
     try {
       const { postChannelMessage } =
         await import("../messaging/post-message.js");
+      const { byPod, byNobody } = ungradedAtClose({
+        criteria: closedNotDone.criteria,
+        gradedAfterClose,
+      });
       await postChannelMessage({
         channelId: updated.channelId,
-        content: `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}${
-          ungradedAtClose(closedNotDone).length > 0
-            ? `\nNot graded: ${ungradedAtClose(closedNotDone).join(", ")}.`
-            : ""
-        }`,
+        content: [
+          `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}`,
+          ...(byPod.length > 0
+            ? [`The pod grades these now: ${byPod.join(", ")}.`]
+            : []),
+          ...(byNobody.length > 0
+            ? [`Not graded: ${byNobody.join(", ")}.`]
+            : []),
+        ].join("\n"),
         role: "system",
         triggerAI: false,
         userId: params.userId,

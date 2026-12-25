@@ -744,7 +744,7 @@ function judgeCouldNotRun(
  * place, so everything is graded, as before. A closed session enters no
  * more stages: everything is graded.
  */
-async function criteriaNotReached(
+export async function criteriaNotReached(
   session: {
     id: string;
     status: string;
