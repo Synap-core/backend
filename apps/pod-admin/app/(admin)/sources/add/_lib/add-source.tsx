@@ -52,6 +52,7 @@ import {
   INTAKE_TYPES,
   recordKindOfIntakeKey,
 } from "@synap-core/types/capability-intents";
+import { aiAvailabilityCopy } from "@synap-core/types/ai-availability";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import {
   resolveObjectNounPlural,
@@ -394,30 +395,96 @@ const TILE_CLASS =
 const AI_WORDS_MAX = 1500;
 
 /**
- * "Implement with AI": the person's words become a focus session
- * (`focusSessions.create`, the command bar's session door), then its page.
+ * "Implement with AI": the person's words become a focus session owing one
+ * source (`focusSessions.create`), that output is handed to the pod's AI
+ * (`focusSessions.delegateOutput`, which starts its turn), then the session's
+ * page opens. A pod whose AI is blocked says why instead (`aiAvailability.get`;
+ * a failed read blocks nothing: the hand-over answers for itself).
  */
 function AiStart() {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const [words, setWords] = useState("");
+  const ai = trpc.aiAvailability.get.useQuery(undefined, {
+    retry: false,
+    staleTime: 30_000,
+  });
   const create = trpc.focusSessions.create.useMutation();
+  const delegate = trpc.focusSessions.delegateOutput.useMutation();
+  /** The session exists and the AI did not start on it. */
+  const [stuck, setStuck] = useState<{
+    sessionId: string;
+    detail: string | null;
+  } | null>(null);
+  const [leaving, setLeaving] = useState(false);
   // Set in the act's own tick: two submits in one frame send once.
   const taking = useRef(false);
   const typed = words.trim();
-  // Still busy after the answer: the page is moving to the session.
-  const busy = create.isPending || create.isSuccess;
+  const busy = create.isPending || delegate.isPending || leaving;
+  const availability = ai.isError ? null : ai.data?.availability;
+  const blocked = availability?.blocksComposer
+    ? aiAvailabilityCopy(availability)
+    : null;
+  const payHref = blocked?.cta ? ai.data?.actionUrl : null;
+
+  function open(sessionId: string) {
+    setLeaving(true);
+    router.push(openPath("session", sessionId));
+  }
+
+  function handOver(sessionId: string) {
+    taking.current = true;
+    const failed = (detail: string | null) => {
+      taking.current = false;
+      setStuck({ sessionId, detail });
+    };
+    delegate.mutate(
+      {
+        sessionId,
+        expectedLabel: t("ai.output"),
+        agentType: "orchestrator",
+      },
+      {
+        onSuccess: (answer) =>
+          answer.triggered ? open(sessionId) : failed(null),
+        onError: (err) => {
+          redirectToLoginIfUnauthorized(err);
+          failed(readableError(err.message));
+        },
+      }
+    );
+  }
 
   function start() {
     if (!typed || taking.current) return;
     taking.current = true;
+    setStuck(null);
+    const label = t("ai.output");
     create.mutate(
       {
         title: t("ai.sessionTitle", { words: noteTitle(typed, typed) }),
         goal: t("ai.sessionGoal", { words: typed }),
+        expectedOutputs: [{ kind: "source", label }],
       },
       {
-        onSuccess: (s) => router.push(openPath("session", s.id)),
+        onSuccess: (session) => {
+          // An open session of the same goal answered: its source is handed
+          // over only if nobody was asked for it yet.
+          const slot = (
+            session.expectedOutputs as
+              | Array<{ label: string; delegatedTo?: string; status?: string }>
+              | null
+              | undefined
+          )?.find((o) => o.label === label);
+          if (
+            "deduped" in session &&
+            (!slot || slot.delegatedTo || slot.status === "done")
+          ) {
+            open(session.id);
+          } else {
+            handOver(session.id);
+          }
+        },
         onError: (err) => {
           taking.current = false;
           redirectToLoginIfUnauthorized(err);
@@ -442,37 +509,78 @@ function AiStart() {
         </h2>
         <p className="type-caption text-foreground/70">{t("ai.line")}</p>
       </div>
-      <form
-        className="flex flex-col gap-2 sm:flex-row sm:items-center"
-        onSubmit={(e) => {
-          e.preventDefault();
-          start();
-        }}
-      >
-        <Input
-          aria-label={t("ai.field")}
-          placeholder={t("ai.placeholder")}
-          value={words}
-          onValueChange={setWords}
-          maxLength={AI_WORDS_MAX}
-          variant="bordered"
-          radius="md"
-          className="flex-1"
-        />
-        <Button
-          type="submit"
-          color="primary"
-          radius="md"
-          isDisabled={!typed}
-          isLoading={busy}
+      {blocked ? (
+        <div data-add-ai-blocked="" className="flex flex-col items-start gap-1">
+          <p className="type-body text-foreground">{blocked.detail}</p>
+          {payHref && (
+            <a
+              href={payHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="type-meta font-medium text-primary underline underline-offset-2"
+            >
+              {blocked.cta}
+            </a>
+          )}
+        </div>
+      ) : (
+        <form
+          className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          onSubmit={(e) => {
+            e.preventDefault();
+            start();
+          }}
         >
-          {t("ai.start")}
-        </Button>
-      </form>
+          <Input
+            aria-label={t("ai.field")}
+            placeholder={t("ai.placeholder")}
+            value={words}
+            onValueChange={setWords}
+            maxLength={AI_WORDS_MAX}
+            variant="bordered"
+            radius="md"
+            className="flex-1"
+          />
+          <Button
+            type="submit"
+            color="primary"
+            radius="md"
+            isDisabled={!typed || ai.isLoading}
+            isLoading={busy}
+          >
+            {t("ai.start")}
+          </Button>
+        </form>
+      )}
       {create.isError && (
         <p role="alert" className="type-meta text-status-down">
           {t("ai.failed")} {readableError(create.error.message)}
         </p>
+      )}
+      {stuck && (
+        <div data-add-ai-stuck="" className="flex flex-col items-start gap-1.5">
+          <p role="alert" className="type-meta text-status-down">
+            {t("ai.notStarted")} {stuck.detail}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              isLoading={delegate.isPending}
+              onPress={() => handOver(stuck.sessionId)}
+            >
+              {t("ai.retry")}
+            </Button>
+            <button
+              type="button"
+              className="type-meta font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() => open(stuck.sessionId)}
+            >
+              {t("ai.open")}
+            </button>
+          </div>
+        </div>
       )}
     </section>
   );
