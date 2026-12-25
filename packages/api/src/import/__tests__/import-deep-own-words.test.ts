@@ -103,7 +103,9 @@ describe("a drawn record's body is the note's own words", () => {
     const source = sourceText(`Une ligne.\n${passage}\n${FILLER}`);
     const content = "partage de fichier   pour les\n\nentreprises";
     const verdict = reviewExtractedRecord(
-      { slug: "note", title: record.title, content },
+      // Its title shares a word with the body: a lifted body this short is
+      // otherwise a stray line.
+      { slug: "note", title: "Partage de fichiers", content },
       source,
       SLUGS,
       { sourceTitle: "Projet" }
