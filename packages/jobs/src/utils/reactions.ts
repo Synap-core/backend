@@ -310,6 +310,23 @@ export type ReactionDo =
    * asks' own doors move them.
    */
   | { effect: "settle_merged_asks" }
+  // ── W1 S3: what a session's end owes. All acts (none moves a status),
+  // each safe on a second job.
+  /** Queue the ONE grading of an ended run the pod ran. */
+  | { effect: "grade_ended_run" }
+  /** Write the closing report into the session's document. */
+  | { effect: "write_closing_report" }
+  /** Bind the wake Waits a run's end or a close owes (`createWait`). */
+  | { effect: "wake_session_news" }
+  /** The goal the session was filed into looks again (propose, never start). */
+  | { effect: "run_goal_loop" }
+  /**
+   * A proposal filed with no session while its person had no Pod care yet
+   * (`data.sessionBindPending`): open that session and bind the row to it,
+   * after the filing committed. An act: no status moves. Plans nothing on a
+   * row that is not marked.
+   */
+  | { effect: "bind_session" }
   /**
    * The session that moved (or whose slot moved, or that the fact is about):
    * its room's question cards are converged on its asks (api
@@ -369,7 +386,9 @@ export interface ReactionDeclaration {
    * for the system finishing a structure something DECLARED (a playbook's
    * lanes), never for a rule reacting: the cap stops rules from looping, and
    * such a rule's loop must be bounded by the structure itself. The same
-   * exemption as the stage-child settle (#2004, `moves: false`).
+   * exemption as the stage-child settle (#2004, `moves: false`). Also for
+   * an ACT that replaced a reactor which heard every close whatever its
+   * depth (W1 S3): it moves no status, so it cannot extend a chain.
    */
   underChainGuard?: false;
   /**
@@ -444,7 +463,7 @@ export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
-/** Pod rule: an ended session with required criteria unmet tells its owner. */
+/** Pod rule: a session ended (or stopped) on unmet criteria tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
 

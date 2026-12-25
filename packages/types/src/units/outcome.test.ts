@@ -143,7 +143,7 @@ const ROWS: Row[] = [
     ],
   },
   {
-    name: "an escalated criterion is that criterion's grade, never a second outcome",
+    name: "a failed check's old slot asks the person nothing (decision 472bad3b)",
     rulesOut: "C",
     slots: [
       {
@@ -179,14 +179,14 @@ const ROWS: Row[] = [
       },
     ],
     outcomes: [
-      { key: "lead-reason", state: "needs_you", met: false, verify: "judge" },
+      { key: "lead-reason", state: "unmeasured", met: false, verify: "judge" },
     ],
     inputs: [
       {
         key: "check-each-lead-has-a-reason",
         need: "grade",
         blocks: "lead-reason",
-        open: true,
+        open: false,
       },
     ],
   },
@@ -568,6 +568,7 @@ describe("criteria hang on their output (rule 7, W4)", () => {
       label: "Grade: on brand",
       key: "grade-on-brand",
       criterionKey: "on-brand",
+      outputKey: "deck",
       owner: "human",
     },
   ];

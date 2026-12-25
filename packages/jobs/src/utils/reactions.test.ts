@@ -98,7 +98,7 @@ describe("the built-in rules", () => {
       ],
       [
         CRITERIA_UNMET_REACTION_ID,
-        "A session that ends with required criteria unmet tells you",
+        "A session that ends or stops on unmet criteria tells you",
         50,
       ],
       [
@@ -132,6 +132,11 @@ describe("the built-in rules", () => {
         95,
       ],
       [
+        "builtin:proposal-joins-pod-care",
+        "A proposal with no session joins your Pod care",
+        95,
+      ],
+      [
         "builtin:room-follows-session",
         "A session that moves keeps its room's questions current",
         96,
@@ -140,6 +145,26 @@ describe("the built-in rules", () => {
         "builtin:room-follows-outcome",
         "An outcome that moves keeps its room's questions current",
         97,
+      ],
+      [
+        "builtin:ended-run-is-graded",
+        "A run that ends is graded against its criteria",
+        100,
+      ],
+      [
+        "builtin:ended-session-gets-its-report",
+        "A session that ends gets its closing report",
+        101,
+      ],
+      [
+        "builtin:session-news-wakes-who-waits",
+        "News of a run wakes the agent waiting on it",
+        102,
+      ],
+      [
+        "builtin:ended-run-moves-its-goal",
+        "A run that ends moves its goal on",
+        103,
       ],
     ]);
   });
@@ -252,17 +277,20 @@ describe("the built-in rules", () => {
       (r) => r.id === CRITERIA_UNMET_REACTION_ID
     )!;
     expect(told).toMatchObject({
-      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      when: { subjectType: "focus_session", to: ["closed", "failed", "stale"] },
       via: { link: "subject" },
       do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     });
-    const move = (to: string, category: "done" | "lost") => ({
+    const move = (to: string, category: "done" | "lost" | "paused") => ({
       subjectType: "focus_session" as const,
       to,
       category,
     });
     expect(reactionMatches(told, move("closed", "done"))).toBe(true);
     expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    // A session that goes quiet on a spent check has no card (472bad3b).
+    expect(reactionMatches(told, move("stale", "paused"))).toBe(true);
+    expect(reactionMatches(told, move("paused", "paused"))).toBe(false);
     expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
@@ -281,6 +309,9 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      // W1 S3: what a session's end owes (the wake rule hears a run's end too).
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.run_ended.completed,focus_session.closed.completed",
       "fact:focus_session.slot_answered.completed",
       [
         "fact:focus_session.slot_asked.completed",
@@ -291,6 +322,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:proposal.created.completed",
       "focus_session",
       "playbook_run",
       "proposal",
@@ -386,8 +418,13 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -408,6 +445,7 @@ describe("the one list", () => {
           [BLOCKED_RUN_ASK_REACTION_ID, false],
           [ENDED_ASK_REACTION_ID, false],
           [ENDED_SESSION_MERGED_REACTION_ID, false],
+          ["builtin:proposal-joins-pod-care", false],
           ["builtin:stopped-run-needs-you", false],
         ])
     );
@@ -416,6 +454,10 @@ describe("the one list", () => {
     // Paused, the asks merged into another session's would never settle.
     expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
     expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
+    // Paused, a marked proposal would never get its session.
+    expect(await isReactionEnabled("builtin:proposal-joins-pod-care")).toBe(
       true
     );
     // Any other rule keeps its owner's pause.
@@ -431,8 +473,13 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -684,6 +731,11 @@ describe("the guards", () => {
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      // W1 S3: acts that replaced reactors which heard every close.
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
@@ -1059,17 +1111,15 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    // A reactable type no built-in hears (built-ins now hear both a session's
+    // close and a proposal's creation).
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
-    );
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
   });
 });

@@ -43,7 +43,8 @@ import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatDate,
   formatRelative,
@@ -147,7 +148,7 @@ export function SourcePage({
   });
   useReauthOnUnauthorized(status.error);
   const crumbs = (title: string) => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     ...(serviceCrumb ? [serviceCrumb] : []),
     { label: title },
   ];
@@ -155,7 +156,7 @@ export function SourcePage({
   if (status.isLoading) {
     return (
       <PageShell width="wide">
-        <PageSkeleton rows={4} label={navLabel("sources")} />
+        <PageSkeleton rows={4} label={navWord("sources")} />
       </PageShell>
     );
   }

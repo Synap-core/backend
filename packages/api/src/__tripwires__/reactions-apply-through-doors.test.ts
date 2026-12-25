@@ -93,6 +93,17 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
+  // W1 S3. Grade an ended run: a pg-boss job send, nothing written here.
+  "enqueueEndedRunGrade",
+  // Wake whoever waits on a session's news: the Waits door (`createWait`).
+  "bindSessionNewsWakes",
+  // The closing report: the session document's section door.
+  "writeClosingReport",
+  // The goal loop: the session start, notification and capture-graph doors.
+  "runGoalLoopFor",
+  // A proposal's late session: the insert door's own second step, which
+  // writes only a row still marked and unbound.
+  "bindPendingProposalSession",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];

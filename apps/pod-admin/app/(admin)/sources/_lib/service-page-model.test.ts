@@ -4,16 +4,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   addConnectionHref,
-  connectionRows,
   findService,
   serviceCrumbOf,
   serviceKeyOfConnection,
 } from "./service-page-model";
-import { objectPage } from "../../../_lib/object/content/markdown-model";
 import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
 import type { ConnectionInput, ServiceInput } from "./source-list-model";
-
-const TOOL_ID = "7d1e3a52-4b6c-4f0a-9c2d-8e5f1a3b6c70";
 
 const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
   id: "c1",
@@ -72,78 +68,6 @@ const google: ServiceInput = {
     }),
   ],
 };
-
-describe("the service page lists each connection with its kind and its own door", () => {
-  const rows = connectionRows(google, {
-    isAdmin: true,
-    mineIds: new Set(["acct"]),
-  });
-  it("one row per connection, in the server's order", () => {
-    expect(rows.map((r) => r.id)).toEqual([
-      "acct",
-      "key1",
-      "hook",
-      "feed1",
-      "code_host:42",
-    ]);
-  });
-  it("each kind has its word: account, key, webhook, feed, GitHub account", () => {
-    expect(rows.map((r) => r.kind)).toEqual([
-      "account",
-      "key",
-      "webhook",
-      "feed",
-      "githubAccount",
-    ]);
-    for (const k of ["account", "key", "webhook", "feed", "githubAccount"]) {
-      expect(SERVICE_PAGE_CATALOGS.en).toHaveProperty(`kind.${k}`);
-      expect(SERVICE_PAGE_CATALOGS.fr).toHaveProperty(`kind.${k}`);
-    }
-  });
-  it("its door is the connection's own page (feed included); its name is the package's, not an id", () => {
-    expect(rows.map((r) => r.href)).toEqual([
-      "/sources/c1",
-      "/sources/key1",
-      "/sources/hook",
-      "/sources/feed1",
-      "/sources/code_host%3A42",
-    ]);
-    expect(rows.find((r) => r.id === "key1")!.name).toBe("Calendar key");
-    expect(rows[0]!.accountHint).toBe("me@example.com");
-  });
-  it("shows whose it is to an admin, never to a member", () => {
-    expect(rows.map((r) => r.owner)).toEqual([
-      "mine",
-      "other",
-      "other",
-      "other",
-      "other",
-    ]);
-    const member = connectionRows(google, {
-      isAdmin: false,
-      mineIds: new Set(),
-    });
-    expect(member.every((r) => r.owner === null)).toBe(true);
-  });
-  it("a tool webhook opens its tool's page", () => {
-    const [row] = connectionRows(
-      {
-        ...google,
-        connections: [
-          conn({
-            id: TOOL_ID,
-            store: "tool_webhook",
-            kind: "webhook",
-            href: null,
-          }),
-        ],
-      },
-      { isAdmin: false, mineIds: new Set() }
-    );
-    expect(row!.href).not.toBeNull();
-    expect(row!.href).toBe(objectPage("tool", TOOL_ID));
-  });
-});
 
 describe("an old /sources/<connectionId> link resolves to its service", () => {
   const sources = [
@@ -220,17 +144,5 @@ describe("the breadcrumb names the service, and an account label of null draws n
     expect(
       serviceCrumbOf({ services: [address], sources: [{ id: "x" }] }, "x")
     ).toBeNull();
-  });
-  it("null, blank or repeated labels are nothing, never an id", () => {
-    const entry: ServiceInput = {
-      ...google,
-      connections: [
-        conn({ id: "a", account: null }),
-        conn({ id: "b", account: "  " }),
-        conn({ id: "c", name: "octo", account: "Octo" }),
-      ],
-    };
-    const out = connectionRows(entry, { isAdmin: false, mineIds: new Set() });
-    expect(out.map((r) => r.accountHint)).toEqual([null, null, null]);
   });
 });

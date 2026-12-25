@@ -9,7 +9,8 @@
  */
 
 import { useParams } from "next/navigation";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
 import { parseVia } from "../../_lib/app-inventory";
 import { appFailure } from "../../_lib/app-object-parts";
@@ -18,7 +19,9 @@ import { McpAppObject } from "../../_lib/mcp-app-object";
 import { SignInAppObject } from "../../_lib/sign-in-app-object";
 
 const FRAME = consoleFrame({
-  label: navLabel("apps"),
+  get label() {
+    return navWord("apps");
+  },
   href: navHref("apps"),
 });
 

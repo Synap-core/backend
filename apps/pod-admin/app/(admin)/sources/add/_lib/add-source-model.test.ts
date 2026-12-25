@@ -1101,3 +1101,42 @@ describe("Follow events", () => {
     expect(stepPosition("follow")).toEqual({ n: 2, total: 3 });
   });
 });
+
+describe("one record kind (?intake=record.<kind>)", () => {
+  const tools = [
+    offer({ key: "tunes", intakes: ["record"], recordKinds: ["playlist"] }),
+    offer({ key: "books", intakes: ["record"], recordKinds: ["book"] }),
+    offer({ key: "slack", intakes: ["message"], recordKinds: [] }),
+  ];
+  it("keeps the whole key, from the link and through the steps", () => {
+    const flow = readFlow(q("intake=record.playlist"), admin);
+    expect(flow.intent).toBe("record.playlist");
+    const door = offerDoor(
+      offer({
+        key: "tunes",
+        state: "installed",
+        connect: "broker",
+        providerId: "tunes",
+      }),
+      flow.intent
+    );
+    const href = "href" in door ? door.href : "";
+    expect(href).toContain("intent=record.playlist");
+    expect(readFlow(q(href.split("?")[1]!), admin).intent).toBe(
+      "record.playlist"
+    );
+  });
+  it("drops a key that names no kind", () => {
+    expect(readFlow(q("intake=record."), admin).intent).toBeNull();
+  });
+  it("shows only the tools that bring the kind", () => {
+    expect(
+      gridTools(tools, { intake: "record.playlist", query: "" }).map(
+        (o) => o.key
+      )
+    ).toEqual(["tunes"]);
+  });
+  it("opens the Sources list on the type, which is all it filters by", () => {
+    expect(sourcesOfIntake("record.playlist")).toBe("/sources?kind=record");
+  });
+});

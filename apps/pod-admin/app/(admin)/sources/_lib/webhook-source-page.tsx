@@ -29,7 +29,8 @@ import {
   addToast,
 } from "@heroui/react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../components/side-nav-role";
@@ -254,7 +255,7 @@ export function WebhookSourcePage({
             />
           ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],

@@ -49,6 +49,7 @@ import {
   drawnRecordCap,
   ownContentWeight,
   recordsOverCap,
+  isInNote,
   reviewExtractedRecord,
   recordsPastSectionLimit,
   sourceText,
@@ -831,8 +832,9 @@ export async function deepStructureImportItems(
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
     // The model's project pick counts only when it names a project the
-    // import sent it (never an invented id) that spans the note's space
-    // (never a project of another space, finding d6f57783).
+    // import sent it (never an invented id), the note itself names it, and it
+    // spans the note's space (never a project of another space, finding
+    // d6f57783). The records drawn from the note take the note's placement.
     const spaceHome = resolveItemHome(
       items[i],
       opts.runWorkspaceId ? {} : { ...(res ?? {}), targetProjectId: null },
@@ -841,7 +843,8 @@ export async function deepStructureImportItems(
     const projectPick = fitProjectPick(
       res?.targetProjectId,
       spaceHome.targetWorkspaceId ?? opts.runWorkspaceId ?? null,
-      opts.availableProjects
+      opts.availableProjects,
+      items[i]
     );
     const itemHome: ItemHome = projectPick
       ? { ...spaceHome, projectId: projectPick }
@@ -1025,19 +1028,18 @@ export async function deepStructureImportItems(
         ]++;
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
+        // What is said of one part of a long note is not the note's
+        // description (`summarisesNote`).
         if (
           verdict.dropReason === "restates-note" &&
+          verdict.summarisesNote &&
           srcRef &&
           verdict.description
-        )
+        ) {
           describeSourceNote(operations, srcRef, verdict.description);
-        // The note took the stand-in's description: said on the note's card.
-        if (
-          verdict.dropReason === "restates-note" &&
-          srcRef &&
-          verdict.description
-        )
+          // The note took the stand-in's description: said on its card.
           addImportChange(changedBy, srcRef, "restatement-folded");
+        }
         continue;
       }
       // A copy was taken OUT only when the record does not end up quoting the
@@ -1112,13 +1114,16 @@ export async function deepStructureImportItems(
       // prose at all.
       // A body or description that copies its source note was taken out by
       // the verdict (`content` may then be the verified passage, rule 7).
+      // Out of a note made here, only the note's own words become a body.
+      const mayBeBody = (text: string) => !srcRef || isInNote(text, source);
       const longBody =
         verdict.content !== undefined
           ? verdict.content
-          : titleIsBody
+          : titleIsBody && mayBeBody(rawTitle)
             ? rawTitle
             : verdict.description !== undefined &&
-                shouldMaterializeAsDocument(verdict.description)
+                shouldMaterializeAsDocument(verdict.description) &&
+                mayBeBody(verdict.description)
               ? verdict.description
               : undefined;
       const shortDescription =
@@ -1206,8 +1211,9 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
-      // A record made with no body is hollow (rule 7), a link aside.
-      if (!longBody && !verdict.urlKey) {
+      // A record made with no passage of its note as body is hollow (rule 7),
+      // a link aside.
+      if (!(longBody && isInNote(longBody, source)) && !verdict.urlKey) {
         extractedWithoutExcerpt++;
         if (verdict.excerptRejected) extractedExcerptRejected++;
       }

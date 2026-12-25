@@ -276,7 +276,7 @@ export function assessNodeRetrySafety(
       // but `addOutput` is an unconditional read-modify-APPEND onto
       // `focus_sessions.expected_outputs` — a retry appends a duplicate row.
       // A grade is an ATTEMPT row (`session_evaluations`), counted against the
-      // criterion's retry bound and its escalation: a retry records a second
+      // criterion's retry bound: a retry records a second
       // attempt for the same fact. Completing an outcome is idempotent (a done
       // slot stays done; a claim re-claims) and stays retry-safe.
       if (

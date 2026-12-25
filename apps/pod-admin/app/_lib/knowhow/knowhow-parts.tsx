@@ -11,6 +11,8 @@
  * the row's one state mark (a pill); Must is a strength, an outlined word in
  * its second line beside the date it stops; "On" and "Guidance" are never
  * drawn. These rows live here so any surface naming know-how draws it alike.
+ * A surface that reads them from one agent's side (its Knows tab) adds only
+ * what it knows: `notes` on the line, a `status` of that agent's, a door.
  */
 
 import { Button } from "@heroui/react";
@@ -63,28 +65,50 @@ function mark(kind: StatusKind, label: string) {
   return { kind, label };
 }
 
+/** What a surface adds to a row; a Know-how list adds nothing. */
+interface RowExtras {
+  /** More on the quiet line, after what the object says itself. */
+  notes?: ReadonlyArray<string | null>;
+  /** This reader's own exception; it wins over the object's state mark. */
+  status?: { kind: StatusKind; label: string };
+}
+
 /** One skill, as every Know-how list draws it. */
 export function SkillLine({
   row,
   where,
   href,
-}: {
-  row: KnowhowSkillRow;
+  notes = [],
+  status,
+  actions,
+}: RowExtras & {
+  row: Pick<KnowhowSkillRow, "id" | "name" | "on"> & {
+    /** Null: how it reaches is not said (it does not, or `notes` says it). */
+    reach: { how: "every-turn" | "fits"; when: string | null } | null;
+  };
   where: string;
-  href: string;
+  href: string | null;
+  /** A door of its own at the row's end. */
+  actions?: ReactNode;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
-  const reach =
-    row.reach.how === "every-turn" ? t("reach.always") : t("reach.fits");
+  const reach = !row.reach
+    ? null
+    : row.reach.how === "every-turn"
+      ? t("reach.always")
+      : t("reach.fits");
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
         Icon={SkillIcon}
         primary={row.name}
-        secondary={[where, reach, row.reach.when].filter(Boolean).join(" · ")}
-        status={row.on ? undefined : mark("stale", t("mark.off"))}
-        onSelect={() => router.push(href)}
+        secondary={[where, reach, row.reach?.when, ...notes]
+          .filter(Boolean)
+          .join(" · ")}
+        status={status ?? (row.on ? undefined : mark("stale", t("mark.off")))}
+        onSelect={href ? () => router.push(href) : undefined}
+        actions={actions}
         wrap
       />
     </div>
@@ -113,10 +137,15 @@ export function RuleLine({
   skillOff = false,
   renewable = false,
   actions,
-}: {
-  rule: RuleRow;
+  notes = [],
+  status,
+}: RowExtras & {
+  rule: Pick<
+    RuleRow,
+    "id" | "name" | "workspaceId" | "approved" | "draft" | "until" | "strength"
+  >;
   where: string;
-  href: string;
+  href: string | null;
   /** It joins a skill that is off (`ruleSkillIsOff`). */
   skillOff?: boolean;
   /** The viewer may renew it (a pod admin): an ended rule offers Renew. */
@@ -130,6 +159,7 @@ export function RuleLine({
   const line = [
     where,
     rule.until ? t("mark.until", { date: formatDate(rule.until) }) : null,
+    ...notes,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -153,7 +183,8 @@ export function RuleLine({
           )
         }
         status={
-          m === "ended"
+          status ??
+          (m === "ended"
             ? mark("stale", t("mark.ended"))
             : m === "off"
               ? mark("stale", t("mark.off"))
@@ -161,9 +192,9 @@ export function RuleLine({
                 ? mark("unknown", t("mark.draft"))
                 : m === "skill-off"
                   ? mark("stale", t("mark.skillOff"))
-                  : undefined
+                  : undefined)
         }
-        onSelect={() => router.push(href)}
+        onSelect={href ? () => router.push(href) : undefined}
         actions={
           renew || actions ? (
             <span className="flex items-center gap-1">

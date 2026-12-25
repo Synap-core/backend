@@ -73,6 +73,7 @@ import {
   sessionDocumentReadableWhere,
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import type { EntityConnection } from "./entity-connections.js";
@@ -500,12 +501,20 @@ export function hydrationScopeWhere(
     // `projectTracks`): it has no workspace of its own. So the floor is the
     // `project` case above, applied through the FK — a track hydrates iff its
     // project would. Owner-aware for the same reason (a personal project's
-    // tracks are personal).
+    // tracks are personal). AND the calling key's grant on goals: the graph's
+    // door asks for other subjects, never for this one.
     case "track":
-      return drizzleSql`${projectTracks.projectId} IN (SELECT ${projects.id} FROM ${projects} WHERE ${and(
-        ownerPrivateVisibleWhere(projects.workspaceId, projects.userId, userId),
-        lensNarrowing(projects.workspaceId, workspaceId)
-      )})`;
+      return and(
+        drizzleSql`${projectTracks.projectId} IN (SELECT ${projects.id} FROM ${projects} WHERE ${and(
+          ownerPrivateVisibleWhere(
+            projects.workspaceId,
+            projects.userId,
+            userId
+          ),
+          lensNarrowing(projects.workspaceId, workspaceId)
+        )})`,
+        grantReadPredicate(projectTracks)
+      );
     // The temporal fold's proposal floor (lens OR authored by this user) — a
     // proposal registered `podGlobalConfig` (no human-owner column yet).
     case "proposal":

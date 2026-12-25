@@ -9,7 +9,8 @@
  *
  * WHY ON THE CLOSE EVENT, not in the sweep: every way a run ends goes through
  * `completeFocusSession`, which owes one durable `focus_session.closed` fact.
- * The reactor only checks the row and enqueues; the judge runs in a job.
+ * The rule heard on it (`builtin:ended-run-is-graded`) only checks the row
+ * and enqueues; the judge runs in a job.
  *
  * WHICH RUNS ({@link gradableRun}): a `run` session that closed `closed`,
  * whose last playbook run was claimed and `completed`, and that the pod ran
@@ -34,20 +35,15 @@
  * unavailable (an outage, no credits), the outcome is `retryable`: the run is
  * not used up, and a later batch (`old-run-batch.ts`) may claim it.
  *
- * Through the ONE evaluation door, with no `escalate`: it hands the person
- * nothing. The run is already closed, so no gate resumes and no step advances.
+ * Through the ONE evaluation door, which hands the person nothing. The run is already closed, so no gate resumes and no step advances.
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
+import { factJobId, getBoss } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
 } from "@synap/jobs/workers/ended-run-grade-worker.js";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
 import {
   ENDED_RUN_GRADE_METADATA_KEY,
@@ -148,29 +144,27 @@ export async function gradeEndedRun({
   return grade;
 }
 
-export const endedRunGradeReactor: Reactor = {
-  id: "ended-run-grade",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_CLOSE_ACTION &&
-    !!payload.subjectId,
-  async handler(payload, { boss }) {
-    const sessionId = payload.subjectId;
-    // Read here too, so the many closes that are no such run queue no job.
-    if (!sessionId || !(await gradableRun(sessionId))) return;
-    await boss.send(
-      ENDED_RUN_GRADE_QUEUE,
-      { sessionId } satisfies EndedRunGradeJobData,
-      { retryLimit: 3, retryDelay: 60 }
-    );
-  },
-};
-
-let registered = false;
-
-/** Register the reactor. Called by apps/api's side-effect-reactors starter, in every role. */
-export function registerEndedRunGradeReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(endedRunGradeReactor);
+/**
+ * Queue the grading of this ended run, when it is one to grade (the
+ * `builtin:ended-run-is-graded` rule, `services/reactions/grade-ended-run-effect.ts`).
+ * Read here too, so the many closes that are no such run queue no job. The
+ * job id comes from the close fact, so a second delivery queues no second job.
+ */
+export async function enqueueEndedRunGrade(
+  sessionId: string,
+  factId: string
+): Promise<boolean> {
+  if (!(await gradableRun(sessionId))) return false;
+  await getBoss().send(
+    ENDED_RUN_GRADE_QUEUE,
+    { sessionId } satisfies EndedRunGradeJobData,
+    {
+      id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
+      retryLimit: 3,
+      retryDelay: 60,
+    }
+  );
+  return true;
 }
+
+const ENDED_RUN_GRADED_RULE_ID = "builtin:ended-run-is-graded";

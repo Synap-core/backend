@@ -33,6 +33,14 @@ export const en = {
   "notFound.body": "It was removed, or it belongs to another member.",
   "notFound.back": "Back to Sources",
   "more.label": "More actions",
+  "row.label": "Connections",
+  "row.add": "Add another",
+  "row.addOpen": "Add another {service}",
+  "row.empty": "Connect {service}",
+  "row.emptyAny": "Connect an account",
+  "row.loading": "Reading the connections",
+  "row.failed": "Couldn’t read the connections.",
+  "row.partial": "Some connections couldn’t be read.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -63,6 +71,14 @@ export const fr: Catalog<typeof en> = {
   "notFound.body": "Elle a été retirée, ou elle appartient à un autre membre.",
   "notFound.back": "Retour aux sources",
   "more.label": "Autres actions",
+  "row.label": "Connexions",
+  "row.add": "En ajouter une",
+  "row.addOpen": "Ajouter un autre compte {service}",
+  "row.empty": "Connecter {service}",
+  "row.emptyAny": "Connecter un compte",
+  "row.loading": "Lecture des connexions",
+  "row.failed": "Impossible de lire les connexions.",
+  "row.partial": "Certaines connexions n’ont pas pu être lues.",
 };
 
 export const CONNECTION_CATALOGS = { en, fr };
