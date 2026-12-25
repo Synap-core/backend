@@ -9,7 +9,7 @@
  *
  * Acts are the named actions of `record-actions.ts` and `role-answers.ts`.
  */
-import type { GateWriteDoor } from "@synap/governance-policy";
+import type { GovernedWriteDoor } from "@synap/governance-policy";
 import type { SeatAct } from "@synap/database";
 import type { RecordAction } from "./record-actions.js";
 
@@ -20,10 +20,14 @@ export type RecordDoorAct =
   /** Delete for good: no trash. A pod admin's alone. */
   | "record.purge";
 
-/** What each governed act on a record asks for. Complete by type. */
+/**
+ * What each governed act on a record asks for. Complete by type: those that
+ * pass the gate, and those that file their request themselves (a capture, an
+ * import, a merge).
+ */
 export const GATED_RECORD_ACTS: Readonly<
   Record<
-    Extract<GateWriteDoor, `entity/${string}` | `facet/${string}`>,
+    Extract<GovernedWriteDoor, `entity/${string}` | `facet/${string}`>,
     readonly RecordDoorAct[]
   >
 > = {

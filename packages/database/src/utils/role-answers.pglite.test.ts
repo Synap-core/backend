@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import {
-  GATE_WRITE_DOORS,
+  GOVERNED_WRITE_DOORS,
   requiredPermissionFor,
 } from "@synap/governance-policy";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
@@ -99,8 +99,11 @@ beforeEach(async () => {
     );
 }, 60_000);
 
-/** Every governed write on a record, as the gate files it. */
-const WRITES = Object.keys(GATE_WRITE_DOORS)
+/**
+ * Every governed write on a record: through the gate, or (a capture, an
+ * import, a merge) filed by its own door.
+ */
+const WRITES = Object.keys(GOVERNED_WRITE_DOORS)
   .filter((key) => /^(entity|facet)\//.test(key))
   .map((key) => {
     const [subjectType, action] = key.split("/") as [string, string];

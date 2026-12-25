@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { GATE_WRITE_DOORS } from "@synap/governance-policy";
+import { GOVERNED_WRITE_DOORS } from "@synap/governance-policy";
 import {
   GATED_RECORD_ACTS,
   NOT_A_RECORD,
@@ -102,9 +102,9 @@ describe("the doors of a record", () => {
     }
   });
 
-  it("the governed acts on a record are the gate's own", () => {
+  it("the governed acts on a record are the governance policy's own", () => {
     expect(Object.keys(GATED_RECORD_ACTS).sort()).toEqual(
-      Object.keys(GATE_WRITE_DOORS)
+      Object.keys(GOVERNED_WRITE_DOORS)
         .filter((key) => /^(entity|facet)\//.test(key))
         .sort()
     );
