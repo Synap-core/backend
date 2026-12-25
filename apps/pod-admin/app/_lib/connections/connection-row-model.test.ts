@@ -6,6 +6,9 @@ const card = {
   provider: "spotify",
   kind: "account" as const,
   name: "Spotify",
+  store: "connection",
+  ownerName: "Ada",
+  ownedByCaller: true,
   account: "me@x.test",
   state: "live" as const,
 };

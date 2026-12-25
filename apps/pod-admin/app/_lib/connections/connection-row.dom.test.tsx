@@ -60,6 +60,9 @@ const account = (id: string, label: string) => ({
   provider: "spotify",
   kind: "account" as const,
   name: "Spotify",
+  store: "connection",
+  ownerName: "Ada",
+  ownedByCaller: true,
   account: label,
   state: "live" as const,
 });
