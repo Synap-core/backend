@@ -516,7 +516,7 @@ export async function reconcileLiveConnections(
     await syncNangoConnectionsToRegistry(capabilityId, userId, list);
   }
   if (resolved.ok) {
-    await applyConnectionReplacements(resolved.broker, userId, list);
+    
   }
   return { ok: true, capabilities: capabilityIds.size };
 }
