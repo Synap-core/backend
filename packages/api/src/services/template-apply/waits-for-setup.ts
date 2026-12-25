@@ -56,7 +56,7 @@ export const approvalLeftBy = (
 ): boolean =>
   Object.values(post ?? {})
     .flat()
-    .some((item) => (item as AppliedItem | null)?.status === "proposed");
+    .some((item) => (item as AppliedItem | null)?.status === "never");
 
 /**
  * Is setup ALL that `slug` still needs on this space? Null for anything else:

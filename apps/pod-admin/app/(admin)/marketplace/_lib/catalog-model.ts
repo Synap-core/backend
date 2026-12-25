@@ -204,7 +204,7 @@ function describeTemplate(result: Bag): InstallSummary {
         "stale"
       ),
       waitsForSetup,
-      waitsForApproval: result.waitsForApproval === true,
+      waitsForApproval: false,
       workspaceId,
     };
   }

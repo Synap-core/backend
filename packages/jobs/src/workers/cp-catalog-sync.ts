@@ -279,7 +279,9 @@ export function describeCatalogSources(
  */
 export async function officialCatalogToAsk(): Promise<string | null> {
   if (officialCatalogEnvOff()) return null;
-  const [official] = await catalogSources();
+  const [official] = await catalogSources().catch(() =>
+    describeCatalogSources(null)
+  );
   return official?.enabled ? official.url.replace(/\/+$/, "") : null;
 }
 
