@@ -14787,7 +14787,11 @@ export type ProposalFieldDrift = "changed_since" | "unchanged" | "unknown";
  * two can never contradict each other.
  */
 export interface ProposalRemoval {
-	/** The removed object's display name, when resolved. */
+	/**
+	 * The removed object's name as it is now, read for this viewer. Absent when
+	 * it cannot be read, or when the request does not delete its own target:
+	 * nobody should approve it from this card.
+	 */
 	name?: string;
 	/** Object-kind token: the entity's profile slug, else the target type. */
 	kind: string;
@@ -38977,11 +38981,18 @@ export interface ReimportSummary {
 	deletedInPod: number;
 	/** Imported before under this root, absent from this run: never deleted. */
 	missing: number;
+	/**
+	 * Records an earlier run drew out of a file this run read again, neither
+	 * linked nor drawn again: never deleted.
+	 */
+	noLongerDrawn: number;
 	rows: {
 		changed: ReimportChangedRow[];
 		deletedInPod: ReimportRow[];
 		missing: ReimportRow[];
 		moved: ReimportMovedRow[];
+		/** `path`: the file the record was drawn from. */
+		noLongerDrawn: ReimportRow[];
 	};
 }
 export interface ImportIdentityDecision {
@@ -49826,7 +49837,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 					errorMessage: string | null;
 					id: string;
-					outputSummary: Record<string, unknown> | null;
+					outputSummary: null;
 					pathTaken: RunPathTaken | null;
 					replayOf: string | null;
 					startedAt: Date;
