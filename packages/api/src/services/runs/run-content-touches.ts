@@ -36,7 +36,21 @@ import {
 } from "@synap/jobs/utils/run-error-shown.js";
 
 /** The tables a reader's right to a record is asked in. */
-export const RECORD_TABLES = [
+export type RecordTable =
+  | typeof entities
+  | typeof entityFacets
+  | typeof documents
+  | typeof channels
+  | typeof proposals
+  | typeof focusSessions
+  | typeof playbookRuns
+  | typeof automationRuns
+  | typeof projects
+  | typeof projectTracks
+  | typeof views
+  | typeof relations
+  | typeof links;
+export const RECORD_TABLES: readonly RecordTable[] = [
   entities,
   entityFacets,
   documents,
@@ -50,8 +64,7 @@ export const RECORD_TABLES = [
   views,
   relations,
   links,
-] as const;
-export type RecordTable = (typeof RECORD_TABLES)[number];
+];
 
 /** A record that must exist and be readable. */
 export interface Needed {
