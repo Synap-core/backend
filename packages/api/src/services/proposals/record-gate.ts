@@ -18,8 +18,11 @@
  * field that points at another record holds its id, never its content.
  *
  * A record that no longer exists cannot be shown to be readable, so what a
- * request copied from it is withheld from everybody. It can still be
- * rejected: there is no record left to protect by keeping it waiting.
+ * request copied from it is withheld, except from the people whose own history
+ * it is: who decided the request, and who it was made by or for (a person,
+ * never an agent or a limited key). A deleted record's owner still reads it by
+ * the record rule. Such a request can still be rejected: there is no record
+ * left to protect by keeping it waiting.
  */
 import { TRPCError } from "@trpc/server";
 import {
@@ -29,8 +32,11 @@ import {
   entities,
   entityFacets,
   eq,
+  getActingAgentUserId,
+  getRequestGrant,
   getWorkspaceMembership,
   inArray,
+  isFullAccessGrant,
   or,
   proposals,
   workspaceMembers,
@@ -119,27 +125,71 @@ export async function recordGate<R extends RecordRequestRow>(
   rows: readonly R[],
   userId: string
 ): Promise<RecordGate<R>> {
-  return gateBy(
+  // As for sessions (`sessionDecidableWhere`): to a person, a record their own
+  // agent holds is theirs. Never through an agent.
+  const readable = getActingAgentUserId()
+    ? entityReadVisibleWhere(userId)
+    : or(
+        entityReadVisibleWhere(userId),
+        drizzleSql`exists (select 1 from users oa where oa.id = ${entities.userId}
+          and oa.user_type = 'agent' and oa.created_by_user_id = ${userId})`
+      );
+  const gate = await gateBy(
     rows,
-    and(
-      entityReadVisibleWhere(userId),
-      grantReadPredicate(entities, userId)
-    ) as SQL
+    and(readable, grantReadPredicate(entities, userId)) as SQL
   );
+  for (const id of await ownHistory(gate.gone, userId)) {
+    for (const row of gate.gone) if (row.id === id) gate.withheld.delete(row);
+  }
+  return gate;
+}
+
+/** Of requests about records that are gone, those that are `userId`'s own history. */
+async function ownHistory(
+  gone: ReadonlySet<RecordRequestRow>,
+  userId: string
+): Promise<Set<string>> {
+  const ids = [...gone].flatMap((r) => (r.id ? [r.id] : []));
+  const grant = getRequestGrant();
+  if (
+    ids.length === 0 ||
+    getActingAgentUserId() ||
+    (grant && !isFullAccessGrant(grant))
+  ) {
+    return new Set();
+  }
+  const rows = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.id, ids),
+        or(
+          eq(proposals.reviewedBy, userId),
+          eq(proposals.subjectUserId, userId),
+          eq(proposals.proposedByUserId, userId),
+          eq(proposals.createdBy, userId),
+          drizzleSql`${proposals.data} ->> 'sourceId' = ${userId}`
+        ),
+        drizzleSql`not exists (select 1 from users au where au.id = ${userId} and au.user_type = 'agent')`
+      )
+    );
+  return new Set(rows.map((r) => r.id));
 }
 
 async function gateBy<R extends RecordRequestRow>(
   rows: readonly R[],
   readableWhere: SQL
-): Promise<RecordGate<R>> {
+): Promise<RecordGate<R> & { gone: Set<R> }> {
+  const gone = new Set<R>();
   const withheld = new Set<R>();
   const undecidable = new Set<R>();
   const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
   const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
-  if (ids.length === 0) return { withheld, undecidable };
+  if (ids.length === 0) return { withheld, undecidable, gone };
   const [existing, readable] = await Promise.all([
     db
-      .select({ id: entities.id })
+      .select({ id: entities.id, deletedAt: entities.deletedAt })
       .from(entities)
       .where(inArray(entities.id, ids)),
     db
@@ -148,11 +198,16 @@ async function gateBy<R extends RecordRequestRow>(
       .where(and(inArray(entities.id, ids), readableWhere)),
   ]);
   const exists = new Set(existing.map((r) => r.id));
+  const live = new Set(existing.filter((r) => !r.deletedAt).map((r) => r.id));
   const mayRead = new Set(readable.map((r) => r.id));
   for (const [row, rowIds] of named) {
-    if ([...rowIds].some((id) => exists.has(id) && !mayRead.has(id))) {
+    const unread = [...rowIds].filter(
+      (id) => exists.has(id) && !mayRead.has(id)
+    );
+    if (unread.length > 0) {
       undecidable.add(row);
       withheld.add(row);
+      if (!unread.some((id) => live.has(id))) gone.add(row);
     } else if (
       changesARecord(row) &&
       row.targetId &&
@@ -160,9 +215,10 @@ async function gateBy<R extends RecordRequestRow>(
       !exists.has(row.targetId.toLowerCase())
     ) {
       withheld.add(row);
+      gone.add(row);
     }
   }
-  return { withheld, undecidable };
+  return { withheld, undecidable, gone };
 }
 
 /**

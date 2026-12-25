@@ -22,7 +22,31 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  queries: 0,
+  gateOff: false,
 }));
+
+// The queue as it was before the record rule: nothing withheld, no owner's
+// right. Only the "before and after" test turns it on.
+vi.mock("../../../services/proposals/record-gate.js", async (original) => {
+  const actual =
+    await original<
+      typeof import("../../../services/proposals/record-gate.js")
+    >();
+  const { drizzleSql } = await import("@synap/database");
+  const none = drizzleSql`false`;
+  return {
+    ...actual,
+    recordGate: (...args: Parameters<typeof actual.recordGate>) =>
+      h.gateOff
+        ? Promise.resolve({ withheld: new Set(), undecidable: new Set() })
+        : actual.recordGate(...args),
+    recordOwnerDecidesWhere: (userId: string) =>
+      h.gateOff ? none : actual.recordOwnerDecidesWhere(userId),
+    waitsWithNoOwnerForAdminWhere: (userId: string) =>
+      h.gateOff ? none : actual.waitsWithNoOwnerForAdminWhere(userId),
+  };
+});
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -31,7 +55,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema: schema as never });
+  const db = drizzle(client, {
+    schema: schema as never,
+    logger: { logQuery: () => void h.queries++ },
+  });
   // PGlite is one connection: a transaction body runs on the same handle.
   (db as unknown as { transaction: unknown }).transaction = async (
     fn: (tx: unknown) => Promise<unknown>
@@ -292,13 +319,45 @@ describe("somebody who may not read the record", () => {
     );
   });
 
-  it("what was copied from a record that is gone is shown to nobody, and can be rejected", async () => {
+  it("what was copied from a record that is gone stays with who made or decided the request", async () => {
+    for (const recordId of [randomUUID(), await record(LEFT)]) {
+      await q(`update entities set deleted_at = now() where id = $1`, [
+        recordId,
+      ]);
+      const id = await update(recordId);
+      await q(`update proposals set subject_user_id = $2 where id = $1`, [
+        id,
+        KEEPER,
+      ]);
+      const seenBy = async (viewer: string) =>
+        JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
+      expect(await seenBy(EDITOR)).toBe("true");
+      expect(
+        JSON.stringify(await as(EDITOR).get({ proposalId: id }))
+      ).not.toContain("Quillfeather");
+      // Made for them.
+      expect(await seenBy(KEEPER)).toBe("false");
+      // Decided by them; an agent that did is not a person.
+      for (const [who, hidden] of [
+        [EDITOR, "false"],
+        [AGENT, "true"],
+      ] as const) {
+        await q(`update proposals set reviewed_by = $2 where id = $1`, [
+          id,
+          who,
+        ]);
+        expect(await seenBy(who)).toBe(hidden);
+      }
+    }
+  });
+
+  it("a request about a record that is gone can be rejected, and is then theirs to read", async () => {
     const id = await update(randomUUID());
-    expect(
-      JSON.stringify(await as(EDITOR).get({ proposalId: id }))
-    ).not.toContain("Quillfeather");
     await as(EDITOR).reject({ proposalId: id });
     expect(await statusOf(id)).toBe("rejected");
+    expect(JSON.stringify(await as(EDITOR).get({ proposalId: id }))).toContain(
+      ASKED
+    );
   });
 });
 
@@ -435,4 +494,133 @@ describe("a pod admin", () => {
     expect(rows.map((r) => r.id)).not.toContain(owned);
     await expect(as(ADMIN).approve({ proposalId: orphan })).rejects.toThrow();
   });
+});
+
+describe("a long queue", () => {
+  const SOLO = randomUUID();
+  const S = randomUUID();
+  const files: Array<(i: number) => Promise<string>> = [
+    async () => {
+      const id = await record(SOLO);
+      return request(
+        "entity/update",
+        id,
+        { id, description: ASKED },
+        { space: S }
+      );
+    },
+    async () => {
+      const id = await record(SOLO, { space: S });
+      return request(
+        "facet/attach",
+        id,
+        { entityId: id, entityTitle: SECRET, profileSlug: "supplier" },
+        { space: S }
+      );
+    },
+    async (i) =>
+      request(
+        "entity/create",
+        randomUUID(),
+        { title: `New ${i}` },
+        { space: S }
+      ),
+    async () =>
+      request(
+        "relation/create",
+        randomUUID(),
+        {
+          sourceEntityId: await record(SOLO),
+          targetEntityId: await record(AGENT),
+          type: "related_to",
+        },
+        { space: S }
+      ),
+    async () => {
+      const id = await record(SOLO);
+      return request("entity/delete", id, { id }, { space: null });
+    },
+    // The record went after the request was filed for them.
+    async () => {
+      const gone = randomUUID();
+      return request("entity/update", gone, { id: gone }, { space: S });
+    },
+  ];
+  const everyPage = async () => {
+    const rows: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await as(SOLO).list({
+        status: "pending",
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      } as never)) as {
+        items: unknown[];
+        pagination: { nextCursor?: string };
+      };
+      rows.push(...page.items);
+      cursor = page.pagination.nextCursor;
+    } while (cursor);
+    return rows;
+  };
+  const fill = async (from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      const id = await files[i % files.length]!(i);
+      await q(
+        `update proposals set subject_user_id = $2, created_at = now() - ($3 || ' minutes')::interval where id = $1`,
+        [id, SOLO, String(i + 1)]
+      );
+    }
+  };
+  const counted = async (read: () => Promise<unknown>) => {
+    const before = h.queries;
+    await read();
+    return h.queries - before;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'solo@example.test', 'human')`,
+      [SOLO]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [SOLO]
+    );
+    await q(`update users set created_by_user_id = $2 where id = $1`, [
+      AGENT,
+      SOLO,
+    ]);
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'S', $2, '{}'::jsonb)`,
+      [S, SOLO]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), S, SOLO]
+    );
+  });
+
+  it("300 requests cost the same number of reads as 12, and nothing changes for who may read it all", async () => {
+    await fill(0, 12);
+    const queue = () =>
+      as(SOLO).groups({ status: "pending", classifyNeedsYou: true } as never);
+    const list = () =>
+      as(SOLO).list({ status: "pending", limit: 100 } as never);
+    const few = [await counted(queue), await counted(list)];
+    await fill(12, 300);
+    expect([await counted(queue), await counted(list)]).toEqual(few);
+
+    const after = await everyPage();
+    const groupsAfter = await queue();
+    h.gateOff = true;
+    try {
+      expect(after).toEqual(await everyPage());
+      expect(groupsAfter).toEqual(await queue());
+    } finally {
+      h.gateOff = false;
+    }
+    expect(after).toHaveLength(300);
+    expect(JSON.stringify(after)).not.toContain("a record you cannot open");
+  }, 120_000);
 });
