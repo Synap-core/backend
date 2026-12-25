@@ -82,6 +82,7 @@ import {
 } from "@synap/governance-policy";
 import { emitSideEffects } from "@synap/events";
 import { isRelationDependencyType } from "@synap-core/types/connections";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   resolveMaterializedEntityWorkspaceId,
   resolveMaterializedEntityHomeWorkspaceId,
@@ -210,11 +211,7 @@ export async function handleMaterialize(job: MaterializeJob): Promise<void> {
   ) {
     // The job is queued just before the yes is noted, so an early worker can
     // still read the request undecided: it looks again, and never writes.
-    if (
-      !lastTry &&
-      (proposal.status === ProposalStatus.PENDING ||
-        proposal.status === ProposalStatus.APPROVAL_FAILED)
-    ) {
+    if (!lastTry && isProposalUndecided(proposal.status)) {
       throw new Error("The request is not approved yet");
     }
     logger.error(
