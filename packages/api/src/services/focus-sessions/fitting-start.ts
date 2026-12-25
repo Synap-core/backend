@@ -306,7 +306,7 @@ export async function readFittingStart(input: {
       isTerminalLifecycleCategory(
         findLifecycleOption(lifecycle, status)?.category
       );
-    if (isEnd(current)) return null;
+    if (current) return null;
     const fit = fittingStage(stages, current, isEnd);
     if (!fit) return null;
     const since = await readPersonsStatus({
