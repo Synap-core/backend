@@ -29,12 +29,8 @@ import {
   workspaces,
 } from "@synap/database";
 import { canWrite, userPrincipal } from "../../access/door.js";
-import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
-import { grantReadPredicate } from "../../access/grant-read.js";
 import { isPodReadableWorkspace } from "../../routers/workspaces/helpers.js";
-import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
-import { userVisibleWhere } from "../../utils/user-visible-where.js";
 
 export interface DocumentHome {
   workspaceId: string | null;
@@ -51,48 +47,15 @@ interface Space {
   open: boolean;
 }
 
-/**
- * The space, as this caller may hear of it: its name only where the person and
- * the key may see it. The decision itself never depends on the name.
- */
-async function spaceOf(id: string, userId: string): Promise<Space | null> {
+async function spaceOf(id: string): Promise<Space | null> {
   const [row] = await db
-    .select({ settings: workspaces.settings })
+    .select({ name: workspaces.name, settings: workspaces.settings })
     .from(workspaces)
     .where(eq(workspaces.id, id))
     .limit(1);
-  if (!row) return null;
-  const [seen] = spacesWithinRequestGrant([id]).length
-    ? await db
-        .select({ name: workspaces.name })
-        .from(workspaces)
-        .where(
-          and(eq(workspaces.id, id), userVisibleWhere(workspaces.id, userId))
-        )
-        .limit(1)
-    : [];
-  return {
-    id,
-    name: seen?.name ?? "a space you cannot open",
-    open: isPodReadableWorkspace(row.settings),
-  };
-}
-
-/** The record's title, where the person and the key may read it. */
-async function titleFor(entityId: string, userId: string): Promise<string> {
-  const [row] = await db
-    .select({ title: entities.title })
-    .from(entities)
-    .where(
-      and(
-        eq(entities.id, entityId),
-        entityReadVisibleWhere(userId),
-        grantReadPredicate(entities, userId)
-      )
-    )
-    .limit(1);
-  if (!row) return "a record you cannot open";
-  return row.title?.trim() || "a record without a name";
+  return row
+    ? { id, name: row.name, open: isPodReadableWorkspace(row.settings) }
+    : null;
 }
 
 const readBy = (space: Space): string =>
@@ -155,12 +118,12 @@ async function readsFewer(other: Space, work: Space): Promise<boolean> {
  */
 async function narrowerSubject(
   subjectEntityId: string | null,
-  work: Space,
-  userId: string
+  work: Space
 ): Promise<{ title: string; space: Space | null } | null> {
   if (!subjectEntityId) return null;
   const [subject] = await db
     .select({
+      title: entities.title,
       workspaceId: entities.workspaceId,
       homeWorkspaceId: entities.homeWorkspaceId,
     })
@@ -168,14 +131,14 @@ async function narrowerSubject(
     .where(and(eq(entities.id, subjectEntityId), isNull(entities.deletedAt)))
     .limit(1);
   if (!subject) return null;
+  const title = subject.title?.trim() || "a record without a name";
   const kept = subject.workspaceId ?? subject.homeWorkspaceId;
-  const space = kept ? await spaceOf(kept, userId) : null;
-  if (space && (await readsFewer(space, work)))
-    return { title: await titleFor(subjectEntityId, userId), space };
+  const space = kept ? await spaceOf(kept) : null;
+  if (space && (await readsFewer(space, work))) return { title, space };
   // A pod-wide record in an open space: its owner reads it, or its home's
   // members, never everybody.
   return work.open && (!subject.workspaceId || !space)
-    ? { title: await titleFor(subjectEntityId, userId), space: null }
+    ? { title, space: null }
     : null;
 }
 
@@ -195,7 +158,7 @@ export async function documentHomeFor(args: {
     return { workspaceId: named ?? focus, fromSession: false };
   if (named === null) return { workspaceId: null, fromSession: false };
   const at = async (id: string | null): Promise<DocumentHome> => {
-    const space = id ? await spaceOf(id, userId) : null;
+    const space = id ? await spaceOf(id) : null;
     const said = space ? readBy(space) : id ? undefined : ALONE;
     return { workspaceId: id, fromSession: false, ...(said ? { said } : {}) };
   };
@@ -225,14 +188,12 @@ export async function documentHomeFor(args: {
             .limit(1)
         )[0]
       : undefined;
-  const work = session?.workspaceId
-    ? await spaceOf(session.workspaceId, userId)
-    : null;
+  const work = session?.workspaceId ? await spaceOf(session.workspaceId) : null;
   if (!session || !work) return at(focus);
 
   let home: Space = work;
   let why = "";
-  const subject = await narrowerSubject(session.subjectEntityId, work, userId);
+  const subject = await narrowerSubject(session.subjectEntityId, work);
   if (subject) {
     const reason = `it is about ${subject.title}, and ${
       work.open
