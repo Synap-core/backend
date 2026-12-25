@@ -122,3 +122,50 @@ export function readStoredIntent(settings: unknown): StoredSpaceIntent | null {
     helpers: strings(intent.helpers),
   };
 }
+
+/** The type slugs {@link intentChangeLines} may name. */
+export const intentSlugs = (
+  ...intents: Array<StoredSpaceIntent | null>
+): string[] => [
+  ...new Set(
+    intents.flatMap((i) =>
+      i ? [...(i.primary ? [i.primary] : []), ...i.produces, ...i.helpers] : []
+    )
+  ),
+];
+
+/**
+ * What an update's new intent means for the person, one line each: the update
+ * lists it, without a question. `nameOf` = the type's name as they read it.
+ * Never empty: a change none of the first lines names still gets one.
+ */
+export function intentChangeLines(
+  before: StoredSpaceIntent | null,
+  after: StoredSpaceIntent | null,
+  nameOf: (slug: string) => string
+): string[] {
+  const kept = "Your boards and records stay as they are";
+  const was = before?.primary ?? null;
+  const next = after?.primary ?? null;
+  const lines: string[] = [];
+  if (next && next !== was)
+    lines.push(
+      `This space becomes mainly about: ${nameOf(next)}${was ? `, not ${nameOf(was)}` : ""}. ${kept}`
+    );
+  else if (was && !next)
+    lines.push(`This space is no longer mainly about: ${nameOf(was)}. ${kept}`);
+  // An output that becomes a helper leaves the project's summary
+  // (`pillar-health.ts`, `indicatorOf`).
+  const demoted = (before?.produces ?? []).filter(
+    (slug) => !before!.helpers.includes(slug) && after?.helpers.includes(slug)
+  );
+  for (const slug of demoted)
+    lines.push(
+      `In a project's summary, ${nameOf(slug)} no longer counts as this space's result`
+    );
+  if (lines.length > 0) return lines;
+  if (after && before && after.label !== before.label)
+    return [`This space's work takes a new name: ${after.label}`];
+  const makes = (after?.produces ?? []).map(nameOf).join(", ");
+  return [`What this space produces: ${makes || "not said any more"}`];
+}

@@ -185,7 +185,12 @@ import {
   readTemplateNames,
   stampTemplateNames,
 } from "./template-names.js";
-import { projectTemplateIntent } from "./workspace-intent.js";
+import {
+  intentChangeLines,
+  intentSlugs,
+  projectTemplateIntent,
+  readStoredIntent,
+} from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
@@ -1660,15 +1665,34 @@ export async function reconcileWorkspaceFromDefinition(
       stableStringify(live[key] ?? null) !== stableStringify(value ?? null)
   );
   for (const [key, value] of settingsMoved) {
-    const label = `Space setting "${resolvePackageFieldLabel(key)}"`;
-    const to = Array.isArray(value)
-      ? value.join(", ")
-      : typeof value === "string"
-        ? value
-        : (value as WorkspaceSettings["intent"])?.label;
-    if (!mayChange(`${label}: ${to || "none"}`))
-      for (const k of Object.keys(settingsPatch))
-        delete (settingsPatch as Record<string, unknown>)[k];
+    let lines: string[];
+    if (key === "intent") {
+      const before = readStoredIntent(storedSettings);
+      const after = readStoredIntent({ intent: value });
+      // The type's own name here, which may be the person's, wins.
+      const types = await profileRepo.getBySlugsForWorkspace(
+        intentSlugs(before, after),
+        workspaceId
+      );
+      lines = intentChangeLines(
+        before,
+        after,
+        (slug) => types.get(slug)?.displayName || kindName(slug)
+      );
+    } else {
+      const to = Array.isArray(value)
+        ? value.join(", ")
+        : typeof value === "string"
+          ? value
+          : "none";
+      lines = [
+        `Space setting "${resolvePackageFieldLabel(key)}": ${to || "none"}`,
+      ];
+    }
+    for (const line of lines)
+      if (!mayChange(line))
+        for (const k of Object.keys(settingsPatch))
+          delete (settingsPatch as Record<string, unknown>)[k];
   }
   if (Object.keys(settingsPatch).length > 0 || identityKeys.length > 0) {
     report.settings.merged = [...Object.keys(settingsPatch), ...identityKeys];

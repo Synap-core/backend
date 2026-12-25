@@ -18,7 +18,9 @@
  *      served by a control plane that stripped the field (pre-b3243b4d)
  *      keeps it; only an IDENTITY CHANGE (another template now owns the
  *      space and declares none) retires it (null → the read infers again);
- *  (5) a malformed intent writes nothing half-shaped.
+ *  (5) a malformed intent writes nothing half-shaped;
+ *  (6) an update that changes it says what changes for the person, before
+ *      their yes, with the type names they gave.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 
@@ -58,7 +60,11 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { createWorkspaceFromDefinition } from "./create-workspace-from-definition.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
-import { projectTemplateIntent } from "./workspace-intent.js";
+import {
+  intentChangeLines,
+  projectTemplateIntent,
+  type StoredSpaceIntent,
+} from "./workspace-intent.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -327,5 +333,98 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       produces: ["devplane_feature"],
       source: "template",
     });
+  });
+
+  it("(6) an update says the new main item in words, by the person's own type names", async () => {
+    const definition = (primary: string, helper?: string) => ({
+      workspaceName: "Shop floor",
+      profiles: ["six_app", "six_feature"].map((slug) => ({
+        slug,
+        displayName: slug === "six_app" ? "App" : "Feature",
+        entityScope: "workspace",
+        properties: [],
+      })),
+      intent: {
+        label: "Product",
+        primary,
+        produces: ["six_app", "six_feature"].map((profile) => ({
+          profile,
+          ...(profile === helper ? { as: "helper" } : {}),
+        })),
+      },
+    });
+    const { workspaceId } = await createWorkspaceFromDefinition({
+      definition: definition("six_feature") as never,
+      userId: USER,
+      createdBy: "provisioning",
+    });
+    await q(
+      `update profiles set display_name = 'Outil' where slug = 'six_app'`
+    );
+    const before = (await settingsOf(workspaceId)).intent;
+    const pass = (opts: { accepted?: "update"; dryRun?: boolean }) =>
+      reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: USER,
+        definition: definition("six_app", "six_feature") as never,
+        installedByPackage: "six",
+        ...opts,
+      });
+    const lines = [
+      "This space becomes mainly about: Outil, not Feature. Your boards and records stay as they are",
+      "In a project's summary, Feature no longer counts as this space's result",
+    ];
+    // A pod start: said as waiting, nothing written.
+    expect((await pass({})).waiting).toEqual(expect.arrayContaining(lines));
+    // The page, before the yes.
+    const shown = await pass({ accepted: "update", dryRun: true });
+    expect(shown.alsoChanged).toEqual(expect.arrayContaining(lines));
+    expect(shown.alsoChanged.join("\n")).not.toContain("Space setting");
+    expect((await settingsOf(workspaceId)).intent).toEqual(before);
+    // The yes writes it, and it is said once.
+    await pass({ accepted: "update" });
+    expect((await settingsOf(workspaceId)).intent).toMatchObject({
+      primary: "six_app",
+      helpers: ["six_feature"],
+    });
+    const again = await pass({ accepted: "update", dryRun: true });
+    expect(again.alsoChanged.join("\n")).not.toContain("mainly about");
+  });
+
+  it("(6b) every change of it gets a line", () => {
+    const said = (o: Partial<StoredSpaceIntent>): StoredSpaceIntent => ({
+      label: "Work",
+      produces: ["deal", "lead"],
+      primary: null,
+      helpers: [],
+      ...o,
+    });
+    const lines = (
+      a: StoredSpaceIntent | null,
+      b: StoredSpaceIntent | null
+    ): string[] =>
+      intentChangeLines(a, b, (s) => s[0]!.toUpperCase() + s.slice(1));
+    const kept = "Your boards and records stay as they are";
+
+    expect(lines(said({ primary: "deal" }), said({ primary: "lead" }))).toEqual(
+      [`This space becomes mainly about: Lead, not Deal. ${kept}`]
+    );
+    for (const none of [null, said({})])
+      expect(lines(none, said({ primary: "lead" }))).toEqual([
+        `This space becomes mainly about: Lead. ${kept}`,
+      ]);
+    for (const none of [null, said({})])
+      expect(lines(said({ primary: "deal" }), none)).toEqual([
+        `This space is no longer mainly about: Deal. ${kept}`,
+      ]);
+    expect(lines(said({}), said({ label: "Sales" }))).toEqual([
+      "This space's work takes a new name: Sales",
+    ]);
+    expect(lines(said({}), said({ produces: ["lead"] }))).toEqual([
+      "What this space produces: Lead",
+    ]);
+    expect(lines(said({}), null)).toEqual([
+      "What this space produces: not said any more",
+    ]);
   });
 });
