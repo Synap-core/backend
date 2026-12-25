@@ -25490,6 +25490,13 @@ export interface Context {
 	 */
 	freshAttention?: true;
 }
+/** A value the capture sent that the record does not hold. */
+export interface RefusedProperty {
+	key: string;
+	/** Word for word as it was sent. */
+	value: unknown;
+	why: string;
+}
 export interface PersistedCaptureResult {
 	messageId: string;
 	channelId: string;
@@ -25798,9 +25805,11 @@ export interface MaterializeEntityResult {
 	degradedFrom?: string;
 	/**
 	 * Set by callers that SALVAGE a validation failure by retrying the same
-	 * profile with properties dropped. Additive; absent on the happy path.
+	 * profile without the refused properties. Additive; absent on the happy path.
 	 */
 	propertiesDropped?: true;
+	/** Which ones, as they were sent, and why (`refused-properties.ts`). */
+	refusedProperties?: RefusedProperty[];
 	/**
 	 * Set when this op carried long-form `content` (a note body) that was NOT
 	 * applied because the create resolved to an EXISTING entity via strong-signal
@@ -51857,7 +51866,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -51922,7 +51932,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -51987,7 +51998,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -52692,15 +52704,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				mode: "ai" | "fallback";
 				profileSlug: string;
+				propertiesDropped?: true;
+				refusedProperties?: RefusedProperty[];
 				success: boolean;
 				title: string;
 			} | {
-				deduplicated?: undefined;
 				degradedFrom?: string | undefined;
 				entityId: string;
 				mode: "ai" | "fallback";
 				profileSlug: string;
-				propertiesDropped?: true | undefined;
+				propertiesDropped?: true;
+				refusedProperties?: RefusedProperty[];
 				success: boolean;
 				title: string;
 			};

@@ -16,6 +16,13 @@ import { TRPCError } from "@trpc/server";
 import { deriveGatePairFromOperations } from "@synap/governance-policy";
 import { assertCaptureProjectPinVisible } from "../services/capture-agent/resolve-capture-project.js";
 import { captureGraphMemberVerdict } from "../services/capture-agent/capture-graph-governance.js";
+import {
+  allLeftOut,
+  propertyRefusalOf,
+  refusedFields,
+  writeKeepingValid,
+  type RefusedProperty,
+} from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
 import type { Context } from "../context.js";
@@ -141,7 +148,6 @@ import {
   EntityUpsertService,
   reservedEntityKindReason,
   type EntityProvenance,
-  PropertyValidationError,
   workspaces,
   workspaceMembers,
   projects,
@@ -1121,20 +1127,29 @@ const captureBaseRouter = router({
         // Defensive: if the enrich fails (e.g. the matched entity isn't
         // writable by this caller), fall through to a normal create rather
         // than failing the capture.
+        const matched = identity.entity;
+        const nonEmptyProperties = Object.fromEntries(
+          Object.entries(properties).filter(
+            ([, v]) => v !== undefined && v !== null && v !== ""
+          )
+        );
+        let refused: RefusedProperty[] = [];
         try {
-          const nonEmptyProperties = Object.fromEntries(
-            Object.entries(properties).filter(
-              ([, v]) => v !== undefined && v !== null && v !== ""
-            )
-          );
           if (Object.keys(nonEmptyProperties).length > 0) {
-            await entitiesCaller.update({
-              id: identity.entity.id,
-              properties: nonEmptyProperties,
-              source: "user",
-            });
+            await writeKeepingValid(
+              nonEmptyProperties,
+              salvageProperties,
+              refused,
+              (kept) =>
+                entitiesCaller.update({
+                  id: matched.id,
+                  properties: kept,
+                  source: "user",
+                })
+            );
           }
         } catch (enrichErr) {
+          refused = allLeftOut(nonEmptyProperties, {}, enrichErr, refused);
           logger.warn(
             { userId, entityId: identity.entity.id, err: enrichErr },
             "Thought dedup enrich failed — returning matched entity unenriched"
@@ -1157,15 +1172,15 @@ const captureBaseRouter = router({
           // Additive: signals this capture merged into an existing entity
           // instead of creating a new one.
           deduplicated: true as const,
+          ...refusedFields(refused),
         };
       }
 
       const originalProfileSlug = profileSlug;
       // Additive provenance: degradedFrom set only when the final item fallback
-      // runs; propertiesDropped set only when the same-profile retry salvaged
-      // the typed profile by dropping its properties.
+      // runs; `refused` holds every value the record went without, and why.
       let degradedFrom: string | undefined;
-      let propertiesDropped: true | undefined;
+      let refused: RefusedProperty[] = [];
 
       let entityId: string;
       // Shared pin rule (R1/R3/R4): pod identity unpinned; process kinds use ambient.
@@ -1182,26 +1197,31 @@ const captureBaseRouter = router({
       };
       try {
         const pin = await pinFor(profileSlug);
-        const created = await entitiesCaller.create({
-          profileSlug,
-          title,
+        const created = await writeKeepingValid(
           properties,
-          documentId,
-          source: "user",
-          ...(pin.targetWorkspaceId
-            ? { targetWorkspaceId: pin.targetWorkspaceId }
-            : {}),
-          workspaceScoped: pin.workspaceScoped,
-        });
+          salvageProperties,
+          refused,
+          (kept) =>
+            entitiesCaller.create({
+              profileSlug,
+              title,
+              properties: kept,
+              documentId,
+              source: "user",
+              ...(pin.targetWorkspaceId
+                ? { targetWorkspaceId: pin.targetWorkspaceId }
+                : {}),
+              workspaceScoped: pin.workspaceScoped,
+            })
+        );
         entityId = (created as { id: string }).id;
       } catch (err) {
-        // A PropertyValidationError means the PROFILE is valid but one of the
-        // typed properties failed schema validation — salvage the typed profile
-        // by retrying ONCE with the same profileSlug and properties stripped to
-        // the generic item-safe set, instead of throwing the profile away.
-        const cause =
-          err instanceof TRPCError ? (err.cause ?? undefined) : undefined;
-        if (cause instanceof PropertyValidationError) {
+        refused = allLeftOut(properties, salvageProperties, err, refused);
+        // Leaving the refused values out did not help (a required field is
+        // missing): the PROFILE is still valid, so retry ONCE with the same
+        // profileSlug and the generic item-safe set, instead of throwing the
+        // profile away.
+        if (propertyRefusalOf(err)) {
           try {
             logger.warn(
               { err, userId, profileSlug },
@@ -1220,7 +1240,6 @@ const captureBaseRouter = router({
               workspaceScoped: pin.workspaceScoped,
             });
             entityId = (salvaged as { id: string }).id;
-            propertiesDropped = true;
           } catch (retryErr) {
             // Same-profile retry still failed — last resort: fall back to item.
             logger.warn(
@@ -1283,8 +1302,8 @@ const captureBaseRouter = router({
         mode,
         // Additive: original AI-chosen slug, only when the item fallback ran.
         ...(degradedFrom ? { degradedFrom } : {}),
-        // Additive: true when the same-profile retry succeeded sans properties.
-        ...(propertiesDropped ? { propertiesDropped: true as const } : {}),
+        // Additive: what the record went without, as it was sent, and why.
+        ...refusedFields(refused),
       };
     }),
 
@@ -4147,6 +4166,9 @@ const captureBaseRouter = router({
       // entity — recorded on the receipt so a revert restores it instead of
       // leaving the capture's values behind on somebody's entity.
       const identityMergeDiffs: EntityPropertyDiff[] = [];
+      // What each matched entity did not take, by the op's tempId: said on its
+      // record in the reply.
+      const mergeRefused = new Map<string, RefusedProperty[]>();
       for (const e of input.entities) {
         if (e.existingEntityId) continue;
         const identity = await resolveIdentity(database, {
@@ -4170,6 +4192,8 @@ const captureBaseRouter = router({
           )
         );
         if (Object.keys(nonEmptyProperties).length > 0) {
+          let refused: RefusedProperty[] = [];
+          let written = false;
           try {
             const readProperties = async () => {
               const [row] = await database
@@ -4180,11 +4204,19 @@ const captureBaseRouter = router({
               return (row?.properties ?? {}) as Record<string, unknown>;
             };
             const priorProperties = await readProperties();
-            const enriched = await entitiesCaller.update({
-              id: identity.entity.id,
-              properties: nonEmptyProperties,
-              source: "user",
-            });
+            const matchedId = identity.entity.id;
+            const enriched = await writeKeepingValid(
+              nonEmptyProperties,
+              {},
+              refused,
+              (kept) =>
+                entitiesCaller.update({
+                  id: matchedId,
+                  properties: kept,
+                  source: "user",
+                })
+            );
+            written = true;
             if ((enriched as { status?: string }).status === "updated") {
               // Diff against what was STORED (validation may normalize).
               const stored = await readProperties();
@@ -4193,18 +4225,25 @@ const captureBaseRouter = router({
                 priorProperties,
                 Object.fromEntries(
                   Object.keys(nonEmptyProperties)
-                    .filter((key) => key in stored)
+                    .filter(
+                      (key) =>
+                        key in stored && !refused.some((r) => r.key === key)
+                    )
                     .map((key) => [key, stored[key]])
                 )
               );
               if (diff) identityMergeDiffs.push(diff);
             }
           } catch (err) {
+            // A read that fails after the update went through left nothing out.
+            if (!written)
+              refused = allLeftOut(nonEmptyProperties, {}, err, refused);
             logger.warn(
               { err, entityId: identity.entity.id },
               "capture.execute: identity-match enrich failed (linking anyway)"
             );
           }
+          mergeRefused.set(e.tempId, refused);
         }
         resolvedExistingIds.set(e.tempId, identity.entity.id);
         autoLinkedTempIds.add(e.tempId);
@@ -4371,32 +4410,38 @@ const captureBaseRouter = router({
           // the materialized document link + content survive a downgrade.
           const salvageProperties: Record<string, unknown> =
             inlineContent !== undefined ? { content: inlineContent } : {};
+          let refused: RefusedProperty[] = [];
           try {
-            const created = await materializeEntitiesCaller.create({
-              profileSlug: op.profileSlug,
-              title: op.title,
-              description: op.description,
+            const created = await writeKeepingValid(
               properties,
-              documentId,
-              source: "user",
-              ...(pin.targetWorkspaceId
-                ? { targetWorkspaceId: pin.targetWorkspaceId }
-                : {}),
-              workspaceScoped: pin.workspaceScoped,
-            });
+              salvageProperties,
+              refused,
+              (kept) =>
+                materializeEntitiesCaller.create({
+                  profileSlug: op.profileSlug,
+                  title: op.title,
+                  description: op.description,
+                  properties: kept,
+                  documentId,
+                  source: "user",
+                  ...(pin.targetWorkspaceId
+                    ? { targetWorkspaceId: pin.targetWorkspaceId }
+                    : {}),
+                  workspaceScoped: pin.workspaceScoped,
+                })
+            );
             return {
               id: (created as { id: string }).id,
               profileSlug: op.profileSlug,
+              ...refusedFields(refused),
               ...(documentId ? { documentId } : {}),
             };
           } catch (err) {
-            // PropertyValidationError = valid profile, invalid property. Salvage
-            // the typed profile by retrying ONCE with the same slug, properties
-            // stripped, before falling back to item. The door wraps the original
-            // error in a TRPCError; the original is preserved as `.cause`.
-            const cause =
-              err instanceof TRPCError ? (err.cause ?? undefined) : undefined;
-            if (cause instanceof PropertyValidationError) {
+            refused = allLeftOut(properties, salvageProperties, err, refused);
+            // Leaving the refused values out did not help (a required field is
+            // missing). The profile is still valid: retry ONCE with the same
+            // slug, properties stripped, before falling back to item.
+            if (propertyRefusalOf(err)) {
               try {
                 logger.warn(
                   { err, profileSlug: op.profileSlug },
@@ -4417,7 +4462,7 @@ const captureBaseRouter = router({
                 return {
                   id: (salvaged as { id: string }).id,
                   profileSlug: op.profileSlug,
-                  propertiesDropped: true as const,
+                  ...refusedFields(refused),
                   ...(documentId ? { documentId } : {}),
                 };
               } catch (retryErr) {
@@ -4450,6 +4495,7 @@ const captureBaseRouter = router({
               id: (fallback as { id: string }).id,
               profileSlug: FALLBACK_CAPTURE_KIND,
               degradedFrom: op.profileSlug,
+              ...refusedFields(refused),
               ...(documentId ? { documentId } : {}),
             };
           }
@@ -4612,8 +4658,10 @@ const captureBaseRouter = router({
         ),
         // Additive: original slug when this entity was downgraded to an item.
         ...(e.degradedFrom ? { degradedFrom: e.degradedFrom } : {}),
-        // Additive: true when the typed profile was salvaged sans properties.
-        ...(e.propertiesDropped ? { propertiesDropped: true as const } : {}),
+        // Additive: what the record went without, as it was sent, and why.
+        ...refusedFields(
+          mergeRefused.get(e.ref ?? "") ?? e.refusedProperties ?? []
+        ),
         // Additive: true when this op auto-linked onto an existing entity via
         // a strong identity match (email/phone/url/…) instead of the caller's
         // own `existingEntityId`.
