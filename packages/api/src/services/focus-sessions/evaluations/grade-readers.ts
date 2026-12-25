@@ -11,7 +11,6 @@
 import {
   and,
   db,
-  documents,
   entities,
   eq,
   focusSessions,
@@ -20,6 +19,7 @@ import {
   views,
 } from "@synap/database";
 import { sessionReaderIds } from "../../../access/session-visibility.js";
+import { loadReadableDocumentTitles } from "../../../utils/document-edit-access.js";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
 import { loadGoalSeats } from "../../tracks/track-participant-store.js";
 
@@ -46,18 +46,24 @@ export async function otherGradeReaders(session: {
 
 const TABLES = {
   entity: entities,
-  document: documents,
   view: views,
   session: focusSessions,
 } as const;
 
 /** Of `ids`, those every one of `readers` may read. All, when there is none. */
 export async function readByAll(
-  kind: keyof typeof TABLES,
+  kind: keyof typeof TABLES | "document",
   ids: readonly string[],
   readers: readonly string[]
 ): Promise<Set<string>> {
   if (readers.length === 0 || ids.length === 0) return new Set(ids);
+  if (kind === "document") {
+    // The document read door itself: a body follows its record, a canvas its view.
+    const seen = await Promise.all(
+      readers.map((r) => loadReadableDocumentTitles(r, ids))
+    );
+    return new Set(ids.filter((id) => seen.every((s) => s.has(id))));
+  }
   const table = TABLES[kind];
   const rows = await db
     .select({ id: table.id })
