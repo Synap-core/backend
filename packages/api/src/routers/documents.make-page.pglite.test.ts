@@ -1,0 +1,334 @@
+/**
+ * MAKE A PAGE FROM A DOCUMENT (slice 1), through its REAL door
+ * (`documents.makePage`, `documents.pageSource`) on PGlite with every
+ * @synap/database table and the real event outbox:
+ *   - a person's call writes an html page through the ONE page door
+ *     (`type: html`, `text/html`, `metadata.reads: []`) that remembers its
+ *     source in `metadata.madeFrom = {documentId, revision, look}`;
+ *   - the same document and look again is a NEW VERSION of THAT page: same
+ *     id, no second page, the revision moved, `madeFrom.revision` updated, the
+ *     declared reads kept, the earlier body still in the version history;
+ *   - another look is another page;
+ *   - `pageSource` says the source changed only once its revision moved past
+ *     the stamp, and says no source for a page not made from a document;
+ *   - an agent caller is refused and nothing is written (the person's door;
+ *     an agent's page goes through `create_document`, where it is a proposal);
+ *   - a document that is not text is refused.
+ *
+ * NEGATIVE CONTROLS: write the regenerate as a second page (drop the lookup)
+ * and the "same page" case goes red; drop `madeFrom` from the metadata merge
+ * and the revision case goes red; drop the `isAgentCaller` refusal and the
+ * agent case goes red (a page is written).
+ *
+ * Stubbed: storage (in-memory blobs), the audit log, the read-only guard, the
+ * delivery after commit (the fact stays owed).
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { randomUUID, createHash } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  blobs: new Map<string, string>(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: {
+      append: async () => ({ id: randomUUID() }),
+      emitCompleted: async () => undefined,
+    },
+  };
+});
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    delete: async (key: string) => {
+      h.blobs.delete(key);
+    },
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined, { failType: () => null }),
+    dispatchOwed: async () => 0,
+  };
+});
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async () => null,
+}));
+vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { documentsRouter } from "./documents.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const M0502 = readFileSync(
+  resolve(HERE, "../../../database/migrations/0502_event_outbox.sql"),
+  "utf8"
+);
+
+const USER = randomUUID();
+const WS = randomUUID();
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params).then((r) => r.rows);
+
+const caller = (extra: Record<string, unknown> = {}) =>
+  documentsRouter.createCaller({
+    authenticated: true,
+    userId: USER,
+    workspaceId: WS,
+    ...extra,
+  } as never);
+
+async function seedDocument(opts: {
+  title: string;
+  body: string;
+  type?: string;
+}): Promise<{ id: string; key: string }> {
+  const id = randomUUID();
+  const key = `${USER}/document/${id}.md`;
+  h.blobs.set(key, opts.body);
+  await q(
+    `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, size, metadata, created_at, updated_at)
+     values ($1,$2,$3,'text/markdown',$4,$5,$6,1,1,0,'{}'::jsonb,now(),now())`,
+    [id, opts.title, opts.type ?? "markdown", WS, USER, key]
+  );
+  await q(
+    `insert into document_versions (id, document_id, version, content, size, author, author_id, created_at)
+     values ($1,$2,1,'seed',0,'user',$3,now())`,
+    [randomUUID(), id, USER]
+  );
+  return { id, key };
+}
+
+/** The source moves on: its body and revision, as a person's edit would. */
+async function editSource(doc: { id: string; key: string }, body: string) {
+  h.blobs.set(doc.key, body);
+  await q(
+    `update documents set content_revision = content_revision + 1 where id = $1`,
+    [doc.id]
+  );
+}
+
+type PageRow = {
+  id: string;
+  type: string;
+  mime_type: string;
+  content_revision: number;
+  current_version: number;
+  storage_key: string;
+  metadata: Record<string, unknown>;
+};
+const pageRow = async (id: string) =>
+  (
+    await q<PageRow>(
+      `select id, type, mime_type, content_revision, current_version, storage_key, metadata from documents where id = $1`,
+      [id]
+    )
+  )[0]!;
+const htmlCount = async () =>
+  (
+    await q<{ n: number }>(
+      `select count(*)::int as n from documents where type = 'html'`
+    )
+  )[0]!.n;
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(M0502);
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    USER,
+    "owner@x.test",
+  ]);
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+    [WS, USER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), WS, USER]
+  );
+}, 120_000);
+
+describe("documents.makePage", () => {
+  it("a person's call writes an html page that remembers its source", async () => {
+    const src = await seedDocument({
+      title: "Launch plan",
+      body: "# Launch plan\n\n## Goals\n\nShip it.\n",
+    });
+    const made = await caller().makePage({ documentId: src.id, look: "page" });
+    expect(made.outcome).toBe("created");
+    const page = await pageRow(made.pageId);
+    expect(page.type).toBe("html");
+    expect(page.mime_type).toBe("text/html");
+    expect(page.metadata.reads).toEqual([]);
+    expect(page.metadata.madeFrom).toEqual({
+      documentId: src.id,
+      revision: 1,
+      look: "page",
+    });
+    const body = h.blobs.get(page.storage_key)!;
+    expect(body).toContain("<h1>Launch plan</h1>");
+    expect(body).toContain("Ship it.");
+    expect(body).not.toMatch(/<script/i);
+  });
+
+  it("again for the same document and look is a NEW VERSION of the same page, the old body kept", async () => {
+    const src = await seedDocument({
+      title: "Brief",
+      body: "# Brief\n\nFirst words.\n",
+    });
+    const first = await caller().makePage({
+      documentId: src.id,
+      look: "report",
+    });
+    const before = await pageRow(first.pageId);
+    const oldBody = h.blobs.get(before.storage_key)!;
+    expect(oldBody).toContain("First words.");
+    const htmlBefore = await htmlCount();
+
+    await editSource(src, "# Brief\n\nSecond words.\n");
+    const second = await caller().makePage({
+      documentId: src.id,
+      look: "report",
+    });
+
+    expect(second.outcome).toBe("regenerated");
+    expect(second.pageId).toBe(first.pageId);
+    expect(await htmlCount()).toBe(htmlBefore);
+    const after = await pageRow(first.pageId);
+    expect(after.content_revision).toBe(before.content_revision + 1);
+    expect(after.metadata.madeFrom).toEqual({
+      documentId: src.id,
+      revision: 2,
+      look: "report",
+    });
+    // The declared reads ride through the metadata merge.
+    expect(after.metadata.reads).toEqual([]);
+    const newBody = h.blobs.get(after.storage_key)!;
+    expect(newBody).toContain("Second words.");
+    expect(newBody).not.toContain("First words.");
+    // The page as it stood is still in its history.
+    const versions = await q<{ storage_key: string | null }>(
+      `select storage_key from document_versions where document_id = $1 order by version`,
+      [first.pageId]
+    );
+    expect(versions.length).toBeGreaterThanOrEqual(2);
+    expect(
+      versions.some(
+        (v) =>
+          v.storage_key && h.blobs.get(v.storage_key)?.includes("First words.")
+      )
+    ).toBe(true);
+  });
+
+  it("another look is another page", async () => {
+    const src = await seedDocument({
+      title: "Deck",
+      body: "# Deck\n\n## One\n\nA\n",
+    });
+    const a = await caller().makePage({ documentId: src.id, look: "page" });
+    const b = await caller().makePage({ documentId: src.id, look: "slides" });
+    expect(b.outcome).toBe("created");
+    expect(b.pageId).not.toBe(a.pageId);
+    expect(h.blobs.get((await pageRow(b.pageId)).storage_key)).toContain(
+      "data-slide"
+    );
+  });
+
+  it("an agent caller is refused and nothing is written", async () => {
+    const src = await seedDocument({ title: "Agent", body: "# Agent\n\nx\n" });
+    const before = await htmlCount();
+    await expect(
+      caller({ agentUserId: randomUUID() }).makePage({
+        documentId: src.id,
+        look: "page",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller({ keyType: "is_internal" }).makePage({
+        documentId: src.id,
+        look: "page",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await htmlCount()).toBe(before);
+  });
+
+  it("a document that is not text is refused, nothing written", async () => {
+    const src = await seedDocument({
+      title: "Code",
+      body: "const x = 1;",
+      type: "code",
+    });
+    const before = await htmlCount();
+    await expect(
+      caller().makePage({ documentId: src.id, look: "page" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await htmlCount()).toBe(before);
+  });
+});
+
+describe("documents.pageSource", () => {
+  it("says the source changed only once its revision moved past the stamp", async () => {
+    const src = await seedDocument({ title: "Src", body: "# Src\n\nv1\n" });
+    const made = await caller().makePage({ documentId: src.id, look: "page" });
+    const fresh = await caller().pageSource({ documentId: made.pageId });
+    expect(fresh).toMatchObject({
+      madeFrom: { documentId: src.id, revision: 1, look: "page" },
+      source: { id: src.id, title: "Src", revision: 1 },
+      changed: false,
+    });
+    await editSource(src, "# Src\n\nv2\n");
+    const moved = await caller().pageSource({ documentId: made.pageId });
+    expect(moved).toMatchObject({ changed: true, source: { revision: 2 } });
+    await caller().makePage({ documentId: src.id, look: "page" });
+    const again = await caller().pageSource({ documentId: made.pageId });
+    expect(again).toMatchObject({ changed: false, madeFrom: { revision: 2 } });
+  });
+
+  it("says no source for a page that was not made from a document", async () => {
+    const out = await caller().create({
+      title: "Hand page",
+      content: "<!doctype html><p>x</p>",
+      type: "html",
+      workspaceId: WS,
+    });
+    expect(await caller().pageSource({ documentId: out.document.id })).toEqual({
+      madeFrom: null,
+    });
+  });
+});

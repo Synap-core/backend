@@ -596,6 +596,12 @@ async function readPackageBody(c: Parameters<typeof readJsonBody>[0]): Promise<
   };
 }
 
+/** The version label a body came with: `body._meta.version` is the pod's own. */
+function sentVersionLabel(raw: Record<string, unknown>): string | undefined {
+  const label = (raw._meta as { version?: unknown } | undefined)?.version;
+  return typeof label === "string" ? label : undefined;
+}
+
 /**
  * The body an install reached only through `package.install` works on: for a
  * `catalog` route, the catalog's own definition (`expandCatalogReference`),
@@ -770,12 +776,9 @@ export function registerPackagesRoutes(app: HubHono): void {
     const apply = await previewTemplateApply({
       userId,
       packageSlug,
-      // The version `/apply` would stamp: the hash of what was sent, never
+      // The version `/apply` converges to: the hash of what was sent, never
       // the caller's label (`appliedPackageVersion`, the same rule).
-      packageVersion:
-        body._meta?.version !== undefined
-          ? appliedPackageVersion(raw)
-          : undefined,
+      packageVersion: appliedPackageVersion(raw),
       proposalId: packageSlug,
       workspaceName: body.workspaceName,
       ...(composeTarget
@@ -1017,7 +1020,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       agentUserId,
       body,
-      catalogFixed: namedRoute.kind === "catalog",
+      catalogFixed: namedRoute.kind === "catalog" || !!reference,
     });
     if (filed.kind === "denied") return c.json({ error: filed.reason }, 403);
     if (filed.kind === "proposed")
@@ -1083,6 +1086,10 @@ export function registerPackagesRoutes(app: HubHono): void {
         alwaysRunLayerTwo: true,
         // Hashed over the RAW body: zod would strip fields the CP hashed.
         sentDefinition: raw,
+        // A body the pod read by name is the catalog's own; any other was sent.
+        ...(namedRoute.kind === "catalog" || reference
+          ? { fromCatalog: true }
+          : { applySentBody: true, sentLabel: sentVersionLabel(read.raw) }),
         identity: {
           packageSlug: body._meta?.slug,
           packageVersion: body._meta?.version,

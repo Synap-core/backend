@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   controlsOf,
+  menuItemsOf,
   usedByView,
   type ConnectionAction,
 } from "./connection-model";
@@ -63,5 +64,19 @@ describe("usedByView", () => {
         items: [{ id: "1", name: "a", kind: "tool" }],
       })
     ).toBe("items");
+  });
+});
+
+describe("menuItemsOf", () => {
+  const noop = () => {};
+  it("draws only the moves the server offered AND the page can do", () => {
+    const c = controlsOf(GRANTED["hook healthy"]!);
+    expect(
+      menuItemsOf(c, { rotate: noop, remove: noop }).map((m) => m.action)
+    ).toEqual(["rotate", "remove"]);
+  });
+  it("a move the server did not offer is never drawn, whatever the page can do", () => {
+    const c = controlsOf(GRANTED["not the owner"]!);
+    expect(menuItemsOf(c, { disconnect: noop, remove: noop })).toEqual([]);
   });
 });
