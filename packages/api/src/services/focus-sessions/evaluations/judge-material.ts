@@ -477,6 +477,20 @@ export async function loadCancelledSteps(params: {
   sessionId: string;
   userId: string;
 }): Promise<CancelledStep[]> {
+  // Two reads: a link's ends are text, a session's id is a uuid.
+  const steps = await db
+    .select({ id: links.fromId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "session"),
+        eq(links.toType, "session"),
+        eq(links.toId, params.sessionId),
+        eq(links.linkType, "spawned_from")
+      )
+    );
+  const stepIds = steps.map((s) => s.id).filter(isUuid);
+  if (stepIds.length === 0) return [];
   const rows = await db
     .select({ title: focusSessions.title, metadata: focusSessions.metadata })
     .from(focusSessions)
@@ -484,20 +498,7 @@ export async function loadCancelledSteps(params: {
       and(
         eq(focusSessions.userId, params.userId),
         eq(focusSessions.status, "cancelled"),
-        inArray(
-          focusSessions.id,
-          db
-            .select({ id: links.fromId })
-            .from(links)
-            .where(
-              and(
-                eq(links.fromType, "session"),
-                eq(links.toType, "session"),
-                eq(links.toId, params.sessionId),
-                eq(links.linkType, "spawned_from")
-              )
-            )
-        )
+        inArray(focusSessions.id, stepIds)
       )
     )
     .orderBy(focusSessions.createdAt, focusSessions.id);
