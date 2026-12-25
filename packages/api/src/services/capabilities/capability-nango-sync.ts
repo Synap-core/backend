@@ -790,9 +790,7 @@ export async function enqueueSyncForCapability(
 }
 
 export type DisconnectOwnedOutcome =
-  | { ok: true; provider: string; alreadyGone?: never }
-  /** The broker no longer had it: only the caller's own rows were removed. */
-  | { ok: true; provider: null; alreadyGone: true }
+  | { ok: true; provider: string }
   | { ok: false; reason: "not_found" | "list_failed"; error: string };
 
 /**
@@ -804,10 +802,6 @@ export type DisconnectOwnedOutcome =
  * refused (or is a no-op) but `detachNangoConnectionRegistry` — which matches by
  * connection id across ALL users — would still soft-delete that user's pointer
  * rows. A failed list proves nothing, so it refuses too.
- *
- * A list that SUCCEEDS without the id means the connection is gone at the
- * broker: the caller's OWN registry rows for it (never another user's) are
- * removed, so a ghost can be cleared. Nothing is revoked.
  */
 export async function disconnectOwnedConnection(input: {
   broker: ConnectionBroker;
@@ -826,25 +820,7 @@ export async function disconnectOwnedConnection(input: {
     (c) => c.connectionId === input.connectionId
   );
   if (!own) {
-    const ghosts = await db
-      .select({ id: secrets.id })
-      .from(secrets)
-      .where(
-        and(
-          eq(secrets.userId, input.userId),
-          eq(secrets.accountHint, input.connectionId),
-          isNull(secrets.deletedAt)
-        )
-      );
-    if (ghosts.length === 0) {
-      return { ok: false, reason: "not_found", error: "Connection not found" };
-    }
-    // Row ids only: the broker proved nothing about the hint (see below).
-    await detachRegistryRows(
-      ghosts.map((r) => r.id),
-      []
-    );
-    return { ok: true, provider: null, alreadyGone: true };
+    return { ok: false, reason: "not_found", error: "Connection not found" };
   }
   try {
     await input.broker.revokeConnection(
@@ -987,10 +963,9 @@ export async function disconnectAllUserConnections(
         userId,
         connectionId: c.connectionId,
       });
-      if (outcome.ok && !outcome.alreadyGone) revoked++;
+      if (outcome.ok) revoked++;
       // not_found = revoked in between; its rows are detached below.
-      else if (!outcome.ok && outcome.reason !== "not_found")
-        throw new Error(outcome.error);
+      else if (outcome.reason !== "not_found") throw new Error(outcome.error);
     }
   } else if (resolved.reason !== "not-configured") {
     throw new Error(
