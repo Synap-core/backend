@@ -126,6 +126,11 @@ describe("the built-in rules", () => {
         "A session that ends hands its shared card to the next that asked",
         91,
       ],
+      [
+        "builtin:proposal-joins-pod-care",
+        "A proposal with no session joins your Pod care",
+        95,
+      ],
     ]);
   });
 
@@ -267,6 +272,7 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:focus_session.slot_answered.completed",
+      "fact:proposal.created.completed",
       "focus_session",
       "playbook_run",
       "proposal",

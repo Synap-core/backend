@@ -116,6 +116,11 @@ beforeAll(async () => {
 describe("supersede — an agent's newer version replaces its older pending one", () => {
   it("two rows the door BOUND to a session both stand, and claim no room post", async () => {
     registerProposalSessionBinder(async () => S1);
+    // S1 is this person's open Pod care session, so the insert binds to it.
+    await q(
+      `update focus_sessions set user_id = 'person-bound', status = 'active', metadata = '{"standing":"pod-care"}'::jsonb where id = $1`,
+      [S1]
+    );
     // A post a NAMED filing in S1 would take as its moment.
     const post = randomUUID();
     await q(
@@ -137,6 +142,10 @@ describe("supersede — an agent's newer version replaces its older pending one"
     } finally {
       registerProposalSessionBinder(null);
       await q(`delete from messages where id = $1`, [post]);
+      await q(
+        `update focus_sessions set user_id = null, status = null, metadata = null where id = $1`,
+        [S1]
+      );
     }
   });
 

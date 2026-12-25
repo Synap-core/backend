@@ -7,6 +7,13 @@
  * who it was asked for), project placement, realtime, side-effect events and
  * the needs-you producer.
  *
+ * A proposal filed in a transaction with no Pod care yet is here too: its
+ * negative control is the insert opening the session itself, which hangs on
+ * PGlite's one connection.
+ *
+ * NOT covered: the queue between `proposal.created` and the rule's effect (the
+ * effect is driven inline).
+ *
  * NOT covered: the advisory lock itself. PGlite runs one transaction at a time,
  * so the two-callers case proves the re-read inside the insert transaction,
  * not the Postgres lock in front of it.
@@ -93,55 +100,23 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: async () => undefined,
 }));
 
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import { is } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
-import { db, runWithActingAgent } from "@synap/database";
+import {
+  db,
+  insertPendingProposal,
+  registerProposalSessionBinder,
+  runWithActingAgent,
+} from "@synap/database";
+import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { bindSessionReactionEffect } from "../../reactions/bind-session-effect.js";
+import { bindProposalToStandingSession } from "../../proposals/proposal-session-binder.js";
 import {
   openStandingAskSession,
   podCareSession,
   sessionForAsk,
 } from "../standing-sessions.js";
 import { metWorkSessionWhere } from "../session-lifecycle-sweep.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-function defaultFor(c: ColumnLike, type: string): string {
-  if (!c.hasDefault) return "";
-  const d = c.default;
-  if (type.endsWith("[]")) return " default '{}'";
-  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
-  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
-  if (d && typeof d === "object" && !("queryChunks" in d)) {
-    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-  }
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -166,9 +141,7 @@ const careRows = async () =>
   ).rows;
 
 beforeAll(async () => {
-  for (const t of Object.values(schema)) {
-    if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   // The roster's `ON CONFLICT` target (`channel_members_channel_member_unique`).
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id);`
@@ -183,7 +156,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.gated.length = 0;
-  await h.client!.exec("delete from focus_sessions;");
+  await h.client!.exec("delete from focus_sessions; delete from proposals;");
 });
 
 describe("podCareSession", () => {
@@ -288,5 +261,55 @@ describe("sessionForAsk", () => {
       `select count(*)::int as n from focus_sessions`
     );
     expect(Number(rows[0]!.n)).toBe(1);
+  });
+});
+
+describe("a proposal filed in a transaction with no Pod care yet", () => {
+  const fileInTx = () =>
+    db.transaction(async (tx) => {
+      const { proposal } = await insertPendingProposal(
+        {
+          workspaceId: null,
+          targetType: "entity",
+          targetId: "44444444-4444-4444-8444-444444444444",
+          proposalType: "update",
+          data: { title: "v" },
+          createdBy: null,
+          subjectUserId: USER,
+        },
+        tx as never
+      );
+      return proposal;
+    });
+
+  it("finishes, and the built-in rule's effect then opens Pod care and binds it", async () => {
+    registerProposalSessionBinder(bindProposalToStandingSession);
+    const row = await fileInTx();
+    expect(row.sessionId).toBeNull();
+    expect(row.data).toMatchObject({ sessionBindPending: "system-scan" });
+    expect(await careRows()).toHaveLength(0);
+
+    const rule = BUILT_IN_REACTIONS.find(
+      (r) => r.do.effect === "bind_session"
+    )!;
+    const fact = { subjectId: row.id } as never;
+    const [write] = await bindSessionReactionEffect.planFact!(fact, rule);
+    expect(write).toMatchObject({ kind: "act", ownerUserId: USER });
+    expect(
+      await bindSessionReactionEffect.apply(write!, {} as never)
+    ).toMatchObject({ status: "applied" });
+
+    const [care] = await careRows();
+    const { rows } = await q<{
+      session_id: string;
+      data: Record<string, unknown>;
+    }>(`select session_id, data from proposals where id = $1`, [row.id]);
+    expect(rows[0]!.session_id).toBe(care!.id);
+    expect(rows[0]!.data).not.toHaveProperty("sessionBindPending");
+    // Bound: the rule has nothing more to do.
+    expect(await bindSessionReactionEffect.planFact!(fact, rule)).toEqual([]);
+
+    // The next filing finds it and is bound at the insert.
+    expect((await fileInTx()).sessionId).toBe(care!.id);
   });
 });

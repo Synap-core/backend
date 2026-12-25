@@ -309,7 +309,14 @@ export type ReactionDo =
    * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
    * asks' own doors move them.
    */
-  | { effect: "settle_merged_asks" };
+  | { effect: "settle_merged_asks" }
+  /**
+   * A proposal filed with no session while its person had no Pod care yet
+   * (`data.sessionBindPending`): open that session and bind the row to it,
+   * after the filing committed. An act: no status moves. Plans nothing on a
+   * row that is not marked.
+   */
+  | { effect: "bind_session" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 

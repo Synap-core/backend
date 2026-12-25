@@ -1,14 +1,22 @@
 /**
  * EVERY PENDING PROPOSAL BELONGS TO A SESSION (PGlite): a row filed with none
- * is bound to its floor human's standing Pod care session. The binder here
- * stands for the api's `sessionForAsk`: it opens that session and records what
- * it was asked. Each claim has its control, the same filing with no binder.
+ * is bound to its floor human's standing Pod care session, at the insert when
+ * they have one open, after the commit when they have none yet (the insert
+ * opens nothing). The binder here stands for the api's `sessionForAsk`: it
+ * opens that session and records what it was asked.
+ *
+ * Negative controls, per case: with the insert calling the binder again, the
+ * in-transaction cases hang (one PGlite connection) and `asked` is not empty
+ * at insert; with no marker written, step 2 binds nothing; with the binder's
+ * `binding.run` guard dropped, the row filed while binding is marked; with the
+ * marker's `delete` dropped, a caller's own marker is stored.
  */
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { ddlFor } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
 import { proposals } from "../schema/proposals.js";
 import { notifications } from "../schema/notifications.js";
 import { messages } from "../schema/messages.js";
@@ -23,21 +31,10 @@ import {
   type InsertPendingProposalInput,
 } from "./insert-pending-proposal.js";
 import {
+  bindPendingProposalSession,
   registerProposalSessionBinder,
   type ProposalSessionBinder,
 } from "./proposal-session-binder.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${["created_at", "updated_at", "timestamp"].includes(c.name) ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 let client: PGlite;
 let db: ReturnType<typeof drizzle>;
@@ -61,7 +58,10 @@ const human = async () => {
   return id;
 };
 
-const file = (over: Partial<InsertPendingProposalInput>) =>
+const file = (
+  over: Partial<InsertPendingProposalInput>,
+  executor: unknown = db
+) =>
   insertPendingProposal(
     {
       workspaceId: null,
@@ -72,8 +72,31 @@ const file = (over: Partial<InsertPendingProposalInput>) =>
       createdBy: null,
       ...over,
     },
-    db as never
+    executor as never
   ).then((r) => r.proposal);
+
+/** A filing as `createPendingProposal` makes it: inside its own transaction. */
+const fileInTx = (over: Partial<InsertPendingProposalInput>) =>
+  db.transaction((tx) => file(over, tx));
+
+const bind = (id: string) => bindPendingProposalSession(db as never, id);
+
+const rowOf = async (id: string) =>
+  (
+    await q<{ session_id: string | null; data: Record<string, unknown> }>(
+      `select session_id, data from proposals where id = $1`,
+      [id]
+    )
+  )[0]!;
+
+const podCare = async (owner: string, project: string | null = null) => {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, status, metadata, project_id, started_at) values ($1, $2, 'active', '{"standing":"pod-care"}'::jsonb, $3, now())`,
+    [id, owner, project]
+  );
+  return id;
+};
 
 beforeAll(async () => {
   client = new PGlite();
@@ -87,7 +110,10 @@ beforeAll(async () => {
     relations,
     users,
   ]) {
-    await client.exec(ddlFor(t as unknown as PgTable));
+    // Rows here name only the columns a case is about.
+    await client.exec(
+      ddlFor(t as unknown as PgTable).replace(/ not null/g, "")
+    );
   }
   db = drizzle(client, { schema: { focusSessions, channels, relations } });
 }, 120_000);
@@ -98,19 +124,44 @@ afterEach(() => {
 });
 
 describe("a proposal filed with no session", () => {
-  it("a scanner row gets its person's Pod care, opened once", async () => {
+  it("in a transaction, with no Pod care yet: filed marked, then bound after the commit", async () => {
     const owner = await human();
     registerProposalSessionBinder(opening);
-    const first = await file({ subjectUserId: owner });
-    const second = await file({ subjectUserId: owner });
-    expect(first.sessionId).toBeTruthy();
-    expect(second.sessionId).toBe(first.sessionId);
+    const row = await fileInTx({ subjectUserId: owner });
+    expect(asked).toEqual([]);
+    expect(row.sessionId).toBeNull();
+    expect(row.data).toEqual({
+      title: "v",
+      sessionBindPending: "system-scan",
+    });
+
+    const bound = await bind(row.id);
     expect(asked).toEqual([{ userId: owner, cause: "system-scan" }]);
-    expect(storedSessionSource(first.data)).toBe("derived");
-    expect(first.data).toMatchObject({ sessionBoundBy: "system-scan" });
+    const after = await rowOf(row.id);
+    expect(after.session_id).toBe(bound!.sessionId);
+    expect(after.data).toEqual({
+      title: "v",
+      sessionSource: "derived",
+      sessionBoundBy: "system-scan",
+    });
+    // A redelivery does nothing.
+    expect(await bind(row.id)).toBeNull();
+    expect(asked).toHaveLength(1);
   });
 
-  it("an agent row with none gets the proposing person's Pod care", async () => {
+  it("with an open Pod care session: bound at the insert, nothing opened", async () => {
+    const owner = await human();
+    const care = await podCare(owner);
+    registerProposalSessionBinder(opening);
+    const row = await fileInTx({ subjectUserId: owner });
+    expect(row.sessionId).toBe(care);
+    expect(asked).toEqual([]);
+    expect(storedSessionSource(row.data)).toBe("derived");
+    expect(row.data).toMatchObject({ sessionBoundBy: "system-scan" });
+    expect(row.data).not.toHaveProperty("sessionBindPending");
+  });
+
+  it("an agent row is bound for the person who created the agent", async () => {
     const owner = await human();
     const agent = randomUUID();
     await q(
@@ -118,36 +169,56 @@ describe("a proposal filed with no session", () => {
       [agent, owner]
     );
     registerProposalSessionBinder(opening);
-    const row = await file({ subjectUserId: agent, agentUserId: agent });
+    const row = await fileInTx({ subjectUserId: agent, agentUserId: agent });
+    expect(row.data).toMatchObject({
+      sessionBindPending: "agent-unsessioned",
+    });
+    await bind(row.id);
     expect(asked).toEqual([
       { agentUserId: agent, userId: owner, cause: "agent-unsessioned" },
     ]);
-    expect(row.sessionId).toBeTruthy();
+    expect((await rowOf(row.id)).session_id).toBeTruthy();
   });
 
-  it("control: no binder, no session", async () => {
-    const row = await file({ subjectUserId: await human() });
+  it("control: no binder, no session and no marker, a caller's own included", async () => {
+    const row = await fileInTx({
+      subjectUserId: await human(),
+      data: { title: "v", sessionBindPending: "system-scan" },
+    });
     expect(row.sessionId).toBeNull();
     expect(row.data).toEqual({ title: "v" });
   });
 
-  it("a binder that fails files the row anyway", async () => {
+  it("a bind that fails leaves the row marked, and a retry binds it", async () => {
     registerProposalSessionBinder(async () => {
-      throw new Error("held");
+      throw new Error("down");
     });
-    const row = await file({ subjectUserId: await human() });
-    expect(row.sessionId).toBeNull();
-    expect(row.status).toBe("pending");
+    const row = await fileInTx({ subjectUserId: await human() });
+    await expect(bind(row.id)).rejects.toThrow("down");
+    expect((await rowOf(row.id)).data).toHaveProperty("sessionBindPending");
+    registerProposalSessionBinder(opening);
+    await bind(row.id);
+    expect((await rowOf(row.id)).session_id).toBeTruthy();
+  });
+
+  it("a row filed WHILE binding is not marked (no recursion)", async () => {
+    const owner = await human();
+    let nested: Awaited<ReturnType<typeof file>> | undefined;
+    registerProposalSessionBinder(async (input) => {
+      nested = await file({ subjectUserId: owner });
+      return opening(input);
+    });
+    const row = await fileInTx({ subjectUserId: owner });
+    await bind(row.id);
+    expect(nested!.data).toEqual({ title: "v" });
+    expect((await rowOf(row.id)).session_id).toBeTruthy();
   });
 
   it("project placement is the same with and without the bind", async () => {
     const owner = await human();
     const project = randomUUID();
     // The Pod care session carries a project: the bind must not place into it.
-    await q(
-      `insert into focus_sessions (id, user_id, status, metadata, project_id, started_at) values ($1, $2, 'active', '{"standing":"pod-care"}'::jsonb, $3, now())`,
-      [randomUUID(), owner, project]
-    );
+    await podCare(owner, project);
     const unbound = await file({ subjectUserId: owner });
     registerProposalSessionBinder(opening);
     const bound = await file({ subjectUserId: owner });

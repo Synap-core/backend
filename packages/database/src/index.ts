@@ -768,6 +768,8 @@ export {
   type ProposalFactDoor,
 } from "./utils/proposal-fact-door.js";
 export {
+  bindPendingProposalSession,
+  readPendingSessionBind,
   registerProposalSessionBinder,
   type ProposalBindCause,
   type ProposalSessionBinder,

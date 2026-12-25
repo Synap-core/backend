@@ -121,6 +121,16 @@ export function podCareClientKey(userId: string): string {
   return `care:person:${userId}`;
 }
 
+/** The owner's own governance rule holds the Pod care session's start. */
+export class PodCareHeldError extends Error {
+  constructor(readonly proposalId: string) {
+    super(
+      `The Pod care session could not be opened: a governance rule holds it as proposal ${proposalId}.`
+    );
+    this.name = "PodCareHeldError";
+  }
+}
+
 /**
  * The person's ONE standing "Pod care" session: its open one, else a new one.
  *
@@ -154,9 +164,7 @@ export async function podCareSession(
     })
   );
   if (result.status === "proposed") {
-    throw new Error(
-      `The Pod care session could not be opened: a governance rule holds it as proposal ${result.proposalId}.`
-    );
+    throw new PodCareHeldError(result.proposalId);
   }
   return {
     sessionId: result.session.id,

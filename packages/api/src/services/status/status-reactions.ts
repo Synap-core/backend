@@ -80,6 +80,8 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // Files a proposal in a session; it moves no status.
+  bind_session: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
