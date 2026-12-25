@@ -71,6 +71,14 @@ export function describeCallSiteRatchet(r: CallSiteRatchet): void {
       );
       for (const name of Object.keys(r.forms)) {
         expect(r.expected[name], `${name} has no sample`).toBeGreaterThan(0);
+        // The sample proves the counter works, not that the real tree has any
+        // call: a changed regex or scope that counts zero would pass at ceiling 0.
+        let real = 0;
+        for (const forms of found.counts.values()) real += forms[name] ?? 0;
+        expect(
+          real,
+          `the scan found no \`${name}\` in the real tree: the form regex or the scope no longer reaches the code (if the last call is truly gone, delete this ratchet)`
+        ).toBeGreaterThan(0);
       }
     });
 

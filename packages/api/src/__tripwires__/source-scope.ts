@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 /**
  * The one scope of the "single path" guards: non-test source under
  * `packages/<pkg>/src` and `apps/<app>` (walked, so a new package, app or file
- * joins by existing). Migrations (`.sql`) and root `scripts/` are outside it.
+ * joins by existing). Migrations (`.sql`), root `scripts/` and the `scripts` folder of each package
+ * (`packages/<pkg>/scripts`) are outside it.
  */
 export const REPO = resolve(
   dirname(fileURLToPath(import.meta.url)),
