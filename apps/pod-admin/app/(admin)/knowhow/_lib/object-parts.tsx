@@ -65,6 +65,7 @@ import {
   RuleLine,
   SkillIcon,
 } from "../../../_lib/knowhow/knowhow-parts";
+import type { ReachSentBy } from "../../../_lib/knowhow/knowhow-model";
 import { RenewRuleButton } from "../../../_lib/knowhow/renew-rule";
 import {
   approvedByIdOf,
@@ -541,24 +542,29 @@ export interface ReachAgentLike {
   delivery: "turn" | "connects";
   reaches: "always" | "when-it-fits";
   skipped?: "too-long" | "no-room";
-  /** An agent that connects: the pod sends it the rule when it starts work. */
-  sentBy?: "session-start";
+  /** An agent that connects: the pod sends it the rule, and how. */
+  sentBy?: ReachSentBy;
   lastSentAt?: string;
   editedSinceSent?: true;
   namedAtStart?: true;
 }
 
 /** How it gets to an agent, as the rail says it. */
-export type ReachWay = "always" | "sent" | "when-it-fits" | "named";
+export type ReachWay =
+  "always" | "sent-prompt" | "sent-run" | "sent" | "when-it-fits" | "named";
 
 const WAY_LABEL = {
   always: "reaches.always",
+  "sent-prompt": "reaches.sentEveryPrompt",
+  "sent-run": "reaches.sentEachRun",
   sent: "reaches.sentAtStart",
   "when-it-fits": "reaches.fits",
   named: "reaches.namedAtStart",
 } as const;
 
 export function reachWay(a: ReachAgentLike): ReachWay {
+  if (a.sentBy === "prompt") return "sent-prompt";
+  if (a.sentBy === "run") return "sent-run";
   return a.sentBy ? "sent" : a.namedAtStart ? "named" : a.reaches;
 }
 

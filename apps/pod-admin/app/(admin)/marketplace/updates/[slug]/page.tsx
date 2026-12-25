@@ -33,6 +33,10 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import {
+  openedSkillOf,
+  SkillOpened,
+} from "../../../../_lib/knowhow/skill-opened";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -231,6 +235,8 @@ type Outcome =
       changedNothing: boolean;
       /** When the page they answered was read: a later read says what is left. */
       answeredAt: number;
+      /** The skills they ticked to open to every space. */
+      opened: string[];
     }
   | { kind: "stopped" };
 
@@ -303,6 +309,7 @@ function ReviewUpdate({
         result,
         changedNothing: decision.primary === "keep",
         answeredAt: read.dataUpdatedAt,
+        opened: [...accepted].flatMap((id) => openedSkillOf(id) ?? []),
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -1341,6 +1348,9 @@ function Receipt({
                   : t("receipt.undoFailed")}
         </p>
       )}
+      {/* A skill they just opened to every space: who, and its Undo. */}
+      {outcome.kind === "receipt" &&
+        outcome.opened.map((id) => <SkillOpened key={id} skillId={id} />)}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {onNewChoices ? (
           <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>
