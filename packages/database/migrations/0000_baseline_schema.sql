@@ -378,6 +378,8 @@ ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_reasons" jsonb N
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_wide" text[] NOT NULL DEFAULT '{}';
 -- 0437: the entries that list their kinds (`synap_requests[].kinds`), as declared.
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_kind_groups" jsonb NOT NULL DEFAULT '[]'::jsonb;
+-- 0582: the writes it asks for at the pod place (`synap_requests[].podPlace`).
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_place" text[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS "oauth_authorization_codes" (
   "code_hash"      text PRIMARY KEY,

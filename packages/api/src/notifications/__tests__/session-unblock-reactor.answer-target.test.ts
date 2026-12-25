@@ -64,8 +64,9 @@ vi.mock(
   })
 );
 
-const { answerTargetMove, sessionUnblockNotifyReactor } =
-  await import("../session-unblock-reactor.js");
+const { answerTargetMove } = await import("../session-unblock-reactor.js");
+const { hearUnblock, unblockHears } =
+  await import("../../__tests__/hear-unblock.js");
 
 const SESSION = "session-1";
 const OWNER = "owner-1";
@@ -159,7 +160,7 @@ const SESSION_ROW = {
 
 async function run(payload: ReturnType<typeof event>) {
   queue.push([SESSION_ROW]);
-  await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+  await hearUnblock(payload as never);
 }
 
 describe("the reactor re-checks what the answer named, never deciding for the person", () => {
@@ -183,15 +184,9 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
 
   it('matches an answer or an "I did this" that names a target, and only those', () => {
     const named = { unblocksTarget: { criterion: "contract-signed" } };
-    expect(sessionUnblockNotifyReactor.match!(answered(named) as never)).toBe(
-      true
-    );
-    expect(
-      sessionUnblockNotifyReactor.match!(event("slot_attested", named) as never)
-    ).toBe(true);
-    expect(sessionUnblockNotifyReactor.match!(answered({}) as never)).toBe(
-      false
-    );
+    expect(unblockHears(answered(named) as never)).toBe(true);
+    expect(unblockHears(event("slot_attested", named) as never)).toBe(true);
+    expect(unblockHears(answered({}) as never)).toBe(false);
   });
 
   it("a human criterion target: the grade card is surfaced", async () => {
@@ -223,23 +218,21 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
     const answeredAt = "2026-12-14T10:00:00.000Z";
     // The session row, then the evaluation the first delivery recorded.
     queue.push([SESSION_ROW], [{ id: "evaluation-1" }]);
-    await sessionUnblockNotifyReactor.handler(
+    await hearUnblock(
       answered({
         unblocksTarget: { criterion: "tests-pass" },
         answeredAt,
-      }) as never,
-      {} as never
+      }) as never
     );
     expect(recheckMock).not.toHaveBeenCalled();
 
     // Not yet checked since the answer: it runs.
     queue.push([SESSION_ROW], []);
-    await sessionUnblockNotifyReactor.handler(
+    await hearUnblock(
       answered({
         unblocksTarget: { criterion: "tests-pass" },
         answeredAt,
-      }) as never,
-      {} as never
+      }) as never
     );
     expect(recheckMock).toHaveBeenCalledTimes(1);
   });

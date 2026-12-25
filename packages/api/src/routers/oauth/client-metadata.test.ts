@@ -1226,3 +1226,67 @@ describe("CIMD — a document declaring `person` (native sign-in)", () => {
     }
   );
 });
+
+describe("synap_requests[].podPlace: a write at the pod place too, nothing else (decision 097415a5)", () => {
+  const asked = (...entries: Array<Record<string, unknown>>) =>
+    validateClientMetadataDocument(doc({ synap_requests: entries }), CLIENT_ID);
+
+  it("keeps the writes declared at the pod place; they stay requests offered per space too", () => {
+    const v = asked(
+      { permission: "view.create", podPlace: true },
+      { permission: "view.update_content", podPlace: true },
+      {
+        permission: "entity.create",
+        kinds: ["person", "company"],
+        podPlace: true,
+      },
+      { permission: "entity.task.update" },
+      { permission: "entity.task.read", podPlace: false }
+    );
+    expect(v.requestedPodPlace).toEqual([
+      "view.create",
+      "view.update_content",
+      "entity.person.create",
+      "entity.company.create",
+    ]);
+    expect(v.requestedPermissions).toEqual([
+      "view.create",
+      "view.update_content",
+      "entity.person.create",
+      "entity.company.create",
+      "entity.task.update",
+      "entity.task.read",
+    ]);
+    expect(v.requestedPodWide).toEqual([]);
+  });
+
+  it("a document that declares none reads exactly as before", () => {
+    const v = validateClientMetadataDocument(doc(), CLIENT_ID);
+    expect(v.requestedPodPlace).toEqual([]);
+    expect(v.requestedPermissions).toEqual([
+      "entity.post.read",
+      "entity.post.create",
+    ]);
+  });
+
+  it.each([
+    ["a read", { permission: "entity.person.read", podPlace: true }],
+    ["a delete", { permission: "entity.person.delete", podPlace: true }],
+    ["a space make", { permission: "workspace.create", podPlace: true }],
+    ["a package install", { permission: "package.install", podPlace: true }],
+    ["a playbook", { permission: "playbook.create", podPlace: true }],
+    ["a gate verb", { permission: "entity.deal.transition", podPlace: true }],
+    ["a whole subject", { permission: "view", podPlace: true }],
+    ["full access", { permission: "*", podPlace: true }],
+    [
+      "a pod-wide read",
+      { permission: "entity.person.read", scope: "pod", podPlace: true },
+    ],
+    [
+      "a value that is not true or false",
+      { permission: "view.create", podPlace: "yes" },
+    ],
+  ])("refuses %s at the pod place", (_label, entry) => {
+    expect(() => asked(entry)).toThrow(ClientMetadataError);
+  });
+});

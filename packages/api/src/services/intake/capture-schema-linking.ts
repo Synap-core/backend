@@ -83,6 +83,10 @@ export interface LinkableLifecycle {
  * decision e1b59d38 "B") reads its kinds and nothing else, so it
  * never lifts the space narrowing its grant's other scopes set (facet reach,
  * capture routing). A grant of such scopes alone keeps today's reading.
+ *
+ * Known narrowing (decision 097415a5): an app holding pod-wide reads and the
+ * POD PLACE but no space gets an empty set here (the pod place names no
+ * space), so its facet reads and capture spaces narrow to none. Fail closed.
  */
 export function grantedWorkspaceIdsOf(
   grant:

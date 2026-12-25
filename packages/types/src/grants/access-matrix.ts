@@ -122,7 +122,8 @@ export type SpaceReach = "all" | "some" | "none";
  * Does a place reach a space? Anywhere and the pod (an app's pod-wide read):
  * all of every space. Named spaces: all of each one named. Named projects:
  * only some of any space (a project's rows can sit in any space and a space
- * holds rows of no project: decision 51ad8d1e F3).
+ * holds rows of no project: decision 51ad8d1e F3). The pod place: none of any
+ * space (its rows sit in no space, decision 097415a5).
  */
 export function placeReachInSpace(place: Place, spaceId: string): SpaceReach {
   switch (place.kind) {
@@ -133,6 +134,8 @@ export function placeReachInSpace(place: Place, spaceId: string): SpaceReach {
       return place.ids.includes(spaceId) ? "all" : "none";
     case "projects":
       return "some";
+    case "podPlace":
+      return "none";
     default:
       return assertNeverPlace(place);
   }

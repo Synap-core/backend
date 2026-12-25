@@ -833,6 +833,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/library/read-text-search.ts": "documents collection",
   "services/lifecycle/homes.ts":
     "its listings go through status-groups (which carries the rule)",
+  "utils/read-only-words.ts":
+    "one record by id: may the refused mover read it (the words of a refusal)",
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",

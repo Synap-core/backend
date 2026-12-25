@@ -98,6 +98,15 @@
  *                          reason for a hold's wake)}, the reason `fenced`
  *                          (it quotes a lane's summary or a pauser's words).
  *                          `at` = when it fired.
+ *   - `rules_changed`    — a standing rule of the person's changed (created,
+ *                          edited, approved, archived, strength): derived from
+ *                          `skill_versions`, the one row the database writes
+ *                          per change whatever door made it
+ *                          (`services/knowhow/rule-changes.ts`). Only on an
+ *                          OPEN session the reader owns; at most ONE per read,
+ *                          the latest, and none without a cursor or floor.
+ *                          Read `synap_standing` again. A hard delete leaves
+ *                          no version row, so it is not reported.
  *
  * WAKE VERDICT (plan 07f8a997 W1): every event carries `wake`, THE wake rule
  * (`isWakeWorthy`, `@synap-core/types/focus-sessions`) applied for the
@@ -106,7 +115,7 @@
  * (unless the reading agent decided it), a PR merged or closed, checks that
  * finished, a blocker that ended, a signal, a `status_moved` that is a
  * pause the pod resumed (actor system, from `paused` to a live status: a
- * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, any other move.
+ * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, `rules_changed`, any other move.
  *
  * CURSOR: `since` is EXCLUSIVE over each event's `at` (millisecond ISO — the
  * database's microseconds are truncated BEFORE the comparison, or a row would
@@ -167,6 +176,7 @@ import {
 } from "@synap-core/types";
 import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
 import {
+  OPEN_SESSION_STATUSES,
   SESSION_CHANGE_KINDS,
   isWakeWorthy,
   resolveSessionTitle,
@@ -187,6 +197,7 @@ import {
   type SessionAnswerItem,
 } from "./list-session-answers.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { readLatestRuleChange } from "../knowhow/rule-changes.js";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
@@ -380,6 +391,8 @@ type SessionChangeEventBody =
         delivered: boolean;
       };
     })
+  /** Only that the rules moved: their words come from `synap_standing`. */
+  | (EventBase & { kind: "rules_changed" })
   | (EventBase & {
       kind: "signal_raised";
       signal: {
@@ -866,6 +879,7 @@ export async function listSessionChanges(p: {
       updatedAt: true,
       expectedOutputs: true,
       createdAt: true,
+      workspaceId: true,
     },
   });
   if (!session) return null;
@@ -1371,6 +1385,27 @@ export async function listSessionChanges(p: {
             : null,
           reason,
         },
+      });
+    }
+  }
+
+  if (
+    p.kinds.has("rules_changed") &&
+    floor &&
+    ownerId === p.userId &&
+    (OPEN_SESSION_STATUSES as readonly string[]).includes(session.status)
+  ) {
+    const change = await readLatestRuleChange({
+      personUserId: p.userId,
+      workspaceId: session.workspaceId,
+      after: floor,
+    });
+    if (change) {
+      cursored.push({
+        kind: "rules_changed",
+        // Per session: in a conversation's feed one id names one event.
+        id: `rules:${session.id}:${change.versionId}`,
+        at: change.at,
       });
     }
   }

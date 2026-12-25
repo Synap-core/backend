@@ -116,6 +116,8 @@ import {
   offerSetupNote,
   offersView,
   onlySpace,
+  followAnswer,
+  followServiceOf,
   readFlow,
   ROW_CAP,
   scratchAnswers,
@@ -131,6 +133,7 @@ import {
   vaultView,
   webhookFormReady,
   type CreateRefusal,
+  type FollowService,
   type InstallParamInput,
   type FlowState,
   type FlowStep,
@@ -147,6 +150,8 @@ interface Minted {
   name: string;
   url: string;
   secret: string;
+  /** Set when it was made to follow a service's events. */
+  service?: FollowService;
 }
 
 export function AddSource() {
@@ -179,6 +184,13 @@ export function AddSource() {
         )}
         {step === "webhook" && (
           <WebhookStep onMinted={setMinted} onBack={back} />
+        )}
+        {step === "follow" && followServiceOf(flow.service) && (
+          <WebhookStep
+            service={followServiceOf(flow.service)!}
+            onMinted={setMinted}
+            onBack={back}
+          />
         )}
         {step === "minted" && minted && <MintedStep minted={minted} />}
         {step === "synced" && flow.service && (
@@ -406,6 +418,7 @@ function GridStep({ flow }: { flow: FlowState }) {
   const statusOf = useOfferStatus();
   const [all, setAll] = useState(false);
   const answers = scratchAnswers(isAdmin, flow.intent);
+  const follows = followAnswer(flow.service, isAdmin, flow.intent);
   const tools =
     view.state === "rows"
       ? gridTools(view.rows, {
@@ -477,6 +490,35 @@ function GridStep({ flow }: { flow: FlowState }) {
               {t("grid.allTools")}
             </button>
           </p>
+        )}
+        {follows && (
+          <div
+            data-grid-follow={follows.refused ? "refused" : "admin"}
+            className="flex flex-col items-start gap-1.5 rounded-lg p-3 ring-1 ring-inset ring-foreground/10"
+          >
+            <span className="type-body font-medium text-foreground">
+              {t("follow.title")}
+            </span>
+            <span className="type-meta text-foreground/65">
+              {follows.refused
+                ? t("follow.member", {
+                    service: resolveServiceName(follows.service),
+                  })
+                : t("follow.why", {
+                    service: resolveServiceName(follows.service),
+                  })}
+            </span>
+            {!follows.refused && (
+              <Button
+                size="sm"
+                variant="flat"
+                radius="md"
+                onPress={() => router.push(follows.href)}
+              >
+                {t("follow.action")}
+              </Button>
+            )}
+          </div>
         )}
         {view.state === "loading" && <ResourceRowSkeleton />}
         {view.state === "failed" && (
@@ -1255,13 +1297,19 @@ export function ConnectStep({
 function WebhookStep({
   onBack,
   onMinted,
+  service,
 }: {
   onBack: () => void;
   onMinted: (m: Minted) => void;
+  /** Follow this service's events: the source is marked as its own. */
+  service?: FollowService;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const utils = trpc.useUtils();
-  const [name, setName] = useState("");
+  const serviceName = service ? resolveServiceName(service) : "";
+  const [name, setName] = useState(
+    service ? t("follow.nameDefault", { service: serviceName }) : ""
+  );
   const [workspaceId, setWorkspaceId] = useState("");
   const create = trpc.integrations.adminCreateInboundSource.useMutation({
     onSuccess: (res, input) => {
@@ -1276,6 +1324,7 @@ function WebhookStep({
         name: res.source.name,
         url: res.source.inboundUrl ?? res.source.inboundPath,
         secret: res.secret,
+        ...(service ? { service } : {}),
       });
     },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
@@ -1287,7 +1336,14 @@ function WebhookStep({
     refusal === "other" ? readableError(create.error?.message) : undefined;
   return (
     <>
-      <StepHead step="webhook" title={t("webhook.title")} />
+      <StepHead
+        step={service ? "follow" : "webhook"}
+        title={
+          service
+            ? t("follow.page", { service: serviceName })
+            : t("webhook.title")
+        }
+      />
       <Input
         size="sm"
         radius="md"
@@ -1319,9 +1375,15 @@ function WebhookStep({
           startContent={<Plus className="h-4 w-4" aria-hidden />}
           isDisabled={!webhookFormReady(name, workspaceId) || create.isPending}
           isLoading={create.isPending}
-          onPress={() => create.mutate({ workspaceId, name: name.trim() })}
+          onPress={() =>
+            create.mutate({
+              workspaceId,
+              name: name.trim(),
+              ...(service ? { service } : {}),
+            })
+          }
         >
-          {t("webhook.create")}
+          {service ? t("follow.create") : t("webhook.create")}
         </Button>
         <Button size="sm" variant="light" radius="md" onPress={onBack}>
           {t("back")}
@@ -1411,7 +1473,24 @@ function MintedStep({ minted }: { minted: Minted }) {
             ? t("minted.copied")
             : t("minted.copyFailed")}
       </p>
-      <p className="type-meta text-foreground/65">{t("minted.how")}</p>
+      {minted.service ? (
+        <div className="flex flex-col gap-1" data-minted-steps={minted.service}>
+          <p className="type-meta text-foreground/65">
+            {t("minted.github.steps", {
+              service: resolveServiceName(minted.service),
+            })}
+          </p>
+          <ol className="list-decimal pl-5 type-meta text-foreground/80">
+            <li>{t("minted.github.step1")}</li>
+            <li>{t("minted.github.step2")}</li>
+            <li>{t("minted.github.step3")}</li>
+            <li>{t("minted.github.step4")}</li>
+            <li>{t("minted.github.step5")}</li>
+          </ol>
+        </div>
+      ) : (
+        <p className="type-meta text-foreground/65">{t("minted.how")}</p>
+      )}
       <div>
         <Button
           color="primary"
