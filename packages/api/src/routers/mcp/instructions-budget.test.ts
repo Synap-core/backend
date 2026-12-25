@@ -47,7 +47,8 @@ const liveInstructions = (grounding?: string): string => {
 
 const worstCasePod = Array.from({ length: 40 }, (_, i) => ({
   id: `${String(i).padStart(8, "0")}-aaaa-4bbb-8ccc-dddddddddddd`,
-  name: `Operations and Revenue Workspace Number ${i} — Émeraude`,
+  // Long enough that the 12 named spaces alone overrun the 4,096 budget.
+  name: `Operations and Revenue Workspace Number ${i} — ${"Émeraude ".repeat(30)}`,
   n: 10_000 - i,
 }));
 const projPart = `Projects (companies/initiatives): ${Array.from(
