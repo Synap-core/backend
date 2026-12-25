@@ -234,15 +234,31 @@ async function session(
   return id;
 }
 
-/** A goal's own method, which gives the leads to two other playbooks. */
-const methodThatNames = (name: string) =>
-  playbook(name, {
-    metadata: {
-      goal: {
-        movedBy: { "leads-match": ["Write the positioning", "Qualify a lead"] },
-      },
-    },
-  });
+/**
+ * A worker on the goal, as the rule door stamps it: the goal's own playbook
+ * when it was started from a template (such a goal has no method).
+ */
+const worker = (trackId: string, playbookId: string, projectId = PROJECT) =>
+  q(
+    `insert into skills (id, user_id, name, category, metadata) values ($1, $2, 'rule', 'rule', $3::jsonb)`,
+    [
+      randomUUID(),
+      OWNER,
+      JSON.stringify({
+        rule: {
+          v: 1,
+          intent: "worker",
+          scope: { kind: "workspace", workspaceId: HOME, projectId },
+          seed: {
+            template: `playbook-worker:${playbookId}`,
+            key: `enters_status:review@project:${projectId}@track:${trackId}`,
+            hash: "h",
+          },
+          behaviours: [],
+        },
+      }),
+    ]
+  );
 
 async function read(trackId: string, userId = OWNER) {
   const r = await trackHandlers.synap_list_tracks!({
@@ -372,30 +388,26 @@ describe("reading an open goal names its next step", () => {
   });
 
   it("the goal's own playbook is started for what no other is named for", async () => {
-    const own = async (trackId: string, method: string) => {
-      await q(`update project_tracks set playbook_id = $2 where id = $1`, [
-        trackId,
-        method,
-      ]);
-      const { nextSteps } = await read(trackId);
-      expect(nextSteps?.call?.arguments.templateId).toBe(method);
-      return nextSteps?.call?.arguments.goalCriterionKeys;
-    };
-    const [leads, won, recorded, words, signed] = CHECKS;
-    // It gives the leads to other playbooks, and names none for the rest.
-    expect(
-      await own(
-        await goal({ criteria: [won, leads, recorded, signed] }),
-        await methodThatNames("Run the quarter")
-      )
-    ).toEqual(["deals-won", "deals-recorded", "signed"]);
-    // A goal that names none: all are its own playbook's, a person's never.
-    expect(
-      await own(
-        await goal({ criteria: [leads, won, words, signed] }),
-        positioning
-      )
-    ).toEqual(["leads-match", "deals-won", "signed"]);
+    const [leads, won, , words, signed] = CHECKS;
+    // From a template, with a worker: the template gives the leads and the
+    // deals to other playbooks, and names none for "signed".
+    const keep = await playbook("Keep the quarter");
+    const worked = await goal({ criteria: [signed, leads, won] });
+    await worker(worked, keep);
+    expect((await read(worked)).nextSteps?.call?.arguments).toMatchObject({
+      templateId: keep,
+      goalCriterionKeys: ["signed"],
+    });
+    // With a method that names none: all are its own, a person's never.
+    const byMethod = await goal({ criteria: [leads, won, words, signed] });
+    await q(`update project_tracks set playbook_id = $2 where id = $1`, [
+      byMethod,
+      positioning,
+    ]);
+    expect((await read(byMethod)).nextSteps?.call?.arguments).toMatchObject({
+      templateId: positioning,
+      goalCriterionKeys: ["leads-match", "deals-won", "signed"],
+    });
   });
 
   it("the goal's own playbook never stands in for the ones a check names", async () => {
@@ -404,10 +416,8 @@ describe("reading an open goal names its next step", () => {
       projectId: own.id,
       criteria: CHECKS.slice(0, 1),
     });
-    await q(`update project_tracks set playbook_id = $2 where id = $1`, [
-      id,
-      await methodThatNames("Run the season"),
-    ]);
+    const keep = await playbook("Keep the season");
+    await worker(id, keep, own.id);
     for (const playbookId of [positioning, qualify]) {
       await session(id, {
         playbookId,
@@ -418,7 +428,7 @@ describe("reading an open goal names its next step", () => {
     const { nextSteps } = await read(id);
     expect(nextSteps?.call).toBeUndefined();
     expect(JSON.stringify(nextSteps)).toContain("each playbook had its turn");
-    expect(JSON.stringify(nextSteps)).not.toContain("Run the season");
+    expect(JSON.stringify(nextSteps)).not.toContain(keep);
   });
 
   it("each other playbook says what its own start changes in the call", async () => {
