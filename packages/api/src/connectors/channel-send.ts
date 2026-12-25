@@ -433,7 +433,7 @@ export type ChannelSendPlan =
  */
 export async function readChannelReach(args: {
   channel: SendChannel;
-  connector: MessagingConnector;
+  connector: Pick<MessagingConnector, "getProfile">;
   accountId: string;
   now?: Date;
 }): Promise<{ ok: true; attendee: string } | ChannelSendRefusal> {
@@ -529,7 +529,7 @@ export async function readChannelReach(args: {
  */
 export async function planChannelSend(args: {
   channel: SendChannel;
-  connector: MessagingConnector;
+  connector: Pick<MessagingConnector, "startChat" | "getProfile">;
   accountId: string;
 }): Promise<ChannelSendPlan> {
   const { channel, connector } = args;

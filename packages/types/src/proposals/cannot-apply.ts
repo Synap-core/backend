@@ -36,6 +36,9 @@ export const CANNOT_APPLY_YET_REASONS = [
   "no_provider_id",
   "no_account",
   "choose_account",
+  "choose_address",
+  "no_send_right",
+  "no_sender",
   "daily_limit",
   "needs_setup",
 ] as const;
@@ -66,6 +69,9 @@ const HELD_REASON: Readonly<Record<string, CannotApplyYetReason>> = {
   missing_field: "no_profile",
   no_connection: "no_account",
   choose_account: "choose_account",
+  choose_address: "choose_address",
+  no_send_right: "no_send_right",
+  no_sender: "no_sender",
   linkedin_limit: "daily_limit",
 };
 
