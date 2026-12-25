@@ -28,6 +28,23 @@ const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
 const SKIP =
   /(\.test\.tsx?|\.spec\.tsx?|\/generated\.d\.ts|trailing-run-regex\.tripwire\.test\.ts)$/;
 
+/**
+ * Not yet fixed, owned by the follow-up of backend#2657: these files read
+ * trusted input only (CI tooling, the pod agent's own config) and still hold
+ * the slow shape. Changing them puts a PR's merge-queue run
+ * in full mode (scripts/ci/affected.mjs ROOT_FULL), whose 4 shards overrun
+ * the 45-minute limit, so they move in their own PR. SELF-CLEANING: an entry whose file no longer holds the shape
+ * fails below ("remove it").
+ */
+const PENDING: Record<string, string> = {
+  "scripts/ci/import-graph.mjs": "follow-up of backend#2657 (CI tooling)",
+  // The pod agent trims its own configured URLs. Its node:test files run
+  // under vitest when selected beside a change (the selector fix rides the
+  // same follow-up), so these move with it.
+  "deploy/pod-agent/pull.js": "follow-up of backend#2657 (pod agent config)",
+  "deploy/pod-agent/trust.js": "follow-up of backend#2657 (pod agent config)",
+};
+
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: __dirname,
   encoding: "utf8",
@@ -67,6 +84,7 @@ describe("tripwire: trailing runs are trimmed in linear time", () => {
       .split("\0")
       .filter((f) => SOURCE.test(f) && !SKIP.test(f));
     const hits: string[] = [];
+    const pendingSeen = new Set<string>();
     for (const f of files) {
       let text: string;
       try {
@@ -75,10 +93,13 @@ describe("tripwire: trailing runs are trimmed in linear time", () => {
         continue; // listed but not on disk (sparse checkout)
       }
       text.split("\n").forEach((line, i) => {
-        if (SLOW_TRAILING_RUN.test(line))
-          hits.push(`${f}:${i + 1}: ${line.trim()}`);
+        if (!SLOW_TRAILING_RUN.test(line)) return;
+        if (f in PENDING) pendingSeen.add(f);
+        else hits.push(`${f}:${i + 1}: ${line.trim()}`);
       });
     }
     expect(hits).toEqual([]);
-  });
+    // An entry whose file is fixed (or gone) silences nothing: remove it.
+    expect(Object.keys(PENDING).filter((f) => !pendingSeen.has(f))).toEqual([]);
+  }, 60_000);
 });

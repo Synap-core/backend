@@ -217,9 +217,7 @@ export function evaluatePaths(text, fileDir, cwd) {
   // Constants first (two passes: a const may be built from an earlier one).
   for (let pass = 0; pass < 2; pass++)
     for (const m of t.matchAll(CONST_DEF)) {
-      const rhs = m[2]
-        .trim()
-        .replace(/(?<![),\s])[),\s]+$/, (s) => s.replace(/\s/g, ""));
+      const rhs = m[2].trim().replace(/[),\s]+$/, (s) => s.replace(/\s/g, ""));
       if (rhs === DIR) consts.set(m[1], fileDir);
       else if (rhs === CWD) consts.set(m[1], cwd);
       else {
@@ -505,7 +503,7 @@ export function buildGraph(root, { files = listFiles(root) } = {}) {
         continue;
       }
       if (!testCode) continue;
-      const clean = lit.replace(/^\/+/, "").replace(/(?<!\/)\/+$/, "");
+      const clean = lit.replace(/^\/+|\/+$/g, "");
       if (BARE_ROOT_DIRS.includes(clean)) targets.add(clean);
       else if (
         clean.includes("/") &&

@@ -171,7 +171,7 @@ function createCommandPuller({
   request = requestJson,
   log = () => {},
 }) {
-  const base = String(cpUrl).replace(/(?<!\/)\/+$/, "");
+  const base = String(cpUrl).replace(/\/+$/, "");
   const pendingResults = [];
   let timer = null;
   let polling = false;

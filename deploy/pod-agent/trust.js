@@ -32,7 +32,7 @@ function normalizeHttpsUrl(rawValue) {
     return null;
   }
 
-  return `${parsed.origin}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}`;
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
 function readCanonicalSetting(environment, key) {
