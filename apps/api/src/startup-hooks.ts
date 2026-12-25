@@ -26,14 +26,11 @@ import {
   podSettings,
 } from "@synap/database";
 import { recordSystemProfilesBootResult } from "./startup/boot-status.js";
-import { seedOnceOwned } from "./startup/seed-once-owned.js";
 import { randomUUID, randomBytes } from "crypto";
 import { sql as drizzleSql } from "drizzle-orm";
 import {
   setDynamicCorsOrigins,
   ensureSynapCoreCapability,
-  addWaitingAutomations,
-  resolvePodOwnerUserId,
   ensureSystemSkills,
   adoptLegacyAppKeys,
   ensureCoreRenderers,
@@ -856,20 +853,8 @@ async function runStartupHooksInner(): Promise<void> {
 
   // Seed the synap-core built-in capability (Tier-0 verbs). Idempotent +
   // non-fatal; runs after the pod-owner invariant so an owner exists to attribute
-  // the pod-wide skills to. A pod with no owner yet gets them, and the skills
-  // below, as soon as it has one (`seedOnceOwned`), never at a next boot.
-  // What an install left out for want of them is added then too.
-  if (await ensureSynapCoreCapability()) await addWaitingAutomations();
-  else
-    seedOnceOwned({
-      owner: resolvePodOwnerUserId,
-      seed: async () => {
-        const ready = await ensureSynapCoreCapability();
-        await ensureSystemSkills();
-        if (ready) await addWaitingAutomations();
-        return ready;
-      },
-    });
+  // the pod-wide skills to (pre-bootstrap pods are skipped and retried next boot).
+  await ensureSynapCoreCapability();
 
   // Seed the AI-teaching-substrate baseline skills (the disk skill packages, as DB
   // rows) — idempotent + drift-healing + non-fatal, same shape as the seeder above.

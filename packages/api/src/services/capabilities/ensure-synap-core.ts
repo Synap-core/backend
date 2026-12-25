@@ -32,12 +32,10 @@
  * `__tripwires__/builtin-verb-intent-reachability.tripwire.test.ts`, so the
  * omission is a recorded decision rather than an oversight.
  *
- * WIRING: called at pod startup (after the pod-admin/user invariants), passing
+ * WIRING: call once at pod startup (after the pod-admin/user invariants), passing
  * nothing — it resolves the pod-owner identity itself. It is intentionally
- * NON-FATAL: a fresh, pre-bootstrap pod (no owner yet) is skipped with a log
- * line, and the start then calls it again as soon as an owner exists
- * (`seedOnceOwned`, apps/api). An install that needs a verb still missing calls
- * it too (`missingBuiltInVerbs`), so it never runs ahead of the seed.
+ * NON-FATAL: a fresh, pre-bootstrap pod (no owner yet) is skipped with a log line,
+ * exactly like the other startup seeders.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -49,7 +47,6 @@ import {
   inArray,
   capabilities,
   skills,
-  withAdvisoryLock,
 } from "@synap/database";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
 import type { CapabilityDefinition } from "@synap/playbooks";
@@ -1890,44 +1887,11 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
 /** The builtin verb NAMES this seeder registers — used by the convergence guard. */
 const SYNAP_CORE_SKILL_NAMES = SYNAP_CORE_DEFINITION.skills.map((s) => s.name);
 
-/** Which of these verbs are built in, and not on this pod (yet). */
-async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
-  const builtIn = SYNAP_CORE_SKILL_NAMES.filter((n) => names.includes(n));
-  if (builtIn.length === 0) return [];
-  const rows = await db
-    .select({ name: skills.name })
-    .from(skills)
-    .where(and(isNull(skills.workspaceId), inArray(skills.name, builtIn)));
-  const here = new Set(rows.map((r) => r.name));
-  return builtIn.filter((n) => !here.has(n));
-}
-
 /**
- * The built-in verbs among `names` that this pod cannot run even after the
- * seed: on a new pod an install can come before it, so it is run here first.
+ * Ensure the `synap-core` built-in capability exists. Safe to call on every boot.
+ * Non-fatal: any failure (or a pre-bootstrap pod) is logged and swallowed.
  */
-export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
-  if ((await absentBuiltInVerbs(names)).length === 0) return [];
-  await ensureSynapCoreCapability();
-  return absentBuiltInVerbs(names);
-}
-
-/**
- * Ensure the `synap-core` built-in capability exists. Safe to call on every
- * boot, and at the same time from two places: one seeds, the other then finds
- * it done. Non-fatal: any failure (or a pre-bootstrap pod) is logged, and
- * answers `false`: the verbs are not all there.
- */
-export async function ensureSynapCoreCapability(): Promise<boolean> {
-  try {
-    return await withAdvisoryLock("synap:seed", "synap-core", seedSynapCore);
-  } catch (err) {
-    logger.warn({ err }, "The synap-core seed could not start (non-fatal)");
-    return false;
-  }
-}
-
-async function seedSynapCore(): Promise<boolean> {
+export async function ensureSynapCoreCapability(): Promise<void> {
   try {
     // Convergence guard: skip ONLY when the pod-wide "Synap Core" capability
     // exists AND every builtin verb the current definition declares is already
@@ -2004,7 +1968,7 @@ async function seedSynapCore(): Promise<boolean> {
         logger.debug(
           "synap-core capability + all builtin verbs present and in sync — skipping seed"
         );
-        return true;
+        return;
       }
       logger.info(
         { missing, drifted },
@@ -2015,9 +1979,9 @@ async function seedSynapCore(): Promise<boolean> {
     const ownerUserId = await resolvePodOwnerUserId();
     if (!ownerUserId) {
       logger.info(
-        "No pod owner yet (pre-bootstrap) — the synap-core seed waits for one"
+        "No pod owner yet (pre-bootstrap) — deferring synap-core seed to a later boot"
       );
-      return false;
+      return;
     }
 
     // Pod-scoped capability (all skills scope=pod) → the applier creates skills +
@@ -2057,12 +2021,10 @@ async function seedSynapCore(): Promise<boolean> {
       },
       "Seeded synap-core built-in capability"
     );
-    return (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length === 0;
   } catch (err) {
     logger.warn(
       { err },
       "Failed to seed synap-core capability on startup (non-fatal)"
     );
-    return false;
   }
 }
