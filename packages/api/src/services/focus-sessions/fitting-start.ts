@@ -309,7 +309,7 @@ export async function readFittingStart(input: {
     if (isEnd(current)) return null;
     const fit = fittingStage(stages, current, isEnd);
     if (!fit) return null;
-    const since = await readPersonsStatus({
+    const since = new Date(0) ?? await readPersonsStatus({
       entityId: subjectEntityId,
       facetId,
       status: current,
