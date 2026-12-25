@@ -82,19 +82,25 @@ vi.mock("@synap/events", async (importOriginal) => ({
 
 import {
   db,
+  grantOfScope,
   runWithActingAgent,
   runWithDerivedSession,
+  runWithGrant,
   runWithNamedSession,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter } from "../../routers/hub-protocol/documents.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
-import { planDocumentHomeLine } from "@synap-core/types/proposals";
+import {
+  planDocumentHomeLine,
+  type PlanDocumentHome,
+} from "@synap-core/types/proposals";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { captureGraphMemberVerdict } from "../capture-agent/capture-graph-governance.js";
 import { captureInputKeyProblems } from "../capture-agent/capture-plan.js";
 import { preflightPlanOperations } from "../capture-agent/capture-plan-preflight.js";
+import { documentHomeFor } from "./document-home.js";
 import {
   findSessionDocumentId,
   getOrCreateSessionDocument,
@@ -115,6 +121,7 @@ const CLIENTS = randomUUID(); // members only
 const MONEY = randomUUID(); // members only, the owner alone
 const OPEN = randomUUID(); // everyone on the pod reads it
 const READ_ONLY = randomUUID(); // the owner only reads there
+const CLOSED = randomUUID(); // members only, the owner has no seat
 const KIND = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -214,6 +221,7 @@ beforeAll(async () => {
     [MONEY, "Money", OWNER, "members"],
     [OPEN, "Strategy", OWNER, "pod_visible"],
     [READ_ONLY, "Archive", COLLEAGUE, "members"],
+    [CLOSED, "Merger", COLLEAGUE, "members"],
   ])
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
@@ -227,6 +235,7 @@ beforeAll(async () => {
     [MONEY, OWNER, "owner"],
     [OPEN, OWNER, "owner"],
     [READ_ONLY, COLLEAGUE, "owner"],
+    [CLOSED, COLLEAGUE, "owner"],
     [READ_ONLY, OWNER, "viewer"],
   ])
     await q(
@@ -366,6 +375,72 @@ describe("a document an AI writes in a session", () => {
     ).toBe(MONEY);
   });
 
+  it("names only what the person may see: the record they read, never the closed space that keeps it", async () => {
+    const id = await record(CLOSED);
+    const subject = { subject: id };
+    // Not theirs, and read through nothing: neither name is said.
+    await q(`update entities set user_id = $1 where id = $2`, [COLLEAGUE, id]);
+    for (const work of [CLIENTS, OPEN]) {
+      const doc = await write(await session(work, subject));
+      expect(doc.space).toBeNull();
+      expect(doc.storedIn).toMatch(
+        /^Kept for you alone: you may not write in a space you cannot open/
+      );
+      expect(doc.storedIn).not.toMatch(/Merger|Tom/);
+    }
+    // Kept there, read by everyone on the pod or by its owner alone.
+    const wide = await record(null, CLOSED);
+    await q(`update entities set user_id = $1 where id = $2`, [
+      COLLEAGUE,
+      wide,
+    ]);
+    const doc = await write(await session(OPEN, { subject: wide }));
+    expect(doc.storedIn).not.toMatch(/Merger/);
+  });
+
+  it("names a record only to who may read it", async () => {
+    const id = await record(null);
+    await q(`update entities set user_id = $1 where id = $2`, [COLLEAGUE, id]);
+    const doc = await write(await session(OPEN, { subject: id }));
+    expect(doc.space).toBeNull();
+    expect(doc.storedIn).toMatch(
+      /^Kept for you alone: it is about a record you cannot open, and everyone on this pod reads Strategy/
+    );
+  });
+
+  it("a key limited to one space is told no other space's name, nor a record it may not read", async () => {
+    const key = (workspaceIds: string[]) =>
+      grantOfScope({
+        permissions: ["document.create", "document.read", "entity.read"],
+        workspaceIds,
+      });
+    const as = (spaces: string[], sessionId: string) =>
+      runWithGrant(key(spaces), () =>
+        documentHomeFor({
+          userId: OWNER,
+          agentUserId: AGENT,
+          named: undefined,
+          sessionId,
+          focus: null,
+        })
+      );
+    const id = await session(CLIENTS, { subject: await record(MONEY) });
+    const limited = await as([CLIENTS], id);
+    expect(limited.workspaceId).toBeNull();
+    expect(limited.said).toMatch(/a space you cannot open/);
+    expect(limited.said).not.toMatch(/Money|Tom/);
+    // It may write in the smaller space, and reads neither the work's nor its name.
+    const other = await as([MONEY], id);
+    expect(other.workspaceId).toBe(MONEY);
+    expect(other.said).toMatch(/^Stored in Money: .*it is about Tom/);
+    expect(other.said).not.toMatch(/Clients/);
+    const wide = await as(
+      [OPEN],
+      await session(OPEN, { subject: await record(null) })
+    );
+    expect(wide.said).toMatch(/it is about a record you cannot open/);
+  });
+
   it("waiting for a yes: the reply says where it goes and why it waits", async () => {
     h.gate = { proposalId: randomUUID(), proposalType: "create" };
     const out = await write(await session(CLIENTS));
@@ -462,7 +537,7 @@ describe("a document inside a plan", () => {
   /** The yes, with what the card showed. */
   const apply = async (
     sessionId: string,
-    homeWorkspaceId: string | null,
+    home: PlanDocumentHome | undefined,
     userId = OWNER
   ) => {
     const { documentCaller } = buildPlanCallers({
@@ -479,7 +554,7 @@ describe("a document inside a plan", () => {
       entityId: null,
       sessionId,
       expectedLabel: null,
-      homeWorkspaceId,
+      home: home ?? null,
     });
     const [row] = await q<{ workspace_id: string | null }>(
       `select workspace_id from documents where id = $1`,
@@ -500,7 +575,7 @@ describe("a document inside a plan", () => {
       "Clients: everyone in that space can read it"
     );
     expect(said).toMatch(/^Stored in Clients/);
-    const { id, space } = await apply(sessionId, home!.workspaceId);
+    const { id, space } = await apply(sessionId, home);
     expect(space).toBe(CLIENTS);
     expect(await opens(COLLEAGUE, id)).toBe(true);
     expect(await opens(OUTSIDER, id)).toBe(false);
@@ -586,8 +661,34 @@ describe("a document inside a plan", () => {
   });
 
   it("no longer allowed to write there when the yes comes: kept for the person, never wider", async () => {
-    const { id, space } = await apply(await session(CLIENTS), READ_ONLY);
+    const { id, space } = await apply(await session(CLIENTS), {
+      workspaceId: READ_ONLY,
+      space: "Archive",
+      openToPod: false,
+    });
     expect(space).toBeNull();
     expect(await opens(COLLEAGUE, id)).toBe(false);
+  });
+
+  it("the space was opened to the pod before the yes: kept for the person; shown as open, it goes there", async () => {
+    const sessionId = await session(CLIENTS);
+    const { home } = await file({ sessionId });
+    const visibility = (v: string) =>
+      q(`update workspaces set settings = $1::jsonb where id = $2`, [
+        JSON.stringify({ workspaceVisibility: v }),
+        CLIENTS,
+      ]);
+    try {
+      for (const wider of ["pod_visible", "pod_joinable"]) {
+        await visibility(wider);
+        const { id, space } = await apply(sessionId, home);
+        expect(space).toBeNull();
+        expect(await opens(OUTSIDER, id)).toBe(false);
+      }
+    } finally {
+      await visibility("members");
+    }
+    const open = await file({ sessionId: await session(OPEN) });
+    expect((await apply(sessionId, open.home)).space).toBe(OPEN);
   });
 });
