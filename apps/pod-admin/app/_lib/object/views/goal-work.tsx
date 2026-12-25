@@ -75,7 +75,6 @@ export function useGoalSessions(
     {
       trackId: goalId,
       // A run filed in the goal is its work: without this the door leaves it out.
-      includeTrackedRuns: true,
       order: "open_first",
       nextMove: true,
       limit: GOAL_WORK_READ_LIMIT,
