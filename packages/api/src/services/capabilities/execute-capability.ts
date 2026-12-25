@@ -174,6 +174,7 @@ import {
 import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 import type { IntentRequestRecord } from "./intent-actions.js";
 import type { HeldSend } from "../channels/held-sends.js";
+import { isFailureErrorClass } from "@synap-core/types/failures";
 import { describeIntentRun } from "./intent-input.js";
 import { resolveEntityVerbRunSubject } from "./capability-run-subject.js";
 import {
@@ -1284,6 +1285,13 @@ export async function executeCapability(input: {
     });
   }
 
+  // Allowed to run here, and its own gate still asked the person: nothing was
+  // sent, so the answer is the request (with its link), never "applied".
+  const askedInstead = isSelfGatedBuiltin(skillRow)
+    ? proposedBySelfGate(ran.result)
+    : null;
+  if (askedInstead) return askedInstead;
+
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
   // INLINE with no correlationId / event / recall — invisible to the runs feed
   // and to `diagnose` ("Run not found"). Mirror the `capability.run`
@@ -1373,6 +1381,23 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
   return skill.kind === "builtin" && SELF_GATED_BUILTIN_VERBS.has(skill.name);
 }
 
+/** The request a self-gated verb's own gate filed, as this door's answer. */
+function proposedBySelfGate(result: unknown): ExecuteCapabilityResult | null {
+  const proposalId = (result as { proposalId?: unknown } | null)?.proposalId;
+  if (!isProposedEnvelope(result) || typeof proposalId !== "string") {
+    return null;
+  }
+  return {
+    kind: "proposed",
+    proposalId,
+    reviewUrl: openLink(proposalId),
+    ackState: "proposed",
+    // The verb's own answer rides along: an agent filing a cleanup pack
+    // reads what was filed, refused and suppressed from it.
+    result,
+  };
+}
+
 /**
  * Run a self-gated builtin past an outer `propose`: its result must be the
  * proposal its own gate filed. A refusal (the key's grant) is a deny; a
@@ -1388,22 +1413,14 @@ async function runSelfGatedBuiltin(
   const result = (ran.result ?? {}) as {
     proposalId?: unknown;
     error?: unknown;
+    errorClass?: unknown;
     success?: unknown;
     status?: unknown;
     reasons?: unknown;
     mergeProposalId?: unknown;
   };
-  if (isProposedEnvelope(ran.result) && typeof result.proposalId === "string") {
-    return {
-      kind: "proposed",
-      proposalId: result.proposalId,
-      reviewUrl: openLink(result.proposalId),
-      ackState: "proposed",
-      // The verb's own answer rides along: an agent filing a cleanup pack
-      // reads what was filed, refused and suppressed from it.
-      result: ran.result,
-    };
-  }
+  const proposed = proposedBySelfGate(ran.result);
+  if (proposed) return proposed;
   // A retire door answers with the review that already waits for the same
   // thing: that review is the answer, not a second one.
   if (
@@ -1441,17 +1458,21 @@ async function runSelfGatedBuiltin(
       message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
-  // The verb's own refusal (the key's grant does not reach this send). It is a
-  // failed run on the ONE failure channel, classed `permission`: enabling the
-  // capability would not lift it, so it carries no enable-link.
+  // The verb's own refusal, on the ONE failure channel with the class the verb
+  // gave it. One it left unclassed is the key's grant (`permission`): enabling
+  // the capability would not lift it, so it carries no enable-link.
   if (result.success === false) {
     return {
       kind: "error",
-      errorClass: "permission",
+      errorClass:
+        typeof result.errorClass === "string" &&
+        isFailureErrorClass(result.errorClass)
+          ? result.errorClass
+          : "permission",
       message:
         typeof result.error === "string"
           ? result.error
-          : "Nothing was sent: the send was refused.",
+          : "Nothing was done, and the reason was not given.",
     };
   }
   logger.error(

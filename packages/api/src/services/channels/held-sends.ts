@@ -17,7 +17,7 @@
  * And a send the person made OUTSIDE the pod (straight from LinkedIn) closes
  * the drafts it replaces (`withdrawDraftsSentOutside`, contract E).
  *
- * Three things hold:
+ * Four things hold:
  *   - `not_connected` (above). Every other refusal is what it was: a failed
  *     READ (LinkedIn down) files as before and is checked again at dispatch;
  *     an unknown reach is never "not connected".
@@ -30,6 +30,9 @@
  *     the message again, and that approval re-reads the reach live (it sends,
  *     or holds again, e.g. as `not_connected`). Recording them connected
  *     releases it (`releaseHeldSends`).
+ *   - `no_connection`: no account is connected to send it from. The draft is
+ *     kept; nothing releases it: once an account is connected the person
+ *     approves it, and that approval looks for the account again.
  *   - `linkedin_limit`: the sending LinkedIn account used today's limit, or
  *     LinkedIn paused it for the day (`linkedin-account-limits.ts`). Held
  *     until `until` (the next UTC midnight): from then it reads as not held
@@ -38,6 +41,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
   db,
   and,
@@ -62,7 +66,11 @@ const SEND_TYPE = "messaging.external.send";
 
 /** Why a pending send cannot go out yet, on `proposals.data.held`. */
 export interface HeldSend {
-  errorClass: "not_connected" | "missing_field" | "linkedin_limit";
+  errorClass:
+    | "not_connected"
+    | "missing_field"
+    | "no_connection"
+    | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
   /** The sentence that names the next step ("Ask to connect first."). */
@@ -77,7 +85,10 @@ export interface HeldSend {
 export function heldSend(
   reason: string,
   now: Date = new Date(),
-  errorClass: "not_connected" | "missing_field" = "not_connected",
+  errorClass:
+    | "not_connected"
+    | "missing_field"
+    | "no_connection" = "not_connected",
   missing?: "profile" | "provider_id"
 ): HeldSend {
   return {
@@ -86,6 +97,18 @@ export function heldSend(
     reason,
     at: now.toISOString(),
   };
+}
+
+/**
+ * Why a message with no account to send it from did not go out, in the
+ * person's words. It promises no send: once an account is connected, the
+ * approval decides (some tools cannot start a conversation from the pod).
+ */
+export function noAccountToSendFrom(
+  provider: string | null | undefined
+): string {
+  const tool = provider ? `${humanizeToken(provider)} ` : "";
+  return `No ${tool}account is connected to send this from, so it was not sent. Accounts are connected in Sources.`;
 }
 
 /**
@@ -112,7 +135,12 @@ export function readHeld(
         at: h.at,
       };
     }
-    return { errorClass: "not_connected", reason: h.reason, at: h.at };
+    return {
+      errorClass:
+        h.errorClass === "no_connection" ? "no_connection" : "not_connected",
+      reason: h.reason,
+      at: h.at,
+    };
   }
   const until = typeof h.until === "string" ? Date.parse(h.until) : NaN;
   if (Number.isNaN(until) || until <= now.getTime()) return null;

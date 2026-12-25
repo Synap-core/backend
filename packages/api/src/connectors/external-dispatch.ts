@@ -100,6 +100,7 @@ import {
   type CredentialRefScheme,
 } from "@synap-core/types/capability-manifest";
 import {
+  hasConnectedAccount,
   channelMeta,
   channelPersonId,
   loadSendChannel,
@@ -113,7 +114,11 @@ import {
   type SendChannel,
 } from "./channel-send.js";
 import type { MessagingConnector } from "./MessagingConnector.js";
-import { heldSend, type HeldSend } from "../services/channels/held-sends.js";
+import {
+  heldSend,
+  noAccountToSendFrom,
+  type HeldSend,
+} from "../services/channels/held-sends.js";
 import {
   guardLinkedinAction,
   holdOnThrottle,
@@ -1131,12 +1136,25 @@ export async function sendExternalMessage(
   }
 
   const provider = linkedChannel?.externalSource ?? undefined;
+  const appSend = !!getRequestGrant()?.clientId;
+  const mustPropose = !!input.mustPropose || beyondGrant;
+  // Someone other than the person at their controls asks (an agent, an app, an
+  // automation): the send is judged by the gate below, never made straight.
+  const asked =
+    !input.alreadyApproved && (!!input.agentUserId || appSend || mustPropose);
   const connector = await getMessagingConnector(provider);
-  if (!connector) {
-    // No messaging connector resolved for this platform — the account is not
-    // connected. P1: a `no_connection` next action ("Connect <provider>").
+  // No account to send from: a message ASKED FOR on a person's channel is
+  // kept as a request, HELD, so its text is not lost. It goes nowhere until
+  // the person approves it, and that approval looks for the account again.
+  const accountHold =
+    asked && sendChannel
+      ? await noAccountHoldAtFiling(sendChannel, connector, input.accountId)
+      : null;
+  if (!connector && !accountHold) {
+    // P1: a `no_connection` next action ("Connect <provider>").
     return {
       success: false,
+      error: noAccountToSendFrom(provider),
       errorClass: "no_connection",
       providerRef: provider,
     };
@@ -1172,8 +1190,6 @@ export async function sendExternalMessage(
   // A POD APP's send is gated too, person token included (grant `clientId`,
   // no agent): the gate's app outward floor proposes it (decision 4A), and the
   // owner branch would have sent it with no review.
-  const appSend = !!getRequestGrant()?.clientId;
-  const mustPropose = !!input.mustPropose || beyondGrant;
   // A LinkedIn account that used today's limit, or that LinkedIn paused for
   // the day, files the message HELD, whoever sends it (a person too): kept
   // with its text, sendable again from `until`
@@ -1195,8 +1211,8 @@ export async function sendExternalMessage(
     // (`services/channels/held-sends.ts`). Same rule as at dispatch
     // (`readChannelReach`); a failed read files as before. An ungated send
     // skips it: the dispatch check runs straight after.
-    let held: HeldSend | null = null;
-    if (sendChannel) {
+    let held: HeldSend | null = accountHold;
+    if (sendChannel && connector && !held) {
       const unreachable = await reachHoldAtFiling({
         channel: sendChannel,
         connector,
@@ -1249,6 +1265,16 @@ export async function sendExternalMessage(
       return { success: true };
     }
     // gateResult.kind === "run" → fall through and dispatch.
+  }
+  // A held send never gets here (the gate files it); nothing goes out
+  // without a connector.
+  if (!connector || accountHold) {
+    return {
+      success: false,
+      error: noAccountToSendFrom(provider),
+      errorClass: "no_connection",
+      providerRef: provider,
+    };
   }
 
   if (sendChannel) {
@@ -1429,6 +1455,29 @@ async function linkedinHoldAtFiling(
   if (!accountId) return null;
   const account = await linkedinAccountOf(channel.userId, accountId);
   return account ? linkedinActionBlock(account.id, "message") : null;
+}
+
+/**
+ * The hold of a message asked for on a person's channel when its owner has no
+ * account to send it from: no messaging service set up, or none of theirs
+ * connected on the tool. Two connected accounts are not "none": the send
+ * files, and its approval asks which one. Null when there is one.
+ */
+async function noAccountHoldAtFiling(
+  channel: SendChannel,
+  connector: MessagingConnector | null,
+  named: string | null | undefined
+): Promise<HeldSend | null> {
+  if (connector) {
+    if (!connector.requiresAccount()) return null;
+    if (await resolveSendAccount(channel, named)) return null;
+    if (await hasConnectedAccount(channel)) return null;
+  }
+  return heldSend(
+    noAccountToSendFrom(channel.externalSource),
+    new Date(),
+    "no_connection"
+  );
 }
 
 /**
@@ -1804,6 +1853,10 @@ async function gateMessagingSend(
     )
     .limit(1);
 
+  // With no tool row there is nothing to enable and no approval to read: the
+  // send ASKS the person, whatever the outer gate answered. It never runs on
+  // its own from here.
+  const mustPropose = !!input.mustPropose || !seeded;
   const capabilityId = seeded?.id ?? credentialRef;
   const toolRow = {
     id: capabilityId,
@@ -1820,8 +1873,7 @@ async function gateMessagingSend(
   const gated = await gateCapabilityExecution({
     capabilityKind: "tool",
     capabilityId,
-    tool:
-      input.mustPropose && !seeded ? { ...toolRow, approved: null } : toolRow,
+    tool: seeded ? toolRow : { ...toolRow, approved: null },
     actorUserId: input.agentUserId ?? input.userId,
     agentUserId: input.agentUserId ?? null,
     workspaceId: input.workspaceId ?? null,
@@ -1830,14 +1882,14 @@ async function gateMessagingSend(
     issuer: "messaging.external.send",
   });
   const decision: Awaited<ReturnType<typeof gateCapabilityExecution>> =
-    input.mustPropose && gated.decision === "run"
+    mustPropose && gated.decision === "run"
       ? {
           decision: "propose",
           proposalType: "messaging.external.send",
           data: {},
           reasonCode: input.governanceReason ?? undefined,
         }
-      : input.mustPropose &&
+      : mustPropose &&
           gated.decision === "propose" &&
           !gated.reasonCode &&
           input.governanceReason

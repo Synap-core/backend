@@ -72,10 +72,15 @@ vi.mock("./index.js", async (importOriginal) => ({
 }));
 
 vi.mock("../services/capabilities/gate-capability-execution.js", () => ({
-  gateCapabilityExecution: async () => ({
-    decision: "deny",
-    reason: "This capability is installed but not yet enabled.",
-  }),
+  gateCapabilityExecution: async (input: {
+    tool?: { approved: boolean | null };
+  }) =>
+    input.tool?.approved === null
+      ? { decision: "propose", proposalType: "capability.run", data: {} }
+      : {
+          decision: "deny",
+          reason: "This capability is installed but not yet enabled.",
+        },
 }));
 
 vi.mock("../services/capabilities/capability-registry.js", () => ({
@@ -164,13 +169,16 @@ describe("sendExternalMessage — agent send on a not-enabled messaging capabili
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it("NO messaging tool row → says there is nothing to enable, files nothing, nothing sent", async () => {
+  it("NO messaging tool row → there is nothing to enable: the send is a request, nothing sent", async () => {
     seededMessaging = [];
     const out = await sendExternalMessage(SEND);
-    expect(out.success).toBe(false);
-    expect(out.error).toMatch(/has no installed capability/);
+    expect(out).toMatchObject({ success: false, proposed: true });
     expect(out.enableProposal).toBeUndefined();
-    expect(inserted).toHaveLength(0);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      proposalType: "messaging.external.send",
+      data: { body: "hi" },
+    });
     expect(sendMessage).not.toHaveBeenCalled();
   });
 });

@@ -117,6 +117,10 @@ import { runWithGrant } from "@synap/database";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import "../../access/grant-read.js";
 import { executeCapability } from "./execute-capability.js";
+import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
+import { registerMessagingExecutors } from "../../routers/proposals/executors/messaging.js";
+
+registerMessagingExecutors();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -326,63 +330,167 @@ const mail = (to: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe("what happens today (facts, before the fix)", () => {
-  const facts: Record<string, unknown> = {};
-  const note = async (name: string, out: Record<string, any>) => {
-    facts[name] = {
-      out: {
-        kind: out.kind,
-        errorClass: out.errorClass,
-        message: out.message ?? out.reason,
-      },
-      filed: (await proposals()).map((p) => [p.proposal_type, p.data.held]),
-      sent: h.sent.length,
-    };
-    console.log(`FACT ${name} ${JSON.stringify(facts[name])}`);
+/** The request filed: the whole message, addressed, and nothing sent. */
+async function expectAsked(out: Record<string, any>) {
+  expect(out, JSON.stringify(out)).toMatchObject({
+    kind: "proposed",
+    ackState: "proposed",
+  });
+  expect(out.reviewUrl).toContain(out.proposalId);
+  const rows = await proposals();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    id: out.proposalId,
+    proposal_type: "messaging.external.send",
+    status: "pending",
+    data: { body: TEXT, subject: SUBJECT, entityId: TOM, provider: "email" },
+  });
+  expect(h.sent).toHaveLength(0);
+  return rows[0]!;
+}
+
+for (const [key, grant] of [
+  ["the default AI key", DEFAULT_KEY],
+  ["a full-access agent key", FULL_KEY],
+] as const) {
+  describe(`messaging.send by an agent on ${key}`, () => {
+    for (const [why, setUp] of [
+      ["no messaging service is set up", () => undefined],
+      [
+        "the service is set up but no mailbox is connected",
+        () => {
+          h.connector = connector;
+        },
+      ],
+    ] as const) {
+      it(`${why}: the message is kept as a held request that says why`, async () => {
+        setUp();
+        const out = await agentRuns("messaging.send", mail(TOM), grant);
+        const row = await expectAsked(out);
+        expect(row.data.held).toMatchObject({
+          errorClass: "no_connection",
+          reason: expect.stringMatching(
+            /^No Email account is connected .*not sent.*Sources/
+          ),
+        });
+        expect(out.result.held).toEqual(row.data.held);
+      });
+    }
+
+    it("no account and no tool named: says so and how to keep the message", async () => {
+      const out = await agentRuns(
+        "messaging.send",
+        mail(TOM, { provider: undefined }),
+        grant
+      );
+      expect(JSON.stringify(out)).toMatch(
+        /Nothing was sent or kept: no messaging account is connected.*provider/
+      );
+      expect(await proposals()).toHaveLength(0);
+    });
+
+    it("a mailbox is connected: the send is a request, not held", async () => {
+      await connectMailbox();
+      const row = await expectAsked(
+        await agentRuns("messaging.send", mail(TOM), grant)
+      );
+      expect(row.data.held).toBeUndefined();
+    });
+
+    it("a person allowed the verb: it is still a request with its link, never a refusal", async () => {
+      await connectMailbox();
+      await allow("messaging.send");
+      await expectAsked(await agentRuns("messaging.send", mail(TOM), grant));
+    });
+
+    it("do not contact: refused, nothing filed, with or without a mailbox or an allow", async () => {
+      for (const setUp of [
+        async () => undefined,
+        connectMailbox,
+        () => allow("messaging.send"),
+      ]) {
+        await setUp();
+        const out = await agentRuns("messaging.send", mail(PAUL), grant);
+        expect(out).toMatchObject({
+          kind: "error",
+          errorClass: "do_not_contact",
+        });
+        expect(await proposals()).toHaveLength(0);
+        expect(h.sent).toHaveLength(0);
+      }
+    });
+  });
+}
+
+describe("approving a kept message", () => {
+  const approve = async (proposalId: string) => {
+    const [row] = (
+      await q<Record<string, unknown>>(
+        `select id, workspace_id as "workspaceId", session_id as "sessionId",
+                target_type as "targetType", target_id as "targetId", proposal_type as "proposalType",
+                agent_user_id as "agentUserId", data from proposals where id=$1`,
+        [proposalId]
+      )
+    ).rows;
+    return proposalExecRegistry
+      .resolveExact("messaging.external.send")!
+      .execute({
+        proposal: row as never,
+        payload: (row as { data: unknown }).data as never,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        } as never,
+      });
   };
 
-  for (const [key, grant] of [
-    ["default", DEFAULT_KEY],
-    ["full", FULL_KEY],
-  ] as const) {
-    it(`${key} key`, async () => {
-      const step = async (
-        name: string,
-        verb: string,
-        params: Record<string, unknown>
-      ) => {
-        await note(`${key} ${name}`, await agentRuns(verb, params, grant));
-        h.sent.length = 0;
-        await h.client!.exec(
-          `delete from proposals; delete from channels; delete from messages`
-        );
-      };
-      await step("a messaging.send email", "messaging.send", mail(TOM));
-      await step(
-        "a messaging.send no provider",
-        "messaging.send",
-        mail(TOM, { provider: undefined })
-      );
-      h.connector = connector;
-      await step(
-        "a messaging.send service set up, no mailbox",
-        "messaging.send",
-        mail(TOM)
-      );
-      const g = { to: "tom@example.test", subject: SUBJECT, body: TEXT };
-      await step("b gmail_send", "gmail_send", g);
-      await step("b publish", "unipile_publish_post", { text: TEXT });
-      await connectMailbox();
-      await step("b messaging.send", "messaging.send", mail(TOM));
-      await step("d messaging.send", "messaging.send", mail(PAUL));
-      await allow("messaging.send");
-      await allow("gmail_send");
-      await allow("unipile_publish_post");
-      await step("c messaging.send", "messaging.send", mail(TOM));
-      await step("c gmail_send", "gmail_send", g);
-      await step("c publish", "unipile_publish_post", { text: TEXT });
-      await step("cd messaging.send", "messaging.send", mail(PAUL));
-      expect(Object.keys(facts).length).toBeGreaterThan(0);
+  it("still no account: nothing is sent and the message stays pending, held", async () => {
+    const out = await agentRuns("messaging.send", mail(TOM));
+    await expect(approve(out.proposalId)).rejects.toThrow(/account/);
+    const [row] = await proposals();
+    expect(row).toMatchObject({
+      status: "pending",
+      data: { body: TEXT, held: { errorClass: "no_connection" } },
+    });
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("connecting an account sends nothing by itself; the approval sends the text shown, once", async () => {
+    const out = await agentRuns("messaging.send", mail(TOM));
+    await connectMailbox();
+    expect(h.sent).toHaveLength(0);
+    await q(
+      `update entities set properties = properties || '{"emailProviderId":"tom-id"}'::jsonb where id=$1`,
+      [TOM]
+    );
+    await approve(out.proposalId);
+    expect(h.sent).toEqual([["acc-mail", "tom-id", TEXT]]);
+    await approve(out.proposalId);
+    expect(h.sent).toHaveLength(1);
+    expect((await proposals())[0]!.data.held).toBeUndefined();
+  });
+});
+
+describe("the tools' own send verbs ask as before", () => {
+  for (const verb of ["gmail_send", "unipile_publish_post"]) {
+    it(`${verb}: a request, nothing sent`, async () => {
+      const out = await agentRuns(verb, {
+        to: "tom@example.test",
+        subject: SUBJECT,
+        body: TEXT,
+      });
+      expect(out.kind, JSON.stringify(out)).toBe("proposed");
+      expect(h.sent).toHaveLength(0);
     });
   }
+
+  it("a public post stays a request even when a person allowed the verb", async () => {
+    await allow("unipile_publish_post");
+    const out = await agentRuns("unipile_publish_post", { text: TEXT });
+    expect(out.kind, JSON.stringify(out)).toBe("proposed");
+    expect(h.sent).toHaveLength(0);
+  });
 });
