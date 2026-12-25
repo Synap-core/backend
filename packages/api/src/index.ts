@@ -87,6 +87,8 @@ export { captureProgressStreamApp } from "./routers/capture-progress-stream.js";
 export { openaiCompatApp } from "./routers/external/openai-compat.js";
 export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
+export { addWaitingAutomations } from "./services/template-apply/waiting-automations.js";
+export { resolvePodOwnerUserId } from "./services/capabilities/pod-owner.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
 export {

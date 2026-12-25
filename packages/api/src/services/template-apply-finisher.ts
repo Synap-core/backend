@@ -528,6 +528,75 @@ async function finishTemplateApplyOutcome(
   return { state: templateApply.state, versionStamped: false, templateApply };
 }
 
+/**
+ * What an apply left out and the pod added later by itself
+ * (`template-apply/waiting-automations.ts`): the lines that said it waited go.
+ * When they were all that kept the apply unfinished, it is finished now, as
+ * any apply is. Anything else left keeps it unfinished, and offered.
+ */
+export async function finishWhatWaited(input: {
+  workspaceId: string;
+  slug: string;
+  userId: string;
+  /** The layer-2 bag of what was just added; converged. */
+  post: Record<string, unknown>;
+  /** Is this recorded line one that waited for it? */
+  waited: (line: string) => boolean;
+}): Promise<void> {
+  const { workspaceId, slug, userId, post, waited } = input;
+  const { getDb, writeTemplateState, withPack } =
+    await import("@synap/database");
+  const after = await writeTemplateState(
+    await getDb(),
+    workspaceId,
+    (current) => {
+      if (!current) return null;
+      if (current.slug === slug)
+        return current.state === "partial"
+          ? { failures: (current.failures ?? []).filter((l) => !waited(l)) }
+          : null;
+      const pack = current.packs?.find((p) => p.slug === slug);
+      if (!pack?.notAdded) return null;
+      const items = pack.notAdded.items.filter((i) => !waited(i.why));
+      const notAdded = items.length > 0 ? { ...pack.notAdded, items } : null;
+      return {
+        packs: withPack(
+          current.packs,
+          { slug, notAdded },
+          new Date().toISOString()
+        ),
+      };
+    },
+    { userId }
+  );
+  if (!after) return;
+  const own = after.slug === slug;
+  const left = own
+    ? [
+        ...(after.failures ?? []),
+        ...(after.needsSetup ?? []),
+        ...(after.proposals ?? []),
+      ]
+    : (after.packs?.find((p) => p.slug === slug)?.notAdded?.items ?? []);
+  if (left.length > 0) return;
+  const version = own ? after.pendingVersion : after.given?.[slug]?.version;
+  await finishTemplateApply({
+    workspaceId,
+    userId,
+    built: false,
+    post,
+    ...(own
+      ? version
+        ? { pendingVersionStamp: version }
+        : {}
+      : {
+          overlay: true,
+          overlaySlug: slug,
+          ...(version ? { pendingPack: { slug, version } } : {}),
+        }),
+  });
+}
+
 /** The version is recorded with nothing of it applied: its owner refused it. */
 export async function recordRefusedVersion(
   at: { workspaceId: string; slug: string; version: string },

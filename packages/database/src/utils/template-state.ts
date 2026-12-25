@@ -83,6 +83,7 @@ export interface TemplateStatePatch {
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
   given?: TemplateState["given"] | null;
+  waitingForTools?: TemplateState["waitingForTools"] | null;
 }
 
 /** Promoted columns a reader can pass for a row whose settings lack the key. */
@@ -245,6 +246,15 @@ function normalize(t: Record<string, unknown>): TemplateState {
     out.heldForDataChangesUnreadable = true;
   const given = parseGiven(t.given);
   if (given) out.given = given;
+  if (isObject(t.waitingForTools)) {
+    const waiting = Object.entries(t.waitingForTools).filter(
+      ([, w]) => isObject(w) && str(w.userId) && Array.isArray(w.automations)
+    );
+    if (waiting.length > 0)
+      out.waitingForTools = Object.fromEntries(
+        waiting
+      ) as TemplateState["waitingForTools"];
+  }
   return out;
 }
 
