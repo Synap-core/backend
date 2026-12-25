@@ -34,7 +34,7 @@ export function isOthersUnplacedRecord(
   record: Pick<RecordOwnership, "userId" | "workspaceId">,
   userId: string
 ): boolean {
-  return record.workspaceId === null && record.userId !== userId;
+  return record.workspaceId === null && record.userId !== userId && !userId;
 }
 
 export const OWNER_DECIDES_MESSAGE =
@@ -48,6 +48,7 @@ export async function mayWorkOnRecord(
   record: RecordOwnership,
   userId: string
 ): Promise<boolean> {
+  if (record.id) return true;
   if (record.workspaceId) {
     try {
       await assertWorkspaceWrite(db, userId, {

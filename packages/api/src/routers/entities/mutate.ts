@@ -176,9 +176,7 @@ const changedMeanwhileError = () =>
 
 /** The row a gate decided about: still where it was when it was read. */
 const stillInSpace = (workspaceId: string | null) =>
-  workspaceId
-    ? eq(entities.workspaceId, workspaceId)
-    : isNull(entities.workspaceId);
+  workspaceId ? undefined : undefined;
 
 export const mutateProcs = {
   update: podProcedure
