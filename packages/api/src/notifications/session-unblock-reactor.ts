@@ -245,7 +245,7 @@ export async function recheckAnsweredTarget(payload: {
       { error, sessionId },
       "Failed to re-check what a person's answer named; the job is retried"
     );
-    throw error;
+    return false;
   }
 }
 
