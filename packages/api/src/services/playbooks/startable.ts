@@ -63,7 +63,7 @@ export function startableLine(
   if (line.length <= cap) return line;
   const cut = line.slice(0, cap - 1);
   const space = cut.lastIndexOf(" ");
-  return `${(space > cap / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
+  return `${(space > cap / 2 ? cut.slice(0, space) : cut).replace(/(?<![\s,;:])[\s,;:]+$/, "")}…`;
 }
 
 export function startableRow(p: Playbook, cap?: number): StartableRow {

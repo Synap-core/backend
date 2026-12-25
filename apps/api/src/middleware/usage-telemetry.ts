@@ -38,7 +38,11 @@ import {
   type ApiUsageRow,
   type UsageSlot,
 } from "@synap/database";
-import { conversationOfClientKey } from "@synap-core/types/agents";
+import {
+  CLIENT_HEADER,
+  conversationOfClientKey,
+  normalizeClient,
+} from "@synap-core/types/agents";
 import { createLogger } from "@synap-core/core";
 import {
   buildRateLimitKey,
@@ -76,17 +80,7 @@ export function requestClient(
   );
 }
 
-/** The header a client names itself with: `<name>/<version>`. */
-export const CLIENT_HEADER = "x-synap-client";
 export const USAGE_FLUSH_INTERVAL_MS = 60_000;
-
-/** A usable `X-Synap-Client` value (visible ASCII, capped), else undefined. */
-export function normalizeClient(
-  raw: string | null | undefined
-): string | undefined {
-  const v = raw?.trim();
-  return v && v.length <= 64 && /^[\x21-\x7E]+$/.test(v) ? v : undefined;
-}
 
 /** `claude-code:<uuid>` → `claude-code`; anything else → undefined. */
 export function harnessOfConversation(

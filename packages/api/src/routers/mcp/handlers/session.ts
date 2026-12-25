@@ -869,6 +869,7 @@ export const sessionHandlers = {
             stages: result.session.stages,
             userId,
             subjectEntityId: result.session.subjectEntityId ?? null,
+            sessionId: result.session.id,
           })
         : undefined;
     // Recall runs in the background right after a start; this says so, and
@@ -2387,6 +2388,7 @@ export const sessionHandlers = {
                   stages: result.session.stages,
                   userId,
                   subjectEntityId: result.session.subjectEntityId ?? null,
+                  sessionId: result.session.id,
                 }),
               }
             : {}),

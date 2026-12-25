@@ -159,6 +159,25 @@ vi.mock("../../../lib/trpc", async () => ({
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
     documents: {
+      // "Make a page": the door's mutation and a made page's source note
+      // (not under test here; a page made from no document says nothing).
+      makePage: {
+        useMutation: () => ({
+          mutate() {},
+          reset() {},
+          isPending: false,
+          isError: false,
+          error: null,
+          data: undefined,
+        }),
+      },
+      pageSource: {
+        useQuery: () => ({
+          data: { madeFrom: null },
+          isError: false,
+          refetch() {},
+        }),
+      },
       // The header's release mark (versions plan b24e4f1a): none read here.
       versions: {
         list: {
