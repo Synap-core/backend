@@ -23,9 +23,12 @@ const h = vi.hoisted(() => ({
   },
 }));
 vi.mock("@synap/database", async (importOriginal) => {
+  // The real package first: loading it asks for this mock again, and the last
+  // database made is the one the tables are in.
+  const actual = await importOriginal<Record<string, unknown>>();
   const { db } = await h.clientPgModule();
   return {
-    ...(await importOriginal<Record<string, unknown>>()),
+    ...actual,
     db,
     getDb: async () => db,
     eventRepository: { append: async () => ({ id: "e" }) },
