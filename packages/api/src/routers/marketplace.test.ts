@@ -83,6 +83,7 @@ vi.mock("../services/capabilities/capability-catalog.js", async (orig) => ({
 }));
 vi.mock("../services/capabilities/market-sources.js", () => ({
   listMarketSources: (...a: unknown[]) => m.views(...a),
+  provenanceSlug: (_source: unknown, slug: string) => slug,
 }));
 vi.mock("@synap/jobs", () => ({
   CATALOG_KINDS: [

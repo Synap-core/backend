@@ -201,13 +201,10 @@ export class ViewRepository extends BaseRepository<
   }
 
   /**
-   * Delete a view
-   * Emits: views.delete.completed
-   */
-  /**
-   * Deletes the view `id` owned by `ownerUserId`. `actorUserId` (default: the
-   * owner) is who the event names: a caller the router already allowed to
-   * delete someone else's row (a project admin, for its board) passes itself.
+   * Deletes the view `id` owned by `ownerUserId` (emits
+   * `views.delete.completed`). `actorUserId` (default: the owner) is who the
+   * event names: a caller the router already allowed to delete someone else's
+   * row (a project admin, for its board) passes itself.
    */
   async delete(
     id: string,

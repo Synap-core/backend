@@ -2,8 +2,10 @@
  * Automation Cron Scheduler Worker
  *
  * Polls active cron-triggered automations every minute.
- * When nextRunAt <= now(), creates an automation_runs record
- * and enqueues an automation-execute job.
+ * When nextRunAt <= now(), fires the slot through THE run-creation door
+ * (`fireAutomationRun`), claimed by `schedule:<automationId>:<slotMs>`, then
+ * moves `nextRunAt` by compare-and-set on the slot it read: two ticks (or two
+ * processes) that see the same due slot start one run.
  *
  * This is the single cron scheduler for the pod; the next slot of a row is
  * `nextCronRunAt` (`@synap/shared-utils`), read in the row's
@@ -15,14 +17,15 @@ import {
   db,
   eq,
   and,
+  gte,
+  lt,
   lte,
   isNull,
   automations,
-  automationRuns,
   setAutomationStatus,
 } from "@synap/database";
 import { getBoss } from "@synap/events";
-import { rootRunCause, startAutomationRun } from "../utils/automation-start.js";
+import { fireAutomationRun } from "../utils/automation-fire.js";
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
 // The expiry predicate + the rule back-reference reader, IMPORTED from the
@@ -211,75 +214,83 @@ export async function handleAutomationCronScheduler(): Promise<void> {
       const triggerConfig = automation.triggerConfig as Record<string, unknown>;
       const cronExpression = triggerConfig?.expression as string;
 
-      // Create run record.
+      // The moment this run was DUE, not the moment the tick got to it.
+      // `now` is the scheduler's wall clock, and the loop selects
+      // `nextRunAt <= now` — so a tick that runs three seconds late, or
+      // a backed-up queue, stamps 09:00:03 / 09:01:41 / 09:00:00 for the
+      // same weekly 09:00 rule. The consumer is the appointment branch of
+      // `steps/playbook-run.ts`, which writes this straight onto
+      // `metadata.scheduledFor` and shows it to a person as "your Monday 9am
+      // review" — a drifting stamp there is a recurring appointment that
+      // never quite reads as recurring. It also names the slot the claim and
+      // the compare-and-set below hold.
       //
-      // `subjectEntityId` is deliberately left NULL: a clock tick is about no
-      // entity, so there is nothing honest to derive. A `per_entity` cron
-      // automation therefore narrates its PARENT run into the per-type feed
-      // (`resolveRunChannel`'s intended fallback) and gets its per-entity routing
-      // from the children it spawns — the flagship shape is a cron parent that
-      // fans out over clients via `sub_automation`, and the executor stamps each
-      // child with the subject its payload mapping resolved. Inventing a subject
-      // here (e.g. the first matching entity) would misroute every recap.
-      const [run] = await db
-        .insert(automationRuns)
-        .values({
-          automationId: automation.id,
-          workspaceId: automation.workspaceId,
-          status: "running",
-          triggerPayload: {
-            type: "cron",
-            expression: cronExpression,
-            // The moment this run was DUE, not the moment the tick got to it.
-            // `now` is the scheduler's wall clock, and the loop selects
-            // `nextRunAt <= now` — so a tick that runs three seconds late, or
-            // a backed-up queue, stamps 09:00:03 / 09:01:41 / 09:00:00 for the
-            // same weekly 09:00 rule. The only consumer today is the
-            // appointment branch of `steps/playbook-run.ts`, which writes this
-            // straight onto `metadata.scheduledFor` and shows it to a person as
-            // "your Monday 9am review" — a drifting stamp there is a recurring
-            // appointment that never quite reads as recurring.
-            //
-            // `nextRunAt` is non-null by construction here (it is the column
-            // this loop filters on), but the fallback is honest rather than a
-            // non-null assertion: with no due moment recorded, the tick IS the
-            // only moment we know.
-            scheduledAt: (automation.nextRunAt ?? now).toISOString(),
-          },
-        })
-        .returning({ id: automationRuns.id });
+      // `nextRunAt` is non-null by construction here (it is the column this
+      // loop filters on), but the fallback is honest rather than a non-null
+      // assertion: with no due moment recorded, the tick IS the only moment
+      // we know.
+      const slot = automation.nextRunAt ?? now;
 
-      if (!run) continue;
-
-      // Enqueue execution, through the one starter: a tick roots its own chain.
-      await startAutomationRun(boss, {
-        runId: run.id,
+      // THE one run-creation door: run row, exactly-once claim, daily cap
+      // (a refused slot keeps its `skipped` run row as the record), starter.
+      //
+      // No subject: a clock tick is about no entity, so there is nothing
+      // honest to derive. A `per_entity` cron automation therefore narrates
+      // its PARENT run into the per-type feed (`resolveRunChannel`'s intended
+      // fallback) and gets its per-entity routing from the children it spawns
+      // — the flagship shape is a cron parent that fans out over clients via
+      // `sub_automation`, and the executor stamps each child with the subject
+      // its payload mapping resolved. Inventing a subject here (e.g. the
+      // first matching entity) would misroute every recap.
+      const fired = await fireAutomationRun({
+        boss,
         automationId: automation.id,
-        workspaceId: automation.workspaceId,
-        cause: rootRunCause(run.id, automation.id),
+        // Null for a pod-wide automation, as these ticks always ran.
+        runWorkspaceId: automation.workspaceId,
+        triggerPayload: {
+          type: "cron",
+          expression: cronExpression,
+          scheduledAt: slot.toISOString(),
+        },
+        runSubjectEntityId: undefined,
+        triggerConfig,
+        claimKey: `schedule:${automation.id}:${slot.getTime()}`,
+        cause: null,
+        tick: true,
+        triggeredBy: null,
+        producerAgentUserId: null,
+        logContext: { scheduledAt: slot.toISOString() },
       });
 
-      // Compute and set next run time. `runCount` is the executor's: it
-      // counts a run once, when it ends (ticket 85133a81 — counting the
-      // dispatch too doubled every automation's runs).
+      // Compute and set next run time, ONLY if the row still holds the slot
+      // we read: otherwise another tick (or an activate) owns it. `runCount`
+      // is the executor's: it counts a run once, when it ends (ticket
+      // 85133a81 — counting the dispatch too doubled every automation's runs).
       const nextRunAt = nextCronRunAtFor(triggerConfig, now);
 
-      await db
+      const moved = await db
         .update(automations)
-        .set({
-          lastRunAt: now,
-          nextRunAt,
-          updatedAt: new Date(),
-        })
-        .where(eq(automations.id, automation.id));
+        .set({ nextRunAt, updatedAt: new Date() })
+        .where(
+          and(
+            eq(automations.id, automation.id),
+            // A millisecond window, not `eq`: the column keeps microseconds,
+            // a JS Date does not.
+            gte(automations.nextRunAt, slot),
+            lt(automations.nextRunAt, new Date(slot.getTime() + 1))
+          )
+        )
+        .returning({ id: automations.id });
+
+      if (moved.length === 0) continue;
 
       logger.info(
         {
           automationId: automation.id,
-          runId: run.id,
+          outcome: fired,
           nextRunAt: nextRunAt?.toISOString(),
         },
-        "Cron automation triggered"
+        "Cron automation slot handled"
       );
     } catch (err) {
       logger.error(

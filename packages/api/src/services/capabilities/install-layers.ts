@@ -62,18 +62,30 @@ function isErrorItem(value: unknown): value is AppliedItem {
   );
 }
 
-/** `<bagKey>[:<item name>]: <message>` — enough for an operator to act on. */
-export function describeLayerItem(bagKey: string, item: AppliedItem): string {
+/** An errored item's name (when it has one) and why it did not apply. */
+export function layerItemParts(item: AppliedItem): {
+  name: string;
+  why: string;
+} {
   const identifier =
     typeof item.name === "string" && item.name
       ? item.name
       : typeof item.key === "string" && item.key
         ? item.key
         : "";
-  const name = identifier ? `:${identifier}` : "";
-  const message =
-    typeof item.message === "string" && item.message ? item.message : "failed";
-  return `${bagKey}${name}: ${message}`;
+  return {
+    name: identifier,
+    why:
+      typeof item.message === "string" && item.message
+        ? item.message
+        : "failed",
+  };
+}
+
+/** `<bagKey>[:<item name>]: <message>` — enough for an operator to act on. */
+export function describeLayerItem(bagKey: string, item: AppliedItem): string {
+  const { name, why } = layerItemParts(item);
+  return `${bagKey}${name ? `:${name}` : ""}: ${why}`;
 }
 
 /**

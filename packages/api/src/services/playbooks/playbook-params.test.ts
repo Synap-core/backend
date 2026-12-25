@@ -42,6 +42,13 @@ function basePlaybook(over: Row = {}): Row {
 
 function makeDb() {
   return {
+    // A run born with a param ask commits its `slot_asked` fact with the row.
+    async transaction(fn: (tx: unknown) => unknown) {
+      return fn(this);
+    },
+    select() {
+      return { from: () => ({ where: () => ({ limit: async () => [] }) }) };
+    },
     query: {
       playbooks: { findFirst: async () => PLAYBOOK },
       entities: { findFirst: async () => undefined },
@@ -71,6 +78,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, getDb: async () => db };
 });
+vi.mock("@synap/events", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  oweEvent: async () => ({ id: "owed" }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("@synap-core/core", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   createLogger: () => ({

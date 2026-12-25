@@ -69,6 +69,7 @@ const FORGED: Record<string, unknown> = {
   retiredAt: "2020-01-01T00:00:00.000Z",
   retiredReason: "session_cancelled",
   // An agent keeping its own ask alive past every session's end.
+  askVersion: 7,
   keptOwedAt: "2020-01-01T00:00:00.000Z",
   // An agent putting its own ask off in the person's list (only the person's Later sets it).
   laterUntil: "2020-01-01T00:00:00.000Z",

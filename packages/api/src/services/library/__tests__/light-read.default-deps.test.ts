@@ -54,9 +54,11 @@ describe("defaultLightReadDeps — speech", () => {
     const clip = { content: "YQ==", mimeType: "audio/mpeg" };
     calls.transcribe.mockResolvedValueOnce({ ok: true, text: "hi" });
     expect(await deps.transcribe(clip)).toEqual({ ok: true, text: "hi" });
+    // Background work: the pack lane, so it never waits ahead of a dictation.
     expect(calls.transcribe).toHaveBeenCalledWith(
       { userId: "u1", workspaceId: undefined, capability: "default" },
-      clip
+      clip,
+      { lane: "pack" }
     );
     calls.transcribe.mockResolvedValueOnce({ ok: false, status: 503 });
     expect(await deps.transcribe(clip)).toBeNull();

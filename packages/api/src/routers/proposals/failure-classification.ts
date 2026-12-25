@@ -620,6 +620,8 @@ export const CLASS_TRPC_CODE: Record<FailureErrorClass, TRPCError["code"]> = {
   missing_field: "BAD_REQUEST",
   validation: "BAD_REQUEST",
   conflict: "CONFLICT",
+  // A choice the person owes, not a clash: the request is incomplete.
+  space_choice: "PRECONDITION_FAILED",
   auth: "UNAUTHORIZED",
   no_connection: "PRECONDITION_FAILED",
   transient: "TIMEOUT",

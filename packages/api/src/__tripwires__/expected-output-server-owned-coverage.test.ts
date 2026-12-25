@@ -82,6 +82,7 @@ const SAMPLE: Required<
   attestedAt: "2026-09-08T12:00:00.000Z",
   retiredAt: "2026-09-08T13:00:00.000Z",
   retiredReason: "session_cancelled",
+  askVersion: 7,
   keptOwedAt: "2026-09-08T13:30:00.000Z",
   laterUntil: "2026-09-08T14:30:00.000Z",
   answerPickedUpAt: "2026-09-08T15:00:00.000Z",

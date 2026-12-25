@@ -93,6 +93,8 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

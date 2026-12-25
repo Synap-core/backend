@@ -84,7 +84,6 @@ export const closeAskEffect: TargetedEffect<"close_ask"> = {
         cause: ctx.cause,
         now: new Date(),
         ownerUserId: write.ownerUserId,
-        lineKey: `${ctx.reaction.id}:${t.transitionId}`,
       });
       afterCommit = r.afterCommit;
       return r.closed;

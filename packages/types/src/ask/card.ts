@@ -339,6 +339,8 @@ function buildAskCopy(locale: Locale) {
         return t("ask.cause.param");
       case "criterion":
         return t("ask.cause.criterion", { job });
+      case "playbook":
+        return t("ask.cause.playbook");
       default:
         // A kind a newer pod sends: the ask still lives in a session.
         return t("ask.cause.unknown", { job });
@@ -398,6 +400,7 @@ const ASK_CAUSE_UNBLOCKS: Record<AskCauseKind, string> = {
   external_approval: "The external agent's run goes on",
   param: "The run starts with your answer",
   criterion: `The ${JOB_NOUN}'s check is graded`,
+  playbook: "The playbook goes on with your answer",
 };
 
 /**

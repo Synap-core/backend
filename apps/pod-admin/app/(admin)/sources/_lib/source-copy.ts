@@ -27,6 +27,8 @@ export const en = {
     "{service} refuses until something is turned on in its own settings. Ask your pod admin to turn it on.",
   "failure.permission":
     "It needs a permission you can grant: its request waits for you.",
+  "failure.choose_space":
+    "Several of your spaces can hold what it brings: one must be chosen.",
   "failure.rate_limit":
     "{service} asked to wait. Synap tries again on its own.",
   "failure.rate_limit.until":
@@ -43,6 +45,7 @@ export const en = {
   "remedy.reconnect": "Sign-in no longer works",
   "remedy.provider_setup": "Needs a setting turned on at {service}",
   "remedy.permission": "Needs a permission",
+  "remedy.choose_space": "Needs a space to be chosen",
   "remedy.rate_limit": "{service} asked to wait",
   "remedy.temporary": "A temporary problem",
   "remedy.our_bug": "Failed on our side",
@@ -207,6 +210,8 @@ export const fr: Catalog<typeof en> = {
     "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre pod de l’activer.",
   "failure.permission":
     "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
+  "failure.choose_space":
+    "Plusieurs de vos espaces peuvent recevoir ce qu’elle apporte : il faut en choisir un.",
   "failure.rate_limit":
     "{service} a demandé d’attendre. Synap réessaie de lui-même.",
   "failure.rate_limit.until":
@@ -222,6 +227,7 @@ export const fr: Catalog<typeof en> = {
   "remedy.reconnect": "La connexion ne fonctionne plus",
   "remedy.provider_setup": "Un réglage à activer chez {service}",
   "remedy.permission": "Une permission manque",
+  "remedy.choose_space": "Un espace à choisir",
   "remedy.rate_limit": "{service} a demandé d’attendre",
   "remedy.temporary": "Un problème passager",
   "remedy.our_bug": "Échec de notre côté",

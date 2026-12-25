@@ -116,6 +116,40 @@ describe("materializeWorkspaceCore — D8 packs", () => {
     expect(core.status).toBe("composed");
   });
 
+  it.each([
+    ["a pack", PACK],
+    [
+      "an overlay",
+      {
+        dependencies: [
+          { slug: "foundation", kind: "workspace", relation: "compose" },
+        ],
+      } as never,
+    ],
+  ])(
+    "an update kept within its own space never goes onto another's: %s",
+    async (_name, definition) => {
+      resolveDepsMock.mockResolvedValue({
+        composeRequested: false,
+        installed: [],
+      });
+      const input = {
+        definition,
+        userId: "u",
+        selfSlug: "enterprise-os",
+        packageSlug: "enterprise-os",
+        withinSpace: true,
+        deferCreate: true,
+      };
+      expect((await materializeWorkspaceCore(input)).status).toBe("resolved");
+      expect(composeMock).not.toHaveBeenCalled();
+      // Named, it is laid on that one.
+      expect(
+        await materializeWorkspaceCore({ ...input, targetWorkspaceId: "ws-1" })
+      ).toMatchObject({ status: "composed", workspaceId: "ws-1" });
+    }
+  );
+
   it("a LEGACY suite workspace is reused, not duplicated onto the domain", async () => {
     legacyRows.current = [{ id: "ws-legacy" }];
     const core = await materializeWorkspaceCore({
