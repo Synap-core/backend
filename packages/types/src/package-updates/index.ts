@@ -224,12 +224,25 @@ export interface PackageUpdatePart {
   choices?: PackageUpdateItemChoice[];
 }
 
+/**
+ * The most boxes one answer may name. A page sends EVERY box it showed, over
+ * all the spaces of a template (up to 500 of each sort in each space), so a
+ * low cap refuses every yes. This one only bounds the request: both lists at
+ * their longest stay under the 10 MB a pod reads.
+ */
+export const PACKAGE_UPDATE_BOXES_MAX = 20_000;
+const boxIds = (longest: number) =>
+  z
+    .array(z.string().min(1).max(longest))
+    .max(PACKAGE_UPDATE_BOXES_MAX)
+    .optional();
+
 export const answerPackageUpdatePartInputSchema = z.object({
   id: z.string().min(1).max(64),
   answer: z.enum(["yes", "no"]),
   /** The `choices` they ticked, and those that were on their page. */
-  acceptItems: z.array(z.string().max(64)).max(1000).optional(),
-  shownItems: z.array(z.string().max(64)).max(1000).optional(),
+  acceptItems: boxIds(64),
+  shownItems: boxIds(64),
 });
 export type AnswerPackageUpdatePartInput = z.input<
   typeof answerPackageUpdatePartInputSchema
@@ -553,12 +566,12 @@ export const applyPackageUpdateInputSchema = z.object({
    * once they were shown: absent, nothing is changed and the update stays
    * offered until they choose.
    */
-  acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  acceptItems: boxIds(200),
   /**
    * Ids of every box that was on their page. Only one of these, left unticked,
    * is a no; any other stays a question.
    */
-  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  shownItems: boxIds(200),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema

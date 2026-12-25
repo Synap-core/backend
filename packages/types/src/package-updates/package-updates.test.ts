@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerPackageUpdatePartInputSchema,
   applyPackageUpdateInputSchema,
+  applySpacePackageUpdateInputSchema,
   contentHashVersion,
   countPackageFields,
   derivePackageUpdateNeeds,
@@ -85,6 +87,25 @@ describe("package updates contract", () => {
         choices: { "a:body": "theirs" },
       }).success
     ).toBe(false);
+  });
+
+  it.each([
+    ["the whole-space page", applyPackageUpdateInputSchema],
+    ["the owner's page", applySpacePackageUpdateInputSchema],
+    ["a pod admin's half", answerPackageUpdatePartInputSchema],
+  ])("%s may answer more than 1000 boxes", (_page, schema) => {
+    const ids = Array.from({ length: 5000 }, (_, i) => `item:${i}`);
+    const parsed = schema.safeParse({
+      slug: "crm",
+      expectedVersion: "h-2",
+      workspaceId: "11111111-1111-4111-8111-111111111111",
+      id: "part",
+      answer: "yes",
+      acceptItems: ids,
+      shownItems: ids,
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({ acceptItems: ids, shownItems: ids });
   });
 
   // A renderer bundle is applied as a whole through its own install door.

@@ -13072,7 +13072,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   },
                   "shownItems": {
                     "type": "array",
@@ -13081,7 +13081,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   }
                 },
                 "required": ["expectedVersion"]
