@@ -103,7 +103,8 @@ export function sameWords(a: string, b: string): boolean {
   const norm = (s: string) =>
     s
       .trim()
-      .replace(/^["“”'‘’«»\s]+|["“”'‘’«»\s.!]+$/g, "")
+      .replace(/^["“”'‘’«»\s]+/, "")
+      .replace(/(?<!["“”'‘’«»\s.!])["“”'‘’«»\s.!]+$/, "")
       .replace(/\s+/g, " ")
       .toLowerCase();
   const x = norm(a);

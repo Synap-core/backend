@@ -1453,7 +1453,7 @@ export function registerChannelsRoutes(app: HubHono): void {
         automations,
         sessions,
         playbooks: pbRows.map((p) => ({ id: p.id, name: p.name })),
-        openBase: openLink("").replace(/\/+$/, ""),
+        openBase: openLink("").replace(/(?<!\/)\/+$/, ""),
         ...(companyFields ?? {}),
       });
     } catch (err) {

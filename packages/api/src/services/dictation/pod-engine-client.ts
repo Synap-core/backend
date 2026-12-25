@@ -47,7 +47,9 @@ export type PodEngineStatus =
 
 /** The engine's base URL without a trailing slash, or null when it is off. */
 function podEngineBaseUrl(): string | null {
-  return process.env.TRANSCRIPTION_URL?.trim().replace(/\/+$/, "") || null;
+  return (
+    process.env.TRANSCRIPTION_URL?.trim().replace(/(?<!\/)\/+$/, "") || null
+  );
 }
 
 /** Is the engine there? null = off (not a fault). A failed probe IS "down". */

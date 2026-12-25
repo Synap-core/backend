@@ -120,7 +120,7 @@ async function testS3(
   s3: S3Like
 ): Promise<DestinationTest> {
   const steps: TestStepResult[] = [];
-  const key = `${i.prefix.replace(/^\/+|\/+$/g, "") || "pod"}/.synap-test-${randomUUID()}`;
+  const key = `${i.prefix.replace(/^\/+/, "").replace(/(?<!\/)\/+$/, "") || "pod"}/.synap-test-${randomUUID()}`;
   const body = `synap destination test ${randomUUID()}`;
   const run = async (step: TestStep, f: () => Promise<void>) => {
     try {
@@ -148,7 +148,7 @@ async function testRest(
   fetchImpl: typeof fetch
 ): Promise<DestinationTest> {
   const steps: TestStepResult[] = [];
-  const base = i.url.replace(/\/+$/, "");
+  const base = i.url.replace(/(?<!\/)\/+$/, "");
   const auth = `Basic ${Buffer.from(`${i.username}:${i.password}`).toString("base64")}`;
   const call = (path: string, init: RequestInit = {}) =>
     fetchImpl(`${base}${path}`, {
@@ -215,9 +215,11 @@ export async function testDestination(
 
 /** The restic repository URL for a destination (never with a secret in it). */
 export function repositoryOf(input: DestinationInput): string {
-  if (input.kind === "rest") return `rest:${input.url.replace(/\/+$/, "")}`;
-  const prefix = input.prefix.replace(/^\/+|\/+$/g, "") || "pod";
-  return `s3:${input.endpoint.replace(/\/+$/, "")}/${input.bucket}/${prefix}`;
+  if (input.kind === "rest")
+    return `rest:${input.url.replace(/(?<!\/)\/+$/, "")}`;
+  const prefix =
+    input.prefix.replace(/^\/+/, "").replace(/(?<!\/)\/+$/, "") || "pod";
+  return `s3:${input.endpoint.replace(/(?<!\/)\/+$/, "")}/${input.bucket}/${prefix}`;
 }
 
 /**

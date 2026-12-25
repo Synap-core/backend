@@ -746,7 +746,7 @@ const aliasKey = (text: string): string =>
   fold(text)
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[.!\u2026]+$/, "");
+    .replace(/(?<![.!\u2026])[.!\u2026]+$/, "");
 
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
@@ -1017,7 +1017,7 @@ export function urlRecordKey(value: unknown): string | undefined {
   }
   url.hash = "";
   url.searchParams.delete("t");
-  const path = url.pathname.replace(/\/+$/, "");
+  const path = url.pathname.replace(/(?<!\/)\/+$/, "");
   const query = url.searchParams.toString();
   return `${host}${path}${query ? `?${query}` : ""}`;
 }

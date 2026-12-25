@@ -204,7 +204,7 @@ export function drawnNameKey(text: string | null | undefined): string | null {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[\s.,;:!?…。]+$/u, "");
+    .replace(/(?<![\s.,;:!?…。])[\s.,;:!?…。]+$/u, "");
   return norm ? `name:${norm}` : null;
 }
 
