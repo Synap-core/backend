@@ -509,6 +509,30 @@ describe("the answer loop", () => {
 
   // ── M5 + M3 from the room ─────────────────────────────────────────────────
 
+  it("the Hub and MCP doors write the SAME row for the same agent question", async () => {
+    const hubRoom = await seed();
+    const mcpRoom = await seed();
+    const hubId = await hubQuestion(hubRoom.channelId, IS_AGENT);
+    const mcp = await postChannelMessage({
+      channelId: mcpRoom.channelId,
+      content: WHY,
+      role: "assistant",
+      userId: OWNER,
+      agentUserId: IS_AGENT,
+      kind: "question",
+      slotLabel: LABEL,
+    });
+    const rowOf = async (id: string) =>
+      (
+        await q<Record<string, unknown>>(
+          `select role, content, author_type, user_id, routed_teammate_id, routed_source, previous_hash, message_category, metadata
+             from messages where id = $1`,
+          [id]
+        )
+      ).rows[0]!;
+    expect(await rowOf(hubId)).toEqual(await rowOf(mcp.messageId));
+  });
+
   it("the OWNER's room reply resolves the slot, marks the question, emits ONE event, wakes the asking agent", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await hubQuestion(channelId, IS_AGENT);

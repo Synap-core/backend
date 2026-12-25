@@ -3,9 +3,10 @@
  *
  * Inserts a single message into a channel and, when `triggerAI` is set, emits a
  * CHAT_MESSAGE realtime event flagged to trigger an AI reply. Extracted verbatim
- * from the MCP adapter so the tool handler does ZERO direct DB work. (The Hub
- * REST `POST /threads/:id/messages` path uses a different hash input + pg-boss
- * autoRespond trigger, so it is intentionally NOT unified here.)
+ * from the MCP adapter so the tool handler does ZERO direct DB work. The Hub
+ * REST `POST /threads/:id/messages` door sends every AGENT QUESTION through
+ * here too (one code path for a question); its other posts keep their own
+ * insert (their own autoRespond trigger and the owner's reply loop).
  *
  * RETRIES: a tool call's retry is held by the write wrapper every MCP tool passes
  * (`routers/mcp/write-receipt.ts`, `write_receipts`). What stays here is the
@@ -184,6 +185,18 @@ export interface PostChannelMessageParams {
    * without error; it is deliberately unused.
    */
   sessionId?: string | null;
+  /**
+   * Who the channel write floor reads, when it is not `userId`: the Hub door
+   * floors on the AUTHENTICATED key owner while posting as the acting user.
+   */
+  floorUserId?: string;
+  /**
+   * The caller's own message metadata, ALREADY gated (anchor) and stripped of
+   * every server-owned key by the door. Server stamps are written over it.
+   */
+  clientMetadata?: Record<string, unknown>;
+  /** A repeated slot question posts its own message, never edits the open one. */
+  separateCards?: boolean;
 }
 
 /**
@@ -573,7 +586,10 @@ export async function postChannelMessage(
 
   // Fail CLOSED before ANY write or idempotency work: an unknown or
   // unauthorized channel throws, it never falls through to the insert.
-  const channel = await assertCallerMayPostToChannel(channelId, userId);
+  const channel = await assertCallerMayPostToChannel(
+    channelId,
+    params.floorUserId ?? userId
+  );
 
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
@@ -625,7 +641,10 @@ export async function postChannelMessage(
     : randomUUID();
 
   const editedId =
-    slotNames && !params.sessionPost && !params.settleSessionPost
+    slotNames &&
+    !params.separateCards &&
+    !params.sessionPost &&
+    !params.settleSessionPost
       ? await editOpenSlotQuestion(params, slotNames, slotRef, msgId)
       : null;
   if (editedId && agentUserId) {
@@ -714,6 +733,7 @@ export async function postChannelMessage(
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
         ...(agentUserId ||
+        params.clientMetadata ||
         params.slotCopy ||
         params.comment?.anchor ||
         params.routeChoice ||
@@ -721,6 +741,7 @@ export async function postChannelMessage(
         params.record
           ? {
               metadata: {
+                ...params.clientMetadata,
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
