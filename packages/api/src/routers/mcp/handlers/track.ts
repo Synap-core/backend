@@ -51,6 +51,8 @@ import {
   type CallToolResult,
   type McpHandlerMap,
 } from "./shared.js";
+import { proposedGoalLine } from "../../../services/tracks/goal-next-steps.js";
+import { goalStepsField } from "../goal-steps.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import { hasBlockerEdits, parseBlockerEdits } from "./blocker-args.js";
 
@@ -140,8 +142,10 @@ export const trackHandlers = {
         if (!row || (projectId && row.projectId !== projectId)) {
           return { error: "Track not found" };
         }
+        const views = await loadTrackViews([row], ctx);
         return {
-          items: await withPlacement(await loadTrackViews([row], ctx)),
+          items: await withPlacement(views),
+          ...(await goalStepsField(ctx, views[0]!)),
         };
       });
     }
@@ -176,10 +180,13 @@ export const trackHandlers = {
         LIST_PAGE_MAX
       );
       const views = await loadTrackViews(page, ctx);
+      // An agent that lists the one open goal of a project works in it next.
+      const active = views.filter((v) => v.status === "active");
       return {
         items: await withPlacement(
           detail === "full" ? views : views.map(leanTrackRow)
         ),
+        ...(active.length === 1 ? await goalStepsField(ctx, active[0]!) : {}),
         ...paging,
       };
     });
@@ -230,12 +237,18 @@ export const trackHandlers = {
       });
       const domainsNote = missingStageDomainsNote(result.missingDomains);
       if (result.status === "proposed") {
-        return { ...result, ...(domainsNote ? { domainsNote } : {}) };
+        return {
+          ...result,
+          afterYes: proposedGoalLine(result.pendingTrackId),
+          ...(domainsNote ? { domainsNote } : {}),
+        };
       }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
         ...(result.home ? { home: result.home } : {}),
-        track: await loadWrittenTrackView(result.track, ctx),
+        ...(await goalStepsField(ctx, track)),
+        track,
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),
       };
@@ -337,11 +350,17 @@ export const trackHandlers = {
       });
       const domainsNote = missingStageDomainsNote(result.missingDomains);
       if (result.status === "proposed") {
-        return { ...result, ...(domainsNote ? { domainsNote } : {}) };
+        return {
+          ...result,
+          afterYes: proposedGoalLine(result.pendingTrackId),
+          ...(domainsNote ? { domainsNote } : {}),
+        };
       }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
-        track: await loadWrittenTrackView(result.track, ctx),
+        ...(await goalStepsField(ctx, track)),
+        track,
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),
       };
@@ -371,12 +390,16 @@ export const trackHandlers = {
         ...(str(ctx.args.name) ? { name: str(ctx.args.name) } : {}),
         actor: actorOf(ctx),
       });
-      if (result.status === "proposed") return result;
+      if (result.status === "proposed") {
+        return { ...result, afterYes: proposedGoalLine(result.pendingTrackId) };
+      }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
-        track: await loadWrittenTrackView(result.track, ctx),
+        track,
         entityId: result.entityId,
         notCarried: result.notCarried,
+        ...(await goalStepsField(ctx, track)),
       };
     });
   },

@@ -11,7 +11,10 @@
 import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
 import type { TimelineWindowArgs } from "./timeline-window.js";
-import { projectSessionRecall } from "@synap-core/types/focus-sessions";
+import {
+  isTerminalSessionStatus,
+  projectSessionRecall,
+} from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
@@ -104,6 +107,7 @@ import type {
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import { SESSION_WORK_LOOP } from "../session-work-loop.js";
+import { sessionGoalSteps, workLoopWithGoal } from "../goal-steps.js";
 import {
   ok,
   untrusted,
@@ -815,7 +819,11 @@ export const sessionHandlers = {
         ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
-        workLoop: SESSION_WORK_LOOP,
+        workLoop: await workLoopWithGoal(
+          ctx,
+          result.session,
+          SESSION_WORK_LOOP
+        ),
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -898,7 +906,11 @@ export const sessionHandlers = {
             },
             // How to work in it, at the moment it starts (R5 P3: moved out of
             // the always-on instructions, `session-work-loop.ts`).
-            workLoop: SESSION_WORK_LOOP,
+            workLoop: await workLoopWithGoal(
+              ctx,
+              result.session,
+              SESSION_WORK_LOOP
+            ),
           }
         : {}),
     });
@@ -981,6 +993,12 @@ export const sessionHandlers = {
     const { leftOwedAfterClose } =
       await import("../../../services/discover/loose-ends.js");
     const leftOwed = leftOwedAfterClose(result.session);
+    // Its goal is still open: what comes next there, and what starts it.
+    const goalNext = await sessionGoalSteps(ctx, {
+      id: result.session.id,
+      trackId: result.session.trackId,
+      ended: true,
+    });
     // Gate 2: proposal pack on complete — one review unit for the session.
     return ok({
       // The status the ROW now holds — not a hardcoded "closed". With
@@ -1004,6 +1022,7 @@ export const sessionHandlers = {
       ...(result.cancel ? { cancel: result.cancel } : {}),
       ...(nudges ? { nudges } : {}),
       ...(leftOwed ? { leftOwed } : {}),
+      ...(goalNext ? { goalNext } : {}),
       note:
         result.counts.pending > 0
           ? `Review pack: ${result.counts.pending} pending proposal(s) for this session — use synap_list_proposals with sessionId, or open the session room.`
@@ -1297,12 +1316,21 @@ export const sessionHandlers = {
         // returns (founder decision D4: always included on a session read).
         const { projectContinuationPacket } =
           await import("../../../services/focus-sessions/continuation-packet.js");
+        // An agent that picks up an open session of a goal, with no playbook
+        // of its own: the goal's next move, as its start said it.
+        const goalNext =
+          agentUserId &&
+          !session.playbookId &&
+          !isTerminalSessionStatus(session.status)
+            ? await sessionGoalSteps(ctx, session)
+            : undefined;
         return ok({
           session: {
             ...(await withParentSessionId(session)),
             ...(await sessionDueAt(session)),
             work: await work(),
           },
+          ...(goalNext ? { goalNext } : {}),
           roster: await rosterOf(),
           continuation: await projectContinuationPacket(session, { userId }),
           // OUTCOMES / INPUTS (A4) — the one projection every surface reads
