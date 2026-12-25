@@ -26,11 +26,15 @@ const h = vi.hoisted(() => ({
   sessions: [] as Array<{ userId: string; provider: string }>,
   intents: [] as Array<Record<string, unknown>>,
   createFails: false,
+  owedReads: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../services/focus-sessions/provide-options.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  loadOwedProvideAsk: async () => h.owed,
+  loadOwedProvideAsk: async (p: Record<string, unknown>) => {
+    h.owedReads.push(p);
+    return h.owed;
+  },
   readProvideOptions: async () => ({ kind: "file" }),
 }));
 vi.mock("../services/focus-sessions/provide-connect.js", async (orig) => ({
@@ -113,6 +117,7 @@ beforeEach(() => {
   h.sessions.length = 0;
   h.intents.length = 0;
   h.createFails = false;
+  h.owedReads.length = 0;
 });
 
 describe("focusSessions.provideOptions", () => {
@@ -141,6 +146,24 @@ describe("focusSessions.provideOptions", () => {
 });
 
 describe("connectors.session with answerFor", () => {
+  it("checks the version the person saw and keeps it on the intent", async () => {
+    await session({ answerFor: { ...answerFor, askVersion: 3 } });
+    expect(h.owedReads[0]).toMatchObject({ askVersion: 3 });
+    expect(h.intents[0]).toMatchObject({ askVersion: 3 });
+  });
+
+  it("a revised question starts nothing and records nothing (ask_changed:)", async () => {
+    h.owed = { status: "ask_revised" };
+    await expect(
+      session({ answerFor: { ...answerFor, askVersion: 1 } })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/^ask_changed:/),
+    });
+    expect(h.sessions).toEqual([]);
+    expect(h.intents).toEqual([]);
+  });
+
   it("starts a session pinned to the asked service and records the intent", async () => {
     const r = await session({ answerFor });
     expect(h.sessions).toEqual([
