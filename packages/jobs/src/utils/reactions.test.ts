@@ -460,6 +460,8 @@ describe("the one list", () => {
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
       "builtin:session-news-wakes-who-waits",
       "builtin:ended-run-moves-its-goal",
     ]);

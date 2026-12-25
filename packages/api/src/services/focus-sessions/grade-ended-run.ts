@@ -40,7 +40,7 @@
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
-import { getBoss } from "@synap/events";
+import { factJobId, getBoss } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
@@ -148,17 +148,24 @@ export async function gradeEndedRun({
 /**
  * Queue the grading of this ended run, when it is one to grade (the
  * `builtin:ended-run-is-graded` rule, `services/reactions/grade-ended-run-effect.ts`).
- * Read here too, so the many closes that are no such run queue no job. A
- * second delivery may queue a second job; the job's claim pays the judge once.
+ * Read here too, so the many closes that are no such run queue no job. The
+ * job id comes from the close fact, so a second delivery queues no second job.
  */
 export async function enqueueEndedRunGrade(
-  sessionId: string
+  sessionId: string,
+  factId: string
 ): Promise<boolean> {
   if (!(await gradableRun(sessionId))) return false;
   await getBoss().send(
     ENDED_RUN_GRADE_QUEUE,
     { sessionId } satisfies EndedRunGradeJobData,
-    { retryLimit: 3, retryDelay: 60 }
+    {
+      id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
+      retryLimit: 3,
+      retryDelay: 60,
+    }
   );
   return true;
 }
+
+const ENDED_RUN_GRADED_RULE_ID = "builtin:ended-run-is-graded";

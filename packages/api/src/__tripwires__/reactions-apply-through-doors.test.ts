@@ -100,7 +100,7 @@ const DOORS = [
   // The closing report: the session document's section door.
   "writeClosingReport",
   // The goal loop: the session start, notification and capture-graph doors.
-  "runGoalLoopAfterClose",
+  "runGoalLoopFor",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
 ];

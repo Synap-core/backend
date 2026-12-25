@@ -37,7 +37,11 @@ const h = vi.hoisted(() => {
     failUploads: false,
     /** What ran, in order. */
     ran: [] as string[],
-    sends: [] as Array<{ queue: string; data: Record<string, unknown> }>,
+    sends: [] as Array<{
+      queue: string;
+      data: Record<string, unknown>;
+      id?: string;
+    }>,
     judged: 0,
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -207,12 +211,18 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const boss = {
-  send: vi.fn(async (queue: string, data: Record<string, unknown>) => {
-    h.sends.push({ queue, data });
-    if (queue === ENDED_RUN_GRADE_QUEUE) h.ran.push("grade");
-    if (queue.startsWith("waits")) h.ran.push("wake");
-    return "job";
-  }),
+  send: vi.fn(
+    async (
+      queue: string,
+      data: Record<string, unknown>,
+      opts?: { id?: string }
+    ) => {
+      h.sends.push({ queue, data, id: opts?.id });
+      if (queue === ENDED_RUN_GRADE_QUEUE) h.ran.push("grade");
+      if (queue.startsWith("waits")) h.ran.push("wake");
+      return "job";
+    }
+  ),
 };
 
 beforeAll(async () => {
@@ -369,9 +379,12 @@ describe("closing one session applies the four rules, once", () => {
       await q(`select id from documents`).then((r) => r.rows)
     ).toHaveLength(1);
 
-    // Every grading job queued meanwhile pays the judge once between them.
+    // Every delivery queued the grading under ONE job id (pg-boss keeps one),
+    // and the job pays the judge once.
     const grades = h.sends.filter((s) => s.queue === ENDED_RUN_GRADE_QUEUE);
     expect(grades.length).toBeGreaterThanOrEqual(1);
+    expect(grades[0]!.id).toBeTruthy();
+    expect(new Set(grades.map((g) => g.id)).size).toBe(1);
     for (const g of grades) {
       await grading.gradeEndedRun({ sessionId: g.data.sessionId as string });
     }

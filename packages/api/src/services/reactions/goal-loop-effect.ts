@@ -1,7 +1,7 @@
 /**
  * The `run_goal_loop` effect (`builtin:ended-run-moves-its-goal`): a session
  * filed into a goal ended, so the goal looks again (`tracks/goal-loop-reactor.ts`
- * `runGoalLoopAfterClose`: the next run, then the pathway re-plan). An act:
+ * `runGoalLoopFor`: the next run, then the pathway re-plan). An act:
  * each proposes at most one pending revision, however often it is asked.
  */
 import {
@@ -9,7 +9,7 @@ import {
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
 import { db, eq, focusSessions } from "@synap/database";
-import { runGoalLoopAfterClose } from "../tracks/goal-loop-reactor.js";
+import { runGoalLoopFor } from "../tracks/goal-loop-reactor.js";
 import { readEffectTarget } from "./effect-targets.js";
 
 export const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
@@ -40,7 +40,7 @@ export const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
     };
   },
   async apply(write) {
-    return (await runGoalLoopAfterClose(String(write.detail.goalId)))
+    return (await runGoalLoopFor(String(write.detail.goalId)))
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };
   },

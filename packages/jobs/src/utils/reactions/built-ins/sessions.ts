@@ -137,6 +137,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     source: "built_in",
     area: "sessions",
     enabled: true,
+    alwaysOn: {
+      why: "A run's grade is what its lead and its goal read next: paused, ended runs would stay ungraded.",
+    },
   },
   {
     id: "builtin:ended-session-gets-its-report",
@@ -149,6 +152,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     source: "built_in",
     area: "sessions",
     enabled: true,
+    alwaysOn: {
+      why: "The closing report is the session's record of what was done: paused, sessions would close without one.",
+    },
   },
   {
     id: "builtin:session-news-wakes-who-waits",
@@ -180,7 +186,7 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     area: "sessions",
     enabled: true,
     alwaysOn: {
-      why: "Each goal has its own switch for this: paused here, the hourly check would still propose the next run, only later.",
+      why: "It moves a goal on the moment its run ends: paused, the next run would wait for the hourly check.",
     },
   },
 ];

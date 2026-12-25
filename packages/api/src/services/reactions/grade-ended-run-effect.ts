@@ -1,8 +1,8 @@
 /**
  * The `grade_ended_run` effect (`builtin:ended-run-is-graded`): a closed run
  * the pod ran gets ONE grading job (`focus-sessions/grade-ended-run.ts`,
- * which says which runs). An act: the job's claim pays the judge once however
- * often it is queued.
+ * which says which runs). An act: the job id comes from the close fact, so a
+ * second delivery queues nothing more.
  */
 import {
   targetedReactionEffect,
@@ -14,7 +14,7 @@ import { readEffectTarget } from "./effect-targets.js";
 
 export const gradeEndedRunEffect: TargetedEffect<"grade_ended_run"> = {
   key: "grade_ended_run",
-  async planFor(target) {
+  async planFor(target, _params, source) {
     if (target.subjectType !== "focus_session") return null;
     if (!(await gradableRun(target.subjectId))) return null;
     const facts = await readEffectTarget(target);
@@ -26,7 +26,7 @@ export const gradeEndedRunEffect: TargetedEffect<"grade_ended_run"> = {
       toCategory: "active",
       expectedFrom: null,
       ownerUserId: facts.ownerUserId,
-      detail: {},
+      detail: { factId: source.transition.transitionId },
       say: {
         name: facts.name ?? "",
         applied: `Asked for “${facts.name ?? "it"}” to be graded.`,
@@ -34,7 +34,10 @@ export const gradeEndedRunEffect: TargetedEffect<"grade_ended_run"> = {
     };
   },
   async apply(write) {
-    return (await enqueueEndedRunGrade(write.target.subjectId))
+    return (await enqueueEndedRunGrade(
+      write.target.subjectId,
+      String(write.detail.factId)
+    ))
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };
   },

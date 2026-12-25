@@ -5,7 +5,7 @@
  *   · `focus_session.closed` — a run ended; if it was filed into a goal, that
  *     goal looks again. A built-in rule, `builtin:ended-run-moves-its-goal`
  *     (`services/reactions/goal-loop-effect.ts`), through
- *     {@link runGoalLoopAfterClose}: a failure fails the rule and is retried;
+ *     {@link runGoalLoopFor}: a failure fails the rule and is retried;
  *   · `track.update` — the goal's status moved (`applyTrackStatus`) or a
  *     person switched its loop on (`applyTrackDirection`). Still the reactor
  *     below (its fact is not owed yet: W2).
@@ -29,7 +29,7 @@ const logger = createLogger({ module: "goal-loop-reactor" });
  * Each runs even when the other failed; the first failure is then thrown.
  * Answers whether either filed something.
  */
-export async function runGoalLoopAfterClose(goalId: string): Promise<boolean> {
+export async function runGoalLoopFor(goalId: string): Promise<boolean> {
   let filed = false;
   let failure: unknown = null;
   try {
@@ -66,8 +66,8 @@ export const goalLoopReactor: Reactor = {
       payload.subjectId ??
       null;
     if (!goalId) return;
-    // A reactor's failure is only a warning nobody reads: already logged above.
-    await runGoalLoopAfterClose(goalId).catch(() => undefined);
+    // Logged inside; this reactor has no retry, so a failure stays a log line.
+    await runGoalLoopFor(goalId).catch(() => undefined);
   },
 };
 
