@@ -818,6 +818,9 @@ describe("what a person decided on the goal is not changed by the recount", () =
     );
     expect(await recountGoalChecks(3)).toEqual({ recounted: 1, corrected: 1 });
     expect(await verdictsOf(last)).toEqual(["pass", "fail"]);
+    // Delivered here, or the next case would hear it.
+    await deliver();
+    expect(told()).toHaveLength(1);
   });
 
   it("decided between the count and the write: the grade is refused, and the next tick tells", async () => {
