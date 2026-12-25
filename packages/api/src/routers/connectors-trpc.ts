@@ -787,10 +787,7 @@ export const connectorsRouter = router({
           message: outcome.error,
         });
       }
-      return {
-        success: true,
-        ...(outcome.alreadyGone ? { alreadyGone: true as const } : {}),
-      };
+      return { success: true };
     }),
 
   /**
