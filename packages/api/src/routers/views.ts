@@ -96,7 +96,10 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { assertWritableBoard } from "../services/whiteboards/writable-board.js";
+import {
+  VALID_BOARD_STORE,
+  assertWritableBoard,
+} from "../services/whiteboards/writable-board.js";
 import {
   boardBodyHoldsCopies,
   boardContentReferences,
@@ -559,14 +562,46 @@ function servedViewContent(type: string, content: unknown): unknown {
     : content;
 }
 
+type BoardView = Pick<
+  typeof views.$inferSelect,
+  "type" | "documentId" | "yjsRoomId"
+>;
+
+/**
+ * The records a board holds now, before a write replaces them: the open room's
+ * first, else the saved file (`loadBoardRecords`). A board whose content cannot
+ * be read refuses the write: it could overwrite what nobody can see.
+ */
+async function recordsBeforeWrite(
+  view: BoardView,
+  unknown: string
+): Promise<Record<string, unknown>> {
+  if (!view.documentId) return {};
+  const { loadBoardRecords, BoardSceneReadError } =
+    await import("../services/whiteboards/read-board-scene.js");
+  try {
+    const read = await loadBoardRecords(
+      view.yjsRoomId ?? boardRoomId(view.documentId),
+      view.documentId
+    );
+    return read.records;
+  } catch (err) {
+    if (err instanceof BoardSceneReadError) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `board_unreadable: the board's current content could not be read (${err.reason}: ${err.message}), so ${unknown} is unknown. Nothing was written; retry shortly.`,
+      });
+    }
+    throw err;
+  }
+}
+
 /**
  * Refuse a whole-board write when the board changed since the caller read it:
- * its content version now (the open room's records first, else the saved
- * file, `loadBoardRecords`) must be `base`. A board whose content cannot be
- * read is refused too: an unverified write could overwrite what it cannot see.
+ * its content version now must be `base`.
  */
 export async function assertBoardUnchanged(
-  view: Pick<typeof views.$inferSelect, "type" | "documentId" | "yjsRoomId">,
+  view: BoardView,
   base: string
 ): Promise<void> {
   if (view.type !== "whiteboard") {
@@ -577,32 +612,36 @@ export async function assertBoardUnchanged(
   }
   const { boardContentVersion } =
     await import("../services/whiteboards/board-scene.js");
-  let current = boardContentVersion({});
-  if (view.documentId) {
-    const { loadBoardRecords, BoardSceneReadError } =
-      await import("../services/whiteboards/read-board-scene.js");
-    try {
-      const read = await loadBoardRecords(
-        view.yjsRoomId ?? boardRoomId(view.documentId),
-        view.documentId
-      );
-      current = boardContentVersion(read.records);
-    } catch (err) {
-      if (err instanceof BoardSceneReadError) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `board_unreadable: the board's current content could not be read (${err.reason}: ${err.message}), so whether it changed since you read it is unknown. Nothing was written; retry shortly.`,
-        });
-      }
-      throw err;
-    }
-  }
+  const current = boardContentVersion(
+    await recordsBeforeWrite(view, "whether it changed since you read it")
+  );
   if (current !== base) {
     throw new TRPCError({
       code: "CONFLICT",
       message: `board_changed: the board changed since you read it (you sent baseContentVersion ${base}; currentContentVersion: ${current}). Nothing was written. Read it again (synap_read_board), keep what was added, and send its contentVersion as baseContentVersion.`,
     });
   }
+}
+
+/**
+ * Refuse a whole-board write that names no `store` on a board that holds
+ * records: it would empty the board, and the caller did not ask for that.
+ * `store: {}` is how one empties it on purpose.
+ */
+export async function assertNotEmptiedUnasked(
+  view: BoardView,
+  content: unknown
+): Promise<void> {
+  if (view.type !== "whiteboard") return;
+  if (Object.keys(assertWritableBoard(content)).length > 0) return;
+  if ((content as { store?: unknown }).store !== undefined) return;
+  const held = await recordsBeforeWrite(view, "whether this would empty it");
+  const count = Object.keys(held).length;
+  if (count === 0) return;
+  throw new TRPCError({
+    code: "BAD_REQUEST",
+    message: `This content has no \`store\`, and the board holds records (${count}): writing it would empty the board. Nothing was written. ${VALID_BOARD_STORE}`,
+  });
 }
 
 export const viewsRouter = router({
@@ -754,7 +793,10 @@ export const viewsRouter = router({
             config: input.config,
             embeddedViewIds: input.embeddedViewIds,
             metadata: input.metadata,
-            initialContent: input.initialContent,
+            // What waits for review holds what it becomes.
+            initialContent:
+              input.initialContent &&
+              servedViewContent(input.type, input.initialContent),
             ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
           },
         };
@@ -1761,7 +1803,10 @@ export const viewsRouter = router({
         });
       }
 
-      if (expectedCategory === "canvas") assertWritableBoard(input.content);
+      if (expectedCategory === "canvas") {
+        assertWritableBoard(input.content);
+        await assertNotEmptiedUnasked(view, input.content);
+      }
 
       // Save content to storage + create version snapshot
       if (view.documentId) {
@@ -2084,6 +2129,7 @@ export const viewsRouter = router({
 
       // As the next read will see it: the base of the caller's next write.
       const written = assertWritableBoard(content);
+      await assertNotEmptiedUnasked(view, content);
       const contentStr = JSON.stringify(servedViewContent(view.type, content));
 
       // Save content to storage + create version snapshot

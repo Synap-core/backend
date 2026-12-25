@@ -614,6 +614,8 @@ export const hubViewsRouter = router({
       // So is content no board could be opened from: the caller hears it now,
       // not whoever approves the request.
       assertWritableBoard(content);
+      const { assertNotEmptiedUnasked } = await import("../views.js");
+      await assertNotEmptiedUnasked(view, content);
 
       // A board changed since the caller read it is refused BEFORE anything
       // is filed or written (and again at the write, and at approval).

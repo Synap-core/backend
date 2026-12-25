@@ -429,6 +429,47 @@ describe("views.updateContent — a board changed since it was read is refused",
     expect(insertValues).not.toHaveBeenCalled();
   });
 
+  it("tldraw's own snapshot is refused with the part to send", async () => {
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store: { document: { store, schema: {} }, session: {} },
+        version: 1,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("send its `document.store` as `store`"),
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no store", {}],
+    ["an old list alone", { elements: [{ id: "old" }] }],
+  ])("%s never empties a board that holds records", async (_what, body) => {
+    board.records = before;
+    const write = () =>
+      caller().updateContent({ viewId: VIEW_ID, version: 1, ...body });
+    await expect(write()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(
+        /holds records \(1\).*Nothing was written.*`store: \{\}`/s
+      ),
+    });
+    // Nor one whose records cannot be read.
+    board.fail = true;
+    await expect(write()).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("an empty store empties it: that is asked for", async () => {
+    board.records = before;
+    await caller().updateContent({ viewId: VIEW_ID, version: 1, store: {} });
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["an empty store", { store: {} }],
     ["no store", {}],
