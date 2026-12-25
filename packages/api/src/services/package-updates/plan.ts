@@ -64,6 +64,7 @@ import {
   type ResolvedStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import {
+  isAcceptable,
   listInstalledPackages,
   toStanding,
   type InstalledPackage,
@@ -544,7 +545,7 @@ export async function wholePackagePlan(
   readerId: string | undefined,
   forOwner?: { forAdmin: string[] }
 ): Promise<PackageUpdatePlan> {
-  if (p.hasUpdate !== true) {
+  if (!isAcceptable(p)) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message:

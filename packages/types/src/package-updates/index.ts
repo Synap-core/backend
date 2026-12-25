@@ -170,6 +170,12 @@ export interface PackageStanding {
   /** An extension switched off wherever it is installed: never an update. */
   off?: true;
   reason?: string;
+  /**
+   * A space has all of this version but what waits on its person (a key, an
+   * account), one line each. Not an update; accepting it finishes the space
+   * once that is set up.
+   */
+  waitsForSetup?: string[];
 }
 
 /** Who may accept a space's update when no pod admin may. */

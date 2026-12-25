@@ -108,6 +108,12 @@ const ListResponseSchema = z.object({
             "An extension switched off wherever it is installed: never an update."
           ),
         reason: z.string().optional(),
+        waitsForSetup: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "All of this version is on the space but what waits on its person (a key, an account), one line each: not an update."
+          ),
       })
     )
     .describe(

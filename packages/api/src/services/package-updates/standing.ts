@@ -49,6 +49,7 @@ import {
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
 import { templateGuessOf } from "../template-apply/template-guess.js";
+import { waitsForSetup } from "../template-apply/waits-for-setup.js";
 import {
   BASE_DEFAULTS_NAME,
   BASE_DEFAULTS_SLUG,
@@ -134,6 +135,35 @@ function unfinishedReason(state: TemplateState | null | undefined): string {
   return `${missing.length === 1 ? "An automation is" : `${missing.length} automations are`} missing on this space: ${names}${more > 0 ? ` and ${more} more` : ""}. Accept the update again to add ${missing.length === 1 ? "it" : "them"}.`;
 }
 
+/**
+ * A space that may still have to finish: three states, for its own template
+ * and an extension alike. All there but its person's setup, at the catalog's
+ * version: no update, it waits for them. The same, and the catalog has a newer
+ * one: an ordinary update. A part failed, or the apply stopped: `unfinished`.
+ * Null = none of these.
+ */
+function openVerdict(input: {
+  state: TemplateState | null;
+  slug: string;
+  latestVersion: string | null;
+  unfinished: string | null;
+}): Partial<InstalledPackage> | null {
+  const setup = waitsForSetup(input.state, input.slug);
+  if (!setup || !input.latestVersion)
+    return input.unfinished
+      ? { hasUpdate: true, reason: input.unfinished, unfinished: true }
+      : null;
+  const installedVersion = setup.version;
+  return packageHasUpdate(installedVersion, input.latestVersion)
+    ? { hasUpdate: true, installedVersion }
+    : {
+        hasUpdate: false,
+        installedVersion,
+        reason: "All of it is here but what waits for your setup.",
+        waitsForSetup: setup.lines,
+      };
+}
+
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
   replacedBy: string | null
@@ -173,6 +203,10 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
+  if (next.waitsForSetup)
+    into.waitsForSetup = [
+      ...new Set([...(into.waitsForSetup ?? []), ...next.waitsForSetup]),
+    ];
   if (next.differsIn)
     into.differsIn = [...(into.differsIn ?? []), ...next.differsIn];
   // "It stopped" is said whatever another space of the package has to say.
@@ -332,20 +366,23 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
       const v = ahead
         ? {
             hasUpdate: false,
-            reason: differs(state?.given?.[slug], unfinished),
+            reason: differs(
+              state?.given?.[slug],
+              unfinished && !waitsForSetup(state, slug)
+            ),
             differsIn: [w.id],
           }
-        : unfinished
-          ? {
-              hasUpdate: true,
-              reason: unfinishedReason(state),
-              unfinished: true,
-            }
-          : spaceVerdict(
-              health.installedVersion,
-              health.latestVersion,
-              lifecycleReason(health.lifecycle, health.replacedBy)
-            );
+        : (openVerdict({
+            state,
+            slug,
+            latestVersion: health.latestVersion,
+            unfinished: unfinished ? unfinishedReason(state) : null,
+          }) ??
+          spaceVerdict(
+            health.installedVersion,
+            health.latestVersion,
+            lifecycleReason(health.lifecycle, health.replacedBy)
+          ));
       out.push({
         slug,
         kind: "workspace",
@@ -392,16 +429,24 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         ...(health.newerThanCatalog
           ? {
               hasUpdate: false,
-              reason: differs(state?.given?.[overlay.slug], !!overlay.started),
+              reason: differs(
+                state?.given?.[overlay.slug],
+                !!overlay.started && !waitsForSetup(state, overlay.slug)
+              ),
               differsIn: [w.id],
             }
-          : overlay.started && health.latestVersion
-            ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
-            : spaceVerdict(
-                health.installedVersion,
-                health.latestVersion,
-                lifecycleReason(health.lifecycle, health.replacedBy)
-              )),
+          : (openVerdict({
+              state,
+              slug: overlay.slug,
+              latestVersion: health.latestVersion,
+              unfinished:
+                overlay.started && health.latestVersion ? UNFINISHED : null,
+            }) ??
+            spaceVerdict(
+              health.installedVersion,
+              health.latestVersion,
+              lifecycleReason(health.lifecycle, health.replacedBy)
+            ))),
         workspaceIds: health.newerThanCatalog ? [] : [w.id],
         containerIds: [],
         rows: [],
@@ -597,5 +642,11 @@ export function toStanding(p: InstalledPackage): PackageStanding {
     hasUpdate: p.hasUpdate,
     ...(p.off ? { off: true } : {}),
     ...(p.reason ? { reason: p.reason } : {}),
+    ...(p.waitsForSetup ? { waitsForSetup: p.waitsForSetup } : {}),
   };
 }
+
+/** May a person accept it now: an update, or a space to finish once set up. */
+export const isAcceptable = (
+  p: Pick<InstalledPackage, "hasUpdate" | "waitsForSetup">
+): boolean => p.hasUpdate === true || !!p.waitsForSetup;

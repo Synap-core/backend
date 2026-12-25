@@ -1465,6 +1465,91 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
     ]);
   });
 
+  describe("all of it is there but what waits for the person's setup", () => {
+    const WHY = "Needs setup: Apify API key.";
+    /** At `version`, as an apply that could not add one thing leaves it. */
+    const lacks = (slug: string, version: string, failed = false) =>
+      slug === "brand-library"
+        ? template({
+            state: "partial",
+            version: null,
+            pendingVersion: version,
+            needsSetup: [`capabilities:apify: ${WHY}`],
+            ...(failed ? { failures: ["capabilities:other: boom"] } : {}),
+          })
+        : template({
+            packs: [
+              {
+                slug,
+                version: null,
+                installedAt: "",
+                started: true,
+                notAdded: {
+                  at: "t",
+                  by: OWNER,
+                  items: [
+                    { name: "apify", why: WHY, setup: true },
+                    ...(failed ? [{ name: "other", why: "boom" }] : []),
+                  ],
+                  ...(failed ? {} : { setupFor: version }),
+                },
+              },
+            ],
+          });
+    const LATEST: Record<string, string> = {
+      "brand-library": "h-336546",
+      "business-model": "h-p2",
+    };
+    const listed = async () =>
+      (await listPackageUpdates()).updates.map((u) => u.slug);
+
+    describe.each(["brand-library", "business-model"])("%s", (slug) => {
+      it("at the newest version: no update, not listed, and what waits is named", async () => {
+        await lacks(slug, LATEST[slug]!);
+        expect(await standing(slug)).toMatchObject({
+          hasUpdate: false,
+          installedVersion: LATEST[slug],
+          waitsForSetup: [`apify: ${WHY}`],
+          reason: expect.stringContaining("waits for your setup"),
+        });
+        expect(await listed()).not.toContain(slug);
+      });
+
+      it("…and once they set it up, the same version is accepted to finish it", async () => {
+        await lacks(slug, LATEST[slug]!);
+        expect((await getPackageUpdatePlan(slug)).slug).toBe(slug);
+        await applyPackageUpdate(person(), {
+          slug,
+          expectedVersion: LATEST[slug]!,
+          choices: {},
+        });
+        expect(h.installCalls).toMatchObject([{ slug, workspaceId: WS_BRAND }]);
+      });
+
+      it("a newer version exists: an ordinary update", async () => {
+        await lacks(slug, "h-before");
+        const now = await standing(slug);
+        expect(now).toMatchObject({
+          hasUpdate: true,
+          installedVersion: "h-before",
+        });
+        expect(now.unfinished).toBeUndefined();
+        expect(now.waitsForSetup).toBeUndefined();
+        expect(await listed()).toContain(slug);
+      });
+
+      it("a part failed: not finished, to accept again", async () => {
+        await lacks(slug, LATEST[slug]!, true);
+        expect(await standing(slug)).toMatchObject({
+          hasUpdate: true,
+          unfinished: true,
+        });
+        expect((await standing(slug)).waitsForSetup).toBeUndefined();
+        expect(await listed()).toContain(slug);
+      });
+    });
+  });
+
   it("the update's page names the automations that are missing", async () => {
     await template({
       state: "partial",

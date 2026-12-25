@@ -81,6 +81,7 @@ import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
 import {
   asChoiceFor,
+  isAcceptable,
   listSpacePackages,
   type InstalledPackage,
 } from "./standing.js";
@@ -261,7 +262,7 @@ const landedOn = async (slug: string, workspaceId: string): Promise<boolean> =>
     (p) =>
       p.slug !== slug ||
       (!p.differsIn?.includes(workspaceId) &&
-        (!p.workspaceIds.includes(workspaceId) || p.hasUpdate !== true))
+        (!p.workspaceIds.includes(workspaceId) || !isAcceptable(p)))
   );
 
 /**
@@ -403,7 +404,11 @@ async function applyOwnUnderLock(
 ): Promise<PackageUpdateApplyResult> {
   const { workspaceId, expectedVersion } = input;
   const { userId, pkg } = await ownedUpdate(ctx, input, choice);
-  if (pkg.hasUpdate === false && pkg.latestVersion === expectedVersion)
+  if (
+    !isAcceptable(pkg) &&
+    pkg.hasUpdate === false &&
+    pkg.latestVersion === expectedVersion
+  )
     return DONE;
   assertUpdateStillWaits(pkg, expectedVersion);
   const at = { workspaceId, slug: pkg.slug, version: expectedVersion };
