@@ -382,12 +382,20 @@ describe("GET /whiteboards/:viewId/scene: a failed read is an error, never an em
     expect(await res.json()).toMatchObject({ reason: "stored_unavailable" });
   });
 
-  it("a stored file that is not a board → 502 stored_unreadable", async () => {
-    m.storageBody = "<html>";
-    const res = await get();
-    expect(res.status).toBe(502);
-    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
-  });
+  it.each([
+    ["not JSON", "<html>"],
+    ["0 bytes", ""],
+    ["no store in it", '{"store":null}'],
+    ["an error", '{"error":{"code":500}}'],
+  ])(
+    "a stored file that is not a board (%s) → 502 stored_unreadable",
+    async (_what, body) => {
+      m.storageBody = body;
+      const res = await get();
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
+    }
+  );
 });
 
 describe("GET /whiteboards/:viewId/scene: who may read", () => {

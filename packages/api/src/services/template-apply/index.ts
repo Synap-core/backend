@@ -290,6 +290,8 @@ async function applyLayerTwo(args: {
   posture: { agentUserId?: string };
   scopes: string[];
   source: string;
+  /** The space was here before this apply. */
+  update?: boolean;
 }): Promise<LayerTwoReport> {
   try {
     const post = await applyPackagePostWorkspace({
@@ -298,6 +300,7 @@ async function applyLayerTwo(args: {
       userId: args.userId,
       ...args.posture,
       scopes: args.scopes,
+      ...(args.update ? { keepInstalledCapabilities: true } : {}),
     });
     return { status: "applied", post };
   } catch (error) {
@@ -395,6 +398,7 @@ export async function applyCatalogLayerTwo(input: {
       // self-scopes. No agent scopes to forward.
       scopes: [],
       source: input.source,
+      update: !input.finish.built,
     });
   // Nothing claimed (no build, no version, no pack): no outcome of THIS
   // apply to write — finishing would mark the host space "active", or
@@ -601,6 +605,7 @@ async function applyOnce(
       posture,
       scopes: actor.scopes ?? [],
       source: input.source,
+      update: outcome !== "created",
     });
   };
   // An overlay pack composed onto a base that keeps its own template: the

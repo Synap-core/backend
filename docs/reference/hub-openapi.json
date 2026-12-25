@@ -7357,6 +7357,7 @@
                         "do_not_contact",
                         "rate_limited",
                         "provider_setup",
+                        "space_choice",
                         "unknown"
                       ]
                     },
@@ -7366,6 +7367,7 @@
                         "reconnect",
                         "provider_setup",
                         "permission",
+                        "choose_space",
                         "rate_limit",
                         "temporary",
                         "our_bug"
@@ -51216,7 +51218,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -53629,7 +53632,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {
@@ -53651,6 +53655,10 @@
                             "at": { "type": "string" }
                           },
                           "required": ["kind"]
+                        },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
                         },
                         "relationToSubject": {
                           "type": "string",
@@ -56176,7 +56184,8 @@
                             "resolved",
                             "merged",
                             "answered_elsewhere",
-                            "dropped"
+                            "dropped",
+                            "superseded"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -58589,7 +58598,8 @@
                                 "run",
                                 "external_approval",
                                 "param",
-                                "criterion"
+                                "criterion",
+                                "playbook"
                               ]
                             },
                             "ref": {
@@ -58611,6 +58621,10 @@
                             "at": { "type": "string" }
                           },
                           "required": ["kind"]
+                        },
+                        "askVersion": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
                         },
                         "relationToSubject": {
                           "type": "string",
@@ -60503,7 +60517,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Answer what an agent asked about a deliverable (people only)",
-        "description": "Records the person's answer on the named slot and posts it into the session room as the person. Not a delivery: `status` is untouched. A slot that was handed to the person goes back to the agent with the answer attached, and a pod-run agent that asked is woken. Emits `focus_session.slot_answered.completed`. Refused (403) for an agent key. A slot with a typed `ask` takes `value` (validated against it; 400 `ask_invalid:` when it does not fit, 409 `ask_changed:` when `askFingerprint` no longer matches the slot's ask). `confirmRelayed` confirms the relay waiting on the slot (`pendingRelay`) as the person's answer; `rejectRelayed` (\"Not what I said\") drops what an agent relayed and gives the question back — on a slot, or on a slotless room question named by `questionId` — and emits `focus_session.relay_corrected.completed`.",
+        "description": "Records the person's answer on the named slot and posts it into the session room as the person. Not a delivery: `status` is untouched. A slot that was handed to the person goes back to the agent with the answer attached, and a pod-run agent that asked is woken. Emits `focus_session.slot_answered.completed`. Refused (403) for an agent key. A slot with a typed `ask` takes `value` (validated against it; 400 `ask_invalid:` when it does not fit, 409 `ask_changed:` when `askFingerprint` no longer matches the slot's ask, or `askVersion` (the card's version, 1 when it has none) the slot's). `confirmRelayed` confirms the relay waiting on the slot (`pendingRelay`) as the person's answer; `rejectRelayed` (\"Not what I said\") drops what an agent relayed and gives the question back — on a slot, or on a slotless room question named by `questionId` — and emits `focus_session.relay_corrected.completed`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -60769,6 +60783,7 @@
                     "minLength": 1,
                     "maxLength": 64
                   },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 },
                   "expectedGranteeId": {
                     "type": "string",
                     "minLength": 1,

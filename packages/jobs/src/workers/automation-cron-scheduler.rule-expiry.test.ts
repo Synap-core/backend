@@ -40,6 +40,7 @@ function makeThenable(result: unknown) {
     updateSet(v);
     return p;
   };
+  p.onConflictDoNothing = chain;
   p.values = (v: unknown) => {
     insertValues(v);
     return p;
@@ -77,13 +78,15 @@ vi.mock("@synap/database", (importOriginal) =>
       },
       select: () => selectSpy(),
       insert: () => makeThenable([{ id: "run-1" }]),
-      update: () => makeThenable(undefined),
+      update: () => makeThenable([]),
       delete: () => makeThenable(undefined),
     },
     eq: () => ({}),
     and: () => ({}),
     or: () => ({}),
     lte: () => ({}),
+    gte: () => ({}),
+    lt: () => ({}),
     isNull: () => ({}),
     inArray: () => ({}),
     drizzleSql: () => ({}),

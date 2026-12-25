@@ -131,9 +131,18 @@ import {
   missingParamsRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
+import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -164,7 +173,6 @@ import {
   stepTimePatch,
 } from "@synap-core/types/units";
 import { isUuid } from "@synap-core/types/property-render";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 const logger = createLogger({ module: "focus-sessions/create-session" });
 
@@ -1301,6 +1309,19 @@ export async function createFocusSession(
         { code: "BAD_REQUEST" }
       );
     }
+    // A goal or title that still reads `{input}` is a run that starts on a
+    // placeholder: refused too, naming the input (the missing-value rule above
+    // is about the VALUE, this one about the TEXT the run reads).
+    const unfilled = unfilledPlaceholders(
+      [goal, title],
+      readPlaybookParams(playbook.params)
+    );
+    if (unfilled.length > 0) {
+      throw Object.assign(
+        new Error(unfilledPlaceholderRefusal(unfilled, playbook.name)),
+        { code: "BAD_REQUEST" }
+      );
+    }
   }
 
   const perm = await checkPermissionOrPropose({
@@ -1536,14 +1557,22 @@ export async function createFocusSession(
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
     // The playbook's own slots and its missing parameters: filed by the
     // playbook, never stamped with the agent's provenance.
-    const birthSlots = fileAskList(
-      declaredSlots,
-      [
-        // An agent declaring a slot the person owes from birth asked it.
-        ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
-        ...paramSlots,
-      ],
-      { door: "session_start_playbook" }
+    const methodSlots = withBirthStageSlots(playbook, [
+      ...declaredSlots,
+      ...playbookSlots,
+    ]);
+    const birthSlots = stampPlaybookAsks(
+      fileAskList(
+        declaredSlots,
+        [
+          // An agent declaring a slot the person owes from birth asked it.
+          ...methodSlots,
+          ...paramSlots,
+        ],
+        { door: "session_start_playbook" }
+      ),
+      // What follows the caller's own declarations is the playbook's.
+      methodSlots.slice(declaredSlots.length)
     );
 
     const fields = {
@@ -1571,6 +1600,8 @@ export async function createFocusSession(
     };
 
     let session: typeof focusSessions.$inferSelect | undefined;
+    // What the adopted receipt already asked: never announced again.
+    let adopteeOutputs: ExpectedOutput[] = [];
     if (adoptId) {
       // A name a person or agent chose survives adoption; a DERIVED one does
       // not (it describes the writes that opened the row, not this goal).
@@ -1579,10 +1610,12 @@ export async function createFocusSession(
           title: focusSessions.title,
           metadata: focusSessions.metadata,
           workspaceId: focusSessions.workspaceId,
+          expectedOutputs: focusSessions.expectedOutputs,
         })
         .from(focusSessions)
         .where(eq(focusSessions.id, adoptId))
         .limit(1);
+      adopteeOutputs = (adoptee?.expectedOutputs ?? []) as ExpectedOutput[];
       const adoptKeepsTitle = adoptee ? !canAutoRetitle(adoptee) : false;
       // ADOPT the client's auto-opened session. It stops being a write receipt
       // (the `kind` marker goes) and becomes this unit of work, bound to the
@@ -1764,7 +1797,22 @@ export async function createFocusSession(
       agentUserId,
       reason: { kind: "slots", before: [], after: session!.expectedOutputs },
     });
-    return { session: session!, adopted, deduped: undefined, needsYou };
+    // Each ask this start CREATES, recorded with the row: all of a new row's,
+    // and on an adopted receipt only those it did not already hold.
+    const asked = await oweSlotsAsked(tx, {
+      userId,
+      sessionId: session!.id,
+      before: adopted ? adopteeOutputs : [],
+      after: (session!.expectedOutputs ?? []) as ExpectedOutput[],
+      askerOf: askerOnSlot,
+    });
+    return {
+      session: session!,
+      adopted,
+      deduped: undefined,
+      needsYou,
+      asked,
+    };
   });
   if (outcome.deduped) {
     return {
@@ -1851,7 +1899,10 @@ export async function createFocusSession(
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionOut.id, {
       handOff: { byAgent: !!agentUserId, agentUserId },
+      // A grade card is an ask of its own, born after the insert.
+      asked: { userId, agentUserId: null },
     });
+    await dispatchOwed(grades.askedOwed);
     await dispatchNeedsYou(grades.needsYou);
     if (grades.outputs) {
       sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
@@ -1993,15 +2044,7 @@ export async function createFocusSession(
     ),
   });
 
-  // A question born with the session is in its room from the start.
-  await postRoomAskCards({
-    sessionId: sessionOut.id,
-    before: [],
-    after: (sessionOut.expectedOutputs ?? []) as ExpectedOutput[],
-    agentUserId,
-    declaredByPlaybook: !!playbook,
-  });
-
+  await dispatchOwed(outcome.asked ?? []);
   await dispatchNeedsYou(outcome.needsYou);
 
   const warnings = droppedAskWarnings(
@@ -2025,6 +2068,21 @@ export async function createFocusSession(
   // is the floor if this enqueue drops. An ADOPTED session is a start too: the
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
+
+  // The inputs a playbook start used that nobody gave (a declared default, a
+  // value its subject holds): one plain line in the room, never a question.
+  if (playbook && playbookFill) {
+    await announceRunInputs({
+      session: {
+        id: sessionOut.id,
+        userId,
+        channelId: sessionOut.channelId ?? null,
+      },
+      declared: readPlaybookParams(playbook.params),
+      supplied: params.params,
+      fill: playbookFill,
+    });
+  }
 
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy

@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
     catalog: new Map<string, Record<string, unknown>>(),
     /** What layer 2 was handed. */
     layerTwo: [] as Array<Record<string, unknown>>,
+    keepsCapabilities: [] as unknown[],
     /** Changes to records the engine says are pending. */
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
@@ -117,7 +118,9 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   applyPackagePostWorkspace: async (input: {
     body: Record<string, unknown>;
+    keepInstalledCapabilities?: boolean;
   }) => {
+    h.keepsCapabilities.push(input.keepInstalledCapabilities);
     h.layerTwo.push(input.body);
     await h.duringLayerTwo?.();
     if (h.layerTwoFails) throw new Error(h.layerTwoFails);
@@ -262,6 +265,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.layerTwo.length = 0;
+  h.keepsCapabilities.length = 0;
   h.pending = [];
   h.ran.length = 0;
   h.layerTwoFails = null;
@@ -1003,6 +1007,8 @@ describe("an update that also reaches every space is answered in two halves", ()
     expect(await invoice()).toBe(1);
     expect(h.ran).toEqual(["days"]);
     expect(h.layerTwo.at(-1)!.capabilities).toHaveLength(1);
+    // An update of a space: one installed at another version is not rewritten.
+    expect(h.keepsCapabilities.at(-1)).toBe(true);
     expect(await offered()).toBe(false);
     expect(await toldTo(BOB)).toEqual([]);
     expect(

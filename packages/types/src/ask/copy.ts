@@ -108,6 +108,7 @@ export const en = {
   "ask.cause.external_approval": "From the external agent's run",
   "ask.cause.param": "From the playbook's inputs",
   "ask.cause.criterion": "From the {job}'s checks",
+  "ask.cause.playbook": "From the playbook",
   // A cause kind a newer pod sends: the ask still lives in a session.
   "ask.cause.unknown": "From the {job}",
   "ask.cause.withDate": "{cause} · {at}",
@@ -274,6 +275,7 @@ export const fr: Catalog<typeof en> = {
   "ask.cause.external_approval": "De l’exécution de l’agent externe",
   "ask.cause.param": "Des entrées du playbook",
   "ask.cause.criterion": "Des vérifications du {job}",
+  "ask.cause.playbook": "Du playbook",
   "ask.cause.unknown": "Du {job}",
   "ask.cause.withDate": "{cause} · {at}",
   "ask.resolvesWhen.changeMerged": "Se ferme seule quand {pr} est fusionnée",

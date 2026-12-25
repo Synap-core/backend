@@ -359,7 +359,6 @@ export async function closeQuestionsAllowedBy(
             cause: null,
             now,
             ownerUserId: w.userId,
-            lineKey: `access-allowed:${requestId}:${w.sessionId}:${w.slot.key ?? w.slot.label}`,
           });
           afterCommit = r.afterCommit;
           return r.closed;
