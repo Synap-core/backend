@@ -41937,7 +41937,10 @@ export type AnswerExpectedOutputResult = {
 	status: "unknown_label";
 } | {
 	status: "already_done";
-} | {
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
 	status: "retired";
 } | {
 	status: "empty_answer";
