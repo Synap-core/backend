@@ -239,14 +239,13 @@ export function describeMeasure(d: MeasureDetail): string {
 
 /**
  * A goal's check counted again, in a person's words: the day, both numbers and
- * the bar; or why it could not be counted.
+ * the bar; or why it could not be counted. `day` is the person's calendar day.
  */
 export function describeRecount(
   before: number | null,
   now: MeasureDetail | { reason: string },
-  at: Date = new Date()
+  day: string
 ): string {
-  const day = at.toISOString().slice(0, 10);
   const was = before === null ? "" : ` Before, in one space only: ${before}.`;
   return "reason" in now
     ? `Measured again on ${day} across the whole project: not measured. ${now.reason}${was}`

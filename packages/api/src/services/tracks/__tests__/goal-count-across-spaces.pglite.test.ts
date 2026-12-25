@@ -110,6 +110,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 });
 
 import { buildStoredConstraints } from "@synap/database";
+import { todayInTimeZone } from "@synap-core/types/time";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
@@ -466,10 +467,15 @@ describe("goals graded while a check counted one space are counted again, once",
     const w = await work((t) => [noneOverdue(t)]);
     await record(w.projectId, B, "overdue");
     await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    // A zone where it is another day than in UTC now, whatever the hour.
+    const farZone =
+      new Date().getUTCHours() < 12 ? "Etc/GMT+12" : "Pacific/Kiritimati";
+    await q(`update users set timezone = $2 where id = $1`, [OWNER, farZone]);
     expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    await q(`update users set timezone = null where id = $1`, [OWNER]);
     const grades = await gradesOf(w.sessionId);
     expect(grades.map((g) => g.verdict)).toEqual(["pass", "fail"]);
-    const day = new Date().toISOString().slice(0, 10);
+    const day = todayInTimeZone(farZone);
     const said = `Measured again on ${day} across the whole project: counted 1; the bar is at most 0. Before, in one space only: 0.`;
     expect(grades[1]!.rationale).toBe(said);
     const told = h.notices.filter((n) => n.type === "track.recounted");

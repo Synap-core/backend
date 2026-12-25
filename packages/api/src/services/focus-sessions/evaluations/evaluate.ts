@@ -67,7 +67,6 @@ import { executeCapability } from "../../capabilities/execute-capability.js";
 import {
   MEASURE_CHECK_VERB,
   describeMeasure,
-  describeRecount,
   isMeasureDetail,
   type MeasureDetail,
 } from "../../capabilities/measure-check.js";
@@ -150,7 +149,8 @@ export interface EvaluateSessionParams {
    * stands.
    */
   recount?: {
-    before: number;
+    /** The new grade's words (`describeRecount`). */
+    said: string;
     now: { passed: boolean; detail: MeasureDetail } | { reason: string };
   };
   /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
@@ -468,21 +468,16 @@ export async function evaluateSession(
         verbId = resolved.verbId;
       }
       if (params.recount) {
-        const { before, now } = params.recount;
-        const detail = "detail" in now ? now.detail : null;
-        const rationale = describeRecount(
-          before,
-          "detail" in now ? now.detail : now
-        );
+        const { said, now } = params.recount;
         await record(
           c,
           "passed" in now ? (now.passed ? "pass" : "fail") : "unmeasured",
           {
             evaluatorId: verbId,
-            rationale,
+            rationale: said,
             evidence: {
-              detail: rationale,
-              ...(detail ? { result: detail } : {}),
+              detail: said,
+              ...("detail" in now ? { result: now.detail } : {}),
             },
           }
         );
