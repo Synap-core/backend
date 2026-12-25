@@ -13,6 +13,11 @@
 import type { DeclaredAutomation } from "./automations/template-automation-row.js";
 import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
+  actionsNotInstalled,
+  capabilityHere,
+  notMadeHere,
+} from "./capabilities/installed-here.js";
+import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
 } from "./capabilities/create-from-definition.js";
@@ -618,9 +623,7 @@ export interface ApplyPackagePostWorkspaceInput {
   scopes?: string[];
   /**
    * An update of a space that is already here: a capability of the catalog
-   * with an update of its own waiting stays as it is. The yes was to the
-   * space, and applying it would rewrite the capability's skills and switch off an
-   * approved one whose code changed.
+   * the space already uses stays as it is (`installed-here.ts`).
    */
   keepInstalledCapabilities?: boolean;
 }
@@ -689,16 +692,6 @@ export async function applyPackagePostWorkspace(
   const setupBlockedVerbs = new Map<string, { key: string; message: string }>();
   if (body.capabilities?.length) {
     const caps: unknown[] = [];
-    const ownUpdate = input.keepInstalledCapabilities
-      ? await (
-          await import("./package-updates/standing.js")
-        ).capabilitiesWithUpdate(
-          body.capabilities.flatMap((c) =>
-            c.definition || !c.templateKey ? [] : [c.templateKey]
-          ),
-          workspaceId
-        )
-      : new Map<string, string>();
     for (const cap of body.capabilities) {
       let verbNames: string[] = [];
       try {
@@ -716,18 +709,31 @@ export async function applyPackagePostWorkspace(
           continue;
         }
         verbNames = definitionVerbNames(definition);
-        const waiting =
-          !cap.definition && cap.templateKey
-            ? ownUpdate.get(cap.templateKey)
+        const installed =
+          input.keepInstalledCapabilities && !cap.definition && cap.templateKey
+            ? await capabilityHere(cap.templateKey, workspaceId)
             : undefined;
-        if (cap.templateKey && waiting) {
-          // An automation on an action only its new version has waits for it.
-          for (const verbName of verbNames)
+        if (installed) {
+          const key = cap.templateKey!;
+          // An automation on an action only a new version has waits for it.
+          for (const verbName of await actionsNotInstalled(verbNames))
             setupBlockedVerbs.set(verbName, {
-              key: cap.templateKey,
-              message: `the new version of "${waiting}" waits on Updates.`,
+              key,
+              message: `"${installed.name}" needs its new version for it: update it on Updates.`,
             });
-          caps.push({ key: cap.templateKey, status: "kept", name: waiting });
+          const missing = await notMadeHere(
+            definition as object,
+            installed,
+            workspaceId
+          );
+          caps.push({
+            key,
+            status: "kept",
+            name: installed.name,
+            ...(missing.length > 0
+              ? { message: `not made here: ${missing.join(", ")}` }
+              : {}),
+          });
           continue;
         }
         const r = await createCapabilityFromDefinition(

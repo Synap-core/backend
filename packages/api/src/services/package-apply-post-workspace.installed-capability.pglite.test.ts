@@ -1,8 +1,9 @@
 /**
- * An update of a space leaves an installed capability as it is when that
- * capability has an update of its own waiting: the yes was to the space. The
- * person reads it before, on the page. Real tables; only the catalog's
- * definition and the capability applier are stubbed.
+ * An update of a space leaves a capability that is already installed exactly
+ * as it is: the yes was to the space. The person reads it before, on the page,
+ * with what the capability would have made here. Real tables; only the
+ * catalog's definition and the capability applier are stubbed (the real
+ * applier over an edited skill: `create-from-definition.reapply-keeps-approval`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -64,29 +65,38 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 
 const c = vi.hoisted(() => ({ applied: [] as string[] }));
+const MAIL_DEF = vi.hoisted(() => ({
+  key: "mail",
+  name: "Mail",
+  skills: [{ name: "mail_send" }, { name: "mail_new_action" }],
+  playbooks: [{ name: "Answer mail", goalTemplate: "g" }],
+  automations: [{ name: "Every morning" }],
+}));
 vi.mock("./capabilities/create-from-definition.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  loadCapabilityTemplate: async (key: string) => ({
-    key,
-    name: key,
-    skills: [{ name: `${key}_send` }, { name: `${key}_new_action` }],
-  }),
+  loadCapabilityTemplate: async () => MAIL_DEF,
   createCapabilityFromDefinition: async (def: { key: string }) => {
     c.applied.push(def.key);
     return { capabilityKey: def.key, created: {}, proposals: [] };
   },
+}));
+vi.mock("./package-updates/skill-reach.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  catalogCapability: async () => MAIL_DEF,
 }));
 vi.mock("./capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: async () => null,
 }));
 
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
-import { postWorkspaceLayersConverged } from "./capabilities/install-layers.js";
+import {
+  leftOutLines,
+  postWorkspaceLayersConverged,
+} from "./capabilities/install-layers.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
 import { layerTwoLines } from "./package-updates/layer-two-lines.js";
+import { applyCatalogLayerTwo } from "./template-apply/index.js";
 
-const CP = "https://cp.example.test";
-process.env.CONTROL_PLANE_URL = CP; // the official catalog's source key
 const PERSON = randomUUID();
 const WS = randomUUID();
 const OTHER_WS = randomUUID();
@@ -104,11 +114,6 @@ const installed = (key: string, hash: string, workspaceId: string | null) =>
       PERSON,
       JSON.stringify({ templateKey: key, contentHash: hash }),
     ]
-  );
-const inCatalog = (key: string, hash: string) =>
-  q(
-    `insert into cp_catalog_cache (source, kind, slug, name, version, content_hash) values ($1,'capability',$2,$3,$4,$5)`,
-    [CP, key, `${key} (catalog)`, `h-${hash.slice(0, 12)}`, hash]
   );
 const apply = (body: Record<string, unknown>, update = true) =>
   applyPackagePostWorkspace({
@@ -140,38 +145,81 @@ beforeEach(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
     [randomUUID(), WS, PERSON]
   );
-  await inCatalog("mail", NEW);
 });
+
+const MISSING = 'Playbook "Answer mail", Automation "Every morning"';
+/** This space has what the capability makes in it. */
+const madeHere = async () => {
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor) values ($1,$2,$3,'answer MAIL','g','active','is-agent')`,
+    [randomUUID(), WS, PERSON]
+  );
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status) values ($1,$2,$3,'Every morning','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active')`,
+    [randomUUID(), WS, PERSON]
+  );
+};
 
 describe("an update of a space, over an installed capability", () => {
   const MAIL = { templateKey: "mail" };
-
-  it.each([
+  const HOMES: Array<[string, string | null]> = [
     ["the pod's", null],
     ["this space's", WS],
-  ])(
+  ];
+
+  it.each(HOMES)(
     "%s, with a new version of its own: said before, and left as it is",
     async (_whose, home) => {
       await installed("mail", OLD, home);
+      await madeHere();
       expect(await linesOf([MAIL])).toEqual({
         applied: [],
         replaced: [],
-        kept: ['Capability "mail (catalog)": its new version waits on Updates'],
+        kept: ['Tool "mail"'],
       });
       const bag = await apply({ capabilities: [MAIL] });
       expect(c.applied).toEqual([]);
       expect(bag.capabilities).toEqual([
-        { key: "mail", status: "kept", name: "mail (catalog)" },
+        { key: "mail", status: "kept", name: "mail" },
       ]);
+      expect(leftOutLines(bag)).toEqual([]);
       // Left on purpose: the space's own update is finished all the same.
       expect(postWorkspaceLayersConverged(bag)).toBe(true);
     }
   );
 
+  it.each(HOMES)("%s, at the catalog's version: left too", async (_w, home) => {
+    await installed("mail", NEW, home);
+    await apply({ capabilities: [MAIL] });
+    expect(c.applied).toEqual([]);
+  });
+
+  it("what it would have made in this space is named, before and after the yes", async () => {
+    await installed("mail", NEW, null);
+    expect((await linesOf([MAIL])).kept).toEqual([
+      `Tool "mail". Not made here: ${MISSING}`,
+    ]);
+    const bag = await apply({ capabilities: [MAIL] });
+    expect(leftOutLines(bag)).toEqual([
+      `"mail" was already installed and stays as it is: not made here: ${MISSING}.`,
+    ]);
+  });
+
+  it("an automation a person deleted here is not named", async () => {
+    await installed("mail", NEW, null);
+    await q(`update capabilities set metadata = metadata || $1::jsonb`, [
+      JSON.stringify({
+        automationsGiven: { [`${WS}:Every morning`]: "given" },
+      }),
+    ]);
+    expect((await linesOf([MAIL])).kept).toEqual([
+      'Tool "mail". Not made here: Playbook "Answer mail"',
+    ]);
+  });
+
   it.each([
     ["not installed", async () => undefined],
     ["another space's own", () => installed("mail", OLD, OTHER_WS)],
-    ["already at the catalog's version", () => installed("mail", NEW, null)],
   ])("%s: set up as before", async (_state, make) => {
     await make();
     expect((await linesOf([MAIL])).kept).toBeUndefined();
@@ -187,14 +235,7 @@ describe("an update of a space, over an installed capability", () => {
 
   it("the template's own definition has no other update: written, and the page says a skill may ask again", async () => {
     await installed("mail", OLD, null);
-    const own = {
-      templateKey: "mail",
-      definition: {
-        key: "mail",
-        name: "Mail",
-        skills: [{ name: "mail_send", kind: "code", code: "new" }],
-      },
-    };
+    const own = { templateKey: "mail", definition: MAIL_DEF };
     const lines = await linesOf([own]);
     expect(lines.kept).toBeUndefined();
     expect(lines.applied).toEqual([
@@ -204,5 +245,25 @@ describe("an update of a space, over an installed capability", () => {
     ]);
     await apply({ capabilities: [own] });
     expect(c.applied).toEqual(["mail"]);
+  });
+
+  it.each([
+    ["on a space that was already here", false, []],
+    ["with a space it has just built", true, ["mail"]],
+  ])("a required package %s", async (_where, built, applied) => {
+    await installed("mail", OLD, null);
+    await applyCatalogLayerTwo({
+      workspaceId: WS,
+      userId: PERSON,
+      source: "test",
+      catalogPackage: {
+        _meta: { slug: "pack", version: "1" },
+        workspaceName: "Pack",
+        capabilities: [MAIL],
+      },
+      packageSlug: "pack",
+      finish: { built },
+    });
+    expect(c.applied).toEqual(applied);
   });
 });

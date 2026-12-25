@@ -392,6 +392,7 @@ export async function applyCatalogLayerTwo(input: {
       // self-scopes. No agent scopes to forward.
       scopes: [],
       source: input.source,
+      update: !input.finish.built,
     });
   // Nothing claimed (no build, no version, no pack): no outcome of THIS
   // apply to write — finishing would mark the host space "active", or

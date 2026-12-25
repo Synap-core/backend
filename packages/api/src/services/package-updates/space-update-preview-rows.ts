@@ -352,7 +352,7 @@ export function spaceUpdatePreviewRows(
     changed = true;
     row(
       "layerTwoKept",
-      "Left as they are (each has its own update)",
+      "Already installed, left as they are (a new version has its own update)",
       c.layerTwo.kept
     );
   }

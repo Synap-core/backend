@@ -25,6 +25,7 @@ import {
 } from "@synap/database";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
+import { capabilityHere, notMadeHere } from "../capabilities/installed-here.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
@@ -45,7 +46,7 @@ export interface LayerTwoLines {
   replaced: string[];
   /** Not made: the person took away what it needs. With why. */
   leftOut?: string[];
-  /** Installed, and left as it is: it has an update of its own. */
+  /** Installed already, and left as it is. */
   kept?: string[];
 }
 
@@ -79,13 +80,9 @@ const SKILLS_ASK_AGAIN =
 
 /** Does the version applied differ from the capability set up here? */
 async function movesCapability(
-  slug: string,
-  item: unknown,
+  definition: Record<string, unknown> | null,
   containerIds: string[]
 ): Promise<boolean> {
-  const definition =
-    (itemOf(item).definition as Record<string, unknown> | undefined) ??
-    (await catalogCapability(slug));
   // Not compared is not "nothing changes".
   if (!definition) return true;
   const { added, changed, removed } = await capabilityUpdateActions(
@@ -128,25 +125,40 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
           )
         ),
     ]);
-    const { capabilitiesWithUpdate } = await import("./standing.js");
-    const ownUpdate = await capabilitiesWithUpdate(
-      items.flatMap((item, n) => (itemOf(item).definition ? [] : [keys[n]!])),
-      at.workspaceId
-    );
     const applied: string[] = [];
     const kept: string[] = [];
     for (const [n, item] of items.entries()) {
-      const waiting = itemOf(item).definition
+      const own = itemOf(item).definition as
+        Record<string, unknown> | undefined;
+      const installed = own
         ? undefined
-        : ownUpdate.get(keys[n]!);
-      if (waiting) {
-        kept.push(
-          line("capability", waiting, ": its new version waits on Updates")
-        );
+        : await capabilityHere(keys[n]!, at.workspaceId);
+      if (installed) {
+        const definition = await catalogCapability(keys[n]!);
+        const missing = definition
+          ? await notMadeHere(definition, installed, at.workspaceId)
+          : [];
+        if (
+          missing.length > 0 ||
+          (await movesCapability(definition, [installed.id]))
+        )
+          kept.push(
+            line(
+              "capability",
+              installed.name,
+              missing.length > 0 ? `. Not made here: ${missing.join(", ")}` : ""
+            )
+          );
         continue;
       }
       const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
-      if (here.length > 0 && !(await movesCapability(keys[n]!, item, here)))
+      if (
+        here.length > 0 &&
+        !(await movesCapability(
+          own ?? (await catalogCapability(keys[n]!)),
+          here
+        ))
+      )
         continue;
       applied.push(
         line(
