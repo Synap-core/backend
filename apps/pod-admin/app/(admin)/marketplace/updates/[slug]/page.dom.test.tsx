@@ -240,7 +240,9 @@ describe.each([
       spaces: [...p.spaces, { workspaceId: "x", name: "Second", changes: [] }],
     };
     await draw();
-    expect(box.textContent).toContain("could not be read. It stays a question");
+    expect(box.textContent).toContain(
+      "could not be read. Nothing here is taken as a no."
+    );
     await press(/^Update/);
     expect(h.sent.at(-1)).toMatchObject({
       acceptItems: ["a"],

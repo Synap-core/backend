@@ -166,7 +166,7 @@ export const en = {
   "space.choices": "Tick what you want changed",
   "space.saidNo": "Said no before ({n})",
   "space.unread":
-    "What there is to choose here could not be read. It stays a question, and nothing here is taken as a no.",
+    "What there is to choose here could not be read. Nothing here is taken as a no.",
   "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
@@ -470,7 +470,7 @@ export const fr: Catalog<typeof en> = {
   "space.choices": "Cochez ce que vous voulez changer",
   "space.saidNo": "Déjà refusé ({n})",
   "space.unread":
-    "Les choix de cet espace n’ont pas pu être lus. La question reste ouverte, et rien ici n’est pris pour un non.",
+    "Les choix de cet espace n’ont pas pu être lus. Rien ici n’est pris pour un non.",
   "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
