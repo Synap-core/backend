@@ -856,8 +856,8 @@ export function CriterionVerdict({
         <Button
           size="sm"
           radius="md"
-          variant="light"
-          className="self-start"
+          variant="flat"
+          className="self-start max-sm:h-10"
           isLoading={regrade.isPending}
           onPress={() => {
             setFailure(null);
