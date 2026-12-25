@@ -130,6 +130,8 @@ beforeAll(async () => {
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `${id}@x.test`]
     );
+  await q(`update users set name = 'Olive' where id = $1`, [OWNER]);
+  await q(`update users set name = 'Ada' where id = $1`, [ADMIN]);
   for (const ws of [MONEY, OTHER]) {
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, 'Space', $2, '{}'::jsonb)`,
@@ -312,7 +314,10 @@ describe("a yes to one's own request", () => {
       const act = ACTS[name]!;
       const { id, proposalId } = await asked(act, asker, through);
       const before = await requestsOn();
-      await expect(approve(asker, proposalId)).rejects.toThrow();
+      // Who else can decide it is said by name.
+      await expect(approve(asker, proposalId)).rejects.toThrow(
+        /stays open for .*Olive.* to decide/
+      );
       expect(await act.happened(id)).toBeFalsy();
       expect(await requestsOn()).toEqual(before);
 

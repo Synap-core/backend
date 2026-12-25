@@ -1,10 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   db,
+  eq,
+  inArray,
+  ne,
   personOfOwner,
   runWithApprovedAct,
   verifyPermission,
 } from "@synap/database";
+import { users, workspaceMembers } from "@synap/database/schema";
 import { requiredPermissionFor } from "@synap/governance-policy";
 
 /** The acts on a record: approving one replays its door as the approver. */
@@ -30,6 +35,31 @@ async function askedBy(proposal: AskedAct, userId: string): Promise<boolean> {
     !!proposal.agentUserId &&
     (await personOfOwner(db, proposal.agentUserId)) === userId
   );
+}
+
+/** Who else can decide it: the owners and admins of the space, by name. */
+async function othersWhoDecide(
+  workspaceId: string,
+  userId: string
+): Promise<string> {
+  const people = await db
+    .select({ name: users.name })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        inArray(workspaceMembers.role, ["owner", "admin"]),
+        ne(users.id, userId),
+        eq(users.userType, "human")
+      )
+    )
+    .orderBy(users.name)
+    .limit(4);
+  const names = people.flatMap((p) => (p.name?.trim() ? [p.name.trim()] : []));
+  return names.length > 0 && names.length === people.length && names.length < 4
+    ? names.join(" or ")
+    : "another owner or admin of this space";
 }
 
 /**
@@ -67,8 +97,7 @@ export async function runApprovedAct<T>(
   if (!own.allowed && (await askedBy(proposal, userId)))
     throw new TRPCError({
       code: "FORBIDDEN",
-      message:
-        "You asked for this yourself, and your role here does not let you do it alone. Nothing was changed: the request stays open for somebody else who may decide it.",
+      message: `You asked for this yourself, and your role here does not let you do it alone. Nothing was changed: the request stays open for ${await othersWhoDecide(proposal.workspaceId, userId)} to decide.`,
     });
 
   const inner = (proposal.data as { data?: { id?: unknown } } | null)?.data;
