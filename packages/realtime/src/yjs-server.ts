@@ -65,12 +65,15 @@ import {
   WHITEBOARD_LOAD_FAILED_MESSAGE,
   whiteboardLoadFailed,
 } from "./whiteboard-room-state.js";
-import { readStoredBoard } from "./whiteboard-stored-body.js";
+import { writeAsReferences } from "./whiteboard-room-references.js";
+import { readStoredBoard } from "@synap-core/types/whiteboard-file";
 import { RoomLockTimeoutError, withRoomLock } from "./room-lock.js";
 import {
   BoardApplyError,
   boardStoreMapName,
   planBoardApply,
+  boardBodyHoldsCopies,
+  isBoardRecord,
 } from "@synap-core/types/whiteboard";
 import {
   YJS_APPLY_FAILURES,
@@ -334,10 +337,14 @@ function applyBoardRecords(
     }
     throw err;
   }
-  ydoc.transact(() => {
-    for (const record of plan.put) yMap.set(record.id, record);
-    for (const id of plan.delete) yMap.delete(id);
-  }, request.origin);
+  ydoc.transact(
+    () =>
+      writeAsReferences(ydoc, () => {
+        for (const record of plan.put) yMap.set(record.id, record);
+        for (const id of plan.delete) yMap.delete(id);
+      }),
+    request.origin
+  );
   const patchedIds = new Set((request.patch ?? []).map((u) => u.shapeId));
   return {
     put: plan.created.length,
@@ -441,27 +448,32 @@ class DatabasePersistence {
           const stored = readStoredBoard(content, documentId);
           const yMap = ydoc.getMap(boardStoreMapName(documentId));
           if (stored.state) {
-            Y.applyUpdate(ydoc, stored.state);
+            const { state } = stored;
+            writeAsReferences(ydoc, () => Y.applyUpdate(ydoc, state));
             // A pre-fix save may have persisted a `synap-room.loadError` key
             // in this body: it means nothing here (the flag is server-side).
             stripWhiteboardLoadErrorKey(ydoc);
             // Only the board's records: an old room saved more among them.
-            ydoc.transact(() => {
+            writeAsReferences(ydoc, () => {
               for (const key of [...yMap.keys()])
                 if (!(key in stored.records)) yMap.delete(key);
               for (const [key, val] of Object.entries(stored.records))
                 if (!yMap.has(key)) yMap.set(key, val);
             });
           } else {
-            ydoc.transact(() => {
+            writeAsReferences(ydoc, () => {
               for (const [key, val] of Object.entries(stored.records)) {
                 yMap.set(key, val);
               }
             });
           }
+          // What the room holds is what the file means: cleaning a name away is
+          // not a change to save. The file as it is goes aside before the
+          // first save that replaces it.
           noteBoardOnDisk(ydoc, boardText(yMap), false);
-          if (stored.ignored.length > 0) {
+          if (stored.ignored.length > 0 || boardBodyHoldsCopies(content))
             originalToKeep.set(ydoc, contentBuffer);
+          if (stored.ignored.length > 0) {
             console.warn(
               `[Yjs] Whiteboard ${roomName} holds more than its records, left out of the room: ${JSON.stringify(stored.ignored.slice(0, 10).map((key) => key.slice(0, 40)))}`
             );
@@ -590,9 +602,9 @@ class DatabasePersistence {
     const yMap = ydoc.getMap(boardStoreMapName(documentId));
     const store: TldrawStoreSnapshot = {};
     yMap.forEach((val, key) => {
-      if (val != null && typeof val === "object") {
-        store[key] = val as unknown;
-      }
+      // Records only: an old browser copy can bring back what the file no
+      // longer holds beside them, a whole snapshot with deleted shapes in it.
+      if (isBoardRecord(key, val)) store[key] = val as unknown;
     });
 
     // Opening a board is not a change: with the file's own records in the
@@ -948,7 +960,7 @@ export function installReadOnlySync(yServer: unknown): void {
           return socket.on(event, (...args: unknown[]) => {
             if (whiteboardLoadFailed(doc)) return;
             if (!editorOutdated(socket, doc)) {
-              listener(...args);
+              writeAsReferences(doc, () => listener(...args));
               // A whiteboard room has no client-writable failure mark.
               stripWhiteboardLoadErrorKey(doc);
               return;
@@ -995,7 +1007,8 @@ export function installReadOnlySync(yServer: unknown): void {
             whiteboardLoadFailed(doc)
           )
             return;
-          if (typeof apply === "function") apply(...reply);
+          if (typeof apply === "function")
+            writeAsReferences(doc, () => apply(...reply));
           stripWhiteboardLoadErrorKey(doc);
         });
       }

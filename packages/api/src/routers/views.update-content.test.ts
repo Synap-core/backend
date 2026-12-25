@@ -68,7 +68,14 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("@synap/storage", () => ({
-  storage: { buildPath: vi.fn(), upload },
+  storage: {
+    buildPath: vi.fn(),
+    upload,
+    // No file yet: there is no original to keep.
+    downloadBuffer: vi.fn(async () => {
+      throw Object.assign(new Error("no key"), { name: "NoSuchKey" });
+    }),
+  },
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -376,6 +383,105 @@ describe("views.updateContent — a board changed since it was read is refused",
       message: expect.stringContaining("board_unreadable"),
     });
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("opening an older board does not change its version, and the write returns the one read next", async () => {
+    const card = (extra: object) => ({
+      "shape:c": {
+        id: "shape:c",
+        typeName: "shape",
+        type: "entityCard",
+        props: { entityId: "e1", ...extra },
+      },
+    });
+    const closed = card({ title: "An older copy", status: "open" });
+    const open = card({});
+    expect(boardContentVersion(closed)).toBe(boardContentVersion(open));
+
+    // Read closed, then somebody opens it: the write still lands.
+    board.records = open;
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      store: closed,
+      version: 1,
+      baseContentVersion: boardContentVersion(closed),
+    });
+    const stored = JSON.parse(String(upload.mock.calls.at(-1)![1])).store;
+    expect(stored).toEqual(open);
+    expect(result.contentVersion).toBe(boardContentVersion(stored));
+  });
+
+  it("a store no board could open is refused, nothing written", async () => {
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store: { error: { code: 500 } },
+        version: 1,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      // What is wrong, that nothing happened, and what to send instead.
+      message: expect.stringMatching(
+        /"error".*Nothing was written.*`store` maps.*"shape:a".*empty board send `store: \{\}`/s
+      ),
+    });
+    expect(upload).not.toHaveBeenCalled();
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
+  it("tldraw's own snapshot is refused with the part to send", async () => {
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store: { document: { store, schema: {} }, session: {} },
+        version: 1,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("send its `document.store` as `store`"),
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no store", {}],
+    ["an old list alone", { elements: [{ id: "old" }] }],
+  ])("%s never empties a board that holds records", async (_what, body) => {
+    board.records = before;
+    const write = () =>
+      caller().updateContent({ viewId: VIEW_ID, version: 1, ...body });
+    await expect(write()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(
+        /holds records \(1\).*Nothing was written.*`store: \{\}`/s
+      ),
+    });
+    // Nor one whose records cannot be read.
+    board.fail = true;
+    await expect(write()).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("an empty store empties it: that is asked for", async () => {
+    board.records = before;
+    await caller().updateContent({ viewId: VIEW_ID, version: 1, store: {} });
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an empty store", { store: {} }],
+    ["no store", {}],
+    ["an old list alone", { elements: [{ id: "old" }] }],
+  ])("an empty board stays a valid write: %s", async (_what, body) => {
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      version: 1,
+      ...body,
+    });
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result.contentVersion).toBe(boardContentVersion({}));
   });
 
   it("the version ignores key order: the same records read from either copy match", () => {

@@ -51,6 +51,7 @@ const m = vi.hoisted(() => ({
   storageCalls: [] as string[],
   fetchImpl: null as null | ((url: string) => Promise<Response>),
   fetchCalls: [] as string[],
+  nameReaders: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -81,6 +82,18 @@ vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({
   resolveDocumentRoomAccess: async (userId: string, documentId: string) => {
     m.accessCalls.push([userId, documentId]);
     return m.access;
+  },
+}));
+// The names are read live by id (`board-names.pglite.test.ts` has the floors).
+vi.mock("../../../services/whiteboards/board-names.js", () => ({
+  withBoardNames: async (
+    shapes: Array<{ id: string; refs?: { entityId?: string } }>,
+    reader: { userId: string }
+  ) => {
+    m.nameReaders.push(reader.userId);
+    return shapes.map((s) =>
+      s.refs?.entityId ? { ...s, title: `Card title ${s.refs.entityId}` } : s
+    );
   },
 }));
 vi.mock("../../views.js", async (importOriginal) => ({
@@ -166,6 +179,7 @@ beforeEach(() => {
   m.storageCalls = [];
   m.fetchImpl = roomClosed;
   m.fetchCalls = [];
+  m.nameReaders = [];
 });
 
 describe("GET /whiteboards/:viewId/scene: which source answers", () => {
@@ -218,6 +232,72 @@ describe("GET /whiteboards/:viewId/scene: which source answers", () => {
     expect(body.scene.shapes.map((s: { id: string }) => s.id)).toEqual([
       "shape:s",
     ]);
+  });
+
+  it("a legacy `yjs:` body is read as a room reads it: records only, a nested snapshot's too", async () => {
+    const doc = new Y.Doc();
+    const map = doc.getMap(`tl_map_${DOC}`);
+    map.set("elements", []);
+    map.set("store", { "shape:s": RECORDS["shape:s"] });
+    map.set("page:p", { typeName: "page", id: "page:p", name: "Page" });
+    m.storageBody = `yjs:${Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64")}`;
+    const body = (await (await get()).json()) as Record<string, any>;
+    expect(body.legacyFormat).toBe(true);
+    expect(body.scene.shapes.map((s: { id: string }) => s.id)).toEqual([
+      "shape:s",
+    ]);
+    expect(body.scene.counts.records).toBe(2);
+  });
+
+  it("a legacy `yjs:` body whose earlier part is missing → 502 stored_unreadable", async () => {
+    // Yjs takes such an update without a word, and keeps it aside.
+    const doc = new Y.Doc();
+    const map = doc.getMap(`tl_map_${DOC}`);
+    map.set("page:p", { typeName: "page", id: "page:p" });
+    const before = Y.encodeStateVector(doc);
+    map.set("shape:s", RECORDS["shape:s"]);
+    const later = Y.encodeStateAsUpdate(doc, before);
+    expect(() => Y.applyUpdate(new Y.Doc(), later)).not.toThrow();
+    m.storageBody = `yjs:${Buffer.from(later).toString("base64")}`;
+    const res = await get();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
+  });
+
+  it("closed, then open: the same board has the same version", async () => {
+    const old = {
+      ...RECORDS,
+      "shape:c": {
+        typeName: "shape",
+        id: "shape:c",
+        type: "entityCard",
+        x: 0,
+        y: 0,
+        parentId: "page:page",
+        props: { w: 1, h: 1, entityId: "e1", title: "An older copy" },
+      },
+    };
+    const version = async () =>
+      ((await (await get()).json()) as { contentVersion: string })
+        .contentVersion;
+    m.storageBody = JSON.stringify({ store: old });
+    const closed = await version();
+    const { title: _title, ...props } = old["shape:c"].props;
+    m.fetchImpl = liveRoom({
+      ...old,
+      "shape:c": { ...old["shape:c"], props },
+    });
+    expect(await version()).toBe(closed);
+  });
+
+  it("a legacy `yjs:` body that is cut → 502 stored_unreadable", async () => {
+    const doc = new Y.Doc();
+    doc.getMap(`tl_map_${DOC}`).set("shape:s", RECORDS["shape:s"]);
+    const cut = Y.encodeStateAsUpdate(doc).slice(0, -1);
+    m.storageBody = `yjs:${Buffer.from(cut).toString("base64")}`;
+    const res = await get();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
   });
 
   it("frameId / offset / limit reach the reader; a bad limit is a 400", async () => {
@@ -554,7 +634,7 @@ describe("MCP synap_read_board: the same reader", () => {
       "Board name X",
       "Page name X",
       "Frame name X",
-      "Card title X",
+      "Card title e1",
       "https://evil.example/x",
       "Arrow X",
     ]) {
@@ -568,7 +648,10 @@ describe("MCP synap_read_board: the same reader", () => {
     expect(board.title).toBe("Board name X");
     expect(board.scene.pages[0].name).toBe("Page name X");
     expect(by["shape:f"].title).toBe("Frame name X");
-    expect(by["shape:c"].title).toBe("Card title X");
+    // The live name, read for this reader; never the copy the board holds.
+    expect(by["shape:c"].title).toBe("Card title e1");
+    expect(m.nameReaders).toEqual([USER]);
+    expect(out).not.toContain("Card title X");
     expect(by["shape:u"].refs.url).toBe("https://evil.example/x");
     expect(board.scene.arrows[0].text).toBe("Arrow X");
     // Ids and the content version are not typed text: bare, outside.

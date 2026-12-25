@@ -54,7 +54,6 @@ import {
   BOARD_PLACE_FAILURES,
   BOARD_IMAGE_CALL_MAX_BYTES,
   BOARD_IMAGE_ONE_SOURCE_MESSAGE,
-  BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
   EMBED_CELL_GRID_SIZE,
@@ -377,13 +376,9 @@ export async function materializeBoardResources(
       ) {
         out.push(r);
       } else if (r.kind === "board") {
-        out.push({ kind: "board", viewId: r.viewId, title: r.title ?? null });
+        out.push({ kind: "board", viewId: r.viewId });
       } else if (r.kind === "document") {
-        out.push({
-          kind: "document",
-          documentId: r.documentId,
-          title: r.title ?? null,
-        });
+        out.push({ kind: "document", documentId: r.documentId });
       } else if (r.kind === "image") {
         out.push(materializeSvgImage(r, i));
       } else if (r.kind === "cellDefinition") {
@@ -516,6 +511,24 @@ export async function materializeBoardResources(
     );
   }
   return out;
+}
+
+/**
+ * A resource as a request waiting for review holds it: a thing that exists is
+ * named by its id. What the call makes itself (html, a url, a deck) is whole.
+ */
+function resourceReference(r: BoardResourceRef): BoardResourceRef {
+  if (r.kind === "entity") return { kind: r.kind, entityId: r.entityId };
+  if (r.kind === "view") return { kind: r.kind, viewId: r.viewId };
+  if (r.kind === "board") return { kind: r.kind, viewId: r.viewId };
+  if (r.kind === "document") return { kind: r.kind, documentId: r.documentId };
+  if (r.kind === "image" && r.fileId !== undefined)
+    return { kind: r.kind, fileId: r.fileId };
+  if (r.kind === "cellInstance") {
+    const { title: _title, props: _props, ...reference } = r;
+    return reference;
+  }
+  return r;
 }
 
 /**
@@ -745,13 +758,9 @@ export async function resolveBoardReferences(
         .select({
           id: entities.id,
           type: entities.type,
-          title: entities.title,
           profileId: entities.profileId,
           workspaceId: entities.workspaceId,
           homeWorkspaceId: entities.homeWorkspaceId,
-          properties: entities.properties,
-          status: entities.status,
-          updatedAt: entities.updatedAt,
         })
         .from(entities)
         .where(
@@ -771,7 +780,6 @@ export async function resolveBoardReferences(
         .select({
           id: views.id,
           type: views.type,
-          name: views.name,
           workspaceId: views.workspaceId,
         })
         .from(views)
@@ -792,7 +800,6 @@ export async function resolveBoardReferences(
         .select({
           id: cellInstances.id,
           cellType: cellInstances.cellType,
-          name: cellInstances.name,
           workspaceId: cellInstances.workspaceId,
         })
         .from(cellInstances)
@@ -836,50 +843,30 @@ export async function resolveBoardReferences(
       // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
       // through their own access; the board's media door draws its still.
       const file = fileById.get(r.fileId)!;
-      return {
-        kind: "entity",
-        entityId: file.id,
-        entityType: "file",
-        title: r.title ?? file.title,
-      };
+      return { kind: "entity", entityId: file.id, entityType: "file" };
     }
     if (r.kind === "board") {
       // Another board: a whiteboard the person reads, from this board's reach.
       const row = viewById.get(r.viewId);
       if (!row || row.type !== "whiteboard" || !inConfined(row.workspaceId))
         throw notFound("Board", r.viewId);
-      return {
-        kind: "board",
-        viewId: row.id,
-        title: r.title ?? row.name ?? undefined,
-      };
+      return { kind: "board", viewId: row.id };
     }
     if (r.kind === "document") {
       const row = documentById.get(r.documentId);
       if (!row || !inConfined(row.workspaceId))
         throw notFound("Document", r.documentId);
-      return { kind: "document", documentId: row.id, title: row.title };
+      return { kind: "document", documentId: row.id };
     }
     if (r.kind === "entity") {
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
         throw notFound("Entity", r.entityId);
-      const properties =
-        row.properties && typeof row.properties === "object"
-          ? (row.properties as Record<string, unknown>)
-          : {};
       return {
         kind: "entity",
         entityId: row.id,
         entityType: row.type,
         profileId: row.profileId,
-        title: row.title,
-        properties:
-          JSON.stringify(properties).length <= BOARD_PROPS_MAX_CHARS
-            ? properties
-            : {},
-        ...(row.status ? { status: row.status } : {}),
-        updatedAt: row.updatedAt?.toISOString(),
       };
     }
     if (r.kind === "view") {
@@ -889,8 +876,6 @@ export async function resolveBoardReferences(
       return {
         kind: "view",
         viewId: row.id,
-        viewType: row.type,
-        title: row.name,
       };
     }
     if (r.kind === "cellInstance") {
@@ -900,7 +885,6 @@ export async function resolveBoardReferences(
       return {
         ...r,
         cellKey: row.cellType,
-        title: row.name ?? r.title ?? null,
       };
     }
     if (r.kind === "automation") {
@@ -1255,7 +1239,7 @@ export async function placeOnBoard(
       data: {
         viewId: board.view.id,
         documentId: board.documentId,
-        resources,
+        resources: resources.map(resourceReference),
         options: request.options,
         placementKey,
         resourceCount: resources.length,

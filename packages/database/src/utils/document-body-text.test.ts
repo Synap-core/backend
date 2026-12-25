@@ -31,6 +31,7 @@ type Row = {
   id: string;
   storageKey: string | null;
   mimeType: string | null;
+  type?: string;
   metadata?: unknown;
 };
 
@@ -141,6 +142,32 @@ describe("loadDocumentBodyTexts", () => {
     expect(download.mock.calls.map(([key]) => key)).toEqual(["k/note"]);
     // Not text: no text, and not a failure either.
     expect(Object.fromEntries(texts)).toEqual({ note: "plain(# Kept)" });
+    expect(failed.size).toBe(0);
+  });
+
+  it("a board reads as what people wrote on it, never the names of what it holds", async () => {
+    const card = {
+      type: "entityCard",
+      props: { entityId: "e1", title: "COPY" },
+    };
+    const sticky = { type: "sticky", props: { content: "Call Bob" } };
+    blobs.set(
+      "k/board",
+      Buffer.from(JSON.stringify({ store: { a: card, b: sticky } }), "utf-8")
+    );
+    const { texts, failed } = await loadDocumentBodyTexts(
+      fakeDb([
+        {
+          id: "board",
+          storageKey: "k/board",
+          mimeType: "application/json",
+          type: "whiteboard",
+        },
+      ]),
+      ["board"],
+      OPTS
+    );
+    expect(texts.get("board")).toBe("Call Bob");
     expect(failed.size).toBe(0);
   });
 });

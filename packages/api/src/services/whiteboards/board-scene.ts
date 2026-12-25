@@ -30,6 +30,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { boardReferences } from "@synap-core/types/whiteboard";
 
 /** What a shape points at, read from its props (only the keys present). */
 export interface BoardShapeRefs {
@@ -725,16 +726,17 @@ export function windowBoardScene(
 }
 
 /**
- * The board's content version: a digest of every record it holds, keys in a
- * fixed order, so the same records always give the same version whichever
- * copy (the open room or the saved file) they were read from. Any change to
+ * The board's content version: a digest of every record it holds, as
+ * references and with keys in a fixed order, so the same records always give
+ * the same version whichever copy (the open room, the saved file, however old)
+ * they were read from. Any change to
  * any record (a move, a text edit, a new shape) changes it. What
  * `synap_read_board` returns as `contentVersion` and
  * `synap_update_view_content` checks before it replaces the board.
  */
 export function boardContentVersion(records: unknown): string {
   return createHash("sha256")
-    .update(canonicalJson(records))
+    .update(canonicalJson(isRec(records) ? boardReferences(records) : records))
     .digest("hex")
     .slice(0, 20);
 }

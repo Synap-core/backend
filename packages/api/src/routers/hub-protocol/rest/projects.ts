@@ -31,6 +31,7 @@ import {
 } from "@synap/database";
 import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 import {
   buildDigestSummary,
   hasScope,
@@ -724,7 +725,7 @@ export function registerProjectsRoutes(app: HubHono): void {
 
       // Post-commit, best-effort cleanup of out-of-DB state (pod-wide → null ws).
       let blobsDeleted = 0;
-      for (const key of result.storageKeys) {
+      for (const key of result.storageKeys.flatMap(withBoardCopies)) {
         try {
           await storage.delete(key);
           blobsDeleted++;

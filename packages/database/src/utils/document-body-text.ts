@@ -20,6 +20,7 @@
 
 import { inArray } from "drizzle-orm";
 import { storage } from "@synap/storage";
+import { boardWrittenText } from "@synap-core/types/whiteboard";
 import type { db as DbClient } from "../client-pg.js";
 import { documents } from "../schema/documents.js";
 import {
@@ -89,6 +90,7 @@ export async function loadDocumentBodyTexts(
       id: documents.id,
       storageKey: documents.storageKey,
       mimeType: documents.mimeType,
+      type: documents.type,
       metadata: documents.metadata,
     })
     .from(documents)
@@ -110,6 +112,12 @@ export async function loadDocumentBodyTexts(
         body = await storage.downloadBuffer(key);
       } catch (err) {
         failed.set(row.id, err instanceof Error ? err.message : String(err));
+        return;
+      }
+      if (row.type === "whiteboard") {
+        // What people wrote on it, never the names of what is placed on it.
+        const written = boardWrittenText(body.toString("utf-8"));
+        if (written) texts.set(row.id, documentVersionContentPreview(written));
         return;
       }
       const text = documentVersionContentPreview(body, mimeType);

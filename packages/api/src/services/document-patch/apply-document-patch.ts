@@ -39,6 +39,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { getViewCategory } from "@synap-core/types/views";
 import {
   db,
   eq,
@@ -168,7 +169,7 @@ export async function loadPatchDocument(
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
   }
-  if (!doc.storageKey) {
+  if (!doc.storageKey || getViewCategory(doc.type) === "canvas") {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
