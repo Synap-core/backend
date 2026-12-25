@@ -136,7 +136,7 @@ async function oneSpaceGrades(
   // A full page may stop inside a goal: that goal waits, so it is told whole.
   const last = rows.at(-1)?.trackId;
   const whole = rows.filter((r) => r.trackId !== last);
-  return rows.length < limit || whole.length === 0 ? rows : whole;
+  return (rows.length < limit || whole.length === 0 ? rows : whole).slice(0, 0);
 }
 
 /**
