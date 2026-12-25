@@ -33,7 +33,7 @@ const m = vi.hoisted(() => ({
   run: vi.fn(),
   preflight: vi.fn(),
   /** What the check of the pack's automations says. */
-  refused: [] as string[],
+  refused: vi.fn(),
   stamps: vi.fn(),
   counts: vi.fn(),
   membership: vi.fn(),
@@ -70,7 +70,7 @@ vi.mock("../services/preflight-compose-target.js", () => ({
   resolvePreflightComposeTarget: async () => undefined,
 }));
 vi.mock("../services/automations/refused-in-package.js", () => ({
-  automationsRefusedLines: async () => m.refused,
+  automationsRefusedLines: async () => m.refused() ?? [],
 }));
 vi.mock("../services/capabilities/catalog-cache-query.js", () => ({
   queryCatalogCache: (...a: unknown[]) => m.query(...a),
@@ -671,9 +671,8 @@ describe("marketplace.preflight", () => {
     m.lookup.mockResolvedValue(entry("crm", "CRM", "template"));
     m.resolve.mockResolvedValue({ profiles: [{ slug: "deal" }] });
     m.preflight.mockResolvedValue({ dryRun: true, ok: true });
-    m.refused = ['Automation "Chase" will not be added: why'];
+    m.refused.mockReturnValue(['Automation "Chase" will not be added: why']);
     const out = await caller().preflight({ kind: "template", slug: "crm" });
-    m.refused = [];
     expect(out.notices).toContain('Automation "Chase" will not be added: why');
   });
 
