@@ -368,9 +368,6 @@ export const START_TOUCHES: Readonly<
   ]),
 };
 
-/** Facts an outside system reports: of what is undeclared, no one's words on this pod. */
-const OUTSIDE_EVENTS = new Set(["ci", "dev", "external_webhook"]);
-
 /**
  * Did an outside system start this run, as the pod itself stored it? A start by
  * hand always carries `triggeredBy` beside whatever was typed, and a run
@@ -383,7 +380,9 @@ export function sentFromOutside(run: {
   const p = object(run.triggerPayload);
   if (run.triggeredBy === "automation" || "triggeredBy" in p) return false;
   return typeof p.eventType === "string"
-    ? OUTSIDE_EVENTS.has(p.eventType.split(".")[0]!)
+    ? // Only the signed ingress sends it. Not `ci` or `dev`: any key on the
+      // pod, and any automation, can write those facts in its own words.
+      p.eventType.startsWith("external_webhook.")
     : p.type === "webhook" && typeof p.webhookSubscriptionId === "string";
 }
 

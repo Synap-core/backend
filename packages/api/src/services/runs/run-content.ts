@@ -172,7 +172,11 @@ interface Verdict {
   start: boolean;
   steps: Map<string, boolean>;
   /** The reader's part in the rule: its owner reads why it stopped. */
-  owner: "reads why" | "may quote what they cannot read" | null;
+  owner:
+    | "reads why"
+    | "may quote what they cannot read"
+    | "not the owner"
+    | "not judged";
 }
 
 /** Which parts of the run are proven readable: its start, and each step. */
@@ -270,7 +274,7 @@ async function judge(
     !(start.records || startedIt || sentFromOutside(run));
   return {
     owner: !isOwner
-      ? null
+      ? "not the owner"
       : mayQuote
         ? "may quote what they cannot read"
         : "reads why",
@@ -396,7 +400,11 @@ async function shown(
   steps: Step[],
   tooLarge: boolean
 ): Promise<{ run: Run; steps: Step[] }> {
-  let verdict: Verdict = { start: false, steps: new Map(), owner: null };
+  let verdict: Verdict = {
+    start: false,
+    steps: new Map(),
+    owner: "not judged",
+  };
   if (!tooLarge)
     try {
       verdict = await judge(viewer, run, steps);
@@ -407,8 +415,16 @@ async function shown(
   const why = <T extends string | null | undefined>(error: T): T | string => {
     const told = runErrorShown(error);
     if (told === error || !error) return error;
-    if (verdict.owner === "reads why") return ownerError(error);
-    return verdict.owner ? MAY_QUOTE : ASK_THE_OWNER;
+    switch (verdict.owner) {
+      case "reads why":
+        return ownerError(error);
+      case "may quote what they cannot read":
+        return MAY_QUOTE;
+      case "not the owner":
+        return ASK_THE_OWNER;
+      case "not judged":
+        return CONTENT_NOT_SHOWN;
+    }
   };
   const outcome =
     verdict.start && steps.every((s) => verdict.steps.get(s.id) === true);

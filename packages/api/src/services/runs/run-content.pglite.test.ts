@@ -684,16 +684,20 @@ describe("why it stopped, for the rule's owner", () => {
       [{ ...WEBHOOK, note: "Dupin" }, "automation"],
       [{ note: "Dupin" }, "automation"],
       [{ eventType: "command.run.completed", note: "Dupin" }, "system"],
+      // A fact anybody on the pod can write, by key or by an automation.
+      [{ eventType: "dev.note", data: { text: "Dupin" } }, COLLEAGUE],
+      [{ eventType: "ci.run_failed", data: { job: "Dupin" } }, "system"],
     ] as const) {
       const { id } = await failed(start, "Dupin has no address", by);
       const mine = await getRun(OWNER, id);
       expect(mine.run.errorMessage, JSON.stringify(start)).toBe(MAY_QUOTE);
       expect(JSON.stringify(mine)).not.toContain("Dupin");
     }
-    // Their own words, and a tool's report from outside, are no such thing.
+    // Their own words, their own fact and an outside delivery are no such thing.
     for (const [start, by] of [
       [{ type: "manual", triggeredBy: OWNER, note: "mine" }, OWNER],
-      [{ eventType: "ci.run_failed", data: { job: "lint" } }, "system"],
+      [{ eventType: "dev.note", data: { text: "mine" } }, OWNER],
+      [{ eventType: "external_webhook.received.completed" }, "system"],
     ] as const) {
       const { id } = await failed(start, "The mailbox refused it", by);
       expect((await getRun(OWNER, id)).run.errorMessage).toBe(
@@ -755,10 +759,13 @@ describe("what is not looked through is not shown", () => {
       {
         type: "transform",
         output: { result: "x".repeat(RUN_CONTENT_MAX + 1) },
+        error: "It took too long",
       },
     ]);
     const { steps } = await getRun(OWNER, id);
     expect(steps[0]!.output).toEqual({ note: CONTENT_NOT_SHOWN });
+    // Not judged: nobody is sent to the owner, who may be the reader.
+    expect(steps[0]!.errorMessage).toBe(CONTENT_NOT_SHOWN);
   });
 
   it("a lookup that fails", async () => {
