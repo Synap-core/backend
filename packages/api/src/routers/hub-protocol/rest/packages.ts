@@ -1233,6 +1233,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     }
     // The pod's ONE sentence for why it is not finished (the CLI prints it).
     if (applied.warning) result.templateApplyWarning = applied.warning;
+    if (applied.guidesOff) result.guidesOff = applied.guidesOff;
 
     // Stamp uses-edges onto every resolved require/compose workspace (shared
     // domains the engagement spans). Main workspace is stamped in post above;

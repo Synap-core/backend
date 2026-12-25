@@ -38,6 +38,7 @@
  * never a proposal that would apply the template and leave the data behind.
  */
 
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
@@ -252,6 +253,7 @@ async function applyUnderLock(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
 
   if (pkg.kind === RENDERER_BUNDLE_KIND) {
     const { applyRendererBundleUpdate } =
@@ -380,6 +382,7 @@ async function applyUnderLock(
           }
         );
         if (reply.warning) warnings.push(reply.warning);
+        if (reply.guidesOff) guidesOff.push(reply.guidesOff);
       } catch (err) {
         // The spaces after it still get theirs. It stays offered.
         stopped.push(err);
@@ -452,6 +455,7 @@ async function applyUnderLock(
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }
 
@@ -582,6 +586,7 @@ async function fileSpaceUpdate(
 
   const proposalIds: string[] = [];
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
   for (const workspaceId of pkg.workspaceIds) {
     const targetWorkspaceId = await door.installTarget(workspaceId, pkg.slug);
     const already = targetWorkspaceId ? undefined : waiting.get(workspaceId);
@@ -644,11 +649,13 @@ async function fileSpaceUpdate(
       { slug: pkg.slug, workspaceId }
     );
     if (reply.warning) warnings.push(reply.warning);
+    if (reply.guidesOff) guidesOff.push(reply.guidesOff);
   }
   if (proposalIds.length > 0) return { status: "proposed", proposalIds };
   return {
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }

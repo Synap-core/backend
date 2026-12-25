@@ -206,7 +206,8 @@ export function openIn(target: ExitTarget): Exit {
  *
  * `decision-set` is the needs-you union's grouped decisions row: its `id` is
  * the decision ids, comma separated, and its page is Review's one-press set
- * (`/review?decisions=`, `decision-set.tsx`), never an object page.
+ * (`/review?decisions=`, `decision-set.tsx`), never an object page. So is
+ * `guide-set`: its `id` is a package's slug (`/review?guides=`, `guide-set.tsx`).
  */
 export function objectDoorExit(door: {
   kind: string;
@@ -217,6 +218,8 @@ export function objectDoorExit(door: {
     const ids = door.id.split(",").map(encodeURIComponent).join(",");
     return web(`/review?decisions=${ids}`);
   }
+  if (door.kind === "guide-set")
+    return web(`/review?guides=${encodeURIComponent(door.id)}`);
   return openIn({
     kind: "object",
     objectKind: door.kind,

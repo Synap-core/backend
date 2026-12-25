@@ -276,6 +276,8 @@ describe("TRIPWIRE: the writers of `skills`", () => {
     "services/capabilities/ensure-synap-core.ts",
     "services/capabilities/ensure-system-skills.ts",
     "services/capabilities/execute-capability.ts",
+    // Which package it came with, in `metadata`: no content column.
+    "services/capabilities/guides-left-off.ts",
     // Its home and scope only, on a person's own tick: no content column.
     "services/capabilities/open-skill-everywhere.ts",
     "services/capabilities/set-skill-approved.ts",

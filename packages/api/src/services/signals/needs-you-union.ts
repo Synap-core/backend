@@ -124,6 +124,9 @@ import {
  */
 export const DECISION_SET_TARGET_KIND = "decision-set";
 
+/** A package's guides that are off: `target.id` is its slug, what `/review?guides=` reads. */
+export const GUIDE_SET_TARGET_KIND = "guide-set";
+
 /** What a signal points AT — an object-nav address the browser can dispatch. */
 export interface SignalTarget {
   /** An `objectNavTarget` kind: `proposal`, `channel`, `entity`, `automation`… */
@@ -2437,6 +2440,16 @@ export interface AccessRequestsInput {
   landed?: readonly LandedNeedSignalInput[];
   /** AIs held on their old limit the viewer decides (absent = none read). */
   held?: readonly HeldAgentSignalInput[];
+  /** Packages whose guides are off and wait for the viewer's switch (absent = none read). */
+  guides?: readonly GuidesOffSignalInput[];
+}
+
+/** One package that brought guides which are off, as `listGuidesOff` reads it. */
+export interface GuidesOffSignalInput {
+  slug: string;
+  name: string;
+  at: Date;
+  guides: ReadonlyArray<unknown>;
 }
 
 /**
@@ -2699,6 +2712,31 @@ export function signalFromHeldAgent(
   });
 }
 
+/**
+ * A package's guides that are off → ONE row: 'Read 3 guides that came with
+ * "Club kit" and choose'. Its door is their list (`/review?guides=`),
+ * where each opens on its page with the switch and "Leave them off" ends the
+ * row. Derived each read, for the people the switch works for; no lifetime.
+ */
+export function signalFromGuidesOff(
+  row: GuidesOffSignalInput,
+  now: Date = new Date()
+): Signal {
+  const n = row.guides.length;
+  return {
+    ...accessRequestSignal({
+      id: `access:guides:${row.slug}`,
+      target: { kind: GUIDE_SET_TARGET_KIND, id: row.slug },
+      access: { subject: "capability", name: row.name, from: "" },
+      occurredAt: row.at,
+      lifetimeHours: null,
+      now,
+      action: "review",
+    }),
+    title: `Read ${n === 1 ? "1 guide" : `${n} guides`} that came with "${row.name}" and choose`,
+  };
+}
+
 /** Every access-request row, issuers, apps, keys, broken connections, landed objects, then held AIs (the union orders them). */
 export function signalsFromAccessRequests(
   input: AccessRequestsInput | undefined,
@@ -2720,6 +2758,7 @@ export function signalsFromAccessRequests(
       .map((r) => signalFromLandedNeed(r, now)),
     ...signalsFromDecisionsToReview(toReview, now),
     ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
+    ...(input.guides ?? []).map((r) => signalFromGuidesOff(r, now)),
   ];
 }
 
