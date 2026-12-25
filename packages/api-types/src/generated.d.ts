@@ -20986,6 +20986,24 @@ declare const OperationalEventTypes: {
 		readonly type: "app.request.completed";
 		readonly waitable: false;
 	};
+	readonly AUTOMATION_RUN_SUBJECT_REFUSED: {
+		readonly class: "fact";
+		readonly description: "An automation's run started nothing: the record it was about cannot be used in its space.";
+		readonly domain: "Automations";
+		readonly label: "Run not started for its record";
+		readonly payload: import("zod").ZodObject<{
+			automationId: import("zod").ZodString;
+			reason: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the automation's run";
+			readonly type: "automation_run";
+		};
+		readonly type: "automation_run.subject_refused.completed";
+		readonly waitable: true;
+	};
 	readonly CAPABILITY_GRANT_REVOKED: {
 		readonly class: "fact";
 		readonly description: "A grant on a capability was revoked.";

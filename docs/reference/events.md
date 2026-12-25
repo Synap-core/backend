@@ -395,7 +395,7 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects (record changes): `entity`, `document`, `workspace`, `view`, `relation`, `link`, `tag`, `project`, `proposal`, `message`, `user`, `role`, `apiKey`, `skill`, `agent`, `agentRun`, `chatThread`, `template`, `inboxItem`, `sharing`, `workspaceMember`, `projectMember`
 - Actions: `create`, `update`, `delete`, `archive`, `restore`
 - Phases: `requested`, `validated`, `completed`, `denied`
-- Subjects whose action is a domain verb: `access_request`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
+- Subjects whose action is a domain verb: `access_request`, `automation_run`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
 - Observation namespaces: `dev`, `ci`

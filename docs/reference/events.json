@@ -5759,6 +5759,7 @@
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
       "access_request",
+      "automation_run",
       "command",
       "external_channel",
       "external_webhook",

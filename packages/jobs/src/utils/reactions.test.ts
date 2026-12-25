@@ -700,6 +700,7 @@ describe("the guards", () => {
         (r) => r.id
       )
     ).toEqual([
+      "builtin:run-without-its-subject-told",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",

@@ -6,6 +6,10 @@
  * skipped for that reason. The run's own message never names the record,
  * because everybody of the space reads the run. This goes to one person, so
  * the title names it, when that person reads it.
+ *
+ * Told once per automation and record inside the type's window (`groupKey`):
+ * a second refusal of the same record says nothing new. A record the step
+ * picked itself is told once per automation.
  */
 import { and, automationRuns, db, entities, eq, isNull } from "@synap/database";
 import { WORKER_SKIP_REASONS } from "@synap-core/types/workers";
@@ -31,14 +35,17 @@ export const runSubjectRefusedNotice: ReactionNoticeBuilder = async ({
     .where(eq(automationRuns.id, target.subjectId))
     .limit(1);
   const last = (run?.outputSummary as Record<string, unknown> | null)
-    ?.lastStepOutput as { reason?: unknown; message?: unknown } | undefined;
+    ?.lastStepOutput as
+    { reason?: unknown; message?: unknown; ownSubject?: unknown } | undefined;
   if (
     run?.status !== "skipped" ||
     last?.reason !== WORKER_SKIP_REASONS.subjectNotUsable ||
     typeof last.message !== "string"
   )
     return null;
-  const subjectId = run.subjectEntityId;
+  // A step can pick another record than the run's own: that one is not known
+  // here, so it is not named.
+  const subjectId = last.ownSubject === true ? run.subjectEntityId : null;
   const [record] = subjectId
     ? await db
         .select({ title: entities.title })
@@ -56,7 +63,7 @@ export const runSubjectRefusedNotice: ReactionNoticeBuilder = async ({
   return {
     sourceType: "automation",
     sourceId: run.automationId,
-    groupKey: `automation.${run.automationId}.${subjectId ?? target.subjectId}.subject`,
+    groupKey: `automation.${run.automationId}.${subjectId ?? "picked"}.subject`,
     data: {
       title: `"${facts.name ?? "A playbook"}" was not started${name ? ` for "${name}"` : ""}`,
       body: last.message,

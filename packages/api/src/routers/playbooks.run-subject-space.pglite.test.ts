@@ -15,6 +15,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 180_000 });
 
@@ -25,6 +26,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** What was put on a queue. */
+    sent: [] as Array<{ queue: string; data: unknown }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -105,14 +108,21 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
-  getBoss: () => ({ send: async () => null }),
+  getBoss: () => ({
+    send: async (queue: string, data: unknown) => {
+      h.sent.push({ queue, data });
+      return null;
+    },
+  }),
 }));
 
 import { and, db, entities, eq } from "@synap/database";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { handleAutomationExecute } from "@synap/jobs/workers/automation-executor.js";
 import { registerSessionCloser } from "@synap/jobs/utils/session-close.js";
+import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
 import {
@@ -263,6 +273,18 @@ beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
+  // A fire claims its event once: the baseline's own index.
+  await h.client!.exec(
+    readFileSync(
+      new URL(
+        "../../../database/migrations/0000_baseline_schema.sql",
+        import.meta.url
+      ),
+      "utf8"
+    ).match(
+      /CREATE UNIQUE INDEX IF NOT EXISTS "automation_claims_workspace_namespace_key_uniq"[^;]*;/
+    )![0]
+  );
   registerPlaybookReadinessGate((async () => ({ ready: true })) as never);
   registerReactionEffect(notifyReactionEffect);
   registerRunSubjectRefusedNotice();
@@ -560,68 +582,125 @@ describe("what stays refused, and nothing starts", () => {
 });
 
 describe("a run that cannot start for its record tells its owner", () => {
-  /** The activator as the pod runs it: the executor, the fact it owes, the rule. */
-  async function fire(subjectId: string) {
-    const runId = randomUUID();
-    const flow = {
-      nodes: [
-        { id: "t", type: "trigger", data: {} },
-        {
-          id: "run",
-          type: "playbook_run",
-          data: {
-            playbookId: ONBOARD,
-            playbookName: "Onboard a client",
-            mode: "propose",
-            worker: { key: "created", size: "per_thing" },
-          },
+  type Job = { data: Record<string, any> };
+  const flowOf = (subjectId?: string) => ({
+    nodes: [
+      { id: "t", type: "trigger", data: {} },
+      {
+        id: "run",
+        type: "playbook_run",
+        data: {
+          playbookId: ONBOARD,
+          playbookName: "Onboard a client",
+          mode: "propose",
+          worker: { key: "created", size: "per_thing" },
+          ...(subjectId ? { paramsMapping: { subjectId } } : {}),
         },
-      ],
-      edges: [{ id: "e", source: "t", target: "run" }],
-    };
-    await q(`delete from automation_runs`);
-    await q(`delete from automations`);
-    await q(
+      },
+    ],
+    edges: [{ id: "e", source: "t", target: "run" }],
+  });
+  const automation = (id: string, flow: object, eventPattern = "none") =>
+    q(
       `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version)
-       values ($1,$2,$3,'Onboard a client','event','{}'::jsonb,$4::jsonb,'active',0,0,0,1)`,
-      [AUTOMATION, WORK, ME, JSON.stringify(flow)]
+       values ($1,$2,$3,'Onboard a client','event',$4::jsonb,$5::jsonb,'active',0,0,0,1)`,
+      [id, WORK, ME, JSON.stringify({ eventPattern }), JSON.stringify(flow)]
     );
+  /** One run of an automation, by the real executor. */
+  async function run(automationId: string, subjectId: string, chainDepth = 1) {
+    const runId = randomUUID();
     await q(
       `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
        values ($1,$2,$3,$4,'system',$5::jsonb,'running',0,now())`,
-      [runId, AUTOMATION, WORK, subjectId, JSON.stringify({ subjectId })]
+      [runId, automationId, WORK, subjectId, JSON.stringify({ subjectId })]
     );
     await handleAutomationExecute({
       data: {
         runId,
-        automationId: AUTOMATION,
+        automationId,
         workspaceId: WORK,
         triggerPayload: { subjectId },
         automationContext: {
           automationRunId: runId,
-          automationId: AUTOMATION,
-          chainDepth: 1,
+          automationId,
+          chainDepth,
+          rootRunId: runId,
+          chainAutomationIds: [automationId],
         },
       },
     } as never);
-    const facts = await q(
-      `select id from event_outbox where type = 'automation_run.subject_refused.completed' and payload::text like '%' || $1 || '%'`,
-      [runId]
+    return runId;
+  }
+  /** The facts owed since, each once. */
+  const seen = new Set<string>();
+  const newFacts = async () => {
+    const rows = await q(
+      `select id, type, cause, payload from event_outbox where type = 'automation_run.subject_refused.completed'`
     );
+    const fresh = rows.filter((f) => !seen.has(f.id));
+    fresh.forEach((f) => seen.add(f.id));
+    return fresh;
+  };
+  /** Deliver facts to the matcher and run what it starts, until nothing is left. */
+  async function settle(atMost: number) {
+    let started = 0;
+    for (;;) {
+      const facts = await newFacts();
+      if (facts.length === 0 || started >= atMost) return started;
+      for (const f of facts) {
+        await handleReactions({ eventId: f.id } as never);
+        h.sent.length = 0;
+        // As `automation-trigger-match-reactor` builds it from the owed row.
+        await handleAutomationTriggerMatch({
+          data: {
+            eventType: f.type,
+            subjectId: f.payload.subjectId,
+            userId: ME,
+            workspaceId: WORK,
+            data: f.payload.data,
+            eventId: f.id,
+            durable: true,
+            sessionId: null,
+            producerAgentUserId: null,
+            ...(f.cause ? { cause: f.cause } : {}),
+          },
+        } as never);
+        for (const job of h.sent.splice(0)) {
+          if (!(job as Job).data.runId) continue;
+          started++;
+          await handleAutomationExecute({ data: job.data } as never);
+        }
+      }
+    }
+  }
+  const REFUSED = "automation_run.subject_refused.completed";
+  beforeEach(async () => {
+    for (const t of [
+      "automation_claims",
+      "automation_runs",
+      "automations",
+      "notifications",
+    ])
+      await q(`delete from ${t}`);
+    await newFacts();
+  });
+
+  /** The activator as the pod runs it: the executor, the fact it owes, the rule. */
+  async function fire(subjectId: string) {
+    await automation(AUTOMATION, flowOf());
+    const runId = await run(AUTOMATION, subjectId);
+    const facts = await newFacts();
     // Twice: a delivery repeated tells nobody twice.
     for (const f of [...facts, ...facts])
       await handleReactions({ eventId: f.id } as never);
-    const [run] = await q(
+    const [row] = await q(
       `select status, error_message from automation_runs where id = $1`,
       [runId]
     );
-    return { run, facts: facts.length };
+    return { run: row, facts: facts.length };
   }
   const told = () =>
     q(`select user_id, title, body, source_id from notifications`);
-  beforeEach(async () => {
-    await q(`delete from notifications`);
-  });
 
   it("one its owner reads: told once, with its name and why", async () => {
     await join(WORK, COLLEAGUE);
@@ -655,5 +734,37 @@ describe("a run that cannot start for its record tells its owner", () => {
     expect(run!.status).not.toBe("skipped");
     expect(facts).toBe(0);
     expect(await told()).toEqual([]);
+  });
+
+  it("one the step picked itself is not taken for the run's own", async () => {
+    const picked = await thing(THEIRS, { owner: STRANGER });
+    const own = await thing(SALES);
+    await q(`update entities set title = 'Moreau' where id = $1`, [own]);
+    await automation(AUTOMATION, flowOf(picked));
+    await run(AUTOMATION, own);
+    await settle(1);
+    expect(await told()).toMatchObject([
+      { title: '"Onboard a client" was not started' },
+    ]);
+  });
+
+  it("automations that answer a refusal with another refused run end at the pod's limit", async () => {
+    const client = await thing(THEIRS, { owner: STRANGER });
+    const ids = Array.from({ length: 4 }, () => randomUUID());
+    for (const id of ids) await automation(id, flowOf(client), REFUSED);
+    await run(ids[0]!, client);
+    // One link: the other three. Two: the two not yet in that chain, each.
+    // A third would be one deeper than the pod allows.
+    expect(await settle(40)).toBe(3 + 6);
+    expect(await told()).toHaveLength(4);
+  });
+
+  it("a run refused at the limit starts nothing, and its owner still hears of it", async () => {
+    const client = await thing(THEIRS, { owner: STRANGER });
+    await automation(AUTOMATION, flowOf());
+    await automation(randomUUID(), flowOf(client), REFUSED);
+    await run(AUTOMATION, client, MAX_AUTOMATION_CHAIN_DEPTH);
+    expect(await settle(5)).toBe(0);
+    expect(await told()).toHaveLength(1);
   });
 });

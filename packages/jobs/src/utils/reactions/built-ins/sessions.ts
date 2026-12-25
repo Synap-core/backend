@@ -90,6 +90,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     },
     via: { link: "subject" },
     do: { effect: "notify", notification: "automation.notification" },
+    // It tells and moves nothing, so it cannot extend a chain; and a run
+    // refused at the cap is one its owner must hear of.
+    underChainGuard: false,
     order: 55,
     source: "built_in",
     area: "sessions",

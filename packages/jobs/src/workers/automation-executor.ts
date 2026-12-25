@@ -2470,6 +2470,8 @@ async function executeAutomationFlow(params: {
               userId: ownerId,
               workspaceId,
               data: { automationId, reason: skipReason },
+              // The run's own link: what this fact starts is one deeper.
+              cause: causeOfAutomationChain(runContext),
               delivery: "full",
             })
           : null;
