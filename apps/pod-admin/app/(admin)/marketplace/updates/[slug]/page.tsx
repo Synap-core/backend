@@ -73,7 +73,9 @@ import {
   decisionOf,
   fieldMark,
   groupMark,
-  hasNewQuestions,
+  afterYesOf,
+  type AfterYes,
+  stillAsks,
   hasNews,
   editsOf,
   initialAccepted,
@@ -171,6 +173,7 @@ function PackageUpdate() {
         key={`${plan.data.slug}@${plan.data.latestVersion ?? ""}`}
         plan={plan.data}
         list={list.data?.updates ?? null}
+        read={{ error: plan.error, dataUpdatedAt: plan.dataUpdatedAt }}
         onReload={() => plan.refetch()}
       />
     );
@@ -218,18 +221,21 @@ type Outcome =
       kind: "receipt";
       result: PackageUpdateApplyResult;
       changedNothing: boolean;
-      /** The page they answered: a box that came up since is still asked. */
-      answered: PackageUpdatePlan;
+      /** When the page they answered was read: a later read says what is left. */
+      answeredAt: number;
     }
   | { kind: "stopped" };
 
 function ReviewUpdate({
   plan,
   list,
+  read,
   onReload,
 }: {
   plan: PackageUpdatePlan;
   list: readonly PackageUpdateSummary[] | null;
+  /** How the last read of `plan` went. */
+  read: { error: unknown; dataUpdatedAt: number };
   onReload: () => Promise<{ isError: boolean }>;
 }) {
   const t = useT(CATALOGS);
@@ -279,7 +285,7 @@ function ReviewUpdate({
         kind: "receipt",
         result,
         changedNothing: decision.primary === "keep",
-        answered: plan,
+        answeredAt: read.dataUpdatedAt,
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -310,14 +316,22 @@ function ReviewUpdate({
   // What waits for a pod admin keeps the update open after the owner's yes.
   const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
   const ownerDone = plan.answered?.owner === "yes";
+  // Its fields say it for a package compared by field; nothing else to read.
+  const afterYes =
+    outcome.kind === "receipt" &&
+    outcome.result.status === "applied" &&
+    isWholePackage(plan)
+      ? afterYesOf(outcome.answeredAt, read)
+      : "done";
   const header = {
     kind: plan.kind,
     noun: (
       <span className="flex flex-wrap items-center gap-2">
-        {ownerDone || (outcome.kind === "receipt" && partly) ? (
+        {ownerDone ? (
           <UpdateMark mark={groupMark("approval")} label={t("mark.partly")} />
         ) : outcome.kind === "receipt" &&
-          outcome.result.status === "applied" ? (
+          outcome.result.status === "applied" &&
+          afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
@@ -405,8 +419,9 @@ function ReviewUpdate({
       <Receipt
         plan={plan}
         outcome={outcome}
+        afterYes={afterYes}
         onNewChoices={
-          outcome.kind === "receipt" && hasNewQuestions(outcome.answered, plan)
+          afterYes === "open" && !ownerDone && stillAsks(plan)
             ? () => setOutcome({ kind: "editing" })
             : undefined
         }
@@ -575,12 +590,34 @@ function ReviewUpdate({
 
       {forAdmin}
 
+      {!!plan.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: plan.waitingForOthers })}
+        </p>
+      )}
+
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
         const changed = row.fields.filter((f) => f.state !== "same");
         // A part with nothing changed says nothing (OMIT): What's new
         // counted it in its "same" line.
         if (changed.length === 0) return null;
+        const refused = changed.filter((f) => f.saidNo);
+        const card = (field: (typeof changed)[number]) => {
+          const key = choiceKey(row.rowId, field.key);
+          return (
+            <FieldCard
+              key={key}
+              field={field}
+              recommended={recommendedChoice(field, plan.recommended?.[key])}
+              choice={chosen[key]}
+              edited={edits[key]}
+              disabled={busy}
+              onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
+              onEdit={(text) => setEdits((prev) => ({ ...prev, [key]: text }))}
+            />
+          );
+        };
         return (
           <section key={row.rowId} className="flex flex-col gap-3">
             {severalParts && (
@@ -591,26 +628,17 @@ function ReviewUpdate({
                 </span>
               </h3>
             )}
-            {changed.map((field) => {
-              const key = choiceKey(row.rowId, field.key);
-              return (
-                <FieldCard
-                  key={key}
-                  field={field}
-                  recommended={recommendedChoice(
-                    field,
-                    plan.recommended?.[key]
-                  )}
-                  choice={chosen[key]}
-                  edited={edits[key]}
-                  disabled={busy}
-                  onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
-                  onEdit={(text) =>
-                    setEdits((prev) => ({ ...prev, [key]: text }))
-                  }
-                />
-              );
-            })}
+            {changed.filter((f) => !f.saidNo).map(card)}
+            {refused.length > 0 && (
+              <details>
+                <summary className="w-fit cursor-pointer rounded-sm type-meta text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                  {t("space.saidNo", { n: refused.length })}
+                </summary>
+                <div className="flex flex-col gap-3 pt-2">
+                  {refused.map(card)}
+                </div>
+              </details>
+            )}
           </section>
         );
       })}
@@ -1154,11 +1182,13 @@ function SpaceChanges({
 function Receipt({
   plan,
   outcome,
+  afterYes,
   onNewChoices,
   next,
 }: {
   plan: PackageUpdatePlan;
-  /** Set when choices came up that their answer did not cover. */
+  afterYes: AfterYes;
+  /** Set when a box is still asked: new, or not settled by their answer. */
   onNewChoices?: () => void;
   outcome: Extract<Outcome, { kind: "receipt" } | { kind: "stopped" }>;
   next: string | null;
@@ -1200,12 +1230,31 @@ function Receipt({
       only !== undefined && others.length === 0
         ? `/proposal/${encodeURIComponent(only)}`
         : navHref("review");
+  } else if (
+    afterYes !== "done" &&
+    // The owner's half is done, and only a pod admin's answer is missing.
+    !(
+      afterYes === "open" &&
+      plan.answered?.owner &&
+      !plan.answered.admin &&
+      plan.forAdmin?.length
+    )
+  ) {
+    // Never "Updated": it is still offered, or nobody could read whether it is.
+    headline = t(afterYes === "open" ? "receipt.open" : "receipt.unread", {
+      name: plan.name,
+    });
+    detail = outcome.result.warning ?? null;
   } else {
     const r = outcome.result.receipt;
     const changed = [
       ...new Set((r?.changes ?? []).map((c) => packageFieldLabel(c.field))),
     ];
-    const waiting = plan.answered?.admin ? 0 : (plan.forAdmin?.length ?? 0);
+    // Finished, nothing waits: the plan on screen is the one before the yes.
+    const waiting =
+      afterYes === "done" || plan.answered?.admin
+        ? 0
+        : (plan.forAdmin?.length ?? 0);
     headline =
       waiting > 0
         ? t("receipt.partly", { name: plan.name })

@@ -16,7 +16,11 @@ import { Button } from "@heroui/react";
 import { ChevronRight, CircleSlash } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import { formatRelative } from "@synap-core/types/value-format";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { ResourceRowError } from "../../../components/resource-row";
 import { catalogKindLabel } from "../../_lib/catalog-model";
@@ -27,12 +31,31 @@ import { groupMark, updateGroupOf } from "./updates-model";
 import { packageUpdateHref } from "./updates-tab";
 import {
   useDetachPackage,
+  useLastUpdate,
   usePackageUpdateList,
   usePackageUpdatePlan,
   useUpdateHolds,
 } from "./use-package-updates";
 
 const CATALOGS = { en, fr };
+
+/** Who said yes to its last update. Nothing when nobody was asked. */
+function LastYes({ slug }: { slug: string }) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const { data: last } = useLastUpdate(slug);
+  if (!last?.appliedBy?.name) return null;
+  return (
+    <p className="type-meta text-foreground/65">
+      {t(last.undoneAt ? "installed.lastUndone" : "installed.lastYes", {
+        name: last.appliedBy.name,
+        when: formatRelative(Date.parse(last.appliedAt), Date.now(), {
+          locale,
+        }),
+      })}
+    </p>
+  );
+}
 
 export function InstalledState({ slug }: { slug: string }) {
   const t = useT(CATALOGS);
@@ -103,6 +126,8 @@ export function InstalledState({ slug }: { slug: string }) {
           </Button>
         )}
       </div>
+
+      <LastYes slug={slug} />
 
       {group === "nothing" && stopped !== "done" && (
         <ul className="flex flex-col divide-y divide-foreground/[0.05]">
