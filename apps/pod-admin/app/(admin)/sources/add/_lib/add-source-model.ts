@@ -354,6 +354,40 @@ export function scratchAnswers(
   );
 }
 
+// ─── Follow events: a service that posts straight to the pod ────────
+
+/** The services that can post their events to the pod and become typed facts. */
+export type FollowService = "github";
+
+/** The service a grid (`?service=`) follows events of, else null. */
+export function followServiceOf(
+  service: string | null | undefined
+): FollowService | null {
+  return resolveServiceFamily(service) === "github" ? "github" : null;
+}
+
+export type FollowAnswer =
+  | { service: FollowService; refused: false; href: string }
+  /** A member's: told who can set it up, no door. */
+  | { service: FollowService; refused: true };
+
+/** "Follow events" beside connecting the account: a pod admin's, a member is told so. */
+export function followAnswer(
+  service: string | null | undefined,
+  isPodAdmin: boolean,
+  intent: string | null
+): FollowAnswer | null {
+  const follow = followServiceOf(service);
+  if (!follow) return null;
+  return isPodAdmin
+    ? {
+        service: follow,
+        refused: false,
+        href: flowHref({ step: "follow", intent, service: follow }),
+      }
+    : { service: follow, refused: true };
+}
+
 // ─── Step 3 and the landing ─────────────────────────────────────────
 
 /** One row of `connectors.providers`: only what the landing reads. */
@@ -426,7 +460,15 @@ export function webhookFormReady(name: string, workspaceId: string): boolean {
 // ─── The flow in the address ────────────────────────────────────────
 
 export type FlowStep =
-  "grid" | "service" | "vault" | "webhook" | "feed" | "api" | "done" | "synced";
+  | "grid"
+  | "service"
+  | "vault"
+  | "webhook"
+  | "follow"
+  | "feed"
+  | "api"
+  | "done"
+  | "synced";
 
 export interface FlowState {
   step: FlowStep;
@@ -447,6 +489,7 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
   "service",
   "vault",
   "webhook",
+  "follow",
   "feed",
   "api",
   "done",
@@ -456,10 +499,11 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
 const NEEDS_SERVICE: readonly FlowStep[] = [
   "service",
   "vault",
+  "follow",
   "done",
   "synced",
 ];
-const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
+const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "follow", "feed", "api"];
 
 /**
  * The step the address names (`?intent=&step=&service=`), so Back works and a
@@ -489,6 +533,8 @@ export function readFlow(
   if (!raw) return { ...grid, service };
   if (!WRITTEN_STEPS.includes(raw)) return grid;
   if (ADMIN_ONLY.includes(raw) && !viewer.isPodAdmin) return grid;
+  // `follow` names a service that posts its events (GitHub), nothing else.
+  if (raw === "follow" && !followServiceOf(service)) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
     return service ? { step: raw, intent, service } : grid;
   }
@@ -623,6 +669,13 @@ export function backHref(flow: FlowState): string {
     case "webhook":
     case "done":
       return flowHref({ step: "grid", intent: flow.intent });
+    // Back to the service's own tools, where Follow events was offered.
+    case "follow":
+      return flowHref({
+        step: "grid",
+        intent: flow.intent,
+        service: flow.service,
+      });
     // The source is made: Back would add it twice, so it goes to the list.
     case "synced":
       return "/sources";
@@ -644,6 +697,7 @@ export function stepPosition(step: FlowStep | "minted"): {
     case "service":
     case "vault":
     case "webhook":
+    case "follow":
     case "feed":
     case "api":
       return { n: 2, total: 3 };

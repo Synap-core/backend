@@ -122,7 +122,7 @@ import { answerExpectedOutput } from "../answer-slot.js";
 import { isOwedSlot, owedSlotWhere } from "../owed-outputs.js";
 import { newlyOwedSlots } from "../notify-needs-you.js";
 import { fileDeclaredGradeSlots } from "../evaluations/record.js";
-import { sessionUnblockNotifyReactor } from "../../../notifications/session-unblock-reactor.js";
+import { hearUnblock, unblockHears } from "../../../__tests__/hear-unblock.js";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -303,8 +303,8 @@ describe("declared grades through the real doors (W5 review)", () => {
     });
 
     // The one hop not run for real: the fan-out hands it to the reactor.
-    expect(sessionUnblockNotifyReactor.match!(payload as never)).toBe(true);
-    await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+    expect(unblockHears(payload as never)).toBe(true);
+    await hearUnblock(payload as never);
 
     const after = await stored(id);
     expect(gradeOf(after)).toMatchObject({
@@ -427,7 +427,7 @@ describe("declared grades through the real doors (W5 review)", () => {
     });
     const payload = h.emitted.find((p) => p.action === "slot_answered")!;
     const before = await stored(id);
-    await sessionUnblockNotifyReactor.handler(payload as never, {} as never);
+    await hearUnblock(payload as never);
     expect(await stored(id)).toEqual(before);
     const { rows } = await q<{ n: number }>(
       `select count(*)::int as n from session_evaluations where session_id = $1`,

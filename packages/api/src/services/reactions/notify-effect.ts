@@ -56,6 +56,12 @@ export type ReactionNoticeBuilder = (input: {
   transition: ReactionTrigger;
 }) => Promise<ReactionNotice | null>;
 
+/** A notice an area declares; apps/api registers every one in one loop. */
+export interface ReactionNoticeDeclaration {
+  type: string;
+  build: ReactionNoticeBuilder;
+}
+
 const builders = new Map<string, ReactionNoticeBuilder>();
 
 /** Let rules send this notification type, with these words. */

@@ -208,7 +208,28 @@ describe("connectors.connection: one read for every kind", () => {
     expect(asMember.actions).toEqual([]);
     h.admins.add(MEMBER);
     const asAdmin = await caller(MEMBER).connection({ id: HOOK });
-    expect(asAdmin.actions).toEqual(["rotate", "pause", "remove"]);
+    expect(asAdmin.actions).toEqual(["adopt", "rotate", "pause", "remove"]);
+    expect(asAdmin.inboundService).toBeNull();
+  });
+
+  it("adopt is offered only on a hook no service claimed: gone after it is GitHub's, never for a member", async () => {
+    h.admins.add(MEMBER);
+    await q(
+      `update webhook_subscriptions set service = 'github' where id = $1`,
+      [HOOK]
+    );
+    try {
+      const marked = await caller(MEMBER).connection({ id: HOOK });
+      expect(marked.inboundService).toBe("github");
+      expect(marked.actions).toEqual(["rotate", "pause", "remove"]);
+    } finally {
+      await q(`update webhook_subscriptions set service = null where id = $1`, [
+        HOOK,
+      ]);
+    }
+    h.admins.clear();
+    const asMember = await caller(MEMBER).connection({ id: HOOK });
+    expect(asMember.actions).not.toContain("adopt");
   });
 
   it("a feed is a pod-level source: its owner, a pod admin, may remove it; a member does not see it", async () => {
