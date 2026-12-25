@@ -123,13 +123,18 @@ export async function sessionGoalSteps(
  */
 export async function workLoopWithGoal(
   ctx: Caller,
-  session: { id: string; trackId?: string | null; playbookId?: string | null },
+  session: {
+    id: string;
+    trackId?: string | null;
+    playbookId?: string | null;
+    subjectEntityId?: string | null;
+  },
   loop: readonly string[]
 ): Promise<readonly string[]> {
   if (!session.trackId) return loop;
   if (session.playbookId) {
     return [
-      "This session moves its goal: `complete_session` names the goal's next step.",
+      `This session moves its goal${session.subjectEntityId ? " for ONE record: each other record takes its own session, started the same way, without waiting for this one" : ""}. \`complete_session\` names the goal's next step.`,
       ...loop,
     ];
   }

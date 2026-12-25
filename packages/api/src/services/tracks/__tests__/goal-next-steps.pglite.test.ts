@@ -354,4 +354,34 @@ describe("a session in a goal", () => {
       subjectEntityId: "<id of one lead>",
     });
   });
+
+  it("a later playbook worked here leads again, never the one it passed over", async () => {
+    const id = await goal();
+    const done = await session(id, {
+      playbookId: qualify,
+      status: "closed",
+      keys: ["leads-match"],
+    });
+    const steps = await sessionGoalSteps(callerOf(OWNER), {
+      id: done,
+      trackId: id,
+      ended: true,
+    });
+    expect(steps?.next).toContain('start the playbook "Qualify a lead" again');
+    expect(steps?.orElse).toEqual([
+      expect.stringContaining('"Write the positioning"'),
+    ]);
+  });
+
+  it("following a playbook on a record is told the other records take their own", async () => {
+    const id = await goal();
+    const run = (subjectEntityId: string | null) =>
+      workLoopWithGoal(
+        callerOf(OWNER),
+        { id: randomUUID(), trackId: id, playbookId: qualify, subjectEntityId },
+        ["the loop"]
+      );
+    expect((await run(randomUUID()))[0]).toContain("takes its own session");
+    expect((await run(null))[0]).not.toContain("takes its own session");
+  });
 });

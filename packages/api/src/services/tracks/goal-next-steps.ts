@@ -161,9 +161,8 @@ function callOf(
 }
 
 /**
- * The playbooks of a check that can start, in the pod's order; the ones the
- * caller has not worked in this goal come first. Once each was, the last one
- * leads: the earlier ones prepared it.
+ * The playbooks of a check that can start, in the pod's order, from where the
+ * caller's own work in this goal stands.
  */
 async function startablesOf(
   goalId: string,
@@ -206,9 +205,11 @@ async function startablesOf(
     const row = byId.get(playbook.id);
     return row ? [{ playbook, row, ranHere: here.has(playbook.id) }] : [];
   });
-  return all.every((s) => s.ranHere)
-    ? all.reverse()
-    : [...all.filter((s) => !s.ranHere), ...all.filter((s) => s.ranHere)];
+  // The one after the last worked here leads, or that one again (another
+  // record). An earlier one nobody ran was passed over: it goes last.
+  const last = all.map((s) => s.ranHere).lastIndexOf(true);
+  const from = Math.max(0, Math.min(last + 1, all.length - 1));
+  return [...all.slice(from), ...all.slice(0, from).reverse()];
 }
 
 /**
@@ -217,9 +218,9 @@ async function startablesOf(
  * met. A failed read says so, never "nothing to do", and never fails the reply
  * it rides on.
  *
- *   `sessionId`  the caller's own session: while it follows no playbook it is
- *                not "someone on it" for a check it carries;
- *   `nextOnly`   the next check alone, with its words.
+ *   `ownSessionId`  the caller's own session: while it follows no playbook it is
+ *                   not "someone on it" for a check it carries;
+ *   `nextOnly`      the next check alone, with its words.
  */
 export async function readGoalNextSteps(
   goal: GoalOfSteps,
