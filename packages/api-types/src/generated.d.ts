@@ -17782,11 +17782,32 @@ export interface PackageUpdateReceipt {
 	undoneAt: string | null;
 }
 /**
+ * The guides (instruction skills) an install or an update brought and left
+ * off: told in its answer only, never stored (names and links are this
+ * reader's).
+ */
+export interface GuidesOff {
+	/** null = they could not be read. */
+	count: number | null;
+	/** What the door says, links included. */
+	message: string;
+	/** The ones the reader may turn on, each with its page. */
+	guides: Array<{
+		id: string;
+		name: string;
+		url: string;
+	}>;
+	/** The part of `message` about the ones they may not; null = none. */
+	forOthers: string | null;
+}
+/**
  * The answer of an apply or an undo. A person's write lands and returns its
  * receipt; an agent's write is filed as proposals through each row's own
  * governed `.update` door, and lands only when a person approves them.
  */
 export type PackageUpdateApplyResult = {
+	/** The guides it brought that are off, one entry a space. */
+	guidesOff?: GuidesOff[];
 	receipt: PackageUpdateReceipt | null;
 	status: "applied";
 	/**
@@ -28678,6 +28699,8 @@ export interface ProposalExecutorResult {
 	 * field exists to stop, so an entry without a reason is worse than none.
 	 */
 	refusals?: string[];
+	/** The guides an approved install left off: for the approver, never stored. */
+	guidesOff?: GuidesOff;
 	/**
 	 * A capture that applied PART of itself (`success: false`): how much
 	 * landed, each member that could not be filed with the fix to offer first,
@@ -34871,19 +34894,6 @@ export interface Pack {
 	slug: string;
 	name: string;
 }
-export interface GuidesOff {
-	count: number;
-	/** What the door says, links included. */
-	message: string;
-	/** The ones the reader may turn on, each with its page. */
-	guides: Array<{
-		id: string;
-		name: string;
-		url: string;
-	}>;
-	/** The part of `message` about the ones they may not; null = none. */
-	forOthers: string | null;
-}
 export interface PackGuidesOff extends Pack {
 	/** When the newest of them came. */
 	at: Date;
@@ -36504,6 +36514,8 @@ export interface TemplateDoorReply {
 	dependencies: ResolvedPackageDependency[];
 	/** The pod's sentence for why the apply is not finished; null when it is. */
 	warning: string | null;
+	/** The guides it brought that are off; null when none is. */
+	guidesOff: GuidesOff | null;
 }
 /** What an app shows for a template it needs. */
 export interface EnsureTemplateCard {
@@ -74838,6 +74850,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				created?: number;
 				effect?: ProposalEffect;
 				entitiesSkipped?: MaterializeSkippedTwin[];
+				guidesOff?: GuidesOff;
 				identities?: Array<IdentityReceipt & {
 					ref: string;
 				}>;
@@ -74863,6 +74876,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				created?: number;
 				effect?: ProposalEffect;
 				entitiesSkipped?: MaterializeSkippedTwin[];
+				guidesOff?: GuidesOff;
 				identities?: Array<IdentityReceipt & {
 					ref: string;
 				}>;
@@ -74888,6 +74902,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				created?: number;
 				effect?: ProposalEffect;
 				entitiesSkipped?: MaterializeSkippedTwin[];
+				guidesOff?: GuidesOff;
 				identities?: Array<IdentityReceipt & {
 					ref: string;
 				}>;
@@ -74910,6 +74925,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				created?: number;
 				effect?: ProposalEffect;
 				entitiesSkipped?: MaterializeSkippedTwin[];
+				guidesOff?: GuidesOff;
 				identities?: Array<IdentityReceipt & {
 					ref: string;
 				}>;
