@@ -56,6 +56,7 @@ function makeThenable(result: unknown) {
     updateSet(v);
     return p;
   };
+  p.onConflictDoNothing = chain;
   p.values = (v: unknown) => {
     insertValues(v);
     return p;
@@ -96,13 +97,15 @@ vi.mock("@synap/database", (importOriginal) =>
     db: {
       select: (...args: unknown[]) => selectSpy(...args),
       insert: () => makeThenable([{ id: "run-1" }]),
-      update: () => makeThenable(undefined),
+      update: () => makeThenable([]),
     },
     // Operators return inspectable markers so the predicate SHAPE is assertable
     // (same technique as automation-trigger-matcher.pod-wide.test.ts).
     eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
     and: (...args: unknown[]) => ({ op: "and", args }),
     lte: (col: unknown, val: unknown) => ({ op: "lte", col, val }),
+    gte: (col: unknown, val: unknown) => ({ op: "gte", col, val }),
+    lt: (col: unknown, val: unknown) => ({ op: "lt", col, val }),
     isNull: (col: unknown) => ({ op: "isNull", col }),
     drizzleSql: () => ({}),
     automations: {
