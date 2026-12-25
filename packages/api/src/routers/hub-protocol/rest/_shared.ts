@@ -632,18 +632,6 @@ function isOwnAgentPrincipal(
 }
 
 /**
- * The agent the caller's KEY proves, or the one the pod signed for this turn of
- * the AI service; none under an outside end-user.
- */
-export function provenAgentOf(c: {
-  get: (k: string) => unknown;
-}): string | null {
-  const agentUserId = c.get("agentUserId") as string | undefined;
-  if (c.get("externalUserId")) return null;
-  return agentUserId ?? getDelegatedTurnAgent()?.agentUserId ?? null;
-}
-
-/**
  * The ONE rule for whether a hub REST caller may NAME `requestedUserId`
  * (a body/query `userId`). A caller may always name an identity it HOLDS:
  *   - no `requestedUserId`, or the authenticated user itself → allowed;

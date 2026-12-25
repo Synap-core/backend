@@ -57,7 +57,6 @@ import {
   playbookRuns,
   drizzleSql,
   liveRunStatusWhere,
-  ownerAndActor,
   getRequestGrant,
   getRequestApiKeyId,
   getRequestClientKey,
@@ -181,10 +180,6 @@ import {
   SESSION_ARTIFACT_KINDS,
 } from "../../../services/focus-sessions/record-session-artifact.js";
 import { isOutputRefVisible } from "../../../services/focus-sessions/assert-output-ref-visible.js";
-import {
-  mayWriteInSession,
-  type WritableSession,
-} from "../../../services/focus-sessions/may-write-in-session.js";
 import { sessionTargetsSchema } from "../../../services/focus-sessions/session-targets-wire.js";
 import type { FollowOutcome } from "../../../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../../../services/focus-sessions/stage-subject-status.js";
@@ -268,8 +263,6 @@ import {
   httpStatusForTrpcError,
   isUuid,
   logger,
-  mayActAsUser,
-  provenAgentOf,
   rejectAgentReviewer,
   resolveActingContext,
   resolveRowActingContext,
@@ -1154,28 +1147,6 @@ async function subjectFromQuery(c: {
 /** `GET /focus-sessions/owed`'s page: 1–200 slots, default 50 (tRPC `owed`). */
 const OWED_DOOR_DEFAULT_LIMIT = 50;
 const OWED_DOOR_MAX_LIMIT = 200;
-
-/**
- * May this request put something into the session: a key that may name its
- * owner, or `mayWriteInSession`. A seat in the session's space is not enough.
- */
-async function takesPart(
-  c: { get: (k: string) => unknown },
-  session: WritableSession,
-  userId: string
-): Promise<boolean> {
-  return (
-    mayActAsUser(c, session.userId) ||
-    mayWriteInSession(session, { userId, agentUserId: provenAgentOf(c) })
-  );
-}
-
-/**
- * The AI service reporting on a turn it ran (what the turn used, how it
- * ended): its own key, whoever the turn was for.
- */
-const isAiService = (c: { get: (k: string) => unknown }): boolean =>
-  c.get("keyType") === "is_internal";
 
 export function registerFocusSessionsRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -4855,8 +4826,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
-        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       await createLinks([
         {
@@ -4916,16 +4885,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
-        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       const { ensureSessionChannel } =
         await import("../../../services/focus-sessions/ensure-session-channel.js");
       const channelId = await ensureSessionChannel({
         sessionId: session.id,
-        // The room is the session's person's, whoever asks for it: its maker
-        // is seated in it, and a seat reads the session.
-        userId: (await ownerAndActor(db, session.userId)).ownerId,
+        userId: acting.userId,
         workspaceId: session.workspaceId,
         goal: session.goal,
       });
@@ -4951,20 +4916,29 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    * Record an EXISTING object as this session's output. Parity door for the
    * tRPC `focusSessions.attachOutput`.
    *
-   * FLOOR — A PART IN THE SESSION (`mayWriteInSession`): its owner or their
-   * agent; or, with the right to write in its space, an agent it was handed to
-   * (which records what it made on a session it did not open) or a person seated
-   * in its room, themselves. A seat in the space alone is "not found".
+   * FLOOR — WORKSPACE MEMBERSHIP, not the owner floor the tRPC door uses. This
+   * is a DELIBERATE asymmetry, kept in parity with `POST .../used` directly
+   * above rather than tightened here in passing: this door is walked by an
+   * AGENT acting on a session it did not open (the IS records what a run
+   * produced), so an owner floor would refuse the ledger write the door exists
+   * to make. The tRPC door is the HUMAN surface, where the caller IS the owner
+   * and anything else is a cross-user write. Membership is still a real floor —
+   * `resolveRowActingContext` binds to the ROW's workspace, never a body-supplied
+   * one — and the ledger row records who produced it either way. A pod-personal
+   * session has no workspace to be a member of: there the floor IS the owner. Tightening
+   * this to an owner floor is a decision about the whole hub session surface
+   * (`/used`, PATCH, `/complete-run` all share it), not about this handler.
    *
-   * The row's OWNER is still `session.userId`. The object must be visible to
-   * that owner and to whoever attaches it.
+   * The row's OWNER is still `session.userId`, and the `refId` floor below is
+   * evaluated against that owner — so a member cannot use this door to surface
+   * an object the session's owner cannot see.
    *
    * Ungoverned, like `POST .../used` directly above: both write a PROVENANCE
    * row about work that already happened, not a domain mutation. Routing this
    * through `checkPermissionOrPropose` would mint a `focus_session/update`
    * proposal no executor re-applies — a silent no-op on approval, which is
-   * worse than an honest ungoverned ledger write. The scope and the
-   * floor above hold, and the row records WHO produced it either way.
+   * worse than an honest ungoverned ledger write. Scope + workspace membership
+   * are the floor, and the row records WHO produced it either way.
    */
   /**
    * POST /focus-sessions/:id/outputs/delegate
@@ -5905,13 +5879,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
-      // A seat in the space is not a part in the work: its owner (or a key that
-      // may name them), an agent it was handed to, a person seated in its room.
-      const forOwner = mayActAsUser(c, session.userId);
-      if (!forOwner && !(await takesPart(c, session, acting.userId))) {
-        return c.json({ error: `Focus session ${id} not found` }, 404);
-      }
-
       // MEMBERSHIP FLOOR on the FALLBACK lens. `resolveRowActingContext` above
       // membership-checks the SESSION's workspace, but the body's
       // `workspaceId` is bare request input and was never checked: a caller
@@ -5933,14 +5900,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
       // The object the output POINTS AT must already be visible to the SESSION
       // OWNER — otherwise attaching it and re-reading the room leaks its live
-      // title. Same floor, same reason, as the tRPC door. Somebody else who
-      // attaches it must see it too: the room says its title to them.
-      const refVisible = async (userId: string) =>
-        isOutputRefVisible({ userId, kind, refId });
-      if (
-        !(await refVisible(session.userId)) ||
-        (!forOwner && !(await refVisible(acting.userId)))
-      ) {
+      // title. Same floor, same reason, as the tRPC door.
+      const refVisible = await isOutputRefVisible({
+        userId: session.userId,
+        kind,
+        refId,
+      });
+      if (!refVisible) {
         return c.json({ error: `No ${kind} ${refId} you can access` }, 404);
       }
 
@@ -6029,8 +5995,6 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${sessionId} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
-        return c.json({ error: `Focus session ${sessionId} not found` }, 404);
 
       // Find the running playbook_run for this session.
       const [run] = await db

@@ -10,8 +10,6 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
-import { assertMayRecordOutput } from "../../../services/focus-sessions/assert-may-record-output.js";
-import type { SessionArtifactKind } from "../../../services/focus-sessions/record-session-artifact.js";
 import {
   propsHoldReservedLabel,
   RESERVED_OUTPUT_LABEL_REFUSAL,
@@ -87,14 +85,6 @@ export function registerArtifactExecutors(): void {
       }
 
       const owner = await ownerOfProposal(db, proposal, userId);
-      // Asked at filing; asked again for a request filed before that.
-      await assertMayRecordOutput({
-        userId: owner.ownerId,
-        agentUserId: proposal.agentUserId,
-        kind: kind as SessionArtifactKind,
-        refId: inner.refId as string | null | undefined,
-        sessionId: inner.sessionId as string | null | undefined,
-      });
       const [created] = await db
         .insert(artifacts)
         .values({
