@@ -105,16 +105,6 @@ function selectChain(rows: unknown[]) {
   return chain;
 }
 
-/** Select builder for the automation-step query, which resolves at `.where()`. */
-function selectWhereChain(rows: unknown[]) {
-  const chain = {
-    from: vi.fn(),
-    where: vi.fn().mockResolvedValue(rows),
-  };
-  chain.from.mockReturnValue(chain);
-  return chain;
-}
-
 const USER = "user-1";
 
 describe("runs.listRunGroups — user-floor parity with listRuns", () => {
