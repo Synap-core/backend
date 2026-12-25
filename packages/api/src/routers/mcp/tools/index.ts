@@ -2036,7 +2036,13 @@ export function toolDefinitions() {
           .describe(
             "With `entityId`: replace the entity's existing body with this document on purpose. The old body document is kept but no longer attached. Omit to be refused instead."
           ),
-        workspaceId: z.string().optional(),
+        workspaceId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "The space it is stored in. Leave it out: the space of the session you write it in. null: only the person reads it."
+          ),
         sessionId: z
           .string()
           .optional()

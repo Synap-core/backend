@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const DOCUMENT_HOME =
+  "an AI's document is stored in the space of its work; null keeps it for the person (decision 05edbb30), after the manifest was frozen";
+
 const NEEDS_YOU_PAGING =
   "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
 
@@ -212,6 +215,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_project.properties.phase.description": PROJECT_PARENT,
   "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_document.properties.workspaceId.type": DOCUMENT_HOME,
+  "synap_create_document.properties.workspaceId.description": DOCUMENT_HOME,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.pr.description": TIMELINE_RANGE,

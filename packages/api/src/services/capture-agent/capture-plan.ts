@@ -273,6 +273,7 @@ const PLAN_OP_KEYS = {
     sessionRef: "caller",
     sessionId: "caller",
     expectedLabel: "caller",
+    home: "server",
   },
   create_project: {
     op: "caller",

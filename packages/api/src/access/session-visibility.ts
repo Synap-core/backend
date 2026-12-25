@@ -49,6 +49,7 @@
 import { grantReadPredicate } from "./grant-read.js";
 import {
   and,
+  asc,
   eq,
   exists,
   inArray,
@@ -59,7 +60,7 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 import { db } from "@synap/database";
 import {
   artifacts,
@@ -436,6 +437,50 @@ export function sessionReportRowWhere(
       eq(row.actorId, focusSessions.userId)
     )
   )!;
+}
+
+const firstReport = alias(artifacts, "first_report");
+const firstReportDocument = alias(documents, "first_report_document");
+
+/**
+ * `documentIdColumn` IS the report of a session `reader` may read. It WIDENS a
+ * by-id document read, so the report's own link and its session give one
+ * answer. By id only (each row costs a probe): never a list's rule.
+ */
+export function sessionReportReadableWhere(
+  documentIdColumn: AnyColumn | SQL,
+  reader: SessionReader
+): SQL {
+  const report = qb
+    .select({ refId: firstReport.refId })
+    .from(firstReport)
+    .innerJoin(
+      firstReportDocument,
+      isDocumentOfRef(firstReportDocument, firstReport)
+    )
+    .where(
+      and(
+        eq(firstReport.sessionId, focusSessions.id),
+        sessionReportRowWhere(firstReport, firstReportDocument)
+      )
+    )
+    .orderBy(asc(firstReport.createdAt), asc(firstReport.id))
+    .limit(1);
+  return exists(
+    qb
+      .select({ one: sql`1` })
+      .from(artifacts)
+      .innerJoin(focusSessions, eq(focusSessions.id, artifacts.sessionId))
+      .where(
+        and(
+          eq(artifacts.refId, sql`${documentIdColumn}::text`),
+          isNotNull(artifacts.refId),
+          isNotNull(artifacts.sessionId),
+          eq(artifacts.refId, sql`(${report})`),
+          readableWhere(reader, rosterSeatOnSessionRow)
+        )
+      )
+  );
 }
 
 /**
