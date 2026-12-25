@@ -129,10 +129,25 @@ export const GRANT_GATE_ACTIONS = [
 
 const SEGMENT = /^(?:\*|[a-z0-9][a-z0-9_-]*)$/;
 
+/**
+ * The POD PLACE's reserved id (decision 097415a5, 25 Dec 2026): a scope whose
+ * `workspaceIds` is exactly `[NO_SPACE_ID]` reaches the rows in NO space
+ * (`workspace_id IS NULL`: the person's pod board, a project's board,
+ * pod-wide records) and nothing else. It is the nil uuid, which no space ever
+ * has, so a reader that does not know it fails CLOSED: it names a space that
+ * does not exist. It stands alone in its scope (never beside a space, a
+ * project or an object pin), and a request never names it: a request in no
+ * space says `workspaceId: null`.
+ */
+export const NO_SPACE_ID = "00000000-0000-0000-0000-000000000000";
+
 export interface GrantScope {
   /** Permission patterns (see the grammar above). */
   permissions: readonly string[];
-  /** null/undefined = any workspace the human can reach. */
+  /**
+   * null/undefined = any workspace the human can reach; `[NO_SPACE_ID]` =
+   * only the pod place (rows in no space).
+   */
   workspaceIds?: readonly string[] | null;
   /** null/undefined = no project narrowing. */
   projectIds?: readonly string[] | null;
@@ -161,6 +176,11 @@ export interface GrantRequest {
   /** The kind (profile slug) for a qualified subject; unknown → omit. */
   qualifier?: string | null;
   action: string;
+  /**
+   * The space the object sits in (or is made in). `null` = explicitly NO
+   * space (the pod place); `undefined` = unknown, which a scope pinned to
+   * spaces or to the pod place refuses.
+   */
   workspaceId?: string | null;
   /** The projects the object belongs to (or is being filed into). */
   projectIds?: readonly string[] | null;
@@ -274,11 +294,26 @@ function matchesKey(pattern: string, req: GrantRequest): boolean {
   return p.every((seg, i) => seg === "*" || seg === r[i]);
 }
 
-/** Does the grant permit this request (permission AND every resource set)? */
+/**
+ * Does the grant permit this request (permission AND every resource set)?
+ *
+ * A scope pinned to the pod place (`[NO_SPACE_ID]`, exactly) permits only a
+ * request that says it is in NO space (`workspaceId === null`); an unknown
+ * space (`undefined`) is refused. A scope pinned to real spaces never permits
+ * a request in no space, and a request that names `NO_SPACE_ID` itself, or a
+ * scope that mixes it with spaces, is refused (fail closed).
+ */
 export function permits(grant: GrantScope, req: GrantRequest): boolean {
   if (!grant.permissions.some((p) => patternMatches(p, req))) return false;
   if (grant.workspaceIds) {
-    if (!req.workspaceId || !grant.workspaceIds.includes(req.workspaceId))
+    if (grant.workspaceIds.includes(NO_SPACE_ID)) {
+      if (grant.workspaceIds.length !== 1 || req.workspaceId !== null)
+        return false;
+    } else if (
+      !req.workspaceId ||
+      req.workspaceId === NO_SPACE_ID ||
+      !grant.workspaceIds.includes(req.workspaceId)
+    )
       return false;
   }
   if (grant.entityIds) {

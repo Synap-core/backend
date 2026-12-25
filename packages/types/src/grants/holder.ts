@@ -68,9 +68,10 @@ import {
   type GrantSubjectSpec,
 } from "./catalog.js";
 import { isFullAccess, type GrantDraft } from "./draft.js";
-import { parsePermission, type GrantRequest } from "./grammar.js";
+import { NO_SPACE_ID, parsePermission, type GrantRequest } from "./grammar.js";
 import {
   meetPlaces,
+  NO_SPACE_PLACE,
   parsePlace,
   placeKey,
   spacesPlace,
@@ -632,10 +633,17 @@ export function grantsOfRequests(
 ): KeyAccessGrant[] {
   // By the space each request names (none = one grant with no space, which
   // the holder reads for its kind: `parsePlace`). A blank id is no space:
-  // `spacesPlace` refuses it rather than reading it as "no space".
+  // `spacesPlace` refuses it rather than reading it as "no space". A write
+  // at the pod place (`scope: "podPlace"`) is its own grant at
+  // `[NO_SPACE_ID]`, never folded into the grant with no space.
   const byPlace = new Map<string, { place: Place | null; perms: string[] }>();
   for (const r of requests) {
-    const place = r.workspaceId === null ? null : spacesPlace([r.workspaceId]);
+    const place =
+      r.workspaceId === null
+        ? r.scope === "podPlace"
+          ? NO_SPACE_PLACE
+          : null
+        : spacesPlace([r.workspaceId]);
     const k = place ? placeKey(place) : "none";
     const entry = byPlace.get(k) ?? { place, perms: [] };
     if (!entry.perms.includes(r.permission)) entry.perms.push(r.permission);
@@ -643,7 +651,12 @@ export function grantsOfRequests(
   }
   return [...byPlace.values()].map(({ place, perms }) => ({
     permissions: perms,
-    workspaceIds: place?.kind === "spaces" ? [...place.ids] : null,
+    workspaceIds:
+      place?.kind === "spaces"
+        ? [...place.ids]
+        : place?.kind === "podPlace"
+          ? [NO_SPACE_ID]
+          : null,
     projectIds: null,
     entityIds: null,
     expiresAt: null,
@@ -671,6 +684,8 @@ export function narrowRequestsToRead(
       out.push({ ...r, permission });
   };
   for (const r of requests) {
+    // A pod-place request is a write and stays one: no read is held there.
+    if (r.scope === "podPlace") continue;
     let segs: string[];
     try {
       segs = parsePermission(r.permission);
