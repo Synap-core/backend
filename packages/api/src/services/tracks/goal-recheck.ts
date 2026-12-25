@@ -103,7 +103,7 @@ export async function recheckGoalCounts(
 
 /**
  * The same for ONE goal, now: an approval may have changed what it counts
- * (`goal-count-now.ts`). The hourly round keeps its place. THROWS when the
+ * (`count-goal-effect.ts`). The hourly round keeps its place. THROWS when the
  * goal cannot be listed or its owner told; both stay due for the hour.
  */
 export async function recheckGoal(
