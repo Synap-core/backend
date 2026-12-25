@@ -51,6 +51,7 @@ import {
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { todayInTimeZone } from "@synap-core/types/time";
 import {
+  GOAL_ACCEPTANCE_DECISIONS,
   LIVE_TRACK_STATUSES,
   type GoalCriterionAcceptance,
 } from "@synap-core/types/units";
@@ -76,7 +77,7 @@ import {
 
 const logger = createLogger({ module: "goal-recount" });
 
-/** Checks of open goals, and of reached ones, one tick counts again. */
+/** Checks of each {@link Listing} one tick counts again. */
 export const GOAL_RECOUNT_PER_TICK = 100;
 
 interface OneSpaceGrade {
@@ -95,19 +96,45 @@ interface OneSpaceGrade {
 
 type Counted = { passed: boolean; detail: MeasureDetail } | { reason: string };
 
+/**
+ * Listed apart, each up to the limit, so none takes another's places:
+ *   accepted — open goals, checks a person accepted, until looked at once. One
+ *              sent back or rejected is never listed: nothing is owed on it;
+ *   open     — open goals, checks nobody decided;
+ *   reached  — goals already reached, whole.
+ */
+const LISTINGS = ["accepted", "open", "reached"] as const;
+type Listing = (typeof LISTINGS)[number];
+
 /** The checks whose latest measured grade counted one space. THROWS. */
 async function oneSpaceGrades(
-  goals: "open" | "reached",
+  listing: Listing,
   limit: number
 ): Promise<OneSpaceGrade[]> {
   const db = await getDb();
   const ofGoals =
-    goals === "open"
+    listing !== "reached"
       ? drizzleSql`t.status IN (${drizzleSql.join(
           LIVE_TRACK_STATUSES.map((s) => drizzleSql`${s}`),
           drizzleSql`, `
         )})`
       : drizzleSql`t.status = 'completed' AND coalesce(t.metadata#>>'{recounted,reached}', '') <> 'true'`;
+  const decidedAs = (decisions: readonly string[]) => drizzleSql`EXISTS (
+    SELECT 1 FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(t.criteria) = 'array'
+           THEN t.criteria ELSE '[]'::jsonb END
+    ) AS y(c)
+    WHERE y.c->>'key' = e.criterion_key
+      AND y.c#>>'{acceptance,decision}' IN (${drizzleSql.join(
+        decisions.map((d) => drizzleSql`${d}`),
+        drizzleSql`, `
+      )})
+  )`;
+  const ofDecision = {
+    open: drizzleSql`AND NOT ${decidedAs(GOAL_ACCEPTANCE_DECISIONS)}`,
+    accepted: drizzleSql`AND ${decidedAs(["accepted"])}`,
+    reached: drizzleSql``,
+  }[listing];
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
       SELECT DISTINCT ON (s.track_id, e.criterion_key)
@@ -135,7 +162,7 @@ async function oneSpaceGrades(
           AND x.c#>>'{check,params,params,trackId}' = s.track_id::text
         LIMIT 1
       ) carried ON true
-      WHERE ${ofGoals}
+      WHERE ${ofGoals} ${ofDecision}
         AND e.evaluator_kind = 'capability'
         AND e.evaluator_id = ${MEASURE_CHECK_VERB}
         AND NOT coalesce(
@@ -152,7 +179,7 @@ async function oneSpaceGrades(
     ) latest
     WHERE latest."before" IS NOT NULL
       AND latest."scope" IS NULL
-      ${goals === "reached" ? drizzleSql`AND latest."verdict" = 'pass'` : drizzleSql``}
+      ${listing === "reached" ? drizzleSql`AND latest."verdict" = 'pass'` : drizzleSql``}
     ORDER BY latest."trackId"
     LIMIT ${limit}
   `);
@@ -359,15 +386,16 @@ export async function recountGoalChecks(
       logger.error({ err, goalId: trackId }, "goal recount: owner not told");
     }
   };
-  for (const goals of ["open", "reached"] as const) {
+  for (const listing of LISTINGS) {
+    const open = listing !== "reached";
     const lines = new Map<string, RecountedLine[]>();
     const failed = new Set<string>();
-    for (const g of await oneSpaceGrades(goals, limit)) {
+    for (const g of await oneSpaceGrades(listing, limit)) {
       if (!lines.has(g.trackId)) lines.set(g.trackId, []);
       try {
         const decision = decisionOn(g.goalCriteria, g.criterionKey);
         if (decision) {
-          if (goals === "open") {
+          if (open) {
             await leaveDecided(g, decision);
           } else {
             const kept = await keptLine(g, decision);
@@ -386,7 +414,7 @@ export async function recountGoalChecks(
           g.verdict === "pass" && !("passed" in now && now.passed)
             ? { text: `“${g.statement}”: ${said}`, kept: false }
             : null;
-        if (goals === "open" && !(await correct(g, now, said, line))) continue;
+        if (open && !(await correct(g, now, said, line))) continue;
         recounted++;
         if (line) lines.get(g.trackId)!.push(line);
       } catch (err) {
@@ -397,7 +425,9 @@ export async function recountGoalChecks(
         );
       }
     }
-    if (goals === "open") {
+    // Both are told in one notice.
+    if (listing === "accepted") continue;
+    if (listing === "open") {
       // Read from the goals, not from `lines`: what a tick that stopped wrote
       // and did not tell is told by the next one.
       for (const trackId of await untoldGoals(limit)) await tell(trackId);

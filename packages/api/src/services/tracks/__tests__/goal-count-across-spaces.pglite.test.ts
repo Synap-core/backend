@@ -769,6 +769,52 @@ describe("what a person decided on the goal is not changed by the recount", () =
     expect(told()).toEqual([]);
   });
 
+  it("one goal, a check accepted and one nobody decided: one notice says both", async () => {
+    const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)]);
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,statement}', '"Nobody owes us"') where id = $1`,
+      [w.trackId]
+    );
+    await record(w.projectId, B, "overdue");
+    await oldGrade(w, noneOverdue(w.trackId), "pass", 60);
+    await oldGrade(w, atLeastPaid(w.trackId, 1), "pass", 60);
+    await decide(w, "overdue", "accepted");
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    expect(told()).toHaveLength(1);
+    const { lines, next } = wordsOf(told()[0]!);
+    expect(lines).toContain("It stays as you decided.");
+    expect(lines).toContain("“1 invoices are paid”: Measured again");
+    expect(next).toBe(
+      "The goal is still open, and so is each check nobody had decided."
+    );
+  });
+
+  it("decided checks take no place: with as many as a tick holds, the next one is still counted", async () => {
+    // A tick of 3 here, 100 on a pod.
+    for (const decision of ["accepted", "changes_asked"] as const) {
+      for (let i = 0; i < 4; i++) {
+        const w = await goalWith(noneOverdue, "pass");
+        await record(w.projectId, C, "overdue");
+        await decide(w, "overdue", decision, "Not yet.");
+      }
+    }
+    // Last in the listing's order.
+    const last = await goalWith(noneOverdue, "pass");
+    await record(last.projectId, B, "overdue");
+    const LAST = "ffffffff-ffff-4fff-bfff-" + last.trackId.slice(-12);
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
+       select $2::uuid, project_id, user_id, name, definition_snapshot, method_version, status, replace(criteria::text, $1::text, $2::text)::jsonb, params, stage_history, metadata, created_at, updated_at from project_tracks where id = $1::uuid`,
+      [last.trackId, LAST]
+    );
+    await q(
+      `update focus_sessions set track_id = $2::uuid, criteria = replace(criteria::text, $1::text, $2::text)::jsonb where id = $3::uuid`,
+      [last.trackId, LAST, last.sessionId]
+    );
+    expect(await recountGoalChecks(3)).toEqual({ recounted: 1, corrected: 1 });
+    expect(await verdictsOf(last)).toEqual(["pass", "fail"]);
+  });
+
   it("decided between the count and the write: the grade is refused, and the next tick tells", async () => {
     const w = await goalWith(noneOverdue, "pass");
     await record(w.projectId, B, "overdue");
