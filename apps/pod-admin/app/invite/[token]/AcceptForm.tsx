@@ -614,9 +614,6 @@ async function settle(
 const JOIN_UNREACHABLE =
   "We could not reach this pod's sign-in. Check your connection and try again.";
 
-/** Why joining asks for a name: without one the person is only "Member". */
-const NAME_WHY = "Your colleagues see this name.";
-
 function PasskeyPanel({
   token,
   inviteEmail,
@@ -642,7 +639,7 @@ function PasskeyPanel({
         {
           token,
           email: inviteEmail,
-          name: name.trim(),
+          ...(name.trim() ? { name: name.trim() } : {}),
           returnTo: joinReturnTo(token, "passkey"),
           placement,
         },
@@ -674,14 +671,12 @@ function PasskeyPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Your name"
+        label="Display name (optional)"
         type="text"
         placeholder="Jane Smith"
         value={name}
         onValueChange={setName}
         autoComplete="name"
-        description={NAME_WHY}
-        isRequired
         size="sm"
         radius="md"
         variant="flat"
@@ -689,7 +684,6 @@ function PasskeyPanel({
       <PasskeyPlacementMenu
         button={{ color: "primary", radius: "md", size: "md" }}
         isLoading={submitting}
-        isDisabled={!name.trim()}
         onChoose={(placement) => void join(placement)}
       >
         {resolveSignInWayLabel("passkey", "action")}
@@ -821,7 +815,7 @@ function RegisterPanel({
           body: JSON.stringify({
             email: inviteEmail,
             password,
-            name: name.trim(),
+            name: name.trim() || undefined,
             inviteToken: token,
           }),
         });
@@ -864,14 +858,12 @@ function RegisterPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Your name"
+        label="Display name (optional)"
         type="text"
         placeholder="Jane Smith"
         value={name}
         onValueChange={setName}
         autoComplete="name"
-        description={NAME_WHY}
-        isRequired
         size="sm"
         radius="md"
         variant="flat"
@@ -894,7 +886,7 @@ function RegisterPanel({
         radius="md"
         size="md"
         isLoading={submitting}
-        isDisabled={!name.trim() || password.length < MIN_PASSWORD}
+        isDisabled={password.length < MIN_PASSWORD}
       >
         {submitting
           ? "Creating account…"

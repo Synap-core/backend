@@ -66,7 +66,6 @@ import type {
 } from "@synap-core/types";
 import { makeVaultReference } from "@synap-core/types/vault";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
-import { displayNameForUser } from "./proposals/helper-functions.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -251,7 +250,7 @@ function usesRemaining(
 
 /**
  * Batched `users` lookup for a set of ids → best-effort display label
- * (`displayNameForUser` → raw id) + agent/user kind. One query for N grants/audit
+ * (name → email → raw id) + agent/user kind. One query for N grants/audit
  * rows rather than N queries.
  */
 async function resolveActorLabels(
@@ -261,21 +260,12 @@ async function resolveActorLabels(
   if (ids.length === 0) return new Map();
   const rows = await db.query.users.findMany({
     where: inArray(users.id, ids),
-    columns: {
-      id: true,
-      name: true,
-      email: true,
-      userType: true,
-      agentMetadata: true,
-    },
+    columns: { id: true, name: true, email: true, userType: true },
   });
   return new Map(
     rows.map((u) => [
       u.id,
-      {
-        label: displayNameForUser(u) ?? u.id,
-        isAgent: u.userType === "agent",
-      },
+      { label: u.name ?? u.email ?? u.id, isAgent: u.userType === "agent" },
     ])
   );
 }
@@ -1394,7 +1384,7 @@ export const secretsVaultRouter = router({
       const grants: SecretGrantView[] = grantRows.map((g) => toGrantView(g));
 
       // Resolve actor type (user vs agent) for the audit rows — one batched
-      // users lookup, best-effort label (`displayNameForUser` → raw id).
+      // users lookup, best-effort label (name → email → raw id).
       const actorById = await resolveActorLabels(
         auditRows.map((r) => r.userId)
       );

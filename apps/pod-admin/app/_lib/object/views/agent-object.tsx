@@ -133,7 +133,6 @@ import {
 } from "./agent-tabs";
 import { FactsGrid, type Fact } from "../facts-grid";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -142,17 +141,6 @@ import { personError } from "../../person-error";
 import { SectionTitle } from "../../../(admin)/components/section-title";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
-
-/**
- * What a person is called here. One who set no name reads as their address to
- * a pod admin only; anyone else reads "Member".
- */
-function memberWord(
-  m: { name: string | null; email: string },
-  viewerIsAdmin: boolean
-): string {
-  return m.name?.trim() || (viewerIsAdmin ? m.email : "Member");
-}
 
 /** Names a person by id: "You", their name from the pod's members, or null. */
 export type OwnerName = (userId: string | null | undefined) => string | null;
@@ -172,10 +160,9 @@ export function useAgentPeople(): {
     staleTime: 60_000,
   });
   const viewerId = me.data?.id ?? null;
-  const viewerIsAdmin = useConsoleRole() === "admin";
   return useMemo(() => {
     const byId = new Map(
-      (members.data ?? []).map((m) => [m.id, memberWord(m, viewerIsAdmin)])
+      (members.data ?? []).map((m) => [m.id, m.name ?? m.email])
     );
     const personName = (userId: string | null | undefined): string | null =>
       userId ? (byId.get(userId) ?? null) : null;
@@ -185,7 +172,7 @@ export function useAgentPeople(): {
       return byId.get(userId) ?? null;
     };
     return { viewerId, ownerName, personName };
-  }, [members.data, viewerId, viewerIsAdmin]);
+  }, [members.data, viewerId]);
 }
 
 /** A titled block of the agent body. */
