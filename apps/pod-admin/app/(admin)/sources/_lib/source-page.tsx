@@ -77,7 +77,6 @@ import { REACH_CATALOGS } from "./reach-copy";
 import { ReachDetail } from "./reach-view";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
-  replacingHref,
   connectionRows,
   lastRunSkippedLine,
   landsIn,
@@ -268,8 +267,8 @@ function SourceBody({
   // Reconnect goes where the failure says; a failure with no connect door
   // draws no Reconnect (its sentence says where).
   const reconnectHref =
-    state.failure?.action.kind === "reconnect" && state.failure.action.href
-      ? replacingHref(state.failure.action.href, disconnectId)
+    state.failure?.action.kind === "reconnect"
+      ? state.failure.action.href
       : null;
   const skipReason = (reason: string) =>
     skipWhy(reason, labels, t("trial.byMapping"));

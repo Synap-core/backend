@@ -72,11 +72,7 @@ export function ConnectionRow({
       )}
       {view.view === "empty" && (
         <div className="flex">
-          <Link
-            href={addAnotherHref({ service, returnTo, add: false })}
-            data-connection-empty=""
-            className={TILE}
-          >
+          <Link href={href} data-connection-empty="" className={TILE}>
             <Plus size={18} aria-hidden />
             {serviceName
               ? t("row.empty", { service: serviceName })
