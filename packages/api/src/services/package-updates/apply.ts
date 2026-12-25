@@ -288,7 +288,7 @@ async function mayTakeBack(
     return false;
   for (const c of receipt.changes)
     if (
-      !isPersonsKind(c.rowKind) ||
+      isPersonsKind(c.rowKind) &&
       !(await mayWriteStandalone({
         kind: c.rowKind,
         id: c.rowId,

@@ -14,7 +14,7 @@ import type { UpdateViewer } from "./plan.js";
 import { listPackageUpdateReceipts } from "./receipts.js";
 
 export async function updateViewer(userId: string): Promise<UpdateViewer> {
-  return (await isPodAdmin(userId)) ? { userId } : { userId, own: true };
+  return (await isPodAdmin(userId)) ? { userId } : { userId };
 }
 
 /** The newest receipts read to find the ones this person may read. */
