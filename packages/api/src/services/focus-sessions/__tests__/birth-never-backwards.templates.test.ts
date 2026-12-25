@@ -3,14 +3,14 @@
  * every state of that record's own path: a run's start never moves it backwards.
  *
  * Derived from the real templates through the real converter, so a new playbook
- * joins by existing. The writer that applies the rule: `stage-subject-status`.
+ * joins by existing. A later step holds a finished record too. The writer that applies the rule: `stage-subject-status`.
  */
 import { describe, it, expect } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isTerminalLifecycleCategory } from "@synap-core/types/lifecycle";
 import { resolveStageGate, type PlaybookStage } from "@synap/playbooks";
-import { birthHold } from "../stage-subject-status.js";
+import { subjectMoveHold } from "../stage-subject-status.js";
 
 const SRC = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -46,6 +46,19 @@ const paths = new Map(
 const setters = defs
   .flatMap((d) => d.playbooks ?? [])
   .filter((p) => p.stages?.some((s) => s.subjectStatus || s.onApproved));
+/** Every state a playbook's steps write, entered or reached. */
+const writes = setters.flatMap((p) =>
+  p.stages!.flatMap((stage) =>
+    [stage.subjectStatus, stage.onApproved].flatMap((value) =>
+      value ? [{ p, stage, value }] : []
+    )
+  )
+);
+const pathOf = (p: (typeof setters)[number]) =>
+  paths.get(p.subjectProfile?.profileSlug ?? "") ?? [];
+const isFinished = (p: (typeof setters)[number], key: string) =>
+  isTerminalLifecycleCategory(pathOf(p).find((o) => o.key === key)?.category);
+
 /** Those whose start writes: an ungated first stage with a state. */
 const starts = setters.flatMap((p) => {
   const first = p.stages![0]!;
@@ -70,7 +83,8 @@ describe("a run's start never moves its record backwards, for every playbook shi
     const to = options.findIndex((o) => o.key === value);
     expect(to, `${kind} has the state ${value}`).toBeGreaterThanOrEqual(0);
     const hold = (current: string | null) =>
-      birthHold({
+      subjectMoveHold({
+        moment: "start",
         stages: p.stages!,
         stageKey: first.key,
         value,
@@ -91,5 +105,53 @@ describe("a run's start never moves its record backwards, for every playbook shi
       )
         expect(hold(o.key), o.key).toBeNull();
     });
+  });
+});
+
+describe("a later step never takes a finished record out without a person's word, for every playbook shipped", () => {
+  it.each(setters.map((p) => ({ name: p.name, p })))("$name", ({ p }) => {
+    for (const w of writes.filter((x) => x.p === p))
+      for (const { key: current } of pathOf(p)) {
+        if (current === w.value) continue;
+        const hold = (personsWord: boolean) =>
+          subjectMoveHold({
+            moment: "step",
+            stages: p.stages!,
+            stageKey: w.stage.key,
+            value: w.value,
+            current,
+            options: pathOf(p),
+            personsWord,
+          });
+        const leaves = isFinished(p, current) && !isFinished(p, w.value);
+        expect(hold(false), `${current} to ${w.value}`).toBe(
+          leaves ? "subject_finished" : null
+        );
+        expect(hold(true), `${current} to ${w.value}`).toBeNull();
+      }
+  });
+
+  // The rework the catalog means: work that finished the record, then a person
+  // refuses it, and the step declares where it goes back to.
+  it("whoever takes a finished record back does it on a PERSON's refusal", () => {
+    const back = setters.flatMap((p) =>
+      p.stages!.flatMap((stage, i) => {
+        const to = p.stages!.find((s) => s.key === stage.onFail?.toStage);
+        const before = p.stages![i - 1];
+        const reached =
+          (before?.expectedOutputs ?? []).length > 0
+            ? before?.onApproved
+            : undefined;
+        return to?.subjectStatus &&
+          reached &&
+          isFinished(p, reached) &&
+          !isFinished(p, to.subjectStatus)
+          ? [{ name: p.name, gate: resolveStageGate(stage)?.kind }]
+          : [];
+      })
+    );
+    expect(back.map((b) => b.name)).toContain("Design to implementation");
+    // A check that sends a finished record back would be nobody's word.
+    expect(back.filter((b) => b.gate !== "human")).toEqual([]);
   });
 });
