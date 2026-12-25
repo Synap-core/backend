@@ -14,7 +14,7 @@ import {
  *
  * Outside the door file, an UPDATE (or upsert) is refused when its SET names
  * `status` OR cannot be read (a variable, a call, a computed key, a spread of
- * one). Inside the door file, a SET that names `status` must be in
+ * one, or a `.set` not chained on the update call). Inside the door file, a SET that names `status` must be in
  * `transitionStatus`.
  *
  * NOT covered: inside the door file, a `status` reaching a SET through a
@@ -82,6 +82,9 @@ function statusVerdict(w: TableWrite): Verdict {
     return w.op !== "delete" && /\bset\b[\s\S]*\bstatus\b/i.test(w.sql)
       ? "names"
       : "no";
+  // An update whose `.set` is not chained on the call (`const q =
+  // tx.update(T); await q.set({ status })`) has no readable values.
+  if (w.unreadableSet) return "unreadable";
   return worst(w.sets.map(verdictOf));
 }
 
@@ -142,6 +145,15 @@ describe("project_tracks.status has one writer: transitionStatus", () => {
     expect(
       red("db.execute(sql`UPDATE ${projectTracks} SET status = ${s}`);")
     ).toBe(true);
+    // A `.set` that is not chained on the update call cannot be read.
+    expect(
+      red(
+        `const q = tx.update(projectTracks);\nawait q.set({ status: s }).where(w);`
+      )
+    ).toBe(true);
+    expect(red(`const q = tx.update(projectTracks); await q.set(v);`)).toBe(
+      true
+    );
     // In the door file: only its one method may name it.
     expect(
       red(
