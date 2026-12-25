@@ -26863,7 +26863,8 @@ export interface NamedRecord {
 	/**
 	 *   ready        a run there can be about it;
 	 *   needs_role   it is here, and does not have the role yet;
-	 *   other_space  it is kept in another space, so a run there cannot use it.
+	 *   other_space  it is kept in another space and a run there cannot use it
+	 *                (`subjectReachInSpace`).
 	 */
 	fit: "needs_role" | "other_space" | "ready";
 	/** Not this name: the same one with other accents. Maybe somebody else. */
