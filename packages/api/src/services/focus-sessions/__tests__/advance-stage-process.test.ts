@@ -334,8 +334,9 @@ describe("advanceSessionStage — process hooks", () => {
       userId: "owner-1",
       stageWrite: "door" as const,
     };
-    await advanceSessionStage({ ...back, personRefused: true });
-    expect(h.writes[0]).toMatchObject({ pass: true, personsWord: true });
+    const word = { saidReopens: { from: "paid", to: "x", label: "Paid → X" } };
+    await advanceSessionStage({ ...back, personRefused: word });
+    expect(h.writes[0]).toMatchObject({ pass: true, personsWord: word });
 
     h.gates.push(passing);
     await advanceSessionStage(back);

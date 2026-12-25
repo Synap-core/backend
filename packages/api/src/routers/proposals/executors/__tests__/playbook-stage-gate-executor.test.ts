@@ -243,15 +243,19 @@ describe("approval writes the GATED stage's subject status", () => {
   it("names the stage LEFT, as the APPROVER, so its onApproved is reached first (D2)", async () => {
     sessionRow = { ...sessionRow, currentStage: "review" };
     const a = args();
-    (a.proposal.data as Record<string, unknown>).fromStage = "draft";
+    const reopens = { from: "paid", to: "overdue", label: "Paid → Overdue" };
+    Object.assign(a.proposal.data as Record<string, unknown>, {
+      fromStage: "draft",
+      reopens,
+    });
     await proposalExecRegistry.resolveExact(KEY)!.execute(a);
     expect(subjectWrites).toEqual([
       expect.objectContaining({
         gatedStage: "review",
         fromStage: "draft",
         userId: "human-1",
-        // Their yes to this very entry, a finished record included.
-        personsWord: true,
+        // Their yes, with what the request told them it reopens.
+        personsWord: { saidReopens: reopens },
       }),
     ]);
     // The approver is a PERSON: no agent attribution rides on the write, so a

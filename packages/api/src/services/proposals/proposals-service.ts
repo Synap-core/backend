@@ -440,6 +440,10 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   "capability.install": ["params"],
   delete: [],
   purge: [],
+  // A step's request: the step, and the finished record an answer reopens
+  // (`reopens`, `refusalReopens`), are what the person answers and what their
+  // answer is checked against. Nothing in it is the author's to change.
+  "playbook.stage_gate": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -501,6 +505,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
   purge:
     "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
+  "playbook.stage_gate":
+    "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
