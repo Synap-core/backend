@@ -12,15 +12,23 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { surfaceMock, recheckMock, evidenceMock, gradeMock, attestMock, queue } =
-  vi.hoisted(() => ({
-    surfaceMock: vi.fn(async (_id: unknown) => ({ filed: [], outputs: null })),
-    recheckMock: vi.fn(async (_p: unknown) => ({})),
-    evidenceMock: vi.fn(async (_p: unknown) => ({ satisfied: [] })),
-    gradeMock: vi.fn(async (_p: unknown) => ({})),
-    attestMock: vi.fn(async (_p: unknown) => ({ status: "attested" })),
-    queue: [] as unknown[][],
-  }));
+const {
+  surfaceMock,
+  cardMock,
+  recheckMock,
+  evidenceMock,
+  gradeMock,
+  attestMock,
+  queue,
+} = vi.hoisted(() => ({
+  surfaceMock: vi.fn(async (_id: unknown) => ({ filed: [], outputs: null })),
+  cardMock: vi.fn(async (..._p: unknown[]) => true),
+  recheckMock: vi.fn(async (_p: unknown) => ({})),
+  evidenceMock: vi.fn(async (_p: unknown) => ({ satisfied: [] })),
+  gradeMock: vi.fn(async (_p: unknown) => ({})),
+  attestMock: vi.fn(async (_p: unknown) => ({ status: "attested" })),
+  queue: [] as unknown[][],
+}));
 
 // PARTIAL mock: only `db` is replaced — see the total-mock ratchet tripwire.
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,6 +46,7 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     fileDeclaredGradeSlots: surfaceMock,
+    fileCriterionSlot: cardMock,
   })
 );
 vi.mock(
@@ -166,6 +175,7 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
   beforeEach(() => {
     for (const m of [
       surfaceMock,
+      cardMock,
       recheckMock,
       evidenceMock,
       gradeMock,
@@ -196,7 +206,30 @@ describe("the reactor re-checks what the answer named, never deciding for the pe
 
   it("a human criterion target: the grade card is surfaced", async () => {
     await run(answered({ unblocksTarget: { criterion: "contract-signed" } }));
+    // It names no output, so no card of it was declared: its own is filed.
+    expect(cardMock).toHaveBeenCalledWith(
+      SESSION,
+      expect.objectContaining({ key: "contract-signed" }),
+      expect.stringContaining("The contract is signed")
+    );
+    expect(surfaceMock).not.toHaveBeenCalled();
+  });
+
+  it("one declared on an output keeps its declared card", async () => {
+    queue.push([
+      {
+        ...SESSION_ROW,
+        criteria: [{ ...HUMAN_CRITERION, outputKey: "signed-contract" }],
+      },
+    ]);
+    await sessionUnblockNotifyReactor.handler(
+      answered({
+        unblocksTarget: { criterion: "contract-signed" },
+      }) as never,
+      {} as never
+    );
     expect(surfaceMock).toHaveBeenCalledWith(SESSION);
+    expect(cardMock).not.toHaveBeenCalled();
   });
 
   it("a machine criterion target: its own check runs again, as the owner", async () => {

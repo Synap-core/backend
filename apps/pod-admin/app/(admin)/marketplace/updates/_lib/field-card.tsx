@@ -30,6 +30,7 @@ import {
   fieldShape,
   resultOf,
   sameValue,
+  takesCatalog,
   valueText,
   type ChoiceId,
   type ChoiceOption,
@@ -84,10 +85,14 @@ export function FieldCard({
         <Readings field={field} shape={shape} choice={choice} edited={edited} />
       )}
 
-      {field.state === "updates" && (
-        <p className="text-[12.5px] text-foreground/65">{t("field.updates")}</p>
+      {(field.state === "updates" || field.saidNo) && (
+        <TakeIt
+          taken={takesCatalog(field, choice)}
+          disabled={disabled}
+          onTake={(on) => onChoose(on ? "catalog" : "mine")}
+        />
       )}
-      {field.state === "yours" && (
+      {field.state === "yours" && !field.saidNo && (
         <p className="text-[12.5px] text-foreground/65">{t("field.yours")}</p>
       )}
 
@@ -103,6 +108,38 @@ export function FieldCard({
         />
       )}
     </section>
+  );
+}
+
+/** One side changed it: a box, ticked unless a person said no to it before. */
+function TakeIt({
+  taken,
+  disabled,
+  onTake,
+}: {
+  taken: boolean;
+  disabled: boolean;
+  onTake: (on: boolean) => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <label className="flex w-fit items-start gap-2 type-caption text-foreground">
+      <input
+        type="checkbox"
+        className="mt-1"
+        checked={taken}
+        disabled={disabled}
+        onChange={(e) => onTake(e.target.checked)}
+      />
+      <span className="flex flex-col">
+        {t("field.take")}
+        {!taken && (
+          <span className="type-meta text-foreground/65">
+            {t("field.take.no")}
+          </span>
+        )}
+      </span>
+    </label>
   );
 }
 
@@ -209,7 +246,9 @@ function Readings({
     if (field.state === "updates" || field.state === "both") {
       all.push({ key: "catalog", before: base, after: desired });
     }
-    if (field.state === "yours" || field.state === "both") {
+    if (field.saidNo) {
+      all.push({ key: "catalog", before: live, after: desired });
+    } else if (field.state === "yours" || field.state === "both") {
       all.push({ key: "yours", before: base, after: live });
     }
     if (field.state === "both") {
@@ -217,7 +256,7 @@ function Readings({
       all.push({ key: "result", before: live, after: result });
     }
     return all;
-  }, [field.state, base, desired, live, result]);
+  }, [field.state, field.saidNo, base, desired, live, result]);
 
   const [active, setActive] = useState<ReadingKey>(
     readings[0]?.key ?? "catalog"

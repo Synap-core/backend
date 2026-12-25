@@ -288,6 +288,12 @@ export function openRequiredWork(args: {
     const label = typeof s.label === "string" && s.label ? s.label : key;
     if (!key && !label) return;
     if (!isDeliverableOutstanding(s)) return;
+    // A check's grade card IS that check, listed above: the person grades it
+    // after the session as before it, so it never holds the close. Known by the
+    // check it names (stamped by the pod), never by the kind an agent writes.
+    if (s.criterionKey && args.criteria.some((c) => c.key === s.criterionKey)) {
+      return;
+    }
     // Owed by the person: holds an agent's close (founder, 29 Oct), the
     // person-owned slot an outcome-with-`verify` folds into included.
     if (s.owner === "human") {

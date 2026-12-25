@@ -111,6 +111,7 @@ import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { bindSessionReactionEffect } from "../../reactions/bind-session-effect.js";
 import { bindProposalToStandingSession } from "../../proposals/proposal-session-binder.js";
+import { bindLegacyPendingProposals } from "../../proposals/bind-legacy-pending-proposals.js";
 import {
   openStandingAskSession,
   podCareSession,
@@ -311,5 +312,86 @@ describe("a proposal filed in a transaction with no Pod care yet", () => {
 
     // The next filing finds it and is bound at the insert.
     expect((await fileInTx()).sessionId).toBe(care!.id);
+  });
+});
+
+/**
+ * Negative controls: with the target branch of `bindLegacyPendingProposals`
+ * dropped, the session-target row lands in Pod care; with its `isNull` filter
+ * dropped, the already-bound row moves.
+ */
+describe("the backfill of pending proposals filed with no session", () => {
+  const TARGET = "55555555-5555-4555-8555-555555555555";
+  const row = (n: number) => `66666666-6666-4666-8666-66666666666${n}`;
+  const seed = (
+    id: string,
+    targetType: string,
+    targetId: string,
+    agent: string | null,
+    sessionId: string | null
+  ) =>
+    q(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, agent_user_id, session_id)
+       values ($1, $2, $3, 'update', '{"title":"v"}'::jsonb, 'pending', $4, $5, $6)`,
+      [id, targetType, targetId, USER, agent, sessionId]
+    );
+  const read = async (id: string) =>
+    (
+      await q<{ session_id: string | null; data: Record<string, unknown> }>(
+        `select session_id, data from proposals where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+
+  it("binds each through the live door, once, and leaves a bound row alone", async () => {
+    registerProposalSessionBinder(bindProposalToStandingSession);
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, metadata)
+       values ($1, $2, 'the work', 'active', '{}'::jsonb)`,
+      [TARGET, USER]
+    );
+    const entity = "44444444-4444-4444-8444-444444444444";
+    await seed(row(1), "focus_session", TARGET, AGENT, null);
+    await seed(row(2), "entity", entity, AGENT, null);
+    await seed(row(3), "entity", entity, null, null);
+    await seed(row(4), "entity", entity, null, TARGET);
+
+    // Batches of two: every row is reached.
+    expect(await bindLegacyPendingProposals(2)).toEqual({
+      scanned: 3,
+      keptTarget: 1,
+      bound: 2,
+      skipped: 0,
+      failed: 0,
+    });
+
+    const [care] = await careRows();
+    expect(await read(row(1))).toEqual({
+      session_id: TARGET,
+      data: { title: "v" },
+    });
+    expect(await read(row(2))).toEqual({
+      session_id: care!.id,
+      data: {
+        title: "v",
+        sessionSource: "derived",
+        sessionBoundBy: "agent-unsessioned",
+      },
+    });
+    expect(await read(row(3))).toEqual({
+      session_id: care!.id,
+      data: {
+        title: "v",
+        sessionSource: "derived",
+        sessionBoundBy: "system-scan",
+      },
+    });
+    expect(await read(row(4))).toEqual({
+      session_id: TARGET,
+      data: { title: "v" },
+    });
+
+    expect(await bindLegacyPendingProposals()).toMatchObject({ scanned: 0 });
+    expect(await careRows()).toHaveLength(1);
   });
 });

@@ -71,7 +71,6 @@ export const en = {
     "If you reject it, nothing is applied and {who} sees your reason.",
   // ── The ask ────────────────────────────────────────────────────────────
   "ask.showCurrent": "Show the current question",
-  "ask.alsoConfirms": "Your choice also confirms: {check}",
   "ask.movedOnBody": "It was answered, handed back, or the job ended.",
   "ask.claimedDone":
     "The AI says it did this after all. Check before you answer.",
@@ -223,7 +222,6 @@ export const fr: Catalog<typeof en> = {
   "refuse.proposalConsequence":
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
   "ask.showCurrent": "Voir la question actuelle",
-  "ask.alsoConfirms": "Votre choix confirme aussi : {check}",
   "ask.movedOnBody":
     "Elle a reçu une réponse, a été rendue, ou le travail s’est terminé.",
   "ask.claimedDone":

@@ -299,9 +299,18 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
     });
     if (!move) return;
     if (move.kind === "surface_grade") {
-      const { fileDeclaredGradeSlots } =
+      const { declaredGradeWhy, fileCriterionSlot, fileDeclaredGradeSlots } =
         await import("../services/focus-sessions/evaluations/record.js");
-      await fileDeclaredGradeSlots(sessionId);
+      const named = readCriteria(session.criteria).find(
+        (c) => c.key === move.criterionKey
+      );
+      // A grade declared on an output has its card from the start; a check that
+      // names no output had none at all, however it was asked for.
+      if (named && !named.outputKey) {
+        await fileCriterionSlot(sessionId, named, declaredGradeWhy(named));
+      } else {
+        await fileDeclaredGradeSlots(sessionId);
+      }
     } else if (move.kind === "recheck_criterion") {
       // Once per answer: a redelivered answer (the durable outbox delivers
       // at least once) must not spend the criterion's next attempt. Checked

@@ -51,7 +51,6 @@
  * the invariant), so that is a property of the system, not a hope.
  */
 
-import { withConfirmedChecks, type ConfirmedCheck } from "./person-check.js";
 import {
   db,
   focusSessions,
@@ -317,16 +316,17 @@ export interface OwedSlot {
    */
   laterUntil?: string;
   /**
-   * The person's own check that this choice also confirms (`person-check.ts`):
-   * the card says it before the tap. The needs-you lens only.
-   */
-  confirmsCheck?: ConfirmedCheck;
-  /**
    * A param slot's param (`ExpectedOutput.paramName`): what it asks the
    * person to set. Its cause is already on `askCause`; the name travels so a
    * surface hands the whole row to the card adapter (`askCardSlotOf`).
    */
   paramName?: string;
+  /**
+   * The slot's stored ask version (`ExpectedOutput.askVersion`): an answer
+   * sends it back so a revised question is refused. Absent when the slot has
+   * none, never defaulted.
+   */
+  askVersion?: number;
   /** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
   causeKey?: string;
   /**
@@ -588,6 +588,7 @@ export function projectOwedSlots(
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
       ...(slot.paramName ? { paramName: slot.paramName } : {}),
+      ...(slot.askVersion !== undefined ? { askVersion: slot.askVersion } : {}),
       ...causeOfAsk(slot),
       ...blockerOf(slot),
     });
@@ -829,7 +830,6 @@ export async function listOwedSlots(
     expectedOutputs: focusSessions.expectedOutputs,
     ...(params.needsYouLens
       ? {
-          criteria: focusSessions.criteria,
           isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
           startedAt: focusSessions.startedAt,
           turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
@@ -900,13 +900,7 @@ export async function listOwedSlots(
       blockedThings:
         params.needsYouLens === true && !params.withoutBlockedThings,
     });
-    return params.needsYouLens
-      ? withConfirmedChecks(
-          userId,
-          rows,
-          await withAskCounts(userId, rows, stamped)
-        )
-      : stamped;
+    return params.needsYouLens ? withAskCounts(userId, rows, stamped) : stamped;
   };
 
   // The needs-you rule reads whether the session blocks an open PR: one read

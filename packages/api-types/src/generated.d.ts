@@ -2936,6 +2936,7 @@ declare const AI_FAILURE_CODES: readonly [
 	"rate_limited",
 	"timeout",
 	"circuit_open",
+	"no_ai_service",
 	"entitlement_unavailable",
 	"upstream_error",
 	"bad_request",
@@ -17504,6 +17505,11 @@ export interface PackageUpdateList {
 	 */
 	spacesToName?: SpaceToName[];
 	/**
+	 * How many more items have a new version but are not this person's to
+	 * update: in a private space, or somebody's own. Only their number is told.
+	 */
+	waitingForOthers?: number;
+	/**
 	 * Every installed package with its verdict (`packageHasUpdate`), the ones
 	 * with no update included: what a reader lists as "up to date" or "can't
 	 * check" reads it here instead of comparing versions itself.
@@ -17615,6 +17621,11 @@ export interface PackageUpdateField {
 	merged?: string | null;
 	/** `both` text fields only: the two edits touch the same lines. */
 	overlap?: boolean;
+	/**
+	 * `yours` only: a person said no to the catalog's value, and the catalog
+	 * has the same since. Folded, still theirs to take.
+	 */
+	saidNo?: true;
 }
 /**
  * Something on the pod that calls a capability action an update removes or
@@ -17741,6 +17752,8 @@ export interface PackageUpdatePlan {
 	 * recommendation; a person decides.
 	 */
 	recommended?: Record<string, PackageUpdateChoiceName>;
+	/** As the list's: items of this package that are not this person's. */
+	waitingForOthers?: number;
 	counts: PackageFieldCounts;
 	needs: PackageUpdateNeeds;
 }
@@ -17764,8 +17777,9 @@ export interface PackageUpdateChange {
 }
 /**
  * The receipt of one package update — kept in the pod's event log as a
- * `package.updated` event. `source: 'automatic'` is the start-up pass applying
- * fields nobody edited (D3); `person` is an apply from a door.
+ * `package.updated` event. `person` is a yes from a door, and `appliedBy` who
+ * gave it; `automatic` is a renderer that updated by itself, or a start before
+ * 24 December 2026.
  */
 export interface PackageUpdateReceipt {
 	id: string;
@@ -17776,6 +17790,13 @@ export interface PackageUpdateReceipt {
 	toVersion: string | null;
 	appliedAt: string;
 	source: "automatic" | "person";
+	/** Who said yes. Null when nobody did (`automatic`). */
+	appliedBy: {
+		id: string;
+		name: string | null;
+	} | null;
+	/** Applied as one (a capability): no field to name, and no Undo. */
+	whole?: true;
 	changes: PackageUpdateChange[];
 	/** Undo refuses after this instant (D5: 30 days). */
 	undoUntil: string;
@@ -25465,7 +25486,7 @@ export interface StructureFailure {
 	failure?: unknown;
 	message?: string;
 }
-export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
+export type AiFailureClass = "access_suspended" | "account_inactive" | "account_quota" | "auth" | "bad_request" | "budget" | "cancelled" | "circuit" | "content_filter" | "context_length" | "credits_empty" | "entitlement_unavailable" | "invalid_response" | "no_service" | "not_entitled" | "plan_quota" | "quota" | "rate_limit" | "spend_limit" | "timeout" | "unknown" | "upstream";
 /**
  * A COMMITTED PARTIAL turn — the client-shaped verdict.
  *
@@ -30770,6 +30791,12 @@ export interface OwedSlot {
 	 * surface hands the whole row to the card adapter (`askCardSlotOf`).
 	 */
 	paramName?: string;
+	/**
+	 * The slot's stored ask version (`ExpectedOutput.askVersion`): an answer
+	 * sends it back so a revised question is refused. Absent when the slot has
+	 * none, never defaulted.
+	 */
+	askVersion?: number;
 	/** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
 	causeKey?: string;
 	/**
@@ -41755,6 +41782,12 @@ export interface SessionRoomAnswer {
 	sessionId: string | null;
 	cards: RoomCards;
 }
+/** What the caller of an evaluation is told about the criteria held. */
+export interface HeldGradeNotice {
+	criteria: string[];
+	reason: string;
+	next: string;
+}
 export interface CriterionRunOutcome {
 	key: string;
 	/** `recorded` wrote a row; `skipped` wrote nothing and says why. */
@@ -41769,6 +41802,8 @@ export interface CriterionRunOutcome {
 	 * holds the stage instead of sending the run back (`stage-gate.ts`).
 	 */
 	failureClass?: AiFailureClass;
+	/** With `failureClass`: the only AI judge here did the work itself. */
+	noOtherJudge?: true;
 }
 /** A near-goal open session in the same scope — a suggestion, never a block. */
 export interface SessionTwinCandidate {
@@ -44299,6 +44334,12 @@ export interface Signal {
 	 */
 	paramName?: string;
 	/**
+	 * The stored ask version of an `owed-slot` (`ExpectedOutput.askVersion`):
+	 * an answer sends it back, so a question revised since is refused
+	 * (`ask_revised`). Absent when the slot has none, and on every other kind.
+	 */
+	askVersion?: number;
+	/**
 	 * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
 	 * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
 	 * is then every ask this card stands for, itself and the ones merged into
@@ -44684,6 +44725,8 @@ export interface OwedSlotSignalInput {
 	laterUntil?: string;
 	/** A param slot's param, straight from `listOwedSlots`. */
 	paramName?: string;
+	/** The stored ask version, straight from `listOwedSlots`. */
+	askVersion?: number;
 	/** The ask's cause, straight from `listOwedSlots`. */
 	causeKey?: string;
 	/**
@@ -59895,6 +59938,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				notGraded?: HeldGradeNotice;
 				results: CriterionRunOutcome[];
 				resumed: boolean;
 				status: "evaluated";

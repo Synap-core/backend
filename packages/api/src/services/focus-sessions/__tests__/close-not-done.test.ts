@@ -66,6 +66,43 @@ describe("openRequiredWork", () => {
     expect(w.outcomes.map((o) => o.key)).toEqual(["tests"]);
   });
 
+  it("a check's grade card is that check: it waits on the person, never holds", () => {
+    const work = openRequiredWork({
+      criteria: [{ ...criterion, check: { kind: "human" } }],
+      latest: [],
+      agentMovable: new Set(),
+      expectedOutputs: [
+        {
+          key: "check-tests-pass",
+          kind: "criterion",
+          criterionKey: "tests-pass",
+          label: "Check: Tests pass",
+          owner: "human",
+          status: "pending",
+        },
+        {
+          key: "sign-off",
+          label: "Sign-off",
+          owner: "human",
+          status: "pending",
+        },
+        {
+          key: "disguised",
+          kind: "criterion",
+          label: "Send the contract",
+          owner: "human",
+          status: "pending",
+        },
+      ],
+    });
+    expect(work.waiting.criteria.map((c) => c.key)).toEqual(["tests-pass"]);
+    // What the person really owes still does, whatever kind an agent gave it.
+    expect(work.owedByPerson.map((o) => o.key)).toEqual([
+      "sign-off",
+      "disguised",
+    ]);
+  });
+
   it("a criterion checking the person's own slot waits on the person", () => {
     const w = openRequiredWork({
       criteria: [{ ...criterion, outputKey: "sign-off" }],

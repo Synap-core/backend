@@ -154,6 +154,8 @@ describe("member console", () => {
     "/welcome",
     // One space's update, for its owner: its doors refuse anyone else.
     "/workspaces/1/updates/crm",
+    // One package's update: its doors answer a member for their own items.
+    "/marketplace/updates/linear",
   ])("%s opens for any member", (path) => {
     expect(isMemberConsolePath(path)).toBe(true);
     expect(routeAccess(path)).toBe("signed-in");
@@ -186,10 +188,9 @@ describe("member console", () => {
     "/automations/1",
     "/members/x",
     "/workspacesx",
-    // The Marketplace's own pages that are not a package: Updates and its
-    // package pages stay admin (pod admin reads), and nothing deeper opens.
+    // The Marketplace's own page that is not a package, and nothing deeper.
     "/marketplace/updates",
-    "/marketplace/updates/linear",
+    "/marketplace/updates/linear/x",
     "/marketplace/linear/x",
     "/marketplacex",
     // Exact: nothing under Welcome opens until its reads are audited.

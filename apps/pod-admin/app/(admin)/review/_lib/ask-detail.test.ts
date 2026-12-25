@@ -109,7 +109,6 @@ describe("askSlotOf — which needs-you rows are answered here", () => {
       askerId: null,
       askCause: null,
       pendingRelay: null,
-      confirmsCheck: null,
       keptOwedAt: null,
       paramName: null,
     });
@@ -390,6 +389,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
       call: {
         sessionId: slot(ask).sessionId,
         expectedLabel: "Pick the hook",
+        askVersion: 1,
         value: { type: "confirm", confirmed: true },
         text: "ok",
         askFingerprint: askFingerprint(ask),
@@ -403,18 +403,6 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
       type: "chip",
       chip: choose.mode === "choose" ? choose.options[0] : null,
     });
-  });
-
-  it("choose: carries back the check the card said it also confirms; only then", () => {
-    const confirmsCheck = {
-      key: "chosen",
-      statement: "The person chose pass or fail.",
-    };
-    const draft = { type: "choose", key: "fail" } as const;
-    const said = answerCall({ ...slot(choose), confirmsCheck }, draft);
-    expect(said.ok && said.call.confirmsCheck).toEqual(confirmsCheck);
-    const silent = answerCall(slot(choose), draft);
-    expect(silent.ok && "confirmsCheck" in silent.call).toBe(false);
   });
 
   it("choose: an option it does not offer is refused", () => {
@@ -535,6 +523,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(built.ok && built.call).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       value: { type: "provide", ref: { kind: "connection", connectionId } },
       askFingerprint: askFingerprint(s.ask),
     });
@@ -759,13 +748,48 @@ describe("a relayed answer waiting for the tap", () => {
     expect(relayCall(s, "confirm")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       confirmRelayed: true,
     });
     expect(relayCall(s, "reject")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       rejectRelayed: true,
     });
+  });
+});
+
+describe("the ask version the person saw goes back with their answer", () => {
+  const signal = {
+    kind: "owed-slot",
+    title: "Ship it?",
+    target: { kind: "session", id: "11111111-1111-4111-8111-111111111111" },
+    ask: { mode: "confirm" } as Ask,
+    pendingRelay: null,
+  };
+  const yes = { type: "confirm", confirmed: true } as const;
+
+  it("2 → 2 on the answer and on both relay taps", () => {
+    const s = askSlotOf({ ...signal, askVersion: 2 })!;
+    const built = answerCall(s, yes);
+    expect(built.ok && built.call.askVersion).toBe(2);
+    expect(relayCall(s, "confirm").askVersion).toBe(2);
+    expect(relayCall(s, "reject").askVersion).toBe(2);
+  });
+
+  it("a never-revised slot (no stored version) sends 1, the version the pod reads", () => {
+    const s = askSlotOf(signal)!;
+    const built = answerCall(s, yes);
+    expect(built.ok).toBe(true);
+    expect(built.ok && built.call.askVersion).toBe(1);
+    expect(relayCall(s, "confirm").askVersion).toBe(1);
+  });
+
+  it("a revision that keeps the ask still reads as a changed question", () => {
+    const seen = slot(choose);
+    expect(askStaleness(seen, slot(choose, { askVersion: 2 }))).toBe("changed");
+    expect(askStaleness(seen, slot(choose, { askVersion: 1 }))).toBe("same");
   });
 });
 
@@ -790,6 +814,7 @@ describe("answerCall — Refuse, on every mode (founder D2, 16 Nov 2026)", () =>
         call: {
           sessionId: slot(ask).sessionId,
           expectedLabel: slot(ask).label,
+          askVersion: 1,
           value: { type: "declined", reason: "Not this sprint" },
           askFingerprint: askFingerprint(ask),
         },
