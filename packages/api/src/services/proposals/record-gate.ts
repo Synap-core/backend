@@ -38,28 +38,29 @@ import {
   entities,
   entityFacets,
   eq,
+  exists,
   getActingAgentUserId,
   getRequestGrant,
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  not,
   or,
+  podAdminWhere,
   proposals,
+  users,
   workspaceMembers,
-  workspaces,
   WORKSPACE_MEMBERSHIP_ROLE_CATEGORY,
   type SQL,
 } from "@synap/database";
-import {
-  POD_ADMIN_ROLES,
-  POD_ADMIN_SYSTEM_SLUG,
-} from "@synap-core/types/console";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   isSpaceWriteRole,
   SPACE_MANAGE_ROLES,
   SPACE_WRITE_ROLES,
 } from "@synap-core/types/workspaces";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { ownAgentsOf } from "../../access/session-visibility.js";
 import {
   homeSpaceInSpacesMemberWhere,
   roleInSpacesWhere,
@@ -87,7 +88,6 @@ export interface RecordRequestRow {
   isSet?: boolean;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_SQL =
   "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 
@@ -118,7 +118,7 @@ const CHANGES_A_RECORD: Readonly<Record<string, ReadonlySet<string>>> = {
 export function recordIdsNamed(row: RecordRequestRow): Set<string> {
   const ids = new Set<string>();
   const add = (value: string) => {
-    if (UUID.test(value)) ids.add(value.toLowerCase());
+    if (isUuid(value)) ids.add(value.toLowerCase());
   };
   if (row.targetId) add(row.targetId);
   const walk = (value: unknown): void => {
@@ -178,8 +178,7 @@ export async function recordGate<R extends RecordRequestRow>(
     ? entityReadVisibleWhere(userId)
     : or(
         entityReadVisibleWhere(userId),
-        drizzleSql`exists (select 1 from users oa where oa.id = ${entities.userId}
-          and oa.user_type = 'agent' and oa.created_by_user_id = ${userId})`
+        inArray(entities.userId, ownAgentsOf(userId))
       );
   const gate = await gateBy(
     rows,
@@ -218,7 +217,14 @@ async function ownHistory(
           eq(proposals.createdBy, userId),
           drizzleSql`${proposals.data} ->> 'sourceId' = ${userId}`
         ),
-        drizzleSql`not exists (select 1 from users au where au.id = ${userId} and au.user_type = 'agent')`
+        not(
+          exists(
+            db
+              .select({ id: users.id })
+              .from(users)
+              .where(and(eq(users.id, userId), eq(users.userType, "agent")))
+          )
+        )
       )
     );
   return new Set(rows.map((r) => r.id));
@@ -295,7 +301,7 @@ async function gateBy<R extends RecordRequestRow>(
     } else if (
       changesARecord(row) &&
       row.targetId &&
-      UUID.test(row.targetId) &&
+      isUuid(row.targetId) &&
       !exists.has(row.targetId.toLowerCase())
     ) {
       withheld.add(row);
@@ -423,6 +429,9 @@ function namedIdsSql(): SQL<unknown> {
 /** The payload an approval replays: nested under `data`, or flat on old rows. */
 const PAYLOAD = drizzleSql`(case when jsonb_typeof(${proposals.data} -> 'data') = 'object' then ${proposals.data} -> 'data' else ${proposals.data} end)`;
 const field = (key: string): SQL => drizzleSql`(${PAYLOAD} ->> ${key}::text)`;
+/** The id a field holds, or null: never a cast that fails, and the key's index is used. */
+const idField = (key: string): SQL =>
+  drizzleSql`(case when ${field(key)} ~ ${UUID_SQL} then ${field(key)}::uuid end)`;
 
 const roleList = (roles: readonly string[]): SQL =>
   drizzleSql.join(
@@ -452,7 +461,7 @@ function ownerCouldDoIt(person: SQL): SQL {
   const recordSpace = drizzleSql`e.workspace_id::text`;
   const facet = (extra: SQL) => drizzleSql`exists (
     select 1 from ${entityFacets} f
-    where f.id::text = ${field("facetId")} and f.entity_id = e.id
+    where f.id = ${idField("facetId")} and f.entity_id = e.id
       and f.deleted_at is null and ${extra})`;
   // `canWriteFacet`: its author, or a writer of its space (a shared role is
   // its author's); and the gate asks for a writer's seat in that space.
@@ -467,7 +476,7 @@ function ownerCouldDoIt(person: SQL): SQL {
     where rp.is_active and rp.workspace_id is not null
       and (rp.scope not in ('shared', 'system')
         or rp.role_category = ${WORKSPACE_MEMBERSHIP_ROLE_CATEGORY})
-      and (rp.id::text = ${field("profileId")}
+      and (rp.id = ${idField("profileId")}
         or (${field("profileId")} is null and rp.slug = ${field("profileSlug")}
           and rp.workspace_id::text in (${proposals.workspaceId}, coalesce(${field("workspaceId")}, ''))))
       and not ${writes(drizzleSql`rp.workspace_id::text`)})`;
@@ -560,10 +569,15 @@ export async function approverSeat(
   proposal: { id: string; workspaceId: string | null },
   userId: string
 ): Promise<{ workspaceId: string | null; workspaceRole: string }> {
-  if (!proposal.workspaceId || (await decidesAsRecordOwner(proposal, userId))) {
-    return { workspaceId: null, workspaceRole: "owner" };
-  }
+  const pod = { workspaceId: null, workspaceRole: "owner" };
+  if (!proposal.workspaceId) return pod;
   const seat = await getWorkspaceMembership(db, proposal.workspaceId, userId);
+  if (
+    !isSpaceWriteRole(seat?.role) &&
+    (await recordOwnerDecides([proposal.id], userId)).has(proposal.id)
+  ) {
+    return pod;
+  }
   if (!seat) {
     throw new TRPCError({ code: "FORBIDDEN", message: "No workspace access" });
   }
@@ -591,11 +605,7 @@ export async function stampDecidedAsRecordOwner(
 export function waitsWithNoOwnerForAdminWhere(userId: string): SQL {
   const owner = drizzleSql`e.user_id`;
   return drizzleSql`(${proposals.status} = 'pending'
-    and exists (
-      select 1 from ${workspaceMembers} am
-      join ${workspaces} aw on aw.id = am.workspace_id
-      where am.user_id = ${userId} and aw.system_slug = ${POD_ADMIN_SYSTEM_SLUG}
-        and aw.archived_at is null and am.role in (${roleList(POD_ADMIN_ROLES)}))
+    and ${podAdminWhere(userId)}
     and ${recordElsewhere(drizzleSql`(
       not exists (select 1 from pod_members pm where pm.user_id = ${owner} and pm.removed_at is null)
       or not ${ownerCouldDoIt(owner)})`)})`;

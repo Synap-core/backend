@@ -115,10 +115,12 @@ async function entityApproverCaller(
    * (`governanceProposalId`) `entities.update` reads, so its write-time retire
    * never ends the very proposal being approved.
    */
-  governanceProposalId?: string
+  governanceProposalId?: string,
+  /** Their role there, when the caller has just read it (`approverSeat`). */
+  knownRole?: string
 ): Promise<EntityApproverCaller> {
-  let workspaceRole = "owner";
-  if (workspaceId) {
+  let workspaceRole = knownRole ?? "owner";
+  if (workspaceId && !knownRole) {
     const membership = await getWorkspaceMembership(db, workspaceId, userId);
     if (!membership) {
       throw new TRPCError({
@@ -775,7 +777,8 @@ export function registerEntityExecutors(): void {
       const entityCaller = await entityApproverCaller(
         userId,
         seat.workspaceId,
-        input.proposalId
+        input.proposalId,
+        seat.workspaceRole
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same

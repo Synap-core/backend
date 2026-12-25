@@ -54,7 +54,13 @@
  * `get_proposal`), `proposals.groups`, Hub `listProposals`, MCP
  * `list_proposals`.
  */
-import { db, and, inArray, drizzleSql } from "@synap/database";
+import {
+  db,
+  and,
+  inArray,
+  drizzleSql,
+  UNDECIDED_PROPOSAL_STATUSES,
+} from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
@@ -374,7 +380,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
     data: redactData(
       row.data,
       kind,
-      row.status === "pending" || row.status === "approval_failed"
+      (UNDECIDED_PROPOSAL_STATUSES as readonly unknown[]).includes(row.status)
     ),
     ...("revisionHistory" in row
       ? { revisionHistory: redactHistory(row.revisionHistory) }

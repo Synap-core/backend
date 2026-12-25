@@ -346,6 +346,33 @@ export function pgliteWaitsDdl(): string {
 }
 
 /**
+ * What asking "may this person read the record a request names" reads
+ * (`services/proposals/record-gate.ts`): every door that lists, shows or
+ * decides requests asks it. Each table only if it is not there yet: run it
+ * AFTER the suite's own tables.
+ */
+const RECORD_RULE_TABLES: readonly PgTable[] = [
+  schema.entities,
+  schema.entityFacets,
+  schema.profiles,
+  schema.users,
+  schema.workspaces,
+  schema.workspaceMembers,
+  schema.podMembers,
+  schema.projects,
+  schema.projectMembers,
+  schema.relations,
+  schema.links,
+  schema.spaceAccess,
+];
+
+export function pgliteRecordRuleDdl(): string {
+  return RECORD_RULE_TABLES.map((t) =>
+    pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+  ).join("\n");
+}
+
+/**
  * EVERY table of `@synap/database/schema`, deduped by name. A test that stands
  * up a hand-picked few tables rots the day the code under test reads one more
  * (governance_rules, links, session_evaluations, … — 11 files went red that
