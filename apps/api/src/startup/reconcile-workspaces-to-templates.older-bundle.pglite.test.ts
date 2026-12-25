@@ -159,6 +159,7 @@ import {
 } from "../../../../packages/api/src/services/template-apply/start-left-as-is.js";
 import { appliedPackageVersion } from "../../../../packages/api/src/services/applied-package-version.js";
 import { reconcileWorkspaceFromDefinition } from "@synap/database";
+import { __forgetTemplateBodiesForTest } from "../../../../packages/api/src/services/capabilities/resolve-workspace-template.js";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
 const OWNER = randomUUID();
@@ -477,6 +478,9 @@ describe("a pod rolled back below the newest version's level", () => {
       expect(String(url)).toBe(`${CATALOG}/api/packages/crm/h-new`);
       return answer();
     });
+  // The resolver keeps an admitted body by (source, slug, version): the first
+  // test's answer would serve the second one's refusal.
+  beforeEach(() => __forgetTemplateBodiesForTest());
   afterEach(() => {
     vi.mocked(fetch).mockImplementation(
       async () => new Response("down", { status: 503 })
