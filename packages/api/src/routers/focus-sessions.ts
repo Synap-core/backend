@@ -339,6 +339,8 @@ const AnswerOutputInputSchema = z
     text: z.string().max(SLOT_ANSWER_TEXT_MAX).optional(),
     value: AskAnswerValueSchema.optional(),
     askFingerprint: z.string().min(1).max(64).optional(),
+    /** The `askVersion` of the card answered (absent there = 1). */
+    askVersion: z.number().int().positive().optional(),
     /**
      * A secret answer: `provideOptions`' `secret.grant.agentUserId`, the
      * agent the person was told will read it. No read for anyone else.
@@ -3940,6 +3942,7 @@ export const focusSessionsRouter = router({
         text: input.text,
         value: input.value,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
         expectedGranteeId: input.expectedGranteeId,
         secretUses: input.secretUses,
         confirmRelayed: input.confirmRelayed,

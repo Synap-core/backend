@@ -34,7 +34,7 @@ import { eq, focusSessions, getRequestApiKeyId } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
-import { isRetiredSlot, storedTwins } from "./slot-keys.js";
+import { deriveSlotKeys, isRetiredSlot, storedTwins } from "./slot-keys.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ASK_ACTION,
@@ -93,14 +93,20 @@ export function reposedIn(
   };
 }
 
-/** A posed ask's owed fact, and whether it re-posed an open question. */
-export type OwedAsk = OwedEvent & { repose: boolean };
+/**
+ * A posed ask's owed fact, whether it re-posed an open question, and whether a
+ * playbook declared it (no agent's question).
+ */
+export type OwedAsk = OwedEvent & { repose: boolean; playbook?: true };
 
-/** The ids of the owed asks that are NEW questions (a re-pose left out). Pure. */
+/**
+ * The ids of the owed asks that are NEW questions OF THE ACTING AGENT: what
+ * its day count adds. A re-pose is left out, and so is a playbook's ask. Pure.
+ */
 export function newQuestionIds(
-  owed: readonly (OwedEvent & { repose?: boolean })[]
+  owed: readonly (OwedEvent & { repose?: boolean; playbook?: boolean })[]
 ): string[] {
-  return owed.filter((o) => !o.repose).map((o) => o.id);
+  return owed.filter((o) => !o.repose && !o.playbook).map((o) => o.id);
 }
 
 /**
@@ -143,7 +149,12 @@ export function stampAskProvenance(
   const askCause = provenance.askCause ?? undefined;
   return after.map((o) => {
     if (!posedNow(o)) return o;
-    const { askedBy: _was, askCause: _wasCause, ...rest } = o;
+    const {
+      askedBy: _was,
+      askCause: _wasCause,
+      askVersion: _wasVersion,
+      ...rest
+    } = o;
     // RE-POSED while still owed, by an agent or the person: new words, same
     // question. Its provenance stays (who handed it to the person, or what
     // raised it) and its stakes never fall, so rewording another's question,
@@ -151,15 +162,22 @@ export function stampAskProvenance(
     // own (which its asker may withdraw at once, `isOwnAsk`). A system
     // producer re-posing (`askCause`) names its cause as before.
     const was = priorOf(o);
-    if (was && isOwedSlot(was, before) && !askCause) {
-      return keepCommitment(was, {
+    const reposed = was && isOwedSlot(was, before) ? was : undefined;
+    // A revised ask is its next version; a newly posed one starts over.
+    const version = reposed
+      ? { askVersion: (reposed.askVersion ?? 1) + 1 }
+      : {};
+    if (reposed && !askCause) {
+      return keepCommitment(reposed, {
         ...rest,
-        ...(was.askedBy ? { askedBy: was.askedBy } : {}),
-        ...(was.askCause ? { askCause: was.askCause } : {}),
+        ...version,
+        ...(reposed.askedBy ? { askedBy: reposed.askedBy } : {}),
+        ...(reposed.askCause ? { askCause: reposed.askCause } : {}),
       });
     }
     return {
       ...rest,
+      ...version,
       ...(askedBy ? { askedBy } : {}),
       ...(askCause ? { askCause } : {}),
     };
@@ -253,6 +271,33 @@ export function unblocksAdvisedMessage(labels: readonly string[]): string {
   return `${named}: you did not say what the person's answer unblocks, so they read "${ASK_UNBLOCKS_DEFAULT}". Next time add \`unblocks\` (one line: the next step, session or PR that waits on the answer, e.g. "the EU launch deploy").`;
 }
 
+/**
+ * `slots` with `askCause: playbook` on each person-owned typed ask among
+ * `declared` (matched by label): the method asked it, no agent did, and a
+ * reader of the slot alone can tell it is an ask. A slot that already names
+ * what raised it (an asker, a cause, a param, a grade) keeps that. Call it on
+ * the list AS WRITTEN: the merge strips a cause from a slot it reads as new.
+ */
+export function stampPlaybookAsks(
+  slots: readonly ExpectedOutput[],
+  declared: readonly ExpectedOutput[]
+): ExpectedOutput[] {
+  const labels = new Set(
+    declared.map((o) => normalizeExpectedLabel(o?.label)).filter(Boolean)
+  );
+  return slots.map((o) =>
+    o?.owner === "human" &&
+    o.ask &&
+    !o.askedBy &&
+    !o.askCause &&
+    !o.paramName &&
+    !o.criterionKey &&
+    labels.has(normalizeExpectedLabel(o.label))
+      ? { ...o, askCause: { kind: "playbook" as const } }
+      : o
+  );
+}
+
 /** The event payload for one posed ask. Pure. */
 export function slotAskedEventData(
   sessionId: string,
@@ -260,12 +305,15 @@ export function slotAskedEventData(
   askedByAgentUserId: string | null,
   repose = false,
   /** The key the agent asked through: an agent can hold several. */
-  askedByApiKeyId: string | null = null
+  askedByApiKeyId: string | null = null,
+  slotKey: string | null | undefined = slot.key
 ): Record<string, unknown> {
   return {
     ...(repose ? { repose: true } : {}),
     sessionId,
     expectedLabel: slot.label,
+    // What a consumer narrows to: a label can be renamed, a key cannot.
+    ...(slotKey ? { slotKey } : {}),
     kind: slot.kind,
     blockedReason: slot.blockedReason ?? null,
     why: slot.why ?? null,
@@ -276,6 +324,10 @@ export function slotAskedEventData(
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }
+
+/** {@link oweSlotsAsked}'s `askerOf` for a birth: the stamp on the slot. */
+export const askerOnSlot = (slot: ExpectedOutput): string | null =>
+  slot.askedBy ?? null;
 
 /**
  * One `focus_session.slot_asked` fact per newly posed ask, OWED in `tx`: the
@@ -292,6 +344,11 @@ export async function oweSlotsAsked(
     before: readonly ExpectedOutput[];
     after: readonly ExpectedOutput[];
     agentUserId?: string | null;
+    /**
+     * Who asked EACH slot, in place of `agentUserId`: a birth files an agent's
+     * own declarations beside a playbook's, which no agent asked.
+     */
+    askerOf?: (slot: ExpectedOutput) => string | null | undefined;
   }
 ): Promise<OwedAsk[]> {
   const asked = newlyAskedSlots(p.before, p.after);
@@ -303,10 +360,17 @@ export async function oweSlotsAsked(
     .where(eq(focusSessions.id, p.sessionId))
     .limit(1);
   const owed: OwedAsk[] = [];
+  const keys = deriveSlotKeys(p.after);
   for (const slot of asked) {
     const repose = reposed(slot);
+    const agentUserId = (p.askerOf ? p.askerOf(slot) : p.agentUserId) ?? null;
+    // A playbook's ask is nobody's: the fact names no asker, so neither the
+    // day cap nor `work.asks_per_day` counts it against the agent that wrote
+    // this wording. The event's actor stays that agent.
+    const playbook = slot.askCause?.kind === "playbook";
     owed.push({
       repose,
+      ...(playbook ? { playbook } : {}),
       ...(await oweEvent(tx, {
         subjectType: FOCUS_SESSION_SUBJECT_TYPE,
         action: FOCUS_SESSION_SLOT_ASK_ACTION,
@@ -314,14 +378,15 @@ export async function oweSlotsAsked(
         userId: p.userId,
         workspaceId: row?.workspaceId ?? null,
         sessionId: p.sessionId,
-        agentUserId: p.agentUserId ?? null,
-        source: p.agentUserId ? "intelligence" : "api",
+        agentUserId,
+        source: agentUserId ? "intelligence" : "api",
         data: slotAskedEventData(
           p.sessionId,
           slot,
-          p.agentUserId ?? null,
+          playbook ? null : agentUserId,
           repose,
-          p.agentUserId ? (getRequestApiKeyId() ?? null) : null
+          agentUserId ? (getRequestApiKeyId() ?? null) : null,
+          keys[p.after.indexOf(slot)]
         ),
         delivery: "full",
       })),

@@ -96,6 +96,8 @@ const DOORS = [
   // A proposal's late session: the insert door's own second step, which
   // writes only a row still marked and unbound.
   "bindPendingProposalSession",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

@@ -82,6 +82,8 @@ const EFFECT_TARGET: Record<
   settle_merged_asks: null,
   // Files a proposal in a session; it moves no status.
   bind_session: null,
+  // The room's cards; no status.
+  converge_asks: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */

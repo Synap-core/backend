@@ -552,7 +552,7 @@ describe("where the records land, per connection and kind", () => {
       (e: unknown) => e
     );
     expect(err).toBeInstanceOf(SyncReadError);
-    expect((err as SyncReadError).failure.errorClass).toBe("conflict");
+    expect((err as SyncReadError).failure.errorClass).toBe("space_choice");
     expect((err as SyncReadError).message).toContain("choose the space");
     await expect(handler.fetchPage(podWide(), INITIAL)).rejects.toThrow(
       "choose the space"

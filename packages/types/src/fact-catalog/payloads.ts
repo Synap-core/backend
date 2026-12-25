@@ -313,6 +313,7 @@ export const SessionUpdatedPayload = z.looseObject({
 export const SlotAskedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string(),
+  slotKey: z.string().optional(),
   kind: z.string().nullable().optional(),
   blockedReason: z.string().nullable(),
   why: z.string().nullable(),

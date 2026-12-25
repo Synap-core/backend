@@ -180,6 +180,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "passes what you did on to the other sessions that asked for it";
     case "bind_session":
       return "is filed in your Pod care session, if it has no session yet";
+    case "converge_asks":
+      return "has its questions shown and kept current in its room";
   }
 }
 

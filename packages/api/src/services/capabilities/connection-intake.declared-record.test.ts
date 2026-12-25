@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   records: new Map<string, { state: object; intake?: unknown }>(),
   toolWorkspace: null as string | null,
   executeCapability: vi.fn(),
+  setKindIntake: vi.fn(),
+  setKindLandingSpace: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -57,6 +59,8 @@ vi.mock("./capability-nango-sync.js", () => ({
 vi.mock("../event-sync/sync-state-store.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readConnectionSync: vi.fn(async () => h.records),
+  setKindIntake: h.setKindIntake,
+  setKindLandingSpace: h.setKindLandingSpace,
 }));
 
 vi.mock("./execute-capability.js", () => ({
@@ -66,6 +70,8 @@ vi.mock("./execute-capability.js", () => ({
 import {
   dryRunConnectionIntake,
   readConnectionIntake,
+  setConnectionIntakeRules,
+  setConnectionLandingSpace,
 } from "./connection-intake.js";
 import { recordKindLookup } from "../event-sync/declared-record-kinds.js";
 
@@ -95,6 +101,7 @@ const PROPS = [
 const lookup = vi.fn();
 const canWrite = vi.fn();
 const writableSpaces = vi.fn();
+const spaceNames = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -133,6 +140,16 @@ beforeEach(() => {
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = canWrite;
   recordKindLookup.writableSpaces = writableSpaces;
+  spaceNames.mockReset();
+  spaceNames.mockImplementation(
+    async (ids: string[]) =>
+      new Map(ids.map((id) => [id, id === SPACE_A ? "Alpha" : "Beta"]))
+  );
+  recordKindLookup.spaceNames = spaceNames;
+  h.setKindIntake.mockReset();
+  h.setKindIntake.mockResolvedValue(true);
+  h.setKindLandingSpace.mockReset();
+  h.setKindLandingSpace.mockResolvedValue(true);
 });
 
 describe("a declared record kind in the intake doors", () => {
@@ -196,7 +213,229 @@ describe("a declared record kind in the intake doors", () => {
         connectionId: "conn-1",
         kind: KEY,
       })
-    ).rejects.toMatchObject({ failure: { errorClass: "conflict" } });
+    ).rejects.toMatchObject({ failure: { errorClass: "space_choice" } });
     expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+});
+
+const NAME_A = { id: SPACE_A, name: "Alpha" };
+const NAME_B = { id: SPACE_B, name: "Beta" };
+
+async function landingOf(): Promise<unknown> {
+  const read = await readConnectionIntake({
+    userId: "u1",
+    connectionId: "conn-1",
+  });
+  if (!read.ok) throw new Error("not read");
+  return read.kinds.find((k) => k.kind === KEY)?.landing;
+}
+
+describe("connectors.intakeRules: where a declared kind lands", () => {
+  it("carries the connection's own id", async () => {
+    const read = await readConnectionIntake({
+      userId: "u1",
+      connectionId: "conn-1",
+    });
+    expect(read).toMatchObject({ ok: true, connectionId: "conn-1" });
+  });
+
+  it("one space has the kind and none was chosen: resolved there, not chosen", async () => {
+    expect(await landingOf()).toEqual({
+      spaceId: SPACE_A,
+      chosen: false,
+      candidates: [NAME_A],
+      state: "resolved",
+    });
+  });
+
+  it("several spaces fit: choose, with every candidate named", async () => {
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    expect(await landingOf()).toEqual({
+      spaceId: null,
+      chosen: false,
+      candidates: [NAME_A, NAME_B],
+      state: "choose",
+    });
+  });
+
+  it("no space the owner can write has the kind: none", async () => {
+    lookup.mockResolvedValue(null);
+    expect(await landingOf()).toEqual({
+      spaceId: null,
+      chosen: false,
+      candidates: [],
+      state: "none",
+    });
+  });
+
+  it("a pod-level kind: resolved with no space", async () => {
+    lookup.mockResolvedValue(PROPS);
+    expect(await landingOf()).toMatchObject({
+      spaceId: null,
+      chosen: false,
+      state: "resolved",
+    });
+  });
+
+  it("the space the person chose: resolved, chosen, the others still offered", async () => {
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    h.records = new Map([[KEY, { state: {}, intake: { space: SPACE_B } }]]);
+    expect(await landingOf()).toEqual({
+      spaceId: SPACE_B,
+      chosen: true,
+      candidates: [NAME_A, NAME_B],
+      state: "resolved",
+    });
+  });
+
+  it("the tool row's space settles it when nothing was chosen", async () => {
+    h.toolWorkspace = SPACE_B;
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    expect(await landingOf()).toMatchObject({
+      spaceId: SPACE_B,
+      chosen: false,
+      state: "resolved",
+    });
+  });
+
+  it("a chosen space the owner can no longer write in is not resolved: choose again", async () => {
+    h.records = new Map([[KEY, { state: {}, intake: { space: SPACE_B } }]]);
+    canWrite.mockImplementation(async (_u: string, space: string) => {
+      return space !== SPACE_B;
+    });
+    expect(await landingOf()).toEqual({
+      spaceId: SPACE_B,
+      chosen: true,
+      candidates: [NAME_A],
+      state: "choose",
+    });
+  });
+
+  it("a chosen space that lost the kind is not resolved: choose again", async () => {
+    h.records = new Map([[KEY, { state: {}, intake: { space: SPACE_B } }]]);
+    lookup.mockImplementation(async (_k: string, space: string | null) =>
+      space === SPACE_A ? PROPS : null
+    );
+    expect(await landingOf()).toEqual({
+      spaceId: SPACE_B,
+      chosen: true,
+      candidates: [NAME_A],
+      state: "choose",
+    });
+  });
+
+  it("a chosen space that cannot take it and nowhere else can: none", async () => {
+    h.records = new Map([[KEY, { state: {}, intake: { space: SPACE_B } }]]);
+    canWrite.mockResolvedValue(false);
+    writableSpaces.mockResolvedValue([]);
+    expect(await landingOf()).toMatchObject({
+      spaceId: SPACE_B,
+      chosen: true,
+      candidates: [],
+      state: "none",
+    });
+  });
+
+  it("a failed lookup fails the read; it never reads as none", async () => {
+    lookup.mockRejectedValue(new Error("db down"));
+    await expect(
+      readConnectionIntake({ userId: "u1", connectionId: "conn-1" })
+    ).rejects.toThrow("db down");
+  });
+
+  it("another user's connection is not found", async () => {
+    await expect(
+      readConnectionIntake({ userId: "u2", connectionId: "conn-1" })
+    ).resolves.toMatchObject({ ok: false, reason: "not_found" });
+  });
+});
+
+describe("connectors.setLandingSpace", () => {
+  const set = (
+    over: Partial<Parameters<typeof setConnectionLandingSpace>[0]> = {}
+  ) =>
+    setConnectionLandingSpace({
+      userId: "u1",
+      connectionId: "conn-1",
+      kind: KEY,
+      spaceId: SPACE_B,
+      ...over,
+    });
+  const KEYED = { toolId: "tool-1", kind: KEY, connectionId: "conn-1" };
+
+  it("stores the choice on this connection's record for the kind", async () => {
+    await expect(set()).resolves.toEqual({
+      ok: true,
+      kind: KEY,
+      spaceId: SPACE_B,
+    });
+    expect(h.setKindLandingSpace).toHaveBeenCalledWith(KEYED, SPACE_B);
+    expect(canWrite).toHaveBeenCalledWith("u1", SPACE_B);
+    expect(lookup).toHaveBeenCalledWith("track", SPACE_B, "u1");
+  });
+
+  it("null clears the choice, with no space check", async () => {
+    await expect(set({ spaceId: null })).resolves.toEqual({
+      ok: true,
+      kind: KEY,
+      spaceId: null,
+    });
+    expect(h.setKindLandingSpace).toHaveBeenCalledWith(KEYED, null);
+    expect(canWrite).not.toHaveBeenCalled();
+  });
+
+  it("refuses a key the row does not declare", async () => {
+    for (const kind of ["record.album", "track", "email.thread", "record."]) {
+      await expect(set({ kind })).resolves.toMatchObject({
+        ok: false,
+        reason: "unknown_kind",
+      });
+    }
+    expect(h.setKindLandingSpace).not.toHaveBeenCalled();
+  });
+
+  it("refuses a space the owner cannot write in", async () => {
+    canWrite.mockResolvedValue(false);
+    await expect(set()).resolves.toMatchObject({
+      ok: false,
+      reason: "space_not_writable",
+    });
+    expect(h.setKindLandingSpace).not.toHaveBeenCalled();
+  });
+
+  it("refuses a space that lacks the kind", async () => {
+    lookup.mockResolvedValue(null);
+    await expect(set()).resolves.toMatchObject({
+      ok: false,
+      reason: "kind_not_in_space",
+    });
+    expect(h.setKindLandingSpace).not.toHaveBeenCalled();
+  });
+
+  it("refuses another user's connection, and writes nothing", async () => {
+    await expect(set({ userId: "u2" })).resolves.toMatchObject({
+      ok: false,
+      reason: "not_found",
+    });
+    expect(h.setKindLandingSpace).not.toHaveBeenCalled();
+  });
+
+  it("answers not found when the store has no such tool row", async () => {
+    h.setKindLandingSpace.mockResolvedValue(false);
+    await expect(set()).resolves.toMatchObject({
+      ok: false,
+      reason: "not_found",
+    });
+  });
+
+  it("setIntakeRules sends no space, so the stored one stays (the store keeps it)", async () => {
+    await setConnectionIntakeRules({
+      userId: "u1",
+      connectionId: "conn-1",
+      kind: KEY,
+      exclude: [],
+    });
+    expect(h.setKindIntake).toHaveBeenCalledTimes(1);
+    expect(h.setKindIntake.mock.calls[0]![1]).toStrictEqual({ exclude: [] });
   });
 });

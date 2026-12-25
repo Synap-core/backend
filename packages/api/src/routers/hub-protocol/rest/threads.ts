@@ -23,6 +23,7 @@ import { sessionContextStampRefusal } from "../../../services/focus-sessions/ses
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
+  type RoomPostSlotRef,
 } from "../../../services/messaging/room-post-kind.js";
 import {
   SESSION_POST_META_KEY,
@@ -1339,6 +1340,7 @@ export function registerThreadsRoutes(app: HubHono): void {
         return c.json({ error: anchorGate.error }, anchorGate.status);
       }
 
+      let slotRef: RoomPostSlotRef | undefined;
       // An AGENT's question about a slot is refused BEFORE the insert when the
       // slot cannot take it — undeclared or a room of no session: the same
       // check and wording as the MCP post door (`postChannelMessage`). What
@@ -1350,16 +1352,15 @@ export function registerThreadsRoutes(app: HubHono): void {
         body.cause === undefined &&
         body.kind === "question"
       ) {
-        const refusal = roomQuestionSlotRefusal(
-          await checkRoomQuestionSlot({
-            channelId: threadId,
-            slotLabel: body.slotLabel,
-            userId,
-            agentUserId: c.get("agentUserId") as string | undefined,
-            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
-          }),
-          body.slotLabel
-        );
+        const check = await checkRoomQuestionSlot({
+          channelId: threadId,
+          slotLabel: body.slotLabel,
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
+        });
+        if (check.status === "ok") slotRef = check.slotRef;
+        const refusal = roomQuestionSlotRefusal(check, body.slotLabel);
         if (refusal) return c.json({ error: refusal }, 400);
       }
 
@@ -1469,7 +1470,12 @@ export function registerThreadsRoutes(app: HubHono): void {
         const postMetadata = ctxAgentUserId
           ? {
               ...(clientMetadata ?? {}),
-              [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
+              [ROOM_POST_META_KEY]: roomPostMeta(
+                body.kind,
+                body.slotLabel,
+                undefined,
+                slotRef
+              ),
               ...(sessionPost
                 ? { [SESSION_POST_META_KEY]: sessionPost.meta }
                 : {}),

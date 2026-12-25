@@ -3824,6 +3824,8 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   answered_elsewhere: "Answered elsewhere",
   /** Dropped on purpose: a lapsed question whose default is to drop it, or dropped by the person. */
   dropped: "Dropped",
+  /** Replaced by a newer question on the same matter. */
+  superseded: "Replaced",
 };
 
 /** The human label for a retired reason; unknown values humanize, never leak. */
