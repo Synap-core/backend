@@ -439,6 +439,24 @@ export function describeWaiting(w: WaitingAtClose): string | null {
 }
 
 /**
+ * What becomes of a check left without a grade. An agent closed five sessions
+ * saying "the remaining criteria are judged afterwards" (25 Dec 2026): nobody
+ * was going to. After the close the pod grades by itself only a run it worked
+ * itself (`grade-ended-run.ts`).
+ */
+export const NOT_GRADED_LATER =
+  "a check with no grade is not graded after the close: the pod does that only for a run it worked itself, so on any other session only you (synap_evaluate_session) or the person can grade it";
+
+/** The required criteria closed with no grade at all. */
+export function ungradedAtClose(
+  work: Pick<NotDoneAtClose, "criteria">
+): string[] {
+  return work.criteria
+    .filter((c) => c.verdict === "unmeasured")
+    .map((c) => c.key);
+}
+
+/**
  * The refusal. The sentence carries the whole list, so a door that only
  * forwards `message` still tells the agent exactly what is left and how out.
  * Every way out it names works on exactly the items it lists.
@@ -458,7 +476,8 @@ export function notDoneAtCloseError(
         .join("; ")}`
     );
     ways.push(
-      "grade each criterion with synap_evaluate_session and its real evidence"
+      "grade each criterion with synap_evaluate_session and its real evidence" +
+        (ungradedAtClose(work).length > 0 ? ` (${NOT_GRADED_LATER})` : "")
     );
   }
   if (work.outcomes.length > 0) {

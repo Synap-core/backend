@@ -364,11 +364,10 @@ export function CriterionGrade({
   // Only once the read says no ask of it waits: one set of buttons, never two.
   if (!row && held && signals.data)
     return (
-      <CriterionVerdict
+      <HeldGradeDoor
         sessionId={sessionId}
         criterionKey={criterionKey}
-        again={held === "stopped"}
-        onSettled={() => {}}
+        stopped={held === "stopped"}
       />
     );
   if (!row || row.detail?.kind !== "ask") return null;
@@ -379,6 +378,38 @@ export function CriterionGrade({
       key={`${row.detail.sessionId}:${row.detail.label}`}
       slot={row.detail.slot}
       onSettled={() => setAnsweredAt(Date.now())}
+    />
+  );
+}
+
+/** Folded at rest: several checks can wait at once, and none is owed. */
+function HeldGradeDoor({
+  sessionId,
+  criterionKey,
+  stopped,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  stopped: boolean;
+}) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={`${DOOR} self-start`}
+      >
+        {t(stopped ? "act.grade.openStopped" : "act.grade.open")}
+      </button>
+    );
+  return (
+    <CriterionVerdict
+      sessionId={sessionId}
+      criterionKey={criterionKey}
+      again={stopped}
+      onSettled={() => setOpen(false)}
     />
   );
 }
@@ -754,7 +785,7 @@ function RoomReply({
  * that records it as final and discharges the escalation slot. Never the
  * answer door: that would mark the slot done while the verdict never moved.
  */
-function CriterionVerdict({
+export function CriterionVerdict({
   sessionId,
   criterionKey,
   again = false,

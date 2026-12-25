@@ -125,6 +125,8 @@ import {
   hasWaiting,
   loadOpenRequiredWork,
   notDoneAtCloseError,
+  NOT_GRADED_LATER,
+  ungradedAtClose,
   type ClosedNotDoneRecord,
   type WaitingAtClose,
 } from "./close-not-done.js";
@@ -848,6 +850,12 @@ export async function completeFocusSession(
     warnings.push(
       `Closed with required work still open (${closedNotDoneItems(closedNotDone)}), for the reason you gave: "${closedNotDone.reason}".`
     );
+    const ungraded = ungradedAtClose(closedNotDone);
+    if (ungraded.length > 0) {
+      warnings.push(
+        `Not graded: ${ungraded.join(", ")}. Do not say they will be: ${NOT_GRADED_LATER}.`
+      );
+    }
   }
   const waitingLine = waitingAtClose ? describeWaiting(waitingAtClose) : null;
   if (waitingLine) warnings.push(waitingLine);
@@ -1202,7 +1210,11 @@ export async function completeFocusSession(
         await import("../messaging/post-message.js");
       await postChannelMessage({
         channelId: updated.channelId,
-        content: `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}`,
+        content: `Closed with required work still open (${closedNotDoneItems(closedNotDone)}). The agent's reason: ${closedNotDone.reason}${
+          ungradedAtClose(closedNotDone).length > 0
+            ? `\nNot graded: ${ungradedAtClose(closedNotDone).join(", ")}.`
+            : ""
+        }`,
         role: "system",
         triggerAI: false,
         userId: params.userId,

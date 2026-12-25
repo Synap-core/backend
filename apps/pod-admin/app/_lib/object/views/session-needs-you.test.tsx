@@ -431,6 +431,7 @@ vi.mock("../../../../lib/trpc", () => {
 
 import {
   CriterionGrade,
+  CriterionVerdict,
   criterionGradeSignals,
   NeedsYouSection,
   ProposedChangesSection,
@@ -988,17 +989,39 @@ describe("A criterion's grade — once, in the rail", () => {
     }
   });
 
-  it("a check the AI could not grade offers the owner's own grade, with no ask filed", () => {
+  it("a check the AI could not grade offers the owner's own grade, folded, with no ask filed", () => {
     seen.signals = [owedHere];
-    render(
-      <CriterionGrade sessionId={SESSION_ID} criterionKey="audit" held="ai" />
-    );
-    expect(buttons.map((b) => b.children)).toEqual([
-      "Pass",
-      "Fail",
-      "Add a note",
-    ]);
-    calls.length = 0;
+    const at = (held: "ai" | "stopped") =>
+      text(
+        render(
+          <CriterionGrade
+            sessionId={SESSION_ID}
+            criterionKey="audit"
+            held={held}
+          />
+        )
+      );
+    expect(at("ai")).toBe("Grade it yourself");
+    expect(at("stopped")).toBe("Grade it, or have it graded again");
+    // At rest: one control a check, never three.
+    expect(buttons).toEqual([]);
+  });
+
+  it("opened, it grades by hand; once the pod stopped trying, it can be graded again", () => {
+    const open = (again: boolean) => {
+      buttons.length = 0;
+      render(
+        <CriterionVerdict
+          sessionId={SESSION_ID}
+          criterionKey="audit"
+          again={again}
+          onSettled={() => {}}
+        />
+      );
+      calls.length = 0;
+      return buttons.map((b) => b.children);
+    };
+    expect(open(false)).toEqual(["Pass", "Fail", "Add a note"]);
     buttons.find((b) => b.children === "Pass")!.onPress!();
     expect(calls).toEqual([
       [
@@ -1006,18 +1029,7 @@ describe("A criterion's grade — once, in the rail", () => {
         { sessionId: SESSION_ID, criterionKey: "audit", verdict: "pass" },
       ],
     ]);
-  });
-
-  it("once the pod stopped trying, the owner can have it graded again", () => {
-    seen.signals = [];
-    render(
-      <CriterionGrade
-        sessionId={SESSION_ID}
-        criterionKey="audit"
-        held="stopped"
-      />
-    );
-    calls.length = 0;
+    expect(open(true)).toContain("Have it graded again");
     buttons.find((b) => b.children === "Have it graded again")!.onPress!();
     expect(calls).toEqual([
       ["focusSessions.evaluate", { sessionId: SESSION_ID }],
