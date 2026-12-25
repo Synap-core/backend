@@ -688,12 +688,15 @@ jobs:
   # 2026-10-28 every packages/api file and every other package has a shard from
   # a committed plan balanced by measured time (scripts/ci/shard-plan.json; see
   # scripts/test-ratchet-shards.mjs); the root tripwires run in shard 1.
+  # Test step 60 min, job 75 (2026-12-23; were 45 and 60): on the 4-shard plan
+  # shard 1's Test step took 41.5 min on a PR and passed 45 in the queue (run
+  # 51276061410), with no test red. Setup and upload take up to ~15 more.
   full-suite-shard:
     name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       # Merge queue only: a shard with a certain red (the step after the
       # upload) fails, GitHub cancels the sibling shards at once and the judge
@@ -763,7 +766,7 @@ jobs:
           path: ${{ runner.temp }}/selection
 
       - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
@@ -873,7 +876,7 @@ jobs:
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -926,7 +929,7 @@ jobs:
           path: ${{ runner.temp }}/selection
 
       - name: Test (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }})
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: node scripts/test-ratchet.mjs --shard=${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 4 }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
