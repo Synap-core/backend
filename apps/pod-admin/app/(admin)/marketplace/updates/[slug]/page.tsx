@@ -23,13 +23,7 @@ import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import {
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
