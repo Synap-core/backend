@@ -1968,27 +1968,8 @@ export async function putBackBuiltInTool(name: string): Promise<boolean> {
     );
     await ensureSynapCoreCapability();
     if ((await absentBuiltInVerbs([name])).length === 0) {
-      // The seed reports nothing: it may have stopped before it switched it on.
-      await db
-        .update(skills)
-        .set({ approved: true })
-        .where(
-          and(
-            isNull(skills.workspaceId),
-            eq(skills.name, name),
-            eq(skills.approved, false)
-          )
-        )
-        .catch((err: unknown) => {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: `The built-in tool "${name}" is back, but not switched on. Switch it on from its page.`,
-            cause: err,
-          });
-        });
       return true;
     }
-    await db.transaction((tx) => noteBuiltInRemoved(tx, name));
     // Not a server fault's code: a person would read a masked sentence.
     throw new TRPCError({
       code: "CONFLICT",

@@ -665,7 +665,6 @@ export const SENSITIVE_ACTIONS = {
   "installations.request": "setup",
   // A removed built-in tool made again, switched on: like turning one on
   // (`skill` above), but there is no row to name yet.
-  "capabilities.putBackBuiltIn": "setup",
   // A secret's value, shown to the session.
   "secretsVault.reveal": "setup",
   // An agent's role, capabilities and whether its writes need a proposal.
@@ -759,7 +758,6 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "machines.addAgent": { action: "add", objectKind: "agent" },
   "installations.request": { action: "install", objectKind: "installation" },
-  "capabilities.putBackBuiltIn": { action: "restore", objectKind: "skill" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },
   "agentUsers.create": { action: "create", objectKind: "agent" },
   "agentUsers.update": { action: "update", objectKind: "agent" },
