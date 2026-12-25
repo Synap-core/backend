@@ -184,7 +184,8 @@ const as = async (userId: string) =>
     db: await h.init(),
     authenticated: true,
     userId,
-    workspaceId: CRM,
+    // The door refuses a space one is not in: they ask from no space.
+    workspaceId: userId === OUTSIDER ? null : CRM,
   } as never);
 const rows = async () => ({
   facets: (
