@@ -81,7 +81,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
     },
     [`${FOCUS}/evaluations/record.ts`]: {
       count: 1,
-      reaches: "criterion_grade, criterion_escalation",
+      reaches: "criterion_grade",
     },
     [`${FOCUS}/start-orchestrator.ts`]: {
       count: 1,

@@ -98,7 +98,7 @@ describe("the built-in rules", () => {
       ],
       [
         CRITERIA_UNMET_REACTION_ID,
-        "A session that ends with required criteria unmet tells you",
+        "A session that ends or stops on unmet criteria tells you",
         50,
       ],
       [
@@ -129,6 +129,11 @@ describe("the built-in rules", () => {
       [
         "builtin:asks-land-in-room",
         "A question to you shows in its session's room",
+        95,
+      ],
+      [
+        "builtin:proposal-joins-pod-care",
+        "A proposal with no session joins your Pod care",
         95,
       ],
       [
@@ -252,17 +257,20 @@ describe("the built-in rules", () => {
       (r) => r.id === CRITERIA_UNMET_REACTION_ID
     )!;
     expect(told).toMatchObject({
-      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      when: { subjectType: "focus_session", to: ["closed", "failed", "stale"] },
       via: { link: "subject" },
       do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     });
-    const move = (to: string, category: "done" | "lost") => ({
+    const move = (to: string, category: "done" | "lost" | "paused") => ({
       subjectType: "focus_session" as const,
       to,
       category,
     });
     expect(reactionMatches(told, move("closed", "done"))).toBe(true);
     expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    // A session that goes quiet on a spent check has no card (472bad3b).
+    expect(reactionMatches(told, move("stale", "paused"))).toBe(true);
+    expect(reactionMatches(told, move("paused", "paused"))).toBe(false);
     expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
@@ -291,6 +299,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:proposal.created.completed",
       "focus_session",
       "playbook_run",
       "proposal",
@@ -386,6 +395,7 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
     ]);
@@ -408,6 +418,7 @@ describe("the one list", () => {
           [BLOCKED_RUN_ASK_REACTION_ID, false],
           [ENDED_ASK_REACTION_ID, false],
           [ENDED_SESSION_MERGED_REACTION_ID, false],
+          ["builtin:proposal-joins-pod-care", false],
           ["builtin:stopped-run-needs-you", false],
         ])
     );
@@ -416,6 +427,10 @@ describe("the one list", () => {
     // Paused, the asks merged into another session's would never settle.
     expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
     expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
+    // Paused, a marked proposal would never get its session.
+    expect(await isReactionEnabled("builtin:proposal-joins-pod-care")).toBe(
       true
     );
     // Any other rule keeps its owner's pause.
@@ -431,6 +446,7 @@ describe("the one list", () => {
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
       "builtin:asks-land-in-room",
+      "builtin:proposal-joins-pod-care",
       "builtin:room-follows-session",
       "builtin:room-follows-outcome",
     ]);

@@ -134,9 +134,39 @@ export function projectsForImport(
   return fits.slice(0, PROJECTS_FOR_MODEL_MAX);
 }
 
+/** What a note says of itself, for `noteNamesProject`. */
+type NoteEvidence = {
+  path?: string[];
+  title?: string;
+  body?: string;
+  metadata?: Record<string, unknown>;
+  links?: Array<{ targetName: string }>;
+};
+
+const foldName = (s: string): string =>
+  s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Whether the note itself names the project, as whole words: in a folder of its
+ * path, its title, its text, a frontmatter value or a link. Pure.
+ */
+function noteNamesProject(note: NoteEvidence, name: string): boolean {
+  const wanted = foldName(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!wanted) return false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${wanted}(?![\\p{L}\\p{N}])`, "u");
+  return [
+    ...(note.path ?? []),
+    note.title,
+    note.body,
+    ...Object.values(note.metadata ?? {}).flat(),
+    ...(note.links ?? []).map((l) => l.targetName),
+  ].some((v) => typeof v === "string" && re.test(foldName(v)));
+}
+
 /**
  * The model's project pick for one note, kept only when it is a project the
- * import offered AND it spans the note's space: a project of another space is
+ * import offered, the note itself names it (`noteNamesProject`: the pick alone
+ * is a guess) AND it spans the note's space: a project of another space is
  * dropped, never applied. A project that spans no space (pod-wide), or whose
  * spaces are not known, fits any note; a note whose space is not settled yet
  * (no run space, no pick) keeps an offered pick. Pure.
@@ -144,11 +174,12 @@ export function projectsForImport(
 export function fitProjectPick(
   pick: string | null | undefined,
   itemSpaceId: string | null | undefined,
-  offered: ReadonlyArray<ImportProjectCandidate> | undefined
+  offered: ReadonlyArray<ImportProjectCandidate> | undefined,
+  note: NoteEvidence
 ): string | null {
   if (!pick) return null;
   const project = offered?.find((p) => p.id === pick);
-  if (!project) return null;
+  if (!project || !noteNamesProject(note, project.name)) return null;
   const spaces = project.spaceIds;
   if (!spaces || spaces.length === 0 || !itemSpaceId) return pick;
   return spaces.includes(itemSpaceId) ? pick : null;

@@ -311,6 +311,13 @@ export type ReactionDo =
    */
   | { effect: "settle_merged_asks" }
   /**
+   * A proposal filed with no session while its person had no Pod care yet
+   * (`data.sessionBindPending`): open that session and bind the row to it,
+   * after the filing committed. An act: no status moves. Plans nothing on a
+   * row that is not marked.
+   */
+  | { effect: "bind_session" }
+  /**
    * The session that moved (or whose slot moved, or that the fact is about):
    * its room's question cards are converged on its asks (api
    * `focus-sessions/room-projector.ts`). An act: it moves no status.
@@ -444,7 +451,7 @@ export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
-/** Pod rule: an ended session with required criteria unmet tells its owner. */
+/** Pod rule: a session ended (or stopped) on unmet criteria tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
 

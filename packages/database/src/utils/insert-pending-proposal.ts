@@ -31,6 +31,12 @@ import {
   oweProposalCreated,
 } from "./proposal-fact-door.js";
 import {
+  bindProposalSession,
+  SESSION_BIND_PENDING_KEY,
+  SESSION_BOUND_BY_MARKER_KEY,
+  SESSION_SOURCE_MARKER_KEY,
+} from "./proposal-session-binder.js";
+import {
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
   transitionProposal,
@@ -43,9 +49,6 @@ import {
   type SessionSource,
 } from "./request-write-context.js";
 import { isUuid } from "@synap-core/types/property-render";
-
-/** The `proposals.data` key persisting a derived session for approval time. */
-const SESSION_SOURCE_MARKER_KEY = "sessionSource";
 
 /**
  * The session source a stored proposal row persisted — read by every door that
@@ -300,6 +303,8 @@ const SUPERSEDE_META_KEYS = new Set<string>([
   SUPERSEDED_BY_KEY,
   "withdrawReason",
   "sessionSource",
+  SESSION_BOUND_BY_MARKER_KEY,
+  SESSION_BIND_PENDING_KEY,
 ]);
 
 /**
@@ -359,6 +364,8 @@ const VOLATILE_DEDUP_KEYS = new Set([
   // filed again (plan 8032a127 Q7).
   "_summary",
   SESSION_SOURCE_MARKER_KEY,
+  SESSION_BOUND_BY_MARKER_KEY,
+  SESSION_BIND_PENDING_KEY,
   // Stamped when a person reopens a reconciler's close: the same change.
   PROPOSAL_KEPT_KEY,
   // The duplicate door's answer (B2): computed against the queue AS IT IS NOW,
@@ -947,14 +954,28 @@ async function insertPendingProposalRow(
   // FIRST attempt's correlation id, which is the correct grouping.
   const correlationId = input.correlationId ?? randomUUID();
 
+  // SESSION FLOOR: a pending proposal filed with no session is bound to one.
+  // `derived`, so the project ladder below skips it and placement is what it
+  // was. `filed` is the row as written; the supersede and room-moment reads
+  // keep asking `input`, so a bound row replaces nothing and claims no post.
+  // Nothing is opened here: with no Pod care session yet the row is marked,
+  // and bound after its commit (`proposal-session-binder`).
+  const found = input.sessionId
+    ? null
+    : await bindProposalSession(input, executor);
+  const bound = found && "sessionId" in found ? found : null;
+  const filed: InsertPendingProposalInput = bound
+    ? { ...input, sessionId: bound.sessionId, sessionSource: "derived" }
+    : input;
+
   // PROJECT LENS FLOOR: a proposal that belongs to a session belongs to that
   // session's project — derived through the SHARED `deriveProposalProjectId`
   // (above) so the AUTO_APPROVED receipt door computes it identically.
   const projectId = await deriveProposalProjectId(
     {
       projectId: input.projectId,
-      sessionId: input.sessionId,
-      sessionSource: input.sessionSource,
+      sessionId: filed.sessionId,
+      sessionSource: filed.sessionSource,
       threadId: input.threadId,
       focusProjectId: input.focusProjectId,
       explicitOnly: proposalProjectExplicitOnly(input.data),
@@ -966,13 +987,23 @@ async function insertPendingProposalRow(
   // `sessionId`, after the request scope is gone — so a derived session is
   // PERSISTED (read back by `storedSessionSource`). Stamped AFTER the dedup hash
   // (computed from `input.data`), so it never splits identical proposals.
-  const markedData = isDerivedSession(input.sessionId, input.sessionSource)
-    ? { ...input.data, [SESSION_SOURCE_MARKER_KEY]: "derived" as const }
+  const markedData = isDerivedSession(filed.sessionId, filed.sessionSource)
+    ? {
+        ...input.data,
+        [SESSION_SOURCE_MARKER_KEY]: "derived" as const,
+        ...(bound ? { [SESSION_BOUND_BY_MARKER_KEY]: bound.cause } : {}),
+      }
     : input.data;
   // Only a person's reopen says "kept": a filing that carried it would never
   // be ended by a sweep.
   const storedData = { ...markedData };
   delete (storedData as Record<string, unknown>)[PROPOSAL_KEPT_KEY];
+  // Only this door says a row is still to bind.
+  delete (storedData as Record<string, unknown>)[SESSION_BIND_PENDING_KEY];
+  if (found && "pending" in found) {
+    (storedData as Record<string, unknown>)[SESSION_BIND_PENDING_KEY] =
+      found.pending;
+  }
 
   // THE MOMENT IT WAS FILED: an external agent (Claude Code over
   // MCP) files with no `sourceMessageId` — no MCP door passes one — so the
@@ -1020,7 +1051,7 @@ async function insertPendingProposalRow(
         ...(input.requestedEventId
           ? { requestedEventId: input.requestedEventId }
           : {}),
-        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(filed.sessionId ? { sessionId: filed.sessionId } : {}),
         ...(projectId ? { projectId } : {}),
         ...(input.stepRunId ? { stepRunId: input.stepRunId } : {}),
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
