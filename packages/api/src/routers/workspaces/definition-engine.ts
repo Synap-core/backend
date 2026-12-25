@@ -40,6 +40,10 @@ import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
+import {
+  getWorkspaceRole,
+  requireAdminRole,
+} from "../../utils/workspace-role.js";
 import { resolveWorkspaceExtends } from "../../services/workspace-composition.js";
 import type { LayerTwoBody } from "../../services/template-apply/index.js";
 import { applyDefinitionSeeds } from "../../services/definition-seeds.js";
@@ -1361,16 +1365,8 @@ export const definitionEngineProcedures = {
           });
         }
 
-        // Verify membership
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
-        });
-        if (!membership) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
-        }
+        // It adds kinds, relation types and records to the space.
+        requireAdminRole(await getWorkspaceRole(ctx.userId, input.workspaceId));
 
         const database = await getDb();
         // Shared singleton — a fresh EventRepository has no registered hooks, so

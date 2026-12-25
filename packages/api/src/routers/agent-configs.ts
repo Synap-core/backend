@@ -26,9 +26,11 @@ import {
   clearModelOverride,
   listModelOverrides,
   setModelOverride,
+  personOfOwner,
 } from "@synap/database";
 import { agentConfigs, users, workspaces } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
+import { requireAdminRole } from "../utils/workspace-role.js";
 import { listEnabledModels } from "../services/chat-turns/enabled-models.js";
 
 /** A space or a person whose AI runs on a chosen model. */
@@ -109,7 +111,7 @@ export const agentConfigsRouter = router({
             message: "agentType '*' is reserved for model overrides",
           }),
         /** When set, creates the config for this agent user instead of the caller.
-         *  The target must be an agent-type user in the same workspace. */
+         *  The caller's own agent, or any agent for who manages the space. */
         targetUserId: z.string().optional(),
         ...AgentConfigInputSchema.shape,
       })
@@ -131,6 +133,10 @@ export const agentConfigsRouter = router({
             message: "targetUserId must be an existing agent user",
           });
         }
+        // An agent's work is its person's; any other one is set up by who
+        // manages the space.
+        if ((await personOfOwner(db, targetUserId)) !== callerId)
+          requireAdminRole(ctx.workspaceRole);
         userId = targetUserId;
       }
 
