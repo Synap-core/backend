@@ -62,7 +62,10 @@ import {
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
-import { documentHomeFor } from "../../services/document-home/document-home.js";
+import {
+  documentHomeFor,
+  onceApproved,
+} from "../../services/document-home/document-home.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -506,7 +509,7 @@ export const documentsRouter = router({
       const receiptWarnings = {
         ...(home.said
           ? {
-              storedIn: `${"proposalId" in perm ? home.said.replace(/^Stored|^Kept/, (w) => `Once approved, ${w.toLowerCase()}`) : home.said}${waitsForSpace}`,
+              storedIn: `${"proposalId" in perm ? onceApproved(home.said) : home.said}${waitsForSpace}`,
             }
           : {}),
         ...(warnings.length > 0 ? { warnings } : {}),

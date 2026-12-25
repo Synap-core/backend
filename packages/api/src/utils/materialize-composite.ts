@@ -1053,6 +1053,8 @@ export interface PlanCallers {
       entityId: string | null;
       sessionId: string | null;
       expectedLabel: string | null;
+      /** Where the card said it goes; null = the plan's own space. */
+      homeWorkspaceId: string | null;
     }) => Promise<{ id: string }>;
   };
   compensate: (applied: MaterializeResult) => Promise<PlanCompensationReport>;
@@ -2918,6 +2920,7 @@ export async function materializeCompositeGraph(
           entityId,
           sessionId,
           expectedLabel: op.expectedLabel ?? null,
+          homeWorkspaceId: op.home?.workspaceId ?? null,
         });
         registerEntityRef(refToRealId, i, op.ref, document.id, false);
         documentResults.push({

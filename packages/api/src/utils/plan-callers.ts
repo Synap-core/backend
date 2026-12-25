@@ -495,7 +495,20 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         entityId,
         sessionId,
         expectedLabel,
+        homeWorkspaceId,
       }) => {
+        // What the card said, while the person may still write there; else the
+        // plan's own space, never a wider one.
+        const { canWrite, userPrincipal } = await import("../access/door.js");
+        const storedIn =
+          !workspaceId &&
+          !entityId &&
+          homeWorkspaceId &&
+          (await canWrite(userPrincipal(userId), {
+            workspace: homeWorkspaceId,
+          }))
+            ? homeWorkspaceId
+            : workspaceId;
         const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
@@ -503,7 +516,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           title,
           content,
           userId,
-          workspaceId,
+          workspaceId: storedIn,
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
@@ -529,7 +542,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             await import("../services/focus-sessions/record-session-artifact.js");
           const artifactId = await recordSessionArtifact({
             sessionId,
-            workspaceId,
+            workspaceId: storedIn,
             userId,
             kind: "document",
             refId: id,

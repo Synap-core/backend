@@ -38,7 +38,12 @@ export interface DocumentHome {
   fromSession: boolean;
   /** Where it is stored and who reads it, for the AI that wrote it. */
   said?: string;
+  space?: { name: string; open: boolean };
 }
+
+/** The same sentence while the write waits for a yes. */
+export const onceApproved = (said: string): string =>
+  said.replace(/^(Stored|Kept)/, (w) => `Once approved, ${w.toLowerCase()}`);
 
 interface Space {
   id: string;
@@ -149,6 +154,8 @@ export async function documentHomeFor(args: {
   /** What the caller named: a space, null on purpose, undefined = nothing. */
   named: string | null | undefined;
   sessionId: string | null | undefined;
+  /** The caller wrote that session's id itself: not a guess, whatever the door found. */
+  sessionNamed?: boolean;
   /** The caller's focus or its connection's space. */
   focus: string | null | undefined;
 }): Promise<DocumentHome> {
@@ -171,7 +178,9 @@ export async function documentHomeFor(args: {
 
   const session =
     sessionId &&
-    (!isDerivedSession(sessionId, undefined) || isRunSession(sessionId))
+    (args.sessionNamed ||
+      !isDerivedSession(sessionId, undefined) ||
+      isRunSession(sessionId))
       ? (
           await db
             .select({
@@ -210,6 +219,7 @@ export async function documentHomeFor(args: {
   return {
     workspaceId: home.id,
     fromSession: true,
+    space: { name: home.name, open: home.open },
     said: `${readBy(home)}${why}`,
   };
 }

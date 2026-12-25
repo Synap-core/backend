@@ -81,6 +81,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import {
+  db,
   runWithActingAgent,
   runWithDerivedSession,
   runWithNamedSession,
@@ -88,6 +89,12 @@ import {
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter } from "../../routers/hub-protocol/documents.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import { planDocumentHomeLine } from "@synap-core/types/proposals";
+import { buildPlanCallers } from "../../utils/plan-callers.js";
+import { captureGraphMemberVerdict } from "../capture-agent/capture-graph-governance.js";
+import { captureInputKeyProblems } from "../capture-agent/capture-plan.js";
+import { preflightPlanOperations } from "../capture-agent/capture-plan-preflight.js";
 import {
   findSessionDocumentId,
   getOrCreateSessionDocument,
@@ -423,5 +430,164 @@ describe("a session's own report", () => {
     expect(
       await runWithActingAgent(THEIR_AGENT, () => opens(PARTICIPANT, report))
     ).toBe(false);
+  });
+});
+
+describe("a document inside a plan", () => {
+  const step = (over: Record<string, unknown>) =>
+    ({
+      op: "create_document",
+      ref: "memo",
+      title: "Memo",
+      content: "Text",
+      ...over,
+    }) as CompositeProposalOperation;
+  const file = async (
+    over: Record<string, unknown>,
+    placement: { workspaceId?: string | null; agentUserId?: string | null } = {}
+  ) => {
+    const { problems, operations, documentHomes } =
+      await preflightPlanOperations(db, [step(over)], OWNER, {
+        workspaceId: null,
+        agentUserId: AGENT,
+        ...placement,
+      });
+    expect(problems).toEqual([]);
+    const op = operations[0] as Extract<
+      CompositeProposalOperation,
+      { op: "create_document" }
+    >;
+    return { home: op.home, said: documentHomes[0]?.said };
+  };
+  /** The yes, with what the card showed. */
+  const apply = async (
+    sessionId: string,
+    homeWorkspaceId: string | null,
+    userId = OWNER
+  ) => {
+    const { documentCaller } = buildPlanCallers({
+      database: db,
+      userId,
+      sessionOwnerUserId: OWNER,
+      workspaceId: null,
+      entityCaller: { update: async () => undefined },
+      proposal: { id: null, sessionId: null, agentUserId: AGENT },
+    });
+    const { id } = await documentCaller.create({
+      title: "Memo",
+      content: "Text",
+      entityId: null,
+      sessionId,
+      expectedLabel: null,
+      homeWorkspaceId,
+    });
+    const [row] = await q<{ workspace_id: string | null }>(
+      `select workspace_id from documents where id = $1`,
+      [id]
+    );
+    return { id, space: row!.workspace_id };
+  };
+
+  it("of a named session goes to that work's space: the card says it, the yes does it", async () => {
+    const sessionId = await session(CLIENTS);
+    const { home, said } = await file({ sessionId });
+    expect(home).toEqual({
+      workspaceId: CLIENTS,
+      space: "Clients",
+      openToPod: false,
+    });
+    expect(planDocumentHomeLine(home)).toBe(
+      "Clients: everyone in that space can read it"
+    );
+    expect(said).toMatch(/^Stored in Clients/);
+    const { id, space } = await apply(sessionId, home!.workspaceId);
+    expect(space).toBe(CLIENTS);
+    expect(await opens(COLLEAGUE, id)).toBe(true);
+    expect(await opens(OUTSIDER, id)).toBe(false);
+  });
+
+  it("follows the same rule: a smaller space, an open one, nobody else", async () => {
+    const about = await session(OPEN, { subject: await record(MONEY) });
+    expect((await file({ sessionId: about })).home?.workspaceId).toBe(MONEY);
+    const open = await file({ sessionId: await session(OPEN) });
+    expect(planDocumentHomeLine(open.home)).toBe(
+      "Strategy: everyone on this pod can read it"
+    );
+    const alone = await file({ sessionId: await session(READ_ONLY) });
+    expect(alone.home).toEqual({ workspaceId: null });
+    expect(planDocumentHomeLine(alone.home)).toBe("Kept for you alone");
+  });
+
+  it("a session named in the step is not a guess", async () => {
+    const sessionId = await session(CLIENTS);
+    const { home } = await runWithDerivedSession(sessionId, () =>
+      file({ sessionId })
+    );
+    expect(home?.workspaceId).toBe(CLIENTS);
+  });
+
+  it("as before: a person's plan, a plan in a space, a record's body, no session", async () => {
+    const sessionId = await session(CLIENTS);
+    expect((await file({ sessionId }, { agentUserId: null })).home).toBe(
+      undefined
+    );
+    expect((await file({ sessionId }, { workspaceId: MONEY })).home).toBe(
+      undefined
+    );
+    expect(
+      (await file({ sessionId, entityId: await record(CLIENTS) })).home
+    ).toBe(undefined);
+    expect((await file({})).home).toBe(undefined);
+  });
+
+  it("only the pod says where: a place a caller sends is refused, or overwritten when the plan is revised", async () => {
+    const sent = { home: { workspaceId: MONEY, space: "Money" } };
+    expect(
+      captureInputKeyProblems({
+        entities: [],
+        relations: [],
+        plan: {
+          documents: [{ ref: "memo", title: "M", content: "T", ...sent }],
+        },
+      })
+    ).toEqual([expect.stringMatching(/`home` is set by the pod/)]);
+    expect((await file(sent)).home).toBe(undefined);
+    expect(
+      (await file({ ...sent, sessionId: await session(CLIENTS) })).home
+        ?.workspaceId
+    ).toBe(CLIENTS);
+  });
+
+  it("is judged by the rules of the space it goes to", async () => {
+    const rule = (scope: string, workspaceId: string | null, verdict: string) =>
+      q(
+        `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by, created_at)
+         values ($1,'agent',$2,$3,$4,'action','document.create',$5,$6,now())`,
+        [randomUUID(), AGENT, scope, workspaceId, verdict, OWNER]
+      );
+    await rule("pod", null, "auto");
+    await rule("workspace", CLIENTS, "propose");
+    const verdict = async (workspaceId: string | null) =>
+      (
+        await captureGraphMemberVerdict({
+          agentUserId: AGENT,
+          userId: OWNER,
+          workspaceId: null,
+          operations: [step({ home: { workspaceId } })],
+        })
+      ).proposes;
+    try {
+      expect(await verdict(null)).toBe(false);
+      expect(await verdict(MONEY)).toBe(false);
+      expect(await verdict(CLIENTS)).toBe(true);
+    } finally {
+      await q(`delete from governance_rules`);
+    }
+  });
+
+  it("no longer allowed to write there when the yes comes: kept for the person, never wider", async () => {
+    const { id, space } = await apply(await session(CLIENTS), READ_ONLY);
+    expect(space).toBeNull();
+    expect(await opens(COLLEAGUE, id)).toBe(false);
   });
 });
