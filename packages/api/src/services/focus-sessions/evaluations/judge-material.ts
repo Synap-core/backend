@@ -21,6 +21,9 @@
  * not in the material" (25 Dec 2026). What the agent SAYS when it closes over
  * open work is shown under its own heading, as a claim: the record counts more.
  *
+ * Shown is only what EVERYBODY who reads the grade may open (`grade-readers.ts`):
+ * the judge's reason is stored on the session and may quote its material.
+ *
  * A produced item whose content could not be read says so in the material
  * ("[content could not be read: …]") — never an empty body the judge would
  * read as "nothing there".
@@ -78,6 +81,7 @@ import { storage } from "@synap/storage";
 import { isUuid } from "@synap-core/types/property-render";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { listSessionOutputs } from "../session-outputs.js";
+import { readByAll } from "./grade-readers.js";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
 import { readThingRoles } from "../../status/status-roles.js";
 import { rankByTerms } from "../../../utils/term-match.js";
@@ -184,6 +188,9 @@ export interface ProducedMaterial {
 const NOT_READABLE = "the session owner cannot read it";
 /** A link a ref points at keeps this much of its URL in the material. */
 const REF_URL_MAX = 200;
+/** Neither its content nor its name is shown, and that is no fail. */
+const NOT_FOR_ALL =
+  'not everybody who can read this grade can open it. The work may be right: a criterion that needs it is "unmeasured", never "fail"';
 
 const TEXT_DOC_TYPES = new Set(["markdown", "text", "code"]);
 
@@ -221,6 +228,8 @@ async function documentText(row: {
 export async function loadProducedMaterial(params: {
   sessionId: string;
   userId: string;
+  /** Who else reads the grade (`otherGradeReaders`). */
+  readers: readonly string[];
 }): Promise<ProducedMaterial[]> {
   const { userId } = params;
   const joined = await listSessionOutputs({
@@ -334,6 +343,41 @@ export async function loadProducedMaterial(params: {
           )
         )
     : [];
+  const [openRecords, openDocs, openViews] = await Promise.all([
+    readByAll(
+      "entity",
+      entityRows.map((e) => e.id),
+      params.readers
+    ),
+    readByAll(
+      "document",
+      docRows.map((d) => d.id),
+      params.readers
+    ),
+    readByAll(
+      "view",
+      outputs.filter((o) => o.kind === "view").map((o) => o.refId),
+      params.readers
+    ),
+  ]);
+  const withheld = (id: string): boolean =>
+    (entityRows.some((e) => e.id === id) && !openRecords.has(id)) ||
+    (docIds.includes(id) &&
+      docRows.some((d) => d.id === id) &&
+      !openDocs.has(id)) ||
+    (outputs.some((o) => o.kind === "view" && o.refId === id) &&
+      !openViews.has(id));
+  // Named by its slot's label, the session's own words, never by its title.
+  const withheldItem = (
+    kind: string,
+    slotLabel?: string
+  ): ProducedMaterial => ({
+    kind,
+    title: slotLabel ?? "an output",
+    slotLabel,
+    text: "",
+    notShown: NOT_FOR_ALL,
+  });
   const docText = new Map<string, string>();
   await Promise.all(
     docRows.map(async (d) => docText.set(d.id, await documentText(d)))
@@ -344,7 +388,11 @@ export async function loadProducedMaterial(params: {
       e.properties && Object.keys(e.properties as object).length
         ? `PROPERTIES: ${JSON.stringify(e.properties)}`
         : "";
-    const body = e.documentId ? (docText.get(e.documentId) ?? "") : "";
+    const body = !e.documentId
+      ? ""
+      : docText.has(e.documentId) && !openDocs.has(e.documentId)
+        ? `[its text is not shown: ${NOT_FOR_ALL}]`
+        : (docText.get(e.documentId) ?? "");
     return [e.preview ?? "", props, body].filter(Boolean).join("\n");
   };
 
@@ -353,6 +401,10 @@ export async function loadProducedMaterial(params: {
   const out: ProducedMaterial[] = [];
   for (const o of outputs) {
     const slotLabel = o.expected?.label;
+    if (withheld(o.refId)) {
+      out.push(withheldItem(o.kind, slotLabel));
+      continue;
+    }
     if (o.kind === "document" || o.kind === "capture") {
       const text = docText.get(o.refId);
       out.push(
@@ -400,6 +452,10 @@ export async function loadProducedMaterial(params: {
     notShown: NOT_READABLE,
   });
   for (const r of refSlots) {
+    if (withheld(r.id)) {
+      out.push(withheldItem(r.kind, r.label));
+      continue;
+    }
     if (r.kind === "document") {
       const text = docText.get(r.id);
       if (text === undefined) {
@@ -428,27 +484,21 @@ export async function loadProducedMaterial(params: {
 /**
  * The record the session worked on, as it stands now, read as its owner; `null`
  * when it worked on none. First among the produced items: it is the fact the
- * agent's own words are held against. Its owner may see roles of ALL their
- * spaces, but what the judge writes is stored on this session, for its other
- * readers too: only the roles of the session's space, and those of none. Its
- * own fields the same way: a record of another space is read in this one only
- * when it has a role here (the role lens of `accessScopeWhere`).
+ * agent's own words are held against. Its roles one by one: a role only some
+ * readers of the grade see is left out, and the record itself when one of them
+ * cannot open it.
  */
 export async function loadSubjectRecord(params: {
   subjectEntityId: string | null;
-  /** The session's space: a role of another one is never shown. */
-  workspaceId: string | null;
   userId: string;
+  /** Who else reads the grade (`otherGradeReaders`). */
+  readers: readonly string[];
 }): Promise<ProducedMaterial | null> {
-  const { subjectEntityId: id, userId } = params;
+  const { subjectEntityId: id, userId, readers } = params;
   if (!id) return null;
   const kind = "record this session worked on, as it stands now";
   const [entity] = await db
-    .select({
-      title: entities.title,
-      properties: entities.properties,
-      workspaceId: entities.workspaceId,
-    })
+    .select({ title: entities.title, properties: entities.properties })
     .from(entities)
     .where(
       and(
@@ -458,13 +508,16 @@ export async function loadSubjectRecord(params: {
     )
     .limit(1);
   if (!entity) return { kind, title: id, text: "", notShown: NOT_READABLE };
-  const roles = ((await readThingRoles(userId, [id])).get(id) ?? []).filter(
-    (r) => r.workspaceId === null || r.workspaceId === params.workspaceId
+  if (!(await readByAll("entity", [id], readers)).has(id))
+    return { kind, title: "a record", text: "", notShown: NOT_FOR_ALL };
+  const [own, ...others] = await Promise.all(
+    [userId, ...readers].map(
+      async (reader) => (await readThingRoles(reader, [id])).get(id) ?? []
+    )
   );
-  const ownFieldsHere =
-    entity.workspaceId === null ||
-    entity.workspaceId === params.workspaceId ||
-    roles.some((r) => r.workspaceId !== null);
+  const roles = own!.filter((role) =>
+    others.every((seen) => seen.some((r) => r.facetId === role.facetId))
+  );
   const fields = (properties: unknown) =>
     properties && Object.keys(properties as object).length
       ? ` ${JSON.stringify(properties)}`
@@ -477,9 +530,7 @@ export async function loadSubjectRecord(params: {
         (r) =>
           `ROLE ${r.slug}, status ${r.status ?? "none"}:${fields(r.properties)}`
       ),
-      ownFieldsHere
-        ? `PROPERTIES:${fields(entity.properties)}`
-        : "PROPERTIES: not shown, the record belongs to another space.",
+      `PROPERTIES:${fields(entity.properties)}`,
     ].join("\n"),
   };
 }
@@ -500,6 +551,8 @@ export interface CancelledStep {
 export async function loadCancelledSteps(params: {
   sessionId: string;
   userId: string;
+  /** Who else reads the grade: a step one of them cannot open is left out. */
+  readers: readonly string[];
 }): Promise<CancelledStep[]> {
   // Two reads: a link's ends are text, a session's id is a uuid.
   const steps = await db
@@ -514,7 +567,13 @@ export async function loadCancelledSteps(params: {
         liveLinkWhere()
       )
     );
-  const stepIds = steps.map((s) => s.id).filter(isUuid);
+  const stepIds = [
+    ...(await readByAll(
+      "session",
+      steps.map((s) => s.id).filter(isUuid),
+      params.readers
+    )),
+  ];
   if (stepIds.length === 0) return [];
   const rows = await db
     .select({ title: focusSessions.title, metadata: focusSessions.metadata })

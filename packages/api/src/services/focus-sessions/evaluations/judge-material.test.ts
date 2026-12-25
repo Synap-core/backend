@@ -121,6 +121,12 @@ vi.mock("../session-outputs.js", () => ({
     return { outputs: h.outputs, pendingExpected: h.pending };
   }),
 }));
+// Who else reads the grade runs through the real rules on PGlite in
+// `grade-readers.pglite.test.ts`; here nobody does.
+vi.mock("./grade-readers.js", () => ({
+  otherGradeReaders: async () => [],
+  readByAll: async (_kind: string, ids: string[]) => new Set(ids),
+}));
 vi.mock("./record.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./record.js")>();
   return {
