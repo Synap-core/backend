@@ -44,6 +44,7 @@ import {
   recordRunGuidance,
   type GuidanceOverride,
 } from "./playbook-guidance.js";
+import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { trialStampOf, type TrialSessionStamp } from "@synap/capability-gate";
 
 /** The heading the context skill is rendered under. */
@@ -121,6 +122,8 @@ export function renderPlaybookMethod(input: {
   learned?: string | null;
   body?: string | null;
   stage?: PlaybookStage | null;
+  /** Where the subject stood at the start ({@link loadStartStanding}). */
+  standing?: string | null;
 }): string {
   const howTo = input.contextSkill?.trim();
   return [
@@ -129,6 +132,7 @@ export function renderPlaybookMethod(input: {
     input.learned?.trim() ?? "",
     input.body ?? "",
     input.stage ? buildStageSection(input.stage) : "",
+    input.standing ? `When this run started: ${input.standing}` : "",
   ]
     .filter((s) => s.length > 0)
     .join("\n\n");
@@ -324,6 +328,33 @@ export async function loadRunMethodParts(input: {
     learned,
     trial: trial !== null,
   };
+}
+
+/**
+ * What the start found out about the subject when it stood past the first
+ * stage (`START_STANDING_META_KEY`); null when there is nothing to say. Never
+ * throws: a failed read is logged, and the run goes on without it.
+ */
+export async function loadStartStanding(
+  sessionId: string | null | undefined,
+  warn: (obj: Record<string, unknown>, msg: string) => void
+): Promise<string | null> {
+  if (!sessionId) return null;
+  try {
+    const db = await getDb();
+    const [row] = await db
+      .select({ metadata: focusSessions.metadata })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .limit(1);
+    const say = (row?.metadata as Record<string, unknown> | null | undefined)?.[
+      START_STANDING_META_KEY
+    ];
+    return typeof say === "string" && say ? say : null;
+  } catch (err) {
+    warn({ err, sessionId }, "where the subject stood could not be read");
+    return null;
+  }
 }
 
 /** The playbook-level learning section, read by id. THROWS on a failed read. */

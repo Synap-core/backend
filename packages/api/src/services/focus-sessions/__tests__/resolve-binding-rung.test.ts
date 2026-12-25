@@ -48,6 +48,63 @@ const at = (over: Partial<BindingSituation> = {}): BindingSituation => ({
   ...over,
 });
 
+describe("a playbook binds only when work is left for the subject", () => {
+  const options = [
+    { key: "draft", category: "open" },
+    { key: "sent", category: "active" },
+    { key: "paid", category: "done" },
+    { key: "overdue", category: "active" },
+    { key: "disputed", category: "active" },
+    { key: "void", category: "lost" },
+  ];
+  const bill = pb({
+    name: "Bill a client",
+    subjectProfile: { profileSlug: "issue" },
+    stages: [
+      { key: "prepare", subjectStatus: "draft" },
+      { key: "send", onApproved: "sent" },
+      { key: "paid", subjectStatus: "paid" },
+      { key: "chase", subjectStatus: "overdue" },
+    ],
+  });
+  const invoice = (current: string | null) => ({
+    ...issue(),
+    path: { current, options },
+  });
+  const decide = (current: string | null, p = bill, parent = false) =>
+    resolveBindingRung(
+      at({
+        subject: invoice(current),
+        ...(parent
+          ? { parent: { id: p.id, playbookId: p.id, currentStage: null } }
+          : {}),
+      }),
+      [p]
+    ).kind;
+
+  it.each([null, "draft", "sent", "overdue"])("%s: binds", (current) => {
+    expect(decide(current)).toBe("bind");
+  });
+  it.each(["paid", "void", "disputed"])(
+    "%s: does not, though a stage may carry it, and not through the parent",
+    (current) => {
+      expect(decide(current)).toBe("none");
+      expect(decide(current, bill, true)).toBe("none");
+    }
+  );
+  it("a playbook that names the finished status as its moment binds there", () => {
+    const thank = pb({
+      name: "Thank for the payment",
+      subjectProfile: {
+        profileSlug: "issue",
+        activators: [{ on: "enters_status", status: "paid", mode: "propose" }],
+      },
+    });
+    expect(decide("paid", thank)).toBe("bind");
+    expect(decide("void", thank)).toBe("none");
+  });
+});
+
 describe("rung 2: the subject's kind", () => {
   it("binds the ONE active playbook for that kind", () => {
     const fix = pb({
