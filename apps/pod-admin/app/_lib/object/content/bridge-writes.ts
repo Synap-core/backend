@@ -426,7 +426,7 @@ async function actForFrame(
   if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
   switch (picked.action) {
     case "answer-ask": {
-      const { slot, text, value, askVersion } = picked.input;
+      const { slot, text, value } = picked.input;
       try {
         await client.focusSessions.answerOutput.mutate({
           sessionId: payload.subjectId,
@@ -441,8 +441,6 @@ async function actForFrame(
               }
             : {}),
           askFingerprint: payload.fingerprint,
-          // The version the card showed: a revised question is refused (stale).
-          ...(askVersion !== undefined ? { askVersion } : {}),
           requireOpen: true,
         });
       } catch (err) {
@@ -646,7 +644,7 @@ async function actForFrame(
       return blockActionAnswer("stale", { error: ROUTE_CHOICE_MOVED_ON });
     }
     case "settle-relayed-answer": {
-      const { slot, verdict, askVersion } = picked.input;
+      const { slot, verdict } = picked.input;
       if (verdict !== "confirm" && verdict !== "reject")
         return blockActionAnswer("denied", {
           error: `"settle-relayed-answer" verdict is confirm or reject.`,
@@ -655,7 +653,6 @@ async function actForFrame(
         await client.focusSessions.answerOutput.mutate({
           sessionId: payload.subjectId,
           expectedLabel: slot,
-          ...(askVersion !== undefined ? { askVersion } : {}),
           ...(verdict === "confirm"
             ? { confirmRelayed: true }
             : { rejectRelayed: true }),

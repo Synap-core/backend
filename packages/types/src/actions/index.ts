@@ -77,9 +77,6 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     The host sends `fingerprint` as `askFingerprint` and asks the door to
  *     refuse a question that is no longer open (an answer given meanwhile),
  *     so a second answer is refused, never written over the first.
- *     `askVersion` is the version of the slot's ask the person was shown
- *     (absent on the slot = 1): the door refuses a revised question. A host
- *     that does not know the field drops it (unchecked, as before).
  *   set-project-icon → `projects.update`, on a project: `icon` (one emoji,
  *     `glyph:<lucide-name>`, or null for the initials).
  *   set-space-icon → `workspaces.setIdentityIcon`, on a space: the same
@@ -144,7 +141,7 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *   settle-relayed-answer → `focusSessions.answerOutput` with
  *     `confirmRelayed` or `rejectRelayed` (`verdict`: `confirm` | `reject`),
  *     on a session: the person confirms or rejects the answer an agent
- *     relayed for them on that slot (`slot`), with the card's `askVersion`.
+ *     relayed for them on that slot (`slot`).
  *   trigger-automation → `automations.trigger`, on an automation (a
  *     message's `run://` button), in the host's space: governed like every
  *     run (an untrusted caller's run proposes); answered with the run's `id`.
@@ -161,12 +158,7 @@ export const BLOCK_ACTIONS = {
   "answer-ask": {
     door: "focusSessions.answerOutput",
     subjectKind: "session",
-    input: {
-      slot: "string!",
-      text: "text",
-      value: "object",
-      askVersion: "posint",
-    },
+    input: { slot: "string!", text: "text", value: "object" },
     oneOf: ["text", "value"],
     confirm: false,
     destructive: false,
@@ -268,7 +260,7 @@ export const BLOCK_ACTIONS = {
   "settle-relayed-answer": {
     door: "focusSessions.answerOutput",
     subjectKind: "session",
-    input: { slot: "string!", verdict: "string!", askVersion: "posint" },
+    input: { slot: "string!", verdict: "string!" },
     confirm: false,
     destructive: false,
   },
