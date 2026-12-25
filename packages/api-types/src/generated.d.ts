@@ -19723,7 +19723,7 @@ export interface ExpectedOutput {
 	/**
 	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
 	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-	 * written once at the escalation that files the slot
+	 * written once by the door that files the slot
 	 * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
 	 *
 	 * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
@@ -39504,8 +39504,8 @@ export interface NotificationDef {
 	 * This is not `groupBy`. `groupBy` is DISPLAY collapsing — N rows exist and
 	 * the bell stacks them, which is fine for a bell and wrong for a phone: N
 	 * rows means N pushes. A type that can be emitted repeatedly for the same
-	 * subject (a second criterion escalating in the same session, a redelivered
-	 * close event) needs the row itself not to be written a second time.
+	 * subject (a session that stops, then closes, on the same unmet criterion; a
+	 * redelivered close event) needs the row itself not to be written a second time.
 	 *
 	 * Opt-IN on purpose. Applying a window to every type would silently swallow
 	 * `proposal.created`, which groups by AGENT and legitimately fires once per
@@ -59765,6 +59765,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				criteria: SessionCriterion[];
 				evaluations: SessionEvaluationRow[];
 				history: SessionEvaluationRow[];
+				spent: string[];
 				verdict: SessionVerdict;
 			};
 		}>;
@@ -59879,6 +59880,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				evaluation: SessionEvaluationRow;
 				evaluations?: SessionEvaluationRow[] | undefined;
 				resumed: boolean;
+				spent?: string[] | undefined;
 				verdict?: SessionVerdict | undefined;
 			};
 		}>;

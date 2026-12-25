@@ -51,6 +51,8 @@ import {
 import { createLogger } from "@synap-core/core";
 import {
   isTerminalSessionStatus,
+  sessionStatusCategory,
+  sessionStatusesIn,
   type EvaluationVerdict,
 } from "@synap-core/types/focus-sessions";
 import {
@@ -925,7 +927,7 @@ export async function resumeCheckGateIfMet(params: {
   ] as { fromStage?: unknown; stageKey?: unknown } | undefined;
   if (
     !session ||
-    (session.status !== "paused" && session.status !== "stale") ||
+    sessionStatusCategory(session.status) !== "paused" ||
     typeof gate?.fromStage !== "string" ||
     typeof gate.stageKey !== "string" ||
     !(await heldByCheckGate(session.id, gate.stageKey))
@@ -958,7 +960,7 @@ export async function resumeCheckGateIfMet(params: {
   // The check gate's own release: the system's move.
   const { rows: resumed } = await setSessionStatus(db, {
     sessionId: session.id,
-    from: ["paused", "stale"],
+    from: sessionStatusesIn(["paused"]),
     to: "active",
     actor: { kind: "system", userId: params.userId },
     reason: "Its check gate now passes.",
