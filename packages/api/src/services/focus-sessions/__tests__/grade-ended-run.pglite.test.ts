@@ -778,6 +778,40 @@ describe("a dropped lead: what the judge reads at an agent's close", () => {
     expect(recordShown().includes("seenIn")).toBe(inSpace);
     expect(h.material).not.toContain("amountOwed");
   });
+
+  it("nor the own fields of a record of another space, unless it has a role here", async () => {
+    const [crm, finance] = [randomUUID(), randomUUID()];
+    for (const ws of [crm, finance])
+      await q(
+        `insert into workspaces (id, name, owner_id) values ($1, 'Space', $2)`,
+        [ws, USER]
+      );
+    const id = await lead("Ana", "new", { nextAction: "Call" });
+    await q(
+      `update entities set workspace_id = $2, properties = '{"iban":"FR76"}'::jsonb where id = $1`,
+      [id, finance]
+    );
+    const graded = async (ws: string) => {
+      const s = await run("completed", POD);
+      await q(
+        `update focus_sessions set subject_entity_id = $2, workspace_id = $3, status = 'closed' where id = $1`,
+        [s, id, ws]
+      );
+      await gradeEndedRun({ sessionId: s });
+      return h.material;
+    };
+    const elsewhere = await graded(crm);
+    expect(elsewhere).not.toContain("FR76");
+    expect(elsewhere).toContain("the record belongs to another space");
+    expect(await graded(finance)).toContain("FR76");
+    // A role in the CRM lets the CRM read the record, as everywhere in the pod.
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties, metadata)
+       values ($1, $2, $3, $4, $5, '{}'::jsonb, '{}'::jsonb)`,
+      [randomUUID(), id, LEAD, USER, crm]
+    );
+    expect(await graded(crm)).toContain("FR76");
+  });
 });
 
 describe("which criteria are graded", () => {

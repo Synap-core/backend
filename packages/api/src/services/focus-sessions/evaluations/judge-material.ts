@@ -429,7 +429,9 @@ export async function loadProducedMaterial(params: {
  * when it worked on none. First among the produced items: it is the fact the
  * agent's own words are held against. Its owner may see roles of ALL their
  * spaces, but what the judge writes is stored on this session, for its other
- * readers too: only the roles of the session's space, and those of none.
+ * readers too: only the roles of the session's space, and those of none. Its
+ * own fields the same way: a record of another space is read in this one only
+ * when it has a role here (the role lens of `accessScopeWhere`).
  */
 export async function loadSubjectRecord(params: {
   subjectEntityId: string | null;
@@ -441,7 +443,11 @@ export async function loadSubjectRecord(params: {
   if (!id) return null;
   const kind = "record this session worked on, as it stands now";
   const [entity] = await db
-    .select({ title: entities.title, properties: entities.properties })
+    .select({
+      title: entities.title,
+      properties: entities.properties,
+      workspaceId: entities.workspaceId,
+    })
     .from(entities)
     .where(
       and(
@@ -454,6 +460,10 @@ export async function loadSubjectRecord(params: {
   const roles = ((await readThingRoles(userId, [id])).get(id) ?? []).filter(
     (r) => r.workspaceId === null || r.workspaceId === params.workspaceId
   );
+  const ownFieldsHere =
+    entity.workspaceId === null ||
+    entity.workspaceId === params.workspaceId ||
+    roles.some((r) => r.workspaceId !== null);
   const fields = (properties: unknown) =>
     properties && Object.keys(properties as object).length
       ? ` ${JSON.stringify(properties)}`
@@ -466,7 +476,9 @@ export async function loadSubjectRecord(params: {
         (r) =>
           `ROLE ${r.slug}, status ${r.status ?? "none"}:${fields(r.properties)}`
       ),
-      `PROPERTIES:${fields(entity.properties)}`,
+      ownFieldsHere
+        ? `PROPERTIES:${fields(entity.properties)}`
+        : "PROPERTIES: not shown, the record belongs to another space.",
     ].join("\n"),
   };
 }
