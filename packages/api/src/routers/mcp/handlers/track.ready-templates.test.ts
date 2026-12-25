@@ -129,6 +129,9 @@ describe("synap_start_track with newProject", () => {
       params: { clients: 3 },
     });
     expect(out).toMatchObject({ status: "proposed", proposalId: "p9" });
+    // After the yes the AI still has to learn the goal's next step.
+    expect(out.afterYes).toContain("synap_list_projects");
+    expect(out.afterYes).toContain("Start nothing in it before");
     expect(h.startTrack).not.toHaveBeenCalled();
     expect(h.submit.mock.calls[0]![0].plan).toEqual({
       projects: [

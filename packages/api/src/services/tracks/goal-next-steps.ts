@@ -632,8 +632,15 @@ export function goalNextLine(steps: GoalNextSteps): string {
 }
 
 /** What a goal that waits for a yes tells the AI that asked for it. */
-export function proposedGoalLine(pendingTrackId: string | undefined): string {
-  return pendingTrackId
-    ? `The goal opens when the person says yes. Then call synap_list_tracks with trackId ${pendingTrackId}: its \`nextSteps\` names the playbook to start. Start nothing in it before.`
-    : "The goal opens when the person says yes. Then read it with synap_list_tracks: its `nextSteps` names the playbook to start. Start nothing in it before.";
+export function proposedGoalLine(
+  goal: { trackId: string | undefined } | "in a new project"
+): string {
+  const read =
+    goal === "in a new project"
+      ? // Neither has an id before the yes.
+        "take the project's id from synap_list_projects and call synap_list_tracks with it"
+      : goal.trackId
+        ? `call synap_list_tracks with trackId ${goal.trackId}`
+        : "read it with synap_list_tracks";
+  return `The goal opens when the person says yes. Then ${read}: its \`nextSteps\` names the playbook to start. Start nothing in it before.`;
 }

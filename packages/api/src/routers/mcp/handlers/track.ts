@@ -273,8 +273,11 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       result.writeReceipt.state === "pending"
         ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
         : "The project and its goal are started.",
-    // Neither has an id to give yet: the next step is read from its project.
-    afterYes: proposedGoalLine(undefined),
+    ...(result.writeReceipt.state === "pending"
+      ? { afterYes: proposedGoalLine("in a new project") }
+      : {
+          next: "Read the goal's next step before you start anything: the project's id from synap_list_projects, then synap_list_tracks with it (`nextSteps`).",
+        }),
     ...(notTaken.length > 0
       ? {
           notTaken: {
@@ -417,7 +420,7 @@ export const trackHandlers = {
       if (result.status === "proposed") {
         return {
           ...result,
-          afterYes: proposedGoalLine(result.pendingTrackId),
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
           ...(domainsNote ? { domainsNote } : {}),
           ...(ready ? { readyTemplates: ready } : {}),
         };
@@ -532,7 +535,7 @@ export const trackHandlers = {
       if (result.status === "proposed") {
         return {
           ...result,
-          afterYes: proposedGoalLine(result.pendingTrackId),
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
           ...(domainsNote ? { domainsNote } : {}),
         };
       }
@@ -571,7 +574,10 @@ export const trackHandlers = {
         actor: actorOf(ctx),
       });
       if (result.status === "proposed") {
-        return { ...result, afterYes: proposedGoalLine(result.pendingTrackId) };
+        return {
+          ...result,
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
+        };
       }
       const track = await loadWrittenTrackView(result.track, ctx);
       return {
