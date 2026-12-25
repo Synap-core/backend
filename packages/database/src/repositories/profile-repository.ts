@@ -857,6 +857,38 @@ export class ProfileRepository {
   }
 
   /**
+   * Turn a kind nothing uses into a role on `applicableKinds`; its name, look
+   * and fields stay. One statement, so the check and the write are one: any
+   * record (a deleted one counts, it can come back), child type, field of its
+   * own or view over it, and nothing is written. False when it was left.
+   */
+  async turnUnusedKindIntoRole(
+    id: string,
+    applicableKinds: string[]
+  ): Promise<boolean> {
+    const turned = await this.db
+      .update(profiles)
+      .set({
+        profileKind: "role",
+        applicableKinds,
+        entityScope: "workspace",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(profiles.id, id),
+          eq(profiles.profileKind, "kind"),
+          sql`not exists (select 1 from entities e where e.profile_id = ${id}::uuid or e.type = ${profiles.slug})`,
+          sql`not exists (select 1 from profiles child where child.parent_profile_id = ${id}::uuid)`,
+          sql`not exists (select 1 from property_defs d where d.profile_id = ${id}::uuid)`,
+          sql`not exists (select 1 from views v where ${id}::uuid = any(v.scope_profile_ids))`
+        )
+      )
+      .returning({ id: profiles.id });
+    return turned.length > 0;
+  }
+
+  /**
    * Revive a soft-deleted profile — the exact inverse of `delete()`.
    *
    * `update()` cannot do this: `isActive` is deliberately absent from

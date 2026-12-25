@@ -222,8 +222,34 @@ describe("POST /packages/apply — LIVE preflight gate", () => {
     const json = await res.json();
     expect(json.error).toBe("Preflight validation failed");
     expect(json.conflicts).toHaveLength(1);
+    expect(json.detail).toContain('On this pod "client" is a type of record');
     // The gate fires BEFORE governance + materialize.
     expect(mockCheckPermission).not.toHaveBeenCalled();
+    expect(mockMaterialize).not.toHaveBeenCalled();
+  });
+
+  it("a contact type that has to stay: the answer says what the person can do", async () => {
+    mockPreflight.mockResolvedValue({
+      ...conflictReport,
+      profiles: {
+        ...conflictReport.profiles,
+        conflicts: [
+          { slug: "contact", existingKind: "kind", declaredKind: "role" },
+        ],
+      },
+    });
+    const res = await apply(buildApp(), {
+      _meta: { slug: "crm" },
+      profiles: [
+        { slug: "contact", displayName: "Contact", profileKind: "role" },
+      ],
+    });
+    expect(res.status).toBe(422);
+    const { detail } = await res.json();
+    expect(detail).toContain("no record was changed");
+    expect(detail).toContain(
+      "change the type of every contact record to Person"
+    );
     expect(mockMaterialize).not.toHaveBeenCalled();
   });
 
