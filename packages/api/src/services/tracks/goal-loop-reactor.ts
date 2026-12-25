@@ -56,7 +56,7 @@ export async function runGoalLoopFor(goalId: string): Promise<boolean> {
   return filed;
 }
 
-export const goalLoopReactor: Reactor = {
+const goalLoopReactor: Reactor = {
   id: "goal-loop",
   match: (payload) =>
     payload.subjectType === "track" && payload.action === "update",

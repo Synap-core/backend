@@ -179,8 +179,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   // The rule's effect, as apps/api registers it at boot.
   registerReactionEffect(rollUpReactionEffect);
-  // W1 S2's built-ins hear these moves too; their effects are not under
-  // test here (`inert-proposal-rules.ts`).
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
   registerInertProposalRules();
   await q(
     `insert into users (id, email, name, timezone, user_type) values

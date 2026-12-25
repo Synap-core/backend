@@ -80,18 +80,18 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
-  // W1 S2's acts: a bell settled and a room told; the moot proposals' own
+  // A bell settled and a room told; the moot proposals' own
   // door retires them; an import run's own doors close or commit it.
   settle_proposal: null,
   retire_moot: null,
   close_declined_import_run: null,
-  // W1 S4's acts: a push, a lift, a telling, a re-check. None moves the
+  // A push, a lift, a telling, a re-check. None moves the
   // subject through its status door.
   push_needs_you: null,
   lift_access_block: null,
   tell_unblocked: null,
   recheck_answer: null,
-  // W1 S3's acts, on a session's end: none moves a status.
+  // What a session's end owes: none moves a status.
   grade_ended_run: null,
   write_closing_report: null,
   wake_session_news: null,

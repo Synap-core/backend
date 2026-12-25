@@ -26,7 +26,7 @@ import { readEffectTarget } from "./effect-targets.js";
 
 const logger = createLogger({ module: "closing-report" });
 
-export const closingReportEffect: TargetedEffect<"write_closing_report"> = {
+const closingReportEffect: TargetedEffect<"write_closing_report"> = {
   key: "write_closing_report",
   async planFor(target) {
     if (target.subjectType !== "focus_session") return null;
