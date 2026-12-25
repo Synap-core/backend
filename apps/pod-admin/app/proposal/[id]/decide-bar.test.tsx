@@ -434,6 +434,18 @@ describe("a request this person may not decide: why, in place of every button", 
       `${CANNOT} An editor of Sales can.`,
     ],
     [
+      "filed in a session, an admin is not enough: in it too",
+      "not-authorized: requires admin",
+      { sessionId: "77777777-7777-4777-8777-777777777777" },
+      `${CANNOT} An admin of Sales who is in its session can.`,
+    ],
+    [
+      "filed in a session, an editor is not enough: in it too",
+      "not-authorized: requires editor",
+      { sessionId: "77777777-7777-4777-8777-777777777777" },
+      `${CANNOT} An editor of Sales who is in its session can.`,
+    ],
+    [
       "only the people of its session",
       "session-only",
       {},
@@ -523,6 +535,17 @@ describe("a request this person may not decide: why, in place of every button", 
     setAmbientCatalogLocale("fr");
     state.proposal = refused(reason);
     expect(sentence(render())).toBe(says);
+  });
+
+  it.each([
+    ["admin", "Un admin de Sales présent dans sa session le peut."],
+    ["editor", "Un éditeur de Sales présent dans sa session le peut."],
+  ])("speaks French, filed in a session: %s", (role, who) => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = refused(`not-authorized: requires ${role}`, {
+      sessionId: "77777777-7777-4777-8777-777777777777",
+    });
+    expect(sentence(render())).toBe(`${NON} ${who}`);
   });
 
   it("already decided: nothing about deciding it", () => {

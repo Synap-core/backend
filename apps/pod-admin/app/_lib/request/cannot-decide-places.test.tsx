@@ -110,6 +110,22 @@ describe("a Review row this person may not decide", () => {
     expect(html).not.toContain(">Approve<");
   });
 
+  it("filed in a session, or about one: the role alone is not promised", () => {
+    for (const over of [
+      { sessionId: "77777777-7777-4777-8777-777777777777" },
+      { targetType: "focus_session" },
+    ])
+      expect(
+        text(
+          row({
+            viewerCanReview: false,
+            viewerCanReviewReason: "not-authorized: requires admin",
+            ...over,
+          })
+        )
+      ).toContain("An admin of Sales who is in its session can.");
+  });
+
   it("CONTROL: one they may decide keeps Approve and says none of it", () => {
     const html = row({});
     expect(html).toContain(">Approve<");

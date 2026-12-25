@@ -225,6 +225,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         viewerCanReview: p.viewerCanReview,
         viewerCanReviewReason: p.viewerCanReviewReason,
         workspaceId: p.workspaceId,
+        sessionId: p.sessionId,
         appName: p.appName,
         agentName: p.agentName,
         authorName: p.authorName,

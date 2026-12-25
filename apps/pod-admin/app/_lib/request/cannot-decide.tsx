@@ -38,6 +38,8 @@ export interface UndecidableRequest {
   workspaceId?: string | null;
   proposalType?: string | null;
   targetType?: string | null;
+  /** The session it was filed in, if any. */
+  sessionId?: string | null;
 }
 
 /**
@@ -64,6 +66,19 @@ function mayLandPodWide(p: UndecidableRequest): boolean {
   );
 }
 
+/**
+ * Filed in a session, or about one: the pod first asks whether the person may
+ * read it, whatever their role. A space's admin outside it is refused too, so
+ * the role alone is never promised.
+ */
+function belongsToSession(p: UndecidableRequest): boolean {
+  return (
+    Boolean(p.sessionId) ||
+    p.targetType === "focus_session" ||
+    p.targetType === "session"
+  );
+}
+
 export function whyNotDecide(
   p: UndecidableRequest,
   spaceName: string | null,
@@ -75,10 +90,17 @@ export function whyNotDecide(
   if (reason === "record-only") return t("cannotDecide.record");
   if (reason === "not-shown") return t("cannotDecide.notShown");
   if (spaceName && !mayLandPodWide(p)) {
+    const inSession = belongsToSession(p);
     if (reason === "not-authorized: requires admin")
-      return t("cannotDecide.admin", { space: spaceName });
+      return t(
+        inSession ? "cannotDecide.adminInSession" : "cannotDecide.admin",
+        { space: spaceName }
+      );
     if (reason === "not-authorized: requires editor")
-      return t("cannotDecide.editor", { space: spaceName });
+      return t(
+        inSession ? "cannotDecide.editorInSession" : "cannotDecide.editor",
+        { space: spaceName }
+      );
   }
   return t("cannotDecide.unknown");
 }

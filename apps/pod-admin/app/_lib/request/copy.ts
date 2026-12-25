@@ -51,6 +51,11 @@ export const en = {
     "You can’t decide this request. An admin of {space} can.",
   "cannotDecide.editor":
     "You can’t decide this request. An editor of {space} can.",
+  // Filed in a session: the role is not enough, they must be in it too.
+  "cannotDecide.adminInSession":
+    "You can’t decide this request. An admin of {space} who is in its session can.",
+  "cannotDecide.editorInSession":
+    "You can’t decide this request. An editor of {space} who is in its session can.",
   "cannotDecide.session":
     "You can’t decide this request. Only people in its session can.",
   "cannotDecide.record":
@@ -216,6 +221,10 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas décider cette demande. Un admin de {space} le peut.",
   "cannotDecide.editor":
     "Vous ne pouvez pas décider cette demande. Un éditeur de {space} le peut.",
+  "cannotDecide.adminInSession":
+    "Vous ne pouvez pas décider cette demande. Un admin de {space} présent dans sa session le peut.",
+  "cannotDecide.editorInSession":
+    "Vous ne pouvez pas décider cette demande. Un éditeur de {space} présent dans sa session le peut.",
   "cannotDecide.session":
     "Vous ne pouvez pas décider cette demande. Seules les personnes de sa session le peuvent.",
   "cannotDecide.record":

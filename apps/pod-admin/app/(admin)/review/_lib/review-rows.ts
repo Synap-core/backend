@@ -189,9 +189,10 @@ export interface ProposalFacts {
   /** The changed entity's own kind, as the pod read it: never "Entity". */
   targetProfileSlug?: string | null;
   viewerCanReview: boolean;
-  /** Why not, and the space it is in: what the row's sentence reads. */
+  /** Why not, its space and its session: what the row's sentence reads. */
   viewerCanReviewReason?: string | null;
   workspaceId?: string | null;
+  sessionId?: string | null;
   appName?: string | null;
   agentName?: string | null;
   authorName?: string | null;
