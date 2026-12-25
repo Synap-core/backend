@@ -167,6 +167,7 @@ import {
   loadGoalRunsForRead,
   readGoalCriteria,
 } from "../goal-content.js";
+import { openGoalCriteria } from "../goal-run-criteria.js";
 import { deriveGoalCriteria } from "@synap-core/types/units";
 import { recordSessionEvaluation } from "../../focus-sessions/evaluations/record.js";
 import {
@@ -937,6 +938,10 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
       ["fell", "not_met", "7 of 9 pages"],
       ["kept", "met", "9 of 9 pages"],
     ]);
+    // A start in the goal is offered the one that fell alone, and neither
+    // waits for the person again.
+    expect((await openGoalCriteria(track)).map((c) => c.key)).toEqual(["fell"]);
+    expect((await refreshGoalJudgements(id))?.claimed).toEqual([]);
     await expect(
       setTrackStatus({
         trackId: id,
