@@ -56,8 +56,9 @@ vi.mock("../client-pg.js", async () => {
   return { db, sql, getDb: async () => db };
 });
 
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { createWorkspaceFromDefinition } from "./create-workspace-from-definition.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
@@ -65,41 +66,6 @@ import {
   projectTemplateIntent,
   type StoredSpaceIntent,
 } from "./workspace-intent.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-function defaultFor(c: ColumnLike, type: string): string {
-  if (!c.hasDefault) return "";
-  const d = c.default;
-  if (type.endsWith("[]")) return " default '{}'";
-  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
-  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
-  if (d && typeof d === "object" && !("queryChunks" in d)) {
-    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-  }
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = async <T = Record<string, unknown>>(
   sql: string,
@@ -113,7 +79,7 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (value instanceof PgTable) {
       try {
-        await h.client!.exec(ddlFor(value));
+        await h.client!.exec(pgliteTableDdl(value));
       } catch {
         // A table PGlite cannot express is not one this path writes.
       }
