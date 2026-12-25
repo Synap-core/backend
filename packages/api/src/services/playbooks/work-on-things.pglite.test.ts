@@ -36,7 +36,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { playbooks, ProfileResolutionService } from "@synap/database";
+import { ProfileResolutionService } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { workOnThings } from "./work-on-things.js";
 
