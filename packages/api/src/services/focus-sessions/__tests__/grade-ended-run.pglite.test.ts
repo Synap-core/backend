@@ -733,6 +733,12 @@ describe("a dropped lead: what the judge reads at an agent's close", () => {
     };
     await step(id, "Write to Ana", "She left the company.");
     await step(id, "Call Ben", "I called him myself.", USER);
+    // Taken out of this session again: no step of it any more.
+    await step(id, "Let go", "Moved to another session.");
+    await q(
+      `update links set state = 'released' where to_id = $1 and from_id = (select id::text from focus_sessions where title = 'Let go')`,
+      [id]
+    );
     await step(await run("completed"), "Elsewhere", "Not this session's.");
     await q(`update focus_sessions set status = 'closed' where id = $1`, [id]);
     await gradeEndedRun({ sessionId: id });
@@ -744,6 +750,7 @@ describe("a dropped lead: what the judge reads at an agent's close", () => {
       `${CANCELLED_HEADING}\n- step "Call Ben" was cancelled: I called him myself.`
     );
     expect(h.material).not.toContain("Not this session's.");
+    expect(h.material).not.toContain("Let go");
   });
 
   it.each([
