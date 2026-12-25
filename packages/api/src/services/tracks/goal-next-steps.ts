@@ -220,9 +220,12 @@ async function moversOf(
     p.blocked === null || (p.blocked === "record" && !!p.record);
   const own = read.playbooks.filter((p) => p.why !== "suggested");
   const persons = [
-    ...read.missing.map(
-      (m) =>
-        `"${m.name}" ${m.space ? `is archived in the space "${m.space}"` : "is not here for you"}`
+    ...read.missing.map((m) =>
+      m.space
+        ? `"${m.name}" is archived in the space "${m.space}"`
+        : m.install
+          ? `"${m.name}" comes with the space "${m.install}", which they can install`
+          : `"${m.name}" is not here for you`
     ),
     ...own
       .filter((p) => !usable(p))

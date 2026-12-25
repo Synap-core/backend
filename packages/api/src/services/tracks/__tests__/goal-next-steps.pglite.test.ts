@@ -518,6 +518,33 @@ describe("the template's playbook, whatever a person made of it", () => {
     );
   });
 
+  it("one a catalog space brings names that space, until the space is here", async () => {
+    const { officialCatalogUrl } =
+      await import("@synap/jobs/workers/cp-catalog-sync.js");
+    await q(
+      `insert into cp_catalog_cache (id, source, kind, slug, name, tags) values ($1, $2, 'template', 'operations', 'Client work', $3)`,
+      [
+        randomUUID(),
+        officialCatalogUrl(),
+        ["work-template", "deliver a client engagement"],
+      ]
+    );
+    const id = await goal({
+      criteria: checks,
+      template: await templateFor(["Deliver a client engagement"]),
+    });
+    const said = async () => (await read(id)).nextSteps?.later?.[0];
+    expect(await said()).toContain(
+      'comes with the space "Client work", which they can install'
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug) values ($1, 'Not mine', $2, 'operations')`,
+      [randomUUID(), VIEWER]
+    );
+    expect(await said()).toContain("is not here for you");
+    expect(await said()).not.toContain("Client work");
+  });
+
   it("an archived one names its space to who belongs there", async () => {
     const id = await playbook("Shelved work");
     await q(`update playbooks set status = 'archived' where id = $1`, [id]);
