@@ -853,12 +853,12 @@ export async function completeFocusSession(
     warnings.push(
       `Closed with required work still open (${closedNotDoneItems(closedNotDone)}), for the reason you gave: "${closedNotDone.reason}".`
     );
-    const ungraded = ungradedLine(
-      { criteria: closedNotDone.criteria, gradedAfterClose },
-      true
-    );
-    if (ungraded) warnings.push(ungraded);
   }
+  const ungraded = ungradedLine(
+    { criteria: closedNotDone?.criteria ?? [], gradedAfterClose },
+    true
+  );
+  if (ungraded) warnings.push(ungraded);
   const waitingLine = waitingAtClose ? describeWaiting(waitingAtClose) : null;
   if (waitingLine) warnings.push(waitingLine);
 

@@ -131,7 +131,7 @@ export interface NotDoneAtClose {
   unreadMessages: UnreadMessageAtClose[];
   /** Not blocking: awaiting the person's grade or review. */
   waiting: WaitingAtClose;
-  /** Of `criteria`: those the pod grades once after an agent's close. */
+  /** What the pod grades once after an agent's close, optional ones too. */
   gradedAfterClose?: string[];
 }
 
@@ -443,7 +443,6 @@ export async function loadOpenRequiredWork(
       text: clip(m.text),
     })),
   });
-  if (!work.criteria.some((c) => c.verdict === "unmeasured")) return work;
   const { judgedAtAgentClose } = await import("./agent-close-grade.js");
   const gradedAfterClose = await judgedAtAgentClose(
     {
@@ -483,20 +482,20 @@ export function describeWaiting(w: WaitingAtClose): string | null {
 }
 
 /**
- * What becomes of the required checks closed with no grade at all. An agent
+ * What becomes of the checks closed with no grade: all the pod grades (the
+ * list its job works from), and the required ones nobody will. An agent
  * closed five sessions saying "the remaining criteria are judged afterwards"
  * (25 Dec 2026) when nobody was going to: said for each check as it is.
  */
 export function ungradedAtClose(
   work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">
 ): { byPod: string[]; byNobody: string[] } {
-  const after = new Set(work.gradedAfterClose);
-  const keys = work.criteria
-    .filter((c) => c.verdict === "unmeasured")
-    .map((c) => c.key);
+  const byPod = work.gradedAfterClose ?? [];
   return {
-    byPod: keys.filter((k) => after.has(k)),
-    byNobody: keys.filter((k) => !after.has(k)),
+    byPod,
+    byNobody: work.criteria
+      .filter((c) => c.verdict === "unmeasured" && !byPod.includes(c.key))
+      .map((c) => c.key),
   };
 }
 

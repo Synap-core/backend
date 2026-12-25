@@ -6,9 +6,13 @@
  * only runs it worked itself (`gradable-run.ts`). Now both are graded the same
  * way: once, after the close, through the same job (`grade-ended-run.ts`).
  *
- * Only what the close would have wanted: required, read by the AI judge, never
- * graded, of a stage the session reached; and only for a session that follows
- * a playbook or works in a goal. Never the person's check, never a counted or
+ * Always only what the AI judge reads, never graded, of a stage the session
+ * reached, in a session that follows a playbook or works in a goal. Of those:
+ *   - a run the POD works itself: every one, optional too, as when it ends by
+ *     itself. A goal's check on a run is optional, so leaving those out would
+ *     stop the goals these runs move;
+ *   - a run an outside agent works: the required ones.
+ * Never the person's check, never a counted or
  * capability one (this grading has no agent, see `grade-ended-run.ts`). A check
  * the judge could not grade before has its own retry (`held-grade.ts`).
  *
@@ -25,6 +29,7 @@ import { listSessionEvaluations } from "./evaluations/record.js";
 import {
   ENDED_RUN_GRADE_METADATA_KEY,
   claimableRun,
+  podRunStatus,
   type EndedRunGrade,
 } from "./gradable-run.js";
 
@@ -51,13 +56,17 @@ export async function judgedAtAgentClose(
   ] as EndedRunGrade | undefined;
   if (claim && claim.retryable !== true) return [];
   const held = new Set(readHeldGrade(session.metadata)?.keys);
-  const left: SessionCriterion[] = readCriteria(session.criteria).filter(
-    (c) =>
-      c.check.kind === "judge" &&
-      isCriterionRequired(c) &&
-      !graded.has(c.key) &&
-      !held.has(c.key)
+  const open: SessionCriterion[] = readCriteria(session.criteria).filter(
+    (c) => c.check.kind === "judge" && !graded.has(c.key) && !held.has(c.key)
   );
+  if (open.length === 0) return [];
+  // Read before the close and again by the job after it, which must agree: a
+  // run that failed or was cancelled earlier stays so through the close.
+  const status = open.every(isCriterionRequired)
+    ? null
+    : await podRunStatus(session);
+  const byPod = !!status && status !== "failed" && status !== "cancelled";
+  const left = open.filter((c) => byPod || isCriterionRequired(c));
   if (left.length === 0) return [];
   const { criteriaNotReached } = await import("./evaluations/evaluate.js");
   // Read as open: a stage the session never entered has no work to grade.

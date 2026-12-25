@@ -394,6 +394,7 @@ describe("an ended playbook run is graded once", () => {
  * reason, never asked for a grade, and said they were "judged afterwards".
  */
 describe("a session an agent closes itself", () => {
+  const GOAL = randomUUID();
   const AGENT: Holder = { kind: "agent", claimed: true };
   const judged = (key: string, more = {}) => ({
     ...judgeCriterion(key),
@@ -473,10 +474,11 @@ describe("a session an agent closes itself", () => {
     expect(h.capabilityRuns).toBe(0);
   });
 
-  // The pod's own run, closed by its agent: said and done must be one list.
+  // The pod's own run, closed by its agent: said and done must be one list. An
+  // optional check is graded as when the run ends by itself: a goal's is one.
   it.each([
-    ["now and later", ["now", "later"], [["now"]]],
-    ["later alone", ["later"], []],
+    ["now and later", ["now", "later"], [["now", "goals"]]],
+    ["later alone", ["later"], [["goals"]]],
   ])("on a run the pod works itself too: %s", async (_name, keys, asked) => {
     const stageOf = { now: "research", later: "pursue" } as const;
     const id = await run(
@@ -488,8 +490,9 @@ describe("a session an agent closes itself", () => {
           ...keys.map((k) =>
             judged(k, { stageKey: stageOf[k as keyof typeof stageOf] })
           ),
-          judged("extra", { required: false }),
+          judged("goals", { required: false, fromGoal: GOAL }),
         ],
+        trackId: GOAL,
       }
     );
     await q(
@@ -504,10 +507,10 @@ describe("a session an agent closes itself", () => {
     );
     const said = JSON.stringify(await agentClose(id));
     expect(said).toMatch(/Not graded after the close: later\./);
-    expect(said.includes("The pod grades these now, once: now.")).toBe(
-      asked.length > 0
+    expect(said).toContain(
+      `The pod grades these now, once: ${asked[0]!.join(", ")}.`
     );
-    expect(await work()).toEqual(asked.length > 0 ? [id] : []);
+    expect(await work()).toEqual([id]);
     expect(h.asked).toEqual(asked);
   });
 
