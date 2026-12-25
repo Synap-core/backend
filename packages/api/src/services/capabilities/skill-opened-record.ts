@@ -13,9 +13,9 @@ import {
   eq,
   getWorkspaceMembership,
   inArray,
+  memberWorkspaceIds,
   skills,
   users,
-  workspaceMembers,
   workspaces,
 } from "@synap/database";
 import {
@@ -85,8 +85,8 @@ export async function lastOpening(
   reader: Reader,
   skillId: string
 ): Promise<Opened | null> {
-  // read-guard: one skill's own rows (idx_events_subject), however old.
-  const since = EVENTS_EPOCH;
+  const since =
+    EVENTS_EPOCH; /* read-guard: one skill's own rows, however old */
   const [last] = await readEvents(
     { types: [SKILL_REACH_RECORD_TYPE], since },
     (ev) =>
@@ -176,14 +176,12 @@ export async function readSkillOpening(p: {
     ? await db
         .select({ id: workspaces.id, name: workspaces.name })
         .from(workspaces)
-        .innerJoin(
-          workspaceMembers,
+        .where(
           and(
-            eq(workspaceMembers.workspaceId, workspaces.id),
-            eq(workspaceMembers.userId, p.userId)
+            inArray(workspaces.id, spaces),
+            inArray(workspaces.id, memberWorkspaceIds(p.userId))
           )
         )
-        .where(inArray(workspaces.id, spaces))
     : [];
   const [by] = await db
     .select({ name: users.name })

@@ -40,7 +40,7 @@ export function SkillOpened({ skillId }: { skillId: string }) {
   });
   if (undone !== null)
     return (
-      <p role="status" className="text-[13px] text-foreground/75">
+      <p role="status" className="type-caption text-foreground/75">
         {t("opened.undone", { name: undone })}
       </p>
     );
@@ -62,7 +62,7 @@ export function SkillOpened({ skillId }: { skillId: string }) {
   ].join(", ");
   return (
     <section className="flex flex-col gap-1">
-      <p className="text-[13px] text-foreground">
+      <p className="type-caption text-foreground">
         {t("opened.line", {
           who: o.by.name ?? t("opened.someone"),
           name: o.skillName,
@@ -71,14 +71,14 @@ export function SkillOpened({ skillId }: { skillId: string }) {
       </p>
       {o.mayUndo && (
         <>
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("opened.before", {
               own: o.own ? "yes" : spaces ? "no" : "none",
               spaces,
             })}
           </p>
           {undo.error && (
-            <p role="alert" className="text-[12.5px] text-status-down">
+            <p role="alert" className="type-meta text-status-down">
               {readableError(undo.error.message) ?? t("opened.undoFailed")}
             </p>
           )}
