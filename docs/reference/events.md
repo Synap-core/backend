@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 192 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 193 event types its doors emit or log. 102 reach reactions and webhooks, 96 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -192,6 +192,12 @@ The pod's fact catalog: the 192 event types its doors emit or log. 101 reach rea
 | `role.delete.completed`             | Access role deleted      | A custom access role was deleted.                   | `role`: the access role                | fan-out             | no       |                                          |
 | `capability_grant.revoke.completed` | Capability grant revoked | A grant on a capability was revoked.                | `capability_grant`: the granted object | log                 | no       |                                          |
 | `accessLogs.create`                 | Hub access logged        | A satellite read or wrote through the Hub Protocol. | `accessLogs`: the hub request          | log                 | no       |                                          |
+
+### Automations
+
+| Event type                                 | Name                           | Description                                                                               | Subject                                | Reach   | Waitable | Filter keys              |
+| ------------------------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------- | ------- | -------- | ------------------------ |
+| `automation_run.subject_refused.completed` | Run not started for its record | An automation's run started nothing: the record it was about cannot be used in its space. | `automation_run`: the automation's run | fan-out | yes      | `automationId`, `reason` |
 
 ### Webhooks
 

@@ -444,6 +444,12 @@ export const AccessRequestDecidedPayload = z.looseObject({
   decidedByUserId: id,
 });
 
+/** `automation_run.subject_refused`: a run was skipped, its thing cannot be used in its space. */
+export const AutomationRunSubjectRefusedPayload = z.looseObject({
+  automationId: id,
+  reason: z.string(),
+});
+
 export const RelayCorrectedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string().nullable().optional(),

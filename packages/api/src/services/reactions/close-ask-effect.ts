@@ -49,7 +49,7 @@ export const closeAskEffect: TargetedEffect<"close_ask"> = {
     if (!slot || !isOwedByYouIn(slot, outputs)) return null;
     const name = questionWords(slot);
     return {
-      target,
+      target: { subjectType: "slot", subjectId: target.subjectId },
       to: "retired",
       toCategory: "lost",
       expectedFrom: "owed",

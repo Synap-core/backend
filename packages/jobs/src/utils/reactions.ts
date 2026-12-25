@@ -622,7 +622,7 @@ export function factReactionMatches(
  * request's block lifted, a document told). A MOVE targets only the former.
  */
 export type ReactionActTargetType =
-  TransitionSubjectType | "access_request" | "document";
+  TransitionSubjectType | "access_request" | "document" | "automation_run";
 
 /** One write a reaction's effect would make, read BEFORE anything is written. */
 export type PlannedWrite = PlannedMove | PlannedAct;

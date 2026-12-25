@@ -102,6 +102,11 @@ describe("the built-in rules", () => {
         50,
       ],
       [
+        "builtin:run-without-its-subject-told",
+        "A playbook that cannot start for its record tells you",
+        55,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -278,7 +283,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
+  it("the built-ins listen to proposals, runs, a run that could not start, slots, sessions and things only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -286,6 +291,7 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      "fact:automation_run.subject_refused.completed",
       "fact:focus_session.slot_answered.completed",
       [
         "fact:focus_session.slot_asked.completed",
@@ -386,6 +392,7 @@ describe("the one list", () => {
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       CRITERIA_UNMET_REACTION_ID,
+      "builtin:run-without-its-subject-told",
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,

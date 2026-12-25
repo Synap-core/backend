@@ -71,7 +71,7 @@ import {
   UNRESOLVED_REFS_KEY,
   type UnresolvedReferenceCollector,
 } from "./unresolved-references.js";
-import { getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import {
   postRunSummary,
   resolveRunChannel,
@@ -2435,26 +2435,51 @@ async function executeAutomationFlow(params: {
       if (reason) dry.report.reason = reason;
       return outputSummary ?? {};
     }
-    const recorded = await db
-      .update(automationRuns)
-      .set(
-        buildRunTerminalUpdate({
-          finalStatus,
-          stepsCompleted,
-          stepsFailed,
-          firstFailureMessage: skipReason ?? firstFailureMessage,
-          outputSummary,
-        })
-      )
-      .where(
-        // LIVE (running | waiting_on_you): a run the reaper parked while it
-        // was still walking must still record its verdict here.
-        and(
-          eq(automationRuns.id, runId),
-          liveRunStatusWhere(automationRuns.status)
+    const recordVerdict = (executor: Pick<typeof db, "update">) =>
+      executor
+        .update(automationRuns)
+        .set(
+          buildRunTerminalUpdate({
+            finalStatus,
+            stepsCompleted,
+            stepsFailed,
+            firstFailureMessage: skipReason ?? firstFailureMessage,
+            outputSummary,
+          })
         )
-      )
-      .returning({ id: automationRuns.id });
+        .where(
+          // LIVE (running | waiting_on_you): a run the reaper parked while it
+          // was still walking must still record its verdict here.
+          and(
+            eq(automationRuns.id, runId),
+            liveRunStatusWhere(automationRuns.status)
+          )
+        )
+        .returning({ id: automationRuns.id });
+    let recorded: Array<{ id: string }>;
+    if (skipReason === AUTOMATION_SKIP_REASONS.subjectNotUsable) {
+      // Nothing started for its record: owed in the write that says so, and
+      // the built-in rule tells the owner.
+      const { rows, owed } = await db.transaction(async (tx) => {
+        const rows = await recordVerdict(tx);
+        const owed = rows.length
+          ? await oweEvent(tx, {
+              subjectType: "automation_run",
+              action: "subject_refused",
+              subjectId: runId,
+              userId: ownerId,
+              workspaceId,
+              data: { automationId, reason: skipReason },
+              delivery: "full",
+            })
+          : null;
+        return { rows, owed };
+      });
+      recorded = rows;
+      if (owed) await dispatchOwed(owed);
+    } else {
+      recorded = await recordVerdict(db);
+    }
 
     // Claims protect a live run from concurrent writers. Once a run has
     // terminally failed (or been blocked by policy), release only the claims it

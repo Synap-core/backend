@@ -40,7 +40,11 @@ const h = vi.hoisted(() => {
       const db = await state.init();
       return {
         db,
-        sql: undefined,
+        // The event log appends through the raw client.
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
         getDb: async () => db,
         setCurrentUser: async () => undefined,
         clearCurrentUser: async () => undefined,
@@ -106,12 +110,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
 
 import { and, db, entities, eq } from "@synap/database";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { handleAutomationExecute } from "@synap/jobs/workers/automation-executor.js";
+import { registerSessionCloser } from "@synap/jobs/utils/session-close.js";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
+import { registerRunSubjectRefusedNotice } from "../notifications/run-subject-refused-notice.js";
+import { notifyReactionEffect } from "../services/reactions/notify-effect.js";
 import type { Context } from "../types/context.js";
 import { automationsRouter } from "./automations.js";
 import { entityWriteVisibleWhere } from "./entities/helpers.js";
@@ -254,6 +264,10 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
   registerPlaybookReadinessGate((async () => ({ ready: true })) as never);
+  registerReactionEffect(notifyReactionEffect);
+  registerRunSubjectRefusedNotice();
+  // The automation run's own session: its end is not this suite's subject.
+  registerSessionCloser((async () => undefined) as never);
   await q(
     `insert into users (id, email, name, user_type) values ($1,'a@x.test','Me','human'), ($2,'b@x.test','Colleague','human'), ($3,'c@x.test','Stranger','human')`,
     [ME, COLLEAGUE, STRANGER]
@@ -542,5 +556,104 @@ describe("what stays refused, and nothing starts", () => {
     const company = await thing(SALES, { client: false });
     await expect(start(company)).rejects.toThrow(/runs on a client/);
     expect(await sessions()).toEqual([]);
+  });
+});
+
+describe("a run that cannot start for its record tells its owner", () => {
+  /** The activator as the pod runs it: the executor, the fact it owes, the rule. */
+  async function fire(subjectId: string) {
+    const runId = randomUUID();
+    const flow = {
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "run",
+          type: "playbook_run",
+          data: {
+            playbookId: ONBOARD,
+            playbookName: "Onboard a client",
+            mode: "propose",
+            worker: { key: "created", size: "per_thing" },
+          },
+        },
+      ],
+      edges: [{ id: "e", source: "t", target: "run" }],
+    };
+    await q(`delete from automation_runs`);
+    await q(`delete from automations`);
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version)
+       values ($1,$2,$3,'Onboard a client','event','{}'::jsonb,$4::jsonb,'active',0,0,0,1)`,
+      [AUTOMATION, WORK, ME, JSON.stringify(flow)]
+    );
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
+       values ($1,$2,$3,$4,'system',$5::jsonb,'running',0,now())`,
+      [runId, AUTOMATION, WORK, subjectId, JSON.stringify({ subjectId })]
+    );
+    await handleAutomationExecute({
+      data: {
+        runId,
+        automationId: AUTOMATION,
+        workspaceId: WORK,
+        triggerPayload: { subjectId },
+        automationContext: {
+          automationRunId: runId,
+          automationId: AUTOMATION,
+          chainDepth: 1,
+        },
+      },
+    } as never);
+    const facts = await q(
+      `select id from event_outbox where type = 'automation_run.subject_refused.completed' and payload::text like '%' || $1 || '%'`,
+      [runId]
+    );
+    // Twice: a delivery repeated tells nobody twice.
+    for (const f of [...facts, ...facts])
+      await handleReactions({ eventId: f.id } as never);
+    const [run] = await q(
+      `select status, error_message from automation_runs where id = $1`,
+      [runId]
+    );
+    return { run, facts: facts.length };
+  }
+  const told = () =>
+    q(`select user_id, title, body, source_id from notifications`);
+  beforeEach(async () => {
+    await q(`delete from notifications`);
+  });
+
+  it("one its owner reads: told once, with its name and why", async () => {
+    await join(WORK, COLLEAGUE);
+    const { run, facts } = await fire(await thing(SALES));
+    expect(run).toEqual({
+      status: "skipped",
+      error_message: "subject_not_usable",
+    });
+    expect(facts).toBe(1);
+    expect(await told()).toEqual([
+      {
+        user_id: ME,
+        title: '"Onboard a client" was not started for "Dupin"',
+        body: expect.stringMatching(/not everybody in this space can read/),
+        source_id: AUTOMATION,
+      },
+    ]);
+  });
+
+  it("one its owner cannot read: told, and it is not named", async () => {
+    const { facts } = await fire(await thing(THEIRS, { owner: STRANGER }));
+    expect(facts).toBe(1);
+    expect(await told()).toMatchObject([
+      { user_id: ME, title: '"Onboard a client" was not started' },
+    ]);
+    expect(JSON.stringify(await told())).not.toContain("Dupin");
+  });
+
+  it("one the run can use: nothing is said", async () => {
+    const { run, facts } = await fire(await thing(WORK));
+    expect(run!.status).not.toBe("skipped");
+    expect(facts).toBe(0);
+    expect(await told()).toEqual([]);
   });
 });

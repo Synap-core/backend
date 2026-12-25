@@ -1011,6 +1011,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
         // notice re-derives the verdict from `session_evaluations`.
         api.registerCriteriaUnmetNotice();
+        // A run that could not start for its record: its owner is told.
+        api.registerRunSubjectRefusedNotice();
         // The relations' declarations (a parent's roll-up, pod default 1)
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.

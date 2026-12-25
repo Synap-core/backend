@@ -799,6 +799,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
+  "notifications/run-subject-refused-notice.ts":
+    "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
   "services/whiteboards/place-on-board.ts":
     "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",

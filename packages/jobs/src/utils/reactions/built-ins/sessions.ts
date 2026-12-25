@@ -4,6 +4,7 @@
  * the fixed order (`order`, then `id`); a rule moved here keeps its id.
  */
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
+import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
 
 /**
@@ -73,6 +74,23 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     via: { link: "subject" },
     do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     order: 50,
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    // An automation's run that starts nothing because the thing it fired for
+    // cannot be used in the playbook's space. The notice re-reads the run
+    // (api `run-subject-refused-notice.ts`).
+    id: "builtin:run-without-its-subject-told",
+    title: "A playbook that cannot start for its record tells you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.AUTOMATION_RUN_SUBJECT_REFUSED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "automation.notification" },
+    order: 55,
     source: "built_in",
     area: "sessions",
     enabled: true,

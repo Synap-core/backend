@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 192,
+  "eventCount": 193,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2823,6 +2823,29 @@
           "decidedByUserId": { "type": "string" }
         },
         "required": ["requestId", "status", "decidedByUserId"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "AUTOMATION_RUN_SUBJECT_REFUSED",
+      "type": "automation_run.subject_refused.completed",
+      "label": "Run not started for its record",
+      "domain": "Automations",
+      "description": "An automation's run started nothing: the record it was about cannot be used in its space.",
+      "subject": { "type": "automation_run", "id": "the automation's run" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["automationId", "reason"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "automationId": { "type": "string" },
+          "reason": { "type": "string" }
+        },
+        "required": ["automationId", "reason"],
         "additionalProperties": {}
       }
     },
