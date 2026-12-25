@@ -1569,6 +1569,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_by",
     addedBy: "0505_grant_roles_pod_wide.sql",
   },
+  // The roles people hold by their seat (0585): the gate reads both for every
+  // named act on a record.
+  {
+    table: "grant_roles",
+    column: "held_as",
+    addedBy: "0585_role_answers.sql",
+  },
+  {
+    table: "grant_roles",
+    column: "answers",
+    addedBy: "0585_role_answers.sql",
+  },
 
   // apps — a developer's application identity (0309, App Connect v1). `public_id`
   // is the app id AND the `client_id` a grant carries; a missing column means a

@@ -46,6 +46,8 @@ import {
   deriveProposalProjectId,
   getActingAgentUserId,
   getRequestGrant,
+  seatActOf,
+  type SeatAct,
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
@@ -1976,7 +1978,15 @@ async function evaluatePermission(
         workspaceId,
         requiredPermission,
         asAgent: !!agentUserId,
+        act: seatActOf({
+          subjectType: judged.subjectType,
+          action: judged.action,
+          data,
+        }),
       });
+      // "Never" is not asked for either.
+      if (result.answer === "never")
+        return { denied: true, reason: neverSentence(result.role) };
 
       if (!result.allowed) {
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
@@ -5405,6 +5415,8 @@ async function verifyWorkspaceAccess(opts: {
   workspaceId: string;
   requiredPermission: ReturnType<typeof requiredPermissionFor>;
   asAgent?: boolean;
+  /** The named act on a record: the stored answers of the roles decide. */
+  act?: SeatAct | null;
 }) {
   const { verifyPermission } = await import("@synap/database");
   return verifyPermission({
@@ -5413,8 +5425,13 @@ async function verifyWorkspaceAccess(opts: {
     workspace: { id: opts.workspaceId },
     requiredPermission: opts.requiredPermission,
     asAgent: opts.asAgent,
+    ...(opts.act ? { act: opts.act } : {}),
   });
 }
+
+/** A role answers "never" for this act: refused, and nothing is filed. */
+const neverSentence = (role: string | undefined) =>
+  `Your role here${role ? ` (${role})` : ""} does not allow this, and it cannot be asked for. Nothing was written.`;
 
 /**
  * Would the gate's membership check admit this write in `workspaceId`? Asked

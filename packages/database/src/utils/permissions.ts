@@ -8,6 +8,12 @@
  * 3. Resource-level checks (optional: specific resource access)
  */
 
+import {
+  answerFor,
+  loadHeldRoles,
+  type RoleAnswer,
+  type SeatAct,
+} from "./role-answers.js";
 import { membershipHolderIds } from "./owner-person.js";
 
 // ============================================================================
@@ -36,6 +42,11 @@ export interface PermissionCheckParams {
   requiredPermission: PermissionType;
   /** An agent acts through `userId` (its person): roles capped at editor. */
   asAgent?: boolean;
+  /**
+   * The named act on a record, when it has one: the stored answers of the
+   * person's roles decide (`role-answers.ts`), not the table below.
+   */
+  act?: SeatAct;
 }
 
 export interface PermissionResult {
@@ -43,6 +54,8 @@ export interface PermissionResult {
   reason?: string;
   role?: UserRole;
   context?: "workspace" | "project";
+  /** With `act`: what the roles answer. `never` is not to be asked for. */
+  answer?: RoleAnswer;
 }
 
 // ============================================================================
@@ -195,6 +208,28 @@ export async function verifyPermission(
     return {
       allowed: false,
       reason: "No workspace context provided",
+    };
+  }
+
+  if (params.act) {
+    const held = await loadHeldRoles(db, { userId, workspaceId: workspace.id });
+    const role = held.space as UserRole | null;
+    if (!role)
+      return {
+        allowed: false,
+        reason: "User is not a member of this workspace",
+        context: "workspace",
+      };
+    const seat = asAgent || !held.own ? agentRoleCap(role) : role;
+    const answer = answerFor(held, params.act, seat) ?? "never";
+    return {
+      allowed: answer === "goes_ahead",
+      ...(answer === "goes_ahead"
+        ? {}
+        : { reason: `Insufficient workspace permissions (role: ${seat})` }),
+      role: seat,
+      context: "workspace",
+      answer,
     };
   }
 

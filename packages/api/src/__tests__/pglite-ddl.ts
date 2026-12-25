@@ -282,12 +282,40 @@ export function sessionBlocksOpenIndexDdl(): string {
   return m[0];
 }
 
+const ROLE_ANSWERS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0585_role_answers.sql"
+);
+
+/**
+ * The migration's built-in roles, as written there: the gate reads their
+ * answers for every named act on a record and refuses without them.
+ */
+export function builtInRolesDdl(): string {
+  const sql = readFileSync(ROLE_ANSWERS_MIGRATION, "utf8");
+  const m = sql.match(/INSERT INTO "grant_roles"[\s\S]*?;/);
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${ROLE_ANSWERS_MIGRATION} has no built-in roles.`
+    );
+  }
+  return m[0];
+}
+
+/** What the gate reads for a seat's answer (`loadHeldRoles`). */
+const HELD_ROLE_TABLES: readonly PgTable[] = [
+  schema.grantRoles,
+  schema.podMembers,
+  schema.workspaces,
+];
+
 /** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
   if (table === schema.sessionBlocks) {
     return `${ddl}\n${sessionBlocksOpenIndexDdl()}`;
   }
+  if (table === schema.grantRoles) return `${ddl}\n${builtInRolesDdl()}`;
   if (table === schema.eventOutbox) {
     return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
   }
@@ -318,6 +346,7 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
       : []),
     ...(needs(SHARED_TABLES, schema.spaceAccess) ? [schema.spaceAccess] : []),
     ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),
+    ...HELD_ROLE_TABLES.filter((t) => needs([schema.workspaceMembers], t)),
   ]
     .map((t) => tableWithIndexDdl(t, pgliteTableDdl(t)))
     .join("\n");

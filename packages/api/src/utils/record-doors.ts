@@ -7,22 +7,18 @@
  * It covers the rows of `entities`. A role is a row of `entity_facets`: its
  * acts are named below with the governed ones, its writers are not listed yet.
  *
- * Acts are the named actions of `record-actions.ts`. An act that has no row
- * there yet is written `new:<act>`: the table still owes it an answer.
+ * Acts are the named actions of `record-actions.ts` and `role-answers.ts`.
  */
 import type { GateWriteDoor } from "@synap/governance-policy";
+import type { SeatAct } from "@synap/database";
 import type { RecordAction } from "./record-actions.js";
 
-/** Acts on a record the table of actions does not name yet. */
-type UnnamedAct =
-  /** Make one. */
-  | "new:create"
-  /** Delete for good: no trash. */
-  | "new:purge"
-  /** Two records become one. */
-  | "new:merge";
-
-export type RecordDoorAct = RecordAction | UnnamedAct;
+export type RecordDoorAct =
+  | RecordAction
+  /** What a role in the space answers (`role-answers.ts`). */
+  | SeatAct
+  /** Delete for good: no trash. A pod admin's alone. */
+  | "record.purge";
 
 /** What each governed act on a record asks for. Complete by type. */
 export const GATED_RECORD_ACTS: Readonly<
@@ -31,18 +27,18 @@ export const GATED_RECORD_ACTS: Readonly<
     readonly RecordDoorAct[]
   >
 > = {
-  "entity/create": ["new:create"],
+  "entity/create": ["record.create"],
   // Several records at once, with their roles and links.
-  "entity/capture.graph": ["new:create", "record.change", "role.add"],
-  "entity/import.graph": ["new:create", "record.change", "role.add"],
-  "entity/merge": ["new:merge"],
+  "entity/capture.graph": ["record.create", "record.change", "role.add"],
+  "entity/import.graph": ["record.create", "record.change", "role.add"],
+  "entity/merge": ["record.merge"],
   // A move to another space is filed under this key too.
   "entity/update": ["record.change", "record.move", "record.status"],
   "entity/update_pack": ["record.change", "record.status"],
   "entity/transition": ["record.status"],
   "entity/delete": ["record.delete"],
   "entity/restore": ["record.restore"],
-  "entity/purge": ["new:purge"],
+  "entity/purge": ["record.purge"],
   "entity/renderer.set": ["record.look"],
   "facet/attach": ["role.add"],
   "facet/update": ["role.change"],
@@ -84,7 +80,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   // ── Doors a person or an AI knocks at ───────────────────────────────────
   "packages/api/src/routers/entities/create.ts": {
     writes: 2,
-    acts: ["new:create", "record.place"],
+    acts: ["record.create", "record.place"],
     guards: ["gate", "rule"],
   },
   "packages/api/src/routers/entities/mutate.ts": {
@@ -114,7 +110,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/routers/entities/admin.ts": {
     writes: 2,
-    acts: ["new:purge"],
+    acts: ["record.purge"],
     guards: ["pod admin"],
   },
   "packages/api/src/routers/devplane.ts": {
@@ -147,7 +143,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/routers/hub-protocol/rest/projects.ts": {
     writes: 1,
-    acts: ["new:purge"],
+    acts: ["record.purge"],
     guards: ["space"],
     note: "a project deleted for good, by its owner or who manages its space",
   },
@@ -159,13 +155,13 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/database/src/repositories/workspace-repository.ts": {
     writes: 1,
-    acts: ["new:purge"],
+    acts: ["record.purge"],
     guards: ["caller"],
     note: "a space deleted for good",
   },
   "apps/api/src/recipe-runner.ts": {
     writes: 1,
-    acts: ["new:create"],
+    acts: ["record.create"],
     guards: ["caller"],
     note: "the log of a run, for the person who started it",
   },
@@ -178,7 +174,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/routers/proposals/executors/entity.ts": {
     writes: 3,
-    acts: ["record.look", "new:purge", "new:merge"],
+    acts: ["record.look", "record.purge", "record.merge"],
     guards: ["approval"],
   },
   "packages/api/src/services/reversibility/safe-revert.ts": {
@@ -188,7 +184,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/jobs/src/workers/materializer.ts": {
     writes: 1,
-    acts: ["new:create", "record.change", "record.delete"],
+    acts: ["record.create", "record.change", "record.delete"],
     guards: ["approval", "gate"],
   },
   "packages/jobs/src/workers/steps/output.ts": {
@@ -201,12 +197,12 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   // ── Steps the doors above share ─────────────────────────────────────────
   "packages/database/src/repositories/entity-repository.ts": {
     writes: 4,
-    acts: ["new:create", "record.change", "new:purge"],
+    acts: ["record.create", "record.change", "record.purge"],
     guards: ["caller"],
   },
   "packages/database/src/utils/materialize-entity.ts": {
     writes: 1,
-    acts: ["new:create"],
+    acts: ["record.create"],
     guards: ["caller"],
   },
   "packages/database/src/services/lifecycle/apply-status-move.ts": {
@@ -236,23 +232,23 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/services/entities/purge-entity.ts": {
     writes: 1,
-    acts: ["new:purge"],
+    acts: ["record.purge"],
     guards: ["caller"],
   },
   "packages/api/src/services/entities/entity-merge.ts": {
     writes: 2,
-    acts: ["new:merge", "record.undo"],
+    acts: ["record.merge", "record.undo"],
     guards: ["caller"],
   },
   "packages/database/src/services/entity-merge-service.ts": {
     writes: 4,
-    acts: ["new:merge", "record.undo"],
+    acts: ["record.merge", "record.undo"],
     guards: ["rule"],
     note: "both records are the same person's",
   },
   "packages/api/src/services/pod-hygiene/actions/merge-entities.ts": {
     writes: 1,
-    acts: ["new:merge"],
+    acts: ["record.merge"],
     guards: ["rule"],
   },
 
@@ -264,12 +260,12 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/services/definition-seeds.ts": {
     writes: 2,
-    acts: ["new:create", "record.change"],
+    acts: ["record.create", "record.change"],
     guards: ["caller"],
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     writes: 2,
-    acts: ["new:create", "record.change"],
+    acts: ["record.create", "record.change"],
     guards: ["caller"],
   },
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
@@ -279,7 +275,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/services/installations/locations.ts": {
     writes: 1,
-    acts: ["new:create"],
+    acts: ["record.create"],
     guards: ["caller"],
   },
 
@@ -321,7 +317,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/api/src/services/libraries/add.ts": {
     writes: 1,
-    acts: ["new:purge"],
+    acts: ["record.purge"],
     guards: ["rule"],
     note: "one's own temporary file, once it has arrived or expired",
   },
@@ -354,7 +350,7 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/database/src/conversions/engine.ts": {
     writes: 16,
-    acts: ["record.change", "new:merge"],
+    acts: ["record.change", "record.merge"],
     guards: ["pod"],
   },
   "packages/database/src/services/interactions/interaction-evidence.ts": {
@@ -369,12 +365,12 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
   },
   "packages/database/src/services/team-person-bridge.ts": {
     writes: 2,
-    acts: ["new:create", "record.change"],
+    acts: ["record.create", "record.change"],
     guards: ["pod"],
   },
   "packages/database/src/utils/sync-materializer.ts": {
     writes: 2,
-    acts: ["new:create", "record.change"],
+    acts: ["record.create", "record.change"],
     guards: ["pod"],
   },
   "packages/jobs/src/workers/ai-workers.ts": {

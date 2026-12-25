@@ -5870,6 +5870,38 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
   ON "grant_roles" (lower(btrim("name")))
   WHERE "scope" = 'pod' AND "archived_at" IS NULL;
+-- 0585: the roles people hold by their seat, with an answer per action.
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "held_as" text;
+ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "answers" jsonb;
+
+ALTER TABLE "grant_roles" DROP CONSTRAINT IF EXISTS "grant_roles_scope_check";
+ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_scope_check"
+  CHECK ("scope" IN ('pod', 'person', 'people'));
+
+ALTER TABLE "grant_roles" DROP CONSTRAINT IF EXISTS "grant_roles_people_check";
+ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_people_check"
+  CHECK (("scope" = 'people') = ("answers" IS NOT NULL));
+
+CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_held_as_uniq"
+  ON "grant_roles" ("held_as")
+  WHERE "held_as" IS NOT NULL AND "archived_at" IS NULL;
+
+INSERT INTO "grant_roles" ("scope", "held_as", "name", "description", "answers")
+SELECT 'people', v.held_as, v.name, v.description, v.answers::jsonb
+FROM (VALUES
+  ('pod:admin', 'Admin', 'Runs the pod.', '{}'),
+  ('pod:teammate', 'Teammate', 'Everybody in the pod with no other role there.', '{}'),
+  ('space:admin', 'Admin', 'Runs a space.',
+   '{"record.create": "goes_ahead", "record.change": "goes_ahead", "record.delete": "asks_first", "record.restore": "goes_ahead", "record.move": "goes_ahead", "record.status": "goes_ahead", "record.look": "goes_ahead", "record.merge": "goes_ahead", "role.add": "goes_ahead", "role.change": "goes_ahead", "role.remove": "goes_ahead"}'),
+  ('space:editor', 'Editor', 'Works in a space.',
+   '{"record.create": "goes_ahead", "record.change": "goes_ahead", "record.delete": "asks_first", "record.restore": "goes_ahead", "record.move": "goes_ahead", "record.status": "goes_ahead", "record.look": "goes_ahead", "record.merge": "goes_ahead", "role.add": "goes_ahead", "role.change": "goes_ahead", "role.remove": "goes_ahead"}'),
+  ('space:viewer', 'Viewer', 'Reads a space.',
+   '{"record.create": "asks_first", "record.change": "asks_first", "record.delete": "asks_first", "record.restore": "asks_first", "record.move": "asks_first", "record.status": "asks_first", "record.look": "asks_first", "record.merge": "asks_first", "role.add": "asks_first", "role.change": "asks_first", "role.remove": "asks_first"}')
+) AS v(held_as, name, description, answers)
+WHERE NOT EXISTS (
+  SELECT 1 FROM "grant_roles" g
+  WHERE g."held_as" = v.held_as AND g."archived_at" IS NULL
+);
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
