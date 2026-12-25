@@ -562,6 +562,8 @@ describe("Done when", () => {
         "goal.criterion.servedBy.more",
         "goal.criterion.claim.otherCheck",
         "goal.criterion.claim.otherCheckUnknown",
+        "goal.criterion.uncounted.yours",
+        "goal.criterion.uncounted.accepted",
       ]);
     });
   });
