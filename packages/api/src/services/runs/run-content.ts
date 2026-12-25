@@ -19,7 +19,8 @@
  *     declared, a record that is gone, a failed lookup, a run too large to
  *     look through) is replaced by {@link CONTENT_NOT_SHOWN}, never an error.
  *   - One exception: the person whose rights the run used sees what is
- *     undeclared too. The records it names still count for them.
+ *     undeclared too, and the start only when it was theirs. The records it
+ *     names still count for them.
  *
  * ONE run is read at a time (`readRunContent`). A LIST gives no content at all
  * (`withoutContent`). Every door uses one of the two
@@ -40,6 +41,7 @@ import {
   isNull,
   personOfOwner,
 } from "@synap/database";
+import { OperationalEventTypes } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   CONTENT_NOT_SHOWN,
@@ -50,9 +52,11 @@ import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
+  isNothing,
   RECORD_TABLES,
   recordsOfStart,
   recordsOfStep,
+  START_TOUCHES,
   type Needed,
   type RecordTable,
   type Records,
@@ -103,9 +107,9 @@ function partOf(records: Records, ...content: unknown[]): Part {
   };
 }
 const isEmpty = (s: Step) =>
-  !s.errorMessage &&
-  Object.keys(s.output ?? {}).length === 0 &&
-  Object.keys(s.resolvedInputs ?? {}).length === 0;
+  isNothing(s.errorMessage) &&
+  isNothing(s.output) &&
+  isNothing(s.resolvedInputs);
 const withAll = (ids: Set<string>, needed: readonly Needed[]) => {
   for (const n of needed) ids.add(n.id.toLowerCase());
   return ids;
@@ -174,7 +178,11 @@ async function judge(
         // One that never ran holds nothing, whatever its kind can touch.
         isEmpty(s)
           ? []
-          : recordsOfStep(nodeById.get(s.nodeId), s.output, nodeById),
+          : recordsOfStep(
+              nodeById.get(s.nodeId),
+              { output: s.output, error: s.errorMessage },
+              nodeById
+            ),
         s.resolvedInputs,
         s.output,
         s.errorMessage
@@ -210,17 +218,15 @@ async function judge(
     !(grant && isFencedGrant(grant)) &&
     (owner.createdBy === access.userId ||
       (await personOfOwner(db, owner.createdBy)) === access.userId);
-  // …unless another person's own act started it.
-  const startedByOther =
-    !!run.triggeredBy &&
-    !["system", "automation", access.userId].includes(run.triggeredBy);
+  // A start says who it came from only when it was them: another run, the
+  // system or nobody named may carry another person's words.
+  const startedIt = isOwner && run.triggeredBy === access.userId;
 
   const proven = (p: Part, undeclaredToo: boolean) =>
     (p.records ? p.records.every(reads) : undeclaredToo) &&
     ![...p.ids].some(refused);
 
-  const startShown =
-    about.every(reads) && proven(start, isOwner && !startedByOther);
+  const startShown = about.every(reads) && proven(start, startedIt);
   const bad = steps.filter((s) => !proven(parts.get(s.id)!, isOwner));
   return {
     start: startShown,
@@ -264,14 +270,18 @@ function hiddenAnswer(value: unknown): Record<string, unknown> {
   };
 }
 
-/** What stays of a start: which kind it was. */
+/** What stays of a start: which kind it was, when that is the pod's own word. */
 function hiddenStart(value: unknown): Record<string, unknown> {
-  const v = object(value);
-  const kind = (key: "eventType" | "type") =>
-    typeof v[key] === "string" && /^[a-zA-Z_.]{1,80}$/.test(v[key])
-      ? { [key]: v[key] }
-      : {};
-  return { ...kind("eventType"), ...kind("type"), note: CONTENT_NOT_SHOWN };
+  const { type, eventType } = object(value);
+  return {
+    ...(typeof type === "string" && Object.hasOwn(START_TOUCHES, type)
+      ? { type }
+      : {}),
+    ...(Object.values(OperationalEventTypes).some((e) => e.type === eventType)
+      ? { eventType }
+      : {}),
+    note: CONTENT_NOT_SHOWN,
+  };
 }
 
 function hiddenOutcome(value: unknown): Record<string, unknown> | null {
@@ -384,12 +394,10 @@ export const listedError = <T extends string | null | undefined>(
 
 /**
  * The columns of `automation_runs` a LIST reads: no content is loaded, for
- * anybody. What started it keeps its kind, for the row's own words.
+ * anybody.
  */
 export const listedRunColumns = () => ({
   ...getTableColumns(automationRuns),
-  triggerPayload: drizzleSql<
-    Record<string, unknown>
-  >`jsonb_strip_nulls(jsonb_build_object('type', ${automationRuns.triggerPayload}->'type', 'eventType', ${automationRuns.triggerPayload}->'eventType'))`,
+  triggerPayload: drizzleSql<Record<string, unknown>>`'{}'::jsonb`,
   outputSummary: drizzleSql<null>`null`,
 });
