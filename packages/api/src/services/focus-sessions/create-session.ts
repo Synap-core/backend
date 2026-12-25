@@ -1349,11 +1349,17 @@ export async function createFocusSession(
       database: db,
     });
 
-  // THE SUBJECT IS OF THE PLAYBOOK'S KIND, as the run door asks it: a run on
-  // another one moves the wrong record. Its roles are read in every space the
-  // caller reads: a goal offers the records of its project, whatever space gave
-  // them the role, and an offer is a start this door takes.
-  if (playbook && subjectEntityId) {
+  // THE SUBJECT IS OF THE PLAYBOOK'S KIND, as the run door asks it, where the
+  // playbook REQUIRES its record: on another one it has nothing to work on. One
+  // that can do without starts on any record, and its steps leave that one
+  // alone (`subjectMove` says so). Its roles are read in every space the caller
+  // reads: a goal offers the records of its project, whatever space gave them
+  // the role, and an offer is a start this door takes.
+  if (
+    playbook &&
+    subjectEntityId &&
+    (await answersWith(null, undefined)).ofRecord.length > 0
+  ) {
     try {
       await assertRunSubjectMatchesPlaybook({
         subjectId: subjectEntityId,
@@ -1375,8 +1381,6 @@ export async function createFocusSession(
             label: expected,
           },
           actual,
-          // Nothing it requires is the record's to answer.
-          (await answersWith(null, undefined)).ofRecord.length === 0,
           playbook.name
         ),
       });

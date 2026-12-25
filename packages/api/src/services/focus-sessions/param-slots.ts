@@ -245,8 +245,6 @@ export function wrongRecordRefusal(
   record: Parameters<typeof recordFirstWords>[0] & { label: string },
   /** What the named record is: its kind, that kind's parents, its roles. */
   actual: readonly string[],
-  /** It starts without a record too. */
-  optional: boolean,
   sourceName: string
 ): string {
   const mayWear =
@@ -257,7 +255,7 @@ export function wrongRecordRefusal(
     mayWear
       ? `If it is one, give it the role "${record.kind}" (synap_attach_facet) and start again. If not, ${other.charAt(0).toLowerCase()}${other.slice(1)}`
       : other
-  }${optional ? " It also starts without a record." : ""}`;
+  }`;
 }
 
 /**

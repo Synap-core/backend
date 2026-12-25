@@ -23,24 +23,18 @@
  * TWO call sites, each before a session is minted: the `runPlaybook` spine
  * (tRPC `playbooks.run`, MCP `synap_start_session` `launch: true`, the
  * automation `playbook_run` step, the entity action strip) and the start door
- * (`createFocusSession`), for a session that follows a playbook.
+ * (`createFocusSession`), for a playbook that requires its record. One that
+ * can do without starts on any: its steps then leave that record alone
+ * (`offKind`, `@synap/jobs` `utils/session-process.ts`).
  */
 
 import { TRPCError } from "@trpc/server";
-import {
-  getDb,
-  entities,
-  profiles,
-  eq,
-  loadFacetSlugsBatch,
-} from "@synap/database";
+import { getDb, entities, eq, loadFacetSlugsBatch } from "@synap/database";
+import { entityKindSlugs } from "@synap/jobs/utils/entity-kinds.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 import { dedicatedSubjectId, subjectProfileSlug } from "./pinned-subject.js";
-
-/** Profile inheritance is shallow in practice; the walk is bounded anyway. */
-const MAX_ANCESTOR_DEPTH = 8;
 
 export const SUBJECT_KIND_MISMATCH = "SUBJECT_KIND_MISMATCH" as const;
 
@@ -104,27 +98,10 @@ export async function subjectKindSlugs(input: {
     .limit(1);
   if (!entity) return null;
 
-  const slugs: string[] = [];
+  const slugs = await entityKindSlugs(db, entity);
   const push = (s: string | null | undefined) => {
     if (s && !slugs.includes(s)) slugs.push(s);
   };
-  push(entity.type);
-
-  // The kind's ancestors — "webinar" extends "event" runs an event playbook.
-  let profileId = entity.profileId ?? null;
-  for (let depth = 0; profileId && depth < MAX_ANCESTOR_DEPTH; depth++) {
-    const [p] = await db
-      .select({
-        slug: profiles.slug,
-        parentProfileId: profiles.parentProfileId,
-      })
-      .from(profiles)
-      .where(eq(profiles.id, profileId))
-      .limit(1);
-    if (!p) break;
-    push(p.slug);
-    profileId = p.parentProfileId ?? null;
-  }
 
   const facets = await loadFacetSlugsBatch(db, [input.subjectId], {
     userId: input.userId,

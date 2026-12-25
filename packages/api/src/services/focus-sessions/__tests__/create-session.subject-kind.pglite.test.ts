@@ -1,5 +1,7 @@
 /**
- * A start that follows a playbook names a record OF ITS KIND, as a run does.
+ * A start of a playbook that REQUIRES a record names one OF ITS KIND, as a run
+ * does. (One that can do without takes any, and its steps leave it alone:
+ * `create-session.birth-stage-status.pglite.test.ts`.)
  *
  * "Qualify a lead" started on a company with no such role used to start, and
  * its steps then moved the wrong record. A record named only in `params` was
@@ -205,10 +207,12 @@ describe("a start on a record that is not of the playbook's kind", () => {
     );
   });
 
-  it("where the record is not required, it says it starts without", async () => {
-    const wrong = await start(ship, { subjectEntityId: await entity("memo") });
-    expect(wrong.stored).toEqual([]);
-    expect(wrong.said).toContain("It also starts without a record.");
+  it("where the record is not required, any is taken, and none", async () => {
+    const memo = await entity("memo");
+    expect(await start(ship, { subjectEntityId: memo })).toEqual({
+      said: "created",
+      stored: [memo],
+    });
     expect(await start(ship)).toEqual({ said: "created", stored: [null] });
   });
 });
