@@ -894,16 +894,16 @@ async function unlockToolGroupsForSkill(
   // The working call FIRST, filled in: a client does not list these tools, so
   // a call by the tool's own name fails there, before it reaches the pod.
   const how = defs[0]
-    ? ` Run each through ${CALL_TOOL_NAME}, never by its own name: ${exampleCall(defs[0])}.`
+    ? ` Never by its own name, run each as ${exampleCall(defs[0])}.`
     : "";
   if (defs.length > UNLOCK_INLINE_SCHEMA_MAX) {
-    // One line each: the description's first sentence, cut at 110 chars.
+    // One line each: the description's first sentence, cut at 135 chars.
     const brief = (t: Tool) => {
       const sentence = oneLine(t).split(/(?<=\.)\s/)[0] ?? "";
-      return sentence.length > 110 ? `${sentence.slice(0, 109)}…` : sentence;
+      return sentence.length > 135 ? `${sentence.slice(0, 134)}…` : sentence;
     };
     const lines = defs
-      .map((t) => `- ${t.name} (through call_tool): ${brief(t)}`)
+      .map((t) => `- ${t.name} (call_tool): ${brief(t)}`)
       .join("\n");
     // One line, not a "- <tool>:" line: those list the unlocked tools.
     const more = inputs

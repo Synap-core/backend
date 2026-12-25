@@ -146,7 +146,7 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
     // and never asks for a reconnect.
     // The working form comes before any tool is listed: a real call, filled in.
     const example = out.match(
-      /own name: synap_call_tool\((\{.*?\}\})\)\./
+      /run each as synap_call_tool\((\{.*?\}\})\)\./
     )?.[1];
     const call = JSON.parse(example!) as {
       tool: string;
@@ -179,13 +179,13 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
       "call synap_call_tool with the tool name and no arguments"
     );
     // One line per unlocked tool, each saying how it runs, then a sentence of
-    // at most 110 chars.
+    // at most 135 chars.
     const lines = out.split("\n").filter((l) => l.startsWith("- synap_"));
     const unlocked = Object.values(toolGroupMembers()).flat();
     expect(lines).toHaveLength(unlocked.length);
     for (const l of lines) {
-      expect(l).toMatch(/^- synap_\w+ \(through call_tool\): /);
-      expect(l.slice(l.indexOf(": ") + 2).length).toBeLessThanOrEqual(110);
+      expect(l).toMatch(/^- synap_\w+ \(call_tool\): /);
+      expect(l.slice(l.indexOf(": ") + 2).length).toBeLessThanOrEqual(135);
     }
     expect(out).not.toMatch(/reconnect|next conversation/i);
     // The entry tools' grouped inputs, named once on one line.
@@ -195,7 +195,7 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
   });
 
   it.each([...TOOL_GROUP_NAMES])(
-    "tools:%s says it in no more characters than before",
+    "tools:%s costs at most 300 characters more than the names alone did",
     async (group) => {
       access.loadKeyToolAccess.mockResolvedValue({
         profile: "entry",
@@ -226,7 +226,8 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
         .split("\n\nThese tools you already have")[0]!
         .split("\n\nTools you already have")[0]!;
       expect(defs.length).toBeGreaterThan(0);
-      expect(now.length).toBeLessThanOrEqual(before.length);
+      // One failed call costs far more than this.
+      expect(now.length).toBeLessThanOrEqual(before.length + 300);
     }
   );
 
