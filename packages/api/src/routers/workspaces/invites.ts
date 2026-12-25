@@ -393,30 +393,7 @@ export const inviteProcedures = {
           notAnAppAgent(workspaceMembers.userId)
         ),
         orderBy: [desc(workspaceMembers.joinedAt)],
-        // Named one by one: what a member list shows of a person, so a new
-        // column of `users` never reaches the others by existing.
-        columns: {
-          id: true,
-          workspaceId: true,
-          userId: true,
-          role: true,
-          joinedAt: true,
-          // An id; the shared hooks' member type requires it.
-          invitedBy: true,
-        },
-        with: {
-          user: {
-            columns: {
-              id: true,
-              name: true,
-              email: true,
-              avatarUrl: true,
-              // A list tells people from agents by these two.
-              userType: true,
-              agentType: true,
-            },
-          },
-        },
+        with: { user: true },
       });
     }),
 
