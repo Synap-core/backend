@@ -86,11 +86,21 @@ describe("openRequiredWork", () => {
           owner: "human",
           status: "pending",
         },
+        {
+          key: "disguised",
+          kind: "criterion",
+          label: "Send the contract",
+          owner: "human",
+          status: "pending",
+        },
       ],
     });
     expect(work.waiting.criteria.map((c) => c.key)).toEqual(["tests-pass"]);
-    // The person's own deliverable still does.
-    expect(work.owedByPerson.map((o) => o.key)).toEqual(["sign-off"]);
+    // What the person really owes still does, whatever kind an agent gave it.
+    expect(work.owedByPerson.map((o) => o.key)).toEqual([
+      "sign-off",
+      "disguised",
+    ]);
   });
 
   it("a criterion checking the person's own slot waits on the person", () => {
