@@ -1321,6 +1321,90 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
     }
   );
 
+  describe("only what was finished since the goal began", () => {
+    const two = (t: string, days?: number) => {
+      const c = atLeastPaid(t, 2);
+      const { windowDays: _asked, ...params } = c.check.params.params;
+      return {
+        ...c,
+        check: {
+          ...c.check,
+          params: {
+            ...c.check.params,
+            params: days ? { ...params, windowDays: days } : params,
+          },
+        },
+      } as Check;
+    };
+    const ago = (days: number) =>
+      new Date(Date.now() - days * 86_400_000).toISOString();
+    /** A goal begun 50 days ago, its run closed without a grade. */
+    async function goal(days?: number) {
+      const w = await work((t) => [two(t, days)], { runStatus: "closed" });
+      await q(`update project_tracks set created_at = $2 where id = $1`, [
+        w.trackId,
+        ago(50),
+      ]);
+      return w;
+    }
+    /** Paid, by its logged move; the thing itself is older and edited today. */
+    async function paidOn(w: { projectId: string }, days: number) {
+      const id = await record(w.projectId, B, "paid");
+      await q(`update entities set created_at = $2 where id = $1`, [
+        id,
+        ago(300),
+      ]);
+      await movedOn(id, days);
+      return id;
+    }
+    const movedOn = (id: string, days: number) =>
+      q(
+        `insert into subject_entered_status (subject_type, subject_id, role_key, to_status, event_id, entered_at, move_event_id, move_occurred_at, move_recorded_at)
+         values ('entity', $1, '', '', $2, $3, $2, $3, $3)
+         on conflict (subject_type, subject_id, role_key, to_status) do update set move_event_id = excluded.move_event_id, move_occurred_at = excluded.move_occurred_at, move_recorded_at = excluded.move_recorded_at`,
+        [id, randomUUID(), ago(days)]
+      );
+
+    it("two paid by hand since, one of them 40 days ago: met", async () => {
+      const w = await goal();
+      await paidOn(w, 40);
+      await paidOn(w, 1);
+      await hour();
+      expect(await verdictsOf(w)).toEqual(["pass"]);
+    });
+
+    it("two before it, or one before and one after: nothing", async () => {
+      const before = await goal(365);
+      await paidOn(before, 60);
+      await paidOn(before, 51);
+      const both = await goal(365);
+      await paidOn(both, 51);
+      await paidOn(both, 49);
+      await hour();
+      expect(await verdictsOf(before)).toEqual([]);
+      expect(await verdictsOf(both)).toEqual([]);
+    });
+
+    it("paid before it, reopened and paid again since: counts by its last move", async () => {
+      const w = await goal(365);
+      await paidOn(w, 10);
+      const again = await paidOn(w, 60);
+      await hour();
+      expect(await verdictsOf(w)).toEqual([]);
+      await movedOn(again, 2);
+      await hour();
+      expect(await verdictsOf(w)).toEqual(["pass"]);
+    });
+
+    it("a check that names its own window stays inside it too", async () => {
+      const w = await goal(7);
+      await paidOn(w, 20);
+      await paidOn(w, 1);
+      await hour();
+      expect(await verdictsOf(w)).toEqual([]);
+    });
+  });
+
   it("it spends no try, and from then on the re-check has it", async () => {
     const w = await work((t) => [paid(t)], { runStatus: "paused" });
     const invoice = await record(w.projectId, B, "paid");

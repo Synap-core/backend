@@ -13,6 +13,11 @@
  * Nor is one that nothing at all would pass ("no invoice is overdue"): it says
  * nothing of work done, and is left to the run.
  *
+ * ONLY WHAT WAS FINISHED SINCE THE GOAL BEGAN (`countSinceGoalBegan`): the pod
+ * counts by itself here, and work done before the goal is not the goal's. A
+ * thing in an open status is counted as it stands. A count of another kind
+ * (throughput, what waits on a person) is left to the run.
+ *
  * WHICH: `measure.check` naming the goal, on an open goal, whose latest started
  * run that carries it is not ACTIVE (paused, stale or ended), asked today as
  * the run has it. An active run grades itself, and the count is the project's:
@@ -45,7 +50,7 @@ import {
 import {
   UNGRADED,
   correct,
-  countNow,
+  countSinceGoalBegan,
   decisionOn,
   type MeasuredGrade,
 } from "./goal-measured.js";
@@ -63,10 +68,15 @@ export function resetGoalFirstCountForTests(): void {
   after = null;
 }
 
+interface UngradedCheck extends MeasuredGrade {
+  /** When the goal began, in ms. */
+  goalBegan: number | string;
+}
+
 /** By goal, after `after`; a goal's checks are never split over two ticks. */
 async function ungradedChecks(
   limit: number
-): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
+): Promise<{ checks: UngradedCheck[]; more: boolean }> {
   const db = await getDb();
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
@@ -83,7 +93,8 @@ async function ungradedChecks(
            ${UNGRADED}::text AS "verdict",
            NULL AS "before",
            t.user_id AS "goalUserId",
-           t.criteria AS "asked"
+           t.criteria AS "asked",
+           extract(epoch FROM t.created_at) * 1000 AS "goalBegan"
     FROM ${focusSessions} s
     JOIN ${projectTracks} t ON t.id = s.track_id
     CROSS JOIN LATERAL jsonb_array_elements(
@@ -112,7 +123,7 @@ async function ungradedChecks(
   // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
   const rows = (
     Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
-  ) as MeasuredGrade[];
+  ) as UngradedCheck[];
   const last = rows.at(-1)?.trackId;
   const whole = rows.filter((r) => r.trackId !== last);
   const more = rows.length === limit;
@@ -142,8 +153,8 @@ export async function countUngradedChecks(
     if (metByNothing(g)) continue;
     checked++;
     try {
-      const now = await countNow(g);
-      if (!("passed" in now) || !now.passed) continue;
+      const now = await countSinceGoalBegan(g, new Date(Number(g.goalBegan)));
+      if (!now || !("passed" in now) || !now.passed) continue;
       const day = todayInTimeZone(
         await personTimeZone(await getDb(), g.userId)
       );

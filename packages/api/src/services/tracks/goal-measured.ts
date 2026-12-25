@@ -242,6 +242,29 @@ export async function countNow(g: MeasuredGrade): Promise<Counted> {
   return "passed" in since ? since : now;
 }
 
+/**
+ * The check counted by the pod for a goal no run counted for (the founder, 26
+ * December 2026): only what was FINISHED since the goal began, by the day a
+ * thing moved into its status, never its last edit. A check that names its own
+ * window stays inside it too. `null`: not a board, so nothing says when.
+ */
+export async function countSinceGoalBegan(
+  g: MeasuredGrade,
+  began: Date
+): Promise<Counted | null> {
+  const { op, params } = g.params as {
+    op?: unknown;
+    params?: Record<string, unknown>;
+  };
+  if (op !== "lifecycle.board") return null;
+  return count(g, {
+    notBefore: began,
+    ...(params?.windowDays === undefined
+      ? { boardDays: Math.ceil((Date.now() - began.getTime()) / DAY_MS) + 1 }
+      : {}),
+  });
+}
+
 /** "At least N" of a board column, with no period of its own. */
 function leavesByTime(g: MeasuredGrade): boolean {
   const { op, params, comparator } = g.params as {
