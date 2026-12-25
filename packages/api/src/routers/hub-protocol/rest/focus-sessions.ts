@@ -262,13 +262,13 @@ import { ErrorSchema, uuidParam, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { CliOutdatedSchema } from "./_codecs/computer.js";
 import {
+  actingUserIdFor,
   confineWorkspaceOrForbidden,
   errCode,
   hasScope,
   httpStatusForTrpcError,
   isUuid,
   logger,
-  mayActAsUser,
   provenAgentOf,
   rejectAgentReviewer,
   resolveActingContext,
@@ -1155,6 +1155,12 @@ async function subjectFromQuery(c: {
 const OWED_DOOR_DEFAULT_LIMIT = 50;
 const OWED_DOOR_MAX_LIMIT = 200;
 
+/** May this request name the session's owner: themselves, or a key that may. */
+const namesOwner = (
+  c: { get: (k: string) => unknown },
+  session: { userId: string }
+): boolean => actingUserIdFor(c, session.userId) !== null;
+
 /**
  * Does this request take part in the session: a key that may name its owner, or
  * `mayWriteInSession`.
@@ -1165,7 +1171,7 @@ async function takesPart(
   userId: string
 ): Promise<boolean> {
   return (
-    mayActAsUser(c, session.userId) ||
+    namesOwner(c, session) ||
     mayWriteInSession(session, { userId, agentUserId: provenAgentOf(c) })
   );
 }
@@ -5912,7 +5918,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
       // Who takes part in the session: its owner (or a key that may name them),
       // an agent it was handed to, a person seated in its room.
-      const forOwner = mayActAsUser(c, session.userId);
+      const forOwner = namesOwner(c, session);
       if (!forOwner && !(await takesPart(c, session, acting.userId))) {
         return c.json({ error: `Focus session ${id} not found` }, 404);
       }
