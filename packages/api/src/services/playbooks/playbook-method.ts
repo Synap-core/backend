@@ -17,6 +17,7 @@
  * the MCP bind doors and the external-agent dispatch.
  */
 
+import { createLogger } from "@synap-core/core";
 import {
   getDb,
   focusSessions,
@@ -46,6 +47,8 @@ import {
 } from "./playbook-guidance.js";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
 import { trialStampOf, type TrialSessionStamp } from "@synap/capability-gate";
+
+const logger = createLogger({ module: "playbooks/playbook-method" });
 
 /** The heading the context skill is rendered under. */
 export const PLAYBOOK_HOW_TO_HEADING = "## How to run this playbook";
@@ -396,6 +399,8 @@ export async function loadBoundPlaybookMethod(input: {
   userId: string;
   /** The session's subject: what `subject:<relation>` refs resolve on. */
   subjectEntityId?: string | null;
+  /** The session: what its start found out about the subject is said here. */
+  sessionId?: string | null;
 }): Promise<BoundPlaybookMethod> {
   try {
     const db = await getDb();
@@ -443,6 +448,9 @@ export async function loadBoundPlaybookMethod(input: {
         guidance: guidance.text,
         learned: buildLearnedSection(playbook.metadata),
         stage,
+        standing: await loadStartStanding(input.sessionId, (obj, msg) =>
+          logger.warn(obj, msg)
+        ),
       }),
     };
   } catch (err) {
