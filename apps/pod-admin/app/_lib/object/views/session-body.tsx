@@ -1510,10 +1510,16 @@ function CriteriaSection({
                       <span className="text-foreground/55"> · optional</span>
                     )}
                   </span>
-                  <span className="shrink-0 text-[12px] text-foreground/65">
-                    {word}
-                  </span>
+                  {!r.held && (
+                    <span className="shrink-0 text-[12px] text-foreground/65">
+                      {word}
+                    </span>
+                  )}
                 </p>
+                {/* A reason, not one word: its own line, or it squeezes the statement. */}
+                {r.held && (
+                  <p className="text-[12px] text-foreground/65">{word}</p>
+                )}
                 {gradeIn && graded.has(r.key) && r.verdict !== "pass" && (
                   <CriterionGrade
                     sessionId={gradeIn}

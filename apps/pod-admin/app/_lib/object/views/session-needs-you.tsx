@@ -409,6 +409,7 @@ function HeldGradeDoor({
       sessionId={sessionId}
       criterionKey={criterionKey}
       again={stopped}
+      asked={false}
       onSettled={() => setOpen(false)}
     />
   );
@@ -789,12 +790,15 @@ export function CriterionVerdict({
   sessionId,
   criterionKey,
   again = false,
+  asked = true,
   onSettled,
 }: {
   sessionId: string;
   criterionKey: string;
   /** The pod stopped asking its AI judge: the person may have it asked again. */
   again?: boolean;
+  /** False where the control that opened this already said it. */
+  asked?: boolean;
   onSettled: () => void;
 }) {
   const t = objectViewsT();
@@ -830,9 +834,11 @@ export function CriterionVerdict({
   };
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
-        {t("act.grade.ask")}
-      </span>
+      {asked && (
+        <span className="text-[length:var(--synap-text-xs)] text-foreground/65">
+          {t("act.grade.ask")}
+        </span>
+      )}
       <GradeButtons
         options={[
           { key: "pass", label: t("act.grade.pass") },
