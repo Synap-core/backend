@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   startables: null as unknown,
   recordRows: [] as Array<{ id: string }>,
   asked: [] as unknown[],
+  unfit: new Set<string>(),
 }));
 
 vi.mock("../../../services/playbooks/startable.js", async (importOriginal) => ({
@@ -28,6 +29,10 @@ vi.mock("../../playbooks.js", () => ({
     h.asked.push(input);
     return h.recordRows;
   },
+}));
+
+vi.mock("../../../services/playbooks/record-state.js", () => ({
+  unfitForRecord: async () => h.unfit,
 }));
 
 import { askCouldStart } from "./ask-could-start.js";
@@ -50,6 +55,7 @@ beforeEach(() => {
   h.startables = { goals: [goal], work: [lead] };
   h.recordRows = [];
   h.asked = [];
+  h.unfit = new Set();
 });
 
 describe("askCouldStart", () => {
@@ -92,6 +98,15 @@ describe("askCouldStart", () => {
       { substrate: "semantic", id: "e1", title: "Brumelle" },
     ]);
     expect(said?.fits?.map((f) => f.id)).toEqual(["w1", "w0"]);
+  });
+
+  it("words that name a playbook the found record is past: not offered", async () => {
+    const paid = [{ substrate: "semantic", id: "e1", title: "Brumelle" }];
+    expect((await ask("qualify the lead Brumelle", paid))?.fits).toHaveLength(
+      1
+    );
+    h.unfit = new Set(["w1"]);
+    expect(await ask("qualify the lead Brumelle", paid)).toBeUndefined();
   });
 
   it("nothing found: the goal templates by name", async () => {

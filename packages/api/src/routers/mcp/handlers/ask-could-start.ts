@@ -23,6 +23,7 @@ import {
   START_RULE,
   STARTABLES_UNREAD,
 } from "../../../services/playbooks/start-rule.js";
+import { unfitForRecord } from "../../../services/playbooks/record-state.js";
 import { resolveEntityWorkspaceId } from "./shared.js";
 
 const FITS_LISTED = 8;
@@ -63,7 +64,14 @@ export async function askCouldStart(p: {
         asked.includes(s.title.trim().toLowerCase())
     );
     let made = false;
+    let unfit = new Set<string>();
     if (record) {
+      // Not in the state this record is in: not offered, by words either.
+      unfit = await unfitForRecord({
+        userId: p.userId,
+        entityId: record.id,
+        offered: found.work,
+      });
       const { workspaceId } = await resolveEntityWorkspaceId(
         p.userId,
         record.id
@@ -96,6 +104,7 @@ export async function askCouldStart(p: {
     }
 
     const fits = [...new Set(ids)]
+      .filter((id) => !unfit.has(id))
       .map((id) => byId.get(id))
       .filter((t) => t !== undefined)
       .slice(0, FITS_LISTED);
