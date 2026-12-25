@@ -28,7 +28,6 @@ import { registerChannelExecutors } from "./executors/channel.js";
 import { registerEntityExecutors } from "./executors/entity.js";
 import { registerEntityTransitionExecutors } from "./executors/entity-transition.js";
 import { registerPropertyDefExecutors } from "./executors/property-def.js";
-import { registerRelationDefExecutors } from "./executors/relation-def.js";
 import { registerFocusSessionExecutors } from "./executors/focus-session.js";
 import { registerFocusSessionOrchestrateExecutor } from "./executors/focus-session-orchestrate.js";
 import { registerDevApprovalExecutors } from "./executors/dev-approval.js";
@@ -90,7 +89,6 @@ export function registerApproveExecutors(): void {
   registerEntityExecutors();
   registerEntityTransitionExecutors();
   registerPropertyDefExecutors();
-  registerRelationDefExecutors();
   registerFocusSessionExecutors();
   registerFocusSessionOrchestrateExecutor();
   registerDevApprovalExecutors();
