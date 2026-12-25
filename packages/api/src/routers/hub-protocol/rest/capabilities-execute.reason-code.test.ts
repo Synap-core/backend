@@ -88,6 +88,32 @@ describe("POST /capabilities/execute: a refusal's code is a field", () => {
     });
   });
 
+  it("someone who asked not to be contacted: 403 with the sentence", async () => {
+    h.outcome = {
+      kind: "error",
+      message: "Paul asked not to be contacted.",
+      errorClass: "do_not_contact",
+    };
+    expect(await run()).toEqual({
+      status: 403,
+      body: {
+        error: "Paul asked not to be contacted.",
+        errorClass: "do_not_contact",
+      },
+    });
+  });
+
+  it("a refusal that filed an enable request hands it on", async () => {
+    const enableProposal = { status: "proposed", proposalId: "p-1" };
+    h.outcome = {
+      kind: "error",
+      message: "Email is not enabled here.",
+      errorClass: "permission",
+      enableProposal,
+    };
+    expect((await run()).body).toMatchObject({ enableProposal });
+  });
+
   it("a reconnect-class refusal (424) carries the code too", async () => {
     h.outcome = {
       kind: "error",

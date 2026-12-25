@@ -3663,6 +3663,12 @@ async function resolveSendTarget(
     // carries no account and the send door decides.
     return { provider: lower(provider), accountId: null };
   }
+  // Several on ONE tool: the message is kept, and the request asks the person
+  // which account it goes out from.
+  const tools = new Set(connected.map((r) => lower(r.provider)));
+  if (asked && tools.size === 1) {
+    return { provider: [...tools][0]!, accountId: null };
+  }
   throw new TRPCError({
     code: "BAD_REQUEST",
     message:
@@ -3673,6 +3679,19 @@ async function resolveSendTarget(
         : "You have several connected accounts: name the one to send from (accountId, see messaging.accounts).",
   });
 }
+
+/** What to say when a request for the same conversation was already waiting. */
+const WAITING_SEND_NOTE = {
+  updated:
+    "A message in this conversation was already waiting for the person's yes: that one request now holds this text. Nothing was sent.",
+  unchanged:
+    "This same message is still waiting for the person's yes. Nothing was sent, and no second request was made.",
+  kept: "The person edited the message waiting in this conversation, so their text stays as it is and yours was not used. Nothing was sent. Talk to them if it should change.",
+  replaced_keeping_words:
+    "This request takes the place of the one that was waiting, for the account you named. The person had edited it, so it keeps their words, not yours. Nothing was sent.",
+  replaced:
+    "This request takes the place of the one that was waiting in this conversation. Nothing was sent.",
+} as const;
 
 const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = messagingSendParams.parse(params);
@@ -3804,7 +3823,12 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
       accountId ?? (typeof meta.accountId === "string" ? meta.accountId : null);
     if (!accountId && channel.externalSource) {
       accountId = (
-        await resolveSendTarget(ctx.userId, channel.externalSource, undefined)
+        await resolveSendTarget(
+          ctx.userId,
+          channel.externalSource,
+          undefined,
+          !!agentUserId || mustPropose
+        )
       ).accountId;
     }
   }
@@ -3838,6 +3862,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     // flow reads it as pending, not errored.
     ...(result.proposed ? { proposed: true } : {}),
     ...(result.proposalId ? { proposalId: result.proposalId } : {}),
+    ...(result.waiting ? { note: WAITING_SEND_NOTE[result.waiting] } : {}),
     // Filed but not sendable yet (not a connection): kept, never refused.
     ...(result.held ? { held: result.held } : {}),
     // Where the person connects the account it waits for.

@@ -70,6 +70,7 @@ const ACCOUNT_ROW = {
   id: ROW_ID,
   userId: "owner-1",
   provider: "linkedin",
+  status: "connected",
   externalId: PROVIDER_ACCOUNT,
 };
 
@@ -146,6 +147,7 @@ describe("resolveMessagingAccountForPlatform", () => {
                 userId: "userId",
                 provider: "provider",
                 externalId: "externalId",
+                status: "status",
               },
               {
                 eq: (k: string, v: string) => (r: Record<string, string>) =>
@@ -193,6 +195,25 @@ describe("resolveMessagingAccountForPlatform", () => {
         )
       ).toBeNull();
     }
+  });
+
+  it("a disconnected account does not count: one connected is the one, a named dead one is none", async () => {
+    const rows = [ACCOUNT_ROW, { ...SECOND, status: "disconnected" }];
+    expect(
+      await resolveMessagingAccountForPlatform(
+        fakeDb(rows),
+        "owner-1",
+        "linkedin"
+      )
+    ).toMatchObject({ externalId: PROVIDER_ACCOUNT });
+    expect(
+      await resolveMessagingAccountForPlatform(
+        fakeDb(rows),
+        "owner-1",
+        "linkedin",
+        "acct-b"
+      )
+    ).toBeNull();
   });
 
   it("several accounts and none named: refused, not chosen", async () => {
