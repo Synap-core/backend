@@ -930,9 +930,9 @@ async function unlockToolGroupsForSkill(
 
 /**
  * The tool the example calls: copied as shown, it must change nothing. A read
- * that needs an input first, else any read, else a tool that is refused while
- * its required input is not filled in. (`set_workspace_focus` with nothing
- * CLEARS the focus.)
+ * that needs an input first, else any read, else a tool with a required input:
+ * its "…" names no kind and no space, so the call is refused as it stands.
+ * (`set_workspace_focus` with nothing CLEARS the focus.)
  */
 function exampleTool(defs: Tool[]): Tool {
   const reads = (t: Tool) => t.annotations?.readOnlyHint === true;
