@@ -77,15 +77,11 @@ async function givenFor(input: {
   offered?: string;
 }): Promise<Given | undefined> {
   const { slug, version, sent } = input;
-  if (!sent) return undefined;
-  const catalog = input.offered ?? (await catalogVersionNow(slug));
-  if (catalog === undefined) return undefined;
-  if (catalog === null || catalog === version) return { version, catalog };
-  const { currentVersion } = await import("./catalog-copy.js");
-  const live = await currentVersion(slug);
-  if (live === version) return { version, catalog, newer: true };
-  if (live !== null && sent.label === version) return { version };
-  return { version, catalog };
+  void sent;
+  return {
+    version,
+    catalog: input.offered ?? (await catalogVersionNow(slug)) ?? null,
+  };
 }
 
 type Given = NonNullable<TemplateState["given"]>[string];
