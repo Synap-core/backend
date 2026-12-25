@@ -1238,8 +1238,8 @@ function withStatesRecord<D extends { slug: string; uiHints?: unknown }>(
 }
 
 /**
- * Is this kind exactly what the seed wrote? Its name, look, parent and fields
- * are the shipped ones, and nothing else was set on it.
+ * Is this pod-wide kind exactly what the seed wrote? Its name, look, reach,
+ * parent and fields are the shipped ones, and nothing else was set on it.
  */
 function isKindAsSeeded(input: {
   row: Profile;
@@ -1261,6 +1261,10 @@ function isKindAsSeeded(input: {
     v === null || v === undefined || Object.keys(v as object).length === 0;
   return (
     row.scope === ProfileScope.SYSTEM &&
+    row.entityScope === "pod" &&
+    row.lifecycle === "active" &&
+    // The create door gives a kind its slug when the seed names none.
+    row.semanticSlug === row.slug &&
     row.displayName === input.displayName &&
     row.parentProfileId === (input.parentProfileId ?? null) &&
     JSON.stringify(sortKeys(look)) ===
@@ -1272,6 +1276,11 @@ function isKindAsSeeded(input: {
       row.defaultDetailRenderer,
       row.defaultDashboardRenderer,
       row.aiPosture,
+      row.plural,
+      row.synonyms,
+      row.applicableKinds,
+      row.roleCategory,
+      row.ownerKind,
     ].every(nothingIn) &&
     links.length === fields.length &&
     fields.every((f) => {
@@ -1281,7 +1290,9 @@ function isKindAsSeeded(input: {
         link.required === (f.required ?? false) &&
         link.displayOrder === f.displayOrder &&
         link.defaultValue === null &&
-        !link.isLifecycle
+        !link.isLifecycle &&
+        link.temporalRole === null &&
+        link.semanticRole === null
       );
     })
   );

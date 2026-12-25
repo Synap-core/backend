@@ -12,10 +12,13 @@ export function kindConflictSays(conflict: {
     return (
       'On this pod "contact" is a type with its own records; this package needs ' +
       "it as a role that a person carries. Nothing was installed and no record " +
-      "was changed. To install it: change the type of every contact record to " +
-      "Person, then restart the pod. A built-in Contact type that nothing uses " +
-      "(no record, deleted ones included, and no view) and that nobody edited " +
-      "becomes the role at that start. An edited one stays a type."
+      "was changed. To install it: 1. Change the type of every contact record " +
+      "to Person. A deleted contact counts too: restore it and change it, or " +
+      "delete it for good. 2. Restart the pod: a built-in Contact type that " +
+      "nobody edited and nothing uses (no record, view, automation, playbook " +
+      "or rule) becomes the role. 3. Install again, then give those people the " +
+      "contact role: they do not get it by themselves. A Contact type that was " +
+      "edited, or that something still uses, stays a type."
     );
   const noun = (kind: string) =>
     kind === "role" ? "a role that a record carries" : "a type of record";

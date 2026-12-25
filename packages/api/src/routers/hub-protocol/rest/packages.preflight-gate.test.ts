@@ -248,7 +248,7 @@ describe("POST /packages/apply — LIVE preflight gate", () => {
     const { detail } = await res.json();
     expect(detail).toContain("no record was changed");
     expect(detail).toContain(
-      "change the type of every contact record to Person"
+      "Change the type of every contact record to Person"
     );
     expect(mockMaterialize).not.toHaveBeenCalled();
   });
