@@ -27,7 +27,6 @@ import { openLink } from "../../utils/deep-links.js";
 import { holdsSkillAuthority } from "../skills/skill-write-authority.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { skillScopeReach } from "./install-scope.js";
-import { refuseAgentApprover } from "./set-skill-approved.js";
 
 export type { GuidesOff };
 
@@ -325,6 +324,8 @@ export async function leaveGuidesOff(input: {
   ids: string[];
   agentUserId?: string | null;
 }): Promise<{ left: string[] }> {
+  // Lazy: that module reaches the connectors, which import the install doors.
+  const { refuseAgentApprover } = await import("./set-skill-approved.js");
   refuseAgentApprover(input.agentUserId);
   const rows = await db
     .select(guideFields(input.userId))

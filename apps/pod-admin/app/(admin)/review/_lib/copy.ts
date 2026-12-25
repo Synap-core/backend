@@ -49,7 +49,7 @@ export const en = {
   // A set of decisions handed over as one link (`decision-set.tsx`).
   "guides.title": "Guides to read",
   "guides.description":
-    "{pack} brought these guides. They are off: your agents do not follow them. Read one, then turn it on from its page.",
+    "{pack} brought these guides. They are off: your AIs do not follow them. Read one, then turn it on from its page.",
   "guides.heading":
     "{n, plural, one {# guide is off} other {# guides are off}}",
   "guides.leave": "{n, plural, one {Leave it off} other {Leave them off}}",
@@ -122,7 +122,7 @@ export const fr: Catalog<typeof en> = {
     "des nouvelles d’état et des avis de vos automatisations · rien à décider",
   "guides.title": "Guides à lire",
   "guides.description":
-    "{pack} a apporté ces guides. Ils sont désactivés : vos agents ne les suivent pas. Lisez-en un, puis activez-le depuis sa page.",
+    "{pack} a apporté ces guides. Ils sont désactivés : vos IA ne les suivent pas. Lisez-en un, puis activez-le depuis sa page.",
   "guides.heading":
     "{n, plural, one {# guide désactivé} other {# guides désactivés}}",
   "guides.leave":
