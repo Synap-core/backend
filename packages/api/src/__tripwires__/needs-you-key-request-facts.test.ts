@@ -46,6 +46,7 @@ const KEYED = [
 const NOT_A_READ_INPUT: Record<string, string> = {
   isInsideAutomationRun: "whether a write may stand for a person's approval",
   approvesNoDefinition: "whether a write may stand for a person's approval",
+  isApprovedAct: "whether a write is what a person already approved",
   derivedReceiptProjectFor: "where a write is filed (the derived receipt)",
   getDerivedSessionId: "where a write is filed (the guessed session)",
   getNamedSessionId: "where a write is filed (the named session)",
