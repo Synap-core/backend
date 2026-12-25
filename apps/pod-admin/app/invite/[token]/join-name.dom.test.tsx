@@ -97,7 +97,12 @@ vi.mock("@heroui/react", async (importOriginal) => {
   return { ...real, Button, CardBody: Pass };
 });
 
+import { setPodAddress } from "../../../lib/pod-address";
 import { AcceptForm } from "./AcceptForm";
+
+// The app mounts no child before it knows its pod: without it every send
+// fails by name before anything leaves the page.
+setPodAddress("https://pod.example.test");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
