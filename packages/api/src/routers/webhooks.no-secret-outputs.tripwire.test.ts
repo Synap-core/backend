@@ -102,7 +102,10 @@ beforeAll(async () => {
       schema.inboundDeliveries,
       schema.secrets,
       schema.automations,
+      // The person's role in the space is read through these.
       schema.workspaceMembers,
+      schema.users,
+      schema.apiKeys,
     ])
   );
   await h.client!.query(
