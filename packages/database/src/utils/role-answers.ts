@@ -10,6 +10,9 @@
  * Somebody with a seat in the space and none in the pod is not a Teammate:
  * the pod says nothing about them, and the space alone answers.
  *
+ * An agent answers for its person, in the pod as in the space: asked as
+ * itself, it is held to what its person's roles say.
+ *
  * One statement per question. A read that fails, or a built-in row that is
  * missing, THROWS: it never falls back to an answer written in code.
  */
@@ -102,7 +105,9 @@ export interface HeldRoles {
 /** The answers cannot be read: refuse, and say it could not be checked. */
 export class RoleAnswersMissingError extends Error {
   constructor(readonly role: string) {
-    super(`The answers of the role "${role}" are missing.`);
+    super(
+      `What the role "${role}" may do could not be read, so this was not checked. Nothing was written.`
+    );
     this.name = "RoleAnswersMissingError";
   }
 }

@@ -212,6 +212,11 @@ export async function verifyPermission(
   }
 
   if (params.act) {
+    // A role in the space answers; a project's own answers come later.
+    if (project)
+      throw new Error(
+        "verifyPermission: `act` and `project` do not go together"
+      );
     const held = await loadHeldRoles(db, { userId, workspaceId: workspace.id });
     const role = held.space as UserRole | null;
     if (!role)

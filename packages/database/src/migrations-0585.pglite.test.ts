@@ -93,10 +93,13 @@ describe("0585: the roles people hold carry their answers", () => {
     expect(await keys.archive("anybody", people!.id)).toBe(false);
   });
 
-  it("says which built-in role is missing", async () => {
-    await pg.exec(
-      `update grant_roles set archived_at = now() where held_as = 'space:viewer'`
-    );
+  it("a built-in role cannot be archived; a missing one is named", async () => {
+    await expect(
+      pg.exec(
+        `update grant_roles set archived_at = now() where held_as = 'space:viewer'`
+      )
+    ).rejects.toThrow(/grant_roles_built_in_check/);
+    await pg.exec(`delete from grant_roles where held_as = 'space:viewer'`);
     expect(await missingBuiltInRoles(db)).toEqual(["space:viewer"]);
   });
 

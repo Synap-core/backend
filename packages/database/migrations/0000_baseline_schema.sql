@@ -5882,6 +5882,11 @@ ALTER TABLE "grant_roles" DROP CONSTRAINT IF EXISTS "grant_roles_people_check";
 ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_people_check"
   CHECK (("scope" = 'people') = ("answers" IS NOT NULL));
 
+-- A built-in role is never archived: whoever holds it would be refused.
+ALTER TABLE "grant_roles" DROP CONSTRAINT IF EXISTS "grant_roles_built_in_check";
+ALTER TABLE "grant_roles" ADD CONSTRAINT "grant_roles_built_in_check"
+  CHECK ("held_as" IS NULL OR "archived_at" IS NULL);
+
 CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_held_as_uniq"
   ON "grant_roles" ("held_as")
   WHERE "held_as" IS NOT NULL AND "archived_at" IS NULL;

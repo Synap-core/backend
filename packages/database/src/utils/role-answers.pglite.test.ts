@@ -21,12 +21,7 @@ import {
   verifyPermission,
   type UserRole,
 } from "./permissions.js";
-import {
-  RoleAnswersMissingError,
-  SEAT_ACTS,
-  seatActOf,
-  type SeatAct,
-} from "./role-answers.js";
+import { SEAT_ACTS, seatActOf, type SeatAct } from "./role-answers.js";
 
 const SPACE = randomUUID();
 const POD = randomUUID();
@@ -178,6 +173,35 @@ describe("a changed answer", () => {
     expect((await ask(admin, "record.delete")).answer).toBe("goes_ahead");
   });
 
+  it("of the person's role in the pod holds for their agent, asked as itself or through them", async () => {
+    const userId = await person("editor", "member");
+    const agentId = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'agent@x.test', 'agent', $2)`,
+      [agentId, userId]
+    );
+    expect((await ask(agentId, "record.change")).answer).toBe("goes_ahead");
+    await answersOf("pod:teammate", { "record.change": "asks_first" });
+    expect((await ask(agentId, "record.change")).answer).toBe("asks_first");
+    expect((await ask(userId, "record.change", true)).answer).toBe(
+      "asks_first"
+    );
+  });
+
+  it("a project does not go with a named act", async () => {
+    const userId = await person("editor", "member");
+    await expect(
+      verifyPermission({
+        db,
+        userId,
+        workspace: { id: SPACE },
+        project: { ids: [randomUUID()] },
+        requiredPermission: "write",
+        act: "record.change",
+      })
+    ).rejects.toThrow(/do not go together/);
+  });
+
   it("the stricter of the two holds, and never is never", async () => {
     await answersOf("pod:teammate", { "record.change": "goes_ahead" });
     await answersOf("space:editor", { "record.change": "never" });
@@ -197,7 +221,7 @@ describe("when the answers cannot be read", () => {
       await person("owner", null),
     ];
     await expect(ask(editor, "record.change")).rejects.toThrow(
-      RoleAnswersMissingError
+      /"space:editor" may do could not be read/
     );
     // An owner's answers are fixed: a pod cannot be locked this way.
     expect((await ask(owner, "record.delete")).allowed).toBe(true);

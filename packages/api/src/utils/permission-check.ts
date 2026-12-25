@@ -3374,6 +3374,9 @@ async function evaluatePermission(
     }
   } catch (error) {
     logger.error({ err: error }, "Permission check error");
+    // By name: a test's own copy of the package has its own class.
+    if (error instanceof Error && error.name === "RoleAnswersMissingError")
+      return { denied: true, reason: error.message };
     return { denied: true, reason: "Permission check error" };
   }
 
