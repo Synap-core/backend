@@ -527,7 +527,6 @@ export function withoutCallerCloseRecord(
   if (report === null) return null;
   const own = {
     ...(closedNotDone ? { closedNotDone } : {}),
-    ...(gradedAfterClose?.length ? { gradedAfterClose } : {}),
     ...(notTaken ? { [NOT_TAKEN_REPORT_KEY]: notTaken } : {}),
   };
   if (report === undefined)
@@ -1341,6 +1340,7 @@ function closeEventDataOf(
     // Additive: reactors that do not know it ignore it.
     verdict,
     ...(closedNotDone ? { closedNotDone } : {}),
+    ...(gradedAfterClose?.length ? { gradedAfterClose } : {}),
     // How the run ended, as a playbook link reads it (`run_ended`) and the
     // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
     // and whether the session was only ATTACHED to its playbook, not run
