@@ -821,37 +821,16 @@ export const sessionHandlers = {
     if (result.status === "deduped") {
       // Said in words, not only as a status: an agent that reads "ok" here
       // opens a second session for the same work — the duplicate this door
-      // exists to stop. The echo, never the whole row (the method below needs
-      // the room), with the goal: whoever picks it up did not write it.
-      const session = {
-        ...sessionWriteEcho(result.session, { withKeys: true }),
-        goal: result.session.goal,
-      };
+      // exists to stop.
       return ok({
         status: "deduped",
         message:
-          "An open session with this goal already exists in this scope — continue it (pass forceCreate: true only if this is genuinely separate work). Its questions and its criteria in words: synap_get_session.",
-        session,
+          "An open session with this goal already exists in this scope — continue it (pass forceCreate: true only if this is genuinely separate work).",
+        session: result.session,
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
         ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
-        // Whoever picks it up did not get its playbook's main text.
-        ...(result.session.playbookId
-          ? {
-              method: await (
-                await import("../../../services/playbooks/playbook-method.js")
-              ).loadBoundPlaybookMethod({
-                playbookId: result.session.playbookId,
-                stageKey: result.session.currentStage ?? null,
-                userId,
-                subjectEntityId: result.session.subjectEntityId ?? null,
-                sessionId: result.session.id,
-                mainTextOnly: true,
-                room: methodRoom({ ...result, session }),
-              }),
-            }
-          : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
         workLoop: SESSION_WORK_LOOP,

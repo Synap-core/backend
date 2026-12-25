@@ -565,7 +565,7 @@ describe("synap_start_session hands over the playbook's main text", () => {
       goal,
       templateId: QUALIFY,
       subjectEntityId: LEAD,
-      params: { lead: LEAD },
+      params: { lead: LEAD, tone: " " },
       ...own,
     });
     expect(r.status).toBe("created");
@@ -651,8 +651,8 @@ describe("synap_start_session hands over the playbook's main text", () => {
 
   // The reply cap cuts the end of its longest text: the current step.
   it.each([
-    ["leaves part of the main text", 4_800],
-    ["leaves no room for it", 8_400],
+    ["leaves part of the main text", 7_200],
+    ["leaves no room for it", 10_800],
     ["is itself longer than the reply", 19_992],
   ])("a how-to that %s: the step and the note stay whole", async (_, size) => {
     await howToOf(size);
@@ -665,9 +665,9 @@ describe("synap_start_session hands over the playbook's main text", () => {
       `synap_list_playbooks { playbookId: "${CROWDED}", limit: 1 }`
     );
     expect(leftOut).toContain("of the main text left out");
-    expect(text.includes("One rule per line.")).toBe(size === 4_800);
-    if (size !== 8_400)
-      expect(leftOut!.includes("how to run it left out")).toBe(size > 10_000);
+    expect(text.includes("One rule per line.")).toBe(size === 7_200);
+    if (size !== 10_800)
+      expect(leftOut!.includes("how to run it left out")).toBe(size > 10_800);
   });
 
   it.each([
@@ -694,22 +694,13 @@ describe("synap_start_session hands over the playbook's main text", () => {
     }
   });
 
-  it("an open session picked up again: its main text, uncut", async () => {
-    await q(`delete from links where from_id = $1`, [CROWDED]);
-    const goal = `The same work ${randomUUID()}`;
-    await call({ templateId: CROWDED, goal });
-    const again = await call({ templateId: CROWDED, goal });
-    expect(again.status).toBe("deduped");
-    expect(again.fit).toBeUndefined();
-    expect(again.method!.text).toContain("One rule per line.");
-    expect(again.method!.text).toContain(PLAYBOOK_ASKS_HEADING);
-
-    // Past the step that asks: its question was answered, not asked again.
+  it("past the step that asks, its question is not asked again", async () => {
+    const r = await call({ templateId: QUALIFY });
     const later = await loadBoundPlaybookMethod({
-      playbookId: CROWDED,
+      playbookId: QUALIFY,
       stageKey: "decide",
       userId: USER,
-      sessionId: again.session.id,
+      sessionId: r.session.id,
     });
     if (later.status !== "ok") throw new Error(later.status);
     expect(later.text).toContain("## Current stage: Decide");

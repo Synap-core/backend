@@ -30,6 +30,7 @@ import {
   drizzleSql,
 } from "@synap/database";
 import {
+  isAbsentParamValue,
   readPlaybookLessons,
   readPlaybookParams,
   readStageLessons,
@@ -257,7 +258,7 @@ async function renderMainText(input: {
       : null
   );
   for (const p of declared) {
-    if (values[p.name] === undefined || values[p.name] === null)
+    if (isAbsentParamValue(values[p.name]))
       values[p.name] = `${p.label ?? p.name}: not given yet`;
   }
   return resolveGoal(playbook.goalTemplate, values, playbook.id);
