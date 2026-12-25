@@ -610,93 +610,83 @@ function AskAnswerCard({
               }}
             />
           ) : (
-            <>
-              {seen.confirmsCheck && (
-                <p className="text-[12.5px] text-foreground/70">
-                  {rt("ask.alsoConfirms", {
-                    check: seen.confirmsCheck.statement,
-                  })}
-                </p>
-              )}
-              <Controls
-                // A new question is a new form: nothing typed against the old
-                // one carries over.
-                key={`${seen.sessionId}:${seen.label}:${JSON.stringify(seen.ask)}`}
-                slot={seen}
-                control={view.control}
-                busy={busy || staleness === "changed"}
-                // A refusal in flight is not an answer: Give does not spin.
-                pending={
-                  answer.isPending &&
-                  answer.variables?.value?.type !== "declined"
+            <Controls
+              // A new question is a new form: nothing typed against the old
+              // one carries over.
+              key={`${seen.sessionId}:${seen.label}:${JSON.stringify(seen.ask)}`}
+              slot={seen}
+              control={view.control}
+              busy={busy || staleness === "changed"}
+              // A refusal in flight is not an answer: Give does not spin.
+              pending={
+                answer.isPending && answer.variables?.value?.type !== "declined"
+              }
+              // In the story, Refuse is the decision bar's (a secret's Give
+              // joins it there, `InDecisionBar`); alone, it sits by the verb.
+              // A confirm, a choose or a form keeps "Not now…" on its
+              // answer's row in both.
+              refuse={
+                story && !isSecret && !notNowOnAnswerRow
+                  ? undefined
+                  : refuseTrigger
+              }
+              onAnswer={(draft) => {
+                const built = answerCall(seen, draft);
+                if (!built.ok) {
+                  setFailure(built.message);
+                  return built.fieldErrors ?? null;
                 }
-                // In the story, Refuse is the decision bar's (a secret's Give
-                // joins it there, `InDecisionBar`); alone, it sits by the verb.
-                // A confirm, a choose or a form keeps "Not now…" on its
-                // answer's row in both.
-                refuse={
-                  story && !isSecret && !notNowOnAnswerRow
-                    ? undefined
-                    : refuseTrigger
+                send(built.call);
+                return null;
+              }}
+              onAttest={() => {
+                setFailure(null);
+                attest.mutate(slotCall(seen));
+              }}
+              attesting={attest.isPending}
+              onHandBack={() => {
+                setFailure(null);
+                handBack.mutate({
+                  sessionId: seen.sessionId,
+                  expectedLabel: slotRefOf(seen),
+                });
+              }}
+              handingBack={handBack.isPending}
+              onProvide={(ref, extras) => {
+                const built = answerCall(seen, { type: "provide", ref });
+                if (!built.ok) {
+                  setFailure(built.message);
+                  return;
                 }
-                onAnswer={(draft) => {
-                  const built = answerCall(seen, draft);
-                  if (!built.ok) {
-                    setFailure(built.message);
-                    return built.fieldErrors ?? null;
-                  }
-                  send(built.call);
-                  return null;
-                }}
-                onAttest={() => {
-                  setFailure(null);
-                  attest.mutate(slotCall(seen));
-                }}
-                attesting={attest.isPending}
-                onHandBack={() => {
-                  setFailure(null);
-                  handBack.mutate({
-                    sessionId: seen.sessionId,
-                    expectedLabel: slotRefOf(seen),
-                  });
-                }}
-                handingBack={handBack.isPending}
-                onProvide={(ref, extras) => {
-                  const built = answerCall(seen, { type: "provide", ref });
-                  if (!built.ok) {
-                    setFailure(built.message);
-                    return;
-                  }
-                  keptIfRefused.current = extras?.keptIfRefused ?? null;
-                  const expectedGranteeId = extras?.expectedGranteeId;
-                  send({
-                    ...built.call,
-                    ...(expectedGranteeId ? { expectedGranteeId } : {}),
-                    ...(extras?.secretUses
-                      ? { secretUses: extras.secretUses }
-                      : {}),
-                  });
-                }}
-                onStale={refused}
-                onFailure={setFailure}
-                onConnected={(serviceName) =>
-                  settled(connectedReceipt(serviceName))
-                }
-                onAskWhatFor={() =>
-                  askAbout.mutate({
-                    ...slotCall(seen),
-                    note: rt("secret.askWhatForNote"),
-                  })
-                }
-                askedWhatFor={asked}
-                onAskAbout={(note) => {
-                  setFailure(null);
-                  askAbout.mutate({ ...slotCall(seen), note });
-                }}
-                askingAbout={askAbout.isPending}
-                askSentAt={askAbout.isSuccess ? askAbout.submittedAt : 0}
-              />
-            </>
+                keptIfRefused.current = extras?.keptIfRefused ?? null;
+                const expectedGranteeId = extras?.expectedGranteeId;
+                send({
+                  ...built.call,
+                  ...(expectedGranteeId ? { expectedGranteeId } : {}),
+                  ...(extras?.secretUses
+                    ? { secretUses: extras.secretUses }
+                    : {}),
+                });
+              }}
+              onStale={refused}
+              onFailure={setFailure}
+              onConnected={(serviceName) =>
+                settled(connectedReceipt(serviceName))
+              }
+              onAskWhatFor={() =>
+                askAbout.mutate({
+                  ...slotCall(seen),
+                  note: rt("secret.askWhatForNote"),
+                })
+              }
+              askedWhatFor={asked}
+              onAskAbout={(note) => {
+                setFailure(null);
+                askAbout.mutate({ ...slotCall(seen), note });
+              }}
+              askingAbout={askAbout.isPending}
+              askSentAt={askAbout.isSuccess ? askAbout.submittedAt : 0}
+            />
           )}
         </>
       )}
@@ -1270,6 +1260,17 @@ function OptionFacts({
   );
 }
 
+/** What sending also does: the person's own check this choice confirms. */
+function AlsoConfirms({ slot }: { slot: AskSlot }) {
+  const rt = useT(REQUEST_CATALOGS);
+  if (!slot.confirmsCheck) return null;
+  return (
+    <p className="text-[12.5px] text-foreground/70">
+      {rt("ask.alsoConfirms", { check: slot.confirmsCheck.statement })}
+    </p>
+  );
+}
+
 function ChooseControl(
   props: ControlsProps & {
     control: Extract<AskControlView, { mode: "choose" }>;
@@ -1288,6 +1289,7 @@ function ChooseControl(
  * person's own words folded under Other options (a native disclosure).
  */
 function RecommendationChoose({
+  slot,
   control,
   busy,
   pending,
@@ -1303,6 +1305,7 @@ function RecommendationChoose({
   if (!lead) {
     return (
       <ChooseList
+        slot={slot}
         control={control}
         busy={busy}
         pending={pending}
@@ -1323,6 +1326,8 @@ function RecommendationChoose({
   };
   return (
     <div className="flex flex-col gap-3" data-ask-presentation="recommendation">
+      {/* One tap answers here, so it stands above the answers. */}
+      <AlsoConfirms slot={slot} />
       <div className="flex min-w-0 flex-col gap-1.5">
         {/* A phone keeps the pair on one row: the lead takes the room and
             wraps its words inside the button; Not now keeps its size. */}
@@ -1397,12 +1402,13 @@ function RecommendationChoose({
  * words), then Send answer with "Not now…" on its row.
  */
 function ChooseList({
+  slot,
   control,
   busy,
   pending,
   onAnswer,
   refuse,
-}: Pick<ControlsProps, "busy" | "pending" | "onAnswer" | "refuse"> & {
+}: Pick<ControlsProps, "slot" | "busy" | "pending" | "onAnswer" | "refuse"> & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
   const answerVariant = useAnswerVariant();
@@ -1460,6 +1466,8 @@ function ChooseList({
           autoFocus
         />
       )}
+      {/* Their own words confirm nothing. */}
+      {key !== "" && !isOther && <AlsoConfirms slot={slot} />}
       <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"

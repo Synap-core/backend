@@ -77,6 +77,7 @@ import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
+import { normalizeExpectedLabel } from "./expected-label.js";
 import { findSlotIndex, slotRefAt } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
@@ -253,8 +254,8 @@ const RETIRED_SAID: Partial<Record<OutputRetiredReason, string>> = {
 
 /**
  * Why a closed question takes no answer, said to the person who still has its
- * card. The same choice asked again on the session (the same options) is named:
- * that is where the answer goes, or went.
+ * card. A question of the session with the same choices is named, as that: it may
+ * be the one asked again.
  */
 export function retiredQuestionSaid(
   outputs: readonly ExpectedOutput[],
@@ -279,10 +280,14 @@ export function retiredQuestionSaid(
       )
     : undefined;
   const why = slot.retiredReason && RETIRED_SAID[slot.retiredReason];
+  // The same choices are not the same question: "Yes / No" fits many.
+  const what =
+    same &&
+    normalizeExpectedLabel(same.label) === normalizeExpectedLabel(slot.label)
+      ? "The same question"
+      : "A question with the same choices";
   const where = same
-    ? same.answer
-      ? `The same question was answered at "${same.label}".`
-      : `The same question stands at "${same.label}".`
+    ? `${what} ${same.answer ? "was answered" : "stands"} at "${same.label}".`
     : "";
   return [why, where].filter(Boolean).join(" ") || undefined;
 }
