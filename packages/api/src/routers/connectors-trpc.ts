@@ -28,6 +28,11 @@ import {
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
 import {
+  connectionsFor,
+  ConnectionsForInputSchema,
+  ConnectionsUnreadError,
+} from "../services/sources/connections-for.js";
+import {
   readConnection,
   ConnectionNotFoundError,
   ConnectionUnreadError,
@@ -1504,6 +1509,36 @@ export const connectorsRouter = router({
             message: "This connection was not found.",
           });
         if (err instanceof ConnectionUnreadError)
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Connections could not be read.",
+          });
+        throw err;
+      }
+    }),
+
+  /**
+   * The connections of ONE anchor (a service, or a tool / capability page):
+   * the same connection rows as `sources`, narrowed, so a page can list them
+   * as a row. A member reads their own; a pod admin every row `everyone`
+   * lists. `unavailable` names a store whose read failed (its connections are
+   * missing); with nothing to show and a failed store this is an error, never
+   * an empty list.
+   */
+  connectionsFor: protectedProcedure
+    .input(ConnectionsForInputSchema)
+    .query(async ({ ctx, input }) => {
+      try {
+        return await connectionsFor({
+          anchor: input.anchor,
+          userId: ctx.userId,
+          scope: {
+            access: AccessContext.from(ctx),
+            signedInPerson: isSignedInPerson(ctx),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ConnectionsUnreadError)
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
             message: "Connections could not be read.",

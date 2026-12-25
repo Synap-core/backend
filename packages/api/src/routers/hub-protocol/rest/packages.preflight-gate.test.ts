@@ -222,6 +222,8 @@ describe("POST /packages/apply — LIVE preflight gate", () => {
     const json = await res.json();
     expect(json.error).toBe("Preflight validation failed");
     expect(json.conflicts).toHaveLength(1);
+    expect(json.detail).toContain('On this pod "client" is a type of its own');
+    expect(json.detail).toContain("no record was changed");
     // The gate fires BEFORE governance + materialize.
     expect(mockCheckPermission).not.toHaveBeenCalled();
     expect(mockMaterialize).not.toHaveBeenCalled();
