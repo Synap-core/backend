@@ -42,6 +42,7 @@ const HIDDEN_NAME = "Other's secret template";
 const RULE = randomUUID();
 const ACME = randomUUID();
 const BETA = randomUUID();
+const GAMMA = randomUUID();
 const HIDDEN_LEAD = randomUUID();
 const HIDDEN_LEAD_NAME = "Somebody else's lead";
 
@@ -82,7 +83,7 @@ beforeAll(async () => {
     [RULE, WS_SEEN, VIEWER]
   );
   await q(
-    `insert into entities (id, user_id, workspace_id, type, title) values ($1,$4,$5,'lead','Acme Corp'),($2,$4,$5,'lead','Beta Ltd'),($3,$6,$7,'lead',$8)`,
+    `insert into entities (id, user_id, workspace_id, type, title) values ($1,$4,$5,'lead','Acme Corp'),($2,$4,$5,'lead','Beta Ltd'),($3,$6,$7,'lead',$8),($9,$4,$5,'lead','Gamma SA')`,
     [
       ACME,
       BETA,
@@ -92,6 +93,7 @@ beforeAll(async () => {
       OTHER,
       WS_HIDDEN,
       HIDDEN_LEAD_NAME,
+      GAMMA,
     ]
   );
 });
@@ -166,19 +168,30 @@ describe("a rule's run on a playbook reads as the session it starts", () => {
   it("outranks the rule's stored batch sentence and counts the batch", async () => {
     const out = await enrich(
       runRow(
-        { subjectId: ACME, subjectIds: [ACME, BETA, HIDDEN_LEAD] },
+        { subjectId: ACME, subjectIds: [ACME, BETA, GAMMA] },
         { summary: 'Run Template "Qualify a lead" for 3 new leads' }
       )
     );
     expect(out.review.summary).toBe("Qualify a lead · Acme Corp + 2 more");
-    expect(out.subjects?.map((s) => s.id)).toEqual([ACME, BETA, HIDDEN_LEAD]);
+    expect(out.subjects?.map((s) => s.id)).toEqual([ACME, BETA, GAMMA]);
+  });
+
+  it("a batch with one subject the viewer cannot read is withheld whole", async () => {
+    const out = await enrich(
+      runRow({ subjectId: ACME, subjectIds: [ACME, HIDDEN_LEAD] })
+    );
+    expect(out.review.summary).toBe("a record you cannot open");
+    expect(JSON.stringify(out)).not.toContain(HIDDEN_LEAD_NAME);
+    expect(JSON.stringify(out)).not.toContain("Acme Corp");
   });
 
   it("never names a subject outside the proposal's lens", async () => {
     const out = await enrich(runRow({ subjectId: HIDDEN_LEAD }));
-    expect(out.review.summary).toBe("Qualify a lead");
+    expect(out.review.summary).toBe("a record you cannot open");
     expect(out.subjectName).toBeUndefined();
-    expect(out.subjects).toEqual([{ id: HIDDEN_LEAD, name: null, kind: null }]);
+    expect((out.subjects ?? []).map((x) => x.name)).not.toContain(
+      HIDDEN_LEAD_NAME
+    );
     expect(JSON.stringify(out)).not.toContain(HIDDEN_LEAD_NAME);
   });
 });

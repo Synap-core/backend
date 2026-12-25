@@ -176,6 +176,7 @@ import {
   goalReviewGroupKey,
   refreshGoalJudgements,
 } from "../goal-review-notice.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1";
 const JUDGE = "judge-1";
@@ -297,6 +298,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));

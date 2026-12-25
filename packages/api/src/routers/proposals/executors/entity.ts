@@ -35,6 +35,7 @@ import {
   entitiesRouter as regularEntitiesRouter,
   mergeSystemData,
 } from "../../entities.js";
+import { approverSeat } from "../../../services/proposals/record-gate.js";
 import { reconcileApprovedProperties } from "../../../services/proposals/reconcile-proposal-properties.js";
 import { completeKnowledgeProposalProperties } from "../../../services/proposals/complete-knowledge-proposal.js";
 import {
@@ -69,7 +70,7 @@ import {
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
-import { assertMayDecideOnRecord } from "../../../utils/record-write-rule.js";
+import { mayDecideOnRecord } from "../../../utils/record-write-rule.js";
 import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
@@ -116,10 +117,12 @@ async function entityApproverCaller(
    * (`governanceProposalId`) `entities.update` reads, so its write-time retire
    * never ends the very proposal being approved.
    */
-  governanceProposalId?: string
+  governanceProposalId?: string,
+  /** Their role there, when the caller has just read it (`approverSeat`). */
+  knownRole?: string
 ): Promise<EntityApproverCaller> {
-  let workspaceRole = "owner";
-  if (workspaceId) {
+  let workspaceRole = knownRole ?? "owner";
+  if (workspaceId && !knownRole) {
     const membership = await getWorkspaceMembership(db, workspaceId, userId);
     if (!membership) {
       throw new TRPCError({
@@ -729,7 +732,7 @@ export function registerEntityExecutors(): void {
         });
       }
       // As the direct door: in no space, its owner's or a pod admin's.
-      await assertMayDecideOnRecord(row, userId);
+      await mayDecideOnRecord(row, userId);
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a
@@ -794,10 +797,12 @@ export function registerEntityExecutors(): void {
       // (`can-apply.ts`), so a change to a deleted record fails the same way.
       await assertEntityTargetLive({ entityId });
       // Membership + pod-wide rules: see `entityApproverCaller`.
+      const seat = await approverSeat(proposal, userId);
       const entityCaller = await entityApproverCaller(
         userId,
-        proposal.workspaceId ?? null,
-        input.proposalId
+        seat.workspaceId,
+        input.proposalId,
+        seat.workspaceRole
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same
@@ -1012,18 +1017,9 @@ export function registerEntityExecutors(): void {
       await assertEntityTargetLive({ entityId });
       // Workspace-scoped: verify the approver's membership + role. Pod-wide
       // (null workspace): the approver owns the pod, run at pod scope.
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1335,18 +1331,9 @@ export function registerEntityExecutors(): void {
           message: "Facet attach proposal is missing entityId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1404,18 +1391,9 @@ export function registerEntityExecutors(): void {
           message: "Facet update proposal is missing facetId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,
@@ -1469,18 +1447,9 @@ export function registerEntityExecutors(): void {
           message: "Facet detach proposal is missing facetId",
         });
       }
-      const wsId = proposal.workspaceId ?? undefined;
-      let workspaceRole = "owner";
-      if (wsId) {
-        const membership = await getWorkspaceMembership(db, wsId, userId);
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-        workspaceRole = membership.role;
-      }
+      const seat = await approverSeat(proposal, userId);
+      const wsId = seat.workspaceId ?? undefined;
+      const workspaceRole = seat.workspaceRole;
       const entityCaller = regularEntitiesRouter.createCaller({
         db,
         authenticated: true as const,

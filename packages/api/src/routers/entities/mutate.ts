@@ -17,6 +17,7 @@ import {
   and,
   isNull,
   isNotNull,
+  or,
   getDb,
   getWorkspaceMembership,
   getRequestGrant,
@@ -55,8 +56,15 @@ import { auditLog } from "../../utils/audit-log.js";
 import { unmodeledOfPatch } from "../hub-protocol/update-write-receipt.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
 import {
-  assertMayDecideOnRecord,
+  assertAsked,
+  isOwnRecord,
+  mayDecideOnRecord,
+  maySetOptOut,
+  ownerAsk,
   ownerDecidesError,
+  personNameOf,
+  reachedWhereTheyEdit,
+  type OwnerAsk,
 } from "../../utils/record-write-rule.js";
 import {
   isReachFieldPatch,
@@ -64,6 +72,9 @@ import {
 } from "../../utils/reach-field-grant.js";
 import {
   clearsDoNotContact,
+  DO_NOT_CONTACT_REASON_PROPERTY,
+  DO_NOT_CONTACT_SINCE_PROPERTY,
+  isDoNotContactSet,
   isDoNotContactSetWrite,
   replacesDoNotContactEvidence,
 } from "../../services/channels/do-not-contact-fields.js";
@@ -179,6 +190,10 @@ const stillInSpace = (workspaceId: string | null) =>
     ? eq(entities.workspaceId, workspaceId)
     : isNull(entities.workspaceId);
 
+/** Ask the owner where the request is made; the key is still judged pod-wide. */
+const askedIn = (ask: OwnerAsk | null) =>
+  ask ? { workspaceId: ask.spaceId, grantWorkspaceId: null } : {};
+
 export const mutateProcs = {
   update: podProcedure
     .input(
@@ -271,7 +286,13 @@ export const mutateProcs = {
         where: and(
           eq(entities.id, input.id),
           isNull(entities.deletedAt),
-          entityWriteVisibleWhere(ctx.userId)
+          // An opt-out is noted wherever they reach the person and may edit.
+          isDoNotContactSetWrite(input)
+            ? or(
+                entityWriteVisibleWhere(ctx.userId),
+                reachedWhereTheyEdit(ctx.userId)
+              )
+            : entityWriteVisibleWhere(ctx.userId)
         ),
         columns: {
           id: true,
@@ -449,10 +470,11 @@ export const mutateProcs = {
       // gate below asks the caller's role there. A pod-wide record has no space
       // to ask, and moving a record out to pod-wide takes it from the space's
       // people: both stay its owner's, said here in words, before anything is
-      // written (its status has its own door). An AI is told the same: nobody
-      // but its own person could decide a request, and they may not either.
+      // written (its status has its own door). An AI asks the owner, where
+      // the owner can decide it, and is told so in words where nobody could.
+      const own = await isOwnRecord(existing, ctx.userId);
       const ownersOnly =
-        existing.userId !== ctx.userId &&
+        !own &&
         (existing.workspaceId === null || input.global === true) &&
         (input.title !== undefined ||
           input.description !== undefined ||
@@ -462,7 +484,49 @@ export const mutateProcs = {
           input.global === true ||
           (input.deleteProperties?.length ?? 0) > 0 ||
           Object.keys(input.properties ?? {}).some((k) => k !== lifecycleSlug));
-      if (ownersOnly) throw await ownerDecidesError(existing, ctx.userId);
+      // "Do not contact" only stops messages: it holds at once, and the record
+      // says who noted it and when. What was already noted stays the owner's.
+      const notesOptOut =
+        ownersOnly &&
+        existing.type === "person" &&
+        isDoNotContactSetWrite(input) &&
+        !replacesDoNotContactEvidence(existing.properties, input) &&
+        (await maySetOptOut(existing, ctx.userId));
+      if (notesOptOut && !isDoNotContactSet(existing.properties)) {
+        const known = (existing.properties ?? {}) as Record<string, unknown>;
+        const given = input.properties?.[DO_NOT_CONTACT_REASON_PROPERTY];
+        const by = `noted by ${await personNameOf(ctx.userId)}`;
+        input.properties = {
+          ...input.properties,
+          ...(known[DO_NOT_CONTACT_REASON_PROPERTY]
+            ? {}
+            : {
+                [DO_NOT_CONTACT_REASON_PROPERTY]:
+                  typeof given === "string" && given.trim()
+                    ? `${given.trim()} (${by})`
+                    : `${by[0]!.toUpperCase()}${by.slice(1)}`,
+              }),
+          ...(known[DO_NOT_CONTACT_SINCE_PROPERTY] ||
+          input.properties?.[DO_NOT_CONTACT_SINCE_PROPERTY]
+            ? {}
+            : {
+                [DO_NOT_CONTACT_SINCE_PROPERTY]: new Date()
+                  .toISOString()
+                  .slice(0, 10),
+              }),
+        };
+      }
+      let ask: OwnerAsk | null = null;
+      if (ownersOnly && !notesOptOut) {
+        ask = isAiWriteRequest(input)
+          ? await ownerAsk(existing, ctx.userId, {
+              kind: "change",
+              from: existing.workspaceId ?? ctx.workspaceId ?? null,
+              into: [input.homeWorkspaceId, input.targetWorkspaceId],
+            })
+          : null;
+        if (!ask) throw await ownerDecidesError(existing, ctx.userId);
+      }
       if (
         lifecycleSlug &&
         input.properties &&
@@ -656,7 +720,8 @@ export const mutateProcs = {
         aiHomesRecord ||
         (reachPatch && reachSpace !== null) ||
         appOrAgentChangesOptOut ||
-        input.forcePropose === true;
+        ask !== null ||
+        (input.forcePropose === true && !notesOptOut);
 
       // A promotion to pod-wide lands the row pod-wide: the key's grant must
       // allow writing there too, not only where the row lives today (S7).
@@ -683,7 +748,8 @@ export const mutateProcs = {
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         agentUserId: input.agentUserId,
-        workspaceId: reachSpace ?? permWorkspaceId,
+        workspaceId:
+          ask?.spaceId ?? reachSpace ?? (notesOptOut ? null : permWorkspaceId),
         // The key's grant is checked on the row's own workspace: a pod-wide
         // entity is pod-scope, never the caller's lens (S7); a reach-field
         // patch in the space whose role reaches it (above).
@@ -726,7 +792,7 @@ export const mutateProcs = {
           status: "proposed",
           message: proposedMessageFor(
             perm.proposalType,
-            "Update proposed for review"
+            ask?.message ?? "Update proposed for review"
           ),
           proposalId: perm.proposalId,
           proposalType: perm.proposalType,
@@ -739,6 +805,8 @@ export const mutateProcs = {
           ...moveFactsNotice,
         };
       }
+
+      await assertAsked({ asks: ask !== null, ask }, existing, ctx.userId);
 
       // 3. Materialize — inline DB write (auto-approved)
       const database = await getDb();
@@ -889,7 +957,10 @@ export const mutateProcs = {
           ctx.userId,
           fact,
           // Granted above in the record's own space (`permWorkspaceId`).
-          { spaceId: existing.workspaceId }
+          {
+            spaceId: existing.workspaceId,
+            ...(own || notesOptOut ? { ofOwner: existing.userId } : {}),
+          }
         );
 
         // 3a. The home (finding a70f910f), checked above: a pod-wide row
@@ -1198,7 +1269,13 @@ export const mutateProcs = {
         });
       }
       // In no space, no role decides: its owner does, or a pod admin.
-      const others = await assertMayDecideOnRecord(existing, ctx.userId);
+      const decision = await mayDecideOnRecord(
+        existing,
+        ctx.userId,
+        isAiWriteRequest(input)
+          ? { kind: "delete", from: ctx.workspaceId ?? null }
+          : null
+      );
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
       // create and updates, so a homed record's delete reads in its home and
@@ -1236,8 +1313,8 @@ export const mutateProcs = {
         action: "delete",
         source: input.source,
         issuer,
-        // A pod admin's AI asks its person.
-        forcePropose: others && isAiWriteRequest(input),
+        forcePropose: decision.asks,
+        ...askedIn(decision.ask),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1252,13 +1329,15 @@ export const mutateProcs = {
           status: "proposed",
           message: proposedMessageFor(
             perm.proposalType,
-            "Deletion proposed for review"
+            decision.ask?.message ?? "Deletion proposed for review"
           ),
           proposalId: perm.proposalId,
           proposalType: perm.proposalType,
           reviewUrl: perm.reviewUrl,
         };
       }
+
+      await assertAsked(decision, existing, ctx.userId);
 
       // 3. Materialize — inline DB write (auto-approved)
       const database = await getDb();
@@ -1439,7 +1518,13 @@ export const mutateProcs = {
         });
       }
       // In no space, no role decides: its owner does, or a pod admin.
-      const others = await assertMayDecideOnRecord(existing, ctx.userId);
+      const decision = await mayDecideOnRecord(
+        existing,
+        ctx.userId,
+        isAiWriteRequest(input)
+          ? { kind: "restore", from: ctx.workspaceId ?? null }
+          : null
+      );
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule, as `delete` (above).
       const factWorkspaceId = entityFactWorkspaceId(existing);
@@ -1472,8 +1557,8 @@ export const mutateProcs = {
         action: "restore",
         source: input.source,
         issuer,
-        // A pod admin's AI asks its person.
-        forcePropose: others && isAiWriteRequest(input),
+        forcePropose: decision.asks,
+        ...askedIn(decision.ask),
         reasoning: input.reasoning,
         correlationId,
         requestedEventId: requestedEvent?.id,
@@ -1488,13 +1573,15 @@ export const mutateProcs = {
           status: "proposed",
           message: proposedMessageFor(
             perm.proposalType,
-            "Restore proposed for review"
+            decision.ask?.message ?? "Restore proposed for review"
           ),
           proposalId: perm.proposalId,
           proposalType: perm.proposalType,
           reviewUrl: perm.reviewUrl,
         };
       }
+
+      await assertAsked(decision, existing, ctx.userId);
 
       // Compare-and-set on `deletedAt`: a concurrent restore that won leaves
       // this one with 0 rows, refused like any restore of a live row. The
@@ -1515,7 +1602,11 @@ export const mutateProcs = {
             .update(entities)
             .set({ deletedAt: null, updatedAt: new Date() })
             .where(
-              and(eq(entities.id, input.id), isNotNull(entities.deletedAt))
+              and(
+                eq(entities.id, input.id),
+                isNotNull(entities.deletedAt),
+                stillInSpace(existing.workspaceId)
+              )
             )
             .returning({ id: entities.id });
           if (rows.length === 0) return { restored: rows, owedRestore: null };
@@ -1617,7 +1708,12 @@ export const mutateProcs = {
       });
 
       const moved: string[] = [];
-      const proposed: Array<{ entityId: string; proposalId: string }> = [];
+      const proposed: Array<{
+        entityId: string;
+        proposalId: string;
+        /** Who is asked, when it is the record's owner. */
+        message?: string;
+      }> = [];
       const errors: Array<{ entityId: string; error: string }> = [];
 
       for (const entityId of input.entityIds) {
@@ -1632,6 +1728,7 @@ export const mutateProcs = {
               id: true,
               userId: true,
               workspaceId: true,
+              homeWorkspaceId: true,
               correlationId: true,
             },
           });
@@ -1640,7 +1737,19 @@ export const mutateProcs = {
             continue;
           }
           const fromWorkspaceId = existing.workspaceId;
-          await assertMayDecideOnRecord(existing, ctx.userId);
+          // An AI here is the one acting; an approval replays with none.
+          const decision = await mayDecideOnRecord(
+            existing,
+            ctx.userId,
+            getActingAgentUserId() ||
+              (ctx.agentUserId && !ctx.governanceProposalId)
+              ? {
+                  kind: "move",
+                  from: ctx.workspaceId ?? null,
+                  into: [input.workspaceId],
+                }
+              : null
+          );
 
           // No-op guard: the entity is already in the destination. Skip the
           // write AND — critically — the `ai_correction` emit. Emitting a
@@ -1695,6 +1804,8 @@ export const mutateProcs = {
             workspaceId: fromWorkspaceId,
             subjectType: "entity",
             action: "update",
+            forcePropose: decision.asks,
+            ...askedIn(decision.ask),
             reasoning: input.reason,
             correlationId,
             requestedEventId: requestedEvent?.id,
@@ -1706,9 +1817,14 @@ export const mutateProcs = {
             continue;
           }
           if ("proposalId" in perm) {
-            proposed.push({ entityId, proposalId: perm.proposalId });
+            proposed.push({
+              entityId,
+              proposalId: perm.proposalId,
+              ...(decision.ask ? { message: decision.ask.message } : {}),
+            });
             continue;
           }
+          await assertAsked(decision, existing, ctx.userId);
 
           // 3. Materialize — inline DB write (auto-approved)
           const [landed] = await database
@@ -1791,7 +1907,7 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
-      await assertMayDecideOnRecord(entity, ctx.userId);
+      await mayDecideOnRecord(entity, ctx.userId);
 
       const currentSystemData =
         (entity.systemData as Record<string, unknown>) || {};
@@ -1939,6 +2055,7 @@ export const mutateProcs = {
           id: true,
           userId: true,
           workspaceId: true,
+          homeWorkspaceId: true,
           type: true,
           title: true,
           systemData: true,
@@ -1948,7 +2065,13 @@ export const mutateProcs = {
       if (!entity) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
       }
-      const others = await assertMayDecideOnRecord(entity, ctx.userId);
+      const decision = await mayDecideOnRecord(
+        entity,
+        ctx.userId,
+        isAiWriteRequest(ctx)
+          ? { kind: "look", from: ctx.workspaceId ?? null }
+          : null
+      );
 
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -1956,7 +2079,7 @@ export const mutateProcs = {
         workspaceId: entity.workspaceId ?? ctx.workspaceId,
         subjectType: "entity",
         action: "renderer.set",
-        forcePropose: others && isAiWriteRequest(ctx),
+        forcePropose: decision.asks,
         source: ctx.source ?? undefined,
         sourceMessageId: ctx.sourceMessageId ?? undefined,
         sessionId: ctx.sessionId ?? undefined,
@@ -1977,8 +2100,10 @@ export const mutateProcs = {
           success: false,
           status: "proposed" as const,
           proposalId: perm.proposalId,
+          message: decision.ask?.message ?? "Look proposed for review",
         };
       }
+      await assertAsked(decision, entity, ctx.userId);
 
       // The look IS an attached surface: the entity's `detail` slot
       // attachment is the record. `system_data.renderer` below is its mirror

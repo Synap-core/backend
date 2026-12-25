@@ -201,6 +201,7 @@ import {
   addressedToSessionWhere,
   unreadSessionPostWhere,
 } from "./session-inbox.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 // The kinds and the ONE wake rule live in `@synap-core/types` (plan 07f8a997
 // W1): the CLI, synap-bridge and the apps read the same list.
@@ -941,7 +942,10 @@ export async function listSessionChanges(p: {
         )
       )
       .orderBy(asc(decidedAt), asc(proposals.id))
-      .limit(limit + 1);
+      .limit(limit + 1)
+      .then((found) =>
+        leaveUnreadableRequestsUnnamed(found, { userId: p.userId })
+      );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const reason = r.rejectionReason?.trim() ? r.rejectionReason : null;

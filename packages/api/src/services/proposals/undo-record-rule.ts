@@ -6,7 +6,7 @@
  */
 import { db, inArray } from "@synap/database";
 import { entities } from "@synap/database/schema";
-import { assertMayDecideOnRecord } from "../../utils/record-write-rule.js";
+import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
 import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
 
 /** The records that were there before the request, which its undo writes on. */
@@ -34,5 +34,5 @@ export async function assertMayPutRecordsBack(
     .from(entities)
     .where(inArray(entities.id, ids))
     .limit(ids.length);
-  for (const row of rows) await assertMayDecideOnRecord(row, userId);
+  for (const row of rows) await mayDecideOnRecord(row, userId);
 }

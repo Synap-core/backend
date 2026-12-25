@@ -94,6 +94,20 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 
+vi.mock("../../services/presence/mode.js", async () =>
+  (
+    await import("../../services/presence/__tests__/mode-double.js")
+  ).presenceModeDouble()
+);
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  logEvent: vi.fn(async () => undefined),
+}));
+vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
+}));
+
 import {
   EntityRepository,
   eq,
@@ -108,6 +122,7 @@ import { computeCanReviewApproval } from "../proposals/review-authority.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { entitiesRouter } from "../entities.js";
+import { proposalsRouter } from "../proposals.js";
 
 const OWNER = randomUUID();
 const EDITOR = randomUUID();
@@ -117,6 +132,8 @@ const AGENT = randomUUID(); // the editor's
 const ADMIN = randomUUID(); // a pod admin
 const ADMIN_AGENT = randomUUID();
 const POD = randomUUID();
+const TEAM = randomUUID(); // the editor's: the owner has no seat there
+const PERSON_KIND = randomUUID();
 const MONEY = randomUUID();
 const ELSEWHERE = randomUUID();
 const OPEN = randomUUID(); // every pod member reads it
@@ -137,6 +154,12 @@ beforeAll(async () => {
       [id, `${id}@x.test`]
     );
   await q(`update users set name = 'Olive' where id = $1`, [OWNER]);
+  await q(`update users set name = 'Eddy' where id = $1`, [EDITOR]);
+  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN])
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), id]
+    );
   for (const [agent, person] of [
     [AGENT, EDITOR],
     [ADMIN_AGENT, ADMIN],
@@ -152,6 +175,7 @@ beforeAll(async () => {
     [OPEN, "Client work"],
     [MINE, "Mine"],
     [POD, "Pod"],
+    [TEAM, "Team"],
   ])
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
@@ -173,6 +197,9 @@ beforeAll(async () => {
     [ELSEWHERE, OUTSIDER, "owner"],
     [MINE, VIEWER, "owner"],
     [POD, ADMIN, "owner"],
+    [TEAM, EDITOR, "owner"],
+    [TEAM, VIEWER, "viewer"],
+    [MONEY, ADMIN, "editor"],
   ])
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -189,8 +216,9 @@ beforeAll(async () => {
   );
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active)
-     values ($1, 'lead', 'Lead', 'system', 'role', 'pod', true)`,
-    [LEAD]
+     values ($1, 'lead', 'Lead', 'system', 'role', 'pod', true),
+            ($2, 'person', 'Person', 'system', 'kind', 'pod', true)`,
+    [LEAD, PERSON_KIND]
   );
   for (const [user, role] of [
     [OWNER, "editor"],
@@ -238,13 +266,19 @@ const AS_MADE = {
 };
 
 /** Each from a space of their own: the door refuses a space one is not in. */
-const as = async (userId: string, agentUserId?: string) =>
+const as = async (userId: string, agentUserId?: string, lens?: string | null) =>
   entitiesRouter.createCaller({
     db: await h.init(),
     authenticated: true,
     userId,
     workspaceId:
-      userId === OUTSIDER ? ELSEWHERE : userId === ADMIN ? POD : MONEY,
+      lens !== undefined
+        ? lens
+        : userId === OUTSIDER
+          ? ELSEWHERE
+          : userId === ADMIN
+            ? POD
+            : MONEY,
     ...(agentUserId ? { agentUserId } : {}),
   } as never);
 const change = { title: "Invoice 12b", properties: { amount: 250 } };
@@ -279,6 +313,17 @@ const approve = async (proposal: Proposal, userId: string) => {
     async () => undefined
   );
 };
+
+/** `userId` says yes at the door a person uses. */
+const approveAtDoor = async (proposalId: string, userId: string) =>
+  proposalsRouter
+    .createCaller({
+      db: await h.init(),
+      authenticated: true,
+      userId,
+      workspaceId: null,
+    } as never)
+    .approve({ proposalId });
 
 const PEOPLE = [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN];
 /** Everybody the pod lets decide this request, asked as the approve door does. */
@@ -566,44 +611,243 @@ describe("a record kept in no space, filed in a shared project", () => {
     expect(await rolesOf(id)).toHaveLength(1);
   });
 
-  it("an agent is told the same as its person, and nothing is filed", async () => {
-    const [id, other] = [await filed(), await filed()];
-    const before = await whole(id);
-    const had = await requests();
-    const ask = { id, agentUserId: AGENT, source: "agent" as const };
-    const asAgent = <T>(run: () => Promise<T>) =>
-      runWithActingAgent(AGENT, run) as Promise<T>;
-    const caller = await as(EDITOR, AGENT);
-    await expect(
-      asAgent(() => caller.update({ ...ask, ...change }))
-    ).rejects.toThrow(ownersOnly);
-    await expect(asAgent(() => caller.delete(ask))).rejects.toThrow(ownersOnly);
-    await expect(
-      asAgent(() =>
-        caller.setEntityRenderer({
+  const DOORS = ["change", "delete", "move", "restore", "look"] as const;
+  type Door = (typeof DOORS)[number];
+  type Asked = { status?: string; proposalId?: string; message?: string };
+  /** An agent of `person`, working in `lens`, at one of the doors. */
+  const agentAt = async (
+    door: Door,
+    id: string,
+    [person, agent, lens]: readonly [string, string, string | null]
+  ): Promise<Asked> => {
+    if (door === "restore")
+      await q(`update entities set deleted_at = now() where id = $1`, [id]);
+    const caller = await as(person, agent, lens);
+    const ask = { id, agentUserId: agent, source: "agent" as const };
+    return runWithActingAgent(agent, async () => {
+      if (door === "change") return caller.update({ ...ask, ...change });
+      if (door === "delete") return caller.delete(ask);
+      if (door === "restore") return caller.restore(ask);
+      if (door === "look")
+        return caller.setEntityRenderer({
           entityId: id,
           ref: { kind: "cell", cellKey: "entity-card" },
-        })
-      )
-    ).rejects.toThrow(ownersOnly);
-    // Several at once: each refused, no pack that nobody could approve.
-    const many = await asAgent(() =>
-      caller.updateMany({
-        items: [id, other].map((one) => ({
-          id: one,
-          patch: { title: change.title },
-        })),
-      })
-    );
-    expect(many).toMatchObject({ applied: [], proposed: null });
-    expect(many.denied.map((d) => d.id)).toEqual([id, other]);
-    expect(many.denied[0]!.reason).toMatch(ownersOnly);
-    expect(await whole(id)).toEqual(before);
-    await q(`update entities set deleted_at = now() where id = $1`, [id]);
-    await expect(asAgent(() => caller.restore(ask))).rejects.toThrow(
-      ownersOnly
-    );
+        });
+      const out = await caller.moveToWorkspace({
+        entityIds: [id],
+        workspaceId: MONEY,
+      });
+      if (out.errors[0]) throw new Error(out.errors[0].error);
+      expect(out.moved).toEqual([]);
+      return { status: "proposed", ...out.proposed[0] };
+    }) as Promise<Asked>;
+  };
+  const inTeam = [EDITOR, AGENT, TEAM] as const;
+  const inMoney = [EDITOR, AGENT, MONEY] as const;
+  const did: Record<Door, (row: Record<string, unknown>) => boolean> = {
+    change: (row) => row.title === change.title,
+    delete: (row) => row.deleted_at !== null,
+    move: (row) => row.workspace_id === MONEY,
+    restore: (row) => row.deleted_at === null,
+    look: (row) => JSON.stringify(row.system_data).includes("entity-card"),
+  };
+
+  it.each([
+    // The owner has no seat where it is asked: the record is theirs to decide.
+    ["change", "a space of the asker's", inTeam],
+    ["delete", "a space of the asker's", inTeam],
+    ["move", "a space of the asker's", inTeam],
+    // The owner runs the space it is asked from.
+    ...DOORS.map((door) => [door, "a space its owner runs", inMoney] as const),
+  ] as const)(
+    "an agent's %s from %s is filed for the owner, whose yes applies it",
+    async (door, _where, from) => {
+      const id = await filed();
+      const out = await agentAt(door, id, from);
+      expect(out.status).toBe("proposed");
+      if (door !== "restore") expect(out.message).toContain("Only Olive can");
+      expect(did[door]((await whole(id)) as never)).toBe(false);
+      expect(await mayDecide(out.proposalId!)).toContain(OWNER);
+      // Whoever's agent asked does not say yes to it.
+      await expect(approveAtDoor(out.proposalId!, EDITOR)).rejects.toThrow();
+      expect(did[door]((await whole(id)) as never)).toBe(false);
+      await approveAtDoor(out.proposalId!, OWNER);
+      expect((await proposalOf(out.proposalId!)).status).toBe("approved");
+      expect(did[door]((await whole(id)) as never)).toBe(true);
+    }
+  );
+
+  it.each(["restore", "look"] as const)(
+    "an agent's %s that nobody could decide is refused in words, and nothing is filed",
+    async (door) => {
+      const id = await filed();
+      const had = await requests();
+      await expect(agentAt(door, id, inTeam)).rejects.toThrow(ownersOnly);
+      expect(await requests()).toBe(had);
+    }
+  );
+
+  it.each(DOORS)(
+    "an agent's %s asked from no space is refused, and nothing is filed",
+    async (door) => {
+      const id = await filed();
+      const had = await requests();
+      await expect(agentAt(door, id, [EDITOR, AGENT, null])).rejects.toThrow();
+      expect(await requests()).toBe(had);
+      expect(did[door]((await whole(id)) as never)).toBe(false);
+    }
+  );
+
+  it("an owner who left is not asked", async () => {
+    const id = await filed();
+    const had = await requests();
+    await q(`update pod_members set removed_at = now() where user_id = $1`, [
+      OWNER,
+    ]);
+    try {
+      await expect(agentAt("delete", id, inTeam)).rejects.toThrow(ownersOnly);
+    } finally {
+      await q(`update pod_members set removed_at = null where user_id = $1`, [
+        OWNER,
+      ]);
+    }
     expect(await requests()).toBe(had);
+  });
+
+  it("several at once are asked one by one, never in a pack; a person's are refused", async () => {
+    const ids = [await filed(), await filed()];
+    const items = ids.map((id) => ({ id, patch: { title: change.title } }));
+    const agents = await as(EDITOR, AGENT, TEAM);
+    const asked = await runWithActingAgent(AGENT, () =>
+      agents.updateMany({ items })
+    );
+    expect(asked).toMatchObject({ applied: [], proposed: null, denied: [] });
+    expect(asked.skipped.map((s) => s.id)).toEqual(ids);
+    for (const one of asked.skipped) {
+      expect(one.reason).toContain("Only Olive can");
+      expect(await mayDecide(one.proposalId!)).toContain(OWNER);
+    }
+    const refused = await (await as(EDITOR)).updateMany({ items });
+    expect(refused).toMatchObject({ applied: [], proposed: null, skipped: [] });
+    expect(refused.denied[0]!.reason).toMatch(ownersOnly);
+  });
+
+  it("a record one's own agent made is one's own; a colleague's agent's is not", async () => {
+    const mine = await filed();
+    const theirs = await filed();
+    await q(`update entities set user_id = $1 where id = $2`, [AGENT, mine]);
+    await q(`update entities set user_id = $1 where id = $2`, [
+      ADMIN_AGENT,
+      theirs,
+    ]);
+    const editor = await as(EDITOR);
+    await editor.update({ id: mine, ...change });
+    expect((await rowOf(mine)).title).toBe(change.title);
+    await editor.delete({ id: mine });
+    expect((await rowOf(mine)).deleted).toBe(true);
+    await expect(editor.delete({ id: theirs })).rejects.toThrow(
+      /^Only .* can change this record/
+    );
+  });
+
+  describe("do not contact", () => {
+    const optOut = { properties: { doNotContact: true } };
+    /** A person the owner keeps: in a project, or used by the editor's space. */
+    const somebody = async (reach: "project" | "home" | "role") => {
+      const id = randomUUID();
+      await q(
+        `insert into entities (id, user_id, home_workspace_id, profile_id, type, title, properties)
+         values ($1, $2, $3, $4, 'person', 'Ada', '{"phone": "1"}')`,
+        [id, OWNER, reach === "home" ? TEAM : null, PERSON_KIND]
+      );
+      if (reach === "project")
+        await q(
+          `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
+           values ($1, $2, $3, $4, 'belongs_to_project')`,
+          [randomUUID(), OWNER, id, PROJECT]
+        );
+      if (reach === "role")
+        await q(
+          `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties, metadata)
+           values ($1, $2, $3, $4, $5, '{}', '{}')`,
+          [randomUUID(), id, LEAD, OWNER, TEAM]
+        );
+      return id;
+    };
+    const fields = async (id: string) =>
+      ((await whole(id)) as { properties: Record<string, unknown> }).properties;
+
+    it.each(["project", "home", "role"] as const)(
+      "holds at once for whoever edits where they reach the person (%s), and says who noted it",
+      async (reach) => {
+        for (const agent of [undefined, AGENT]) {
+          const id = await somebody(reach);
+          const caller = await as(EDITOR, agent, TEAM);
+          const run = () =>
+            caller.update({
+              id,
+              ...optOut,
+              ...(agent
+                ? { agentUserId: agent, source: "agent" as const }
+                : {}),
+            });
+          const out = await (agent ? runWithActingAgent(agent, run) : run());
+          expect(out).toMatchObject({ status: "updated" });
+          expect(await fields(id)).toEqual({
+            phone: "1",
+            doNotContact: true,
+            doNotContactReason: "Noted by Eddy",
+            doNotContactSince: new Date().toISOString().slice(0, 10),
+          });
+          expect((await rowOf(id)).user_id).toBe(OWNER);
+        }
+      }
+    );
+
+    it("not for somebody who only reads there, nor for anything besides", async () => {
+      for (const reach of ["project", "home", "role"] as const) {
+        const id = await somebody(reach);
+        await expect(
+          (await as(VIEWER, undefined, TEAM)).update({ id, ...optOut })
+        ).rejects.toThrow();
+        await expect(
+          (await as(EDITOR, undefined, TEAM)).update({
+            id,
+            properties: { doNotContact: true, phone: "2" },
+          })
+        ).rejects.toThrow();
+        expect(await fields(id)).toEqual({ phone: "1" });
+      }
+    });
+
+    it("lifting it, or rewriting why, stays its owner's", async () => {
+      const id = await somebody("project");
+      const editor = await as(EDITOR, undefined, TEAM);
+      await editor.update({ id, ...optOut });
+      const noted = await fields(id);
+      for (const properties of [
+        { doNotContact: false },
+        { doNotContact: true, doNotContactReason: "never mind" },
+      ])
+        await expect(editor.update({ id, properties })).rejects.toThrow(
+          ownersOnly
+        );
+      // Their agent's wish to lift it waits for the owner.
+      const asked = (await runWithActingAgent(AGENT, async () =>
+        (await as(EDITOR, AGENT, TEAM)).update({
+          id,
+          properties: { doNotContact: false },
+          agentUserId: AGENT,
+          source: "agent",
+        })
+      )) as Asked;
+      expect(asked.status).toBe("proposed");
+      expect(await fields(id)).toEqual(noted);
+      await (
+        await as(OWNER)
+      ).update({ id, properties: { doNotContact: false } });
+      expect((await fields(id)).doNotContact).toBe(false);
+    });
   });
 
   it("its owner is not named to somebody who shares nothing with them", async () => {
@@ -616,32 +860,15 @@ describe("a record kept in no space, filed in a shared project", () => {
     );
   });
 
-  it.each(["delete", "restore", "look"] as const)(
+  it.each(["delete", "restore", "look", "move"] as const)(
     "a pod admin's agent asks for a %s, and somebody may approve it",
-    async (act) => {
+    async (door) => {
       const id = await filed();
-      if (act === "restore")
-        await q(`update entities set deleted_at = now() where id = $1`, [id]);
-      const before = await whole(id);
-      const caller = await as(ADMIN, ADMIN_AGENT);
-      const ask = { id, agentUserId: ADMIN_AGENT, source: "agent" as const };
-      const out = (await runWithActingAgent(ADMIN_AGENT, () =>
-        act === "delete"
-          ? caller.delete(ask)
-          : act === "restore"
-            ? caller.restore(ask)
-            : caller.setEntityRenderer({
-                entityId: id,
-                ref: { kind: "cell", cellKey: "entity-card" },
-              })
-      )) as { status?: string; proposalId?: string };
+      const out = await agentAt(door, id, [ADMIN, ADMIN_AGENT, POD]);
       expect(out.status).toBe("proposed");
-      expect(await whole(id)).toEqual(before);
+      expect(did[door]((await whole(id)) as never)).toBe(false);
       expect(await decidedBySomebody(out.proposalId)).toBe(ADMIN);
-      const after = (await whole(id)) as Record<string, unknown>;
-      expect(after).not.toEqual(before);
-      if (act !== "look")
-        expect(after.deleted_at !== null).toBe(act === "delete");
+      expect(did[door]((await whole(id)) as never)).toBe(true);
     }
   );
 

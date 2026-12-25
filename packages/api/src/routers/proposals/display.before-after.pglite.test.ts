@@ -555,7 +555,11 @@ describe("delete removal — what disappears", () => {
       targetId: ENTITY_HIDDEN,
       data: { changeType: "delete" },
     });
-    expect(review.removal).toEqual({ kind: "entity", recoverable: true });
+    expect(review.removal).toEqual({
+      kind: "entity",
+      recoverable: true,
+      name: "a record you cannot open",
+    });
   });
 
   it("a non-delete carries no removal", async () => {

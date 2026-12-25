@@ -49764,7 +49764,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 					errorMessage: string | null;
 					id: string;
-					outputSummary: Record<string, unknown> | null;
+					outputSummary: null;
 					pathTaken: RunPathTaken | null;
 					replayOf: string | null;
 					startedAt: Date;
@@ -57403,6 +57403,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				moved: string[];
 				proposed: {
 					entityId: string;
+					message?: string | undefined;
 					proposalId: string;
 				}[];
 			};
@@ -57547,6 +57548,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				message: string;
 				proposalId: string;
 				status: "proposed";
 				success: boolean;

@@ -452,6 +452,25 @@ describe("an APPROVED entity update is undoable from its apply-time stamp", () =
     }
   );
 
+  it("a change on a record one's own agent made is one's own to undo", async () => {
+    const { client, database } = await freshDb();
+    const id = await insertEntity(client);
+    const proposalId = await insertPendingUpdate(client, id);
+    await approveThroughExecutor(client, proposalId);
+    await client.query(
+      `insert into users (id, email, user_type, created_by_user_id) values ('my-agent', 'a@example.test', 'agent', $1)`,
+      [USER]
+    );
+    await client.query(
+      `update entities set user_id = 'my-agent' where id = $1`,
+      [id]
+    );
+    expect(
+      await (await revertCaller(database)).revert({ proposalId })
+    ).toMatchObject({ success: true });
+    expect(await entityRow(client, id)).toEqual(ORIGINAL);
+  });
+
   it("a key the user edited after the write is KEPT and reported; every other key is restored", async () => {
     const { client, database } = await freshDb();
     const entityId = await insertEntity(client);

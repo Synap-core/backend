@@ -207,6 +207,10 @@ import {
   rosterReadFor,
   sessionReadableWhere,
 } from "../access/session-visibility.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../services/proposals/record-gate.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
 import {
   REVIEW_PACKAGES,
@@ -280,6 +284,8 @@ import {
   loadProposalStartWorkOffers,
   type StartWorkOffers,
 } from "../services/routing/start-work-offers.js";
+import { AccessContext } from "../access/context.js";
+import { scopedDb } from "../access/scoped-db.js";
 
 const logger = createLogger({ module: "proposals" });
 
@@ -875,7 +881,9 @@ async function approveOneOfMany(args: {
       throw new TRPCError({
         code: "FORBIDDEN",
         message:
-          batchReason === "session-only"
+          batchReason === "session-only" ||
+          batchReason === "record-only" ||
+          batchReason === "not-shown"
             ? reviewRefusalMessage(batchReason, "approve")
             : "Not authorized",
       });
@@ -2163,17 +2171,29 @@ export const proposalsRouter = router({
         }
       }
 
+      // As for the session: the person may see the request (the owner of the
+      // record it is about need not be in its space) without being told the
+      // name of a thread, a rule, a skill or a playbook they may not read.
+      const readable = scopedDb(AccessContext.operator({ userId }));
+
       if (proposal.threadId) {
         const [c] = await db
           .select({ title: channels.title })
           .from(channels)
-          .where(eq(channels.id, proposal.threadId))
+          .where(
+            and(
+              eq(channels.id, proposal.threadId),
+              readable.predicate(channels)
+            )
+          )
           .limit(1);
-        targets.push({
-          kind: "channel",
-          id: proposal.threadId,
-          label: c?.title || "Thread",
-        });
+        if (c) {
+          targets.push({
+            kind: "channel",
+            id: proposal.threadId,
+            label: c.title || "Thread",
+          });
+        }
       }
 
       // ── Automation-made: walk the stamped workflow chain ──────────────────
@@ -2194,7 +2214,12 @@ export const proposalsRouter = router({
             automations,
             eq(automations.id, automationRuns.automationId)
           )
-          .where(eq(automationStepRuns.id, proposal.stepRunId))
+          .where(
+            and(
+              eq(automationStepRuns.id, proposal.stepRunId),
+              readable.predicate(automations)
+            )
+          )
           .limit(1);
 
         if (chain) {
@@ -2221,16 +2246,20 @@ export const proposalsRouter = router({
                 typeof data.skillTitle === "string"
                   ? data.skillTitle
                   : undefined;
-              if (skillId && !label) {
+              let shown = true;
+              if (skillId) {
                 const [row] = await db
                   .select({ name: skills.name })
                   .from(skills)
-                  .where(eq(skills.id, skillId))
+                  .where(
+                    and(eq(skills.id, skillId), readable.predicate(skills))
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = skillId ?? skillName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "skill",
                   id,
@@ -2249,16 +2278,23 @@ export const proposalsRouter = router({
                   : undefined;
               let label =
                 typeof data.label === "string" ? data.label : undefined;
-              if (playbookId && !label) {
+              let shown = true;
+              if (playbookId) {
                 const [row] = await db
                   .select({ name: playbooks.name })
                   .from(playbooks)
-                  .where(eq(playbooks.id, playbookId))
+                  .where(
+                    and(
+                      eq(playbooks.id, playbookId),
+                      readable.predicate(playbooks)
+                    )
+                  )
                   .limit(1);
-                label = row?.name ?? undefined;
+                shown = Boolean(row);
+                label ??= row?.name ?? undefined;
               }
               const id = playbookId ?? playbookName;
-              if (id) {
+              if (id && shown) {
                 targets.push({
                   kind: "playbook",
                   id,
@@ -3072,6 +3108,7 @@ export const proposalsRouter = router({
       {
         await assertCanReviewProposal({
           proposal: {
+            id: input.proposalId,
             workspaceId: proposal.workspaceId,
             projectId: proposal.projectId,
             data: proposal.data,
@@ -3119,6 +3156,15 @@ export const proposalsRouter = router({
           code: "CONFLICT",
           message: `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be rejected.`,
         });
+      }
+      if (
+        !ctx.agentUserId &&
+        (await decidesAsRecordOwner(
+          { id: input.proposalId, workspaceId: proposal.workspaceId },
+          userId
+        ))
+      ) {
+        await stampDecidedAsRecordOwner(input.proposalId);
       }
       // Same door the approve path uses — a rejected proposal's notification
       // used to stay unread forever (Approve/Reject still offered on a decided row).
@@ -3264,6 +3310,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3374,6 +3421,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3559,6 +3607,7 @@ export const proposalsRouter = router({
       // authenticated pod user could resurrect a rejected pod-wide proposal.
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -4929,6 +4978,7 @@ export const proposalsRouter = router({
           assertNotForeignLibraryProposal(target, userId);
           await assertCanReviewProposal({
             proposal: {
+              id: proposalId,
               workspaceId: target.workspaceId,
               projectId: target.projectId,
               data: target.data,
@@ -4981,6 +5031,15 @@ export const proposalsRouter = router({
           // decided, so someone else's decision was silently un-badged).
           actionedIds.push(proposalId);
           results.push({ proposalId, success: true, outcome: "rejected" });
+          if (
+            !ctx.agentUserId &&
+            (await decidesAsRecordOwner(
+              { id: proposalId, workspaceId: target.workspaceId },
+              userId
+            ))
+          ) {
+            await stampDecidedAsRecordOwner(proposalId);
+          }
 
           // Parity with the single `reject` door — a staged source blob a
           // refused proposal was holding is discarded here too. Guarded by the

@@ -696,7 +696,6 @@ async function executeAutomationFlow(params: {
       await settleAutomationRunCounters({
         automationId,
         status: "completed",
-        reason: null,
       });
     }
     // Genuine finish (trivially) — close a freshly-opened session.
@@ -2474,7 +2473,6 @@ async function executeAutomationFlow(params: {
       await settleAutomationRunCounters({
         automationId,
         status: finalStatus,
-        reason: firstFailureMessage,
       });
     }
 
@@ -2773,7 +2771,6 @@ export async function handleAutomationExecute(job: {
       await settleAutomationRunCounters({
         automationId,
         status: "blocked_by_policy",
-        reason: AUTOMATION_OWNER_LEFT_SPACE,
       });
     }
     await setAutomationStatus(db, {
@@ -2841,7 +2838,6 @@ export async function handleAutomationExecute(job: {
       await settleAutomationRunCounters({
         automationId,
         status: blockedByPolicy ? "blocked_by_policy" : "failed",
-        reason: errorMessage,
       });
     }
     // Narrate the failed run before rethrow (idempotent, non-throwing — Wave

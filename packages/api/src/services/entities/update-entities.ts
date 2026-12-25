@@ -70,6 +70,8 @@ import {
   previewPermissionDecision,
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
+import { isAiWriteRequest } from "../../utils/ai-write.js";
+import { isDoNotContactSetWrite } from "../channels/do-not-contact-fields.js";
 import {
   isOthersUnplacedRecord,
   ownerDecidesMessage,
@@ -220,6 +222,8 @@ interface PlannedItem {
   id: string;
   verdict: UpdateEntitiesVerdict;
   reason?: string;
+  /** Asked through its own door, never in the pack. */
+  alone?: true;
   /** Set for `propose`: what the pack carries. */
   packItem?: UpdatePackItem;
   patch: EntityUpdatePatch;
@@ -278,7 +282,7 @@ export async function updateEntities(
       ...(agentUserId ? { agentUserId } : {}),
       batchId,
     });
-  for (const item of plan.filter((p) => p.verdict === "execute")) {
+  for (const item of plan.filter((p) => p.verdict === "execute" || p.alone)) {
     try {
       const written = await writeThroughDoor(item);
       if (written.status === "proposed" && written.proposalId) {
@@ -290,7 +294,9 @@ export async function updateEntities(
           id: item.id,
           reason: kept
             ? "Kept on a request to join its space — replayed for you once approved; do not resend it"
-            : "Filed for review on its own",
+            : item.alone
+              ? written.message
+              : "Filed for review on its own",
           proposalId: written.proposalId,
           ...(kept ? { deferred: true as const } : {}),
         });
@@ -461,10 +467,23 @@ async function planItems(
       continue;
     }
 
-    // Refused here as at the update door, so no pack asks what nobody can grant.
-    if (hasChange(fieldPatch) && isOthersUnplacedRecord(row, userId)) {
-      const reason = await ownerDecidesMessage(row, userId);
-      planned.push({ id, verdict: "deny", reason, patch });
+    // Somebody else's record in no space goes through the update door by
+    // itself: the owner is asked there, or it is refused in words. Never in a
+    // pack, which the owner could not decide.
+    if (hasChange(fieldPatch) && (await isOthersUnplacedRecord(row, userId))) {
+      const door =
+        isAiWriteRequest({ agentUserId, source: params.source }) ||
+        isDoNotContactSetWrite({ id, ...patch });
+      planned.push(
+        door
+          ? { id, verdict: "propose", alone: true, patch }
+          : {
+              id,
+              verdict: "deny",
+              reason: await ownerDecidesMessage(row, userId),
+              patch,
+            }
+      );
       continue;
     }
 
