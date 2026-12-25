@@ -663,7 +663,8 @@ const sqlList = (values: readonly string[]) =>
  *   · the OPEN runs, whole (under way, what they owe, their proposals);
  *   · per goal, criterion, kind of row and CHECK graded, the LATEST
  *     evaluation on a run that carries that criterion — human, measured
- *     (evidence, capability), other — with its run's owner, agents and title
+ *     (evidence, capability), a count that could not be made, other — with
+ *     its run's owner, agents and title
  *     (per check, because a pass of another check than the goal's never hides
  *     one of its own: `currentGrade`; and up to the judge's decision apart
  *     from after it, because an operation reads which pass a yes was about:
@@ -694,8 +695,11 @@ export async function loadGoalRunsForRead(
     .map((t) => t.id);
   const terminal = sqlList(TERMINAL_SESSION_STATUSES);
   // The kind of row the derivation tells apart: a person's grade (it wins
-  // over any other), a measured one (it gives the value), any other.
+  // over any other), a measured one (it gives the value), any other. A count
+  // that could not be made is apart: after a person's yes it counts for
+  // nothing, so it must not hide the count before it.
   const rank = drizzleSql`(CASE WHEN e.evaluator_kind = 'human' THEN 0
+      WHEN e.evaluator_kind = 'capability' AND e.verdict = 'unmeasured' THEN 3
       WHEN e.evaluator_kind IN ('evidence', 'capability') THEN 1
       ELSE 2 END)`;
   // What the row graded (NULL = an older row): one group per check.
