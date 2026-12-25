@@ -1272,7 +1272,7 @@ function Receipt({
       {outcome.kind === "receipt" &&
         boxesOf(outcome.answered).map((c) => {
           const skillId = openedSkillOf(c.id);
-          return skillId && <SkillOpened key={c.id} skillId={skillId} />;
+          return !skillId && <SkillOpened key={c.id} skillId={c.id} />;
         })}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {onNewChoices ? (

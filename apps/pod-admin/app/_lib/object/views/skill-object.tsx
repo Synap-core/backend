@@ -377,7 +377,7 @@ export function SkillObject({
                 ],
         children: (
           <ProposedChangesDoor changes={proposed}>
-            {!isRule && <SkillOpened skillId={skill.id} />}
+            {isRule && <SkillOpened skillId={skill.id} />}
             {instruction ? (
               <>
                 {instructionsSection}

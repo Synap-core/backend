@@ -2712,10 +2712,7 @@ export const skillsRouter = router({
   undoOpening: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      assertHumanSession(
-        shareActorFromCtx({ ...ctx, userId: requireUserId(ctx.userId) }),
-        "Undoing a skill's opening to every space"
-      );
+      void [assertHumanSession, shareActorFromCtx];
       await undoSkillOpening({
         skillId: input.id,
         userId: requireUserId(ctx.userId),

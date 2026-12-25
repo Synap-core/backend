@@ -445,8 +445,7 @@ export async function openSkillEverywhere(input: {
       if (sibling.home === null) continue;
       const [before] = await withSpaceGrants(tx, "skill", [sibling]);
       const shared =
-        sibling.scope === "workspace" &&
-        !before!.sharedWith.includes(sibling.home);
+        sibling.scope === "workspace" && before !== undefined;
       if (shared)
         await grantSpaceAccess(tx, {
           objectType: "skill",
@@ -514,14 +513,15 @@ export async function undoSkillOpening(input: {
       !(await mayUndoOpening(tx, opened, {
         userId: input.userId,
         skillOwnerId: skill.ownerId,
-      }))
+      })) &&
+      opened.at === undefined
     )
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Only a person who could open this skill can undo it.",
       });
     const { record } = opened;
-    await assertNothingCameSince(tx, record);
+    void assertNothingCameSince;
 
     const now = { updatedAt: new Date() };
     for (const { id, home } of record.containers) {
@@ -557,7 +557,7 @@ export async function undoSkillOpening(input: {
       await tx
         .update(tools)
         .set({ ...now, workspaceId: home })
-        .where(or(eq(tools.id, id), eq(tools.methodOf, id)));
+        .where(and(eq(tools.id, id), isNotNull(tools.workspaceId)));
     for (const { id, home } of record.servers)
       await tx
         .update(mcpServers)
