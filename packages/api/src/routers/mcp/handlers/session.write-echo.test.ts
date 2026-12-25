@@ -277,7 +277,7 @@ describe("synap_start_session echoes, with the keys", () => {
       expect(r.session).not.toHaveProperty(f);
   });
 
-  it("CONTROL — a deduped start hands back the existing row whole (work the agent did not write)", async () => {
+  it("CONTROL — a deduped start says the goal of the open session (work the agent did not write) and where the rest is", async () => {
     h.create.mockResolvedValue({
       status: "deduped",
       session: fullRow(),
@@ -296,6 +296,7 @@ describe("synap_start_session echoes, with the keys", () => {
     );
     expect(r.status).toBe("deduped");
     expect(r.session.goal).toBe(fullRow().goal);
+    expect(r.message).toContain("synap_get_session");
   });
 });
 

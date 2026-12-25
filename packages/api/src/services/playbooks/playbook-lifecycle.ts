@@ -345,7 +345,7 @@ export async function runWorksOnLabel(
  * visible. The floor matters: a param id was not checked by the run door (only
  * the subject is), so naming it unread would leak a title past it.
  */
-async function visibleObjectName(
+export async function visibleObjectName(
   db: Awaited<ReturnType<typeof getDb>>,
   userId: string,
   id: string

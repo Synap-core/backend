@@ -61,6 +61,7 @@ import {
 import { launchInputs, launchPlaybook } from "./build.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
+import { REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 import {
   waitForConversationChanges,
   waitForSessionAnswers,
@@ -106,6 +107,7 @@ import { attachSessionKind } from "../../../services/focus-sessions/session-kind
 import { SESSION_WORK_LOOP } from "../session-work-loop.js";
 import {
   ok,
+  replyJson,
   untrusted,
   requireScope,
   resolveAmbientSession,
@@ -391,6 +393,22 @@ async function readTimelineWindow(
     }
     throw err;
   }
+}
+
+/** A reply's link, its fixed sentences and the method's own other fields. */
+const METHOD_REPLY_MARGIN = 2_000;
+
+/**
+ * What a reply that already carries `rest` and the work loop has left for a
+ * playbook's method, under the reply cap: past it, the cap would cut the
+ * method's end, the current stage.
+ */
+function methodRoom(rest: Record<string, unknown>): number {
+  return (
+    REPLY_CAP_CHARS -
+    METHOD_REPLY_MARGIN -
+    replyJson({ ...rest, workLoop: SESSION_WORK_LOOP }).length
+  );
 }
 
 export const sessionHandlers = {
@@ -803,16 +821,37 @@ export const sessionHandlers = {
     if (result.status === "deduped") {
       // Said in words, not only as a status: an agent that reads "ok" here
       // opens a second session for the same work — the duplicate this door
-      // exists to stop.
+      // exists to stop. The echo, never the whole row (the method below needs
+      // the room), with the goal: whoever picks it up did not write it.
+      const session = {
+        ...sessionWriteEcho(result.session, { withKeys: true }),
+        goal: result.session.goal,
+      };
       return ok({
         status: "deduped",
         message:
-          "An open session with this goal already exists in this scope — continue it (pass forceCreate: true only if this is genuinely separate work).",
-        session: result.session,
+          "An open session with this goal already exists in this scope — continue it (pass forceCreate: true only if this is genuinely separate work). Its questions and its criteria in words: synap_get_session.",
+        session,
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
         ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
+        // Whoever picks it up did not get its playbook's main text.
+        ...(result.session.playbookId
+          ? {
+              method: await (
+                await import("../../../services/playbooks/playbook-method.js")
+              ).loadBoundPlaybookMethod({
+                playbookId: result.session.playbookId,
+                stageKey: result.session.currentStage ?? null,
+                userId,
+                subjectEntityId: result.session.subjectEntityId ?? null,
+                sessionId: result.session.id,
+                mainTextOnly: true,
+                room: methodRoom({ ...result, session }),
+              }),
+            }
+          : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
         workLoop: SESSION_WORK_LOOP,
@@ -842,17 +881,15 @@ export const sessionHandlers = {
           ).subjectCandidatesFor(userId, args.title)
         : [];
     // METHOD ON BIND: a session started from a playbook hands the agent the
-    // playbook's method (context skill + current stage: goal, expected
-    // outputs, lessons, grants), the same text the IS executor's kickoff
-    // carries (`renderPlaybookMethod`, one renderer for both doors). Without
-    // it an MCP agent bound a playbook and learned nothing from it.
-    // A bind the pod made from facts says so in ONE `binding` line instead,
-    // so the start reply stays lean (d01–d03); the playbook itself reads with
-    // synap_list_playbooks `playbookId`.
+    // playbook's method (context skill, its main text, the current stage: goal,
+    // expected outputs, lessons, grants), the same text the IS executor's
+    // kickoff carries (`renderPlaybookMethod`, one renderer for both doors).
+    // Without it an MCP agent bound a playbook and learned nothing from it.
+    // The main text comes whatever goal or outcomes the agent brought: its own
+    // goal is not the playbook's (finding 277d7986). A bind the pod made from
+    // facts says so in ONE `binding` line (d01–d03), and has the main text too.
     const method =
-      result.status === "created" &&
-      result.session.playbookId &&
-      !result.binding
+      result.status === "created" && result.session.playbookId
         ? await (
             await import("../../../services/playbooks/playbook-method.js")
           ).loadBoundPlaybookMethod({
@@ -862,6 +899,13 @@ export const sessionHandlers = {
             userId,
             subjectEntityId: result.session.subjectEntityId ?? null,
             sessionId: result.session.id,
+            ...(result.binding ? { mainTextOnly: true } : {}),
+            room: methodRoom({
+              ...result,
+              session: sessionWriteEcho(result.session, { withKeys: true }),
+              subjectCandidates,
+              warnings: outcomes.askKeyWarnings,
+            }),
           })
         : undefined;
     // Recall runs in the background right after a start; this says so, and
@@ -2351,9 +2395,33 @@ export const sessionHandlers = {
                   userId,
                   subjectEntityId: result.session.subjectEntityId ?? null,
                   sessionId: result.session.id,
+                  room: methodRoom({
+                    ...result,
+                    session: sessionWriteEcho(result.session),
+                    nudges,
+                  }),
                 }),
               }
-            : {}),
+            : // Bound from a fact that just arrived: the line below says so.
+              result.binding && result.session.playbookId
+              ? {
+                  method: await (
+                    await import("../../../services/playbooks/playbook-method.js")
+                  ).loadBoundPlaybookMethod({
+                    playbookId: result.session.playbookId,
+                    stageKey: result.session.currentStage ?? null,
+                    userId,
+                    subjectEntityId: result.session.subjectEntityId ?? null,
+                    sessionId: result.session.id,
+                    mainTextOnly: true,
+                    room: methodRoom({
+                      ...result,
+                      session: sessionWriteEcho(result.session),
+                      nudges,
+                    }),
+                  }),
+                }
+              : {}),
           ...(result.followRefusal
             ? { followRefusal: result.followRefusal }
             : {}),
