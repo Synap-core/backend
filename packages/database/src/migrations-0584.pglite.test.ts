@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0583: the sentence a rule was
+ * REAL-POSTGRES (PGlite) test for migration 0584: the sentence a rule was
  * turned off with loses its last run's error text, on the rule and on its
  * notification; any other text is left as it is.
  */
@@ -12,10 +12,10 @@ import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema/index.js";
 import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
 
-const M0583 = readFileSync(
+const M0584 = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../migrations/0583_rule_off_sentence_without_cause.sql"
+    "../migrations/0584_rule_off_sentence_without_cause.sql"
   ),
   "utf8"
 );
@@ -43,7 +43,7 @@ const TEXTS: Array<[string, string]> = [
   ],
 ];
 
-describe("0583: a rule's own sentence carries no run content", () => {
+describe("0584: a rule's own sentence carries no run content", () => {
   it("cleans the breakers' sentence only, twice without harm", async () => {
     const pg = new PGlite();
     await pg.exec(pgliteSchemaDdl([schema.automations, schema.notifications]));
@@ -62,8 +62,8 @@ describe("0583: a rule's own sentence carries no run content", () => {
       [randomUUID(), TEXTS[0]![0]]
     );
 
-    await pg.exec(M0583);
-    await pg.exec(M0583);
+    await pg.exec(M0584);
+    await pg.exec(M0584);
 
     for (const [text, now] of TEXTS) {
       const rule = await pg.query<{ t: string }>(
