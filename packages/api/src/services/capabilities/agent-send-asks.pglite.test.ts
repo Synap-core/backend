@@ -392,7 +392,11 @@ for (const [key, grant] of [
     it("a mailbox is connected: the send is a request, not held", async () => {
       await connectMailbox();
       const row = await expectAsked(
-        await agentRuns("messaging.send", mail(TOM), grant)
+        await agentRuns(
+          "messaging.send",
+          mail(TOM, { subject: undefined }),
+          grant
+        )
       );
       expect(row.data.held).toBeUndefined();
     });
@@ -497,7 +501,10 @@ describe("approving a kept message", () => {
 
   it("the mailbox the message was filed for is gone and another is connected: nothing goes out from the other", async () => {
     await connectMailbox();
-    const out = await agentRuns("messaging.send", mail(TOM));
+    const out = await agentRuns(
+      "messaging.send",
+      mail(TOM, { subject: undefined })
+    );
     await q(`delete from messaging_accounts`);
     await connectMailbox("acc-mail-2");
     await expect(approve(out.proposalId)).rejects.toThrow(
@@ -507,8 +514,11 @@ describe("approving a kept message", () => {
   });
 
   it("connecting an account sends nothing by itself; the approval sends the text shown, once", async () => {
-    const out = await agentRuns("messaging.send", mail(TOM));
     await connectMailbox();
+    const out = await agentRuns(
+      "messaging.send",
+      mail(TOM, { subject: undefined })
+    );
     expect(h.sent).toHaveLength(0);
     await q(
       `update entities set properties = properties || '{"gmailProviderId":"tom-id"}'::jsonb where id=$1`,
@@ -519,6 +529,46 @@ describe("approving a kept message", () => {
     await approve(out.proposalId);
     expect(h.sent).toHaveLength(1);
     expect((await proposals())[0]!.data.held).toBeUndefined();
+  });
+
+  it("a first email whose mailbox cannot carry its subject waits and says so, before and at the yes; nothing goes out without it", async () => {
+    await connectMailbox();
+    await q(
+      `update entities set properties = properties || '{"gmailProviderId":"tom-id"}'::jsonb where id=$1`,
+      [TOM]
+    );
+    const out = await agentRuns("messaging.send", mail(TOM));
+    const row = await expectAsked(out);
+    expect(row.data).toMatchObject({
+      subject: SUBJECT,
+      held: {
+        errorClass: "no_subject",
+        reason: expect.stringMatching(/cannot send a first email.*Google/),
+      },
+    });
+    await expect(approve(out.proposalId)).rejects.toThrow(/its subject/);
+    expect(h.sent).toHaveLength(0);
+    expect(await proposals()).toMatchObject([
+      { status: "pending", data: { held: { errorClass: "no_subject" } } },
+    ]);
+  });
+
+  it("a reply through that mailbox goes out; its request and its record show no subject", async () => {
+    await connectMailbox();
+    const channelId = await mailConversation();
+    const out = await agentRuns("messaging.send", {
+      channelId,
+      subject: SUBJECT,
+      content: TEXT,
+    });
+    expect((await expectAsked(out)).data).not.toHaveProperty("subject");
+    await approve(out.proposalId);
+    expect(wentOut()).toEqual([{ from: "acc-mail", text: TEXT }]);
+    const kept = await q<{ metadata: Record<string, unknown> }>(
+      `select metadata from messages`
+    );
+    expect(kept.rows).toHaveLength(1);
+    expect(kept.rows[0]!.metadata).not.toHaveProperty("subject");
   });
 });
 
@@ -1176,6 +1226,22 @@ describe("an email through the person's Google mailbox", () => {
     expect(mails).toEqual([]);
     await approve(out.proposalId);
     expect(mails).toHaveLength(1);
+  });
+
+  it("a mailbox connected another way beside it: the first email waits for Google, then goes out from there", async () => {
+    await connectMailbox();
+    const out = await ask();
+    expect(out.result.held).toMatchObject({ errorClass: "no_subject" });
+    boxes = [box("main")];
+    await expect(approve(out.proposalId)).rejects.toThrow(
+      /from main@owner\.test .*Approve it again/
+    );
+    expect(mails).toEqual([]);
+    await approve(out.proposalId);
+    expect(mails).toMatchObject([
+      { from: "main@owner.test", subject: ACCENTS },
+    ]);
+    expect(h.sent).toHaveLength(0);
   });
 
   it("the address: none, several, a changed one, or one that is not theirs never sends", async () => {

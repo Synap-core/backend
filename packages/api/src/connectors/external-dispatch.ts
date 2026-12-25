@@ -1320,7 +1320,10 @@ export async function sendExternalMessage(
       mustPropose: mustPropose || !!held || !!mailRead,
       ...(mailRead
         ? mailFields(mailRead.kind === "ready" ? mailRead.mail : mailRead.known)
-        : {}),
+        : // A reply through another tool keeps its thread's own subject.
+          threadId
+          ? { subject: null }
+          : {}),
       threadId,
       provider,
       sendChannel,
@@ -1382,7 +1385,8 @@ export async function sendExternalMessage(
   }
   if (sendChannel) {
     return sendOnChannel({
-      input: { ...input, guidance },
+      // This tool receives no subject: none is recorded as sent.
+      input: { ...input, guidance, subject: null },
       channel: sendChannel,
       connector,
       provider,

@@ -83,6 +83,7 @@ export interface HeldSend {
     | "choose_address"
     | "no_send_right"
     | "no_sender"
+    | "no_subject"
     | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
@@ -148,6 +149,7 @@ const KEPT_CLASSES = [
   "choose_address",
   "no_send_right",
   "no_sender",
+  "no_subject",
 ] as const;
 
 /**

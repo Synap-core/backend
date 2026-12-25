@@ -1198,6 +1198,41 @@ describe("POST /channels/:id/send — the person sends what is in the box", () =
     });
   });
 
+  it("a first email: without a subject it is told to add one, with it the message is kept until a mailbox is connected", async () => {
+    const channel = randomUUID();
+    await q(
+      `insert into channels (id, user_id, title, channel_type, scope, status, context_object_type, context_object_id, external_source, metadata, updated_at)
+       values ($1,$2,'Quinn','external','pod','active','entity',$3,'gmail','{}'::jsonb,now())`,
+      [channel, OWNER, QUIET]
+    );
+    const send = (over: object) =>
+      post("crm", `/channels/${channel}/send`, {
+        text: "Hello Quinn",
+        workspaceId: CRM,
+        ...over,
+      });
+    const without = await send({});
+    expect(without.status).toBe(400);
+    expect(await without.json()).toMatchObject({
+      code: "validation",
+      error: expect.stringMatching(/needs a subject/),
+    });
+    const res = await send({ subject: "Our call" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { status: string; proposalId: string };
+    expect(body).toMatchObject({
+      status: "held",
+      reason: expect.stringMatching(/No Email account is connected/),
+    });
+    expect((await statusOf(body.proposalId)).data).toMatchObject({
+      body: "Hello Quinn",
+      subject: "Our call",
+    });
+    expect(startChat).not.toHaveBeenCalled();
+    await q(`delete from proposals where id = $1`, [body.proposalId]);
+    await q(`delete from channels where id = $1`, [channel]);
+  });
+
   it("a draft that is not on this conversation is not found; nothing sent", async () => {
     const res = await post("crm", `/channels/${CH.QUIET}/send`, {
       text: "x",
