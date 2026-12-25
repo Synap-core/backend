@@ -443,6 +443,10 @@ export function placementKey(p: ActionPlacement): string {
   return `${p.profileSlug}::${p.surface}::${p.kind}::${p.ref}`;
 }
 
+/** Why an automation was left out on a pod whose built-in tools are missing. */
+export const TOOLS_NOT_READY =
+  "it needs this pod's built-in tools, which are not ready yet. Finishing this update from its page adds it";
+
 /** The verbs a flow's capability nodes run (`data.verbId`). */
 function flowVerbIds(flow: { nodes?: unknown[] } | undefined): string[] {
   const out: string[] = [];
@@ -1109,6 +1113,11 @@ export async function applyPackagePostWorkspace(
         listed: false,
       });
     };
+    // A new pod's built-in tools may not be there yet: this seeds them first.
+    const { missingBuiltInVerbs } = await import("./seed-for-owner.js");
+    const noTool = await missingBuiltInVerbs(
+      body.automations.flatMap((a) => flowVerbIds(a.flowDefinition))
+    );
     // The package this apply installs (`_meta.slug`; an added source's is
     // `<source>/<slug>`), stamped on every automation it creates or reuses as
     // `metadata.installedByPackage` — what lets that same package re-install
@@ -1252,6 +1261,12 @@ export async function applyPackagePostWorkspace(
         const blockedBy = flowVerbIds(a.flowDefinition)
           .map((verbId) => setupBlockedVerbs.get(verbId))
           .find((b) => b !== undefined);
+        // Refused for a built-in tool the pod could not seed, and only then:
+        // any other refusal keeps its own words.
+        const message = (e as Error).message;
+        const notReady = noTool.some((v) =>
+          message.includes(`names verb "${v}"`)
+        );
         autos.push(
           blockedBy
             ? {
@@ -1263,7 +1278,7 @@ export async function applyPackagePostWorkspace(
             : {
                 name: a.name,
                 status: "error",
-                message: (e as Error).message,
+                message: notReady ? TOOLS_NOT_READY : message,
               }
         );
       }

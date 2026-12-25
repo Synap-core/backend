@@ -32,10 +32,10 @@
  * `__tripwires__/builtin-verb-intent-reachability.tripwire.test.ts`, so the
  * omission is a recorded decision rather than an oversight.
  *
- * WIRING: call once at pod startup (after the pod-admin/user invariants), passing
- * nothing — it resolves the pod-owner identity itself. It is intentionally
- * NON-FATAL: a fresh, pre-bootstrap pod (no owner yet) is skipped with a log line,
- * exactly like the other startup seeders.
+ * WIRING: called through `seedForOwner` (`services/seed-for-owner.ts`), at pod
+ * startup, as soon as a pod that had no owner has one, and by an install that
+ * comes before either. It resolves the pod-owner identity itself. It is
+ * intentionally NON-FATAL: with no owner yet it is skipped with a log line.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -1886,6 +1886,23 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
 
 /** The builtin verb NAMES this seeder registers — used by the convergence guard. */
 const SYNAP_CORE_SKILL_NAMES = SYNAP_CORE_DEFINITION.skills.map((s) => s.name);
+
+/** Which of `names` are built-in verbs that are not on this pod (yet). */
+export async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
+  const builtIn = SYNAP_CORE_SKILL_NAMES.filter((n) => names.includes(n));
+  if (builtIn.length === 0) return [];
+  const rows = await db
+    .select({ name: skills.name })
+    .from(skills)
+    .where(and(isNull(skills.workspaceId), inArray(skills.name, builtIn)));
+  const here = new Set(rows.map((r) => r.name));
+  return builtIn.filter((n) => !here.has(n));
+}
+
+/** Is every built-in verb on this pod? */
+export async function builtInVerbsReady(): Promise<boolean> {
+  return (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length === 0;
+}
 
 /**
  * Ensure the `synap-core` built-in capability exists. Safe to call on every boot.
