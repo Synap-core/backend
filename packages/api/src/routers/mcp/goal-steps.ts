@@ -5,7 +5,15 @@
  * (`tracks.criterionPlaybooks`), as this caller.
  */
 import { TRPCError } from "@trpc/server";
-import { getRequestGrant } from "@synap/database";
+import {
+  and,
+  drizzleSql,
+  eq,
+  focusSessions,
+  getDb,
+  getRequestGrant,
+  isNotNull,
+} from "@synap/database";
 import { isTerminalLifecycleCategory } from "@synap-core/types/lifecycle";
 import { createLogger } from "@synap-core/core";
 import {
@@ -13,6 +21,7 @@ import {
   grantBoundsDoor,
   isFencedGrant,
 } from "../../access/grant-door-fence.js";
+import { mergeSessionMetadata } from "../../services/focus-sessions/session-metadata.js";
 import {
   goalNextLine,
   readGoalNextSteps,
@@ -189,4 +198,57 @@ export async function workLoopWithGoal(
       : goalNextLine(steps),
     ...loop,
   ];
+}
+
+/** `metadata` key: the session's write reply named the goal's next record. */
+const NEXT_RECORD_SAID_KEY = "goalNextRecordSaidAt";
+
+/**
+ * Said ONCE per session, on the first write filed in it: while an agent works
+ * one record of a goal by a playbook, which record comes next, with its call.
+ * The write is the one reply it surely reads: one that never updates nor ends
+ * its session hears nothing at those doors (measured 25 Dec 2026).
+ *
+ * One small update per write that filed something. Atomic: of two writes at
+ * once, one says it. Never fails the write it rides on.
+ */
+export async function nextRecordNote(
+  ctx: Caller,
+  sessionId: string
+): Promise<string | undefined> {
+  try {
+    const db = await getDb();
+    const [session] = await db
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({
+          [NEXT_RECORD_SAID_KEY]: new Date().toISOString(),
+        }),
+      })
+      .where(
+        and(
+          eq(focusSessions.id, sessionId),
+          eq(focusSessions.userId, ctx.userId),
+          isNotNull(focusSessions.trackId),
+          isNotNull(focusSessions.playbookId),
+          isNotNull(focusSessions.subjectEntityId),
+          drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? ${NEXT_RECORD_SAID_KEY})`
+        )
+      )
+      .returning({
+        id: focusSessions.id,
+        trackId: focusSessions.trackId,
+        playbookId: focusSessions.playbookId,
+      });
+    if (!session) return undefined;
+    const steps = await sessionGoalSteps(ctx, { ...session, starting: true });
+    const next = steps?.call?.arguments;
+    // Only the next record of the SAME work: another step is not news here.
+    return next?.subjectEntityId && next.templateId === session.playbookId
+      ? `When this record is done, or waits for the person, go on with the next one. ${goalNextLine(steps!)}`
+      : undefined;
+  } catch (err) {
+    logger.warn({ err, sessionId }, "the goal's next record was NOT read");
+    return undefined;
+  }
 }

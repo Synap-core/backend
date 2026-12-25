@@ -71,6 +71,7 @@ import {
 import { trackHandlers } from "../../../routers/mcp/handlers/track.js";
 import type { McpToolContext } from "../../../routers/mcp/handlers/shared.js";
 import {
+  nextRecordNote,
   sessionGoalSteps,
   workLoopWithGoal,
 } from "../../../routers/mcp/goal-steps.js";
@@ -510,6 +511,32 @@ describe("a session in a goal", () => {
     const { nextSteps } = await read(id);
     expect(nextSteps?.call).toBeUndefined();
     expect(JSON.stringify(nextSteps)).not.toContain(win);
+  });
+
+  it("a write in a run names the next record once, and only in such a run", async () => {
+    const own = await project([
+      { kind: "lead", title: "Tom" },
+      { kind: "lead", title: "Mira" },
+    ]);
+    const id = await goal({ projectId: own.id });
+    const run = await session(id, {
+      playbookId: qualify,
+      subjectId: own.ids[0],
+      keys: ["leads-match"],
+    });
+    const note = await nextRecordNote(callerOf(OWNER), run);
+    expect(note).toMatch(/^When this record is done, or waits for the person/);
+    expect(note).toContain(own.ids[1]);
+    expect(await nextRecordNote(callerOf(OWNER), run)).toBeUndefined();
+
+    const plain = await session(id, { subjectId: own.ids[1] });
+    expect(await nextRecordNote(callerOf(OWNER), plain)).toBeUndefined();
+    // Another person's session is not theirs to be told about.
+    const other = await session(id, {
+      playbookId: qualify,
+      subjectId: own.ids[1],
+    });
+    expect(await nextRecordNote(callerOf(VIEWER), other)).toBeUndefined();
   });
 
   it("never sends an AI to redo what is approved while open records wait", async () => {
