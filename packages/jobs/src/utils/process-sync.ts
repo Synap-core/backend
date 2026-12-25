@@ -551,9 +551,9 @@ async function applyRejectedGateOnFail(
       toStage: target,
       userId: s.userId,
       stageWrite: "door",
-      // Their no reopens a finished record only when the request said it does.
-      ...(p.reviewedBy && payload.refusalReopens
-        ? { personRefused: true }
+      // Their no covers what the request said it reopens, no more.
+      ...(p.reviewedBy
+        ? { personRefused: { saidReopens: payload.refusalReopens ?? null } }
         : {}),
     });
     logger.info(

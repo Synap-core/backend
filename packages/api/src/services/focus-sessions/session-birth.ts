@@ -76,20 +76,7 @@ export async function writeSessionBirthSubjectMove(input: {
         agentUserId: input.agentUserId,
       })
     );
-    // Kept on the session, so a run the pod works itself hears it too: its
-    // kickoff renders it (`loadStartStanding`), no reply reaches it.
-    if (move?.status === "skipped" && move.say) {
-      const { START_STANDING_META_KEY, mergeSessionMetadata } =
-        await import("./session-metadata.js");
-      await db
-        .update(focusSessions)
-        .set({
-          metadata: mergeSessionMetadata({
-            [START_STANDING_META_KEY]: move.say,
-          }),
-        })
-        .where(eq(focusSessions.id, session.id));
-    }
+    await keepHeldMove(session.id, move);
     return move;
   } catch (err) {
     logger.warn(
@@ -100,5 +87,29 @@ export async function writeSessionBirthSubjectMove(input: {
       status: "failed",
       reason: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+/**
+ * A subject the run left where it stood: said on the session, so a run the
+ * pod works itself hears it too. Its kickoff renders it (`loadStartStanding`),
+ * no reply reaches it. Nothing when the move was made.
+ */
+export async function keepHeldMove(
+  sessionId: string,
+  move: StageSubjectStatusOutcome | undefined
+): Promise<void> {
+  if (move?.status !== "skipped" || !move.say) return;
+  try {
+    const { START_STANDING_META_KEY, mergeSessionMetadata } =
+      await import("./session-metadata.js");
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({ [START_STANDING_META_KEY]: move.say }),
+      })
+      .where(eq(focusSessions.id, sessionId));
+  } catch (err) {
+    logger.warn({ err, sessionId }, "a held move was not kept on its session");
   }
 }

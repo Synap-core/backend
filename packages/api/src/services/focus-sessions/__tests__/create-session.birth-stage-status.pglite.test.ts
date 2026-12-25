@@ -395,7 +395,7 @@ describe("a session birth never reopens a done or lost subject", () => {
         });
         expect(method).toMatchObject({ status: "ok" });
         expect((method as { text: string }).text).toContain(
-          `When this run started: ${say}`
+          `About its record: ${say}`
         );
       });
 
@@ -419,7 +419,7 @@ describe("the kickoff says where the subject stood", () => {
     const without = renderPlaybookMethod({ stage });
     expect(renderPlaybookMethod({ stage, standing: null })).toBe(without);
     expect(renderPlaybookMethod({ stage, standing: "It is paid." })).toBe(
-      `${without}\n\nWhen this run started: It is paid.`
+      `${without}\n\nAbout its record: It is paid.`
     );
   });
 });

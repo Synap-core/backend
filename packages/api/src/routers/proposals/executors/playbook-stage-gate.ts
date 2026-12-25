@@ -139,7 +139,7 @@ export function registerPlaybookStageGateExecutors(): void {
       ) {
         const { writeGatePassStatuses } =
           await import("../../../services/focus-sessions/stage-subject-status.js");
-        await writeGatePassStatuses({
+        const pass = await writeGatePassStatuses({
           session,
           gatedStage: session.currentStage,
           fromStage:
@@ -148,6 +148,9 @@ export function registerPlaybookStageGateExecutors(): void {
           // Their yes covers what the request showed them, no more.
           personsWord: { saidReopens: gateData?.reopens ?? null },
         });
+        const { keepHeldMove } =
+          await import("../../../services/focus-sessions/session-birth.js");
+        await keepHeldMove(session.id, pass.entered);
         // The gate passed: the stage now RUNS — the stage runner hands it to
         // whoever works it (`enterStage`, never throws).
         const { enterStage } =

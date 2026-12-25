@@ -95,6 +95,10 @@ import {
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import {
+  gateAnswerCovers,
+  type GateReopens,
+} from "@synap-core/types/proposals";
+import {
   resolveObjectNoun,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
@@ -319,12 +323,9 @@ async function readSubjectStanding(
   return { subject, isRole, roleWorkspaceId, wsId, current, options };
 }
 
-/** A finished status a step would take the subject out of, in stored keys. */
-export interface StageReopens {
-  from: string;
-  to: string;
-  /** "Paid → Overdue". */
-  label: string;
+/** A PERSON's word for an entry: what the request they answered SAID it reopens. */
+export interface PersonsWord {
+  saidReopens: unknown;
 }
 
 /**
@@ -341,7 +342,7 @@ export async function stageReopensSubject(input: {
     workspaceId: string | null;
   };
   stage: string | null | undefined;
-}): Promise<StageReopens | null> {
+}): Promise<GateReopens | null> {
   const { session } = input;
   if (!session.subjectEntityId || !input.stage) return null;
   const proc = await loadSessionProcess({
@@ -433,9 +434,11 @@ export async function writeStageSubjectStatus(input: {
   /**
    * A person said this entry is right: they approved this stage's gate, or
    * refused the gate whose stage sends the run back here. Only that takes a
-   * finished subject out of its status ({@link subjectMoveHold}).
+   * finished subject out of its status ({@link subjectMoveHold}), and only
+   * out of the one their request named: `true` when the caller checked that,
+   * else checked here against where the subject stands.
    */
-  personsWord?: boolean;
+  personsWord?: true | PersonsWord;
 }): Promise<StageSubjectStatusOutcome> {
   const { session } = input;
   if (!session.subjectEntityId)
@@ -491,7 +494,7 @@ export async function writeStageSubjectStatus(input: {
         stages: proc.stages,
         stage,
       },
-      ...(input.personsWord ? { personsWord: true } : {}),
+      ...(input.personsWord ? { personsWord: input.personsWord } : {}),
       ...(input.expectedFrom !== undefined
         ? { expectedFrom: input.expectedFrom }
         : {}),
@@ -664,12 +667,11 @@ export async function writeGatePassStatuses(input: {
   actor?: StatusMoveActor;
   cause?: TransitionCause;
   /**
-   * A PERSON's word for the entry (never a check's): `true` for a refusal
-   * whose way back is this stage; for an approved gate, what its request SAID
-   * it reopens. A record finished since then, or a request that did not say
-   * so, is not covered: the record stays.
+   * A PERSON's word for the entry (never a check's). A record finished since
+   * their request was filed, or a request that did not say it reopens it, is
+   * not covered: the record stays.
    */
-  personsWord?: true | { saidReopens: unknown };
+  personsWord?: PersonsWord;
 }): Promise<{
   reached?: StageSubjectStatusOutcome;
   entered: StageSubjectStatusOutcome;
@@ -716,17 +718,17 @@ export async function writeGatePassStatuses(input: {
 async function wordCoversEntry(input: {
   session: Parameters<typeof stageReopensSubject>[0]["session"];
   gatedStage: string;
-  personsWord?: true | { saidReopens: unknown };
+  personsWord?: PersonsWord;
 }): Promise<boolean> {
-  const word = input.personsWord;
-  if (!word || word === true) return word === true;
+  if (!input.personsWord) return false;
   try {
     const now = await stageReopensSubject({
       session: input.session,
       stage: input.gatedStage,
     });
-    const said = word.saidReopens as Partial<StageReopens> | null | undefined;
-    return !now || (said?.from === now.from && said?.to === now.to);
+    return (
+      !now || gateAnswerCovers(input.personsWord.saidReopens, now.from, now.to)
+    );
   } catch (err) {
     logger.warn(
       { err, sessionId: input.session.id },
@@ -954,7 +956,7 @@ async function writeSubjectStatusValue(input: {
   /** The stage this move belongs to, and when ({@link subjectMoveHold}). */
   at: { moment: MoveMoment; stages: PlaybookStage[]; stage: PlaybookStage };
   /** A person said this very move is right ({@link subjectMoveHold}). */
-  personsWord?: boolean;
+  personsWord?: true | PersonsWord;
   /**
    * Values the thing must not be moved back FROM, done and lost included
    * (a reached status's {@link statusesAheadOfStage}): a thing already holding
@@ -983,7 +985,9 @@ async function writeSubjectStatusValue(input: {
         value,
         current,
         options,
-        personsWord: input.personsWord,
+        personsWord:
+          input.personsWord === true ||
+          gateAnswerCovers(input.personsWord?.saidReopens, current, value),
       });
       if (held) {
         const fits = stageForSubjectStatus(stages, current);

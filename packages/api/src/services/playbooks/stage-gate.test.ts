@@ -216,7 +216,7 @@ describe("applyStageGateOnAdvance", () => {
     expect(String(call.summary)).toContain("Review");
   });
 
-  it("the request says what a yes and a no reopen, in its name and its reason", async () => {
+  it("the request stores what a yes and a no reopen, and its title says it", async () => {
     const file = async (subjectEntityId?: string) => {
       proposalCalls.length = 0;
       runRow = {
@@ -236,10 +236,12 @@ describe("applyStageGateOnAdvance", () => {
       return proposalCalls[0]!.data as Record<string, unknown>;
     };
     const said = await file("entity-1");
-    expect(said.reasoning).toBe(
-      "Your yes also reopens it: Paid → review. A no reopens it: Paid → build."
+    // Only the moves are stored; the words come from them, each time.
+    expect(said).not.toHaveProperty("reasoning");
+    expect(said.targetName).toBe("Review");
+    expect(String(proposalCalls[0]!.summary)).toContain(
+      "(also reopens it: Paid → review)"
     );
-    expect(said.targetName).toMatch(/\(also reopens it: Paid → review\)$/);
     expect(said).toMatchObject({
       reopens: { from: "paid", to: "review" },
       refusalReopens: { from: "paid", to: "build" },

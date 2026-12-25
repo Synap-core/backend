@@ -135,7 +135,7 @@ export function renderPlaybookMethod(input: {
     input.learned?.trim() ?? "",
     input.body ?? "",
     input.stage ? buildStageSection(input.stage) : "",
-    input.standing ? `When this run started: ${input.standing}` : "",
+    input.standing ? `About its record: ${input.standing}` : "",
   ]
     .filter((s) => s.length > 0)
     .join("\n\n");

@@ -464,12 +464,11 @@ describe("rejected human gate → onFail", () => {
     ]);
   });
 
-  it("says a PERSON refused it; a proposal an agent took back is nobody's word", async () => {
+  it("carries what the request said a no reopens; a proposal an agent took back is nobody's word", async () => {
     const refusalReopens = { from: "paid", to: "draft", label: "Paid → Draft" };
-    for (const [reviewedBy, said, says] of [
-      ["owner-1", { refusalReopens }, true],
-      // The request did not say a no reopens it: no word for that.
-      ["owner-1", {}, undefined],
+    for (const [reviewedBy, said, carried] of [
+      ["owner-1", { refusalReopens }, { saidReopens: refusalReopens }],
+      ["owner-1", {}, { saidReopens: null }],
       [null, { refusalReopens }, undefined],
     ] as const) {
       h.advances.length = 0;
@@ -482,9 +481,9 @@ describe("rejected human gate → onFail", () => {
       h.sessions = [session("publish", { status: "paused" })];
       await syncProcessOnEvent(proposalMoved("prop-1", "pending", "rejected"));
       expect(h.advances).toHaveLength(1);
-      expect((h.advances[0] as { personRefused?: boolean }).personRefused).toBe(
-        says
-      );
+      expect(
+        (h.advances[0] as { personRefused?: unknown }).personRefused
+      ).toEqual(carried);
     }
   });
 

@@ -73,7 +73,7 @@ import {
   readStageOutcomes,
   type StageOutcomesInput,
 } from "../focus-sessions/stage-outputs-approved.js";
-import type { StageReopens } from "../focus-sessions/stage-subject-status.js";
+import { gateNameSays, type GateReopens } from "@synap-core/types/proposals";
 import { trackRepository } from "../tracks/track-repo.js";
 
 const logger = createLogger({ module: "stage-gate" });
@@ -83,8 +83,8 @@ export const STAGE_GATE_TARGET_TYPE = "focus_session";
 /** A TRACK's stage gate (0272) targets the track — executor `track/playbook.stage_gate`. */
 export const TRACK_STAGE_GATE_TARGET_TYPE = "track";
 
-/** What an answer reopens (`StageReopens`), as the request stores it. */
-const StageReopensSchema = z.object({
+/** What an answer reopens (`GateReopens`), as the request stores it. */
+const GateReopensSchema = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
   label: z.string().min(1),
@@ -122,9 +122,9 @@ export const StageGatePayloadSchema = z
      */
     targetName: z.string().min(1).max(600).optional(),
     /** A yes takes the finished subject to this open status. */
-    reopens: StageReopensSchema.optional(),
+    reopens: GateReopensSchema.optional(),
     /** A no sends the run back to a step that does (the stage's `onFail`). */
-    refusalReopens: StageReopensSchema.optional(),
+    refusalReopens: GateReopensSchema.optional(),
   })
   .refine((p) => !!p.sessionId !== !!p.trackId, {
     message: "A stage gate names exactly one subject: sessionId or trackId",
@@ -138,7 +138,10 @@ export type StageGatePayload = z.infer<typeof StageGatePayloadSchema>;
 export function summarizeStageGate(payload: StageGatePayload): string {
   return buildObjectActionTitle({
     action: "stage_gate",
-    objectName: payload.targetName ?? payload.stageName,
+    objectName: gateNameSays(
+      { ...payload, changeType: "stage_gate" },
+      payload.targetName ?? payload.stageName
+    ),
   });
 }
 
@@ -275,7 +278,7 @@ export interface StageGateSubject {
    * Would entering this stage take the thing out of a finished status? The
    * human gate's request says so, for its yes and for its no.
    */
-  reopens?(stage: string): Promise<StageReopens | null>;
+  reopens?(stage: string): Promise<GateReopens | null>;
   /** Where the human-gate proposal points. */
   proposal: {
     targetType: string;
@@ -398,18 +401,14 @@ async function openStageGate(
       : {}),
     ...(playbookRunId ? { playbookRunId } : {}),
     fromStage: input.fromStage ?? null,
-    // In the name too: a list row and a phone show only that.
-    targetName: `${stageGateName(
+    targetName: stageGateName(
       stage.name,
       subject.thingName ? await subject.thingName() : null
-    )}${reopens ? ` (also reopens it: ${reopens.label})` : ""}`,
+    ),
+    // The moves, not words: each reader derives those (`gate-reopens.ts`).
     ...(reopens ? { reopens } : {}),
     ...(refusalReopens ? { refusalReopens } : {}),
   });
-  const says = [
-    ...(reopens ? [`Your yes also reopens it: ${reopens.label}.`] : []),
-    ...(refusalReopens ? [`A no reopens it: ${refusalReopens.label}.`] : []),
-  ].join(" ");
 
   const paused = await subject.pause({
     on: "decision",
@@ -439,7 +438,6 @@ async function openStageGate(
       // What `derivePresentation` branches on in the clients — without it a
       // `focus_session` target with no `goal` renders a blank session card.
       changeType: "stage_gate",
-      ...(says ? { reasoning: says } : {}),
       source: "agent",
       sourceId: input.agentUserId ?? input.userId,
       summary,

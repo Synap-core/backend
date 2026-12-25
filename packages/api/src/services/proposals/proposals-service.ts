@@ -413,6 +413,10 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  // A step's request: the step, and the finished record an answer reopens
+  // (`reopens`, `refusalReopens`), are what the person answers and what their
+  // answer is checked against. Nothing in it is the author's to change.
+  "playbook.stage_gate": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -462,6 +466,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  "playbook.stage_gate":
+    "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":

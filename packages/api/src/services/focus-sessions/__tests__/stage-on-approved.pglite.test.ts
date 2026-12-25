@@ -150,6 +150,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { advanceSessionStage } from "../advance-stage.js";
+import { loadStartStanding } from "../../playbooks/playbook-method.js";
 import { updateFocusSession } from "../update-session.js";
 import {
   stageReopensSubject,
@@ -418,7 +419,7 @@ describe("a run leaves a finished status only on a person's word", () => {
       stageWrite: "door",
       ...extra,
     });
-    return { out, status: await statusOf(post) };
+    return { out, status: await statusOf(post), runId: run.id };
   };
 
   it.each([
@@ -436,13 +437,33 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect(status).toBe("Published");
   });
 
-  it("a person refused the gate that declares this way back: the record goes back", async () => {
-    const { out, status } = await step({ personRefused: true });
-    expect(out.subjectStatus).toMatchObject({
+  it("a person refused the gate: the record goes back only from where the request said it stood", async () => {
+    const said = (from: string) => ({
+      personRefused: {
+        saidReopens: { from, to: "In Draft", label: `${from} → In Draft` },
+      },
+    });
+    const covered = await step(said("Published"));
+    expect(covered.out.subjectStatus).toMatchObject({
       status: "written",
       value: "In Draft",
     });
-    expect(status).toBe("In Draft");
+    expect(covered.status).toBe("In Draft");
+
+    // It moved on since the request was filed, or the request did not say so.
+    for (const extra of [
+      said("Archived"),
+      { personRefused: { saidReopens: null } },
+    ]) {
+      const { out, status, runId } = await step(extra);
+      expect(out.changed).toBe(true);
+      expect(out.subjectStatus).toMatchObject({ reason: "subject_finished" });
+      expect(status).toBe("Published");
+      // The run hears why at its next kickoff.
+      expect(await loadStartStanding(runId, () => undefined)).toMatch(
+        /already Published, so it was not moved/
+      );
+    }
   });
 
   it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
