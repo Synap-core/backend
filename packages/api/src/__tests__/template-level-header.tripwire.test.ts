@@ -82,6 +82,12 @@ describe("every catalog read declares this pod's template level", () => {
     ).toEqual([1]);
   });
 
+  it("the health page says the same level, to the marketplace site", () => {
+    expect(readFileSync(join(ROOT, "apps/api/src/index.ts"), "utf8")).toContain(
+      "templateLevel: TEMPLATE_LEVEL,"
+    );
+  });
+
   it("the header carries the declared level", () => {
     expect(TEMPLATE_LEVEL_HEADERS).toEqual({
       "X-Synap-Template-Level": String(TEMPLATE_LEVEL),

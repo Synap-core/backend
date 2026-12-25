@@ -16,7 +16,13 @@ const {
   mockMaterialize,
   mockApplyPost,
   mockVerdict,
+  mockResolve,
+  mockListing,
+  mockOutdated,
 } = vi.hoisted(() => ({
+  mockListing: vi.fn(),
+  mockOutdated: vi.fn(async () => false),
+  mockResolve: vi.fn(),
   mockVerdict: vi.fn(),
   mockPreflight: vi.fn(),
   mockCheckPermission: vi.fn(),
@@ -66,6 +72,17 @@ vi.mock("../../../services/template-apply-finisher.js", () => ({
 }));
 vi.mock("../../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: (...a: unknown[]) => mockCheckPermission(...a),
+}));
+vi.mock(
+  "../../../services/capabilities/resolve-workspace-template.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    resolveWorkspaceTemplate: (...a: unknown[]) => mockResolve(...a),
+  })
+);
+vi.mock("../../../services/template-apply/catalog-copy.js", () => ({
+  catalogListing: mockListing,
+  isOutdatedCatalogCopy: mockOutdated,
 }));
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock(
@@ -183,6 +200,48 @@ describe("POST /packages/apply — the stamp is derived, never the caller's labe
       body: { _meta?: { version?: string } };
     };
     expect(post.body._meta?.version).toBe(derived);
+  });
+
+  it("a body that only names a template installs what the POD reads from the catalog", async () => {
+    mockCheckPermission.mockResolvedValue({ proposalId: "prop-1" });
+    mockResolve.mockResolvedValue({
+      source: "cache",
+      version: "h-catalog",
+      dependencies: [],
+      packageDefinition: { ...STALE, workspaceName: "From the catalog" },
+      workspaceDefinition: {},
+    });
+    const res = await apply({ _meta: { slug: "content-os" } });
+    expect(res.status).toBe(202);
+    expect(mockResolve).toHaveBeenCalledWith("content-os");
+    const { definition } = mockCheckPermission.mock.calls[0][0].data;
+    expect(definition.workspaceName).toBe("From the catalog");
+    expect(definition.profiles).toHaveLength(1);
+  });
+
+  it("a named template the catalog does not give installs nothing", async () => {
+    mockResolve.mockResolvedValue(null);
+    for (const [listing, status, code] of [
+      ["absent", 404, "TEMPLATE_NOT_IN_CATALOG"],
+      ["listed", 503, "CATALOG_UNREADABLE"],
+      ["unreadable", 503, "CATALOG_UNREADABLE"],
+    ] as const) {
+      mockListing.mockResolvedValue(listing);
+      const res = await apply({ _meta: { slug: "content-os" } });
+      expect(res.status, listing).toBe(status);
+      expect(await res.json()).toMatchObject({ code });
+    }
+    expect(mockCheckPermission).not.toHaveBeenCalled();
+    expect(mockMaterialize).not.toHaveBeenCalled();
+  });
+
+  it("an outdated catalog copy writes and proposes nothing", async () => {
+    mockOutdated.mockResolvedValueOnce(true);
+    const res = await apply(STALE);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "OUTDATED_TEMPLATE_COPY" });
+    expect(mockCheckPermission).not.toHaveBeenCalled();
+    expect(mockMaterialize).not.toHaveBeenCalled();
   });
 
   it("no label sent ⇒ still no stamp (omit-is-silence unchanged)", async () => {
