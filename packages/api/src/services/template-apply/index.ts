@@ -49,6 +49,7 @@ import {
 } from "../template-health.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
+import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
   failedItemLines,
@@ -146,6 +147,19 @@ export interface ApplyTemplateInput {
    * body sets it — never a value a caller sent.
    */
   catalogVersion?: string;
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: FromCatalog;
+  /**
+   * The caller sent this body to be applied: a space that already holds the
+   * template is re-synced to it, never to what the catalog holds
+   * (`LayerOneInput.sentVersion`). Not set by a door that only makes sure the
+   * space exists.
+   */
+  applySentBody?: boolean;
+  /** With it: the version label the body came with, before the door's own. */
+  sentLabel?: string;
+  /** The approved body is a former one: the catalog has moved since. */
+  outdatedBody?: boolean;
   /**
    * The body exactly as the caller sent it (before schema defaults and the
    * door's wrapper fields are stripped) — what a stamp request is hashed
@@ -256,7 +270,9 @@ async function normalizeCatalogBody(
 async function approvedCatalogDefinition(
   slug: string,
   body: Record<string, unknown>
-): Promise<Record<string, unknown> | undefined> {
+): Promise<
+  { definition: Record<string, unknown>; version?: string } | undefined
+> {
   try {
     const { resolveWorkspaceTemplate } =
       await import("../capabilities/resolve-workspace-template.js");
@@ -271,7 +287,7 @@ async function approvedCatalogDefinition(
       normalizeCatalogBody(catalog),
     ]);
     return appliedPackageVersion(sent) === appliedPackageVersion(own)
-      ? catalog
+      ? { definition: catalog, version: resolved.version ?? undefined }
       : undefined;
   } catch (err) {
     logger.warn(
@@ -454,13 +470,23 @@ async function applyOnce(
   const onlyTheSpace = !!input.withinSpace && admin !== "yes";
   // The version this apply converges to — decided HERE, for every door, so
   // no door can stamp a label it was handed (review2 Q2).
+  // An approved body went through the door's schema when it was asked: its hash
+  // is not the one the catalog gave the same content, so the catalog names it.
+  const approvedAs =
+    actor.approved && identity.packageSlug && !input.catalogVersion
+      ? await approvedCatalogDefinition(
+          identity.packageSlug,
+          definition as Record<string, unknown>
+        )
+      : undefined;
+  const sentVersion = () =>
+    approvedAs?.version ??
+    appliedPackageVersion(
+      input.sentDefinition ?? (definition as Record<string, unknown>)
+    );
   const version =
     input.catalogVersion ??
-    (identity.packageVersion !== undefined
-      ? appliedPackageVersion(
-          input.sentDefinition ?? (definition as Record<string, unknown>)
-        )
-      : undefined);
+    (identity.packageVersion !== undefined ? sentVersion() : undefined);
 
   // ── Dependencies + compose (layer 1 of an overlay / pack / --onto) ──────
   // An adopt names its space: nothing to resolve or compose.
@@ -475,6 +501,8 @@ async function applyOnce(
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,
         packageVersion: version,
+        fromCatalog: input.fromCatalog,
+        sent: input.applySentBody ? { label: input.sentLabel } : undefined,
         withinSpace: onlyTheSpace,
         deferCreate: true,
       });
@@ -505,6 +533,11 @@ async function applyOnce(
       templateName: identity.templateName,
       packageSlug: identity.packageSlug,
       packageVersion: version,
+      ...(input.applySentBody
+        ? { sentVersion: sentVersion(), sentLabel: input.sentLabel }
+        : {}),
+      fromCatalog: input.fromCatalog,
+      approvedBody: actor.approved && !input.outdatedBody && !input.fromCatalog,
       workspaceType: identity.workspaceType,
       createdBy: identity.createdBy,
       linkedAgentId: identity.linkedAgentId,
@@ -699,6 +732,13 @@ async function applyOnce(
         pendingVersionStamp,
         pendingPack,
       });
+  } else if (
+    layerOne?.leftAsIs ||
+    (layerOne?.otherBody && (input.outdatedBody || !actor.approved))
+  ) {
+    // The space has something else than this body: none of it is applied, its
+    // playbooks included. An approved body that nothing says is outdated is the
+    // agent's own additions, and runs below.
   } else if (outcome === "unchanged" && !actor.approved) {
     // "unchanged" says the STAMP matches — not that every playbook the
     // template declares exists (a stamp written by a pass that did not create
@@ -721,7 +761,8 @@ async function applyOnce(
     // is exactly it (`approvedCatalogDefinition`).
     const catalog = (layerOne?.packageDefinition ??
       (actor.approved && actor.agentUserId && identity.packageSlug
-        ? await approvedCatalogDefinition(identity.packageSlug, callerBody)
+        ? (await approvedCatalogDefinition(identity.packageSlug, callerBody))
+            ?.definition
         : undefined)) as Record<string, unknown> | undefined;
     let body: (PackagePostWorkspaceBody & Record<string, unknown>) | null =
       callerBody;
@@ -789,6 +830,7 @@ async function applyOnce(
         : null;
   // What a person took away and the update left so: nothing is unfinished.
   const leftOut = [
+    ...(layerOne?.leftAsIs ? [layerOne.leftAsIs] : []),
     // A view goes with a type that was passed over: both are said.
     ...[
       ...(layerOne?.built?.notAdded ?? []),
@@ -874,6 +916,7 @@ export async function unfinishedWarning(
 export interface PreviewTemplateApplyInput {
   userId: string;
   packageSlug?: string;
+  /** The version of the body sent: what an apply of it converges to. */
   packageVersion?: string;
   proposalId?: string;
   workspaceName?: string;
@@ -923,19 +966,11 @@ export async function previewTemplateApply(
       };
     return { action: { kind: "create" }, workspaceId: null };
   }
-  let version = input.packageVersion;
-  if (input.packageSlug) {
-    try {
-      const { resolveWorkspaceTemplate } =
-        await import("../capabilities/resolve-workspace-template.js");
-      version =
-        (await resolveWorkspaceTemplate(input.packageSlug))?.version ?? version;
-    } catch {
-      // Unresolvable catalog: the caller's version is what an apply would use.
-    }
-  }
   return {
-    action: planTemplateApply({ target: { state: target.state }, version }),
+    action: planTemplateApply({
+      target: { state: target.state },
+      version: input.packageVersion,
+    }),
     workspaceId: target.workspaceId,
   };
 }
