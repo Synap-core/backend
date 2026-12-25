@@ -17,7 +17,7 @@
  * And a send the person made OUTSIDE the pod (straight from LinkedIn) closes
  * the drafts it replaces (`withdrawDraftsSentOutside`, contract E).
  *
- * Five things hold:
+ * Eight things hold:
  *   - `not_connected` (above). Every other refusal is what it was: a failed
  *     READ (LinkedIn down) files as before and is checked again at dispatch;
  *     an unknown reach is never "not connected".
@@ -36,6 +36,12 @@
  *   - `choose_account`: several accounts are connected and none was named, or
  *     the named one is gone. The person says which; asking again with that
  *     account replaces this request. An approval never picks one.
+ *   - `choose_address` (email): none, several or a changed address on the
+ *     person's record. Asking again with the address replaces this request.
+ *   - `no_send_right` (email): the mailbox is connected but was not allowed to
+ *     send mail. Once allowed, the person approves it.
+ *   - `no_sender` (email): the mailbox's own address cannot be read, so the
+ *     request cannot say where the mail goes out from.
  *   - `linkedin_limit`: the sending LinkedIn account used today's limit, or
  *     LinkedIn paused it for the day (`linkedin-account-limits.ts`). Held
  *     until `until` (the next UTC midnight): from then it reads as not held
@@ -74,6 +80,9 @@ export interface HeldSend {
     | "missing_field"
     | "no_connection"
     | "choose_account"
+    | "choose_address"
+    | "no_send_right"
+    | "no_sender"
     | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
@@ -132,6 +141,15 @@ export function chooseAccountToSendFrom(
     : `Several ${tool}accounts are connected (${list}), so it was not sent. Say which one to send it from.`;
 }
 
+/** The holds that carry nothing but their sentence. */
+const KEPT_CLASSES = [
+  "no_connection",
+  "choose_account",
+  "choose_address",
+  "no_send_right",
+  "no_sender",
+] as const;
+
 /**
  * The `held` record a proposal's data carries while it still holds, or null.
  * A `linkedin_limit` hold past its `until` no longer holds.
@@ -158,9 +176,7 @@ export function readHeld(
     }
     return {
       errorClass:
-        h.errorClass === "no_connection" || h.errorClass === "choose_account"
-          ? h.errorClass
-          : "not_connected",
+        KEPT_CLASSES.find((k) => k === h.errorClass) ?? "not_connected",
       reason: h.reason,
       at: h.at,
     };
@@ -217,6 +233,32 @@ export async function holdPendingSend(
     },
     where: and(eq(proposals.id, proposalId), typeFloor),
   });
+}
+
+/**
+ * A kept email can now say where it goes out from: the request shows it, is no
+ * longer held, and waits for a yes given on what it shows. The change is a
+ * revision, so a yes from a page that still shows the old request is refused.
+ */
+export async function showOnPendingSend(
+  proposalId: string,
+  fields: Record<string, string | null>
+): Promise<void> {
+  const patch = JSON.stringify(fields);
+  await db
+    .update(proposals)
+    .set({
+      data: drizzleSql`(COALESCE(${proposals.data}, '{}'::jsonb) - 'held' - 'failure') || ${patch}::jsonb`,
+      revisionHistory: drizzleSql`COALESCE(${proposals.revisionHistory}, '[]'::jsonb) || ${JSON.stringify([{ at: new Date().toISOString(), by: null, before: {}, patch: fields }])}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(proposals.id, proposalId),
+        eq(proposals.proposalType, SEND_TYPE),
+        eq(proposals.status, ProposalStatus.PENDING)
+      )
+    );
 }
 
 /**

@@ -56,6 +56,7 @@ import {
   or,
   desc,
   drizzleSql,
+  inArray,
   channels,
   entities,
   relations,
@@ -3597,6 +3598,8 @@ const messagingSendParams = z.object({
    * envelope from the DB (Proton) or live thread (Stalwart/JMAP).
    */
   subject: z.string().max(2000).optional(),
+  /** An email: which address on the person's record, when they have several. */
+  address: z.string().max(320).optional(),
   inReplyTo: z.string().max(1000).optional(),
 });
 
@@ -3622,6 +3625,15 @@ async function resolveSendTarget(
   /** An agent, an app or an automation asks: its message can be kept. */
   asked = false
 ): Promise<{ provider: string; accountId: string | null }> {
+  const { GMAIL_PROVIDER, isMailProvider, refreshGoogleMailboxes } =
+    await import("../../connectors/google-mail.js");
+  if (!provider || isMailProvider(provider)) {
+    // The person's Google mailboxes are accounts too. A failed read leaves the
+    // list as it was; the send door reads again and says so.
+    await refreshGoogleMailboxes(userId).catch((err: unknown) =>
+      logger.warn({ err }, "messaging.send: the mailboxes could not be read")
+    );
+  }
   const rows = await db
     .select({
       provider: messagingAccounts.provider,
@@ -3631,6 +3643,10 @@ async function resolveSendTarget(
     .from(messagingAccounts)
     .where(eq(messagingAccounts.userId, userId));
   const lower = (v: string | null | undefined) => (v ?? "").toLowerCase();
+  const onTool = (tool: string) =>
+    !provider ||
+    lower(tool) === lower(provider) ||
+    (isMailProvider(provider) && isMailProvider(tool));
   if (accountId) {
     const account = rows.find((r) => r.externalId === accountId);
     if (!account) {
@@ -3639,7 +3655,7 @@ async function resolveSendTarget(
         message: "That account is not one of your connected accounts.",
       });
     }
-    if (provider && lower(provider) !== lower(account.provider)) {
+    if (!onTool(account.provider)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `That account is on ${account.provider}, not ${provider}.`,
@@ -3648,9 +3664,7 @@ async function resolveSendTarget(
     return { provider: lower(account.provider), accountId: account.externalId };
   }
   const connected = rows.filter(
-    (r) =>
-      r.status === "connected" &&
-      (!provider || lower(r.provider) === lower(provider))
+    (r) => r.status === "connected" && onTool(r.provider)
   );
   if (connected.length === 1) {
     return {
@@ -3661,7 +3675,10 @@ async function resolveSendTarget(
   if (provider && connected.length === 0) {
     // A tool with no per-person account (Discord's bot): the channel
     // carries no account and the send door decides.
-    return { provider: lower(provider), accountId: null };
+    return {
+      provider: isMailProvider(provider) ? GMAIL_PROVIDER : lower(provider),
+      accountId: null,
+    };
   }
   // Several on ONE tool: the message is kept, and the request asks the person
   // which account it goes out from.
@@ -3849,6 +3866,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     governanceReason: ctx.governanceReason ?? null,
     intentRequest: ctx.intentRequest ?? null,
     subject: input.subject ?? null,
+    toAddress: input.address ?? null,
   });
 
   return {
@@ -3887,6 +3905,10 @@ const messagingAccountsParams = z.object({
 
 const messagingAccountsHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = messagingAccountsParams.parse(params ?? {});
+  const { isMailProvider, refreshGoogleMailboxes } =
+    await import("../../connectors/google-mail.js");
+  const mail = isMailProvider(input.provider);
+  if (!input.provider || mail) await refreshGoogleMailboxes(ctx.userId);
   const rows = await db
     .select({
       externalId: messagingAccounts.externalId,
@@ -3899,9 +3921,11 @@ const messagingAccountsHandler: BuiltinVerbHandler = async (params, ctx) => {
       and(
         eq(messagingAccounts.userId, ctx.userId),
         eq(messagingAccounts.status, "connected"),
-        input.provider
-          ? drizzleSql`lower(${messagingAccounts.provider}) = lower(${input.provider})`
-          : undefined
+        mail
+          ? inArray(messagingAccounts.provider, ["gmail", "email"])
+          : input.provider
+            ? drizzleSql`lower(${messagingAccounts.provider}) = lower(${input.provider})`
+            : undefined
       )
     );
   return {
