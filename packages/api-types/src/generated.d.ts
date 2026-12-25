@@ -4153,7 +4153,7 @@ export interface OutcomeCriterion {
 export type SessionInputNeed = 
 /** A playbook param value (`PARAM_SLOT_KIND`). */
 "param"
-/** A pass/fail grade on an escalated criterion (`CRITERION_SLOT_KIND`). */
+/** A pass/fail grade on a criterion (`CRITERION_SLOT_KIND`). */
  | "grade"
 /** A blocker class (`BLOCKED_REASONS`: decision, credential, …). */
  | (string & {});
@@ -19781,7 +19781,7 @@ export interface ExpectedOutput {
 	/**
 	 * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
 	 * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-	 * written once at the escalation that files the slot
+	 * written once by the door that files the slot
 	 * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
 	 *
 	 * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
@@ -26892,7 +26892,8 @@ export interface NamedRecord {
 	/**
 	 *   ready        a run there can be about it;
 	 *   needs_role   it is here, and does not have the role yet;
-	 *   other_space  it is kept in another space, so a run there cannot use it.
+	 *   other_space  it is kept in another space and a run there cannot use it
+	 *                (`subjectReachInSpace`).
 	 */
 	fit: "needs_role" | "other_space" | "ready";
 	/** Not this name: the same one with other accents. Maybe somebody else. */
@@ -32506,6 +32507,8 @@ export interface PacketEvaluationItem {
 	attempt: number;
 	rationale: string | null;
 	createdAt: string;
+	/** Its automatic checks are spent: only the owner's grade still moves it. */
+	checksSpent?: true;
 }
 /** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
 export type PacketCheckJobsSection = PacketDevboxJobsSection;
@@ -39302,6 +39305,8 @@ export interface IntakeOffer {
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
+	/** The profile slugs it brings as records (`record.<kind>` declarations). */
+	recordKinds: string[];
 	/**
 	 * The caller's connection (its page), when the broker names it: the
 	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
@@ -39651,8 +39656,8 @@ export interface NotificationDef {
 	 * This is not `groupBy`. `groupBy` is DISPLAY collapsing — N rows exist and
 	 * the bell stacks them, which is fine for a bell and wrong for a phone: N
 	 * rows means N pushes. A type that can be emitted repeatedly for the same
-	 * subject (a second criterion escalating in the same session, a redelivered
-	 * close event) needs the row itself not to be written a second time.
+	 * subject (a session that stops, then closes, on the same unmet criterion; a
+	 * redelivered close event) needs the row itself not to be written a second time.
 	 *
 	 * Opt-IN on purpose. Applying a window to every type would silently swallow
 	 * `proposal.created`, which groups by AGENT and legitimately fires once per
@@ -41808,7 +41813,6 @@ export interface CriterionRunOutcome {
 	status: "recorded" | "skipped";
 	verdict?: EvaluationVerdict;
 	reason?: string;
-	escalated?: boolean;
 	/**
 	 * Set on a `skipped` judge criterion when the judge could not run: the AI
 	 * failure class, read by the one failure door (`utils/ai-failure.ts`). It is
@@ -41846,7 +41850,13 @@ export type StageSubjectStatusOutcome = {
 	value: string;
 	via?: "status_door";
 } | {
-	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_not_found";
+	/** The stage whose status that is, when the process has one. */
+	fitsStage?: string;
+	/** A birth that left the subject where it stands: its status now. */
+	now?: string;
+	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found";
+	/** The same, in words for the agent and the person. */
+	say?: string;
 	status: "skipped";
 } | {
 	/** The compare-and-set found another status: a person's move won. */

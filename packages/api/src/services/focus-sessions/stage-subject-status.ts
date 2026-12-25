@@ -23,7 +23,9 @@
  *
  * BIRTH (finding e100ddf6): a session born from a staged playbook is seeded
  * INTO its first stage (`create-session.ts`), so that stage's value is written
- * at birth by the same rule — {@link writeBirthStageSubjectStatus}.
+ * at birth by the same rule — {@link writeBirthStageSubjectStatus} — but NEVER
+ * backwards: a finished subject, or one further along its own path, stays
+ * where it is and the reply says so ({@link birthHold}).
  *
  * NOT called (by the advance door) when:
  *  - the advance FOLLOWS the subject (`skipSubjectWrite`, `@synap/jobs`
@@ -87,16 +89,22 @@ import {
 } from "@synap/database";
 import {
   findLifecycleOption,
+  isTerminalLifecycleCategory,
   type Hold,
   type LifecycleCategory,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
+import {
+  resolveObjectNoun,
+  resolveStatusLabel,
+} from "@synap-core/types/vocabulary";
 // The ONE reader of a session's process definition — shared with the reverse
 // half in @synap/jobs (`process-sync.ts`).
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
 import {
   readCriteria,
   resolveStageGate,
+  stageForSubjectStatus,
   stageOnApproved,
   type ExpectedOutput,
   type PlaybookStage,
@@ -138,7 +146,14 @@ export type StageSubjectStatusOutcome =
         | "subject_not_found"
         | "no_process"
         | "stage_not_found"
-        | "subject_ahead";
+        | "subject_ahead"
+        | "subject_finished";
+      /** A birth that left the subject where it stands: its status now. */
+      now?: string;
+      /** The stage whose status that is, when the process has one. */
+      fitsStage?: string;
+      /** The same, in words for the agent and the person. */
+      say?: string;
     }
   | {
       status: "failed";
@@ -212,6 +227,58 @@ export function statusesAheadOfStage(
 }
 
 /**
+ * May a run BORN into `stageKey` move its subject from `current` to `value`?
+ * Null: yes. Otherwise why not. A run never moves a thing backwards by itself
+ * (founder, 25 Dec 2026, replacing the proposed reopen of finding 2d84febb: a
+ * run on a paid invoice proposed to move it back to draft):
+ *  - `subject_finished`: it is done or lost. Reopening needs a person's word,
+ *    whoever started the run. Only a later finished status is a move on;
+ *  - `subject_ahead`: it is open, and stands later on this process, or later
+ *    on its OWN path (a status no stage of this process covers).
+ * PURE.
+ */
+export function birthHold(input: {
+  stages: readonly (PlaybookStage | null | undefined)[];
+  stageKey: string;
+  value: string;
+  current: unknown;
+  /** The subject's declared path, in order; absent = it declares none. */
+  options?: ReadonlyArray<{ key: string; category?: string | null }>;
+}): "subject_finished" | "subject_ahead" | null {
+  const { value, current, options = [] } = input;
+  if (typeof current !== "string" || !current || current === value) return null;
+  const at = options.findIndex((o) => o.key === current);
+  const to = options.findIndex((o) => o.key === value);
+  const finished = (i: number) =>
+    isTerminalLifecycleCategory(
+      options[i]?.category as LifecycleCategory | null | undefined
+    );
+  if (finished(at)) return finished(to) && to > at ? null : "subject_finished";
+  if (statusesAheadOfStage(input.stages, input.stageKey).has(current))
+    return "subject_ahead";
+  return at >= 0 && to >= 0 && at > to ? "subject_ahead" : null;
+}
+
+/** What a held birth says: where the subject stands, and what fits. PURE. */
+export function birthHoldSentence(input: {
+  reason: "subject_finished" | "subject_ahead";
+  /** The subject's kind or role; its title is a person's words, never here. */
+  kind: string | null;
+  statusLabel: string;
+  startsAt: string;
+  fits: string | null;
+}): string {
+  const what = `This ${(resolveObjectNoun(input.kind) || "record").toLowerCase()}`;
+  if (input.reason === "subject_finished")
+    return `${what} is already ${input.statusLabel}, so it was not moved. Reopening it needs the person's word: ask them. Do only what is still left to do on it; if nothing is, say so and close this run.`;
+  return `${what} is already at ${input.statusLabel}, further than "${input.startsAt}", where this run starts, so it was not moved. ${
+    input.fits
+      ? `The step that fits it is "${input.fits}". Do not redo what is done, and never skip a step that waits for a person's yes.`
+      : "No step of this process fits that status: ask the person what they want done."
+  }`;
+}
+
+/**
  * Write the entered stage's `subjectStatus` onto the session's subject, through
  * the governed entity-update door. See the header for every skip.
  */
@@ -229,7 +296,7 @@ export async function writeStageSubjectStatus(input: {
   agentUserId?: string | null;
   /**
    * The session was BORN into this stage ({@link writeBirthStageSubjectStatus}
-   * sets it; an advance never does): a move out of done/lost proposes.
+   * sets it; an advance never does): it never moves the subject backwards.
    */
   atSessionBirth?: boolean;
   /**
@@ -271,14 +338,6 @@ export async function writeStageSubjectStatus(input: {
       return { status: "skipped", reason: "no_status_property" };
 
     const reasoning = `The process entered stage "${stage.name ?? stage.key}", which is "${value}".`;
-    // BIRTH never moves a subject BACKWARDS: a run started on a thing that is
-    // already further along this process (a post at Scripted when the run's
-    // first stage is Brief) leaves it where it is. Writing the first stage's
-    // value moved Video 01 from Scripted back to Briefed (pod, 9 Nov 2026),
-    // and its "enters Briefed" activator then filed a second run for it.
-    const notBackFrom = input.atSessionBirth
-      ? statusesAheadOfStage(proc.stages, stage.key)
-      : undefined;
     return await writeSubjectStatusValue({
       session,
       entityId: session.subjectEntityId,
@@ -301,8 +360,12 @@ export async function writeStageSubjectStatus(input: {
         ref: `stage:${stage.key}`,
         reason: reasoning,
       },
-      ...(input.atSessionBirth ? { atSessionBirth: true } : {}),
-      ...(notBackFrom && notBackFrom.size > 0 ? { notBackFrom } : {}),
+      // Writing the first stage's value moved Video 01 from Scripted back to
+      // Briefed (pod, 9 Nov 2026), and its "enters Briefed" activator then
+      // filed a second run for it.
+      ...(input.atSessionBirth
+        ? { bornInto: { stages: proc.stages, stage } }
+        : {}),
       ...(input.expectedFrom !== undefined
         ? { expectedFrom: input.expectedFrom }
         : {}),
@@ -326,11 +389,9 @@ export async function writeStageSubjectStatus(input: {
  * `undefined` when nothing was attempted (no subject, a gated stage); never
  * throws (a write that could not happen is `failed`, and the session stands).
  *
- * A birth that would take the subject OUT of a done or lost status is
- * PROPOSED, for anyone the governance engine decides (`atSessionBirth`, rung
- * 2.076): starting work on a finished thing may mean it regressed, so the
- * person confirms the reopen — never written directly, never skipped
- * (finding 2d84febb). The reply then says `proposed` with the proposal.
+ * A birth never takes the subject backwards: out of a done or lost status, or
+ * back along its path ({@link birthHold}). Nothing is written and nothing is
+ * proposed; the reply says where the subject stands and what fits.
  */
 export async function writeBirthStageSubjectStatus(
   input: Parameters<typeof writeStageSubjectStatus>[0]
@@ -440,7 +501,7 @@ export async function writeStageReachedStatus(input: {
       value,
       reason: reasoning,
       actor: input.actor ?? approverActor(input.approver),
-      ...(notBackFrom.size > 0 ? { notBackFrom, notBackFromStrict: true } : {}),
+      ...(notBackFrom.size > 0 ? { notBackFrom } : {}),
       ...(input.cause ? { cause: input.cause } : {}),
       ...(input.expectedFrom !== undefined && input.expectedFrom !== null
         ? { expectedFrom: input.expectedFrom }
@@ -703,7 +764,7 @@ export async function readReachedMoveTarget(input: {
  * birth). A session's END moves nothing (decision 5e377b06). The rules:
  *  - a ROLE process moves the role's FACET through the status door, or nothing;
  *  - a thing already at the value is left alone (`already_set`);
- *  - a BIRTH move out of a done or lost status proposes (`atSessionBirth`);
+ *  - a BIRTH never moves it backwards ({@link birthHold});
  *  - a kind that DECLARES a lifecycle moves through `moveStatus` (its
  *    governance floor: an agent's move into done/lost proposes; a humanOnly
  *    option proposes for an agent) — the process's own `humanOnlyStatuses`
@@ -729,22 +790,17 @@ async function writeSubjectStatusValue(input: {
   /** The hold to record when the move pauses the thing (a stage's own). */
   pauseHold?: Hold;
   /**
-   * A session BIRTH move (the session started into this stage): a move out
-   * of done/lost proposes (`moveStatus.atSessionBirth`). Set ONLY by
+   * A session BIRTH move: the stage it started into, with its process. The
+   * thing is never moved backwards ({@link birthHold}). Set ONLY by
    * {@link writeBirthStageSubjectStatus}.
    */
-  atSessionBirth?: boolean;
+  bornInto?: { stages: PlaybookStage[]; stage: PlaybookStage };
   /**
-   * Values the thing must not be moved back FROM (a birth's
-   * {@link statusesAheadOfStage}): a thing already holding one is left where
-   * it is, `skipped: subject_ahead`.
+   * Values the thing must not be moved back FROM, done and lost included
+   * (a reached status's {@link statusesAheadOfStage}): a thing already holding
+   * one is left where it is, `skipped: subject_ahead`.
    */
   notBackFrom?: ReadonlySet<string>;
-  /**
-   * `notBackFrom` holds for EVERY status, done and lost included: a reached
-   * status never reopens a thing (a birth's reopen is proposed instead).
-   */
-  notBackFromStrict?: boolean;
   /** The status door's compare-and-set belief (`moveStatus.expectedFrom`). */
   expectedFrom?: string;
   /** The move that caused this one (a reaction's): stamped on the transition. */
@@ -773,7 +829,7 @@ async function writeSubjectStatusValue(input: {
     const roleWorkspaceId = session.workspaceId ?? subject.workspaceId ?? null;
     const wsId = subject.workspaceId ?? session.workspaceId ?? null;
 
-    if (input.notBackFrom && input.notBackFrom.size > 0) {
+    if (input.bornInto || (input.notBackFrom && input.notBackFrom.size > 0)) {
       // The value the thing holds NOW, read where its move would read it: the
       // role's facet, the kind's declared lifecycle, else the plain property.
       const target = await resolveStatusMoveTarget(db, {
@@ -787,21 +843,42 @@ async function writeSubjectStatusValue(input: {
         : (subject.properties as Record<string, unknown> | null)?.[
             proc.statusProperty
           ];
-      // A thing that is DONE or LOST is not "further along": starting work on
-      // it is a reopen, which the status door proposes at birth
-      // (`atSessionBirth`, finding 2d84febb). Only a thing still in progress
-      // at a later stage is left where it is.
-      const category = target.ok
-        ? findLifecycleOption(target.target.lifecycle, target.target.current)
-            ?.category
-        : undefined;
-      if (
-        typeof current === "string" &&
-        input.notBackFrom.has(current) &&
-        (input.notBackFromStrict ||
-          (category !== "done" && category !== "lost"))
-      ) {
-        return { status: "skipped", reason: "subject_ahead" };
+      if (typeof current === "string") {
+        if (input.notBackFrom?.has(current))
+          return { status: "skipped", reason: "subject_ahead" };
+        const born = input.bornInto;
+        const options = target.ok
+          ? target.target.lifecycle?.options
+          : undefined;
+        const held =
+          born &&
+          birthHold({
+            stages: born.stages,
+            stageKey: born.stage.key,
+            value,
+            current,
+            options,
+          });
+        if (born && held) {
+          const fits = stageForSubjectStatus(born.stages, current);
+          const nameOf = (key: string) =>
+            born.stages.find((s) => s?.key === key)?.name?.trim() || key;
+          return {
+            status: "skipped",
+            reason: held,
+            now: current,
+            ...(fits ? { fitsStage: fits } : {}),
+            say: birthHoldSentence({
+              reason: held,
+              kind: proc.profileSlug,
+              statusLabel:
+                options?.find((o) => o.key === current)?.label?.trim() ||
+                resolveStatusLabel(current),
+              startsAt: nameOf(born.stage.key),
+              fits: fits ? nameOf(fits) : null,
+            }),
+          };
+        }
       }
     }
 
@@ -817,7 +894,7 @@ async function writeSubjectStatusValue(input: {
       reason,
       forcePropose: humanOnly || undefined,
       ...(input.pauseHold ? { pauseHold: input.pauseHold } : {}),
-      ...(input.atSessionBirth ? { atSessionBirth: true } : {}),
+      ...(input.bornInto ? { atSessionBirth: true } : {}),
       ...(input.expectedFrom !== undefined
         ? { expectedFrom: input.expectedFrom }
         : {}),

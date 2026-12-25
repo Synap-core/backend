@@ -74,6 +74,8 @@ import {
   isUniqueViolation,
   ownerAndActor,
   usableInSpace,
+  subjectKeptPrivate,
+  subjectReachInSpace,
   usableInSpaceWhere,
   withSpaceGrants,
   verifyPermission,
@@ -360,8 +362,9 @@ function assertGoalPlaceholdersDeclared(
 /**
  * Resolve a subject entity id to bind to a run/session: `subject_entity_id`
  * has no FK, so the id must name a record the person can read (the entity
- * read floor) that is usable in the run's space (`usableInSpaceWhere`: its
- * own, or pod-wide). Throws NOT_FOUND otherwise.
+ * read floor) that a run in this space can be about (`subjectReachInSpace`:
+ * pod-wide, the space's own, or one it knows by role that everybody here
+ * reads). Throws NOT_FOUND otherwise, or says why one they read is kept out.
  */
 async function resolveVisibleSubjectId(
   database: Awaited<ReturnType<typeof getDb>>,
@@ -371,14 +374,28 @@ async function resolveVisibleSubjectId(
 ): Promise<string | undefined> {
   if (!subjectId) return undefined;
   const subj = await database.query.entities.findFirst({
-    columns: { id: true },
-    where: and(
-      eq(entities.id, subjectId),
-      entityReadVisibleWhere(ownerId),
-      usableInSpaceWhere(entities.workspaceId, workspaceId, null)
-    ),
+    columns: {
+      id: true,
+      type: true,
+      profileId: true,
+      workspaceId: true,
+      title: true,
+    },
+    where: and(eq(entities.id, subjectId), entityReadVisibleWhere(ownerId)),
   });
-  if (subj) return subj.id;
+  const reach = subj
+    ? await subjectReachInSpace(database, {
+        entity: subj,
+        workspaceId,
+        userId: ownerId,
+      })
+    : "elsewhere";
+  if (subj && reach === "usable") return subj.id;
+  if (subj && reach === "private")
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: subjectKeptPrivate(subj.title),
+    });
   throw new TRPCError({
     code: "NOT_FOUND",
     message:

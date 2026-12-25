@@ -435,6 +435,34 @@ export function canonicalLifecycleOptionKey(
 }
 
 /**
+ * Does a move from `from` to `to` REOPEN a finished thing: out of a done or
+ * lost option, into one that is neither? An unknown or absent status is not
+ * finished. The one rule for every door that asks governance.
+ */
+export function reopensFinished(
+  decl: Pick<LifecycleDeclaration, "options">,
+  from: string | null | undefined,
+  to: string
+): boolean {
+  const settled = (key: string | null | undefined) => {
+    const category = findLifecycleOption(decl, key)?.category;
+    return !!category && TERMINAL_LIFECYCLE_CATEGORIES.includes(category);
+  };
+  return settled(from) && !settled(to);
+}
+
+/** What a reopening request says when it has no reason: "Reopens it: Paid → Draft." */
+export function reopensSentence(
+  decl: Pick<LifecycleDeclaration, "options">,
+  from: string | null | undefined,
+  to: string
+): string {
+  const name = (key: string | null | undefined) =>
+    findLifecycleOption(decl, key)?.label || key || "none";
+  return `Reopens it: ${name(from)} → ${name(to)}.`;
+}
+
+/**
  * What a move INTO `to` means for governance. `null` when `to` is not an
  * option of the lifecycle (the door refuses such a move before it gets here).
  */
