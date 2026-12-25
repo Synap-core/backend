@@ -17,6 +17,7 @@ import { START_RULE } from "../playbooks/start-rule.js";
 import {
   and,
   asc,
+  desc,
   eq,
   focusSessions,
   getDb,
@@ -39,10 +40,16 @@ import {
 import { collectPlaybookCriteria, readPlaybookParams } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { closedNotDoneRecordedSql } from "../focus-sessions/session-closed-as.js";
 import type {
   CriterionPlaybook,
   CriterionPlaybooks,
 } from "./goal-criterion-playbooks.js";
+import {
+  readClosedRuns,
+  standOfRecord,
+  type RecordStand,
+} from "./goal-record-runs.js";
 import type { TrackView } from "./tracks-service.js";
 
 const logger = createLogger({ module: "goal-next-steps" });
@@ -160,6 +167,12 @@ interface Startable {
     done: number;
     /** Taken by a session that is still open. */
     underWay: number;
+    /** An AI's run on it closed as not done, once: offered again, last. */
+    again: Array<GoalRecord & { reason: string }>;
+    /** Closed without being done, and not to be started again: why, in words. */
+    kept: string[];
+    /** How many closed without being done, named above or not. */
+    notDone: number;
   } | null;
 }
 
@@ -170,6 +183,8 @@ interface Movers {
   persons: string[];
   /** Every playbook had its turn: what is left is not another start. */
   spent: boolean;
+  /** The records closed without being done that no start is offered for. */
+  kept: string[];
 }
 
 /** `generate` is one model call: it runs, nobody works it. */
@@ -177,6 +192,21 @@ const runsItself = (s: Startable): boolean => s.row.executor === "generate";
 
 const recordSaid = (r: GoalRecord): string =>
   `${cut(r.title, 40)} (${r.id}${r.ended ? `, ${r.ended}` : ""})`;
+
+/** Why a record is not offered again, in words; `null` = nothing to say. */
+function keptSaid(r: GoalRecord, stand: RecordStand): string | null {
+  const why =
+    stand.state === "waits"
+      ? `its run waits for ${stand.for}`
+      : stand.state === "left_open"
+        ? `its run was closed with ${stand.checks} required ${stand.checks === 1 ? "check" : "checks"} open`
+        : stand.state === "ask"
+          ? stand.reason === null
+            ? "its run was closed without being done"
+            : `two runs on it were closed without being done, the last one saying "${cut(stand.reason)}": ask the person`
+          : null;
+  return why && `${recordSaid(r)}: ${why}`;
+}
 
 /** The record a start names: the goal's own, else its kind for the caller to fill. */
 function subjectOf(s: Startable): string | null {
@@ -299,7 +329,8 @@ async function moversOf(
       : read.playbooks
           .filter((p) => p.why === "suggested" && usable(p))
           .slice(0, 1);
-  if (offered.length === 0) return { start: [], persons, spent: false };
+  if (offered.length === 0)
+    return { start: [], persons, spent: false, kept: [] };
   const ids = offered.map((p) => p.id);
   const db = await getDb();
   const [rows, ran] = await Promise.all([
@@ -311,9 +342,11 @@ async function moversOf(
     ).findMany<Playbook>(playbooks, { where: inArray(playbooks.id, ids) }),
     db
       .select({
+        id: focusSessions.id,
         playbookId: focusSessions.playbookId,
         subjectId: focusSessions.subjectEntityId,
         status: focusSessions.status,
+        notDone: closedNotDoneRecordedSql(),
       })
       .from(focusSessions)
       .where(
@@ -327,8 +360,15 @@ async function moversOf(
             ? gte(focusSessions.createdAt, operationWeekStart(new Date()))
             : undefined
         )
-      ),
+      )
+      .orderBy(desc(focusSessions.createdAt), desc(focusSessions.id)),
   ]);
+  const onRecord = ran.filter((r) => r.status === "closed" && r.subjectId);
+  const closed = await readClosedRuns(
+    onRecord.map((r) => r.id),
+    new Set(onRecord.filter((r) => r.notDone).map((r) => r.id)),
+    reader.userId
+  );
   const byId = new Map(rows.map((r) => [r.id, r]));
   const all = (
     await Promise.all(
@@ -341,10 +381,35 @@ async function moversOf(
           kind && reader.recordsOf
             ? await reader.recordsOf(goal.id, kind)
             : null;
-        const taken = new Set(mine.map((r) => r.subjectId));
-        const done = new Set(
-          mine.filter((r) => r.status === "closed").map((r) => r.subjectId)
+        const taken = new Set(
+          mine.flatMap((r) => (r.subjectId ? [r.subjectId] : []))
         );
+        const openRecords = new Map(
+          (read?.records ?? []).flatMap((r) => (r.ended ? [] : [[r.id, r]]))
+        );
+        const allListed = openRecords.size === read?.open;
+        const again: Array<GoalRecord & { reason: string }> = [];
+        const kept: string[] = [];
+        const count = { done: 0, underWay: 0, notDone: 0 };
+        for (const id of read ? taken : []) {
+          const stand = standOfRecord(
+            mine
+              .filter((r) => r.subjectId === id)
+              .map((r) => closed.get(r.id) ?? null)
+          );
+          const record = openRecords.get(id);
+          if (stand.state === "under_way") count.underWay++;
+          // An end status is an answer too: a dropped lead is no work left.
+          else if (stand.state === "done" || (!record && allListed))
+            count.done++;
+          else {
+            count.notDone++;
+            if (record && stand.state === "again")
+              again.push({ ...record, reason: stand.reason });
+            const said = record && keptSaid(record, stand);
+            if (said) kept.push(said);
+          }
+        }
         return [
           {
             playbook,
@@ -355,8 +420,9 @@ async function moversOf(
               left:
                 read.open -
                 read.records.filter((r) => !r.ended && taken.has(r.id)).length,
-              done: done.size,
-              underWay: taken.size - done.size,
+              ...count,
+              again,
+              kept,
             },
           },
         ];
@@ -373,7 +439,7 @@ async function moversOf(
         .slice(i + 1)
         .some((l) => l.ran || onlyFinished(l) || (l.records?.left ?? 0) > 0);
     }
-    return s.ran && (s.records?.left ?? 0) === 0;
+    return s.ran && !begunWithRecords(s);
   };
   const left = all.filter((s, i) => !hadItsTurn(s, i));
   const lead =
@@ -382,12 +448,13 @@ async function moversOf(
     start: lead ? [lead, ...left.filter((s) => s !== lead)] : [],
     persons,
     spent: all.length > 0 && left.length === 0,
+    kept: all.flatMap((s) => s.records?.kept ?? []),
   };
 }
 
-/** Begun in this goal, and an open record still waits for it. */
+/** Begun in this goal, and an open record still waits for it, or once more. */
 const begunWithRecords = (s: Startable): boolean =>
-  s.ran && !!s.records && s.records.left > 0;
+  s.ran && !!s.records && s.records.left + s.records.again.length > 0;
 
 /**
  * The caller's own open sessions in a goal, each with who it waits for: THE
@@ -545,7 +612,7 @@ async function stepsOf(
       return `a person does this: ${m.persons.join(", ")}`;
     }
     if (m?.spent) {
-      return `${standing(r.c)}, and each playbook had its turn: grade it, or ask the person what is missing`;
+      return `${standing(r.c)}, and each playbook had its turn: grade it, or ask the person what is missing${m.kept.length > 0 ? `. Not done: ${m.kept.slice(0, RECORDS_NEXT).join("; ")}` : ""}`;
     }
     return standing(r.c);
   };
@@ -607,11 +674,19 @@ async function stepsOf(
       ...rest,
     };
   }
-  const { free = [], left = 0, done = 0, underWay = 0 } = first.records ?? {};
+  const {
+    free = [],
+    left = 0,
+    done = 0,
+    underWay = 0,
+    again = [],
+    kept = [],
+    notDone = 0,
+  } = first.records ?? {};
   // The goal's own record is in the call; any other is only listed.
   const exist = first.playbook.subjectId
     ? []
-    : free.filter((r, i) => !r.ended || i === 0);
+    : free.filter((r, i) => !r.ended || (i === 0 && again.length === 0));
   const listed = exist.slice(0, opts.nextOnly ? RECORDS_NEXT : RECORDS_GOAL);
   const unlisted =
     Math.max(exist.length, listed.length > 0 ? left : 0) - listed.length;
@@ -619,6 +694,13 @@ async function stepsOf(
   const offered = [
     ...listed.map(recordSaid),
     ...(unlisted > 0 ? [`${unlisted} more`] : []),
+    // Once more, and last: an AI's own close is no answer about the record.
+    ...again
+      .slice(0, RECORDS_NEXT)
+      .map(
+        (r) =>
+          `${left > 0 ? "after the others, " : ""}once more: ${recordSaid(r)}, its run was closed without being done, saying "${cut(r.reason)}"`
+      ),
   ];
   // Said beside the open ones: "each finished job has its invoice" was about
   // the one left out, and an AI called the open job the only one there was
@@ -627,16 +709,27 @@ async function stepsOf(
     ? 0
     : free.filter((r) => r.ended && !listed.includes(r)).length;
   const records =
-    offered.length > 0 && finished > 0
+    offered.length > 0
       ? [
           ...offered,
-          `not offered: at least ${finished} already finished; if the check is about finished ones, read them`,
+          ...kept.slice(0, RECORDS_NEXT).map((k) => `not offered: ${k}`),
+          ...(finished > 0
+            ? [
+                `not offered: at least ${finished} already finished; if the check is about finished ones, read them`,
+              ]
+            : []),
         ]
       : offered;
-  const total = done + underWay + left;
+  const total = done + underWay + notDone + left;
   const count =
-    left > 0 && total > 1
-      ? ` ${done} of ${total} done${underWay > 0 ? `, ${underWay} open` : ""}.`
+    (left > 0 && total > 1) || notDone > 0
+      ? ` ${[
+          `${done} of ${total} done`,
+          ...(underWay > 0 ? [`${underWay} open`] : []),
+          ...(notDone > 0
+            ? [`${notDone} closed without being done`, `${left} left`]
+            : []),
+        ].join(", ")}.`
       : "";
   // Three hundred leads are not one errand.
   const howMany = many

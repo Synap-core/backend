@@ -782,6 +782,183 @@ describe("a session in a goal", () => {
     expect(JSON.stringify(nextSteps)).not.toContain(win);
   });
 
+  describe("a record whose run was closed without being done", () => {
+    const REQUIRED = [
+      { key: "sourced", statement: "Sourced.", check: { kind: "judge" } },
+      { key: "chosen", statement: "Chosen.", check: { kind: "human" } },
+    ];
+    /** A closed run of "Qualify a lead"; `reason` = an AI closed it, not done. */
+    const closed = async (
+      trackId: string,
+      subjectId: string,
+      over: { reason?: string; pass?: string[]; ago?: number } = {}
+    ) => {
+      const id = await session(trackId, {
+        playbookId: qualify,
+        status: "closed",
+        subjectId,
+      });
+      await q(
+        `update focus_sessions set criteria = $2::jsonb, verification_report = $3::jsonb, closed_at = now() - interval '1 day', created_at = now() - ($4::int * interval '1 minute') where id = $1`,
+        [
+          id,
+          JSON.stringify(REQUIRED),
+          over.reason
+            ? JSON.stringify({
+                closedNotDone: {
+                  criteria: [{ key: "sourced" }],
+                  outcomes: [],
+                  owedByPerson: [],
+                  unreadMessages: [],
+                  reason: over.reason,
+                },
+              })
+            : null,
+          over.ago ?? 60,
+        ]
+      );
+      for (const key of over.pass ?? []) {
+        await q(
+          `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+           values ($1, $2, $3, $4, 1, 'pass', 'judge', 'model', '{}'::jsonb, now())`,
+          [randomUUID(), id, OWNER, key]
+        );
+      }
+      return id;
+    };
+    const leads = async (...titles: string[]) => {
+      const own = await project(
+        titles.map((title) => ({ kind: "lead" as const, title }))
+      );
+      const id = await goal({
+        projectId: own.id,
+        criteria: CHECKS.slice(0, 1),
+        template: await playbook(`T ${randomUUID()}`, {
+          scope: "project",
+          metadata: {
+            goal: { movedBy: { "leads-match": ["Qualify a lead"] } },
+          },
+        }),
+      });
+      return { id, ids: own.ids };
+    };
+    const steps = async (id: string) => (await read(id)).nextSteps!;
+
+    it("is not done: offered once more after the others, then the person is asked", async () => {
+      const { id, ids } = await leads("Tom", "Mira", "Hugo");
+      const [tom, mira, hugo] = ids;
+      await closed(id, tom!, { pass: ["sourced"] });
+      await closed(id, mira!, { reason: "No source found." });
+      const first = await steps(id);
+      expect(first.next).toContain(
+        "1 of 3 done, 1 closed without being done, 1 left."
+      );
+      expect(first.records).toEqual([
+        `Hugo (${hugo})`,
+        `after the others, once more: Mira (${mira}), its run was closed without being done, saying "No source found."`,
+      ]);
+
+      // Nobody is left but Mira: she is the start now, still only once.
+      await closed(id, hugo!, { pass: ["sourced"] });
+      const again = await steps(id);
+      expect(again.call?.arguments.templateId).toBe(qualify);
+      expect(again.records).toEqual([
+        `once more: Mira (${mira}), its run was closed without being done, saying "No source found."`,
+      ]);
+
+      await closed(id, mira!, { reason: "Still none.", ago: 5 });
+      const asked = await steps(id);
+      expect(asked.call).toBeUndefined();
+      expect(JSON.stringify(asked)).toContain(
+        "two runs on it were closed without being done, the last one saying"
+      );
+      expect(JSON.stringify(asked)).toContain("ask the person");
+    });
+
+    it("five of five closed with work open: none reads as done (trial run judge-1)", async () => {
+      const { id, ids } = await leads("A", "B", "C", "D", "E");
+      for (const lead of ids) await closed(id, lead, { reason: "Later." });
+      const all = await steps(id);
+      expect(all.next).toContain(
+        "0 of 5 done, 5 closed without being done, 0 left."
+      );
+      expect(all.records).toHaveLength(5);
+    });
+
+    it("what it left open passes since: done. A check only the person makes never keeps it open", async () => {
+      const { id, ids } = await leads("Tom", "Mira");
+      await closed(id, ids[0]!, { reason: "Later.", pass: ["sourced"] });
+      expect((await steps(id)).next).toContain("1 of 2 done.");
+    });
+
+    it("closed with checks open and no word from an AI: named, never offered by itself", async () => {
+      const { id, ids } = await leads("Tom", "Mira");
+      await closed(id, ids[0]!);
+      expect((await steps(id)).records).toEqual([
+        `Mira (${ids[1]})`,
+        `not offered: Tom (${ids[0]}): its run was closed with 1 required check open`,
+      ]);
+    });
+
+    it("waits for a yes the pod can see: said, and no try is spent", async () => {
+      const { id, ids } = await leads("Tom", "Mira");
+      const s = await closed(id, ids[0]!, { reason: "Waits for a yes." });
+      const request = randomUUID();
+      await q(
+        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, data, created_at) values ($1, $2, 'pending', 'update', 'entity', $3, $4, '{}'::jsonb, now())`,
+        [request, s, ids[0], OWNER]
+      );
+      expect((await steps(id)).records).toEqual([
+        `Mira (${ids[1]})`,
+        `not offered: Tom (${ids[0]}): its run waits for a yes to what it asked for`,
+      ]);
+      // Decided: the record is offered once more, its one try still there.
+      await q(`update proposals set status = 'approved' where id = $1`, [
+        request,
+      ]);
+      expect((await steps(id)).records?.[1]).toContain("once more: Tom");
+    });
+
+    it("a record in an end status is not offered again", async () => {
+      const { id, ids } = await leads("Tom", "Mira");
+      await closed(id, ids[0]!, { reason: "Dropped." });
+      await q(`update entities set status = 'dropped' where id = $1`, [ids[0]]);
+      const after = await steps(id);
+      expect(after.records).toEqual([`Mira (${ids[1]})`]);
+      expect(after.next).toContain("1 of 2 done.");
+    });
+
+    it("a key that may not read the session is told no reason, and no new start", async () => {
+      const { id, ids } = await leads("Tom", "Mira");
+      await closed(id, ids[0]!, { reason: "A private word." });
+      const part = (permissions: string[]) => ({
+        permissions,
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
+      });
+      const told = await runWithGrant(
+        {
+          scopes: [
+            part([
+              "track.read",
+              "project.read",
+              "playbook.read",
+              "entity.*.read",
+            ]),
+          ],
+          clientId: null,
+        } as KeyGrant,
+        () => read(id)
+      );
+      expect(told.nextSteps?.records).toEqual([
+        `Mira (${ids[1]})`,
+        `not offered: Tom (${ids[0]}): its run was closed without being done`,
+      ]);
+      expect(JSON.stringify(told)).not.toContain("private word");
+    });
+  });
+
   it("the records it offers never read as all there are", async () => {
     const own = await project([
       { kind: "deal", title: "Shop refit" },
