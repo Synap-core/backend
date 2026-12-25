@@ -560,6 +560,7 @@ describe("an AI post that leaves the pod", () => {
     await targetWithoutRecord();
     for (const text of ["5", "6", "7"]) await post(text);
     expect(await post("8")).toMatchObject({ reason: "rate_limited" });
-    expect(await requests()).toHaveLength(3);
+    // Each post is a request of its own, never a new text for the last one.
+    expect((await requests()).map((r) => r.data.body)).toEqual(["5", "6", "7"]);
   });
 });

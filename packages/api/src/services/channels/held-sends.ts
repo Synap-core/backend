@@ -17,7 +17,7 @@
  * And a send the person made OUTSIDE the pod (straight from LinkedIn) closes
  * the drafts it replaces (`withdrawDraftsSentOutside`, contract E).
  *
- * Four things hold:
+ * Five things hold:
  *   - `not_connected` (above). Every other refusal is what it was: a failed
  *     READ (LinkedIn down) files as before and is checked again at dispatch;
  *     an unknown reach is never "not connected".
@@ -33,6 +33,9 @@
  *   - `no_connection`: no account is connected to send it from. The draft is
  *     kept; nothing releases it: once an account is connected the person
  *     approves it, and that approval looks for the account again.
+ *   - `choose_account`: several accounts are connected and none was named, or
+ *     the named one is gone. The person says which; asking again with that
+ *     account replaces this request. An approval never picks one.
  *   - `linkedin_limit`: the sending LinkedIn account used today's limit, or
  *     LinkedIn paused it for the day (`linkedin-account-limits.ts`). Held
  *     until `until` (the next UTC midnight): from then it reads as not held
@@ -67,7 +70,11 @@ const SEND_TYPE = "messaging.external.send";
 /** Why a pending send cannot go out yet, on `proposals.data.held`. */
 export interface HeldSend {
   errorClass:
-    "not_connected" | "missing_field" | "no_connection" | "linkedin_limit";
+    | "not_connected"
+    | "missing_field"
+    | "no_connection"
+    | "choose_account"
+    | "linkedin_limit";
   /** `missing_field` only: what is missing (`ChannelSendRefusal.missing`). */
   missing?: "profile" | "provider_id";
   /** The sentence that names the next step ("Ask to connect first."). */
@@ -83,7 +90,10 @@ export function heldSend(
   reason: string,
   now: Date = new Date(),
   errorClass:
-    "not_connected" | "missing_field" | "no_connection" = "not_connected",
+    | "not_connected"
+    | "missing_field"
+    | "no_connection"
+    | "choose_account" = "not_connected",
   missing?: "profile" | "provider_id"
 ): HeldSend {
   return {
@@ -104,6 +114,22 @@ export function noAccountToSendFrom(
 ): string {
   const tool = provider ? `${humanizeToken(provider)} ` : "";
   return `No ${tool}account is connected to send this from, so it was not sent. Accounts are connected in Sources.`;
+}
+
+/**
+ * Why a message waits for the person to say which account it goes out from.
+ * `gone` = the account it named is no longer connected.
+ */
+export function chooseAccountToSendFrom(
+  provider: string | null | undefined,
+  names: readonly string[],
+  gone: boolean
+): string {
+  const tool = provider ? `${humanizeToken(provider)} ` : "";
+  const list = names.join(", ");
+  return gone
+    ? `The ${tool}account this was to go out from is no longer connected, so it was not sent. Connected now: ${list}. Say which one to send it from.`
+    : `Several ${tool}accounts are connected (${list}), so it was not sent. Say which one to send it from.`;
 }
 
 /**
@@ -132,7 +158,9 @@ export function readHeld(
     }
     return {
       errorClass:
-        h.errorClass === "no_connection" ? "no_connection" : "not_connected",
+        h.errorClass === "no_connection" || h.errorClass === "choose_account"
+          ? h.errorClass
+          : "not_connected",
       reason: h.reason,
       at: h.at,
     };

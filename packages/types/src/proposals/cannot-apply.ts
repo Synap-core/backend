@@ -10,7 +10,7 @@
  *     (`not_connected`), no LinkedIn profile on file (`missing_field`), no
  *     LinkedIn id for the profile on file (`missing_field` with `missing:
  *     "provider_id"`), no account connected to send from (`no_connection`),
- *     or the LinkedIn account's day is used up
+ *     several with none chosen (`choose_account`), or the LinkedIn account's day is used up
  *     (`linkedin_limit`, until `until`). The pod re-reads the reach at every
  *     approval and releases a hold when they connect; a fixed record is read
  *     by the next approval (no release of its own).
@@ -35,6 +35,7 @@ export const CANNOT_APPLY_YET_REASONS = [
   "no_profile",
   "no_provider_id",
   "no_account",
+  "choose_account",
   "daily_limit",
   "needs_setup",
 ] as const;
@@ -64,6 +65,7 @@ const HELD_REASON: Readonly<Record<string, CannotApplyYetReason>> = {
   not_connected: "not_connected",
   missing_field: "no_profile",
   no_connection: "no_account",
+  choose_account: "choose_account",
   linkedin_limit: "daily_limit",
 };
 

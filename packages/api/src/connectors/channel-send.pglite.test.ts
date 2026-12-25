@@ -1061,16 +1061,23 @@ describe("security review (lane D)", () => {
     expect(String(out.error)).toMatch(/grant does not allow/);
   });
 
-  it("two connected accounts on the tool and none named: refused at the draft", async () => {
+  it("two connected accounts on the tool and none named: the request asks which one", async () => {
     await q(
       `insert into messaging_accounts (id, user_id, provider, external_id, display_name, status, created_at, updated_at)
        values ($1,$2,'linkedin','acc-linkedin-2','Second','connected',now(),now())`,
       [randomUUID(), OWNER]
     );
-    await expect(
-      appSendsTo(PERSON, crmApp, { provider: "linkedin" })
-    ).rejects.toThrow(/several connected accounts/);
-    expect((await q(`select 1 from proposals`)).rows).toHaveLength(0);
+    expect(
+      await appSendsTo(PERSON, crmApp, { provider: "linkedin" })
+    ).toMatchObject({
+      success: false,
+      proposed: true,
+      held: {
+        errorClass: "choose_account",
+        reason: expect.stringContaining("Second"),
+      },
+    });
+    expect((await q(`select 1 from proposals`)).rows).toHaveLength(1);
   });
 
   it("LinkedIn: an unknown network distance is not a connection (held at filing, and at dispatch)", async () => {

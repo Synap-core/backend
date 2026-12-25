@@ -57,6 +57,7 @@ vi.mock("@synap/database", async (importOriginal) => {
                 : [];
             return {
               limit: async () => rows,
+              orderBy: () => ({ limit: async () => rows }),
               then: (resolve: (v: unknown) => unknown) => resolve(rows),
             };
           },
@@ -72,10 +73,16 @@ vi.mock("./index.js", async (importOriginal) => ({
 }));
 
 vi.mock("../services/capabilities/gate-capability-execution.js", () => ({
-  gateCapabilityExecution: async () => ({
-    decision: "deny",
-    reason: "This capability is installed but not yet enabled.",
-  }),
+  // As the real gate: only an unapproved row is refused as not enabled.
+  gateCapabilityExecution: async (input: {
+    tool?: { approved: boolean | null };
+  }) =>
+    input.tool?.approved === null
+      ? { decision: "propose", proposalType: "capability.run", data: {} }
+      : {
+          decision: "deny",
+          reason: "This capability is installed but not yet enabled.",
+        },
 }));
 
 vi.mock("../services/capabilities/capability-registry.js", () => ({
@@ -164,13 +171,17 @@ describe("sendExternalMessage — agent send on a not-enabled messaging capabili
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it("NO messaging tool row → says there is nothing to enable, files nothing, nothing sent", async () => {
+  it("NO messaging tool row → there is nothing to enable: the reply is a request, nothing sent", async () => {
     seededMessaging = [];
-    const out = await sendExternalMessage(SEND);
-    expect(out.success).toBe(false);
-    expect(out.error).toMatch(/has no installed capability/);
+    const out = await sendExternalMessage({ ...SEND, accountId: "acc-b" });
+    expect(out).toMatchObject({ success: false, proposed: true });
     expect(out.enableProposal).toBeUndefined();
-    expect(inserted).toHaveLength(0);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      proposalType: "messaging.external.send",
+      targetId: "t-1",
+      data: { body: "hi", accountId: "acc-b" },
+    });
     expect(sendMessage).not.toHaveBeenCalled();
   });
 });

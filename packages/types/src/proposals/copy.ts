@@ -65,6 +65,8 @@ export const en = {
     "LinkedIn gave no id for the profile on file. Check the LinkedIn URL on this person’s record, then approve the message.",
   "proposals.cannotApplyYet.no_account":
     "No account is connected to send this from, so it was not sent. It is kept here to approve later. Accounts are connected in Sources.",
+  "proposals.cannotApplyYet.choose_account":
+    "It does not say which of your connected accounts to send this from. Say which one, and the request is made again for that account.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -242,6 +244,8 @@ export const fr: Catalog<typeof en> = {
     "LinkedIn n’a donné aucun identifiant pour le profil enregistré. Vérifiez l’URL LinkedIn sur la fiche de cette personne, puis approuvez le message.",
   "proposals.cannotApplyYet.no_account":
     "Aucun compte n’est connecté pour envoyer ce message : il n’est pas parti. Il est gardé ici pour être approuvé plus tard. Les comptes se connectent dans Sources.",
+  "proposals.cannotApplyYet.choose_account":
+    "Le message ne dit pas depuis lequel de vos comptes connectés l’envoyer. Dites lequel, et la demande sera refaite pour ce compte.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":

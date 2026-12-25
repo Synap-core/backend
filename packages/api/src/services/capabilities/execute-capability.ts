@@ -49,6 +49,7 @@ import {
   knowledgeRepository,
   capabilityRunReceipts,
   getWorkspaceMembership,
+  proposals,
 } from "@synap/database";
 import { randomUUID } from "crypto";
 import {
@@ -175,6 +176,7 @@ import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
 import type { IntentRequestRecord } from "./intent-actions.js";
 import type { HeldSend } from "../channels/held-sends.js";
 import { isFailureErrorClass } from "@synap-core/types/failures";
+import { isUuid } from "@synap-core/types/property-render";
 import { describeIntentRun } from "./intent-input.js";
 import { resolveEntityVerbRunSubject } from "./capability-run-subject.js";
 import {
@@ -297,6 +299,8 @@ export type ExecuteCapabilityResult =
        * approval `deny` above, so it says `connect`, never `enable`.
        */
       enable?: CapabilityNextAction;
+      /** A self-gated verb's refusal: the enable request it filed, as a deny's. */
+      enableProposal?: CapabilityEnableOffer;
       /**
        * ARGUMENT moment: the call did not match the verb's DECLARED schema, so
        * nothing was proposed and nothing ran. Structured on purpose — a generic
@@ -1204,6 +1208,9 @@ export async function executeCapability(input: {
     };
   }
 
+  // No person is at this call: a refusal must be the answer, not a run.
+  const unattended = !!(input.agentUserId || input.automationRun);
+
   // decision === "run" → execute through the SINGLE post-gate runner (shared with
   // the capability.run proposal replay), so the door and an approved proposal can
   // never diverge on kind-routing. Stamp `ackState: "applied"` on a successful run
@@ -1242,7 +1249,7 @@ export async function executeCapability(input: {
       readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
     });
     return (
-      notDoneAnswer(skillRow, once, input.agentUserId) ??
+      (await notDoneAnswer(skillRow, once, unattended)) ??
       attachConnectBlock(once, skillRow, userId, {
         workspaceId,
         verbId: verbId ?? null,
@@ -1287,7 +1294,7 @@ export async function executeCapability(input: {
     });
   }
 
-  const notDone = notDoneAnswer(skillRow, ran, input.agentUserId);
+  const notDone = await notDoneAnswer(skillRow, ran, unattended);
   if (notDone) return notDone;
 
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
@@ -1382,24 +1389,43 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
 /**
  * A run this door let through that did not go out: its verb was still asked
  * for further down (a self-gated send, a provider call its own gate reviews),
- * or an assistant's send was refused by the send door. The answer is the
+ * or a send nobody watches (an assistant's, an automation's) was refused by
+ * the send door. The answer is the
  * request with its link, or the refusal, never "applied". The same for a second
  * call with the same idempotency key, which replays the stored answer.
  */
-function notDoneAnswer(
-  skillRow: Parameters<typeof isSelfGatedBuiltin>[0] &
+async function notDoneAnswer(
+  skillRow: { id: string } & Parameters<typeof isSelfGatedBuiltin>[0] &
     Parameters<typeof capabilityVerbHasExternalEffect>[0],
   ran: { kind: string; result?: unknown },
-  agentUserId: string | null | undefined
-): ExecuteCapabilityResult | null {
+  unattended: boolean
+): Promise<ExecuteCapabilityResult | null> {
   if (ran.kind !== "run") return null;
-  const selfGated = isSelfGatedBuiltin(skillRow);
-  const filed =
-    selfGated || capabilityVerbHasExternalEffect(skillRow)
-      ? filedRequest(ran.result)
-      : null;
-  if (filed) return filed;
-  return selfGated && agentUserId ? refusedBySelfGate(ran.result) : null;
+  if (isSelfGatedBuiltin(skillRow)) {
+    return (
+      filedRequest(ran.result) ??
+      (unattended ? refusedBySelfGate(ran.result) : null)
+    );
+  }
+  if (!capabilityVerbHasExternalEffect(skillRow)) return null;
+  const filed = filedRequest(ran.result);
+  if (filed?.kind !== "proposed" || !isUuid(filed.proposalId)) return null;
+  // This result can be a service's own answer, which may only look like a
+  // request: it is one only when this pod holds it.
+  try {
+    const [row] = await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(eq(proposals.id, filed.proposalId))
+      .limit(1);
+    return row ? filed : null;
+  } catch (err) {
+    logger.warn(
+      { err, skillId: skillRow.id },
+      "could not check the request a run names; its own answer is returned"
+    );
+    return null;
+  }
 }
 
 /**
@@ -1414,6 +1440,7 @@ function refusedBySelfGate(
     success?: unknown;
     error?: unknown;
     errorClass?: unknown;
+    enableProposal?: CapabilityEnableOffer;
   };
   if (r.success !== false) return null;
   return {
@@ -1426,6 +1453,7 @@ function refusedBySelfGate(
       typeof r.error === "string"
         ? r.error
         : "Nothing was done, and the reason was not given.",
+    ...(r.enableProposal ? { enableProposal: r.enableProposal } : {}),
   };
 }
 
