@@ -24,12 +24,17 @@ const GOALS_NAMED = 24;
 
 export interface AskCouldStart {
   howTo: string;
+  /** The record named in the question, when the playbooks are made for it. */
+  subjectEntityId?: string;
   fits?: Array<StartableRow & { start: string }>;
   goals?: string[];
 }
 
 const HOW_TO =
   "The person wants something done or true, not only an answer? Start the ready one that fits: work they asked for now, a goal after their yes. match_playbooks with their words lists all of them. None fits: say so.";
+
+const HOW_TO_RECORD =
+  "Made for the record you found. When one does what the person asks, or settles their question better than what the pod holds now, start it in this turn, with subjectEntityId: opening it changes nothing by itself, and its steps bring the person what is theirs to decide. Do not offer it and wait. None fits: just answer.";
 
 export async function askCouldStart(p: {
   query: string;
@@ -51,6 +56,7 @@ export async function askCouldStart(p: {
         s.title.trim().length > 2 &&
         asked.includes(s.title.trim().toLowerCase())
     );
+    let made = false;
     if (record) {
       const { workspaceId } = await resolveEntityWorkspaceId(
         p.userId,
@@ -68,6 +74,7 @@ export async function askCouldStart(p: {
           { workspaceId, entityId: record.id }
         );
         ids.push(...rows.map((r) => r.id));
+        made = rows.length > 0;
       }
     }
 
@@ -77,7 +84,8 @@ export async function askCouldStart(p: {
       .slice(0, FITS_LISTED);
     if (fits.length > 0) {
       return {
-        howTo: HOW_TO,
+        howTo: made ? HOW_TO_RECORD : HOW_TO,
+        ...(made ? { subjectEntityId: record!.id } : {}),
         fits: fits.map((t) => ({
           ...startableRow(t),
           start:

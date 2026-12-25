@@ -65,6 +65,7 @@ describe("askCouldStart", () => {
         start: "synap_start_track playbookId",
       },
     ]);
+    expect(said).not.toHaveProperty("subjectEntityId");
   });
 
   it("a record named in the question: the playbook made for its role", async () => {
@@ -75,6 +76,7 @@ describe("askCouldStart", () => {
     expect(said?.fits?.map((f) => [f.name, f.start])).toEqual([
       ["Qualify a lead", "synap_start_session templateId"],
     ]);
+    expect(said?.subjectEntityId).toBe("e1");
     expect(h.asked).toEqual([{ workspaceId: "ws-1", entityId: "e1" }]);
   });
 
