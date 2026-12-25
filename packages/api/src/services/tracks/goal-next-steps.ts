@@ -13,6 +13,7 @@
  * the caller's own floor. Words only: a start is `synap_start_session`, with
  * its own checks and approval. A check a person proves is never the next move.
  */
+import { startAnswers } from "../playbooks/fill-run-params.js";
 import { START_RULE } from "../playbooks/start-rule.js";
 import {
   and,
@@ -36,7 +37,11 @@ import {
   trackStatusCategory,
   type GoalCriterionView,
 } from "@synap-core/types/units";
-import { collectPlaybookCriteria, readPlaybookParams } from "@synap/playbooks";
+import {
+  collectPlaybookCriteria,
+  fillParamsFromSubject,
+  readPlaybookParams,
+} from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import type {
@@ -117,6 +122,8 @@ export interface GoalRecords {
   open: number;
   /** The open ones first; not all of them in a large set. */
   records: GoalRecord[];
+  /** The kind cannot be listed: none here does not mean none exists. */
+  unknown?: true;
 }
 
 /** A record a playbook can be started on. */
@@ -160,7 +167,15 @@ interface Startable {
     done: number;
     /** Taken by a session that is still open. */
     underWay: number;
+    /** None of its kind in the project, as far as the caller can see. */
+    none: boolean;
   } | null;
+  /**
+   * The project has no record it could start on, and the start's own rule
+   * (`startAnswers`) refuses one without: a record comes first. `false` with
+   * no record: it starts without one.
+   */
+  needsRecord: boolean;
 }
 
 /** What moves one check: what the caller can start, and what it cannot. */
@@ -178,12 +193,27 @@ const runsItself = (s: Startable): boolean => s.row.executor === "generate";
 const recordSaid = (r: GoalRecord): string =>
   `${cut(r.title, 40)} (${r.id}${r.ended ? `, ${r.ended}` : ""})`;
 
+/** Nothing of its kind is in the project, open or finished. */
+const noRecord = (s: Startable): boolean =>
+  !s.playbook.subjectId && !!s.records && s.records.none && !!s.playbook.record;
+
 /** The record a start names: the goal's own, else its kind for the caller to fill. */
 function subjectOf(s: Startable): string | null {
-  return (
-    s.playbook.subjectId ??
-    (s.playbook.record ? `<id of one ${s.playbook.record.kind}>` : null)
-  );
+  if (s.playbook.subjectId) return s.playbook.subjectId;
+  const kind = s.playbook.record?.kind;
+  if (!kind) return null;
+  if (!noRecord(s)) return `<id of one ${kind}>`;
+  return s.needsRecord ? `<id of the ${kind} you made first>` : null;
+}
+
+/** What to do first when a start would be refused for want of a record. */
+function recordFirst(s: Startable): string {
+  if (!noRecord(s) || !s.needsRecord) return "";
+  const { kind, role } = s.playbook.record!;
+  const make = role
+    ? `make it from what the person told you and give it the role "${kind}" (synap_create_entity, then synap_attach_facet)`
+    : `make it from what the person told you (synap_create_entity, profileSlug "${kind}")`;
+  return ` FIRST: you see no ${kind} in this project, and this playbook starts on one. Use one that fits from elsewhere in the pod, else ${make}; then start on it.`;
 }
 
 /**
@@ -194,7 +224,11 @@ function named(s: Startable, saidIds: Set<string>): string {
   if (saidIds.has(s.playbook.id)) return `"${s.playbook.name}" (ids above)`;
   saidIds.add(s.playbook.id);
   const subject = subjectOf(s);
-  return `"${s.playbook.name}" (templateId ${s.playbook.id}${subject ? `, subjectEntityId ${subject}` : ""})`;
+  const first =
+    noRecord(s) && s.needsRecord
+      ? `; no ${s.playbook.record!.kind} here yet`
+      : "";
+  return `"${s.playbook.name}" (templateId ${s.playbook.id}${subject ? `, subjectEntityId ${subject}` : ""}${first})`;
 }
 
 function callOf(
@@ -212,18 +246,23 @@ function callOf(
     const subject = subjectOf(start);
     const kind = start.playbook.record?.kind;
     if (subject) args.subjectEntityId = subject;
-    const asked = readPlaybookParams(start.row.params).filter(
+    const declared = readPlaybookParams(start.row.params);
+    const asked = declared.filter(
       (p) => p.required && p.default === undefined && !p.from
     );
+    // The answers the start itself takes from the record.
+    const ofRecord = fillParamsFromSubject(
+      declared,
+      undefined,
+      subject ? { id: subject, title: null, kinds: kind ? [kind] : [] } : null
+    ).values;
     if (asked.length > 0) {
       args.params = Object.fromEntries(
         // The param that IS the record ("lead" of a lead's playbook) takes its
         // id: left to fill, two AIs wrote the lead's name and were refused.
         asked.map((p) => [
           p.name,
-          subject && p.type === "entity" && p.name === kind
-            ? subject
-            : `<${cut(p.label ?? p.name, 60)}>`,
+          ofRecord[p.name] ?? `<${cut(p.label ?? p.name, 60)}>`,
         ])
       );
     }
@@ -350,7 +389,21 @@ async function moversOf(
             playbook,
             row,
             ran: mine.length > 0,
+            needsRecord:
+              !!read &&
+              (
+                await startAnswers({
+                  declared: readPlaybookParams(row.params),
+                  supplied: undefined,
+                  subjectId: null,
+                  userId: reader.userId,
+                  workspaceId: playbook.workspaceId,
+                  database: db,
+                })
+              ).missing.some((p) => p.type === "entity"),
             records: read && {
+              none:
+                !read.unknown && read.open === 0 && read.records.length === 0,
               free: read.records.filter((r) => !taken.has(r.id)),
               left:
                 read.open -
@@ -653,7 +706,7 @@ async function stepsOf(
     : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${offered.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
   const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
-    next: `${head} the playbook "${first.playbook.name}"${guess}.${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
+    next: `${head} the playbook "${first.playbook.name}"${guess}.${recordFirst(first)}${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
     call: callOf(goal.id, keysOf(first), first),
     ...(records.length > 0 ? { records } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),

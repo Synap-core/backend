@@ -135,7 +135,7 @@ import {
   unfilledPlaceholderRefusal,
   unfilledPlaceholders,
 } from "./param-slots.js";
-import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { startAnswers } from "../playbooks/fill-run-params.js";
 import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
 import { dispatchOwed } from "@synap/events";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
@@ -1295,8 +1295,8 @@ export async function createFocusSession(
   }
 
   // What the subject answers is never asked, of an agent or of a person.
-  const playbookFill = playbook
-    ? await fillRunParams({
+  const answers = playbook
+    ? await startAnswers({
         declared: readPlaybookParams(playbook.params),
         supplied: params.params,
         subjectId: subjectEntityId,
@@ -1305,6 +1305,7 @@ export async function createFocusSession(
         database: db,
       })
     : null;
+  const playbookFill = answers?.fill ?? null;
 
   // E3 (founder, 2026-10-27): a required param of the playbook an AGENT
   // started this session from, left unanswered, goes back to that agent before
@@ -1313,13 +1314,10 @@ export async function createFocusSession(
   // not the agent's to supply (they are the person's answers on their own
   // goal, and `startStageSession` takes none), so they still owe.
   if (agentUserId && playbook) {
-    const { missingRequired } = validatePlaybookParams(
-      readPlaybookParams(playbook.params),
-      playbookFill?.values
-    );
-    if (missingRequired.length > 0) {
+    const missing = answers?.missing ?? [];
+    if (missing.length > 0) {
       throw Object.assign(
-        new Error(missingParamsRefusal(missingRequired, playbook.name)),
+        new Error(missingParamsRefusal(missing, playbook.name)),
         { code: "BAD_REQUEST" }
       );
     }

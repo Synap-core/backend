@@ -367,11 +367,13 @@ describe("reading an open goal names its next step", () => {
     // A playbook that declares no check: the start must, or it is refused.
     expect(nextSteps?.call?.arguments.criteria).toHaveLength(1);
     expect(nextSteps?.orElse).toEqual([
-      `"Qualify a lead" (templateId ${qualify}, subjectEntityId <id of one lead>)`,
+      // The project has no lead, and this one is refused without: said.
+      `"Qualify a lead" (templateId ${qualify}, subjectEntityId <id of the lead you made first>; no lead here yet)`,
     ]);
     expect(nextSteps?.later).toHaveLength(4);
     expect(nextSteps?.later?.[0]).toContain(
-      `"Win a deal" (templateId ${win}, subjectEntityId <id of one deal>)`
+      // It asks for no deal, so none is asked for.
+      `"Win a deal" (templateId ${win})`
     );
   });
 
@@ -652,8 +654,9 @@ describe("a session in a goal", () => {
     expect(steps?.next).toContain('the playbook "Qualify a lead"');
     expect(steps?.call?.arguments).toMatchObject({
       templateId: qualify,
-      subjectEntityId: "<id of one lead>",
+      subjectEntityId: "<id of the lead you made first>",
     });
+    expect(steps?.next).toContain("FIRST: you see no lead in this project");
   });
 
   it("names the next lead with its call, until every open one was worked", async () => {

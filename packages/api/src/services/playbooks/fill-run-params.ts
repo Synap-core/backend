@@ -84,3 +84,20 @@ export async function fillRunParams(input: {
     subjectTitle: row?.title ?? null,
   };
 }
+
+/**
+ * What an AGENT's start of a playbook still owes: the answers, filled from the
+ * record, and the required ones nobody gave. ONE rule for the door that refuses
+ * such a start (`createFocusSession`) and for the next step of a goal, which
+ * offers only a start that door takes (`tracks/goal-next-steps.ts`).
+ */
+export async function startAnswers(
+  input: Parameters<typeof fillRunParams>[0]
+): Promise<{ fill: RunParamFill; missing: PlaybookParam[] }> {
+  const fill = await fillRunParams(input);
+  return {
+    fill,
+    missing: validatePlaybookParams(input.declared, fill.values)
+      .missingRequired,
+  };
+}
