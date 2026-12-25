@@ -154,6 +154,7 @@ import {
 } from "../relation-reactions.js";
 import { reactionEnabledStates } from "../reaction-rule-rows.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -401,6 +402,9 @@ beforeEach(async () => {
   resetReactionEffectsForTests();
   registerReactionSource(relationReactionSource);
   registerReactionEffect(rollUpReactionEffect);
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   await declare(POST, CAMPAIGN, null);
   await declare(CAMPAIGN, SERIES, null);
 });

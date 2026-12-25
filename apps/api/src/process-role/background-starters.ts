@@ -436,9 +436,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
-      // A proposal's decision, owed by its move: its bell rows are actioned
-      // and the channel it came from is told.
-      api.registerProposalSettleReactor();
+      // (A proposal's decision settling its bell rows and telling its room,
+      // the proposals a move made moot retired, and an import run whose every
+      // proposal was declined closed are built-in rules now,
+      // `builtin:decided-proposal-settles`, `builtin:moot-proposals-retire`,
+      // `builtin:declined-import-run-closes`, their effects registered with
+      // the reactions' effects: W1 S2.)
       // Same seam for session dependencies: the close door emits
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
@@ -469,13 +472,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
-      // Every transition, from every writer (a person, an agent, an automation,
-      // a hold resume, a reaction): the undecided proposals the move made moot
-      // are retired with their reason (`retire-satisfied-reactor.ts`).
-      api.registerRetireSatisfiedProposalsReactor();
-      // A proposal's move that leaves an import run with every proposal
-      // declined closes that run at once (`import-run-declined-reactor.ts`).
-      api.registerImportRunDeclinedReactor();
       // A fact that changes a needs-you row: one projection job (off unless
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();

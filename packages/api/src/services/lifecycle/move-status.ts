@@ -628,7 +628,7 @@ export async function moveStatus(
     // Owed in the move's transaction; a failed delivery stays owed (sweeper).
     // The pending proposals this move made stale (any actor's move, F16) are
     // retired by the one transition reactor this delivery runs
-    // (`services/proposals/retire-satisfied-reactor.ts`), as for every
+    // (`services/reactions/retire-moot-effect.ts`), as for every
     // writer's move: a failure there never fails the move.
     await dispatchLifecycleTransition(result.transition.transitionId);
   }

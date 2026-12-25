@@ -576,7 +576,6 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
-export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -609,10 +608,6 @@ export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-un
 // rule now);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
-export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
-// An import run whose every proposal was declined closes on the decision
-// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
-export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
 // the pod's own sweep, run from its owed delivery (record-observation.ts).
 export { registerObservationReactors } from "./services/observations/record-observation.js";
