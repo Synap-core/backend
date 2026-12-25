@@ -135,6 +135,10 @@ import {
 } from "../services/focus-sessions/list-session-answers.js";
 import { listOwedSlots } from "../services/focus-sessions/owed-outputs.js";
 import { readSessionDocument } from "../services/session-document/upsert-section.js";
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../services/session-document/label.js";
 
 import {
   expectedOutputWireSchema,
@@ -3538,6 +3542,12 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (isReservedOutputLabel(input.expectedLabel)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
+        });
+      }
       // Owner floor — the same predicate `get`/`update`/`outputs` use.
       const session = await db.query.focusSessions.findFirst({
         where: and(
