@@ -631,12 +631,16 @@ function isOwnAgentPrincipal(
   );
 }
 
-/** The agent the caller's KEY proves; none under an outside end-user. */
+/**
+ * The agent the caller's KEY proves, or the one the pod signed for this turn of
+ * the AI service; none under an outside end-user.
+ */
 export function provenAgentOf(c: {
   get: (k: string) => unknown;
 }): string | null {
   const agentUserId = c.get("agentUserId") as string | undefined;
-  return agentUserId && !c.get("externalUserId") ? agentUserId : null;
+  if (c.get("externalUserId")) return null;
+  return agentUserId ?? getDelegatedTurnAgent()?.agentUserId ?? null;
 }
 
 /**

@@ -57,6 +57,7 @@ import {
   playbookRuns,
   drizzleSql,
   liveRunStatusWhere,
+  ownerAndActor,
   getRequestGrant,
   getRequestApiKeyId,
   getRequestClientKey,
@@ -180,7 +181,10 @@ import {
   SESSION_ARTIFACT_KINDS,
 } from "../../../services/focus-sessions/record-session-artifact.js";
 import { isOutputRefVisible } from "../../../services/focus-sessions/assert-output-ref-visible.js";
-import { mayWriteInSession } from "../../../services/focus-sessions/may-write-in-session.js";
+import {
+  mayWriteInSession,
+  type WritableSession,
+} from "../../../services/focus-sessions/may-write-in-session.js";
 import { sessionTargetsSchema } from "../../../services/focus-sessions/session-targets-wire.js";
 import type { FollowOutcome } from "../../../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../../../services/focus-sessions/stage-subject-status.js";
@@ -1150,6 +1154,28 @@ async function subjectFromQuery(c: {
 /** `GET /focus-sessions/owed`'s page: 1–200 slots, default 50 (tRPC `owed`). */
 const OWED_DOOR_DEFAULT_LIMIT = 50;
 const OWED_DOOR_MAX_LIMIT = 200;
+
+/**
+ * May this request put something into the session: a key that may name its
+ * owner, or `mayWriteInSession`. A seat in the session's space is not enough.
+ */
+async function takesPart(
+  c: { get: (k: string) => unknown },
+  session: WritableSession,
+  userId: string
+): Promise<boolean> {
+  return (
+    mayActAsUser(c, session.userId) ||
+    mayWriteInSession(session, { userId, agentUserId: provenAgentOf(c) })
+  );
+}
+
+/**
+ * The AI service reporting on a turn it ran (what the turn used, how it
+ * ended): its own key, whoever the turn was for.
+ */
+const isAiService = (c: { get: (k: string) => unknown }): boolean =>
+  c.get("keyType") === "is_internal";
 
 export function registerFocusSessionsRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -4829,6 +4855,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       await createLinks([
         {
@@ -4888,12 +4916,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       const { ensureSessionChannel } =
         await import("../../../services/focus-sessions/ensure-session-channel.js");
       const channelId = await ensureSessionChannel({
         sessionId: session.id,
-        userId: acting.userId,
+        // The room is the session's person's, whoever asks for it: its maker
+        // is seated in it, and a seat reads the session.
+        userId: (await ownerAndActor(db, session.userId)).ownerId,
         workspaceId: session.workspaceId,
         goal: session.goal,
       });
@@ -5885,13 +5917,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A seat in the space is not a part in the work: its owner (or a key that
       // may name them), an agent it was handed to, a person seated in its room.
       const forOwner = mayActAsUser(c, session.userId);
-      if (
-        !forOwner &&
-        !(await mayWriteInSession(session, {
-          userId: acting.userId,
-          agentUserId: provenAgentOf(c),
-        }))
-      ) {
+      if (!forOwner && !(await takesPart(c, session, acting.userId))) {
         return c.json({ error: `Focus session ${id} not found` }, 404);
       }
 
@@ -6012,6 +6038,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${sessionId} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${sessionId} not found` }, 404);
 
       // Find the running playbook_run for this session.
       const [run] = await db

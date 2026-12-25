@@ -418,3 +418,142 @@ describe("attaching an output to a session", () => {
     expect(await outputsOf(id)).not.toEqual([]);
   });
 });
+
+describe("the other doors onto somebody's session", () => {
+  const send = async (
+    path: string,
+    body: unknown,
+    userId: string,
+    key: Record<string, unknown> = {}
+  ) => {
+    const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    app.use("*", async (c, next) => {
+      c.set("userId", userId);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      for (const [k, v] of Object.entries(key)) c.set(k as never, v as never);
+      await next();
+    });
+    registerFocusSessionsRoutes(app);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  /** As the pod sets a signed turn of the AI service: no stored key. */
+  const AI_SERVICE = { keyType: "is_internal" };
+  const used = { capabilityKind: "tool", capabilityId: "clock" };
+  const failed = { outcome: "failed", reason: "turn_error" };
+  const usedBy = (id: string) =>
+    q(`select id from links where from_id = $1 and link_type = 'used'`, [id]);
+  /** A session that has no room yet. */
+  const roomless = async (owner: string) => {
+    const id = await session(owner);
+    await q(`update focus_sessions set channel_id = null where id = $1`, [id]);
+    return id;
+  };
+  const peopleOf = (id: string) =>
+    q(
+      `select m.member_id, m.role from channel_members m join focus_sessions s on s.channel_id = m.channel_id
+       where s.id = $1 and m.member_kind = 'human'`,
+      [id]
+    );
+
+  it("a seat in the space alone: not found, nothing recorded, no room made", async () => {
+    const id = await roomless(COLLEAGUE);
+    for (const who of [EDITOR, VIEWER]) {
+      expect((await send(`/focus-sessions/${id}/used`, used, who)).status).toBe(
+        404
+      );
+      expect(
+        (await send(`/focus-sessions/${id}/channel`, {}, who)).status
+      ).toBe(404);
+      expect(
+        (await send(`/focus-sessions/${id}/complete-run`, failed, who)).status
+      ).toBe(404);
+    }
+    expect(await usedBy(id)).toEqual([]);
+    expect(await peopleOf(id)).toEqual([]);
+  });
+
+  it("the owner, by themselves or by their agent, as before", async () => {
+    for (const key of [
+      {},
+      { agentUserId: AGENT, apiKeyId: "k", keyType: "hub_inbound" },
+    ]) {
+      const id = await roomless(EDITOR);
+      expect(
+        (await send(`/focus-sessions/${id}/used`, used, EDITOR, key)).status
+      ).toBe(200);
+      expect(await usedBy(id)).toHaveLength(1);
+      expect(
+        await send(`/focus-sessions/${id}/complete-run`, failed, EDITOR, key)
+      ).toEqual({ status: 200, body: { status: "no-running-run" } });
+      expect(
+        (await send(`/focus-sessions/${id}/channel`, {}, EDITOR, key)).status
+      ).toBe(200);
+      expect(await peopleOf(id)).toEqual([
+        { member_id: EDITOR, role: "owner" },
+      ]);
+    }
+  });
+
+  it("the AI service reports on a turn it ran for somebody else, a viewer too", async () => {
+    const id = await session(COLLEAGUE, { seat: VIEWER });
+    expect(
+      (await send(`/focus-sessions/${id}/used`, used, VIEWER, AI_SERVICE))
+        .status
+    ).toBe(200);
+    expect(
+      await send(
+        `/focus-sessions/${id}/complete-run`,
+        failed,
+        VIEWER,
+        AI_SERVICE
+      )
+    ).toEqual({ status: 200, body: { status: "no-running-run" } });
+  });
+
+  it("a room somebody else asks for is the owner's, and does not seat the one who asked", async () => {
+    const id = await roomless(COLLEAGUE);
+    await q(`update focus_sessions set agent_ids = $1 where id = $2`, [
+      [AGENT],
+      id,
+    ]);
+    expect(
+      (
+        await send(`/focus-sessions/${id}/channel`, {}, EDITOR, {
+          agentUserId: AGENT,
+          apiKeyId: "k",
+          keyType: "hub_inbound",
+        })
+      ).status
+    ).toBe(200);
+    expect(await peopleOf(id)).toEqual([
+      { member_id: COLLEAGUE, role: "owner" },
+    ]);
+  });
+
+  it("a viewer writes no output row through the Hub's ledger", async () => {
+    const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    app.use("*", async (c, next) => {
+      c.set("userId", VIEWER);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerArtifactsRoutes(app);
+    await app.request("/artifacts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "cell",
+        cellKey: "clock",
+        title: "Row",
+        userId: VIEWER,
+        workspaceId: SPACE,
+      }),
+    });
+    expect(await rows()).toEqual([]);
+  });
+});
