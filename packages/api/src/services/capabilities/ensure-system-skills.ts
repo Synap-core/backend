@@ -203,12 +203,15 @@ async function wordsSynapWrote(
     )
     .orderBy(asc(skillVersions.revision));
   // An edit keeps the hash of the text it replaced, and the history may start
-  // after one: only words that hash to it are Synap's. Else nobody knows them,
+  // after one: only words that hash to it are Synap's, under the name their
+  // own first heading gives (the hash leaves the name out). Else nobody knows them,
   // and the person's own are never taken for Synap's.
   const { teachesTools, skillGroup, alwaysOn } = row;
+  const stem = (row.slug ?? "").split("/").pop()!;
   return (
     kept.find(
       (v) =>
+        v.name === extractTitle(v.body ?? "", stem) &&
         rowHash({
           body: v.body ?? "",
           teachesTools: teachesTools ?? [],

@@ -251,7 +251,7 @@ export async function planPackageRows(
     throw new TRPCError({
       code: "NOT_FOUND",
       message:
-        "What this update changes is in a private space, or another person's own: it is theirs to answer.",
+        "What this update changes is in a private space, or somebody's own: it is not yours to update.",
     });
   }
   if (installed.length === 0) {

@@ -488,7 +488,7 @@ function buildRowCtx(
 
 /**
  * May this person write it? One in a private space, or another person's own,
- * is theirs to answer: never offered, shown or written for somebody else.
+ * is never offered, shown or written for somebody else: it waits as it is.
  */
 export async function mayWriteStandaloneRow(
   { adapter, row }: Pick<InstalledStandaloneRow, "adapter" | "row">,
@@ -778,8 +778,7 @@ export async function reconcileStandaloneConfigsToTemplates(
           report.skipped.push({
             ...base,
             name: "",
-            reason:
-              "in a private space, or another person's own: theirs to update",
+            reason: "in a private space, or somebody's own: left as it is",
           });
           continue;
         }

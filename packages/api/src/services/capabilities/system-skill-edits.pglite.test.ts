@@ -215,6 +215,19 @@ describe("one of Synap's own skills", () => {
     expect((await skill()).body).toContain("my middle");
   });
 
+  it("a history that starts after a rename: the person's name is never taken for Synap's", async () => {
+    await q(`update skills set name = 'My tone' where slug = $1`, [SLUG]);
+    await q(
+      `insert into skill_versions (skill_id, revision, content_hash, name, description, body, metadata) select id, 1, 'x', name, description, body, metadata from skills where slug = $1`,
+      [SLUG]
+    );
+    for (const n of [2, 3]) {
+      await start(v(n));
+      expect(await skill()).toMatchObject({ name: "My tone", body: v(1) });
+      expect(await waiting()).toBeDefined();
+    }
+  });
+
   it("a no is not asked again until Synap changes it again", async () => {
     await edit(mine(1));
     await start(v(1));
