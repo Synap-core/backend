@@ -445,7 +445,7 @@ export function placementKey(p: ActionPlacement): string {
 
 /** Why an automation was left out on a pod whose built-in tools are missing. */
 export const TOOLS_NOT_READY =
-  "it needs this pod's built-in tools, which are not ready yet. Finishing this update from its page adds it";
+  "it needs a built-in tool this pod does not have now. Once the tool is there, finishing this update from its page adds it";
 
 /**
  * Is a missing built-in tool ALL a flow was refused for? Read from the two

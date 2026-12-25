@@ -1901,9 +1901,18 @@ async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
   return builtIn.filter((n) => !here.has(n));
 }
 
+/** Has this pod any built-in verb? None at all = it was never seeded. */
+export async function anyBuiltInVerb(): Promise<boolean> {
+  return (
+    (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length <
+    SYNAP_CORE_SKILL_NAMES.length
+  );
+}
+
 /**
- * The built-in verbs among `names` this pod does not have, after seeding them.
- * Empty at once on a pod that has them.
+ * The built-in verbs among `names` this pod does not have. A pod that never
+ * was seeded is, first; on any other a missing one stays missing (it may have
+ * been removed). Empty at once on a pod that has them.
  */
 export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
   if ((await absentBuiltInVerbs(names)).length === 0) return [];
