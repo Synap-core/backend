@@ -32,8 +32,9 @@ import {
 } from "./template-apply/template-item-moves.js";
 import {
   catalogVersionNow,
+  isFinishedHere,
   mayBeOlder,
-  olderCatalogRefusal,
+  OlderCatalogError,
   recordGiven,
 } from "./template-apply/given-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
@@ -44,7 +45,6 @@ import {
   eventRepository,
   readTemplateState,
   isPackOff,
-  isTemplateApplyUnfinished,
   upsertPack,
   withPack,
   hasTemplateRecord,
@@ -258,14 +258,11 @@ export async function composeOntoBaseWorkspace(
     // Finishing one from a catalog that may be behind what it was given: said,
     // and nothing written. Updating a finished one stays the person's choice.
     const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
-    const finished = stampIdentity
-      ? !!baseState?.version && !isTemplateApplyUnfinished(baseState)
-      : !!entry?.version && !entry.started && !entry.notAdded;
     const offered = input.overlay?.version;
     if (
       input.fromCatalog &&
       overlaySlug &&
-      !(finished && offered) &&
+      !(offered && isFinishedHere(baseState, overlaySlug)) &&
       mayBeOlder({
         slug: overlaySlug,
         state: baseState,
@@ -273,7 +270,7 @@ export async function composeOntoBaseWorkspace(
         offered,
       })
     )
-      throw olderCatalogRefusal(overlaySlug);
+      throw new OlderCatalogError(overlaySlug, baseWs.id);
     // A view that still sits in another template waits for the person there.
     const { moves } = await planItemMoves({
       workspaceId: composeTargetWorkspaceId,

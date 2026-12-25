@@ -55,7 +55,7 @@ import { resolveTarget } from "./resolve-target.js";
 import {
   catalogVersionNow,
   mayBeOlder,
-  olderCatalogRefusal,
+  OlderCatalogError,
   recordGiven,
 } from "./given-version.js";
 
@@ -98,6 +98,8 @@ export interface LayerOneInput {
    * copy built into the image): a space given something newer is left as it is.
    */
   fromCatalog?: boolean;
+  /** A person approved `definition`, and nothing says the catalog moved since. */
+  approvedBody?: boolean;
   workspaceType?: "personal" | "agent" | "project" | "operational";
   linkedAgentId?: string;
   /** Audit field — who/what triggered this creation. */
@@ -133,6 +135,13 @@ export interface LayerOneResult {
   outcome: "created" | "reconciled" | "unchanged";
   /** What the plan decided. */
   action: TemplateApplyAction;
+  /**
+   * `"unchanged"` only: the space has something else than `definition`, so no
+   * part of `definition` may be applied to it.
+   */
+  otherBody?: boolean;
+  /** `otherBody`, because what the catalog offers could not replace it either. */
+  leftAsIs?: string;
   /** Set on `"reconciled"`: the re-sync's report. */
   reconciled?: ReconcileReport;
   /**
@@ -316,6 +325,7 @@ export async function applyLayerOne(
     packageVersion,
     sentVersion,
     fromCatalog,
+    approvedBody,
     workspaceType,
     linkedAgentId,
     createdBy = "user",
@@ -484,17 +494,54 @@ export async function applyLayerOne(
     // With a version of its own, the caller's body is the one applied.
     // A body SENT to be applied is applied, the second time too: the catalog
     // this pod knows may be behind it (a retry right after a publish put the
-    // old playbooks back). So is one sent again when what the catalog offers
-    // may be older than what the space was given.
+    // old playbooks back).
     const fresh = await resolveFresh(packageSlug);
+    const given = packageSlug ? target.state?.given?.[packageSlug] : undefined;
+    const recordedVersion =
+      target.state?.version ?? target.state?.pendingVersion ?? null;
+    // Listed, though its body may be out of reach (then `fresh` has no version).
+    const offered =
+      fresh?.version ??
+      (fromCatalog
+        ? packageVersion
+        : (packageSlug && (await catalogVersionNow(packageSlug))) || undefined);
     const older =
       !!packageSlug &&
       mayBeOlder({
         slug: packageSlug,
         state: target.state,
-        recordedVersion: target.state?.version ?? target.state?.pendingVersion,
-        offered: fresh?.version ?? (fromCatalog ? packageVersion : undefined),
+        recordedVersion,
+        offered,
       });
+    // Any other body may be a copy its caller has carried for months. When the
+    // catalog cannot be used (behind the space, or its body out of reach), such
+    // a copy is applied only when it IS what the space was given; an approved
+    // one, as it was approved; a template the catalog does not list has no
+    // other source than the caller.
+    const callersOwn = sentVersion === undefined && !fromCatalog;
+    const catalogUsable = fresh?.version !== undefined && !older;
+    if (
+      callersOwn &&
+      !approvedBody &&
+      !adopting &&
+      offered &&
+      !catalogUsable &&
+      (given || recordedVersion) &&
+      packageVersion !== (given?.version ?? recordedVersion)
+    ) {
+      logger.info(
+        { workspaceId, packageSlug, offered },
+        "template apply: left as it is, neither the catalog nor the caller's copy is known to be as new"
+      );
+      return {
+        workspaceId,
+        created: false,
+        outcome: "unchanged",
+        action: { kind: "unchanged", checked: false },
+        otherBody: true,
+        leftAsIs: `"${packageSlug}" was left as it is on this space: what the catalog offers may be older than what the space was given.`,
+      };
+    }
     const resolved =
       sentVersion !== undefined || (older && !fromCatalog)
         ? null
@@ -522,7 +569,15 @@ export async function applyLayerOne(
     );
 
     if (action.kind === "unchanged")
-      return { workspaceId, created: false, outcome: "unchanged", action };
+      return {
+        workspaceId,
+        created: false,
+        outcome: "unchanged",
+        action,
+        ...(ownVersion && recordedVersion && ownVersion !== recordedVersion
+          ? { otherBody: true }
+          : {}),
+      };
 
     // Finishing or retrying from a catalog that may be behind the space: said,
     // and nothing written. ("stale" is a finished space whose person asked for
@@ -533,7 +588,7 @@ export async function applyLayerOne(
       !adopting &&
       !(action.kind === "resync" && action.reason === "stale")
     )
-      throw olderCatalogRefusal(packageSlug!);
+      throw new OlderCatalogError(packageSlug!, workspaceId);
 
     if (action.kind === "resume-layer1") {
       if (input.withinSpace)

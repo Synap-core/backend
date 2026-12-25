@@ -1063,8 +1063,8 @@ export function registerPackagesRoutes(app: HubHono): void {
         alwaysRunLayerTwo: true,
         // Hashed over the RAW body: zod would strip fields the CP hashed.
         sentDefinition: raw,
-        // A `catalog` route's body is the catalog's own; any other was sent.
-        ...(namedRoute.kind === "catalog"
+        // A body the pod read by name is the catalog's own; any other was sent.
+        ...(namedRoute.kind === "catalog" || reference
           ? { fromCatalog: true }
           : { applySentBody: true }),
         identity: {

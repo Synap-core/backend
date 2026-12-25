@@ -60,6 +60,7 @@ import {
   and,
   eq,
   isNull,
+  getWorkspaceMembership,
   skills,
   drizzleSql,
   workspaces,
@@ -81,6 +82,7 @@ import {
   type ComposeReport,
 } from "./compose-overlay.js";
 import { extensionOffInCause } from "./extension-off.js";
+import { olderCatalogInCause } from "./template-apply/given-version.js";
 import { layerTwoFailedSentence } from "./template-health.js";
 import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
 import {
@@ -175,9 +177,17 @@ async function seedDependencyLayers(
 /**
  * A dependency on an extension that is switched OFF counts as present: it is
  * installed, a person switched it off, and installing something else never
- * switches it back on. Any other error is rethrown.
+ * switches it back on. So does one the catalog may be behind: it is left as it
+ * is, and says why. Any other error is rethrown.
  */
-function presentButOff(err: unknown): ResolveResult {
+function presentAsItIs(err: unknown): ResolveResult {
+  const older = olderCatalogInCause(err);
+  if (older)
+    return {
+      workspaceId: older.workspaceId,
+      action: "found",
+      message: `"${older.slug}" is already on this space and was left as it is. ${older.message}`,
+    };
   const off = extensionOffInCause(err);
   if (!off) throw err;
   return {
@@ -378,6 +388,28 @@ export async function findDependencySpace(
       (d) => (d.relation ?? "require") === "compose"
     );
   return isOverlay ? null : existing;
+}
+
+/**
+ * The space where this template is there and FINISHED, by its identity (its own
+ * template, or an extension), or null. What an install only needs it does not
+ * touch: updating it is a person's act. `findDependencySpace` alone missed a
+ * template whose space carries another domain name, and the install then
+ * re-synced it from the catalog. The access floors are that lookup's.
+ */
+async function finishedDependencySpace(
+  slug: string,
+  relation: PackageDependencyRelation,
+  userId: string
+): Promise<{ id: string } | null> {
+  const { spaceHoldingTemplate } =
+    await import("./installed-template-space.js");
+  const holder = await spaceHoldingTemplate(slug);
+  if (!holder || holder.off || !holder.finished) return null;
+  const member = await getWorkspaceMembership(db, holder.id, userId);
+  if (!member || (relation === "compose" && !WRITE_ROLES.has(member.role)))
+    return null;
+  return { id: holder.id };
 }
 
 /**
@@ -1005,14 +1037,22 @@ async function ensureWorkspaceDependencyPresent(
     !(await resolveWorkspaceTemplate(slug)) &&
     (await sourceListsDependency("template", slug, sourceId))
   ) {
+    const there = await finishedDependencySpace(
+      qualifiedPackageId(sourceId, slug),
+      dep.relation,
+      userId
+    );
+    if (there) return record({ workspaceId: there.id, action: "found" });
     return record(
       await installWorkspaceFromSource(slug, userId, sourceId, path).catch(
-        presentButOff
+        presentAsItIs
       )
     );
   }
 
-  const existing = await findDependencySpace(dep, userId);
+  const existing =
+    (await findDependencySpace(dep, userId)) ??
+    (await finishedDependencySpace(slug, dep.relation, userId));
   if (existing) return record({ workspaceId: existing.id, action: "found" });
 
   // 2. Resolve the template — CACHE-FIRST (the freshest CP catalog entry a
@@ -1132,7 +1172,7 @@ async function ensureWorkspaceDependencyPresent(
         fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     // The overlay's own capabilities/automations/playbooks/loops attach to the
     // base workspace it composed onto (e.g. grants' 4 grant capabilities land on
@@ -1179,7 +1219,7 @@ async function ensureWorkspaceDependencyPresent(
         fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     const seedOutcome = await seedDependencyLayers(
       primary.workspaceId,
@@ -1213,17 +1253,22 @@ async function ensureWorkspaceDependencyPresent(
   //     `internal-runbook.yaml` declares `operations-v1`, which `operations`
   //     itself derives, so keying on it would make installing internal-runbook
   //     idempotently return the OPERATIONS workspace.
-  const ws = await applyLayerOne({
-    definition,
-    userId,
-    proposalId: slug,
-    packageSlug: slug,
-    // The catalog body is what layer one builds: its version names it.
-    packageVersion: resolvedTemplate.version,
-    fromCatalog: true,
-    templateId: slug,
-    createdBy: "provisioning",
-  });
+  let ws: Awaited<ReturnType<typeof applyLayerOne>>;
+  try {
+    ws = await applyLayerOne({
+      definition,
+      userId,
+      proposalId: slug,
+      packageSlug: slug,
+      // The catalog body is what layer one builds: its version names it.
+      packageVersion: resolvedTemplate.version,
+      fromCatalog: true,
+      templateId: slug,
+      createdBy: "provisioning",
+    });
+  } catch (err) {
+    return record(presentAsItIs(err));
+  }
   // Layer 2, whenever layer one DID something: a new space (the workspace-
   // shaped definition drops the capabilities/automations/playbooks/loops
   // layers, so seed them via the shared door), or an existing one it

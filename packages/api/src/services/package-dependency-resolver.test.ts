@@ -80,6 +80,12 @@ vi.mock("./template-apply/layer-one.js", () => ({
   applyLayerOne: mockCreateWorkspace,
 }));
 
+// Which space holds a template by identity is SQL, driven on PGlite by
+// `template-apply/template-apply.contract.pglite.test.ts`. Here: none does.
+vi.mock("./installed-template-space.js", () => ({
+  spaceHoldingTemplate: vi.fn(async () => null),
+}));
+
 vi.mock("./compose-overlay.js", () => ({
   composeOntoBaseWorkspace: mockComposeOntoBase,
 }));

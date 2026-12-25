@@ -154,6 +154,8 @@ export interface ApplyTemplateInput {
    * space exists.
    */
   applySentBody?: boolean;
+  /** The approved body is a former one: the catalog has moved since. */
+  outdatedBody?: boolean;
   /**
    * The body exactly as the caller sent it (before schema defaults and the
    * door's wrapper fields are stripped) — what a stamp request is hashed
@@ -490,6 +492,7 @@ export async function applyTemplate(
       packageVersion: version,
       ...(input.applySentBody ? { sentVersion: sentVersion() } : {}),
       fromCatalog: input.fromCatalog,
+      approvedBody: actor.approved && !input.outdatedBody,
       workspaceType: identity.workspaceType,
       createdBy: identity.createdBy,
       linkedAgentId: identity.linkedAgentId,
@@ -683,6 +686,13 @@ export async function applyTemplate(
         pendingVersionStamp,
         pendingPack,
       });
+  } else if (
+    layerOne?.leftAsIs ||
+    (layerOne?.otherBody && (input.outdatedBody || !actor.approved))
+  ) {
+    // The space has something else than this body: none of it is applied, its
+    // playbooks included. An approved body that nothing says is outdated is the
+    // agent's own additions, and runs below.
   } else if (outcome === "unchanged" && !actor.approved) {
     // "unchanged" says the STAMP matches — not that every playbook the
     // template declares exists (a stamp written by a pass that did not create
@@ -773,6 +783,7 @@ export async function applyTemplate(
         : null;
   // What a person took away and the update left so: nothing is unfinished.
   const leftOut = [
+    ...(layerOne?.leftAsIs ? [layerOne.leftAsIs] : []),
     // A view goes with a type that was passed over: both are said.
     ...[
       ...(layerOne?.built?.notAdded ?? []),

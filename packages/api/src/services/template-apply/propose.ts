@@ -394,7 +394,7 @@ export async function proposeTemplateApply(input: {
       })
     : undefined;
   // What the catalog offered when this was asked: an approval applies this body
-  // unless the catalog has moved since (`sentBodyStands`).
+  // unless the catalog has moved since (`approvedBodyStanding`).
   const catalogVersionThen =
     packageSlug && !input.catalogFixed
       ? await catalogVersionNow(packageSlug)

@@ -100,22 +100,55 @@ export function mayBeOlder(input: {
 }
 
 /** The refusal: it says so, and nothing was written. */
-export function olderCatalogRefusal(slug: string): TRPCError {
-  return new TRPCError({
-    code: "CONFLICT",
-    message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, or try once the catalog has it. Nothing was written.`,
-  });
+export class OlderCatalogError extends TRPCError {
+  constructor(
+    readonly slug: string,
+    readonly workspaceId: string
+  ) {
+    super({
+      code: "CONFLICT",
+      message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, or try once the catalog has it. Nothing was written.`,
+    });
+    this.name = "OlderCatalogError";
+  }
+}
+
+/** The `OlderCatalogError` in an error's cause chain, or null. */
+export function olderCatalogInCause(err: unknown): OlderCatalogError | null {
+  let cursor: unknown = err;
+  for (let depth = 0; cursor instanceof Error && depth < 6; depth++) {
+    if (cursor instanceof OlderCatalogError) return cursor;
+    cursor = cursor.cause;
+  }
+  return null;
 }
 
 /**
- * Does an approved body still stand over the catalog's? Yes while the catalog
- * offers what it offered when the body was sent. Once it has moved, its newer
- * version is what an approval re-syncs to, as for a request that does not say.
+ * Is `slug` there and finished on this space, as its own template or as an
+ * extension? Then only a person's update, or a body sent to it, changes it.
  */
-export async function sentBodyStands(
+export function isFinishedHere(
+  state: TemplateState | null | undefined,
+  slug: string
+): boolean {
+  if (!state) return false;
+  if (state.slug === slug) return state.state === "active";
+  const pack = state.packs?.find((p) => p.slug === slug);
+  return !!pack?.version && !pack.started && !pack.notAdded;
+}
+
+/**
+ * Does an approved body still stand over the catalog's? `stands` while the
+ * catalog offers what it offered when the body was sent. `moved` = it offers
+ * another version since: that newer one is what an approval re-syncs to, and
+ * the body is outdated. `unsaid` = the request does not say.
+ */
+export async function approvedBodyStanding(
   slug: string | undefined,
   request: { catalogVersionThen?: unknown }
-): Promise<boolean> {
-  if (!slug || request.catalogVersionThen === undefined) return false;
-  return (await catalogVersionNow(slug)) === request.catalogVersionThen;
+): Promise<"stands" | "moved" | "unsaid"> {
+  if (!slug || request.catalogVersionThen === undefined) return "unsaid";
+  return (await catalogVersionNow(slug)) === request.catalogVersionThen
+    ? "stands"
+    : "moved";
 }

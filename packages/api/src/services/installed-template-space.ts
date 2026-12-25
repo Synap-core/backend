@@ -21,6 +21,8 @@ import {
   isPackOff,
 } from "@synap/database";
 
+import { isFinishedHere } from "./template-apply/given-version.js";
+
 /**
  * The space holding `packageSlug` (pod-wide identity, 0308), as `userId` can
  * see it — or null for a fresh install. Floored to `userVisibleWhere`, so a
@@ -56,6 +58,8 @@ export interface TemplateHolder {
   asExtension: boolean;
   /** The extension is switched off there. */
   off: boolean;
+  /** Its last apply ended (`isFinishedHere`). */
+  finished: boolean;
 }
 
 /**
@@ -82,7 +86,11 @@ export async function spaceHoldingTemplate(
   for (const row of rows) {
     if (row.id === exceptWorkspaceId) continue;
     const state = readTemplateState(row.settings, row);
-    const head = { id: row.id, name: row.name };
+    const head = {
+      id: row.id,
+      name: row.name,
+      finished: isFinishedHere(state, slug),
+    };
     if (state?.slug === slug)
       return { ...head, asExtension: false, off: false };
     const pack = state?.packs?.find((p) => p.slug === slug);

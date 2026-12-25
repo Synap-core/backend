@@ -21,7 +21,7 @@ import {
   assertMayInstallTemplate,
   workspaceWriteAppliesTemplate,
 } from "../../../services/capabilities/install-scope.js";
-import { sentBodyStands } from "../../../services/template-apply/given-version.js";
+import { approvedBodyStanding } from "../../../services/template-apply/given-version.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-workspace" });
@@ -131,7 +131,7 @@ async function executeTemplateApplyApproval({
       ? withAdvisoryLock(UPDATE_LOCK, packageSlug, apply)
       : apply();
 
-  const applySentBody = await sentBodyStands(packageSlug, inner);
+  const standing = await approvedBodyStanding(packageSlug, inner);
   // The ONE template apply, as the APPROVER: a fresh create, or the space
   // already holding the template re-synced (layer 1 from the catalog's fresh
   // copy, layer 2 from the same source), then the stamp — only if layer 2
@@ -155,7 +155,8 @@ async function executeTemplateApplyApproval({
         },
         source: "approve:workspace/create",
         alwaysRunLayerTwo: inner.source === "packages.apply",
-        applySentBody,
+        applySentBody: standing === "stands",
+        outdatedBody: standing === "moved",
         identity: {
           packageSlug,
           // The version the apply door stamped onto the proposal — the FALLBACK
@@ -1200,6 +1201,7 @@ export function registerWorkspaceExecutors(): void {
         adoptWorkspaceId: workspaceId,
         // The server resolved this body from the catalog: its version names it.
         catalogVersion: resolved.version ?? undefined,
+        fromCatalog: true,
         identity: {
           packageSlug: templateSlug,
           proposalId: templateSlug,
