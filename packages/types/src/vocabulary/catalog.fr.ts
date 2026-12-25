@@ -232,6 +232,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.preference.other": "Préférences",
   "kind.agent_skill.one": "Compétence",
   "kind.agent_skill.other": "Compétences",
+  "kind.perf.one": "Rapport de performance",
+  "kind.perf.other": "Rapports de performance",
   "kind.object.one": "Objet",
   "kind.object.other": "Objets",
   // ── Verbs: `action.<token>.imperative` (infinitive) / `.past` (masculine
@@ -1447,5 +1449,6 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     installation: { gender: "f", elides: true },
     preference: { gender: "f", elides: false },
     agent_skill: { gender: "f", elides: false },
+    perf: { gender: "m", elides: false },
     object: { gender: "m", elides: true },
   };

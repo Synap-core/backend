@@ -140,6 +140,17 @@ const KEYS = {
   },
   /** The Standard AI key: limited, with the marketplace verbs, no health.read. */
   standard: { id: randomUUID(), permissions: STANDARD },
+  /** The Standard AI key its owner also gave the perf report. */
+  perf: {
+    id: randomUUID(),
+    permissions: [...STANDARD, "perf.read"] as readonly string[],
+  },
+  /** The same permission on a key limited to one space. */
+  perfPinned: {
+    id: randomUUID(),
+    permissions: [...STANDARD, "perf.read"] as readonly string[],
+    workspaceIds: [WS],
+  },
 };
 type KeyName = keyof typeof KEYS;
 
@@ -170,7 +181,11 @@ beforeAll(async () => {
     [randomUUID(), WS, OWNER]
   );
   // The verbs, as the pod's core seeds them (builtins).
-  for (const name of ["pod_health.read_section", "market.search"])
+  for (const name of [
+    "pod_health.read_section",
+    "market.search",
+    "perf.report",
+  ])
     await q(
       `insert into skills (id, user_id, name, kind, scope, status, approved)
        values ($1,$2,$3,'builtin','pod','active',true)`,
@@ -182,9 +197,16 @@ beforeAll(async () => {
       [k.id, AI, OWNER]
     );
     await q(
-      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, created_by)
-       values ($1,$2,$3,$4,$5::text[],$4)`,
-      [randomUUID(), k.id, AI, OWNER, `{${k.permissions.join(",")}}`]
+      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, created_by, workspace_ids)
+       values ($1,$2,$3,$4,$5::text[],$4,$6::uuid[])`,
+      [
+        randomUUID(),
+        k.id,
+        AI,
+        OWNER,
+        `{${k.permissions.join(",")}}`,
+        "workspaceIds" in k ? `{${k.workspaceIds.join(",")}}` : null,
+      ]
     );
   }
 }, 120_000);
@@ -297,6 +319,46 @@ describe("a limited agent key reads pod health on health.read", () => {
     expect(r.body.missing).toEqual(["health.read"]);
     expect(r.body.request).toBeUndefined();
     expect(h.reads).toHaveLength(0);
+  });
+});
+
+describe("a limited agent key reads the perf report on perf.read (25 Dec 2026)", () => {
+  const PERF = { verbId: "perf.report", parameters: {}, workspaceId: WS };
+
+  it("a key holding perf.read runs perf.report by name", async () => {
+    const r = await run("perf", PERF);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.status).toBe("run");
+    expect(r.body.result).toHaveProperty("statements.status");
+    expect(h.noteAccessRefusal).not.toHaveBeenCalled();
+  });
+
+  it("without it, the refusal names perf.read and carries the request it filed", async () => {
+    const r = await run("standard", PERF);
+    expect(r.status, JSON.stringify(r.body)).toBe(403);
+    expect(r.body.code).toBe("GRANT_PERMISSION_MISSING");
+    expect(r.body.missing).toEqual(["perf.read"]);
+    expect(r.body.request).toMatchObject({ id: "req-1", status: "open" });
+    expect(h.noteAccessRefusal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        permissions: ["perf.read"],
+        door: "perf.report",
+      })
+    );
+  });
+
+  it("a key limited to a space is refused though it lists perf.read, and asks for nothing", async () => {
+    const r = await run("perfPinned", PERF);
+    expect(r.status, JSON.stringify(r.body)).toBe(403);
+    expect(r.body.missing).toBeUndefined();
+    expect(String(r.body.error)).toContain("limited to some spaces");
+    expect(h.noteAccessRefusal).not.toHaveBeenCalled();
+  });
+
+  it("health.read does not open it", async () => {
+    const r = await run("health", PERF);
+    expect(r.status, JSON.stringify(r.body)).toBe(403);
+    expect(r.body.missing).toEqual(["perf.read"]);
   });
 });
 

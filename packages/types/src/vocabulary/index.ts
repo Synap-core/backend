@@ -1128,6 +1128,9 @@ const OBJECT_NOUN_ROWS = {
   // `tool` subject (integrations), so a permission row needs the word the
   // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
   agent_skill: "Skill",
+  // The `perf` grant subject (`perf.read`): what the pod measured of its own
+  // load. The request page shows a permission by its noun alone.
+  perf: "Performance report",
   // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
   // `object` marker kind of markdown-core): until the lookup names it, an
   // unlabelled one reads as this noun. It humanized to "Object" before; the
@@ -1193,6 +1196,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   installation: "Installations",
   preference: "Preferences",
   agent_skill: "Skills",
+  perf: "Performance reports",
   object: "Objects",
 };
 
