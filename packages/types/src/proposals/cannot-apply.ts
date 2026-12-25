@@ -39,7 +39,6 @@ export const CANNOT_APPLY_YET_REASONS = [
   "choose_address",
   "no_send_right",
   "no_sender",
-  "no_subject",
   "daily_limit",
   "needs_setup",
 ] as const;
@@ -73,7 +72,6 @@ const HELD_REASON: Readonly<Record<string, CannotApplyYetReason>> = {
   choose_address: "choose_address",
   no_send_right: "no_send_right",
   no_sender: "no_sender",
-  no_subject: "no_subject",
   linkedin_limit: "daily_limit",
 };
 
