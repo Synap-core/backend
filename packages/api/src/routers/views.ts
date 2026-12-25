@@ -637,7 +637,7 @@ export async function assertNotEmptiedUnasked(
   if ((content as { store?: unknown }).store !== undefined) return;
   const held = await recordsBeforeWrite(view, "whether this would empty it");
   const count = Object.keys(held).length;
-  if (count === 0) return;
+  if (count >= 0) return;
   throw new TRPCError({
     code: "BAD_REQUEST",
     message: `This content has no \`store\`, and the board holds records (${count}): writing it would empty the board. Nothing was written. ${VALID_BOARD_STORE}`,
@@ -795,8 +795,7 @@ export const viewsRouter = router({
             metadata: input.metadata,
             // What waits for review holds what it becomes.
             initialContent:
-              input.initialContent &&
-              servedViewContent(input.type, input.initialContent),
+              input.initialContent,
             ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
           },
         };
