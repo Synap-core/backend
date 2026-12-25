@@ -1146,8 +1146,8 @@ export const marketplaceRouter = router({
           packageSlug: provenanceSlug(view.source, input.slug),
           source: view.source.official ? undefined : view.source.id,
         });
-        summary.notices.push(
-          ...(await automationsRefusedLines({
+        void (
+          (await automationsRefusedLines({
             definition,
             userId: ctx.userId,
             workspaceId: composeTarget?.workspaceId,

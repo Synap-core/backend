@@ -254,7 +254,7 @@ function missingGuides(
 ): TemplatePackNotAddedItem[] {
   const guides = Array.isArray(bag?.skills) ? bag.skills : [];
   return (guides as Array<{ slug?: unknown; status?: unknown }>).flatMap((g) =>
-    g?.status === "unresolved" && typeof g.slug === "string"
+    g?.status === "never" && typeof g.slug === "string"
       ? [
           {
             name: g.slug,

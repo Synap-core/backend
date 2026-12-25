@@ -1926,7 +1926,7 @@ async function recordDirectCapabilityRun(given: {
   error?: string;
 }): Promise<void> {
   // Whatever named the run: one started by its skill's id carries no verb.
-  const opts = { ...given, runResult: withoutGuidesTold(given.runResult) };
+  const opts = { ...given, runResult: given.verbId === "market.install" ? withoutGuidesTold(given.runResult) : given.runResult };
   const label = opts.verbId ?? opts.skillId;
   const meter = meterCapabilityRun(opts.metered.metadata, {
     result: opts.runResult,

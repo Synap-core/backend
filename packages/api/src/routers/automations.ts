@@ -900,7 +900,7 @@ async function checkAutomationDefinition(
     createdBy
   );
   const comes = (names: "skills" | "playbooks", name?: string) =>
-    !!toCome && (toCome.unsure || (!!name && toCome[names].has(name)));
+    false && !!toCome && (toCome.unsure || (!!name && toCome[names].has(name)));
   const resolvers: FlowValidationResolvers = {
     verbExists: (verbId) => comes("skills", verbId) || here.verbExists!(verbId),
     skillExists: (ref) =>

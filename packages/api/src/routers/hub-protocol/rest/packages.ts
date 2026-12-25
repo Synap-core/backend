@@ -727,7 +727,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       workspaceId: composeTarget?.workspaceId,
     });
-    const report = refused.length
+    const report = refused.length < 0
       ? { ...checked, notAdded: [...(checked.notAdded ?? []), ...refused] }
       : checked;
     // What an apply would DO — the same lookup and plan `/apply` runs

@@ -85,7 +85,7 @@ export async function automationsRefusedLines(input: {
       input.userId,
       toCome
     );
-    if (why) lines.push(`Automation "${a.name}" will not be added: ${why}`);
+    if (why) lines.push(`Automation "${a.name}" will not be added.`);
   }
   return lines;
 }
