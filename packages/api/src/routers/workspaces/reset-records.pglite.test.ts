@@ -1,6 +1,7 @@
 /**
- * Emptying a space of its records, at the real door on PGlite: the owner of
- * the space, signed in themselves; nobody else, and never an AI for them.
+ * Clearing a space of its records, at the real door on PGlite: into the
+ * trash, by the owner of the space signed in themselves; nobody else, and
+ * never a key or an AI for them.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -104,6 +105,7 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { runWithActingAgent } from "@synap/database";
 import { auditLog } from "../../utils/audit-log.js";
+import { entitiesRouter } from "../entities.js";
 import { workspacesRouter } from "../workspaces.js";
 
 const [OWNER, ADMIN, EDITOR, VIEWER, OUTSIDER, AGENT] = Array.from(
@@ -154,58 +156,91 @@ beforeAll(async () => {
     );
 }, 120_000);
 
-const reset = async (userId: string, agentUserId?: string) =>
+type Caller = Record<string, unknown>;
+const callerOf = async (userId: string, caller: Caller = {}) =>
+  ({
+    db: await h.init(),
+    authenticated: true,
+    userId,
+    workspaceId: null,
+    session: { identity: { id: userId } },
+    ...caller,
+  }) as never;
+const reset = async (userId: string, caller?: Caller) =>
   workspacesRouter
-    .createCaller({
-      db: await h.init(),
-      authenticated: true,
-      userId,
-      workspaceId: null,
-      ...(agentUserId ? { agentUserId } : {}),
-    } as never)
+    .createCaller(await callerOf(userId, caller))
     .resetEntities({ workspaceId: MONEY });
-const kept = async () =>
+const count = async (where: string, ws = MONEY) =>
   (
     await q<{ n: number }>(
-      `select count(*)::int as n from entities where workspace_id = $1`,
-      [MONEY]
+      `select count(*)::int as n from entities where workspace_id = $1 and ${where}`,
+      [ws]
     )
   ).rows[0]!.n;
+const live = (ws?: string) => count("deleted_at is null", ws);
+const inTrash = () => count("deleted_at is not null");
 
-describe("emptying a space of its records", () => {
+describe("clearing a space of its records", () => {
   it.each([
     ["an admin", ADMIN],
     ["an editor", EDITOR],
     ["a viewer", VIEWER],
     ["somebody outside", OUTSIDER],
-  ])("%s cannot", async (_who, userId) => {
-    await expect(reset(userId)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(await kept()).toBe(2);
+  ])("%s cannot, and nothing is gone", async (_who, userId) => {
+    await expect(reset(userId)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("Only the owner of this space"),
+    });
+    expect(await live()).toBe(2);
   });
 
-  it("an agent of the owner cannot", async () => {
-    await expect(reset(OWNER, AGENT)).rejects.toMatchObject({
+  it.each([
+    ["an agent", { agentUserId: AGENT }],
+    ["a key", { session: null, keyType: "user", apiKeyId: randomUUID() }],
+  ])("%s of the owner cannot, and nothing is gone", async (_who, caller) => {
+    await expect(reset(OWNER, caller)).rejects.toMatchObject({
       code: "FORBIDDEN",
+      message: expect.stringContaining("signed in themselves"),
     });
+    expect(await live()).toBe(2);
+  });
+
+  it("an agent acting in the owner's request cannot", async () => {
     await expect(
       runWithActingAgent(AGENT, () => reset(OWNER))
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(await kept()).toBe(2);
+    expect(await live()).toBe(2);
   });
 
-  it("the owner can, in that space only, and it is noted", async () => {
+  it("the owner can: into the trash, that space only, noted, and each can be restored", async () => {
     vi.mocked(auditLog).mockClear();
+    await q(`delete from event_outbox`);
     expect(await reset(OWNER)).toEqual({ deletedCount: 2 });
-    expect(await kept()).toBe(0);
-    expect(
-      (await q(`select id from entities where workspace_id = $1`, [OTHER])).rows
-    ).toHaveLength(1);
+    expect(await live()).toBe(0);
+    expect(await inTrash()).toBe(2);
+    expect(await live(OTHER)).toBe(1);
     expect(auditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: OWNER,
         workspaceId: MONEY,
-        data: expect.objectContaining({ deletedAllRecords: 2 }),
+        data: expect.objectContaining({ clearedRecords: 2 }),
       })
     );
+    expect(
+      (
+        await q(
+          `select id from event_outbox where type = 'entity.delete.completed' and workspace_id = $1 and user_id = $2`,
+          [MONEY, OWNER]
+        )
+      ).rows
+    ).toHaveLength(2);
+
+    const { rows } = await q<{ id: string }>(
+      `select id from entities where workspace_id = $1`,
+      [MONEY]
+    );
+    const records = entitiesRouter.createCaller(await callerOf(OWNER));
+    for (const { id } of rows) await records.restore({ id });
+    expect(await live()).toBe(2);
   });
 });

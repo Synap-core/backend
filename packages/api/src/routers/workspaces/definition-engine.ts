@@ -35,13 +35,14 @@ import {
   podRoleOf,
   PROPERTY_ROLES,
   getActingAgentUserId,
-  getRequestGrant,
   getWorkspaceMembership,
-  hasRolePermission,
+  isNull,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import { oweEvents } from "@synap/events";
 import { auditLog } from "../../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { assertSignedInPerson } from "../../utils/signed-in-person.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
@@ -1665,41 +1666,54 @@ export const definitionEngineProcedures = {
       };
     }),
 
-  // Delete all entities (and their relations via CASCADE) for a workspace.
-  // Workspace itself, its metadata, profiles, views, and property_defs are preserved.
-  // For good, not to the trash: the owner of the space, signed in themselves.
+  // Clear a space of its records: into the trash, each like any other deletion
+  // (it can be restored, and its fact is owed with it). Workspace, metadata,
+  // profiles, views and property_defs are preserved. The owner of the space
+  // only, signed in themselves.
   resetEntities: protectedProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const dbConn = await getDb();
+      const refusal =
+        "Only the owner of this space can clear its records, signed in themselves. Nothing was deleted.";
 
-      const seat = await getWorkspaceMembership(
-        dbConn,
-        input.workspaceId,
-        ctx.userId
-      );
-      if (!seat) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Not a member of this workspace",
-        });
-      }
-      const inPerson =
-        !ctx.agentUserId && !getActingAgentUserId() && !getRequestGrant();
-      if (!inPerson || !hasRolePermission(seat.role, "delete")) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only the owner of this space can delete all its records, signed in themselves. Nothing was deleted.",
-        });
+      assertSignedInPerson(ctx, refusal);
+      const seat = getActingAgentUserId()
+        ? null
+        : await getWorkspaceMembership(dbConn, input.workspaceId, ctx.userId);
+      if (seat?.role !== "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
       }
 
-      // Hard-delete all entities for the workspace.
-      // relations rows cascade automatically (ON DELETE CASCADE on both FK columns).
-      const deleted = await dbConn
-        .delete(entities)
-        .where(eq(entities.workspaceId, input.workspaceId))
-        .returning({ id: entities.id });
+      const deleted = await dbConn.transaction(async (tx) => {
+        const now = new Date();
+        const rows = await tx
+          .update(entities)
+          .set({ deletedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(entities.workspaceId, input.workspaceId),
+              isNull(entities.deletedAt)
+            )
+          )
+          .returning({ id: entities.id, type: entities.type });
+        // Delivered by the outbox's own dispatcher: a whole space is too many
+        // to deliver within the request.
+        for (let i = 0; i < rows.length; i += 200) {
+          await oweEvents(tx, [
+            ...rows.slice(i, i + 200).map((row) => ({
+              subjectType: "entity" as const,
+              action: "delete" as const,
+              subjectId: row.id,
+              userId: ctx.userId,
+              workspaceId: input.workspaceId,
+              data: { profileSlug: row.type },
+              delivery: "full" as const,
+            })),
+          ]);
+        }
+        return rows;
+      });
 
       await auditLog({
         subjectType: "workspaces",
@@ -1708,7 +1722,7 @@ export const definitionEngineProcedures = {
         subjectId: input.workspaceId,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
-        data: { id: input.workspaceId, deletedAllRecords: deleted.length },
+        data: { id: input.workspaceId, clearedRecords: deleted.length },
       });
 
       return { deletedCount: deleted.length };
