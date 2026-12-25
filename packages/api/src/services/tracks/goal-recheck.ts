@@ -8,8 +8,10 @@
  *
  * WHAT A PERSON DECIDED, and why it differs from the recount: there the POD had
  * counted wrongly, so their word stands; here the WORK changed after it. So a
- * count that falls takes a yes back (`deriveGoalCriteria`) and they are told.
- * One that can no longer be made does not: it says nothing against the yes. And
+ * count that falls takes a yes back (`deriveGoalCriteria`) and they are told,
+ * when the yes stood on a count that passed. Given without one, or against it,
+ * it is their own word, and no count takes it back. One that can no longer be
+ * made takes nothing back either: it says nothing against the yes. And
  * a check they sent back or rejected is never met by the count alone.
  *
  * WHICH: every check that counts for its goal (`measure.check` naming it), with
@@ -47,6 +49,7 @@ import {
   countedLine,
   decisionOn,
   measuredGrades,
+  stoodOnCount,
   tellOwed,
   type MeasuredGrade,
 } from "./goal-measured.js";
@@ -97,8 +100,8 @@ export async function recheckGoalCounts(
   let failed = 0;
   for (const g of grades) {
     if (!stillAsked(g)) continue;
-    const decision = decisionOn(g.asked, g.criterionKey)?.decision;
-    if (decision && decision !== "accepted") continue;
+    const decision = decisionOn(g.asked, g.criterionKey);
+    if (decision && decision.decision !== "accepted") continue;
     checked++;
     try {
       const now = await countNow(g);
@@ -109,6 +112,14 @@ export async function recheckGoalCounts(
       if (
         verdict === was ||
         (verdict === "unmeasured" && (was !== "pass" || decision))
+      )
+        continue;
+      // Any later grade but a pass takes a yes back: only a fall from the
+      // count it stood on may.
+      if (
+        decision &&
+        verdict !== "pass" &&
+        !(await stoodOnCount(g, decision.at))
       )
         continue;
       const day = todayInTimeZone(

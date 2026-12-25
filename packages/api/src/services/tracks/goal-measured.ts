@@ -6,10 +6,13 @@
  * corrected grade, and the mark that tells the goal's owner.
  */
 import {
+  and,
+  desc,
   drizzleSql,
   eq,
   focusSessions,
   getDb,
+  lte,
   projectTracks,
   projects,
   sessionEvaluations,
@@ -218,6 +221,43 @@ export function decisionOn(goalCriteria: unknown, key: string) {
 }
 
 /**
+ * The count a person's yes stood on: the check read as met, by a count, when
+ * they decided. `null`: it did not, so the yes was their own word. `value` is
+ * null when that grade kept no number.
+ */
+export async function stoodOnCount(
+  g: MeasuredGrade,
+  at: string
+): Promise<{ value: number | null } | null> {
+  const [stood] = await (
+    await getDb()
+  )
+    .select({
+      kind: sessionEvaluations.evaluatorKind,
+      verdict: sessionEvaluations.verdict,
+      value: drizzleSql<
+        string | null
+      >`${sessionEvaluations.evidence}#>>'{result,value}'`,
+    })
+    .from(sessionEvaluations)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, sessionEvaluations.sessionId)
+    )
+    .where(
+      and(
+        eq(focusSessions.trackId, g.trackId),
+        eq(sessionEvaluations.criterionKey, g.criterionKey),
+        lte(sessionEvaluations.createdAt, new Date(at))
+      )
+    )
+    .orderBy(desc(sessionEvaluations.createdAt))
+    .limit(1);
+  if (stood?.kind !== "capability" || stood.verdict !== "pass") return null;
+  return { value: stood.value === null ? null : Number(stood.value) };
+}
+
+/**
  * The goal, held until the transaction ends. `noWait` inside a grade's write:
  * a goal's move takes the goal first and its sessions after, so waiting there
  * could block both; it throws instead, and the check stays due.
@@ -232,6 +272,7 @@ export async function holdGoal(
       id: projectTracks.id,
       projectId: projectTracks.projectId,
       userId: projectTracks.userId,
+      status: projectTracks.status,
       criteria: projectTracks.criteria,
       metadata: projectTracks.metadata,
     })
@@ -266,7 +307,7 @@ export async function writeMark(
 /**
  * An open goal's check: the new grade, and in the SAME write the line its owner
  * is owed, so a met check never opens without the notice. A decision a person
- * made since the listing refuses the grade.
+ * made since the listing refuses the grade, and so does a goal that ended.
  */
 export async function correct(
   g: MeasuredGrade,
@@ -285,7 +326,11 @@ export async function correct(
       now,
       inWrite: async (tx) => {
         const goal = await holdGoal(tx, g.trackId, true);
-        if (!goal) return "The goal is gone.";
+        if (
+          !goal ||
+          !(LIVE_TRACK_STATUSES as readonly string[]).includes(goal.status)
+        )
+          return "The goal is not open any more.";
         if (decisionOn(goal.criteria, g.criterionKey)?.at !== decidedAt)
           return "A person decided this check on the goal meanwhile.";
         if (line) {

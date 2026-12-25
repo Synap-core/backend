@@ -35,17 +35,7 @@
  * a fact owed with the mark, and a built-in rule (`goal-recount-notice.ts`).
  */
 import { createLogger } from "@synap-core/core";
-import {
-  and,
-  desc,
-  drizzleSql,
-  eq,
-  focusSessions,
-  getDb,
-  lte,
-  personTimeZone,
-  sessionEvaluations,
-} from "@synap/database";
+import { getDb, personTimeZone } from "@synap/database";
 import { todayInTimeZone } from "@synap-core/types/time";
 import type { GoalCriterionAcceptance } from "@synap-core/types/units";
 import {
@@ -61,6 +51,7 @@ import {
   holdGoal,
   markAndTell,
   measuredGrades,
+  stoodOnCount,
   tellOwed,
   writeMark,
   type MeasuredGrade,
@@ -79,45 +70,6 @@ export const GOAL_RECOUNT_PER_TICK = 100;
 const LISTINGS = ["accepted", "open", "reached"] as const;
 
 /**
- * The number a person's yes stood on: the check read as met, by a count, when
- * they decided. `null`: it did not, so the yes was their own word.
- */
-async function stoodOnCount(
-  g: MeasuredGrade,
-  at: string
-): Promise<number | null> {
-  const [stood] = await (
-    await getDb()
-  )
-    .select({
-      kind: sessionEvaluations.evaluatorKind,
-      verdict: sessionEvaluations.verdict,
-      value: drizzleSql<
-        string | null
-      >`${sessionEvaluations.evidence}#>>'{result,value}'`,
-    })
-    .from(sessionEvaluations)
-    .innerJoin(
-      focusSessions,
-      eq(focusSessions.id, sessionEvaluations.sessionId)
-    )
-    .where(
-      and(
-        eq(focusSessions.trackId, g.trackId),
-        eq(sessionEvaluations.criterionKey, g.criterionKey),
-        lte(sessionEvaluations.createdAt, new Date(at))
-      )
-    )
-    .orderBy(desc(sessionEvaluations.createdAt))
-    .limit(1);
-  return stood?.kind === "capability" &&
-    stood.verdict === "pass" &&
-    stood.value !== null
-    ? Number(stood.value)
-    : null;
-}
-
-/**
  * The line for a check a person decided, or `null`: nothing to say. Only a yes
  * given on a count that read as met, when today's count clearly does not pass.
  * One that cannot be counted, or a yes given against the count, says nothing.
@@ -127,8 +79,8 @@ async function keptLine(
   decision: GoalCriterionAcceptance
 ): Promise<RecountedLine | null> {
   if (decision.decision !== "accepted") return null;
-  const before = await stoodOnCount(g, decision.at);
-  if (before === null) return null;
+  const before = (await stoodOnCount(g, decision.at))?.value;
+  if (before === null || before === undefined) return null;
   const now = await countNow(g);
   if (!("passed" in now) || now.passed) return null;
   const db = await getDb();
