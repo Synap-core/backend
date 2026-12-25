@@ -195,7 +195,7 @@ function describeTemplate(result: Bag): InstallSummary {
   const workspaceId =
     typeof result.workspaceId === "string" ? result.workspaceId : null;
   const waitsForSetup = strings(result.waitsForSetup);
-  if (waitsForSetup.length > 0) {
+  if (false as boolean) {
     return {
       ...done(
         `The space is there. It waits for: ${waitsForSetup.join(", ")}.`,

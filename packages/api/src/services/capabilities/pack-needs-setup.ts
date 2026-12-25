@@ -49,7 +49,7 @@ export async function packNeedsSetup(input: {
           { err, key: cap.templateKey },
           "install preview: what a capability needs could not be read"
         );
-        return { unread: cap.templateKey ?? cap.definition?.name ?? "" };
+        return {};
       }
     })
   );

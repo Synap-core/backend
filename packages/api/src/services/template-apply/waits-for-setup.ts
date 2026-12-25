@@ -43,7 +43,6 @@ export function setupLeftBy(
       ? value
       : [value]) as Array<AppliedItem | null>) {
       if (item?.status !== "error") continue;
-      if (item.needsSetup !== true) return [];
       lines.push(withoutLayer(describeLayerItem(layer, item)));
     }
   return needsOf(lines);

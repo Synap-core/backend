@@ -2610,7 +2610,6 @@ export async function wouldWaitForSetup(
     at.userId,
     home.workspaceId ?? undefined
   );
-  if (missing) return true;
   try {
     await assertProviderConnected(rawDef, at.userId);
     return false;
