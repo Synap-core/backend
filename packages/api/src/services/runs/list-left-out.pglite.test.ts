@@ -5,7 +5,9 @@
  * they may read were not looked at.
  *
  * Real: the executor (`handleAutomationExecute`), the list step and its count,
- * and the one door for a run's content (`readRunContent`), on PGlite.
+ * and the one door for a run's content (`readRunContent`), on PGlite. Stubbed:
+ * the session a run opens and its room, the summary it posts, and the gate in
+ * front of the tool.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -50,6 +52,13 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: await h.init(),
   getDb: async () => h.init(),
+  // The session a run opens, and its room, are not this suite's subject.
+  openRunSession: async () => ({ sessionId: randomUUID(), reused: false }),
+}));
+vi.mock("@synap/jobs/utils/post-run-summary.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveRunChannel: async () => null,
+  postRunSummary: async () => undefined,
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
