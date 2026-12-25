@@ -155,7 +155,7 @@ async function executeTemplateApplyApproval({
         },
         source: "approve:workspace/create",
         alwaysRunLayerTwo: inner.source === "packages.apply",
-        applySentBody: standing === "stands",
+        applySentBody: standing === "stands" && inner.bodyFromCatalog !== true,
         // Read from the catalog when it was asked: held to the same rule as an
         // install done directly.
         fromCatalog: inner.bodyFromCatalog === true,
@@ -1076,12 +1076,19 @@ export function registerWorkspaceExecutors(): void {
       }
       const { applyTemplate } =
         await import("../../../services/template-apply/index.js");
-      const applied = await approveTemplateApply(() =>
+      const applied = await approveTemplateApply(async () =>
         applyTemplate({
           definition:
             definition as import("@synap/database").WorkspaceDefinitionInput,
           layerTwoBody: definition,
           fromCatalog: inner.bodyFromCatalog === true,
+          // An outdated request says nothing of being ahead of the catalog.
+          applySentBody:
+            inner.bodyFromCatalog !== true &&
+            (await approvedBodyStanding(
+              inner.packageSlug as string | undefined,
+              inner
+            )) === "stands",
           actor: {
             userId,
             agentUserId: proposal.agentUserId ?? undefined,

@@ -54,6 +54,7 @@ import {
 import { resolveTarget } from "./resolve-target.js";
 import {
   catalogVersionNow,
+  givenFor,
   mayBeOlder,
   OlderCatalogError,
   recordGiven,
@@ -93,6 +94,8 @@ export interface LayerOneInput {
    * what a space that exists is re-synced to, whatever the catalog holds.
    */
   sentVersion?: string;
+  /** With it: the version label it came with (`SentBody.label`). */
+  sentLabel?: string;
   /**
    * `definition` was read from the catalog (or, when it gave none, from the
    * copy built into the image): a space given something newer is left as it is.
@@ -324,6 +327,7 @@ export async function applyLayerOne(
     packageSlug,
     packageVersion,
     sentVersion,
+    sentLabel,
     fromCatalog,
     approvedBody,
     workspaceType,
@@ -380,12 +384,16 @@ export async function applyLayerOne(
     offered?: string
   ): Promise<void> => {
     if (!packageSlug || !version) return;
-    await recordGiven(workspaceId, packageSlug, {
-      version,
-      catalog: fromCatalog
-        ? version
-        : (offered ?? (await catalogVersionNow(packageSlug))),
-    });
+    await recordGiven(
+      workspaceId,
+      packageSlug,
+      await givenFor({
+        slug: packageSlug,
+        version,
+        sent: sentVersion === undefined ? undefined : { label: sentLabel },
+        offered,
+      })
+    );
   };
   const ownVersion = sentVersion ?? packageVersion;
 

@@ -246,10 +246,41 @@ export async function applyWholeUpdateAsPerson(
   return result;
 }
 
+/**
+ * A person takes the catalog's version for ONE space that differs from it
+ * (`catalog-choice.ts`): the space follows the catalog again, then this is its
+ * ordinary update, with the same questions and the same care for what they
+ * changed.
+ */
+export async function applyCatalogChoice(
+  userId: string,
+  workspaceId: string,
+  slug: string,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
+  const { followCatalogAgain } =
+    await import("../template-apply/given-version.js");
+  return withAdvisoryLock(UPDATE_LOCK, slug, async () => {
+    await followCatalogAgain(workspaceId, slug);
+    const now = (await listSpacePackages()).find(
+      (p) => p.slug === slug && p.workspaceIds.includes(workspaceId)
+    );
+    if (!now)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `"${slug}" is not on this space any more.`,
+      });
+    assertUpdateStillWaits(now, input.expectedVersion);
+    return applyUnderLock(userId, now, input, workspaceId);
+  });
+}
+
+/** `only`: this one space, whatever else waits on the same template. */
 async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
-  input: WholeInput
+  input: WholeInput,
+  only?: string
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
 
@@ -292,6 +323,7 @@ async function applyUnderLock(
         (await listSpacePackages())
           .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
           .flatMap((p) => p.workspaceIds)
+          .filter((id) => !only || id === only)
       );
     const writable = await spacesWritableBy(
       [userId],

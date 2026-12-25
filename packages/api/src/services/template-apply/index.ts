@@ -154,6 +154,8 @@ export interface ApplyTemplateInput {
    * space exists.
    */
   applySentBody?: boolean;
+  /** With it: the version label the body came with, before the door's own. */
+  sentLabel?: string;
   /** The approved body is a former one: the catalog has moved since. */
   outdatedBody?: boolean;
   /**
@@ -460,6 +462,7 @@ export async function applyTemplate(
         packageSlug: identity.packageSlug,
         packageVersion: version,
         fromCatalog: input.fromCatalog,
+        sent: input.applySentBody ? { label: input.sentLabel } : undefined,
         withinSpace: onlyTheSpace,
         deferCreate: true,
       });
@@ -490,7 +493,9 @@ export async function applyTemplate(
       templateName: identity.templateName,
       packageSlug: identity.packageSlug,
       packageVersion: version,
-      ...(input.applySentBody ? { sentVersion: sentVersion() } : {}),
+      ...(input.applySentBody
+        ? { sentVersion: sentVersion(), sentLabel: input.sentLabel }
+        : {}),
       fromCatalog: input.fromCatalog,
       approvedBody: actor.approved && !input.outdatedBody && !input.fromCatalog,
       workspaceType: identity.workspaceType,

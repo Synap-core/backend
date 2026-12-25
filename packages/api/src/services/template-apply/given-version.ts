@@ -52,23 +52,55 @@ export async function catalogVersionNow(
   }
 }
 
+/** A body somebody sent to be applied, as `givenFor` reads it. */
+export interface SentBody {
+  /** The version label it came with: a catalog copy carries its own hash. */
+  label?: string;
+}
+
 /**
- * Keep what `slug` was given here, and what the catalog offered then. Best
- * effort: without it a later catalog read is not held back, and nothing else
- * is lost.
+ * What to keep of a version given to a space. `version` is always the content's
+ * own (`appliedPackageVersion`), never a label.
+ *
+ * Only a body SENT to be applied may be ahead of the catalog. The live catalog
+ * tells which: it gives this very version = this pod's copy is behind
+ * (`newer`); it gives another one, and the body is an exact catalog copy = an
+ * old page's, an ordinary update awaits it; else nobody can tell, and it is
+ * protected.
+ */
+export async function givenFor(input: {
+  slug: string;
+  version: string;
+  sent: SentBody | undefined;
+  /** What this pod's catalog offers now, when already read. */
+  offered?: string;
+}): Promise<Given> {
+  const { slug, version, sent } = input;
+  if (!sent) return { version };
+  const catalog = input.offered ?? (await catalogVersionNow(slug));
+  if (catalog === undefined) return { version };
+  if (catalog === null || catalog === version) return { version, catalog };
+  const { currentVersion } = await import("./catalog-copy.js");
+  const live = await currentVersion(slug);
+  if (live === version) return { version, catalog, newer: true };
+  if (live !== null && sent.label === version) return { version };
+  return { version, catalog };
+}
+
+type Given = NonNullable<TemplateState["given"]>[string];
+
+/**
+ * Keep what `slug` was given here. Best effort: without it a later catalog read
+ * is not held back, and nothing else is lost.
  */
 export async function recordGiven(
   workspaceId: string,
   slug: string,
-  given: { version: string; catalog: string | null | undefined }
+  given: Given
 ): Promise<void> {
-  const { version, catalog } = given;
   try {
     await writeTemplateState(db, workspaceId, (current) => ({
-      given: {
-        ...current?.given,
-        [slug]: { version, ...(catalog === undefined ? {} : { catalog }) },
-      },
+      given: { ...current?.given, [slug]: given },
     }));
   } catch (err) {
     logger.warn(
@@ -76,6 +108,22 @@ export async function recordGiven(
       "template apply: the version given was not recorded (non-fatal)"
     );
   }
+}
+
+/**
+ * A person chose the catalog's version for this space: from now on it follows
+ * the catalog again. Throws when it cannot be written.
+ */
+export async function followCatalogAgain(
+  workspaceId: string,
+  slug: string
+): Promise<void> {
+  await writeTemplateState(db, workspaceId, (current) => {
+    const given = current?.given?.[slug];
+    return given
+      ? { given: { ...current!.given, [slug]: { version: given.version } } }
+      : null;
+  });
 }
 
 /**
@@ -107,7 +155,7 @@ export class OlderCatalogError extends TRPCError {
   ) {
     super({
       code: "CONFLICT",
-      message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, or try once the catalog has it. Nothing was written.`,
+      message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, try once the catalog has it, or let a pod admin choose the catalog's version for this space. Nothing was written.`,
     });
     this.name = "OlderCatalogError";
   }

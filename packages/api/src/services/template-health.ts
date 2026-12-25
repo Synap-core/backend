@@ -264,8 +264,8 @@ export interface TemplateHealth {
   latestVersion: string | null;
   drifted: boolean;
   /**
-   * The space was given a version the catalog does not have (yet), so what the
-   * catalog offers may be older (`mayBeOlder`): it is not an update.
+   * The space was given a version that may be ahead of the catalog's
+   * (`mayBeOlder`), so the catalog's is not offered as an update.
    */
   newerThanCatalog: boolean;
   /** Catalog standing of the attached template; `null` when not attached. */
@@ -328,9 +328,11 @@ export function templateLifecycleWarning(
   return null;
 }
 
-/** What a person reads where an older version would be offered as an update. */
-export function newerThanCatalogSentence(slug: string): string {
-  return `"${slug}" on this space is newer than the catalog, so there is nothing to update.`;
+/** What a person reads where no update is offered for that reason. */
+export function newerThanCatalogSentence(slug: string, sure = false): string {
+  return sure
+    ? `"${slug}" on this space is newer than the catalog, so no update is offered.`
+    : `"${slug}" on this space differs from the catalog, and it may be newer, so no update is offered.`;
 }
 
 /**
@@ -387,7 +389,10 @@ export function templateHealthFor(
     lifecycleWarning:
       packageSlug && standing
         ? newerThanCatalog
-          ? newerThanCatalogSentence(packageSlug)
+          ? newerThanCatalogSentence(
+              packageSlug,
+              given?.given?.[packageSlug]?.newer
+            )
           : templateLifecycleWarning(
               packageSlug,
               standing.lifecycle,

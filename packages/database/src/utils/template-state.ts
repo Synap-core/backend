@@ -198,6 +198,7 @@ function parseGiven(v: unknown): TemplateState["given"] {
       ...(e.catalog === null || str(e.catalog)
         ? { catalog: str(e.catalog) ?? null }
         : {}),
+      ...(e.newer === true ? { newer: true as const } : {}),
     };
   }
   return out;

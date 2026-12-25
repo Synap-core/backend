@@ -31,7 +31,7 @@
  * one of the doors below, so a new door joins this contract by existing.
  * Assertions read the stored rows (reachability), never a door's reply alone.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The acting person owns the pod: a template install is a pod admin's
 // (finding e5d12f7d). Under test here is the apply, not who may run it.
@@ -2315,6 +2315,23 @@ describe("a template sent again never goes back to the catalog's version", () =>
   }
   const sent = (slug: string) =>
     body({ slug, version: "new", playbooks: ["New way"] });
+  /** What the LIVE catalog gives by name; a slug not in it: it does not answer. */
+  const live = new Map<string, string>();
+  beforeAll(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        const slug = decodeURIComponent(String(url).split("/").pop()!);
+        const version = live.get(slug);
+        return version
+          ? new Response(JSON.stringify({ package: { version } }))
+          : new Response("down", { status: 503 });
+      })
+    );
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
   /** Sent once, over an older catalog, and its layer 2 stopped. */
   async function stopped(slug: string) {
     await published(slug);
@@ -2620,6 +2637,87 @@ describe("a template sent again never goes back to the catalog's version", () =>
     ).rejects.toThrow(/Nothing was written/);
     expect(await playbooksIn(id)).toEqual([]);
     expect((await theSpace(slug)).state).toEqual(before);
+  });
+
+  describe("a space built from an OLD copy of the template gets the catalog's version like any other", () => {
+    /** The copy an old marketplace page still holds: it carries its own hash. */
+    const oldCopy = (slug: string) => {
+      const def = body({ slug, version: "", playbooks: ["Oldest way"] });
+      return { ...def, _meta: { slug, version: appliedPackageVersion(def) } };
+    };
+    async function listedNow(slug: string) {
+      await published(slug, "v-2");
+      live.set(slug, "v-2");
+    }
+    const takes = async (slug: string, workspaceId: string) => {
+      await catalogTrpc().installFromCatalog({ slug, workspaceId });
+      expect(await playbooksIn(workspaceId)).toContain("Old way");
+    };
+
+    it("sent by a page opened before the new version", async () => {
+      const slug = "old-copy-page";
+      await listedNow(slug);
+      expect((await send(oldCopy(slug))).status).toBe(201);
+      const { id, state } = await theSpace(slug);
+      const version = appliedPackageVersion(oldCopy(slug));
+      expect(state).toMatchObject({ state: "active", version });
+      expect(state?.given?.[slug]).toEqual({ version });
+      await takes(slug, id);
+      expect((await theSpace(slug)).state?.version).toBe("v-2");
+    });
+
+    it("approved after the catalog moved", async () => {
+      const slug = "old-copy-approved";
+      await listedNow(slug);
+      const definition = oldCopy(slug);
+      await approve(
+        "workspace/create",
+        {
+          name: slug,
+          definition,
+          packageSlug: slug,
+          packageVersion: definition._meta.version,
+          proposalId: slug,
+          createdBy: "provisioning",
+          source: "packages.apply",
+          catalogVersionThen: "v-1",
+        },
+        null
+      );
+      const { id, state } = await theSpace(slug);
+      expect(state?.given?.[slug]?.catalog).toBeUndefined();
+      await takes(slug, id);
+    });
+
+    it("an extension", async () => {
+      const base = "old-copy-pack-base";
+      publish({ slug: base, version: "b-1", playbooks: [] });
+      await catalogTrpc().installFromCatalog({ slug: base });
+      const { id } = await theSpace(base);
+      const slug = "old-copy-pack";
+      await listedNow(slug);
+      expect(
+        (await send({ ...oldCopy(slug), targetWorkspaceId: id })).status
+      ).toBe(201);
+      expect(
+        (await theSpace(base)).state?.given?.[slug]?.catalog
+      ).toBeUndefined();
+      await takes(slug, id);
+    });
+
+    it("but the live catalog giving the very version that was sent says it is newer", async () => {
+      const slug = "copy-behind";
+      await published(slug, "v-1");
+      const next = sent(slug);
+      const version = appliedPackageVersion(next);
+      live.set(slug, version);
+      expect((await send(next)).status).toBe(201);
+      expect((await theSpace(slug)).state?.given?.[slug]).toEqual({
+        version,
+        catalog: "v-1",
+        newer: true,
+      });
+    });
   });
 
   it("a finished space that is ahead is not taken back by the catalog's update either", async () => {

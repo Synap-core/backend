@@ -43,6 +43,7 @@ import {
   composeOntoBaseWorkspace,
   type ComposeReport,
 } from "./compose-overlay.js";
+import type { SentBody } from "./template-apply/given-version.js";
 import {
   isWorkspaceCompose,
   resolveLanding,
@@ -192,6 +193,8 @@ export interface MaterializeWorkspaceCoreInput {
   packageVersion?: string;
   /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
   fromCatalog?: boolean;
+  /** `definition` was sent to be applied (`givenFor`). */
+  sent?: SentBody;
   workspaceType?: "personal" | "agent" | "project" | "operational";
   createdBy?: "user" | "provisioning" | "plugin";
 }
@@ -287,6 +290,7 @@ export async function materializeWorkspaceCore(
         version: input.packageVersion,
       },
       fromCatalog: input.fromCatalog,
+      sent: input.sent,
       ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     return {
@@ -316,6 +320,7 @@ export async function materializeWorkspaceCore(
       definition,
       overlay: { slug: packSlug, version: input.packageVersion },
       fromCatalog: input.fromCatalog,
+      sent: input.sent,
     });
     return {
       status: "composed",

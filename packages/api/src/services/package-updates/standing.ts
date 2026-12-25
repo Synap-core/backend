@@ -72,6 +72,12 @@ export interface InstalledPackage extends PackageStanding {
   rows: InstalledStandaloneRow[];
   /** workspace: the space `name` is the name of, and the template's own name. */
   namedBy?: { workspaceId: string; otherwise: string };
+  /**
+   * workspace: the spaces whose version is not the catalog's and may be newer.
+   * No update reaches them (they are not in `workspaceIds`): a person chooses
+   * the catalog's version for one of them (`catalog-choice.ts`).
+   */
+  differsIn?: string[];
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -92,9 +98,18 @@ const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
   "Its last update stopped half way. Accept it again to finish it.";
 
-const NEWER = "It is newer than the catalog, so there is nothing to update.";
-const UNFINISHED_AND_NEWER =
-  "Not finished, and newer than the catalog: apply the same version again to finish it.";
+/** Another version than the catalog's, and not known to be behind it. */
+const differs = (state: Differing, unfinished: boolean): string =>
+  `${unfinished ? "Not finished. " : ""}${
+    state?.newer
+      ? "It is newer than the catalog"
+      : "It differs from the catalog, and it may be newer"
+  }, so no update is offered. ${
+    unfinished
+      ? "Apply the same version again to finish it, or choose the catalog's version for this space."
+      : "You can choose the catalog's version for this space."
+  }`;
+type Differing = NonNullable<TemplateState["given"]>[string] | undefined;
 
 /** Its last update did not finish; the automations that are missing by name. */
 function unfinishedReason(state: TemplateState | null | undefined): string {
@@ -146,6 +161,8 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
+  if (next.differsIn)
+    into.differsIn = [...(into.differsIn ?? []), ...next.differsIn];
   // "It stopped" is said whatever another space of the package has to say.
   if (next.unfinished && !into.unfinished) {
     into.unfinished = true;
@@ -299,14 +316,18 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         health.drifted &&
         (state?.state === "layer-2-not-run" ||
           !packageHasUpdate(health.installedVersion, health.latestVersion));
-      const v = unfinished
-        ? health.newerThanCatalog
-          ? { hasUpdate: false, reason: UNFINISHED_AND_NEWER }
-          : { hasUpdate: true, reason: unfinishedReason(state) }
-        : health.newerThanCatalog
+      const ahead = health.newerThanCatalog;
+      const v = ahead
+        ? {
+            hasUpdate: false,
+            reason: differs(state?.given?.[slug], unfinished),
+            differsIn: [w.id],
+          }
+        : unfinished
           ? {
-              hasUpdate: false,
-              reason: NEWER,
+              hasUpdate: true,
+              reason: unfinishedReason(state),
+              unfinished: true,
             }
           : spaceVerdict(
               health.installedVersion,
@@ -321,8 +342,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
-        ...(unfinished && v.hasUpdate ? { unfinished: true } : {}),
-        workspaceIds: [w.id],
+        workspaceIds: ahead ? [] : [w.id],
         containerIds: [],
         rows: [],
       });
@@ -360,7 +380,8 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
         ...(health.newerThanCatalog
           ? {
               hasUpdate: false,
-              reason: overlay.started ? UNFINISHED_AND_NEWER : NEWER,
+              reason: differs(state?.given?.[overlay.slug], !!overlay.started),
+              differsIn: [w.id],
             }
           : overlay.started && health.latestVersion
             ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
@@ -369,7 +390,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
                 health.latestVersion,
                 lifecycleReason(health.lifecycle, health.replacedBy)
               )),
-        workspaceIds: [w.id],
+        workspaceIds: health.newerThanCatalog ? [] : [w.id],
         containerIds: [],
         rows: [],
       });

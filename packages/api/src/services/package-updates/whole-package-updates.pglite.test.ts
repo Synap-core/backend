@@ -223,6 +223,7 @@ import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
+import { getCatalogChoice, takeCatalogVersion } from "./catalog-choice.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
 import { nameSpaceTemplate } from "./space-template-choice.js";
@@ -1369,21 +1370,42 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
       [WS_BRAND, JSON.stringify(patch)]
     );
 
-  it("is never offered the catalog's older version; the page says it is newer", async () => {
+  /** As a body sent to the pod leaves it, over what the catalog lists now. */
+  async function ahead(newer?: true) {
     const before = await standing("brand-library");
-    expect(before.hasUpdate).toBe(true);
-    const given = (catalog: string | null) => ({
+    await template({
       given: {
-        "brand-library": { version: before.installedVersion, catalog },
+        "brand-library": {
+          version: before.installedVersion,
+          catalog: before.latestVersion,
+          ...(newer ? { newer } : {}),
+        },
       },
     });
-    await template(given(before.latestVersion));
+    return before;
+  }
+  const choice = { slug: "brand-library", workspaceId: WS_BRAND };
+
+  it("no update of it is offered or applied, one or all; the reason says what is known", async () => {
+    const before = await standing("brand-library");
+    expect(before.hasUpdate).toBe(true);
+    await ahead();
     expect(await standing("brand-library")).toMatchObject({
       hasUpdate: false,
-      reason: expect.stringContaining("newer than the catalog"),
+      workspaceIds: [],
+      differsIn: [WS_BRAND],
+      reason: expect.stringContaining("it may be newer"),
     });
+    expect(
+      (await listPackageUpdates()).updates.map((u) => u.slug)
+    ).not.toContain("brand-library");
     await expect(getPackageUpdatePlan("brand-library")).rejects.toThrow(
-      /newer than the catalog/
+      /it may be newer/
+    );
+    // Only the live catalog makes it a fact.
+    await ahead(true);
+    expect((await standing("brand-library")).reason).toMatch(
+      /^It is newer than the catalog/
     );
     // Not finished: still not offered, and it does not read as done.
     await template({ state: "layer-2-not-run" });
@@ -1392,8 +1414,44 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
       reason: expect.stringContaining("Not finished"),
     });
     // The catalog moved since: that one is an update.
-    await template({ state: "active", ...given("h-before") });
+    await template({
+      state: "active",
+      given: {
+        "brand-library": {
+          version: before.installedVersion,
+          catalog: "h-before",
+        },
+      },
+    });
     expect((await standing("brand-library")).hasUpdate).toBe(true);
+  });
+
+  it("a person chooses the catalog's version for that space, after reading what is not known and what changes", async () => {
+    const { latestVersion } = await ahead();
+    const read = await getCatalogChoice(person(), choice);
+    expect(read.differs).toContain("it may be newer");
+    expect(read.latestVersion).toBe(latestVersion);
+    expect(read.spaces).toHaveLength(1);
+
+    const yes = { ...choice, expectedVersion: latestVersion! };
+    // Not an agent, and not at a version they were not shown.
+    await expect(takeCatalogVersion(agent(), yes)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(
+      takeCatalogVersion(person(), { ...yes, expectedVersion: "h-other" })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.installCalls).toEqual([]);
+
+    expect(await takeCatalogVersion(person(), yes)).toMatchObject({
+      status: "applied",
+    });
+    expect(h.installCalls.map((c) => c.workspaceId)).toEqual([WS_BRAND]);
+    // Chosen: it follows the catalog again.
+    expect((await standing("brand-library")).differsIn).toBeUndefined();
+    await expect(getCatalogChoice(person(), choice)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
   });
 
   it("the update's page names the automations that are missing", async () => {

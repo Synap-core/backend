@@ -31,10 +31,11 @@ import {
   withoutItemsElsewhere,
 } from "./template-apply/template-item-moves.js";
 import {
-  catalogVersionNow,
+  givenFor,
   mayBeOlder,
   OlderCatalogError,
   recordGiven,
+  type SentBody,
 } from "./template-apply/given-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
@@ -165,6 +166,8 @@ export interface ComposeOntoBaseInput {
   overlay?: { slug?: string; version?: string };
   /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
   fromCatalog?: boolean;
+  /** `definition` was sent to be applied (`givenFor`). */
+  sent?: SentBody;
   /** See `ReconcileOptions.withinSpace`. */
   withinSpace?: boolean;
 }
@@ -304,12 +307,15 @@ export async function composeOntoBaseWorkspace(
         { userId }
       );
     if (overlaySlug && offered)
-      await recordGiven(composeTargetWorkspaceId, overlaySlug, {
-        version: offered,
-        catalog: input.fromCatalog
-          ? offered
-          : await catalogVersionNow(overlaySlug),
-      });
+      await recordGiven(
+        composeTargetWorkspaceId,
+        overlaySlug,
+        await givenFor({
+          slug: overlaySlug,
+          version: offered,
+          sent: input.sent,
+        })
+      );
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

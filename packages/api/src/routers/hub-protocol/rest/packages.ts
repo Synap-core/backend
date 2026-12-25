@@ -594,6 +594,12 @@ async function readPackageBody(c: Parameters<typeof readJsonBody>[0]): Promise<
   };
 }
 
+/** The version label a body came with: `body._meta.version` is the pod's own. */
+function sentVersionLabel(raw: Record<string, unknown>): string | undefined {
+  const label = (raw._meta as { version?: unknown } | undefined)?.version;
+  return typeof label === "string" ? label : undefined;
+}
+
 /**
  * The body an install reached only through `package.install` works on: for a
  * `catalog` route, the catalog's own definition (`expandCatalogReference`),
@@ -1066,7 +1072,7 @@ export function registerPackagesRoutes(app: HubHono): void {
         // A body the pod read by name is the catalog's own; any other was sent.
         ...(namedRoute.kind === "catalog" || reference
           ? { fromCatalog: true }
-          : { applySentBody: true }),
+          : { applySentBody: true, sentLabel: sentVersionLabel(read.raw) }),
         identity: {
           packageSlug: body._meta?.slug,
           packageVersion: body._meta?.version,
