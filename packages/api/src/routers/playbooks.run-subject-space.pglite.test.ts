@@ -109,6 +109,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: async () => null }),
 }));
 
+import { and, db, entities, eq } from "@synap/database";
 import { registerNotificationCreator } from "@synap/jobs/utils/notification-creator.js";
 import { registerPlaybookReadinessGate } from "@synap/jobs/workers/capability-dispatch.js";
 import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
@@ -116,8 +117,10 @@ import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import type { Context } from "../types/context.js";
 import { entitiesRouter } from "./entities.js";
+import { entityWriteVisibleWhere } from "./entities/helpers.js";
 import { playbooksRouter } from "./playbooks.js";
 
 const ME = randomUUID();
@@ -143,14 +146,23 @@ async function thing(
     client?: boolean;
     roleIn?: string;
     owner?: string;
+    /** Pod-wide, filed for this space. */
+    home?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   const kind = opts.kind ?? "company";
   const owner = opts.owner ?? ME;
   await q(
-    `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties) values ($1,$2,$3,$4,$5,'Dupin','{}'::jsonb)`,
-    [id, owner, space, kind, kind === "deal" ? DEAL : COMPANY]
+    `insert into entities (id, user_id, workspace_id, home_workspace_id, type, profile_id, title, properties) values ($1,$2,$3,$4,$5,$6,'Dupin','{}'::jsonb)`,
+    [
+      id,
+      owner,
+      space,
+      opts.home ?? null,
+      kind,
+      kind === "deal" ? DEAL : COMPANY,
+    ]
   );
   if (opts.client !== false)
     await q(
@@ -205,6 +217,44 @@ const filed = async () =>
 const sessions = () =>
   q(`select workspace_id, subject_entity_id from focus_sessions`);
 
+/** Every fact a right to a record is read from, as stored. */
+const RIGHTS = [
+  "entities",
+  "entity_facets",
+  "relations",
+  "workspaces",
+  "workspace_members",
+  "space_access",
+  "pod_members",
+  "project_members",
+];
+/** Who reads the record, who passes its write floor, and the facts behind. */
+async function rightsOn(id: string) {
+  const passes = async (floor: typeof entityReadVisibleWhere) => {
+    const names: string[] = [];
+    for (const [name, user] of [
+      ["me", ME],
+      ["colleague", COLLEAGUE],
+      ["stranger", STRANGER],
+    ] as const) {
+      const rows = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, id), floor(user)));
+      if (rows.length > 0) names.push(name);
+    }
+    return names;
+  };
+  const facts: Record<string, unknown> = {};
+  for (const t of RIGHTS)
+    facts[t] = await q(`select * from ${t} t order by t::text`);
+  return {
+    reads: await passes(entityReadVisibleWhere),
+    writes: await passes(entityWriteVisibleWhere),
+    facts,
+  };
+}
+
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
@@ -246,6 +296,7 @@ beforeEach(async () => {
     "messages",
     "links",
     "proposals",
+    "relations",
     "entity_facets",
     "entities",
     "space_access",
@@ -371,6 +422,67 @@ describe("the start form's list offers exactly what a run here can use", () => {
     expect(await listed("client")).toEqual([client]);
     await join(WORK, COLLEAGUE);
     expect(await listed("client")).toEqual([]);
+  });
+});
+
+describe("a run changes nobody's right to its client", () => {
+  const as = (userId: string) => ({ userId });
+
+  it("kept in an open space: a member of the playbook's space who is not in it starts the run", async () => {
+    await join(WORK, COLLEAGUE);
+    await q(
+      `update workspaces set settings = '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
+      [SALES]
+    );
+    const client = await thing(SALES);
+    const before = await rightsOn(client);
+    expect(before.reads).toEqual(["me", "colleague", "stranger"]);
+
+    const run = await start(client, ONBOARD, as(COLLEAGUE));
+    expect(run.status).toBe("running");
+    expect(await sessions()).toEqual([
+      { workspace_id: WORK, subject_entity_id: client },
+    ]);
+    expect(await rightsOn(client)).toEqual(before);
+  });
+
+  // How a company named with its space is kept today.
+  it("kept in a private space, wearing the role: only who is in that space reads it, and no run opens it", async () => {
+    await join(WORK, COLLEAGUE);
+    const client = await thing(SALES);
+    const before = await rightsOn(client);
+    expect(before.reads).toEqual(["me"]);
+
+    // The colleague cannot read it: refused, and not named.
+    const theirs = start(client, ONBOARD, as(COLLEAGUE));
+    await expect(theirs).rejects.toThrow(/can’t be used in this space/);
+    await expect(theirs).rejects.not.toThrow(/Dupin/);
+    // Its reader is told why.
+    await expect(start(client)).rejects.toThrow(/not everybody in this space/);
+    expect(await sessions()).toEqual([]);
+    expect(await rightsOn(client)).toEqual(before);
+  });
+
+  // How a company saved FROM a private space is stored today: pod-wide, filed
+  // for that space, and read where its shared role is granted.
+  it("filed for a private space, wearing the role: who reads it by role starts the run, nobody else gains it", async () => {
+    await join(WORK, COLLEAGUE);
+    const client = await thing(null, { home: SALES });
+    const before = await rightsOn(client);
+    expect(before.reads).toEqual(["me", "colleague"]);
+    expect(before.writes).toEqual(["me"]);
+
+    const run = await start(client, ONBOARD, as(COLLEAGUE));
+    expect(run.status).toBe("running");
+    expect(await rightsOn(client)).toEqual(before);
+
+    // Without the role in the playbook's space, the colleague does not read it.
+    await q(`delete from space_access where workspace_id = $1`, [WORK]);
+    const other = await thing(null, { home: SALES });
+    expect((await rightsOn(other)).reads).toEqual(["me"]);
+    await expect(start(other, ONBOARD, as(COLLEAGUE))).rejects.toThrow(
+      /can’t be used in this space/
+    );
   });
 });
 
