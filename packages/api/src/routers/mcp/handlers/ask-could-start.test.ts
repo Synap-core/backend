@@ -1,13 +1,14 @@
 /**
  * `couldStart` on an ask reply: said when the words name a template, when the
- * question names a record a playbook is made for, or when nothing was found;
- * silent on a plain question. Stubbed: the list read and the matcher's rows.
+ * found records have a playbook made for them, or when nothing was found;
+ * silent on a plain question. Stubbed: the list read and the record rule
+ * (`work-on-things.pglite.test.ts`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   startables: null as unknown,
-  recordRows: [] as Array<{ id: string }>,
+  work: undefined as unknown,
   asked: [] as unknown[],
 }));
 
@@ -20,13 +21,10 @@ vi.mock("../../../services/playbooks/startable.js", async (importOriginal) => ({
     return h.startables;
   },
 }));
-vi.mock("./shared.js", () => ({
-  resolveEntityWorkspaceId: async () => ({ workspaceId: "ws-1" }),
-}));
-vi.mock("../../playbooks.js", () => ({
-  matchPlaybooks: async (_ctx: unknown, input: unknown) => {
-    h.asked.push(input);
-    return h.recordRows;
+vi.mock("../../../services/playbooks/work-on-things.js", () => ({
+  workOnThings: async (input: { ids: string[] }) => {
+    h.asked.push(input.ids);
+    return input.ids.length > 0 ? h.work : undefined;
   },
 }));
 
@@ -48,7 +46,7 @@ const ask = (query: string, sources: unknown[] = []) =>
 
 beforeEach(() => {
   h.startables = { goals: [goal], work: [lead] };
-  h.recordRows = [];
+  h.work = undefined;
   h.asked = [];
 });
 
@@ -65,33 +63,18 @@ describe("askCouldStart", () => {
         start: "synap_start_track playbookId",
       },
     ]);
-    expect(said).not.toHaveProperty("subjectEntityId");
+    expect(said).not.toHaveProperty("onTheseRecords");
   });
 
-  it("a record named in the question: the playbook made for its role", async () => {
-    h.recordRows = [{ id: "w1" }, { id: "hidden" }];
-    const said = await ask("Brumelle société", [
+  it("records found: the playbooks made for them, whatever the words", async () => {
+    h.work = { note: "n", playbooks: [{ name: "Qualify a lead" }] };
+    const said = await ask("vaut le coup", [
       { substrate: "semantic", id: "e1", title: "Brumelle" },
+      { substrate: "procedural", id: "k1", title: "A runbook" },
     ]);
-    expect(said?.fits?.map((f) => [f.name, f.start])).toEqual([
-      ["Qualify a lead", "synap_start_session templateId"],
-    ]);
-    expect(said?.subjectEntityId).toBe("e1");
-    expect(h.asked).toEqual([{ workspaceId: "ws-1", entityId: "e1" }]);
-  });
-
-  it("the playbook that moves the record's status leads, whatever its name", async () => {
-    const enrich = template("w0", "Enrich a lead", null);
-    const qualify = {
-      ...lead,
-      stages: [{ key: "a", name: "Research", subjectStatus: "researching" }],
-    };
-    h.startables = { goals: [goal], work: [enrich, qualify] };
-    h.recordRows = [{ id: "w0" }, { id: "w1" }];
-    const said = await ask("Brumelle société", [
-      { substrate: "semantic", id: "e1", title: "Brumelle" },
-    ]);
-    expect(said?.fits?.map((f) => f.id)).toEqual(["w1", "w0"]);
+    expect(said).toEqual({ onTheseRecords: h.work });
+    // Only records are read, never a runbook's id.
+    expect(h.asked).toEqual([["e1"]]);
   });
 
   it("nothing found: the goal templates by name", async () => {
@@ -106,7 +89,6 @@ describe("askCouldStart", () => {
         { substrate: "semantic", id: "e2", title: "Paul Revel" },
       ])
     ).toBeUndefined();
-    expect(h.asked).toEqual([]);
   });
 
   it("no playbook access, or a failed read: no hint, and the answer stands", async () => {

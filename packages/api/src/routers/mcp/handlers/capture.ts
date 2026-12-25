@@ -80,7 +80,7 @@ import {
   routeSingleEntityCapture,
   captureStatusForCreateState,
 } from "../../../services/capture-agent/single-entity-create.js";
-import { createEntityData } from "./entity.js";
+import { createEntityData, playbookForWritten } from "./entity.js";
 import {
   CAPTURE_PLAN_KEYS,
   captureInputKeyProblems,
@@ -1128,6 +1128,7 @@ const captureHandler = async (
       ...pendingMatchesAdvice(pendingMatches, graphResult.proposalId),
       // What work can start from it: only once it landed.
       ...(graphOffers ? { offers: graphOffers } : {}),
+      ...(await playbookForWritten(ctx, graphLandedIds)),
       ...(captureNormalizedText
         ? {
             provenance:

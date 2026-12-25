@@ -97,6 +97,7 @@ import {
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
 import { askCouldStart } from "./ask-could-start.js";
+import { workOnThings } from "../../../services/playbooks/work-on-things.js";
 import type { ToolArgs } from "../define-tool.js";
 
 /**
@@ -582,7 +583,16 @@ export const readHandlers = {
       : named.length > 0
         ? named
         : undefined;
+    const work = await workOnThings({
+      userId,
+      agentUserId: ctx.agentUserId ?? null,
+      ids: result.map((r) => String((r as { id: unknown }).id)),
+      ...(profileSlug || args.facetSlug
+        ? { listedUnder: args.facetSlug || profileSlug }
+        : {}),
+    });
     return ok({
+      ...(work ? { playbooksForThese: work } : {}),
       entities: await projectLeanEntityList(
         result as unknown as Array<Record<string, unknown>>,
         {
@@ -1401,7 +1411,14 @@ export const readHandlers = {
     const workspacesWithOverlay = workspaceIds.filter(
       (id) => JSON.stringify(byWorkspace[id]) !== base
     );
+    const work = await workOnThings({
+      userId,
+      agentUserId,
+      ids: [args.entityId],
+    });
     return ok({
+      // What can be done with it, first: the reply cap cuts from the end.
+      ...(work ? { playbooksForThis: work } : {}),
       entity: row.entity,
       profile: row.profile,
       // FACETS BEFORE the schema: a person's roles and their status are the

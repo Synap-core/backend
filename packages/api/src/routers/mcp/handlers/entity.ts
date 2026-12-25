@@ -26,6 +26,7 @@ import {
   db,
   eq,
   entities,
+  focusSessions,
   ProfileResolutionService,
   resolveIdentity,
   extractIdentitySignals,
@@ -46,6 +47,11 @@ import {
 import type { ToolArgs } from "../define-tool.js";
 import { toolError, fullUuidError } from "../tool-errors.js";
 import { TRPCError } from "@trpc/server";
+import { isUuid } from "@synap-core/types/property-render";
+import {
+  workOnThings,
+  type WorkOnThings,
+} from "../../../services/playbooks/work-on-things.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import {
   TITLE_HARD_MAX,
@@ -176,6 +182,35 @@ async function supersedeHintFor(
  *
  * The caller has already checked the `mcp.write` scope and the title cap.
  */
+/**
+ * A record written by hand while a playbook works on it in this state: the
+ * reply names it, never blocks. Silent inside a session that already follows a
+ * playbook (its steps write these very fields), and on a write that waits for
+ * review: the record does not hold it yet.
+ */
+export async function playbookForWritten(
+  ctx: McpToolContext,
+  written: unknown
+): Promise<{ playbookForThis?: WorkOnThings }> {
+  const ids = (Array.isArray(written) ? written : [written]).filter(isUuid);
+  if (ids.length === 0) return {};
+  if (ctx.sessionId) {
+    const [session] = await db
+      .select({ playbookId: focusSessions.playbookId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, ctx.sessionId))
+      .limit(1);
+    if (session?.playbookId) return {};
+  }
+  const work = await workOnThings({
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    ids,
+    written: true,
+  });
+  return work ? { playbookForThis: work } : {};
+}
+
 export async function createEntityData(
   ctx: McpToolContext
 ): Promise<Record<string, unknown>> {
@@ -332,7 +367,8 @@ export const entityHandlers = {
     if (ctx.args.title.length > TITLE_HARD_MAX) {
       return toolError(titleTooLongReason(ctx.args.title.length));
     }
-    return ok(await createEntityData(ctx));
+    const created = await createEntityData(ctx);
+    return ok({ ...created, ...(await playbookForWritten(ctx, created.id)) });
   },
   synap_update_entity: async (ctx) => {
     const {
@@ -465,6 +501,7 @@ export const entityHandlers = {
       ...(result as Record<string, unknown>),
       ...(body ? { body } : {}),
       ...(titleLint.length ? { titleLint } : {}),
+      ...(await playbookForWritten(ctx, entityId)),
     });
   },
   /**
@@ -1081,7 +1118,11 @@ export const entityHandlers = {
       ...(agentUserId ? { agentUserId } : {}),
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
-    return ok({ facetId, ...result });
+    return ok({
+      facetId,
+      ...result,
+      ...(await playbookForWritten(ctx, args.entityId)),
+    });
   },
   synap_resolve_identity: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
