@@ -392,6 +392,7 @@ describe("the one list", () => {
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       CRITERIA_UNMET_REACTION_ID,
+      "builtin:recounted-goal-told",
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
