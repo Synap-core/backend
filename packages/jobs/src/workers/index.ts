@@ -877,11 +877,8 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: ai-analysis");
 
   // Materializer (processes .validated events into DB writes)
-  // With its metadata: a write that fails on its LAST try is told on its request.
-  await boss.work(
-    "materialize",
-    { includeMetadata: true },
-    async ([job]: any[]) => handleMaterialize(job)
+  await boss.work("materialize", async ([job]: any[]) =>
+    handleMaterialize(job)
   );
   logger.info("Registered worker: materialize");
 

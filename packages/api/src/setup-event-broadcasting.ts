@@ -21,7 +21,6 @@ import { syncRealtimeHook } from "./utils/sync-realtime-hook.js";
 import { statusRealtimeHook } from "./services/status/status-realtime.js";
 import { registerFacetAttachEmitter } from "./routers/entities/helpers.js";
 import { registerChannelSearchIndex } from "./utils/channel-search-index-hook.js";
-import { noteHandoff } from "./services/proposals/materialize-handoff.js";
 import { publishEventToStream } from "./utils/event-stream-relay.js";
 
 const logger = createLogger({ module: "event-broadcasting" });
@@ -81,21 +80,17 @@ export function setupEventBroadcasting(
 
         const [subjectType, action] = parts;
 
-        // Called at once, so the approval that wrote this event finds it.
-        const job = (async () =>
-          getBoss().send("materialize", {
-            eventId: event.id,
-            eventType: event.eventType,
-            subjectType,
-            action,
-            subjectId: event.subjectId,
-            userId: event.userId,
-            workspaceId: event.data?.workspaceId,
-            correlationId: event.correlationId,
-            data: event.data,
-          }))();
-        if (event.data?.sourceProposalId) noteHandoff(event.id, job);
-        await job;
+        await getBoss().send("materialize", {
+          eventId: event.id,
+          eventType: event.eventType,
+          subjectType,
+          action,
+          subjectId: event.subjectId,
+          userId: event.userId,
+          workspaceId: event.data?.workspaceId,
+          correlationId: event.correlationId,
+          data: event.data,
+        });
 
         logger.debug(
           { eventType: event.eventType, subjectId: event.subjectId },
