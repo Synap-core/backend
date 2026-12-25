@@ -1030,6 +1030,25 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // `PATCH /workspaces/:id/eve-provider-routing`, re-read through its schema.
+      if (inner.operation === "set_provider_routing") {
+        const { applyProviderRouting, ProviderRoutingPolicySchema } =
+          await import("../../../services/provider-routing.js");
+        const policy = ProviderRoutingPolicySchema.safeParse(
+          inner.eveProviderRouting
+        );
+        if (!policy.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "The provider routing of this request is not valid.",
+          });
+        }
+        await applyProviderRouting(targetWorkspaceId, policy.data, userId);
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // "This target is fine from now on" (`askToAllowTargetOnce`).
       if (inner.operation === "allow_delivery_target") {
         if (typeof inner.target !== "string" || !inner.target) {

@@ -18,8 +18,6 @@ import {
   isNull,
   inArray,
   desc,
-  eventRepository,
-  WorkspaceRepository,
   isWorkspaceIdentityConflictError,
   nextFreeWorkspaceName,
   readTemplateState,
@@ -89,13 +87,6 @@ import {
   listProjectsUsingWorkspace,
   listProjectsUsingWorkspaces,
 } from "../../../utils/project-workspace.js";
-
-const eveProviderIdSchema = z.enum([
-  "ollama",
-  "openrouter",
-  "anthropic",
-  "openai",
-]);
 
 /**
  * Optional dry-run params on `GET /workspaces/:workspaceId/governance`
@@ -200,23 +191,6 @@ function templateApplyRefusal(err: unknown): {
     };
   return null;
 }
-
-const eveProviderRoutingPolicySchema = z.object({
-  mode: z.enum(["local", "provider", "hybrid"]).optional(),
-  defaultProvider: eveProviderIdSchema.optional(),
-  fallbackProvider: eveProviderIdSchema.optional(),
-  providers: z
-    .array(
-      z.object({
-        id: eveProviderIdSchema,
-        enabled: z.boolean().optional(),
-        baseUrl: z.string().optional(),
-        defaultModel: z.string().optional(),
-      })
-    )
-    .optional(),
-  syncToSynap: z.boolean().optional(),
-});
 
 export function registerWorkspacesRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -1308,6 +1282,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
 
   /**
    * PATCH /workspaces/:workspaceId/eve-provider-routing
+   * Owner/admin only, and governed (`workspace/update`).
    */
   app.patch("/workspaces/:workspaceId/eve-provider-routing", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -1343,7 +1318,13 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    const parsed = eveProviderRoutingPolicySchema.safeParse(body);
+    const {
+      applyProviderRouting,
+      describeProviderRouting,
+      ProviderRoutingPolicySchema,
+      SET_PROVIDER_ROUTING_OPERATION,
+    } = await import("../../../services/provider-routing.js");
+    const parsed = ProviderRoutingPolicySchema.safeParse(body);
     if (!parsed.success) {
       return c.json(
         {
@@ -1354,19 +1335,45 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       );
     }
 
-    try {
-      const dbConn = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
-
-      await workspaceRepo.mergeSettings(
-        workspaceId,
-        { eveProviderRouting: parsed.data },
-        userId
+    // Governed like the space's other settings (`workspace/update`, ADMIN
+    // floor): an agent's change is a request, a person's own applies here.
+    const agentUserId = c.get("agentUserId") as string | undefined;
+    if (!agentUserId && getRequestGrant()?.clientId) {
+      return c.json(
+        { error: "An app cannot change a space's provider routing." },
+        403
       );
+    }
+    const perm = await checkPermissionOrPropose({
+      userId,
+      agentUserId,
+      workspaceId,
+      subjectType: "workspace",
+      action: "update",
+      forcePropose: !!agentUserId,
+      data: {
+        id: workspaceId,
+        operation: SET_PROVIDER_ROUTING_OPERATION,
+        eveProviderRouting: parsed.data,
+        summary: describeProviderRouting(parsed.data),
+      },
+    });
+    if ("denied" in perm && perm.denied) {
+      return c.json({ error: perm.reason }, 403);
+    }
+    if ("proposalId" in perm) {
+      return jsonGoverned(c, {
+        status: "proposed",
+        workspaceId,
+        proposalId: perm.proposalId,
+        summary: perm.summary,
+        reviewPath: perm.reviewPath,
+        reviewUrl: perm.reviewUrl,
+      });
+    }
+
+    try {
+      await applyProviderRouting(workspaceId, parsed.data, userId);
 
       return c.json({
         ok: true,

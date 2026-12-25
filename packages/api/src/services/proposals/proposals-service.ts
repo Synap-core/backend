@@ -330,11 +330,15 @@ export function applyTextEdits(
  * the field is pinned here. Nothing a reviser legitimately expresses requires
  * changing it: it is stamped once, by the door that created the proposal.
  */
-/** The requests that decide where a space's AI posts go. */
-const DELIVERY_REQUEST = "workspace.update:delivery";
-const DELIVERY_OPERATIONS: ReadonlySet<unknown> = new Set([
+/**
+ * The space requests approved exactly as filed: where its AI posts go, and
+ * which provider its AI uses.
+ */
+const EXACT_SPACE_REQUEST = "workspace.update:exact";
+const EXACT_SPACE_OPERATIONS: ReadonlySet<unknown> = new Set([
   "set_delivery_preferences",
   "allow_delivery_target",
+  "set_provider_routing",
 ]);
 
 /**
@@ -409,13 +413,15 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // another (its card would still describe the first).
   "workspace.update": ["operation"],
   "workspaces.update": ["operation"],
-  // Where a space's AI posts go (`services/delivery-settings.ts`): the outside
-  // channel and the sentence that names it ARE what the person approves.
-  [DELIVERY_REQUEST]: [
+  // Where a space's AI posts go (`services/delivery-settings.ts`) and which
+  // provider its AI uses (`services/provider-routing.ts`): the setting and the
+  // sentence that names it ARE what the person approves.
+  [EXACT_SPACE_REQUEST]: [
     "id",
     "operation",
     "target",
     "deliveryPreferences",
+    "eveProviderRouting",
     "summary",
     "_summary",
   ],
@@ -461,22 +467,23 @@ function patchChangesOther(
  */
 export function typeProtectedKey(
   proposalType: string | null | undefined,
-  envelope: Record<string, unknown>
+  envelope: Record<string, unknown>,
+  rowTargetType?: string | null
 ): string | undefined {
   if (!proposalType) return undefined;
   if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
   // Filed flat or with its change under `data`: the operation says which.
   const inner = (envelope.data ?? {}) as Record<string, unknown>;
   if (
-    DELIVERY_OPERATIONS.has(inner.operation) ||
-    DELIVERY_OPERATIONS.has(envelope.operation)
+    EXACT_SPACE_OPERATIONS.has(inner.operation) ||
+    EXACT_SPACE_OPERATIONS.has(envelope.operation)
   ) {
-    return DELIVERY_REQUEST;
+    return EXACT_SPACE_REQUEST;
   }
+  // The row's own subject first: a request filed flat has none in its data.
+  const targetType = rowTargetType ?? envelope.targetType;
   const qualified =
-    typeof envelope.targetType === "string"
-      ? `${envelope.targetType}.${proposalType}`
-      : null;
+    typeof targetType === "string" ? `${targetType}.${proposalType}` : null;
   return qualified && PROTECTED_FIELDS_BY_TYPE[qualified]
     ? qualified
     : undefined;
@@ -502,8 +509,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it says which change of the space the person approves. Withdraw it and ask for the other one.",
   "workspaces.update":
     "it says which change of the space the person approves. Withdraw it and ask for the other one.",
-  [DELIVERY_REQUEST]:
-    "it names the outside channel the person approves. Withdraw it and ask for the other one.",
+  [EXACT_SPACE_REQUEST]:
+    "it is the setting the person approves. Withdraw it and ask for the other one.",
 };
 
 /**
@@ -759,6 +766,8 @@ export interface ComputeRevisedEnvelopeParams {
    * of their own (`PROTECTED_FIELDS_BY_TYPE`).
    */
   proposalType?: string | null;
+  /** The row's own subject type, when the caller has the row. */
+  targetType?: string | null;
   /** The stored `proposals.data` envelope (never mutated). */
   envelope: Record<string, unknown>;
   /** Optional field edits (see {@link ProposalRevisionPatch}). */
@@ -879,7 +888,11 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   }
   // A proposal type's own pinned fields: WHO a message goes to is what the
   // person approves, so a revise may change the words, never the recipient.
-  const typeKey = typeProtectedKey(params.proposalType, envelope);
+  const typeKey = typeProtectedKey(
+    params.proposalType,
+    envelope,
+    params.targetType
+  );
   const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
   const revisable =
     params.proposalType &&
@@ -1374,6 +1387,7 @@ export async function mergeProposalRevision(
 
     const { merged, revision } = computeRevisedEnvelope({
       proposalType: existing.proposalType,
+      targetType: existing.targetType,
       envelope: withoutReceipt(
         reopening
           ? withoutFailureRecord(existing.data)
