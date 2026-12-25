@@ -50,7 +50,6 @@ import {
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import {
   playbooksUsingTool,
-  toolsFound,
   toolsNamed,
 } from "../../../services/playbooks/playbooks-using-tool.js";
 
@@ -1325,7 +1324,14 @@ export const capabilityHandlers = {
       ...(await usingThis({
         userId,
         agentUserId,
-        tools: toolsFound(found.result.capabilities?.matches ?? []),
+        tools: toolsNamed(
+          intent,
+          (found.result.capabilities?.matches ?? []).map(({ action }) => ({
+            verbs: action.verbId
+              ? [{ id: action.verbId, intent: action.intent }]
+              : [],
+          }))
+        ),
       })),
       ...found.result,
     });

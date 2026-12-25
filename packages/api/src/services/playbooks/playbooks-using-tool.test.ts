@@ -37,11 +37,7 @@ vi.mock("./record-state.js", async (importOriginal) => ({
   readRecordFaces: async () => h.faces,
 }));
 
-import {
-  playbooksUsingTool,
-  toolsFound,
-  toolsNamed,
-} from "./playbooks-using-tool.js";
+import { playbooksUsingTool, toolsNamed } from "./playbooks-using-tool.js";
 
 const playbook = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -155,20 +151,24 @@ describe("playbooksUsingTool", () => {
 });
 
 describe("which tools a search was about", () => {
-  it("the best covered matches only", () => {
-    expect(
-      toolsFound([
-        {
-          action: { verbId: "messaging.send", intent: "send_message" },
-          termCoverage: { hit: 2 },
-        },
-        {
-          action: { verbId: "ai.triage", intent: "enrich_entity" },
-          termCoverage: { hit: 1 },
-        },
-      ])
-    ).toEqual(["messaging.send", "send_message"]);
-    expect(toolsFound([])).toEqual([]);
+  // The words agents used in the trial runs, and what the search found for them.
+  const FOUND = [
+    { verbs: [{ id: "messaging.accounts" }] },
+    { verbs: [{ id: "ai.triage", intent: "enrich_entity" }] },
+    { verbs: [{ id: "messaging.send", intent: "send_message" }] },
+    { verbs: [{ id: "market.search" }] },
+  ];
+  it.each([
+    "send an email",
+    "send email message to a lead messaging.send",
+    "messaging.send email message to a person",
+    "send email follow-up",
+  ])("%s: the tool that sends, never one found by its description", (words) => {
+    const tools = toolsNamed(words, FOUND);
+    expect(tools).toContain("messaging.send");
+    expect(tools).toContain("send_message");
+    expect(tools).not.toContain("enrich_entity");
+    expect(tools).not.toContain("market.search");
   });
 
   it("the verbs the query names, not every verb of the same pack", () => {

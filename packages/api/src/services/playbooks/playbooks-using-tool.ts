@@ -61,21 +61,11 @@ export function declaredTools(
   ].filter(outward);
 }
 
-/** The tools a search for an intent is about: its best covered matches. PURE. */
-export function toolsFound(
-  matches: ReadonlyArray<{
-    action: { verbId?: string | null; intent?: string | null };
-    termCoverage?: { hit: number };
-  }>
-): string[] {
-  const best = Math.max(0, ...matches.map((m) => m.termCoverage?.hit ?? 0));
-  return matches
-    .filter((m) => best > 0 && m.termCoverage?.hit === best)
-    .flatMap((m) => [m.action.verbId, m.action.intent])
-    .filter((t): t is string => typeof t === "string");
-}
-
-/** The tools of these rows whose own name or intent shares a word with `query`. PURE. */
+/**
+ * The tools a search was about: those whose own name or intent shares a word
+ * with it. Never by description: "send an email" is found best in the one of
+ * `messaging.accounts`, which sends nothing. PURE.
+ */
 export function toolsNamed(
   query: string,
   rows: ReadonlyArray<{
