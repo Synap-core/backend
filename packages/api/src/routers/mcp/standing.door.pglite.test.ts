@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   roster: [] as Array<Record<string, unknown>>,
   focus: null as null | string,
+  /** The agent the key of an HTTP request acts as. */
+  keyAgent: "",
   replies: {} as Record<string, string>,
 }));
 
@@ -101,6 +103,44 @@ vi.mock("../../services/agent-identity-service.js", () => ({
 vi.mock("../../services/capability-briefs/resolve-skill-door.js", () => ({
   resolveSkillDoor: async () => "pod-mcp",
 }));
+// The HTTP door's key lookups, for `initialize` (the pointer line).
+vi.mock("../../services/api-keys.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  apiKeyService: {
+    validateApiKey: async () => ({
+      id: "key-1",
+      userId: "person-1",
+      scope: ["mcp.read", "mcp.write"],
+      keyType: "hub_inbound",
+      workspaceId: null,
+      linkedUserId: "person-1",
+    }),
+    isRevokedKey: async () => false,
+  },
+}));
+vi.mock("../../access/key-identity.js", () => ({
+  resolveKeyIdentity: async () => ({
+    effectiveUserId: "person-1",
+    agentUserId: h.keyAgent,
+    isAgent: true,
+    grant: null,
+  }),
+}));
+vi.mock("../../access/guest-containment.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isGuestPrincipal: async () => false,
+}));
+vi.mock(
+  "../../services/focus-sessions/session-runners.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    reportRunnerState: async () => 0,
+  })
+);
+vi.mock("./tool-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  loadKeyToolAccess: async () => ({ profile: "full" }),
+}));
 vi.mock("./adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./adapter.js")>()),
   executeMCPToolViaHubProtocol: async (name: string) => ({
@@ -124,8 +164,9 @@ import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
-const { STANDING_SKILLS_NAMED } =
+const { STANDING_SKILLS_NAMED, standingPointerFor } =
   await import("../../services/knowhow/standing-delivery.js");
+const { mcpHttpApp } = await import("./http-handler.js");
 // The row read imports the hub skills router on first use: load it at
 // collection, as the standing read's own suite does.
 await import("../hub-protocol/skills.js");
@@ -536,6 +577,87 @@ describe("standingVersion: no repeat", () => {
     });
     expect(out.standing!.status).toBe("served");
     expect(out.standing!.text).toContain("- Never delete a client file.");
+  });
+});
+
+/** The `instructions` a real `initialize` answers for `agent`'s key. */
+async function instructionsFor(agent: string): Promise<string> {
+  h.keyAgent = agent;
+  const res = await mcpHttpApp.request("/", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: "Bearer synap_test_key",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { result: { instructions: string } };
+  return body.result.instructions;
+}
+
+const pointer = (agentUserId = OUTSIDE) =>
+  standingPointerFor({
+    agentUserId,
+    personUserId: PERSON,
+    workspaceId: undefined,
+  });
+
+describe("the instructions pointer line (K2 W5)", () => {
+  it("initialize says how many rules wait, for the agent's space", async () => {
+    expect(await instructionsFor(OUTSIDE)).toContain(
+      "2 standing rules apply to you: they come in orient and start_session as standing."
+    );
+    h.focus = SPACE_A;
+    expect(await instructionsFor(OUTSIDE)).toContain(
+      "3 standing rules apply to you"
+    );
+    // A pointer is not the rules: nothing was sent, nothing is stamped.
+    expect(await instructionsFor(OUTSIDE)).not.toContain("Never delete");
+    expect(await stamps()).toEqual([]);
+  });
+
+  it("an agent the pod runs: no line", async () => {
+    expect(await instructionsFor(RUNS)).not.toContain("standing rule");
+  });
+
+  it("one rule is said in the singular; none says nothing", async () => {
+    const off = (where: string) =>
+      h.client!.query(`update skills set status = 'inactive' where ${where}`);
+    try {
+      await off(`name = 'My tone'`);
+      expect(await pointer()).toBe(
+        "1 standing rule applies to you: it comes in orient and start_session as standing."
+      );
+      await off(`true`);
+      expect(await pointer()).toBeUndefined();
+    } finally {
+      await h.client!.query(`update skills set status = 'active'`);
+    }
+  });
+
+  it("a refused or failed read says nothing and fails nothing", async () => {
+    expect(
+      await runWithGrant(grantOf({ permissions: [] }), () => pointer())
+    ).toBeUndefined();
+    const roster = h.roster;
+    h.roster = null as never;
+    try {
+      expect(await pointer()).toBeUndefined();
+      expect(await instructionsFor(OUTSIDE)).not.toContain("standing rule");
+    } finally {
+      h.roster = roster;
+    }
   });
 });
 

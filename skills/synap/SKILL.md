@@ -39,7 +39,7 @@ Your job is to turn unstructured input into a **connected** knowledge graph. Iso
 
 ## Reflexes — what holds on every door
 
-> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 2 KB budget (pinned by `instructions-budget.test.ts`). Four lines (R5 P3, founder 17 Dec 2026): what this pod is for, recall, `proposed`, and where the next move is. The first sentence is replaced per pod by its purpose line (`podScopeText`, `@synap-core/types/pod-purpose`). The session loop is taught in `start_session`'s reply (`session-work-loop.ts`). Depth belongs in a skill or a reply, never here.
+> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 4 KB budget (pinned by `instructions-budget.test.ts`). Four lines (R5 P3, founder 17 Dec 2026): what this pod is for, recall, `proposed`, and where the next move is. The first sentence is replaced per pod by its purpose line (`podScopeText`, `@synap-core/types/pod-purpose`). The session loop is taught in `start_session`'s reply (`session-work-loop.ts`). Depth belongs in a skill or a reply, never here.
 
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 

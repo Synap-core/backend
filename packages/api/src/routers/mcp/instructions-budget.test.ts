@@ -195,3 +195,45 @@ describe("MCP instructions lead with what the pod is for (R4)", () => {
     }
   });
 });
+
+// K2 W5 (founder, 25 Dec 2026): the budget is 4,096, and one line says standing
+// rules are waiting. It comes BEFORE the grounding, so a cut drops grounding.
+describe("the standing rules pointer line", () => {
+  const pointer =
+    "12 standing rules apply to you: they come in orient and start_session as standing.";
+
+  it("the budget is the 4,096 Claude Code keeps", () => {
+    expect(INSTRUCTIONS_BUDGET_BYTES).toBe(4096);
+  });
+
+  it("reflexes, pointer, then a worst-case grounding fit together, in that order", () => {
+    for (const kind of ["team", "personal"] as const) {
+      const line = longestLine(kind);
+      const fitted = formatGrounding(
+        projPart,
+        worstCasePod,
+        groundingBudgetBytes(undefined, line, pointer)
+      );
+      for (const profile of ["full", "entry"] as const) {
+        const text = composeInstructions(fitted, profile, line, pointer);
+        expect(bytes(text)).toBeLessThanOrEqual(INSTRUCTIONS_BUDGET_BYTES);
+        expect(text.indexOf(pointer)).toBeGreaterThan(0);
+        expect(text.indexOf(pointer)).toBeLessThan(
+          text.indexOf("Spaces (workspaceId), busiest first")
+        );
+      }
+    }
+  });
+
+  it("the grounding's room counts the pointer, so it is never pushed over", () => {
+    expect(groundingBudgetBytes("full", undefined, pointer)).toBe(
+      groundingBudgetBytes("full") - bytes(`\n\n${pointer}`)
+    );
+    const exact = "x".repeat(
+      groundingBudgetBytes("full", undefined, pointer) + 1
+    );
+    expect(composeInstructions(exact, "full", undefined, pointer)).toBe(
+      `${SYNAP_INSTRUCTIONS}\n\n${pointer}`
+    );
+  });
+});
