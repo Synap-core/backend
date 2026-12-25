@@ -38248,6 +38248,11 @@ interface AgentReach$1 {
 	} | null;
 	/** An agent that connects: when standing rules were last sent to it (ISO). */
 	lastSentAt?: string;
+	/**
+	 * An agent that connects: its default personality's words can never be sent
+	 * to it (`personalityTooLong`, `./standing-delivery.ts`).
+	 */
+	personalityTooLong?: true;
 	skills: ReachItem[];
 	rules: ReachItem[];
 	/** The person's own skills and rules, counted for a viewer who is not them. */
@@ -38336,6 +38341,11 @@ export interface PersonalityUsage {
 		delivery: ReachDelivery;
 		isDefault: boolean;
 		name: string | null;
+		/**
+		 * A connected agent whose default this is, and whose words can never be
+		 * sent to it (`AgentReach.personalityTooLong`).
+		 */
+		personalityTooLong?: true;
 		synapAi?: true;
 	}[];
 	/**
