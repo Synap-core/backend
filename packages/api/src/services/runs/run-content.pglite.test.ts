@@ -217,10 +217,9 @@ async function aboutDupin() {
     roleGiven(company),
     [
       {
-        type: "output",
-        data: { outputType: "notification" },
+        type: "guard",
         inputs: { body: "Welcome Dupin" },
-        output: { status: "sent", title: "Dupin" },
+        output: { result: "Dupin" },
         error: "Dupin has no address",
       },
     ],
@@ -311,6 +310,17 @@ describe("a LIST gives no content, to anybody", () => {
     }
   });
 
+  it("nor what somebody typed where the kind goes", async () => {
+    const { id } = await run({ type: "Dupin", eventType: "Dupin" });
+    const list = JSON.stringify(
+      await automationsRouter
+        .createCaller(ctxOf(OWNER))
+        .listRuns({ automationId: RULE })
+    );
+    expect(list).toContain(id);
+    expect(list).not.toContain("Dupin");
+  });
+
   it("keeps a stable reason", async () => {
     await run(CRON, [], { error: "daily_cap_reached" });
     const { runs } = await automationsRouter
@@ -359,15 +369,19 @@ describe("what started it", () => {
       "a start by hand with something typed in",
       { type: "manual", triggeredBy: "x", timestamp: "t", text: "Dupin" },
     ],
-    ["a run another run started", { text: "Dupin" }],
+    ["a payload that says no kind", { text: "Dupin" }],
+    ["a word typed where the kind goes", { type: "Dupin", eventType: "Dupin" }],
   ])("%s: only the person whose rights the run used", async (_n, payload) => {
     const { id } = await run(payload);
     for (const who of [READER, COLLEAGUE])
       expect(await read(who, id)).not.toContain("Dupin");
     expect(await read(OWNER, id)).toContain("Dupin");
-    // Another person's own act started it: not the owner either.
-    const theirs = await run(payload, [], { by: COLLEAGUE });
-    expect(await read(OWNER, theirs.id)).not.toContain("Dupin");
+    // Another person's act, another run or the system started it: it may carry
+    // somebody else's words, so not the owner either.
+    for (const by of [COLLEAGUE, "automation", "system"]) {
+      const theirs = await run(payload, [], { by });
+      expect(await read(OWNER, theirs.id), by).not.toContain("Dupin");
+    }
   });
 
   it("a clock and a plain start by hand hold nothing to hide", async () => {
@@ -426,13 +440,41 @@ describe("a step", () => {
       "a list whose items say no id",
       { type: "query", output: { entities: [{ title: "Dupin" }] } },
     ],
-    [
-      "what earlier runs saved",
+    ...[
+      "{{automation.state.last}}",
+      '{{automation["state"].last}}',
+      "{{automation['state'].last}}",
+      "{{automation}}",
+      "{{ automation }}",
+      "{{steps.a.output | default: automation.state.last}}",
+      "automation.state.last == 'x'",
+    ].map((expression): [string, Step] => [
+      `what earlier runs saved, by ${expression}`,
       {
         type: "transform",
-        data: { expression: "{{automation.state.last}}" },
+        data: { expression },
         output: { result: "Dupin" },
       },
+    ]),
+    [
+      "an answer that is a bare number",
+      { type: "skill", output: 90000 as never },
+    ],
+    [
+      "an answer that is a bare word",
+      { type: "skill", output: "Dupin" as never },
+    ],
+    [
+      "the error of a step that acts: it can quote a record it never named",
+      {
+        type: "output",
+        data: { outputType: "facet_update" },
+        error: 'moved meanwhile, now "Dupin"',
+      },
+    ],
+    [
+      "the error of a step that reads",
+      { type: "query", error: "Dupin could not be read" },
     ],
     [
       "error texts a runs query stored before",
@@ -455,10 +497,25 @@ describe("a step", () => {
     async (_n, step, body) => {
       const { id } = await run(CRON, [step], { body });
       for (const who of [READER, COLLEAGUE])
-        expect(await read(who, id)).not.toContain("Dupin");
-      expect(await read(OWNER, id)).toContain("Dupin");
+        expect(await read(who, id)).not.toMatch(/Dupin|90000/);
+      expect(await read(OWNER, id)).toMatch(/Dupin|90000/);
     }
   );
+
+  it("its own words about an automation are not its saved state", async () => {
+    const { id } = await run(CRON, [
+      {
+        type: "output",
+        data: {
+          label: "Tell the automation. Then stop",
+          outputType: "notification",
+          config: { body: "Run {{automation.id}} of the automation. Fine" },
+        },
+        output: { status: "sent", title: "Fine" },
+      },
+    ]);
+    expect(await read(COLLEAGUE, id)).toContain("Fine");
+  });
 
   it("one that never ran hides nothing, whatever its kind can touch", async () => {
     const { id } = await run(CRON, [
