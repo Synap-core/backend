@@ -160,60 +160,38 @@ export async function refreshGoogleMailboxes(userId: string): Promise<void> {
   }
 }
 
-/** The mailbox's own address, or null when Google does not let us read it. */
+/**
+ * The mailbox's own address: from Gmail, else from the account's own profile
+ * (the right to know the address, without reading mail). Null when Google
+ * allows neither: such a mailbox sends nothing until it does.
+ */
 async function addressOf(
   broker: ConnectionBroker,
   userId: string,
   providerConfigKey: string,
   connectionId: string
 ): Promise<string | null> {
-  try {
-    const res = await broker.proxyRequest({
-      userId,
-      connectionId,
-      providerConfigKey,
-      method: "GET",
-      path: "/gmail/v1/users/me/profile",
-      baseUrlOverride: GMAIL_HOST,
-    });
-    const email = (res.body as { emailAddress?: unknown } | null)?.emailAddress;
-    return res.status === 200 && typeof email === "string" ? email : null;
-  } catch (err) {
-    logger.warn({ err }, "a Google mailbox's address could not be read");
-    return null;
+  for (const [host, path, field] of [
+    [GMAIL_HOST, "/gmail/v1/users/me/profile", "emailAddress"],
+    ["https://www.googleapis.com", "/oauth2/v3/userinfo", "email"],
+  ] as const) {
+    try {
+      const res = await broker.proxyRequest({
+        userId,
+        connectionId,
+        providerConfigKey,
+        method: "GET",
+        path,
+        baseUrlOverride: host,
+      });
+      const address = (res.body as Record<string, unknown> | null)?.[field];
+      if (res.status === 200 && typeof address === "string" && address)
+        return address;
+    } catch (err) {
+      logger.warn({ err }, "a Google mailbox's address could not be read");
+    }
   }
-}
-
-/** A person's Google mailbox by its connection, or null when it is not one. */
-export async function googleMailboxOf(
-  userId: string,
-  accountId: string
-): Promise<{
-  address: string | null;
-  canSend: boolean | null;
-  key: string;
-} | null> {
-  const [row] = await db
-    .select({ metadata: messagingAccounts.metadata })
-    .from(messagingAccounts)
-    .where(
-      and(
-        eq(messagingAccounts.userId, userId),
-        eq(messagingAccounts.provider, GMAIL_PROVIDER),
-        eq(messagingAccounts.externalId, accountId)
-      )
-    )
-    .limit(1);
-  const meta = (row?.metadata ?? {}) as Record<string, unknown>;
-  if (meta.via !== "google") return null;
-  return {
-    address: typeof meta.address === "string" ? meta.address : null,
-    canSend: typeof meta.canSend === "boolean" ? meta.canSend : null,
-    key:
-      typeof meta.providerConfigKey === "string"
-        ? meta.providerConfigKey
-        : "google",
-  };
+  return null;
 }
 
 /** What a reply needs of the conversation it answers. */

@@ -25,6 +25,7 @@ import { keepRowAsRecorded } from "../failure-classification.js";
 import {
   heldSend,
   holdPendingSend,
+  showOnPendingSend,
   type HeldSend,
 } from "../../../services/channels/held-sends.js";
 
@@ -385,6 +386,8 @@ async function executeChannelSend(args: {
   // limit or paused by LinkedIn: held until the next day
   // (`linkedin-account-limits.ts`).
   let heldRecord: HeldSend | null = null;
+  // An email whose request did not show its sender yet: shown now, asked again.
+  let showRecord: Record<string, string | null> | null = null;
   try {
     await dispatchExternalOnce(input.proposalId, async () => {
       const result = await sendExternalMessage({
@@ -399,6 +402,8 @@ async function executeChannelSend(args: {
         proposalId: input.proposalId,
         subject: typeof data.subject === "string" ? data.subject : null,
         toAddress: typeof data.toAddress === "string" ? data.toAddress : null,
+        fromAddress:
+          typeof data.fromAddress === "string" ? data.fromAddress : null,
         // The rules the drafting run used, as the pod stamped them at filing.
         guidance:
           data.guidance && typeof data.guidance === "object"
@@ -421,7 +426,9 @@ async function executeChannelSend(args: {
           },
           "messaging.external.send: not sent on the channel"
         );
-        if (result.held) {
+        if (result.show) {
+          showRecord = result.show;
+        } else if (result.held) {
           heldRecord = result.held;
         } else if (result.errorClass === "not_connected") {
           heldRecord = heldSend(result.error ?? "Not a connection yet.");
@@ -452,8 +459,10 @@ async function executeChannelSend(args: {
   } catch (err) {
     // Assigned in the closure above; TS cannot see it.
     const hold = heldRecord as HeldSend | null;
-    if (hold === null) throw err;
-    await holdPendingSend(input.proposalId, hold);
+    const show = showRecord as Record<string, string | null> | null;
+    if (show) await showOnPendingSend(input.proposalId, show);
+    else if (hold) await holdPendingSend(input.proposalId, hold);
+    else throw err;
     throw keepRowAsRecorded(
       err instanceof Error ? err : new Error(String(err))
     );

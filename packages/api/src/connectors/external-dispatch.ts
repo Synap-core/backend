@@ -919,9 +919,13 @@ export interface SendExternalMessageInput {
   subject?: string | null;
   /** An email: the address it goes to, one of those on the person's record. */
   toAddress?: string | null;
+  /** An approved email: the sender its request showed. */
+  fromAddress?: string | null;
 }
 
 export interface SendExternalMessageResult {
+  /** An approved email that now shows these, and waits for a second yes. */
+  show?: Record<string, string | null>;
   /** `proposed`: a request for the same conversation was already waiting. */
   waiting?: WaitingSend;
   success: boolean;
@@ -1160,6 +1164,7 @@ export async function sendExternalMessage(
         channel: sendChannel,
         accountId: input.accountId,
         toAddress: input.toAddress,
+        fromAddress: input.fromAddress,
         subject: input.subject,
         approved: !!input.alreadyApproved,
       })
@@ -1182,6 +1187,16 @@ export async function sendExternalMessage(
           : "validation",
       providerRef: provider,
       ...(input.alreadyApproved ? { held: mailRead.hold } : {}),
+    };
+  }
+  if (mailRead?.kind === "show") {
+    const { from, to } = mailRead.mail;
+    return {
+      success: false,
+      error: `Nothing was sent yet: the request did not show where it goes out from. It now does: from ${from} to ${to}. Approve it again to send it`,
+      errorClass: "validation",
+      providerRef: provider,
+      show: mailFields(mailRead.mail),
     };
   }
   const mail = mailRead?.kind === "ready" ? mailRead.mail : null;
@@ -2041,10 +2056,12 @@ function personEditedWords(history: unknown): boolean {
   return history.some((entry) => {
     const e = (entry ?? {}) as {
       actingAgentUserId?: unknown;
+      by?: unknown;
       patch?: Record<string, unknown>;
     };
     return (
       !e.actingAgentUserId &&
+      !!e.by &&
       !!e.patch &&
       ("body" in e.patch || "subject" in e.patch)
     );
@@ -2073,8 +2090,6 @@ async function gateMessagingSend(
     sendChannel: SendChannel | null;
     /** Not reachable yet: filed with `data.held` (held-sends.ts). */
     held?: HeldSend | null;
-    /** An email: the mailbox's address, shown on the request. */
-    fromAddress?: string | null;
   }
 ): Promise<MessagingGateResult> {
   const provider = input.provider ?? "unipile";

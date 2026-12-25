@@ -817,7 +817,7 @@ describe("an email through the person's Google mailbox", () => {
   type Box = {
     id: string;
     userId: string;
-    address: string;
+    address: string | null;
     scopes: string[] | null;
   };
   let boxes: Box[] = [];
@@ -897,8 +897,10 @@ describe("an email through the person's Google mailbox", () => {
         const box = mine(p.userId).find((b) => b.id === p.connectionId);
         if (!box) throw new Error("not this person's connection");
         const ok = (body: unknown) => ({ status: 200, headers: {}, body });
-        if (p.path.endsWith("/profile"))
-          return ok({ emailAddress: box.address });
+        if (p.path.endsWith("/profile") || p.path.endsWith("/userinfo"))
+          return box.address && p.path.endsWith("/userinfo")
+            ? ok({ email: box.address })
+            : { status: 403, headers: {}, body: {} };
         if (p.method === "GET")
           return ok({
             messages: [
@@ -922,7 +924,7 @@ describe("an email through the person's Google mailbox", () => {
               },
             },
           };
-        mails.push({ from: box.address, ...decode(p.body!.raw) });
+        mails.push({ from: box.address!, ...decode(p.body!.raw) });
         if (answer === "lost") throw new Error("socket hang up");
         return ok({
           id: `gm-${mails.length}`,
@@ -1078,6 +1080,45 @@ describe("an email through the person's Google mailbox", () => {
     });
     answer = "ok";
     await approve(unknown.proposalId);
+    expect(mails).toHaveLength(1);
+  });
+
+  it("a mailbox whose address Google does not give sends nothing, whoever says yes; once it does, the request shows it and asks again", async () => {
+    boxes = [box("main", { address: null })];
+    const out = await ask();
+    expect(out.result.held).toMatchObject({ errorClass: "no_sender" });
+    await expect(approve(out.proposalId)).rejects.toThrow(/read its address/);
+    expect(mails).toEqual([]);
+
+    boxes = [box("main")];
+    await expect(approve(out.proposalId)).rejects.toThrow(
+      /from main@owner\.test to tom@example\.test\. Approve it again/
+    );
+    expect(mails).toEqual([]);
+    const [row] = await pending();
+    expect(row!.data).toMatchObject({
+      fromAddress: "main@owner.test",
+      toAddress: "tom@example.test",
+      subject: ACCENTS,
+    });
+    expect(row!.data.held).toBeUndefined();
+    const [{ n }] = (
+      await q<{ n: number }>(
+        `select jsonb_array_length(revision_history) as n from proposals`
+      )
+    ).rows as [{ n: number }];
+    expect(n).toBe(1);
+    await approve(out.proposalId);
+    expect(mails.map((m) => m.from)).toEqual(["main@owner.test"]);
+  });
+
+  it("kept while no mailbox was connected: after connecting, the first yes only shows the sender, the second sends", async () => {
+    const out = await ask();
+    expect(out.result.held).toMatchObject({ errorClass: "no_connection" });
+    boxes = [box("main")];
+    await expect(approve(out.proposalId)).rejects.toThrow(/Approve it again/);
+    expect(mails).toEqual([]);
+    await approve(out.proposalId);
     expect(mails).toHaveLength(1);
   });
 

@@ -71,6 +71,8 @@ export const en = {
     "The email address to write to is not settled. Check it on this person’s record, then ask for the message again.",
   "proposals.cannotApplyYet.no_send_right":
     "The connected mailbox was not allowed to send mail. Allow it in Sources, then approve the message.",
+  "proposals.cannotApplyYet.no_sender":
+    "The pod cannot read the address of the connected mailbox, so it cannot say where this goes out from. Connect it again in Sources and allow seeing the address.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -252,6 +254,8 @@ export const fr: Catalog<typeof en> = {
     "L’adresse e-mail à utiliser n’est pas claire. Vérifiez-la sur la fiche de cette personne, puis redemandez le message.",
   "proposals.cannotApplyYet.no_send_right":
     "La boîte connectée n’a pas l’autorisation d’envoyer des e-mails. Autorisez-la dans Sources, puis approuvez le message.",
+  "proposals.cannotApplyYet.no_sender":
+    "Le pod ne peut pas lire l’adresse de la boîte connectée et ne peut donc pas dire d’où part ce message. Reconnectez-la dans Sources en autorisant la lecture de l’adresse.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":

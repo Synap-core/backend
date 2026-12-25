@@ -40,6 +40,11 @@ export interface MailSend {
 
 export type MailRead =
   | { kind: "ready"; mail: MailSend }
+  /**
+   * An approved request that did not show all of this yet (it was kept while
+   * no mailbox was connected): it shows it now and is approved again.
+   */
+  | { kind: "show"; mail: MailSend }
   /** Waits for the person: filed with its text, sendable later. */
   | { kind: "hold"; hold: HeldSend; known: Partial<MailSend> }
   /** Nothing is filed: the caller fixes it, or the read failed. */
@@ -73,10 +78,13 @@ export async function readMailSend(args: {
   accountId: string | null | undefined;
   toAddress: string | null | undefined;
   subject: string | null | undefined;
-  /** An approved request: only what it showed counts, nothing is filled in. */
+  /** The sender the request showed. */
+  fromAddress: string | null | undefined;
+  /** An approved request: only what it showed goes out. */
   approved: boolean;
 }): Promise<MailRead | null> {
-  const { channel, approved } = args;
+  const { channel } = args;
+  const shown = args.approved && !!args.fromAddress && !!args.toAddress;
   if (!isMailProvider(channel.externalSource)) return null;
   try {
     await refreshGoogleMailboxes(channel.userId);
@@ -107,7 +115,12 @@ export async function readMailSend(args: {
     meta: (r.metadata ?? {}) as Record<string, unknown>,
   }));
   const google = connected.filter((r) => r.meta.via === "google");
-  const named = args.accountId || (channelMeta(channel).accountId as string);
+  const wanted = args.accountId || (channelMeta(channel).accountId as string);
+  // A request that showed no sender yet is not tied to a mailbox that is gone.
+  const named =
+    args.approved && !shown && !connected.some((r) => r.externalId === wanted)
+      ? null
+      : wanted;
   const chosen = named
     ? connected.find((r) => r.externalId === named)
     : connected.length === 1
@@ -122,6 +135,20 @@ export async function readMailSend(args: {
     return null;
 
   const known: Partial<MailSend> = {};
+  const subject = args.subject?.trim() ?? "";
+  if (!subject && !channel.externalId) {
+    return {
+      kind: "refused",
+      errorClass: "validation",
+      error:
+        "Nothing was sent or kept: a first email needs a subject. Run it again with `subject`.",
+    };
+  }
+  known.subject = subject;
+  const to = await addressToWriteTo({ ...args, approved: shown });
+  if ("error" in to)
+    return { kind: "refused", errorClass: "validation", error: to.error };
+  if ("address" in to) known.to = to.address;
   if (!chosen) {
     return {
       kind: "hold",
@@ -140,22 +167,23 @@ export async function readMailSend(args: {
     };
   }
   known.accountId = chosen.externalId;
-  known.from = chosen.name;
   known.key =
     typeof chosen.meta.providerConfigKey === "string"
       ? chosen.meta.providerConfigKey
       : "google";
 
-  const subject = args.subject?.trim() ?? "";
-  if (!subject && !channel.externalId) {
+  // Nobody approves a mail without knowing where it goes out from.
+  if (typeof chosen.meta.address !== "string") {
     return {
-      kind: "refused",
-      errorClass: "validation",
-      error:
-        "Nothing was sent or kept: a first email needs a subject. Run it again with `subject`.",
+      kind: "hold",
+      known,
+      hold: waits(
+        "Your Google account is connected, but it does not let the pod read its address, so the request cannot say where the mail goes out from. It was not sent. Connect it again in Sources and allow seeing the address, then approve this.",
+        "no_sender"
+      ),
     };
   }
-  known.subject = subject;
+  known.from = chosen.meta.address;
   if (chosen.meta.canSend === false) {
     return {
       kind: "hold",
@@ -164,20 +192,9 @@ export async function readMailSend(args: {
     };
   }
 
-  const to = await addressToWriteTo(args);
   if ("hold" in to) return { kind: "hold", known, hold: to.hold };
-  if ("error" in to)
-    return { kind: "refused", errorClass: "validation", error: to.error };
-  known.to = to.address;
 
   if (!subject) {
-    if (approved) {
-      return {
-        kind: "refused",
-        errorClass: "validation",
-        error: "Nothing was sent: the request shows no subject. Ask again.",
-      };
-    }
     // A reply keeps its conversation's subject, shown on the request.
     try {
       const reply = await (
@@ -193,7 +210,14 @@ export async function readMailSend(args: {
       };
     }
   }
-  return { kind: "ready", mail: known as MailSend };
+  // `known.subject` differs from what was given only for a reply that named
+  // none: the request must show it too.
+  const asShown =
+    shown && known.from === args.fromAddress && known.subject === subject;
+  return {
+    kind: args.approved && !asShown ? "show" : "ready",
+    mail: known as MailSend,
+  };
 }
 
 /** Google is connected, but was not allowed to send mail. */
@@ -228,9 +252,7 @@ async function addressToWriteTo(args: {
   if (args.approved) {
     return {
       hold: waits(
-        wanted
-          ? `The request was for ${wanted}, which is no longer on ${who}'s record${list ? ` (now ${list})` : ""}, so it was not sent. Ask for it again.`
-          : `The request names no address to write to, so it was not sent.${list ? ` ${who}'s record has ${list}.` : ""} Ask for it again.`,
+        `The request was for ${wanted}, which is no longer on ${who}'s record${list ? ` (now ${list})` : ""}, so it was not sent. Ask for it again.`,
         "choose_address"
       ),
     };
