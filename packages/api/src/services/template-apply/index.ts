@@ -17,6 +17,7 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
+import { tellGuides, type GuidesOff } from "../capabilities/guides-left-off.js";
 import {
   db,
   layerOneUnconvergedLines,
@@ -215,6 +216,11 @@ export interface TemplateApplyResult {
   finished: FinishTemplateApplyResult | null;
   /** The pod's one sentence for why the apply is not finished, when it is not. */
   warning: string | null;
+  /**
+   * The guides it brought that are off. Not a reason it is unfinished, and
+   * never stored: names and links are for the person this apply ran for.
+   */
+  guidesOff?: GuidesOff;
 }
 
 /** The catalog package, through the Hub schema's defaults (statuses → active). */
@@ -422,6 +428,23 @@ function withoutLeftOut<T extends { leftOut?: unknown }>(result: T): T {
 }
 
 export async function applyTemplate(
+  input: ApplyTemplateInput
+): Promise<TemplateApplyResult> {
+  const { identity, definition } = input;
+  const name =
+    identity.templateName ??
+    (definition as { _meta?: { name?: string } })._meta?.name ??
+    identity.workspaceName ??
+    definition.workspaceName;
+  const slug = identity.packageSlug ?? name ?? "template";
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug, name: name ?? slug }, userId: input.actor.userId },
+    () => applyOnce(input)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function applyOnce(
   input: ApplyTemplateInput
 ): Promise<TemplateApplyResult> {
   const { definition, actor, identity } = input;

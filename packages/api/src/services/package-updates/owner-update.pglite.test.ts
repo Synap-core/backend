@@ -22,6 +22,8 @@ const h = vi.hoisted(() => {
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
     layerTwoFails: null as string | null,
+    /** What the real layer 2 would do on the way. */
+    duringLayerTwo: null as null | (() => Promise<void>),
     /** Why the pod would refuse a move, by what is left behind. */
     refusesMove: null as null | ((leave: string[]) => string | null),
     locks: new Map<string, Promise<unknown>>(),
@@ -120,6 +122,7 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
   }) => {
     h.keepsCapabilities.push(input.keepInstalledCapabilities);
     h.layerTwo.push(input.body);
+    await h.duringLayerTwo?.();
     if (h.layerTwoFails) throw new Error(h.layerTwoFails);
     return {};
   },
@@ -166,6 +169,7 @@ import {
   sayNotNow,
   skipOwnSpaceUpdate,
 } from "./owner-update.js";
+import { guideWritten } from "../capabilities/guides-left-off.js";
 import { answerAdminPart } from "./admin-part.js";
 import {
   assertItemChoices,
@@ -445,6 +449,33 @@ describe("the owner of a space accepts its update", () => {
     });
     expect(await everySpaces()).toEqual(before);
     expect(await offered()).toBe(false);
+  });
+
+  it("brings a guide that stays off: their answer says it, with its page when they may turn it on", async () => {
+    publish(IN_THE_SPACE, {
+      playbooks: [{ name: "Follow up", goalTemplate: "Write back" }],
+    });
+    const guide = randomUUID();
+    await q(
+      `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, metadata) values ($1,'greet members','instruction','workspace',$2,$3,false,'active','{}'::jsonb)`,
+      [guide, MINE, ANN]
+    );
+    h.duringLayerTwo = () =>
+      guideWritten(guide, {
+        fresh: true,
+        from: { slug: "crm", name: "CRM" },
+      });
+    try {
+      const done = await accept();
+      expect(done).toMatchObject({
+        status: "applied",
+        guidesOff: [{ count: 1, guides: [{ id: guide }] }],
+      });
+      expect(done).not.toHaveProperty("warning");
+    } finally {
+      h.duringLayerTwo = null;
+      await q(`delete from skills where id = $1`, [guide]);
+    }
   });
 
   it("one that reaches further: their part lands, nothing every space reads is written, and the rest is said and stays offered", async () => {

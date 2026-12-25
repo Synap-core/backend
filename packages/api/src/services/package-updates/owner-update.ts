@@ -476,6 +476,7 @@ async function applyOwnUnderLock(
         : []),
       ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
     ]),
+    ...(reply.guidesOff ? { guidesOff: [reply.guidesOff] } : {}),
   };
 }
 

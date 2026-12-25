@@ -51,6 +51,7 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateSummary,
 } from "../_lib/contract";
+import { GuidesLeftOff } from "../../_lib/guides-left-off";
 import { ChoiceBoxes } from "../_lib/choice-boxes";
 import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
@@ -1248,6 +1249,11 @@ function Receipt({
     >
       <p className="text-[15px] font-medium text-foreground">{headline}</p>
       {detail && <p className="text-[13px] text-foreground/75">{detail}</p>}
+      {outcome.kind === "receipt" &&
+        outcome.result.status === "applied" &&
+        outcome.result.guidesOff?.map((guidesOff, i) => (
+          <GuidesLeftOff key={i} guidesOff={guidesOff} />
+        ))}
       {undone && (
         <p
           className={`text-[13px] ${undone === "undone" || undone === "proposed" ? "text-foreground/75" : "text-status-down"}`}

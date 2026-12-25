@@ -30,6 +30,8 @@ const KEY = "explicit-key-0001";
 
 /** Every `emitAiDecision` call, in order. */
 const emitted: any[] = [];
+/** Every fact saved for recall. */
+const facts: string[] = [];
 /** In-memory `capability_run_receipts`. */
 let receipts: any[] = [];
 
@@ -51,7 +53,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     getWorkspaceMembership: async () => ({ role: "owner" }),
-    knowledgeRepository: { saveFact: async () => undefined },
+    knowledgeRepository: {
+      saveFact: async (f: { fact: string }) => void facts.push(f.fact),
+    },
     db: {
       select: (_cols?: unknown) => ({
         from: (table: unknown) => ({
@@ -144,6 +148,7 @@ const DECLARATIVE_SKILL = {
 describe("executeCapability — DIRECT run provenance (session + idempotency key)", () => {
   beforeEach(() => {
     emitted.length = 0;
+    facts.length = 0;
     receipts = [];
     connector.mockClear();
     SKILL_ROW = {
@@ -231,6 +236,46 @@ describe("executeCapability — DIRECT run provenance (session + idempotency key
     expect((second as any).ackState).toBe("duplicate-ignored");
     expect(handler).toHaveBeenCalledTimes(1);
   });
+
+  it.each([undefined, KEY])(
+    "an install answers with the guides it left off, and stores nothing of them (key: %s)",
+    async (idempotencyKey) => {
+      const installed = {
+        status: "installed",
+        result: {
+          kind: "capability",
+          guidesOff: {
+            count: 1,
+            guides: [{ id: "g", name: "Greet members", url: "/open/skill/g" }],
+            message: "1 guide came with this and is off",
+          },
+        },
+      };
+      const before = BUILTIN_VERBS["market.install"];
+      BUILTIN_VERBS["market.install"] = (async () => installed) as never;
+      SKILL_ROW = { ...SKILL_ROW, name: "market.install" };
+      try {
+        const out = await executeCapability({
+          ...BASE,
+          verbId: "market.install",
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+        expect((out as any).result).toEqual(installed);
+      } finally {
+        BUILTIN_VERBS["market.install"] = before!;
+      }
+      const run = emitted.find((e) => e.data?.kind === "capability_run");
+      expect(run.data.runResult).toEqual({
+        status: "installed",
+        result: { kind: "capability" },
+      });
+      expect(facts).toHaveLength(1);
+      expect(receipts).toHaveLength(idempotencyKey ? 1 : 0);
+      expect(JSON.stringify([emitted, facts, receipts])).not.toMatch(
+        /guide|Greet members/
+      );
+    }
+  );
 
   it("a LOCAL write with NO explicit key still runs unguarded (two identical writes are two writes)", async () => {
     const handler = vi.fn(async () => ({ ok: true }));
