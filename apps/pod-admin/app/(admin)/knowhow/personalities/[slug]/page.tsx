@@ -348,6 +348,10 @@ function UsedBy({
     /** A person's own Synap AI: drawn as the AI tile. */
     synapAi?: true;
     isDefault: boolean;
+    /** An agent that connects is sent its default when it starts work. */
+    delivery: "turn" | "connects";
+    /** Its words can never be sent to it. */
+    personalityTooLong?: true;
   }>;
   /** `stageKey` null: the process's own runner names it, not one step. */
   steps: ReadonlyArray<{
@@ -387,7 +391,13 @@ function UsedBy({
                   }
                   primary={name}
                   // Only the default is marked: taking it on is the usual case.
-                  secondary={a.isDefault ? t("personality.default") : undefined}
+                  secondary={
+                    !a.isDefault
+                      ? undefined
+                      : a.delivery === "connects"
+                        ? `${t("personality.default")} · ${t(a.personalityTooLong ? "mark.tooLong" : "reaches.sentAtStart")}`
+                        : t("personality.default")
+                  }
                   onSelect={() => router.push(agentHref(a.agentUserId))}
                 />
               );

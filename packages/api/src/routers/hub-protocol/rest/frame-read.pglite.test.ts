@@ -1191,10 +1191,11 @@ describe("one object of the machinery, read through the door (the per-object eng
       ]
     );
     await q(
-      `insert into automation_runs (id, automation_id, workspace_id, status, trigger_payload, started_at)
-       values ($1,$2,$3,'failed','{"email":"obj-lead@x.test"}'::jsonb, now()),
-              ($4,$5,$6,'completed','{}'::jsonb, now())`,
-      [RUN_C, AUTO_C, WC, RUN_B, AUTO_B, WB]
+      // The owner started it: what stopped it is theirs to read.
+      `insert into automation_runs (id, automation_id, workspace_id, status, trigger_payload, triggered_by, started_at)
+       values ($1,$2,$3,'failed','{"email":"obj-lead@x.test"}'::jsonb, $7, now()),
+              ($4,$5,$6,'completed','{}'::jsonb, $8, now())`,
+      [RUN_C, AUTO_C, WC, RUN_B, AUTO_B, WB, A, B]
     );
     await q(
       `insert into automation_step_runs (run_id, node_id, status, resolved_inputs, output, error_message)

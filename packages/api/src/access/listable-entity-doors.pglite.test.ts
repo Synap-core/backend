@@ -857,6 +857,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/routing/start-work-offers.ts":
     "the subject of the work an applied request offers: the entities it landed, by id",
   "services/runs/index.ts": "one run's produced records, by id",
+  "services/playbooks/record-state.ts":
+    "the record an offer is about, by id, under the person's floor: read for whether a playbook fits its state; its row and title go to nobody, only which playbooks are offered",
   "services/runs/run-record-for-key.ts":
     "a one-shot run's subject, by id: may the key read the run's record",
   "services/status/status-facts.ts":

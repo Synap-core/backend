@@ -111,6 +111,7 @@ vi.mock("../../playbooks/run-playbook.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { setSessionStatus } from "@synap/database";
 import {
   handleReactions,
@@ -269,6 +270,9 @@ beforeEach(() => {
   ]) {
     registerReactionEffect(e);
   }
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   rules = [];
   registerReactionSource({
     id: "test",

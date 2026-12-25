@@ -17,6 +17,7 @@ import {
 } from "../../../services/capability-briefs/compose-capability-brief.js";
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { START_RULE } from "../../../services/playbooks/start-rule.js";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
 import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
@@ -4961,15 +4962,14 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_match_playbooks",
-      group: "build",
+      group: "entry",
       access: fence.READS("playbook"),
       annotations: {
         title: "Match processes",
         readOnlyHint: true,
         openWorldHint: false,
       },
-      description:
-        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track `playbookId`, which copies its end state and checks; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
+      description: `What is READY for a person's wish: goal templates and playbooks. Call it with their own words (intentText) BEFORE you write a goal or a plan yourself. Returns \`playbooks\`, ranked by shared words, each with a \`reason\`, and \`alsoStartable\`, everything else that can be started, by name and what it is for: choose by meaning, in any language. ${START_RULE} Work (\`scope: 'session'\`): synap_start_session with \`templateId\` and the record as subjectEntityId. A goal (\`'project'\`): synap_start_track with \`playbookId\`, and \`newProject\` when its project does not exist. A project template with stages is legacy: guidance only. Nothing fits: say so. profileSlug or entityId ranks what is made for that kind or record. Read-only; one of the three is required.`,
       input: z.object({
         profileSlug: z
           .string()
@@ -6028,14 +6028,26 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project (projectId, or newProject). Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
-        projectId: z.string().describe("Project UUID"),
+        projectId: z
+          .string()
+          .optional()
+          .describe("The project it lives in. Required without newProject."),
+        newProject: z
+          .looseObject({
+            name: z.string(),
+            description: z.string().optional(),
+          })
+          .optional()
+          .describe(
+            "The person starts something new (a business, a book): its project, opened with the goal in one review."
+          ),
         playbookId: z
           .string()
           .optional()
           .describe(
-            "OPTIONAL: UUID of a goal template (a project-scoped playbook with no stages); its end state and checks are copied."
+            "The ready goal template that fits (synap_match_playbooks finds it): its end state and checks are copied. Without one, you write them."
           ),
         name: z
           .string()
@@ -8943,7 +8955,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `personality` is how you work outside a handed role; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
       input: z.object({
         sessionId: z
           .string()

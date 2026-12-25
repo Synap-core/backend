@@ -620,6 +620,37 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
       },
     ],
   },
+  {
+    /**
+     * A goal's counted check read as met while it was not: it had counted one
+     * space, not the whole project. The pod counted again and the check no
+     * longer passes; `lines` hold the day and both numbers. One a person had
+     * accepted stays as they decided, and the lines say so. The built-in
+     * rule `builtin:recounted-goal-told` sends it, on the fact the recount
+     * owes (`services/tracks/goal-recount.ts`); its words are
+     * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
+     * reopening it is the owner's act. `sourceId` is the goal.
+     */
+    type: "track.recounted",
+    category: "data",
+    label: "Goal check counted again",
+    icon: "target",
+    priority: "high",
+    titleTemplate: "{{trackName}}: a check was wrongly counted as met",
+    bodyTemplate: "{{lines}} {{next}}",
+    // The rule's job may retry a move: one notice per fact.
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open goal",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "track" },
+      },
+    ],
+  },
   // ── Governance ────────────────────────────────────────────────────────────
   {
     type: "proposal.created",
@@ -1450,6 +1481,20 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
         handler: { type: "navigate-object", kind: "application_connection" },
       },
     ],
+  },
+  {
+    // What a start did with the built-in tools of a pod that already had some,
+    // once, to its admins (`services/capabilities/built-in-tools-notice.ts`).
+    type: "system.built_in_tools",
+    category: "system",
+    needsYou: "informational",
+    label: "Built-in tools changed",
+    icon: "package",
+    priority: "normal",
+    titleTemplate: "Check this pod's built-in tools",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
   },
   {
     // An update of a space waits, said to whoever can accept it
