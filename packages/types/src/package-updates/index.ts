@@ -282,6 +282,11 @@ export interface PackageUpdateList {
    */
   spacesToName?: SpaceToName[];
   /**
+   * How many more items have a new version but are not this person's to
+   * update: in a private space, or somebody's own. Only their number is told.
+   */
+  waitingForOthers?: number;
+  /**
    * Every installed package with its verdict (`packageHasUpdate`), the ones
    * with no update included: what a reader lists as "up to date" or "can't
    * check" reads it here instead of comparing versions itself.
@@ -522,6 +527,8 @@ export interface PackageUpdatePlan {
    * recommendation; a person decides.
    */
   recommended?: Record<string, PackageUpdateChoiceName>;
+  /** As the list's: items of this package that are not this person's. */
+  waitingForOthers?: number;
   counts: PackageFieldCounts;
   needs: PackageUpdateNeeds;
 }

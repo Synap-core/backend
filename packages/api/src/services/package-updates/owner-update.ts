@@ -74,6 +74,7 @@ import {
   refuseAgentCaller,
 } from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { recordRefusedVersion } from "../template-apply-finisher.js";
 import { templateApplyWarningFor } from "../template-health.js";
@@ -531,8 +532,13 @@ export async function sayNotNow(
     return { ok: true };
   }
   const userId = ctx.userId as string;
-  await assertPodAdmin(userId);
   refuseAgentCaller(ctx, 'Only a person says "Not now" to an update.');
+  // An item of their own, when they are no pod admin.
+  if (!(await isPodAdmin(userId))) {
+    if (!(await answerBesideForNow(userId, input.slug)))
+      await assertPodAdmin(userId);
+    return { ok: true };
+  }
   const waiting = (await listSpacePackages()).filter(
     (p) => p.slug === input.slug && p.hasUpdate && p.latestVersion
   );

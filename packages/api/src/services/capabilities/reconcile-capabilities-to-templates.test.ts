@@ -592,6 +592,55 @@ describe("reconcileCapabilitiesToTemplates — computer blocks", () => {
     expect(stampedMetadata().computer).toEqual(newBlocks);
   });
 
+  it.each([
+    ["the blocks", { ...newBlocks }, "drifted=[computerBlocks]"],
+    [
+      "the settings",
+      { ...oldBlocks, metadata: { mode: "new" } },
+      "drifted=[settings]",
+    ],
+    ["what it fills", { ...oldBlocks, fills: ["chat"] }, "drifted=[settings]"],
+  ])(
+    "a new version that only changes %s waits for a yes: a start writes nothing",
+    async (_what, change, reason) => {
+      loadCapabilityTemplate.mockResolvedValue(ffmpegDef(change, "h-new"));
+      state.containersRows = [
+        container({
+          contentHash: "h-old",
+          comparatorVersion: DRIFT_COMPARATOR_VERSION,
+          computer: oldBlocks,
+          mode: "old",
+        }),
+      ];
+      const { reconcileCapabilitiesToTemplates } =
+        await import("./reconcile-capabilities-to-templates.js");
+
+      const start = await reconcileCapabilitiesToTemplates();
+      expect(start.updatesAvailable.map((u) => u.reason)).toEqual([reason]);
+      expect(start.applied).toEqual([]);
+      expect(state.updateCalls).toHaveLength(0);
+
+      const yes = await reconcileCapabilitiesToTemplates({
+        applyNotifyPolicy: true,
+      });
+      expect(yes.applied).toHaveLength(1);
+      expect(yes.updatesAvailable).toEqual([]);
+      expect(stampedMetadata().contentHash).toBe("h-new");
+    }
+  );
+
+  it("a new version that changes nothing here is only noted by a start", async () => {
+    loadCapabilityTemplate.mockResolvedValue(ffmpegDef(oldBlocks, "h-new"));
+    state.containersRows = [
+      container({ contentHash: "h-old", computer: oldBlocks }),
+    ];
+    const { reconcileCapabilitiesToTemplates } =
+      await import("./reconcile-capabilities-to-templates.js");
+    const start = await reconcileCapabilitiesToTemplates();
+    expect(start.updatesAvailable).toEqual([]);
+    expect(stampedMetadata().contentHash).toBe("h-new");
+  });
+
   it("a dry run reports the blocks and writes nothing", async () => {
     loadCapabilityTemplate.mockResolvedValue(ffmpegDef(newBlocks, "h-new"));
     state.containersRows = [

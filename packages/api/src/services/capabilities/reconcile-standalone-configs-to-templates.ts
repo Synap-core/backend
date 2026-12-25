@@ -54,6 +54,7 @@
  * imported back by packages/api.
  */
 
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { db, inArray } from "@synap/database";
@@ -194,6 +195,12 @@ export interface KindAdapter {
   /** The row's creator user-id — attribution for the governed write. */
   creatorOf(row: Record<string, unknown>): string | Promise<string>;
   /**
+   * Throws when `userId` may not write this row: the check its own `.update`
+   * door makes, asked before anything is offered or written. Absent = the
+   * door's right is a pod admin's, whom every caller already is.
+   */
+  assertMayWrite?(row: Record<string, unknown>, userId: string): Promise<void>;
+  /**
    * Fields not even an operator's own pass changes, untouched or not: they
    * stay waiting in the update plan until a person applies them there.
    */
@@ -277,6 +284,14 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.userId as string,
+    async assertMayWrite(row, userId) {
+      const { assertViewAccess } = await import("../../routers/views.js");
+      await assertViewAccess(
+        row as unknown as Parameters<typeof assertViewAccess>[0],
+        userId,
+        "write"
+      );
+    },
     findElement(def, rowName) {
       // A view package ships `views: PackageViewDefinition[]`, or a legacy
       // single top-level view (has its own `type`).
@@ -309,6 +324,18 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.userId as string,
+    async assertMayWrite(row, userId) {
+      const skill = row as unknown as {
+        userId: string;
+        workspaceId: string | null;
+        scope: string;
+      };
+      if (skill.scope !== "pod" && skill.userId !== userId)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+      const { assertMayChangeSkill } =
+        await import("../skills/skill-write-authority.js");
+      await assertMayChangeSkill(userId, skill);
+    },
     findElement(def) {
       // A skill package IS a single skill, served under its `skill` slot —
       // the same unwrap the install door reads through (`skillElementOf`).
@@ -341,6 +368,14 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.createdBy as string,
+    async assertMayWrite(row, userId) {
+      const { assertWorkspaceWrite } =
+        await import("../../utils/workspace-write-access.js");
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: row.workspaceId as string | null,
+        ownerId: row.createdBy as string,
+      });
+    },
     findElement(def, rowName) {
       const list = Array.isArray(def.automations)
         ? (def.automations as Record<string, unknown>[])
@@ -449,6 +484,43 @@ function buildRowCtx(
     workspaceId,
     workspaceRole: "owner",
   } as unknown as Context;
+}
+
+/**
+ * May this person write it? One in a private space, or another person's own,
+ * is never offered, shown or written for somebody else: it waits as it is.
+ */
+export async function mayWriteStandaloneRow(
+  { adapter, row }: Pick<InstalledStandaloneRow, "adapter" | "row">,
+  userId: string
+): Promise<boolean> {
+  try {
+    await adapter.assertMayWrite?.(row, userId);
+    return true;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "FORBIDDEN" || code === "NOT_FOUND") return false;
+    throw err;
+  }
+}
+
+/** A kind whose items belong to a space or a person, not to the pod itself. */
+export const isPersonsKind = (
+  kind: string
+): kind is Exclude<StandaloneKind, "agent"> =>
+  kind === "view" || kind === "skill" || kind === "automation";
+
+/** The same, for an item by its id. One that is gone is nobody's to write. */
+export async function mayWriteStandalone(item: {
+  kind: StandaloneKind;
+  id: string;
+  userId: string;
+}): Promise<boolean> {
+  const adapter = ADAPTERS.find((a) => a.kind === item.kind);
+  const [row] = adapter ? await adapter.loadRows([item.id]) : [];
+  return (
+    !!adapter && !!row && mayWriteStandaloneRow({ adapter, row }, item.userId)
+  );
 }
 
 /** An installed row that carries a source-link, before its catalog is read. */
@@ -719,6 +791,16 @@ export async function reconcileStandaloneConfigsToTemplates(
       };
 
       try {
+        const asker =
+          opts.receipt?.source === "person" ? opts.receipt.userId : undefined;
+        if (asker && !(await mayWriteStandaloneRow({ adapter, row }, asker))) {
+          report.skipped.push({
+            ...base,
+            name: "",
+            reason: "in a private space, or somebody's own: left as it is",
+          });
+          continue;
+        }
         const resolution = await resolveInstalledRow({
           adapter,
           row,

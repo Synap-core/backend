@@ -36,6 +36,8 @@ export const en = {
   "holds.failed":
     "Couldn’t check whether any update waits on a proposal or on your OK.",
   "group.nothing.meta": "You edited it; the catalog has not changed it",
+  "list.others":
+    "{n, plural, one {One more item has a new version, and is} other {# more items have a new version, and are}} in private spaces or somebody’s own: not yours to update, so nothing changes there.",
   "group.unreadable": "Can’t check",
   "group.unreadable.meta":
     "The pod could not compare these packages with the catalog: each says why",
@@ -331,6 +333,8 @@ export const fr: Catalog<typeof en> = {
   "holds.failed":
     "Impossible de vérifier si une mise à jour attend une proposition ou votre accord.",
   "group.nothing.meta": "Vous l’avez modifié ; le catalogue ne l’a pas changé",
+  "list.others":
+    "{n, plural, one {Un autre élément a une nouvelle version, mais il est} other {# autres éléments ont une nouvelle version, mais ils sont}} dans des espaces privés ou à quelqu’un d’autre : ce n’est pas à vous de les mettre à jour, rien n’y change.",
   "group.unreadable": "Vérification impossible",
   "group.unreadable.meta":
     "Le pod n’a pas pu comparer ces paquets au catalogue : chacun dit pourquoi",
