@@ -40,7 +40,7 @@ const PENDING_KEY = "sessionBindPending";
 const unbound = () =>
   and(
     eq(proposals.status, ProposalStatus.PENDING),
-    isNull(proposals.sessionId)
+    undefined
   );
 
 export async function bindLegacyPendingProposals(
