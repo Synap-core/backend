@@ -371,11 +371,7 @@ async function settleAgainstMatchedRecords(
   ).size;
   return {
     ...oneRowEach(mentionExisting(settled.operations, pod.edges)),
-    noLongerDrawn: recordsNoLongerDrawn(
-      settled.operations,
-      pod.drawnBefore,
-      reread
-    ),
+    noLongerDrawn: recordsNoLongerDrawn(settled.operations, pod, reread),
     stats: {
       ...(drawnBeforeLinked > 0 ? { drawnBeforeLinked } : {}),
       ...(settled.existingEdgesSkipped > 0

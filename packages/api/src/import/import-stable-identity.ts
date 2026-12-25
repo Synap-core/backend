@@ -1057,13 +1057,27 @@ export function settleAgainstPod(
  * The records the pod holds as drawn from a note this run read again
  * (`fileByNoteRef`: note ref → its file) that no row of the run links: not
  * matched as drawn before, not matched by name. A report only, each record
- * once. `operations` are the settled ones.
+ * once. `operations` are the settled ones. Only a record an import made is
+ * listed: it hangs off the note by `derived_from`, or it carries an import's
+ * source. A record the note only `references` (a link a person may have
+ * made) is never said to be "no longer drawn".
  */
 export function recordsNoLongerDrawn(
   operations: ReadonlyArray<CompositeProposalOperation>,
-  drawnBefore: MatchedRecordEdges["drawnBefore"],
+  { drawnBefore, edges }: MatchedRecordEdges,
   fileByNoteRef: ReadonlyMap<string, string>
 ): ReimportRow[] {
+  const drawnFrom = new Set(
+    edges.flatMap((e) =>
+      e.type === DRAWN_FROM_NOTE_RELATION
+        ? [`${e.sourceEntityId}|${e.targetEntityId}`]
+        : []
+    )
+  );
+  const madeByImport = (record: DrawnBeforeEntity, noteId: string) =>
+    drawnFrom.has(`${record.id}|${noteId}`) ||
+    Boolean(record.properties[IMPORT_SOURCE_PROPERTY]) ||
+    Boolean(record.properties[IMPORT_SOURCE_DOCUMENT_PROPERTY]);
   const idOf = podIdsByRef(operations);
   const seen = new Set(
     operations.flatMap((op) =>
@@ -1077,7 +1091,7 @@ export function recordsNoLongerDrawn(
     const noteId = idOf(ref);
     if (!noteId) continue;
     for (const record of drawnBefore.get(noteId) ?? []) {
-      if (seen.has(record.id)) continue;
+      if (seen.has(record.id) || !madeByImport(record, noteId)) continue;
       seen.add(record.id);
       rows.push({ path, entityId: record.id, title: record.title });
     }
