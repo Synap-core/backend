@@ -9,7 +9,7 @@
  * owner or of space as a side effect; a wider delete; a record moved to
  * another space between the decision and the write.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -359,6 +359,11 @@ const decidedBySomebody = async (id: string | undefined): Promise<string> => {
   throw new Error(`nobody can approve it: ${refused.join(" | ")}`);
 };
 const requests = async () => (await q(`select id from proposals`)).rows.length;
+
+// An agent may have ten requests waiting; each test starts with none.
+beforeEach(async () => {
+  await q(`update proposals set status = 'withdrawn' where status = 'pending'`);
+});
 
 describe("a record in a shared space", () => {
   it.each([
