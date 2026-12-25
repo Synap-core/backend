@@ -28,7 +28,6 @@ const PERSON_ONLY =
 export const handsOffWindowsRouter = router({
   /** The running window, or null. */
   current: protectedProcedure.query(async ({ ctx }) => {
-    assertSignedInPerson(ctx, PERSON_ONLY);
     return readHandsOffWindow(ctx.userId);
   }),
 
@@ -50,7 +49,6 @@ export const handsOffWindowsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      assertSignedInPerson(ctx, PERSON_ONLY);
       return openHandsOffWindow({
         userId: ctx.userId,
         actions: input.actions,
@@ -68,7 +66,6 @@ export const handsOffWindowsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      assertSignedInPerson(ctx, PERSON_ONLY);
       return extendHandsOffWindow({
         userId: ctx.userId,
         id: input.id,
@@ -77,7 +74,6 @@ export const handsOffWindowsRouter = router({
     }),
 
   end: protectedProcedure.mutation(async ({ ctx }) => {
-    assertSignedInPerson(ctx, PERSON_ONLY);
     await endHandsOffWindow(ctx.userId);
     return { ended: true as const };
   }),
