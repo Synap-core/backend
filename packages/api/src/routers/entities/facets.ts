@@ -49,6 +49,10 @@ import {
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
+import {
+  mayChangeFacet,
+  roleChangeGateSpace,
+} from "../../utils/shared-role-change.js";
 import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import { readOnlyRoleReason } from "../../utils/read-only-words.js";
 import {
@@ -563,11 +567,11 @@ export const facetProcs = {
       const eventRepo = eventRepository;
       const facetRepo = new FacetRepository(database, eventRepo);
 
-      // A workspace-scoped role is shared operational state (owner/admin/editor
-      // of that workspace); a pod-wide role answers to the pod owner/admins.
+      // A role of one space: whoever edits there. A shared one: whoever edits
+      // in a space that uses it, whoever added it, or a pod admin.
       const existing = await facetRepo.getById(input.facetId);
       const mayWrite = existing
-        ? await canWriteFacet(existing, ctx.userId)
+        ? await mayChangeFacet(existing, ctx.userId)
         : false;
       const readOnly =
         existing && !mayWrite
@@ -594,13 +598,16 @@ export const facetProcs = {
         profileId: existing.profileId,
         storedWorkspaceId: existing.workspaceId ?? null,
       });
-      // The gate decides where it always has: the row's space, else the lens.
-      const governanceWorkspaceId =
-        existing.workspaceId ?? ctx.workspaceId ?? null;
+      // The gate decides in the space that lets them change it.
+      const governanceWorkspaceId = await roleChangeGateSpace(
+        existing,
+        ctx.userId,
+        ctx.workspaceId ?? null
+      );
       // A shared role's row names no space: its proposal and audit are filed in
-      // the space the grant was checked in. Record only.
+      // the space the grant was checked in, else where the gate decides.
       const filedWorkspaceId =
-        existing.workspaceId ?? grantWorkspaceId ?? ctx.workspaceId ?? null;
+        existing.workspaceId ?? grantWorkspaceId ?? governanceWorkspaceId;
 
       // LIFECYCLE SPLIT (work model L2): a ROLE's status — `status`, or its
       // lifecycle property — is MOVED through the one door (`moveStatus`:

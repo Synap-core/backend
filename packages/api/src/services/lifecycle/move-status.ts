@@ -63,7 +63,7 @@ import {
   ownWorkOrganiseForTaskClose,
   reopensOwnClose,
 } from "../governance/own-organise.js";
-import { mayWriteStatusTarget } from "./status-write-floor.js";
+import { mayWriteStatusTarget, statusGateSpace } from "./status-write-floor.js";
 import { readOnlyStatusReason } from "../../utils/read-only-words.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
@@ -268,7 +268,7 @@ export async function moveStatus(
   // WRITE FLOOR before anything else is said about the thing. A mover must be
   // able to TARGET it for a write — the floor the update doors apply
   // (`entities.update`: `entityWriteVisibleWhere`; `entities.updateFacet`:
-  // `canWriteFacet`) — not merely READ it. Doors that accept a subject on read
+  // `mayChangeFacet`) — not merely READ it. Doors that accept a subject on read
   // visibility (a session's subject: `isOutputRefVisible`) reach this door
   // too, and governance below runs on the CALLER's lens for a pod-wide row,
   // so a reader of a shared pod-wide row (home space, facet, pod share) could
@@ -413,7 +413,13 @@ export async function moveStatus(
     if (plan.kind === "enter") gateEntries = plan.entries;
   }
 
-  const governanceWorkspaceId = target.workspaceId ?? input.workspaceId ?? null;
+  // A shared role moved on the strength of a seat is judged where that seat
+  // is, never where the mover stands.
+  const lens = target.workspaceId ?? input.workspaceId ?? null;
+  const governanceWorkspaceId =
+    target.facetId && !target.workspaceId && input.actor.kind !== "system"
+      ? await statusGateSpace(target.facetId, input.actor.userId, lens)
+      : lens;
   // A system move the pod files for the person to decide (reactions D3).
   const podProposes = input.actor.kind === "system" && Boolean(input.proposeAs);
   let receiptId: string | undefined;
@@ -510,7 +516,7 @@ export async function moveStatus(
       // A shared role's row names no space: its proposal is filed in the space
       // the grant was checked in. Record only: the decision is unchanged.
       proposalWorkspaceId:
-        target.workspaceId ?? grantWorkspaceId ?? input.workspaceId ?? null,
+        target.workspaceId ?? grantWorkspaceId ?? governanceWorkspaceId,
       subjectType: "entity",
       action: "transition",
       // An unattributed agent reaches the anonymous AI ladder; never "user".

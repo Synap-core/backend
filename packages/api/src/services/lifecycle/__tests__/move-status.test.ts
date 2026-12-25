@@ -93,6 +93,8 @@ vi.mock("../../governance/own-organise.js", () => ({
 }));
 vi.mock("../status-write-floor.js", () => ({
   mayWriteStatusTarget: h.mayWrite,
+  // Where a shared role's change is judged: utils/shared-role-change.pglite.test.ts.
+  statusGateSpace: async (_facet: string, _user: string, lens: unknown) => lens,
 }));
 // Whether a refused mover may read the thing is proven on PGlite in
 // utils/read-only-words.pglite.test.ts; here they may not.

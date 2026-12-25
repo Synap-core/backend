@@ -33,10 +33,13 @@ export async function readOnlyRoleReason(
     )
     .limit(1);
   if (!row) return null;
-  // Who may: the write gate's own rule (`facet-write-gate.ts`).
+  // Who may: the write gates' own rules (`facet-write-gate.ts`, and for a
+  // change of a shared role `shared-role-change.ts`).
   const who = facet.workspaceId
     ? "the person who added it, or somebody who can edit in its space"
-    : "the person who added it, or a pod admin";
+    : act === "change"
+      ? "the person who added it, or somebody who can edit in a space that uses it"
+      : "the person who added it, or a pod admin";
   return act === "change"
     ? `You can read this role but not change it. Ask ${who}.`
     : `You can read this role but not take it off. Ask ${who}.`;
