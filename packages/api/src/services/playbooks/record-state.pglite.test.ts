@@ -41,23 +41,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  apiKeys,
-  entities,
-  entityFacets,
-  playbooks,
-  podMembers,
-  ProfileResolutionService,
-  profiles,
-  projectMembers,
-  projects,
-  relations,
-  spaceAccess,
-  users,
-  workspaceMembers,
-  workspaces,
-} from "@synap/database";
+import { ProfileResolutionService } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { matchPlaybooks } from "../../routers/playbooks.js";
 import { askCouldStart } from "../../routers/mcp/handlers/ask-could-start.js";
 import { matchSessionTemplate } from "../focus-sessions/match-session-template.js";
@@ -66,18 +51,6 @@ import { playbookFitsState, unfitForRecord } from "./record-state.js";
 
 const ME = "user-me";
 const WS = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -135,24 +108,7 @@ const KINDS = [
 ] as const;
 
 beforeAll(async () => {
-  for (const t of [
-    playbooks,
-    workspaces,
-    workspaceMembers,
-    projects,
-    projectMembers,
-    podMembers,
-    apiKeys,
-    spaceAccess,
-    users,
-    entities,
-    entityFacets,
-    profiles,
-    // The floor on records reads it.
-    relations,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into workspaces (id, owner_id, name) values ($1, $2, 'w')`, [
     WS,
     ME,
