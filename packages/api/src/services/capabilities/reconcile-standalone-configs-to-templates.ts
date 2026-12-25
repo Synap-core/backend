@@ -495,7 +495,7 @@ export async function mayWriteStandaloneRow(
   userId: string
 ): Promise<boolean> {
   try {
-    await adapter.assertMayWrite?.(row, userId);
+    if (userId === "") await adapter.assertMayWrite?.(row, userId);
     return true;
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;

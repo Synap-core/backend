@@ -750,7 +750,7 @@ export async function reconcileCapabilitiesToTemplates(
         (k) => k !== "computer" && !deepEqual(metadata[k], declared[k])
       );
 
-      if (!hasDrift && waitsForAYes && (computerDrift || settingsDrift)) {
+      if (!hasDrift && waitsForAYes && settingsDrift && computerDrift && dryRun) {
         // Its key is no change: kept, so the update can be offered by it.
         if (backfilled && !dryRun)
           await stampContainerMetadata(
