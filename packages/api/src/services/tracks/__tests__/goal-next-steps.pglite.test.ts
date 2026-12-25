@@ -260,11 +260,13 @@ const worker = (trackId: string, playbookId: string, projectId = PROJECT) =>
     ]
   );
 
-async function read(trackId: string, userId = OWNER) {
+const read = (trackId: string, userId = OWNER) => list({ trackId }, userId);
+
+async function list(args: Record<string, unknown>, userId = OWNER) {
   const r = await trackHandlers.synap_list_tracks!({
     ...callerOf(userId),
     toolName: "synap_list_tracks",
-    args: { trackId },
+    args,
   } as unknown as McpToolContext);
   return JSON.parse((r.content[0] as { text: string }).text) as {
     items: unknown[];
@@ -367,6 +369,21 @@ describe("reading an open goal names its next step", () => {
     expect(nextSteps?.later?.[0]).toContain(
       `"Win a deal" (templateId ${win}, subjectEntityId <id of one deal>)`
     );
+  });
+
+  it("a project's list names it for its one active goal, for several of none", async () => {
+    const { id: projectId } = await project();
+    const only = await goal({ projectId });
+    await goal({ projectId, status: "completed" });
+    const { items, nextSteps } = await list({ projectId });
+    expect(items).toHaveLength(2);
+    expect(nextSteps?.call?.arguments).toMatchObject({
+      trackId: only,
+      templateId: positioning,
+    });
+    // Which of two to go on with is not the pod's to say.
+    await goal({ projectId });
+    expect((await list({ projectId })).nextSteps).toBeUndefined();
   });
 
   it("five checks fit in 1,200 characters", async () => {
