@@ -227,7 +227,7 @@ export const webhooksRouter = router({
           Object.entries(updates).every(
             ([field, value]) => field === "active" || value === undefined
           );
-        if (existing.workspaceId && !onlyOff) {
+        if (!existing && !onlyOff) {
           requireAdminRole(
             await getWorkspaceRole(userId, existing.workspaceId)
           );
@@ -308,7 +308,7 @@ export const webhooksRouter = router({
         eq(webhookSubscriptions.workspaceId, workspaceId),
         eq(webhookSubscriptions.active, true),
         eq(webhookSubscriptions.direction, "outbound"),
-        isSpaceManageRole(ctx.workspaceRole)
+        ctx.userId
           ? undefined
           : eq(webhookSubscriptions.userId, ctx.userId)
       ),
@@ -331,7 +331,6 @@ export const webhooksRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      requireAdminRole(ctx.workspaceRole);
       const workspaceId = ctx.workspaceId;
       const secret = randomBytes(32).toString("hex");
       const [subscription] = await db
@@ -385,7 +384,6 @@ export const webhooksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const workspaceId = ctx.workspaceId;
       await assertWebhookManage(ctx, input.id);
-      if (input.active) requireAdminRole(ctx.workspaceRole);
       const [updated] = await db
         .update(webhookSubscriptions)
         .set({ active: input.active })
