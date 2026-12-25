@@ -261,18 +261,25 @@ describe("recording an output", () => {
   it("needs the right to write in the space", async () => {
     const refId = await document(COLLEAGUE, SPACE);
     expect(await ledger(VIEWER, { kind: "document", refId })).toBe("FORBIDDEN");
+    expect(
+      await ledger(VIEWER, {
+        kind: "document",
+        refId,
+        sessionId: await session(VIEWER),
+      })
+    ).toBe("FORBIDDEN");
     expect(await rows()).toEqual([]);
     expect(await ledger(EDITOR, { kind: "document", refId })).toBe("recorded");
   });
 
   it("on somebody else's session: not found, nothing recorded, at every door", async () => {
     const refId = await document(EDITOR, SPACE);
-    for (const owner of [COLLEAGUE, THEIR_AGENT]) {
-      const row: Row = {
-        kind: "document",
-        refId,
-        sessionId: await session(owner),
-      };
+    for (const sessionId of [
+      await session(COLLEAGUE),
+      await session(COLLEAGUE, { space: null }),
+      await session(THEIR_AGENT),
+    ]) {
+      const row: Row = { kind: "document", refId, sessionId };
       expect(await ledger(EDITOR, row)).toBe("NOT_FOUND");
       expect(await hub(row)).toBe(404);
       // Naming that agent in the request does not make it theirs.
@@ -303,9 +310,9 @@ describe("recording an output", () => {
         sessionId: await session(owner),
       };
       expect(await ledger(EDITOR, row)).toBe("recorded");
-      expect(await hub(row, AGENT)).toBe(200);
+      // An agent's request may wait for a yes (202) instead of a row.
+      expect([200, 202]).toContain(await hub(row, AGENT));
       expect(await approve(row)).toBe("recorded");
-      // An agent's request may wait for a yes instead of a row.
       expect((await rows()).length).toBeGreaterThanOrEqual(2);
       for (const r of await rows()) expect(r.session_id).toBe(row.sessionId);
     }
