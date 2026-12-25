@@ -41,6 +41,7 @@ vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { runWithGrant } from "@synap/database";
 import { kindsInTheWaySay } from "./kinds-in-the-way.js";
 
 const q = async <T = Record<string, unknown>>(
@@ -56,11 +57,17 @@ const CONFLICT = {
   declaredKind: "role",
 };
 
-const automation = (space: string, by: string, name: string, on: string) =>
+const automation = (
+  space: string,
+  by: string,
+  name: string,
+  on: string,
+  status = "active"
+) =>
   q(
-    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config)
-     values ($1, $2, $3, $4, 'event', $5)`,
-    [randomUUID(), space, by, name, on]
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, status)
+     values ($1, $2, $3, $4, 'event', $5, $6)`,
+    [randomUUID(), space, by, name, on, status]
   );
 
 beforeAll(async () => {
@@ -137,6 +144,61 @@ describe("a type in the way of an install", () => {
     for (const hidden of ["Private one", "Other", "Outreach"])
       expect(says).not.toContain(hidden);
     expect(await q(`select * from profiles`)).toEqual(before);
+  });
+
+  it("an archived automation or playbook never runs: it is not listed", async () => {
+    const before = await kindsInTheWaySay([CONFLICT], ANA!);
+    await automation(
+      SPACE_A!,
+      ANA!,
+      "Old welcome",
+      '{"profileSlug":"contact"}',
+      "archived"
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, subject_profile, status)
+       values ($1, $2, $3, 'Old calls', 'Call', '{"slug":"contact"}', 'archived')`,
+      [randomUUID(), SPACE_A, ANA]
+    );
+    expect(await kindsInTheWaySay([CONFLICT], ANA!)).toEqual(before);
+  });
+
+  it("another space's own type of the same slug is not the one in the way", async () => {
+    const own = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, profile_kind, entity_scope, is_active)
+       values ($1, 'contact', 'Contact', 'workspace', $2, $3, 'kind', 'workspace', true)`,
+      [own, SPACE_B, BOB]
+    );
+    for (let i = 0; i < 4; i++)
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title)
+         values ($1, $2, $3, $4, 'contact', 'Bob knows them')`,
+        [randomUUID(), BOB, SPACE_B, own]
+      );
+    const [says] = await kindsInTheWaySay([CONFLICT], ANA!);
+    expect(says).toContain("The type holds 2 records.");
+    // Bob's automation says "contact" in his space: his own type, not this one.
+    expect(says).toContain('automation "Welcome"; view "My people".');
+    expect(says).not.toContain("cannot see");
+  });
+
+  it("a key that may not read the pod's part gets the sentence alone", async () => {
+    const [says] = await runWithGrant(
+      { scopes: [] } as unknown as Parameters<typeof runWithGrant>[0],
+      () => kindsInTheWaySay([CONFLICT], ANA!)
+    );
+    expect(says).toContain('On this pod "contact" is a type of its own');
+    expect(says).not.toContain("holds");
+  });
+
+  it("a read that fails is said, and the refusal stays", async () => {
+    const [says] = await kindsInTheWaySay(
+      [{ ...CONFLICT, slug: "nothing-here" }],
+      ANA!
+    );
+    expect(says).toContain('On this pod "nothing-here" is a type of its own');
+    expect(says).toContain("What the type holds could not be read.");
   });
 
   it("a type that was removed is said to be removed, not to be there", async () => {
