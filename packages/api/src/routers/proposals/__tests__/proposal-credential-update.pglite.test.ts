@@ -43,26 +43,14 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
 import {
   SecretsVaultRepository,
   decryptServerSide,
   encryptServerSide,
 } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -155,12 +143,13 @@ async function liveSecrets(): Promise<number> {
 }
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into users (id, user_type) values ($1, 'human')`, [OWNER]);
+  // The person's own agent: what lets them decide its pod-wide request.
+  await q(
+    `insert into users (id, user_type, created_by_user_id) values ($1, 'agent', $2)`,
+    [AGENT, OWNER]
+  );
 }, 120_000);
 
 beforeEach(async () => {
