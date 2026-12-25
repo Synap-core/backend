@@ -8,9 +8,10 @@
  * lifecycle, `recordSessionEvaluation`, `recountGoalChecks`.
  * Stubbed: `executeCapability` (its own suites prove it) hands the arguments
  * and the run's space to the real verb and turns a throw into its `error`
- * outcome, as it does; the notification door (captured); the outbox's
- * delivery, played by `deliver` below: the owed fact's row, then the REAL
- * reactions job (`handleReactions`) with the real built-in rule and words.
+ * outcome, as it does; the notification door (captured); the event log's echo
+ * of a decision (`EventRepository`); the outbox's delivery, played by
+ * `deliver` below: the owed fact's row, then the REAL reactions job
+ * (`handleReactions`) with the real built-in rule and words.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -61,6 +62,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: await h.init(),
   getDb: async () => h.init(),
+  // The acceptance door's echo in the event log: its own suites.
+  EventRepository: class {
+    async append() {}
+  },
 }));
 vi.mock("../../capabilities/execute-capability.js", () => ({
   executeCapability: async (o: {
@@ -818,8 +823,13 @@ describe("what a person decided on the goal is not changed by the recount", () =
   it("decided between the count and the write: the grade is refused, and the next tick tells", async () => {
     const w = await goalWith(noneOverdue, "pass");
     await record(w.projectId, B, "overdue");
-    h.whileCounting = () => decide(w, "overdue", "accepted");
+    let decided = "";
+    h.whileCounting = async () => {
+      decided = (await decide(w, "overdue", "accepted")).status;
+    };
     expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    // Not the count that failed: the person had decided by then.
+    expect(decided).toBe("updated");
     expect(await verdictsOf(w)).toEqual(["pass"]);
     expect(await markOf(w)).toBe("met");
     expect(await sweep()).toEqual({ recounted: 0, corrected: 1 });
