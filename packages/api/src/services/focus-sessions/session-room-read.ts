@@ -95,6 +95,7 @@ import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { sessionHolderReadable } from "../../access/grant-door-fence.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { requestsNotNamedTo } from "../proposals/record-gate.js";
 import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
   readAllWorkUnits,
@@ -308,12 +309,17 @@ async function readRoomProposals(
     ),
   ]);
   const rows = [...pending, ...decided];
+  // One about a record the viewer may not read keeps no name and no plan.
+  const unnamed = await requestsNotNamedTo(
+    rows.map((r) => r.id),
+    userId
+  );
   return {
     status: "ok",
     items: rows.map((r) => {
       let graph: RoomProposalFacts["graph"] = null;
       const data =
-        r.operations == null
+        r.operations == null || unnamed.has(r.id)
           ? null
           : ({ operations: r.operations } as StoredProposalData);
       if (isCompositeProposalData(data)) {
@@ -331,7 +337,9 @@ async function readRoomProposals(
         title: buildObjectActionTitle({
           action: r.proposalType,
           objectKind: r.targetType,
-          objectName: extractProposalName(r.nameData) ?? null,
+          objectName: unnamed.has(r.id)
+            ? null
+            : (extractProposalName(r.nameData) ?? null),
           mood: "imperative",
         }),
         proposalType: r.proposalType,

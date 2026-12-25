@@ -207,6 +207,10 @@ import {
   rosterReadFor,
   sessionReadableWhere,
 } from "../access/session-visibility.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../services/proposals/record-gate.js";
 import { redactUnreadableSessionTargets } from "../services/proposals/session-content-redaction.js";
 import {
   REVIEW_PACKAGES,
@@ -874,7 +878,7 @@ async function approveOneOfMany(args: {
       throw new TRPCError({
         code: "FORBIDDEN",
         message:
-          batchReason === "session-only"
+          batchReason === "session-only" || batchReason === "record-only"
             ? reviewRefusalMessage(batchReason, "approve")
             : "Not authorized",
       });
@@ -3071,6 +3075,7 @@ export const proposalsRouter = router({
       {
         await assertCanReviewProposal({
           proposal: {
+            id: input.proposalId,
             workspaceId: proposal.workspaceId,
             projectId: proposal.projectId,
             data: proposal.data,
@@ -3118,6 +3123,15 @@ export const proposalsRouter = router({
           code: "CONFLICT",
           message: `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be rejected.`,
         });
+      }
+      if (
+        !ctx.agentUserId &&
+        (await decidesAsRecordOwner(
+          { id: input.proposalId, workspaceId: proposal.workspaceId },
+          userId
+        ))
+      ) {
+        await stampDecidedAsRecordOwner(input.proposalId);
       }
       // Same door the approve path uses — a rejected proposal's notification
       // used to stay unread forever (Approve/Reject still offered on a decided row).
@@ -3263,6 +3277,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3373,6 +3388,7 @@ export const proposalsRouter = router({
         });
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -3558,6 +3574,7 @@ export const proposalsRouter = router({
       // authenticated pod user could resurrect a rejected pod-wide proposal.
       await assertCanReviewProposal({
         proposal: {
+          id: input.proposalId,
           workspaceId: proposal.workspaceId,
           projectId: proposal.projectId,
           data: proposal.data,
@@ -4925,6 +4942,7 @@ export const proposalsRouter = router({
           assertNotForeignLibraryProposal(target, userId);
           await assertCanReviewProposal({
             proposal: {
+              id: proposalId,
               workspaceId: target.workspaceId,
               projectId: target.projectId,
               data: target.data,
@@ -4977,6 +4995,15 @@ export const proposalsRouter = router({
           // decided, so someone else's decision was silently un-badged).
           actionedIds.push(proposalId);
           results.push({ proposalId, success: true, outcome: "rejected" });
+          if (
+            !ctx.agentUserId &&
+            (await decidesAsRecordOwner(
+              { id: proposalId, workspaceId: target.workspaceId },
+              userId
+            ))
+          ) {
+            await stampDecidedAsRecordOwner(proposalId);
+          }
 
           // Parity with the single `reject` door — a staged source blob a
           // refused proposal was holding is discarded here too. Guarded by the

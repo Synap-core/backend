@@ -1,0 +1,449 @@
+/**
+ * A REQUEST ABOUT A RECORD: who may see what it says, and who may decide it.
+ *
+ * A request copies the record it is about (its title, the values asked for,
+ * the values before), and it is filed in the space the work ran in, which may
+ * not be a space where that record is read. One rule, for every reader:
+ *
+ *   - its content is shown only to somebody who may read every record it
+ *     names; anybody else sees that a request waits, in neutral words;
+ *   - nobody decides what they cannot read (the review ladder's record rung);
+ *   - the record's OWNER may see and decide it, when the record is neither
+ *     kept in nor filed for the space the request was filed in AND they could
+ *     make exactly this change themselves today ({@link recordOwnerDecidesWhere}).
+ *
+ * WHICH RECORDS A REQUEST NAMES is found, not declared: every record id
+ * anywhere in its payload ({@link recordIdsNamed}), so a new kind of request
+ * is covered the day it is added. The one part left out is `properties`: a
+ * field that points at another record holds its id, never its content.
+ *
+ * A record that no longer exists cannot be shown to be readable, so what a
+ * request copied from it is withheld from everybody. It can still be
+ * rejected: there is no record left to protect by keeping it waiting.
+ */
+import { TRPCError } from "@trpc/server";
+import {
+  db,
+  and,
+  drizzleSql,
+  entities,
+  entityFacets,
+  eq,
+  getWorkspaceMembership,
+  inArray,
+  or,
+  proposals,
+  workspaceMembers,
+  workspaces,
+  WORKSPACE_MEMBERSHIP_ROLE_CATEGORY,
+  type SQL,
+} from "@synap/database";
+import {
+  POD_ADMIN_ROLES,
+  POD_ADMIN_SYSTEM_SLUG,
+} from "@synap-core/types/console";
+import {
+  isSpaceWriteRole,
+  SPACE_MANAGE_ROLES,
+  SPACE_WRITE_ROLES,
+} from "@synap-core/types/workspaces";
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import {
+  homeSpaceInSpacesMemberWhere,
+  roleInSpacesWhere,
+} from "../../utils/project-scope.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
+
+/** What this module reads of a request row. */
+export interface RecordRequestRow {
+  id?: string;
+  targetType: string;
+  targetId: string | null;
+  proposalType?: string | null;
+  data: unknown;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_SQL =
+  "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+
+/** Field values: they point at other records by id and copy nothing of them. */
+const POINTS_ONLY = new Set(["properties"]);
+
+/** The target types whose `target_id` IS a record (a role's is its wearer). */
+const RECORD_TARGETS = new Set(["entity", "facet", "entity_facet"]);
+
+/** Every id a request names, outside field values. */
+export function recordIdsNamed(row: RecordRequestRow): Set<string> {
+  const ids = new Set<string>();
+  const add = (value: string) => {
+    if (UUID.test(value)) ids.add(value.toLowerCase());
+  };
+  if (row.targetId) add(row.targetId);
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") add(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) {
+        if (!POINTS_ONLY.has(key)) walk(inner);
+      }
+    }
+  };
+  walk(row.data);
+  return ids;
+}
+
+/** Does the request change a record that must already exist? */
+function changesARecord(row: RecordRequestRow): boolean {
+  return (
+    RECORD_TARGETS.has(row.targetType) &&
+    !(
+      row.targetType === "entity" && (row.proposalType ?? "create") === "create"
+    )
+  );
+}
+
+export interface RecordGate<R> {
+  /** Rows whose content the reader may not see. */
+  withheld: Set<R>;
+  /** Rows the reader may not decide: they name a record that exists and that they may not read. */
+  undecidable: Set<R>;
+}
+
+/**
+ * THE verdict per row, in two reads for a whole page. "May read the record"
+ * is the record read floor, inside the calling key's grant when there is one.
+ * A failed read throws: it is never "nothing to withhold".
+ */
+export async function recordGate<R extends RecordRequestRow>(
+  rows: readonly R[],
+  userId: string
+): Promise<RecordGate<R>> {
+  return gateBy(
+    rows,
+    and(
+      entityReadVisibleWhere(userId),
+      grantReadPredicate(entities, userId)
+    ) as SQL
+  );
+}
+
+async function gateBy<R extends RecordRequestRow>(
+  rows: readonly R[],
+  readableWhere: SQL
+): Promise<RecordGate<R>> {
+  const withheld = new Set<R>();
+  const undecidable = new Set<R>();
+  const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
+  const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
+  if (ids.length === 0) return { withheld, undecidable };
+  const [existing, readable] = await Promise.all([
+    db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(inArray(entities.id, ids)),
+    db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(inArray(entities.id, ids), readableWhere)),
+  ]);
+  const exists = new Set(existing.map((r) => r.id));
+  const mayRead = new Set(readable.map((r) => r.id));
+  for (const [row, rowIds] of named) {
+    if ([...rowIds].some((id) => exists.has(id) && !mayRead.has(id))) {
+      undecidable.add(row);
+      withheld.add(row);
+    } else if (
+      changesARecord(row) &&
+      row.targetId &&
+      UUID.test(row.targetId) &&
+      !exists.has(row.targetId.toLowerCase())
+    ) {
+      withheld.add(row);
+    }
+  }
+  return { withheld, undecidable };
+}
+
+/**
+ * What an AI is given of a request, or a list shows of one: nothing, when the
+ * person it answers may not read a record it names.
+ *
+ * For a list that shows only a request's NAME or one-line summary and never
+ * loads its payload: which of these requests must it leave unnamed for
+ * `userId`? The same verdict, on the payload's ids alone.
+ */
+export async function requestsNotNamedTo(
+  proposalIds: readonly string[],
+  userId: string
+): Promise<Set<string>> {
+  return new Set(
+    [
+      ...(await recordGate(await namedIdRows(proposalIds), userId)).withheld,
+    ].map((r) => r.id)
+  );
+}
+
+async function namedIdRows(proposalIds: readonly string[]) {
+  if (proposalIds.length === 0) return [];
+  return db
+    .select({
+      id: proposals.id,
+      targetType: proposals.targetType,
+      targetId: proposals.targetId,
+      proposalType: proposals.proposalType,
+      data: namedIdsSql(),
+    })
+    .from(proposals)
+    .where(inArray(proposals.id, [...proposalIds]));
+}
+
+/** The words of a request a list row may carry, each emptied when withheld. */
+const EMPTIED = {
+  data: {},
+  summary: null,
+  rejectionReason: null,
+  comments: null,
+} as const;
+
+/**
+ * A list's request rows with the words left out of those the reader may not
+ * be told about. `reader` is a person, or a SPACE for a text that is stored
+ * and read by everybody in it (a closing report): a record counts there when
+ * the space itself reads it, never because one of its people does.
+ */
+export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
+  rows: readonly R[],
+  reader: { userId: string } | { spaceId: string }
+): Promise<R[]> {
+  const named = await namedIdRows(rows.map((r) => r.id));
+  const { withheld } =
+    "userId" in reader
+      ? await recordGate(named, reader.userId)
+      : await gateBy(named, readBySpaceWhere(reader.spaceId));
+  const hidden = new Set([...withheld].map((r) => r.id));
+  return rows.map((row) =>
+    hidden.has(row.id)
+      ? ({
+          ...row,
+          ...Object.fromEntries(
+            Object.entries(EMPTIED).filter(([key]) => key in row)
+          ),
+        } as R)
+      : row
+  );
+}
+
+/** The records a space reads as a space: kept in it, or reaching it by a role or as its home. */
+function readBySpaceWhere(spaceId: string): SQL {
+  return or(
+    eq(entities.workspaceId, spaceId),
+    roleInSpacesWhere(entities.workspaceId, entities.id, [spaceId]),
+    homeSpaceInSpacesMemberWhere(entities.workspaceId, [spaceId])
+  ) as SQL;
+}
+
+/** The ids a payload names outside `properties`, read in the database. */
+function namedIdsSql(): SQL<unknown> {
+  return drizzleSql<unknown>`(
+    with recursive node(v) as (
+      select ${proposals.data}
+      union all
+      select child.v from node cross join lateral (
+        select e.value as v from jsonb_each(
+          case when jsonb_typeof(node.v) = 'object' then node.v else '{}'::jsonb end
+        ) e where e.key <> 'properties'
+        union all
+        select a.value from jsonb_array_elements(
+          case when jsonb_typeof(node.v) = 'array' then node.v else '[]'::jsonb end
+        ) a
+      ) child
+      where jsonb_typeof(node.v) in ('object', 'array')
+    )
+    select coalesce(jsonb_agg(distinct v), '[]'::jsonb) from node
+    where jsonb_typeof(v) = 'string' and (v #>> '{}') ~ ${UUID_SQL}
+  )`;
+}
+
+// ── The owner of the record ─────────────────────────────────────────────────
+
+/** The payload an approval replays: nested under `data`, or flat on old rows. */
+const PAYLOAD = drizzleSql`(case when jsonb_typeof(${proposals.data} -> 'data') = 'object' then ${proposals.data} -> 'data' else ${proposals.data} end)`;
+const field = (key: string): SQL => drizzleSql`(${PAYLOAD} ->> ${key}::text)`;
+
+const roleList = (roles: readonly string[]): SQL =>
+  drizzleSql.join(
+    roles.map((r) => drizzleSql`${r}`),
+    drizzleSql`, `
+  );
+
+/** `person` holds one of `roles` in `space`; no space asks for nothing. */
+function mayIn(space: SQL, person: SQL, roles: readonly string[]): SQL {
+  return drizzleSql`(${space} is null or exists (
+    select 1 from ${workspaceMembers} wm
+    where wm.user_id = ${person} and wm.workspace_id::text = ${space}
+      and wm.role in (${roleList(roles)})))`;
+}
+
+/**
+ * May `person`, the owner of the record `e`, make exactly this change
+ * themselves today? What the doors that apply it ask, kind by kind
+ * (`entities.update` / `delete`, the status move's write floor, the role
+ * doors with `canWriteFacet`): their own record, and a writer's seat in every
+ * space the change writes to. An approval still runs through those doors, so a
+ * change they refuse is refused there. A kind not named here is not the
+ * owner's to decide.
+ */
+function ownerCouldDoIt(person: SQL): SQL {
+  const writes = (space: SQL) => mayIn(space, person, SPACE_WRITE_ROLES);
+  const recordSpace = drizzleSql`e.workspace_id::text`;
+  const facet = (extra: SQL) => drizzleSql`exists (
+    select 1 from ${entityFacets} f
+    where f.id::text = ${field("facetId")} and f.entity_id = e.id
+      and f.deleted_at is null and ${extra})`;
+  // `canWriteFacet`: its author, or a writer of its space (a shared role is
+  // its author's); and the gate asks for a writer's seat in that space.
+  const ownRole = facet(
+    drizzleSql`(f.user_id = ${person} or f.workspace_id is not null) and ${writes(drizzleSql`f.workspace_id::text`)}`
+  );
+  // A role that belongs to a space (never a shared one, whatever space it was
+  // first made in): giving it writes into that space's own data. By name, the
+  // rows that count are the request's space's and the lens's.
+  const roleOfASpace = drizzleSql`exists (
+    select 1 from profiles rp
+    where rp.is_active and rp.workspace_id is not null
+      and (rp.scope not in ('shared', 'system')
+        or rp.role_category = ${WORKSPACE_MEMBERSHIP_ROLE_CATEGORY})
+      and (rp.id::text = ${field("profileId")}
+        or (${field("profileId")} is null and rp.slug = ${field("profileSlug")}
+          and rp.workspace_id::text in (${proposals.workspaceId}, coalesce(${field("workspaceId")}, ''))))
+      and not ${writes(drizzleSql`rp.workspace_id::text`)})`;
+  return drizzleSql`(case
+    when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'update' then
+      ${writes(recordSpace)}
+      and ${writes(field("homeWorkspaceId"))}
+      and ${writes(field("targetWorkspaceId"))}
+      and ${writes(field("toWorkspaceId"))}
+    when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'delete' then
+      ${mayIn(recordSpace, person, SPACE_MANAGE_ROLES)}
+    when ${proposals.targetType} = 'entity' and ${proposals.proposalType} = 'transition' then
+      ${writes(recordSpace)}
+      and case when ${field("facetId")} is null then ${field("role")} is null else ${ownRole} end
+    when ${proposals.targetType} = 'facet' and ${proposals.proposalType} = 'attach' then
+      ${writes(recordSpace)}
+      and ${writes(field("workspaceId"))}
+      and ${writes(field("resolvedWorkspaceId"))}
+      and not ${roleOfASpace}
+    when ${proposals.targetType} = 'facet' and ${proposals.proposalType} in ('update', 'detach') then
+      ${ownRole} and ${writes(field("workspaceId"))}
+    else false end)`;
+}
+
+/** The record a request is about, kept and filed outside the request's space. */
+function recordElsewhere(extra: SQL): SQL {
+  return drizzleSql`(${proposals.workspaceId} is not null
+    and ${proposals.targetType} in ('entity', 'facet')
+    and exists (
+      select 1 from ${entities} e
+      where e.id = (case when ${proposals.targetId} ~ ${UUID_SQL} then ${proposals.targetId}::uuid end)
+        and e.deleted_at is null
+        and e.workspace_id::text is distinct from ${proposals.workspaceId}
+        and e.home_workspace_id::text is distinct from ${proposals.workspaceId}
+        and ${extra}))`;
+}
+
+/**
+ * THE OWNER'S RIGHT, one predicate over `proposals`: the queue, the by-id
+ * gate and the review ladder all read it, so whoever may decide by it is
+ * shown the request, and nobody else is.
+ */
+export function recordOwnerDecidesWhere(userId: string): SQL {
+  const person = drizzleSql`${userId}::text`;
+  return recordElsewhere(
+    drizzleSql`e.user_id = ${person} and ${ownerCouldDoIt(person)}`
+  );
+}
+
+/** Of `proposalIds`, those `userId` may decide as the record's owner. */
+export async function recordOwnerDecides(
+  proposalIds: readonly string[],
+  userId: string
+): Promise<Set<string>> {
+  if (proposalIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.id, [...proposalIds]),
+        recordOwnerDecidesWhere(userId)
+      )
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Is `userId` deciding this request AS THE RECORD'S OWNER: they hold no
+ * writer's seat in its space, and the record is theirs to decide? The approval
+ * then applies outside that space ({@link approverSeat}), and the decision
+ * says by which right it was made.
+ */
+export async function decidesAsRecordOwner(
+  proposal: { id: string; workspaceId: string | null },
+  userId: string
+): Promise<boolean> {
+  if (!proposal.workspaceId) return false;
+  const seat = await getWorkspaceMembership(db, proposal.workspaceId, userId);
+  if (isSpaceWriteRole(seat?.role)) return false;
+  return (await recordOwnerDecides([proposal.id], userId)).has(proposal.id);
+}
+
+/**
+ * The space and role an approval of a record or role request replays with:
+ * the approver's seat in the request's space, or no space at all for the
+ * record's owner, whose own rights then decide in the door that applies it.
+ */
+export async function approverSeat(
+  proposal: { id: string; workspaceId: string | null },
+  userId: string
+): Promise<{ workspaceId: string | null; workspaceRole: string }> {
+  if (!proposal.workspaceId || (await decidesAsRecordOwner(proposal, userId))) {
+    return { workspaceId: null, workspaceRole: "owner" };
+  }
+  const seat = await getWorkspaceMembership(db, proposal.workspaceId, userId);
+  if (!seat) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "No workspace access" });
+  }
+  return { workspaceId: proposal.workspaceId, workspaceRole: seat.role };
+}
+
+/** Keep, beside who decided (`reviewed_by`), that it was by the owner's right. */
+export async function stampDecidedAsRecordOwner(
+  proposalId: string
+): Promise<void> {
+  await db
+    .update(proposals)
+    .set({
+      data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || '{"decidedAs":"record-owner"}'::jsonb`,
+    })
+    .where(eq(proposals.id, proposalId));
+}
+
+/**
+ * A request that waits and that the record's owner cannot decide (they left,
+ * or it touches a space they do not write to): a pod admin is shown THAT it
+ * waits. What it says stays withheld, as for anybody who may not read the
+ * record.
+ */
+export function waitsWithNoOwnerForAdminWhere(userId: string): SQL {
+  const owner = drizzleSql`e.user_id`;
+  return drizzleSql`(${proposals.status} = 'pending'
+    and exists (
+      select 1 from ${workspaceMembers} am
+      join ${workspaces} aw on aw.id = am.workspace_id
+      where am.user_id = ${userId} and aw.system_slug = ${POD_ADMIN_SYSTEM_SLUG}
+        and aw.archived_at is null and am.role in (${roleList(POD_ADMIN_ROLES)}))
+    and ${recordElsewhere(drizzleSql`(
+      not exists (select 1 from pod_members pm where pm.user_id = ${owner} and pm.removed_at is null)
+      or not ${ownerCouldDoIt(owner)})`)})`;
+}

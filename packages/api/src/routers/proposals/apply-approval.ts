@@ -85,6 +85,10 @@ import {
   assertPresenceForApproval,
   type ApprovalSetProof,
 } from "../../services/presence/gate.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../../services/proposals/record-gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -747,6 +751,8 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // Read before it applies: a delete takes the record this right hangs on.
+  const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);
 
   // THE POSTCONDITION: an approval that applied leaves the proposal approved
@@ -755,6 +761,10 @@ export async function completeProposalApproval(
   if (result.success && !result.queued) {
     await assertApprovalLanded(args.proposal, args.userId);
     await stampLanded(args.proposal.id, result);
+  }
+
+  if (asRecordOwner && result.success && !result.alreadyApproved) {
+    await stampDecidedAsRecordOwner(args.proposal.id);
   }
 
   // VISIBLE: an approval made inside an app is recorded as such on the

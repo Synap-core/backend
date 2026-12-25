@@ -70,6 +70,14 @@ const SESSION_TARGET_TYPES = new Set(["focus_session", "session"]);
 /** The target type a proposal uses for a document. */
 const DOCUMENT_TARGET_TYPE = "document";
 
+/** A request about a record its reader may not open: neutral words only. */
+const UNOPENABLE_RECORD = "a record you cannot open";
+export const RECORD_REQUEST_WAITS =
+  "A request about a record you cannot open waits for its owner, or for somebody who may open it.";
+const RECORD_REQUEST_DECIDED = "A request about a record you cannot open.";
+
+type WithheldKind = "session" | "document" | "record";
+
 /** Envelope keys that name the REQUEST, never the session's content. */
 const ENVELOPE_KEEP = [
   "requestId",
@@ -93,6 +101,8 @@ interface RedactableRow {
   targetId: string | null;
   data: unknown;
   revisionHistory?: unknown;
+  proposalType?: string | null;
+  status?: string | null;
 }
 
 function pick(
@@ -106,7 +116,8 @@ function pick(
 
 function redactData(
   raw: unknown,
-  kind: "session" | "document"
+  kind: WithheldKind,
+  waits = false
 ): Record<string, unknown> {
   const record =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -117,7 +128,12 @@ function redactData(
   const out = pick(record, ENVELOPE_KEEP);
   if (inner) out.data = pick(inner, ["id"]);
   else if ("id" in record) out.id = record.id;
-  out.targetName = resolvePrivateObjectLabel(kind);
+  if (kind === "record") {
+    out.targetName = UNOPENABLE_RECORD;
+    out.summary = waits ? RECORD_REQUEST_WAITS : RECORD_REQUEST_DECIDED;
+  } else {
+    out.targetName = resolvePrivateObjectLabel(kind);
+  }
   return out;
 }
 
@@ -314,8 +330,9 @@ async function withheldDocumentTargetRows<R extends RedactableRow>(
 /**
  * Rows unchanged, except those targeting a session `reader` may not read,
  * whose session content is withheld, and those targeting a document `reader`
- * may not read, whose document content is withheld (see module doc). Order
- * preserved.
+ * may not read, whose document content is withheld (see module doc), and those
+ * naming a record `reader` may not read (`record-gate.ts`), which keep neutral
+ * words only. Order preserved.
  */
 export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   inputRows: R[],
@@ -334,16 +351,33 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
     const { goalMovesInWords } = await import("../tracks/goal-move-words.js");
     rows = await goalMovesInWords(rows, reader.userId);
   }
-  const [hidden, hiddenDocumentRows] = await Promise.all([
+  // Loaded here, as the document floor: it brings the access layer.
+  const { recordGate } = await import("./record-gate.js");
+  const [hidden, hiddenDocumentRows, records] = await Promise.all([
     unreadableTargetSessionIds(rows, reader),
     withheldDocumentTargetRows(rows, reader.userId),
+    recordGate(rows, reader.userId),
   ]);
-  if (hidden.size === 0 && hiddenDocumentRows.size === 0) return rows;
-  const redact = (row: R, kind: "session" | "document"): R => ({
+  if (
+    hidden.size === 0 &&
+    hiddenDocumentRows.size === 0 &&
+    records.withheld.size === 0
+  )
+    return rows;
+  const redact = (row: R, kind: WithheldKind): R => ({
     ...row,
-    data: redactData(row.data, kind),
+    data: redactData(
+      row.data,
+      kind,
+      row.status === "pending" || row.status === "approval_failed"
+    ),
     ...("revisionHistory" in row
       ? { revisionHistory: redactHistory(row.revisionHistory) }
+      : {}),
+    // What reviewers wrote about a record is about the record.
+    ...(kind === "record" && "comments" in row ? { comments: [] } : {}),
+    ...(kind === "record" && "rejectionReason" in row
+      ? { rejectionReason: null }
       : {}),
   });
   return rows.map((row) =>
@@ -351,6 +385,8 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       ? redact(row, "session")
       : hiddenDocumentRows.has(row)
         ? redact(row, "document")
-        : row
+        : records.withheld.has(row)
+          ? redact(row, "record")
+          : row
   );
 }

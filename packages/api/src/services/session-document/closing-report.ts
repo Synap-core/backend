@@ -71,6 +71,7 @@ import {
   readSessionDocument,
   upsertSessionDocumentSection,
 } from "./upsert-section.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** `author` stamped on every closing-report section. */
 export const CLOSING_REPORT_AUTHOR = "system:closing-report";
@@ -366,7 +367,9 @@ export type ClosingReportResult =
     };
 
 async function loadDecisions(
-  sessionId: string
+  sessionId: string,
+  /** Who reads the report: everybody in the session's space, or its owner. */
+  readers: { userId: string } | { spaceId: string }
 ): Promise<ClosingReportInput["decisions"]> {
   const where = and(
     eq(proposals.sessionId, sessionId),
@@ -378,6 +381,7 @@ async function loadDecisions(
     .where(where);
   const rows = await db
     .select({
+      id: proposals.id,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       data: proposals.data,
@@ -386,7 +390,8 @@ async function loadDecisions(
     .from(proposals)
     .where(where)
     .orderBy(desc(proposals.reviewedAt), desc(proposals.createdAt))
-    .limit(CLOSING_REPORT_TOP_DECISIONS);
+    .limit(CLOSING_REPORT_TOP_DECISIONS)
+    .then((found) => leaveUnreadableRequestsUnnamed(found, readers));
   return {
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
@@ -445,7 +450,10 @@ export async function writeClosingReport(
     row,
     summary,
     outputs,
-    await loadDecisions(row.id)
+    await loadDecisions(
+      row.id,
+      row.workspaceId ? { spaceId: row.workspaceId } : { userId: row.userId }
+    )
   );
   const sections = buildClosingReportSections(report);
 

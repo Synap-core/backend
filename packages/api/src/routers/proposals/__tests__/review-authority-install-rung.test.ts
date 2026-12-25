@@ -34,6 +34,8 @@ const facts = (over: Partial<ReviewAuthorityFacts>): ReviewAuthorityFacts => ({
   viewerIsPodAdmin: false,
   agentCreatedByUserId: undefined,
   subjectSessionUnreadable: false,
+  recordUnreadable: false,
+  recordOwnerDecides: false,
   ...over,
 });
 
