@@ -306,14 +306,7 @@ function matchesKey(pattern: string, req: GrantRequest): boolean {
 export function permits(grant: GrantScope, req: GrantRequest): boolean {
   if (!grant.permissions.some((p) => patternMatches(p, req))) return false;
   if (grant.workspaceIds) {
-    if (grant.workspaceIds.includes(NO_SPACE_ID)) {
-      if (grant.workspaceIds.length !== 1 || req.workspaceId !== null)
-        return false;
-    } else if (
-      !req.workspaceId ||
-      req.workspaceId === NO_SPACE_ID ||
-      !grant.workspaceIds.includes(req.workspaceId)
-    )
+    if (!req.workspaceId || !grant.workspaceIds.includes(req.workspaceId))
       return false;
   }
   if (grant.entityIds) {
