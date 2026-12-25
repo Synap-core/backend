@@ -136,6 +136,47 @@ describe("evaluateSession criterionKeys", () => {
     ]);
   });
 
+  // The round of 25 Dec 2026: the check is "payment-matched", the name it
+  // listens to "payment-reference"; the agent could only know the first.
+  it("takes proof posted under a check's own key, unless another check listens to that name", async () => {
+    const id = randomUUID();
+    const criteria = [
+      ...CRITERIA,
+      {
+        key: "payment-matched",
+        statement: "A payment was found",
+        check: { kind: "evidence", evidenceKey: "payment-reference" },
+      },
+    ];
+    await h.client!.query(
+      `insert into focus_sessions (id, user_id, goal, status, expected_outputs, criteria, agent_ids, metadata, created_at, updated_at, started_at)
+       values ($1, $2, 'Bill', 'active', '[]'::jsonb, $3::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
+      [id, USER, JSON.stringify(criteria)]
+    );
+    const post = (evidence: typeof EVIDENCE | Record<string, never>) =>
+      evaluateSession({ sessionId: id, userId: USER, evidence });
+
+    const none = await post({});
+    if (none.status !== "evaluated") throw new Error(none.status);
+    expect(none.results.find((r) => r.key === "payment-matched")).toMatchObject(
+      {
+        status: "skipped",
+        reason: 'No evidence posted yet: post it under "payment-reference".',
+      }
+    );
+    expect(h.recorded).toEqual([]);
+
+    await post({
+      "payment-matched": { passed: true },
+      // The key of one check and the name "ci" listens to: only "ci" takes it.
+      "pr-backend-255": { passed: true },
+    } as never);
+    expect(h.recorded.map((x) => x.criterionKey).sort()).toEqual([
+      "ci",
+      "payment-matched",
+    ]);
+  });
+
   it("without it, every pending criterion is graded (unchanged behaviour)", async () => {
     await evaluateSession({
       sessionId,

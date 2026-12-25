@@ -180,6 +180,29 @@ export type EvaluateSessionResult =
       notGraded?: HeldGradeNotice;
     } & SessionEvaluationSummary);
 
+/**
+ * Pure: the proof posted for an evidence check, under the name it listens to
+ * (`evidenceKey`) or under its OWN key. An agent reads a check by its key and
+ * posted good proof there twice, to "No evidence posted yet" (25 Dec 2026).
+ * Its own key is not taken when it is the name ANOTHER check listens to.
+ */
+export function postedFor(
+  c: SessionCriterion,
+  criteria: readonly SessionCriterion[],
+  evidence: PostedEvidence | undefined
+): PostedEvidence[string] | undefined {
+  if (!evidence || c.check.kind !== "evidence") return undefined;
+  const named = evidence[c.check.evidenceKey ?? c.key];
+  if (named !== undefined) return named;
+  const taken = criteria.some(
+    (o) =>
+      o.key !== c.key &&
+      o.check.kind === "evidence" &&
+      o.check.evidenceKey === c.key
+  );
+  return taken ? undefined : evidence[c.key];
+}
+
 /** Pure: which criteria still need a non-human check. */
 export function pendingCriteria(
   criteria: SessionCriterion[],
@@ -324,7 +347,11 @@ export async function evaluateSession(
   // whose work does not exist yet spends one of its attempts for nothing.
   const notReached =
     params.stageKey === undefined && params.criterionKeys === undefined
-      ? await criteriaNotReached(session, pending, params.evidence)
+      ? await criteriaNotReached(
+          session,
+          // The caller named its proof: graded, whatever the stage.
+          pending.filter((c) => !postedFor(c, criteria, params.evidence))
+        )
       : new Map<string, string>();
   for (const [key, reason] of notReached) {
     results.push({ key, status: "skipped", reason });
@@ -381,19 +408,18 @@ export async function evaluateSession(
   for (const c of pending) {
     if (notReached.has(c.key)) continue;
     if (c.check.kind === "evidence") {
-      const posted = c.check.evidenceKey
-        ? params.evidence?.[c.check.evidenceKey]
-        : undefined;
+      const name = c.check.evidenceKey ?? c.key;
+      const posted = postedFor(c, criteria, params.evidence);
       if (!posted || typeof posted.passed !== "boolean") {
         results.push({
           key: c.key,
           status: "skipped",
-          reason: "No evidence posted yet.",
+          reason: `No evidence posted yet: post it under "${name}".`,
         });
         continue;
       }
       await record(c, posted.passed ? "pass" : "fail", {
-        evidence: { [c.check.evidenceKey!]: posted },
+        evidence: { [name]: posted },
         ...(posted.detail ? { rationale: posted.detail } : {}),
       });
     } else if (isSessionFactCheck(c.check)) {
@@ -750,8 +776,8 @@ function judgeCouldNotRun(
  * the reason it is skipped. The stage order is the session's own stages, else
  * its run's (`loadSessionProcess`: the frozen snapshot, then the playbook). A
  * criterion with no stage, or a stage the order does not list, is graded as
- * before; so is an evidence criterion whose evidence this call posts (the
- * caller named it). A session in no stage has reached none; a session at a
+ * before; the caller leaves out an evidence criterion whose proof it posts (it
+ * named it). A session in no stage has reached none; a session at a
  * stage the order does not list (renamed, another snapshot) is at an unknown
  * place, so everything is graded, as before. A closed session enters no
  * more stages: everything is graded.
@@ -764,19 +790,10 @@ export async function criteriaNotReached(
     currentStage: string | null;
     stages: unknown;
   },
-  pending: readonly SessionCriterion[],
-  evidence: PostedEvidence | undefined
+  pending: readonly SessionCriterion[]
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const staged = pending.filter(
-    (c) =>
-      !!c.stageKey &&
-      !(
-        c.check.kind === "evidence" &&
-        c.check.evidenceKey !== undefined &&
-        evidence?.[c.check.evidenceKey] !== undefined
-      )
-  );
+  const staged = pending.filter((c) => !!c.stageKey);
   if (staged.length === 0 || isTerminalSessionStatus(session.status)) {
     return out;
   }
