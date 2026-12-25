@@ -57,7 +57,11 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  asChoiceFor,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 import { spacesWritableBy } from "./space-writers.js";
 import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
@@ -249,8 +253,8 @@ export async function applyWholeUpdateAsPerson(
 /**
  * A person takes the catalog's version for ONE space that differs from it
  * (`catalog-choice.ts`): its ordinary update, with the same questions and the
- * same care for what they changed. The space follows the catalog again only
- * once every check passed (`followCatalogAgain`).
+ * same care for what they changed. The space follows the catalog again once
+ * all of it is there (`givenWhole`), and not before.
  */
 export async function applyCatalogChoice(
   userId: string,
@@ -259,15 +263,14 @@ export async function applyCatalogChoice(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   const result = await withAdvisoryLock(UPDATE_LOCK, slug, async () => {
-    const now = (await listSpacePackages()).find(
-      (p) => p.slug === slug && p.differsIn?.includes(workspaceId)
-    );
-    if (!now)
+    const chosen = (await listSpacePackages())
+      .filter((p) => p.slug === slug)
+      .flatMap((p) => asChoiceFor(p, workspaceId) ?? [])[0];
+    if (!chosen)
       throw new TRPCError({
         code: "NOT_FOUND",
         message: `There is no choice to make about "${slug}" on this space any more.`,
       });
-    const chosen = { ...now, hasUpdate: true, workspaceIds: [workspaceId] };
     assertUpdateStillWaits(chosen, input.expectedVersion);
     return applyUnderLock(userId, chosen, input, workspaceId);
   });
@@ -397,26 +400,21 @@ async function applyUnderLock(
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
-    const { followCatalogAgain } =
-      await import("../template-apply/given-version.js");
     const stopped: unknown[] = [];
     for (const workspaceId of writable) {
       try {
-        const install = () =>
-          installTemplateFromCatalog(
-            { userId, agentUserId: null },
-            {
-              slug: pkg.slug,
-              workspaceId,
-              itemChoicesMade:
-                input.acceptItems !== undefined &&
-                shown(workspaceId) &&
-                answersAll(workspaceId),
-            }
-          );
-        const reply = chosen
-          ? await followCatalogAgain(workspaceId, pkg.slug, install)
-          : await install();
+        const reply = await installTemplateFromCatalog(
+          { userId, agentUserId: null },
+          {
+            slug: pkg.slug,
+            workspaceId,
+            itemChoicesMade:
+              input.acceptItems !== undefined &&
+              shown(workspaceId) &&
+              answersAll(workspaceId),
+            ...(chosen ? { chosenVersion: input.expectedVersion } : {}),
+          }
+        );
         if (reply.warning) warnings.push(reply.warning);
       } catch (err) {
         // The spaces after it still get theirs. It stays offered.

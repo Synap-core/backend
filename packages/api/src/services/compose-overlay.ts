@@ -36,6 +36,7 @@ import {
   recordGiven,
   type SentBody,
 } from "./template-apply/given-version.js";
+import { isChosen, type FromCatalog } from "./template-apply/chosen-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -164,7 +165,7 @@ export interface ComposeOntoBaseInput {
    */
   overlay?: { slug?: string; version?: string };
   /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
-  fromCatalog?: boolean;
+  fromCatalog?: FromCatalog;
   /** `definition` was sent to be applied (`givenFor`). */
   sent?: SentBody;
   /** See `ReconcileOptions.withinSpace`. */
@@ -259,8 +260,10 @@ export async function composeOntoBaseWorkspace(
     // A catalog that may be behind what it was given: said, and nothing written.
     const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
     const offered = input.overlay?.version;
+    const chosen = isChosen(input.fromCatalog, offered);
     if (
       input.fromCatalog &&
+      !chosen &&
       overlaySlug &&
       mayBeOlder({
         slug: overlaySlug,
@@ -305,7 +308,8 @@ export async function composeOntoBaseWorkspace(
         },
         { userId }
       );
-    if (overlaySlug && offered)
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (overlaySlug && offered && !chosen)
       await recordGiven(composeTargetWorkspaceId, {
         slug: overlaySlug,
         version: offered,

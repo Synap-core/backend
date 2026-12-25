@@ -117,36 +117,6 @@ export async function recordGiven(
 }
 
 /**
- * A person chose the catalog's version for this space: `apply` brings it, and
- * from now on the space follows the catalog again. When `apply` stops before
- * it gave the space anything, what held the catalog back is put back: the next
- * start must not apply what the person did not get.
- */
-export async function followCatalogAgain<T>(
-  workspaceId: string,
-  slug: string,
-  apply: () => Promise<T>
-): Promise<T> {
-  let held: Given | undefined;
-  await writeTemplateState(db, workspaceId, (current) => {
-    held = current?.given?.[slug];
-    return held
-      ? { given: { ...current!.given, [slug]: { version: held.version } } }
-      : null;
-  });
-  try {
-    return await apply();
-  } catch (err) {
-    await writeTemplateState(db, workspaceId, (current) =>
-      held && current?.given?.[slug]?.version === held.version
-        ? { given: { ...current.given, [slug]: held } }
-        : null
-    );
-    throw err;
-  }
-}
-
-/**
  * May what the catalog answers be older than what the space was given?
  * `offered` absent = the catalog gave no version (the copy built into the
  * image answered).
@@ -175,7 +145,7 @@ export class OlderCatalogError extends TRPCError {
   ) {
     super({
       code: "CONFLICT",
-      message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, try once the catalog has it, or let a pod admin choose the catalog's version for this space. Nothing was written.`,
+      message: `This space was given a version of "${slug}" that the catalog does not offer here, and what the catalog offers may be older. Send that version again, or try once the catalog has it. Nothing was written.`,
     });
     this.name = "OlderCatalogError";
   }

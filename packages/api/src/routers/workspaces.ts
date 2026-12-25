@@ -1945,6 +1945,8 @@ export async function installTemplateFromCatalog(
     itemChoicesMade?: boolean;
     /** See `ApplyTemplateInput.withinSpace`. */
     withinSpace?: TrpcTemplateApplyInput["withinSpace"];
+    /** The version a person chose over what the space has (`FromCatalog`). */
+    chosenVersion?: string;
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
@@ -1960,7 +1962,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
-    fromCatalog: true,
+    fromCatalog: input.chosenVersion ? { chosen: input.chosenVersion } : true,
     itemChoicesMade: input.itemChoicesMade,
     withinSpace: input.withinSpace,
     identity: {

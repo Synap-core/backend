@@ -224,7 +224,6 @@ import { db } from "@synap/database";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
 import { getCatalogChoice, takeCatalogVersion } from "./catalog-choice.js";
-import { leaveAsIsAtStart } from "../template-apply/start-left-as-is.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
 import { nameSpaceTemplate } from "./space-template-choice.js";
@@ -1447,68 +1446,10 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
     expect(await takeCatalogVersion(person(), yes)).toMatchObject({
       status: "applied",
     });
-    expect(h.installCalls.map((c) => c.workspaceId)).toEqual([WS_BRAND]);
-    // Chosen: it follows the catalog again.
-    expect((await standing("brand-library")).differsIn).toBeUndefined();
-    await expect(getCatalogChoice(person(), choice)).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
-  });
-
-  it("a choice that stops before it brings anything leaves the space held back, and a start leaves it alone", async () => {
-    const { latestVersion } = await ahead();
-    const given = async () =>
-      (
-        await q(
-          `select settings->'template' as t from workspaces where id = $1`,
-          [WS_BRAND]
-        )
-      ).rows[0]!.t as { given: Record<string, { catalog?: string }> };
-    const before = (await given()).given;
-    expect(before["brand-library"]!.catalog).toBe(latestVersion);
-    const startLeavesIt = async () =>
-      leaveAsIsAtStart({
-        workspaceId: WS_BRAND,
-        slug: "brand-library",
-        resolved: {
-          source: "cache",
-          version: latestVersion!,
-          catalogReached: true,
-        },
-        recordedVersion: null,
-        state: await given(),
-      });
-    const yes = { ...choice, expectedVersion: latestVersion! };
-
-    // A change to their records they did not agree to: nothing is written.
-    h.pending = [
-      {
-        opKey: "op-1",
-        description: "One name for two fields",
-        affected: 3,
-        destructive: false,
-        counts: {},
-      },
-    ];
-    await expect(takeCatalogVersion(person(), yes)).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-    });
-    expect((await given()).given).toEqual(before);
-    expect(await startLeavesIt()).toBe(true);
-
-    // The apply itself stops before it gave the space anything.
-    h.pending = [];
-    h.installFails = true;
-    await expect(takeCatalogVersion(person(), yes)).rejects.toThrow(
-      /could not be applied/
-    );
-    expect((await given()).given).toEqual(before);
-    expect(await startLeavesIt()).toBe(true);
-
-    // Taken: the next start brings the catalog's like on any other space.
-    h.installFails = false;
-    await takeCatalogVersion(person(), yes);
-    expect(await startLeavesIt()).toBe(false);
+    // That version, on that space; what follows is `owner-update.pglite`'s.
+    expect(h.installCalls).toMatchObject([
+      { workspaceId: WS_BRAND, chosenVersion: latestVersion },
+    ]);
   });
 
   it("the update's page names the automations that are missing", async () => {

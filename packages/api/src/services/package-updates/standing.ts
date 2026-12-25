@@ -82,6 +82,18 @@ export interface InstalledPackage extends PackageStanding {
   unfinished?: boolean;
 }
 
+/**
+ * The package as an update of the one space a person chooses the catalog's
+ * version for; undefined when there is no such choice there.
+ */
+export const asChoiceFor = (
+  p: InstalledPackage,
+  workspaceId: string
+): InstalledPackage | undefined =>
+  p.differsIn?.includes(workspaceId)
+    ? { ...p, hasUpdate: true, workspaceIds: [workspaceId] }
+    : undefined;
+
 /** The reason a package is not compared, for a person. */
 const NOT_STAMPED =
   "Installed without a version stamp, so it cannot be compared with the catalog.";
@@ -104,10 +116,8 @@ const differs = (state: Differing, unfinished: boolean): string =>
     state?.newer
       ? "It is newer than the catalog"
       : "It differs from the catalog, and it may be newer"
-  }, so no update is offered. ${
-    unfinished
-      ? "Apply the same version again to finish it, or let a pod admin choose the catalog's version for this space."
-      : "A pod admin can choose the catalog's version for this space."
+  }, so no update is offered.${
+    unfinished ? " Apply the same version again to finish it." : ""
   }`;
 type Differing = NonNullable<TemplateState["given"]>[string] | undefined;
 

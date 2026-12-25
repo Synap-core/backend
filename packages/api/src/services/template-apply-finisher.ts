@@ -41,6 +41,7 @@ import {
   layerItemParts,
   postWorkspaceLayersConverged,
 } from "./capabilities/install-layers.js";
+import { givenWhole } from "./template-apply/chosen-version.js";
 import {
   declaredLayerTwoKinds,
   type LayerTwoKey,
@@ -447,6 +448,16 @@ async function finishTemplateApplyOutcome(
       versionWasHeld = versionHeld;
       // A new hold replaces the record; the space's own stamp landing clears
       // it (a pack converging says nothing about the space's own version).
+      // Recorded with a version it earned, never before.
+      const settled = (
+        ends: Array<{ slug?: string | null; version?: string } | undefined>
+      ) => {
+        const given = ends.reduce(
+          (g, e) => (e?.version ? givenWhole(g, e.slug, e.version) : g),
+          current?.given
+        );
+        return given === current?.given ? {} : { given };
+      };
       const holdRecord =
         versionHeld || packHeld
           ? heldPatch(hold)
@@ -475,6 +486,7 @@ async function finishTemplateApplyOutcome(
         return converged && pack
           ? {
               packs: withPack(current.packs, pack, now),
+              ...settled([pack]),
               ...(packHeld ? heldPatch(hold) : {}),
             }
           : input.overlay
@@ -483,7 +495,11 @@ async function finishTemplateApplyOutcome(
       }
       if (input.overlay)
         return converged && pack
-          ? { packs: withPack(current?.packs, pack, now), ...holdRecord }
+          ? {
+              packs: withPack(current?.packs, pack, now),
+              ...settled([pack]),
+              ...holdRecord,
+            }
           : keepOrClear();
       if (converged) {
         // A space another door is still building stays "building" unless
@@ -498,6 +514,12 @@ async function finishTemplateApplyOutcome(
             ? { version: pendingVersionStamp }
             : {}),
           ...(pack ? { packs: withPack(current?.packs, pack, now) } : {}),
+          ...settled([
+            pack,
+            versionHeld
+              ? undefined
+              : { slug: current?.slug, version: pendingVersionStamp },
+          ]),
           ...holdRecord,
         };
       }

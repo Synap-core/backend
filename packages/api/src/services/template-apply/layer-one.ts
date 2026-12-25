@@ -58,6 +58,7 @@ import {
   OlderCatalogError,
   recordGiven,
 } from "./given-version.js";
+import { isChosen, type FromCatalog } from "./chosen-version.js";
 
 const logger = createLogger({ module: "template-apply/layer-one" });
 
@@ -97,9 +98,10 @@ export interface LayerOneInput {
   sentLabel?: string;
   /**
    * `definition` was read from the catalog (or, when it gave none, from the
-   * copy built into the image): a space given something newer is left as it is.
+   * copy built into the image): a space given something newer is left as it is,
+   * unless a person chose this very version for it.
    */
-  fromCatalog?: boolean;
+  fromCatalog?: FromCatalog;
   /** A person approved `definition`, and nothing says the catalog moved since. */
   approvedBody?: boolean;
   workspaceType?: "personal" | "agent" | "project" | "operational";
@@ -519,8 +521,10 @@ export async function applyLayerOne(
           ? await catalogVersionNow(packageSlug)
           : null);
     const offered = listed ?? undefined;
+    const chosen = isChosen(fromCatalog, offered);
     const older =
       !!packageSlug &&
+      !chosen &&
       mayBeOlder({
         slug: packageSlug,
         state: target.state,
@@ -653,7 +657,8 @@ export async function applyLayerOne(
     // also leaves "failed", which the finisher never overwrites; a layer 2 that
     // throws again re-marks it.
     await reopenFailedLayerTwo(workspaceId, userId, version);
-    await keepGiven(workspaceId, version, fresh?.version);
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (!chosen) await keepGiven(workspaceId, version, fresh?.version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
     const firstInstall =

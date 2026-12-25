@@ -90,14 +90,15 @@ export const packageUpdatesRouter = router({
 
   /**
    * One space differs from the catalog and may be newer: what choosing the
-   * catalog's version would change. Nothing offers it as an update.
+   * catalog's version would change. Nothing offers it as an update. For
+   * whoever may accept this space's updates: a pod admin, or its owner.
    */
-  getCatalogChoice: podAdminProcedure
+  getCatalogChoice: protectedProcedure
     .input(spacePackageUpdateInputSchema)
     .query(({ ctx, input }) => getCatalogChoice(ctx, input)),
 
   /** The person chose it, for that space alone. */
-  takeCatalogVersion: podAdminProcedure
+  takeCatalogVersion: protectedProcedure
     .use(requireFreshAuthentication)
     .input(
       applySpacePackageUpdateInputSchema.extend({

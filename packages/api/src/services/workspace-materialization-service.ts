@@ -43,6 +43,7 @@ import {
   composeOntoBaseWorkspace,
   type ComposeReport,
 } from "./compose-overlay.js";
+import type { FromCatalog } from "./template-apply/chosen-version.js";
 import type { SentBody } from "./template-apply/given-version.js";
 import {
   isWorkspaceCompose,
@@ -192,7 +193,7 @@ export interface MaterializeWorkspaceCoreInput {
    */
   packageVersion?: string;
   /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
-  fromCatalog?: boolean;
+  fromCatalog?: FromCatalog;
   /** `definition` was sent to be applied (`givenFor`). */
   sent?: SentBody;
   workspaceType?: "personal" | "agent" | "project" | "operational";

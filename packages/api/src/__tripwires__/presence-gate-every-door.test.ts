@@ -396,7 +396,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
     "packageUpdates.takeCatalogVersion":
-      "packageUpdates.applyUpdate for one space whose version differs from the catalog's: the same writes, after a person read what is not known",
+      "packageUpdates.applyUpdate, or applyForSpace for its owner, on one space whose version differs from the catalog's: the same writes, after a person read what is not known",
     "packageUpdates.answerPart":
       "the other half of packageUpdates.applyForSpace, a pod admin's: what packageUpdates.applyUpdate writes, for the lines they were shown",
     "packageUpdates.applyForSpace":

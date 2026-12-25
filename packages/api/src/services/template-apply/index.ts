@@ -48,6 +48,7 @@ import {
 } from "../template-health.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
+import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
   failedItemLines,
@@ -146,7 +147,7 @@ export interface ApplyTemplateInput {
    */
   catalogVersion?: string;
   /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
-  fromCatalog?: boolean;
+  fromCatalog?: FromCatalog;
   /**
    * The caller sent this body to be applied: a space that already holds the
    * template is re-synced to it, never to what the catalog holds
