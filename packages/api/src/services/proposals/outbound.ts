@@ -230,13 +230,7 @@ async function readSends(
     const entityId = str(data.entityId);
     const person = entityId ? entityById.get(entityId) : undefined;
     const recipient: ProposalOutbound["recipient"] = str(person?.title)
-      ? {
-          // An email names the address it goes to, not only the person.
-          name: str(data.toAddress)
-            ? `${str(person!.title)!} <${str(data.toAddress)}>`
-            : str(person!.title)!,
-          ref: { kind: "entity", id: person!.id },
-        }
+      ? { name: str(person!.title)!, ref: { kind: "entity", id: person!.id } }
       : str(channel?.title)
         ? {
             name: str(channel!.title)!,

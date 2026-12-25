@@ -515,11 +515,7 @@ export function registerChannelConversationsRoutes(app: HubHono): void {
               error: filed.error ?? "Nothing was filed.",
               ...(filed.errorClass ? { code: filed.errorClass } : {}),
             },
-            filed.errorClass === "target_missing"
-              ? 404
-              : filed.errorClass === "validation"
-                ? 400
-                : 403
+            filed.errorClass === "target_missing" ? 404 : 403
           );
         }
         if (filed.held) {
