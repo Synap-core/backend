@@ -38141,46 +38141,6 @@ export interface PersonalityView {
 	archived: boolean;
 	updatedAt: string;
 }
-/** An agent's personalities, as its page reads them. */
-export interface AgentPersonalitiesView {
-	agentUserId: string;
-	/**
-	 * The default's slug as stored (`users.agent_role`); null = none. Set but
-	 * with `default` null: a value no personality its person can wear holds
-	 * (the page shows it as it is, never silently as "none").
-	 */
-	defaultSlug: string | null;
-	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
-	default: PersonalityView | null;
-	/** What it can also be, by name; never the default. */
-	available: PersonalityView[];
-}
-export type AgentPersonalityChange = "added" | "removed" | "unchanged";
-export interface PersonalityUsage {
-	slug: string;
-	/**
-	 * The agents that hold it: as their default, or as one they can also be.
-	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
-	 * tile the way the Agents list draws it (one object, one look); absent for
-	 * any other agent.
-	 */
-	agents: {
-		agentUserId: string;
-		isDefault: boolean;
-		name: string | null;
-		synapAi?: true;
-	}[];
-	/**
-	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
-	 * playbook's own runner (`stageKey` null) or one step's.
-	 */
-	playbookSteps: {
-		playbookId: string;
-		playbookName: string;
-		stageKey: string | null;
-		stageName: string | null;
-	}[];
-}
 /**
  * Where a row lands:
  *   - `rule`    — STANDING RULES, its words in every turn (or skipped);
@@ -38343,6 +38303,51 @@ export interface ReachesNow {
 	capped: boolean;
 	/** Agents whose read failed: never counted as "not reached". */
 	unreadAgents: number;
+}
+/** An agent's personalities, as its page reads them. */
+export interface AgentPersonalitiesView {
+	agentUserId: string;
+	/**
+	 * The default's slug as stored (`users.agent_role`); null = none. Set but
+	 * with `default` null: a value no personality its person can wear holds
+	 * (the page shows it as it is, never silently as "none").
+	 */
+	defaultSlug: string | null;
+	/** The default personality; null = none (or unresolved, see `defaultSlug`). */
+	default: PersonalityView | null;
+	/** What it can also be, by name; never the default. */
+	available: PersonalityView[];
+}
+export type AgentPersonalityChange = "added" | "removed" | "unchanged";
+export interface PersonalityUsage {
+	slug: string;
+	/**
+	 * The agents that hold it: as their default, or as one they can also be.
+	 * `synapAi`: a person's own Synap AI (`isPersonalAgent`), drawn as the AI
+	 * tile the way the Agents list draws it (one object, one look); absent for
+	 * any other agent.
+	 */
+	agents: {
+		agentUserId: string;
+		/**
+		 * How it receives know-how (`reachDelivery`): a connected agent's default
+		 * reaches it through the standing read, when it starts work.
+		 */
+		delivery: ReachDelivery;
+		isDefault: boolean;
+		name: string | null;
+		synapAi?: true;
+	}[];
+	/**
+	 * The playbooks whose runner names it (`runner: { role: <slug> }`): the
+	 * playbook's own runner (`stageKey` null) or one step's.
+	 */
+	playbookSteps: {
+		playbookId: string;
+		playbookName: string;
+		stageKey: string | null;
+		stageName: string | null;
+	}[];
 }
 /** How a skill or rule is delivered; the last three deliver nothing as such. */
 export type KnowhowDelivery = "draft" | "ended" | "every-turn" | "off" | "when-it-fits";
@@ -74553,9 +74558,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null | undefined;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: Pillar[] | {
+				pillars?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | Pillar[] | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -74575,9 +74580,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: ProjectRootHealth | {
+				rootHealth?: {
 					readonly status: "unavailable";
-				} | undefined;
+				} | ProjectRootHealth | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
