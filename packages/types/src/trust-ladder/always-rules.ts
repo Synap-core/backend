@@ -94,7 +94,7 @@ export interface AlwaysRuleOptions {
   approve: AlwaysRuleOption[];
   /** The reject levels, the AI first. */
   reject: AlwaysRuleOption[];
-  /** What a rule here never covers. Null for a tool run (it names its tool). */
+  /** What a rule here never covers (and, for a status move, all it does). Null for a tool run (it names its tool). */
   stillAsks: string | null;
   /** The floor that refuses an approve, in words; null when none does. */
   refused: { code: string; label: string; sentence: string } | null;
@@ -271,7 +271,12 @@ export function deriveAlwaysRuleOptions(
     change: t("proposals.always.change", { verb, things: words.things }),
     approve: reach ? [option("agent", "auto"), option("pod", "auto")] : [],
     reject: [option("agent", "deny"), option("pod", "deny")],
-    stillAsks: t("proposals.always.stillAsks"),
+    // A yes to one status move is a yes to all of them: said where it is given.
+    // Not beside "publishing still asks": a kind's done status may publish it.
+    stillAsks:
+      eventKey === "entity.transition"
+        ? t("proposals.always.coversStatus")
+        : t("proposals.always.stillAsks"),
     refused,
   };
 }

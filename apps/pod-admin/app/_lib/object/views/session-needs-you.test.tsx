@@ -327,6 +327,16 @@ vi.mock("../../../../lib/trpc", () => {
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
       },
+      // The spaces the person holds: what names the space of a refused request.
+      workspaces: {
+        list: {
+          useQuery: () => ({
+            data: [
+              { id: "99999999-9999-4999-8999-999999999999", name: "Sales" },
+            ],
+          }),
+        },
+      },
       // The hand-back's picture: a stored image file.
       entities: {
         get: {
@@ -436,6 +446,7 @@ import {
 } from "./session-needs-you";
 import { AskAnswer } from "../../../(admin)/review/_lib/ask-answer";
 import { HandBackCard } from "./hand-back-card";
+import { CriteriaSection } from "./session-body";
 import { reviewRows } from "../../../(admin)/review/_lib/review-rows";
 import {
   REQUEST_CATALOGS,
@@ -629,6 +640,7 @@ describe("Needs you — the session's own asks, answered in place", () => {
         {
           sessionId: SESSION_ID,
           expectedLabel: "Which day do we ship?",
+          askVersion: 1,
           // The recommended option is the one picked until the reader moves.
           value: {
             type: "chip",
@@ -788,6 +800,45 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
     targetName: "Ada Lovelace",
     data: twinData,
   };
+
+  it("one the person may not decide is listed apart and says who can, on the set and on a session", () => {
+    const theirs = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000005",
+      sessionId: SESSION_ID,
+      targetName: "Quarterly budget",
+      workspaceId: "99999999-9999-4999-8999-999999999999",
+      viewerCanReview: false,
+      viewerCanReviewReason: "not-authorized: requires admin",
+    };
+    seen.proposals = [proposalHere, theirs];
+    for (const section of [
+      <ProposedChangesSection proposalIds={[proposalHere.id, theirs.id]} />,
+      <ProposedChangesSection sessionId={SESSION_ID} />,
+    ]) {
+      const seenText = text(render(section));
+      expect(seenText).toContain("Approve all 1");
+      expect(seenText).toMatch(
+        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in the job it belongs to can\./
+      );
+      // Said of that one alone.
+      expect(seenText.match(/can’t decide/g)).toHaveLength(1);
+    }
+    // Filed outside any session: the role alone is enough, so no session is named.
+    const filedAlone = { ...theirs, sessionId: null };
+    seen.proposals = [proposalHere, filedAlone];
+    expect(
+      text(
+        render(
+          <ProposedChangesSection
+            proposalIds={[proposalHere.id, filedAlone.id]}
+          />
+        )
+      )
+    ).toMatch(
+      /Quarterly budget.*You can’t decide this request\. An admin of Sales can\./
+    );
+  });
 
   it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
     seen.proposals = [proposalHere, proposalElsewhere, skill, twin];
@@ -979,12 +1030,80 @@ describe("A criterion's grade — once, in the rail", () => {
           {
             sessionId: SESSION_ID,
             expectedLabel: "Check: Relay offers the same turn-on doors",
+            askVersion: 1,
             value: { type: "chip", chip: { label, value } },
             askFingerprint: askFingerprint(ask),
           },
         ],
       ]);
     }
+  });
+
+  // backend#2761: a check the AI failed twice files no slot, so its only grade
+  // control in pod admin was gone, and a run held at its check gate with it.
+  it("a check the AI used up is graded by the owner with no ask, through the grade door", () => {
+    seen.signals = [];
+    const html = render(
+      <CriterionGrade
+        sessionId={SESSION_ID}
+        criterionKey="gate-is-green"
+        spent
+      />
+    );
+    expect(text(html)).toContain("Grade this check yourself:");
+    expect(count(html, /data-grade-buttons=/)).toBe(1);
+    for (const [label, verdict] of [
+      ["Pass", "pass"],
+      ["Fail", "fail"],
+    ] as const) {
+      calls.length = 0;
+      buttons.find((b) => b.children === label)!.onPress!();
+      expect(calls).toEqual([
+        [
+          "focusSessions.grade",
+          { sessionId: SESSION_ID, criterionKey: "gate-is-green", verdict },
+        ],
+      ]);
+    }
+    // It is not a Needs you card.
+    expect(render(<NeedsYouSection sessionId={SESSION_ID} />)).toBe("");
+  });
+
+  it("asked AND used up: one control, the ask's own", () => {
+    seen.signals = [criterionSlot];
+    const html = render(
+      <CriterionGrade
+        sessionId={SESSION_ID}
+        criterionKey="relay-approve"
+        spent
+      />
+    );
+    expect(count(html, /data-grade-buttons=/)).toBe(1);
+    expect(text(html)).not.toContain("Grade this check yourself:");
+  });
+
+  it("the criteria list offers it on a used-up check, past the cap too, and only to the owner", () => {
+    seen.signals = [];
+    const row = (key: string) => ({
+      key,
+      statement: `${key} holds`,
+      verdict: "fail" as const,
+      required: true,
+    });
+    const list = (gradeIn: string | null) =>
+      render(
+        <CriteriaSection
+          rows={[row("used-up"), row("still-checked")]}
+          verdict={null}
+          failed={false}
+          onRetry={() => undefined}
+          gradeIn={gradeIn}
+          graded={new Set(["still-checked"])}
+          spent={new Set(["used-up"])}
+        />
+      );
+    expect(count(list(SESSION_ID), /data-grade-buttons=/)).toBe(1);
+    expect(count(list(null), /data-grade-buttons=/)).toBe(0);
   });
 
   it("draws nothing for a criterion with no grade waiting on the person", () => {
@@ -1624,6 +1743,7 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
         {
           sessionId: SESSION_ID,
           expectedLabel: "How do we make room?",
+          askVersion: 1,
           value: {
             type: "chip",
             chip: {

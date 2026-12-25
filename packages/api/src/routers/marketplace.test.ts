@@ -32,6 +32,8 @@ const m = vi.hoisted(() => ({
   resolve: vi.fn(),
   run: vi.fn(),
   preflight: vi.fn(),
+  /** What the check of the pack's automations says. */
+  refused: vi.fn(),
   stamps: vi.fn(),
   counts: vi.fn(),
   membership: vi.fn(),
@@ -67,6 +69,9 @@ vi.mock("../utils/tier-check.js", () => ({
 vi.mock("../services/preflight-compose-target.js", () => ({
   resolvePreflightComposeTarget: async () => undefined,
 }));
+vi.mock("../services/automations/refused-in-package.js", () => ({
+  automationsRefusedLines: async () => m.refused() ?? [],
+}));
 vi.mock("../services/capabilities/catalog-cache-query.js", () => ({
   queryCatalogCache: (...a: unknown[]) => m.query(...a),
 }));
@@ -98,6 +103,11 @@ vi.mock("@synap/jobs", () => ({
   verifyIndex: (...a: unknown[]) => m.verify(...a),
   syncCatalogSourceNow: (...a: unknown[]) => m.syncNow(...a),
   deleteSourceRows: (...a: unknown[]) => m.deleteRows(...a),
+}));
+// Its own reads: `kinds-in-the-way.pglite.test.ts`.
+vi.mock("../services/template-apply/kinds-in-the-way.js", () => ({
+  kindsInTheWaySay: async (conflicts: Array<{ slug: string }>) =>
+    conflicts.map((c) => `${c.slug} is in the way`),
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof Database>();
@@ -655,11 +665,31 @@ describe("marketplace.preflight", () => {
   it("runs the workspace preflight core for a template", async () => {
     m.lookup.mockResolvedValue(entry("crm", "CRM", "template"));
     m.resolve.mockResolvedValue({ profiles: [{ slug: "deal" }] });
-    m.preflight.mockResolvedValue({ dryRun: true, ok: false });
+    const report = {
+      dryRun: true,
+      ok: false,
+      profiles: {
+        conflicts: [
+          { slug: "contact", existingKind: "kind", declaredKind: "role" },
+        ],
+      },
+    };
+    m.preflight.mockResolvedValue(report);
     const out = await caller().preflight({ kind: "template", slug: "crm" });
     expect(out.workspace).toBe("creates");
-    expect(out.report).toEqual({ dryRun: true, ok: false });
+    expect(out.report).toEqual(report);
+    // The person reads what is in the way, not only that something is.
+    expect(out.blockers).toContain("contact is in the way");
     expect(out.ok).toBe(false);
+  });
+
+  it("a template: says which automations the install will refuse", async () => {
+    m.lookup.mockResolvedValue(entry("crm", "CRM", "template"));
+    m.resolve.mockResolvedValue({ profiles: [{ slug: "deal" }] });
+    m.preflight.mockResolvedValue({ dryRun: true, ok: true });
+    m.refused.mockReturnValue(['Automation "Chase" will not be added: why']);
+    const out = await caller().preflight({ kind: "template", slug: "crm" });
+    expect(out.notices).toContain('Automation "Chase" will not be added: why');
   });
 
   it("discloses code and network reach; asks for the extra confirm on a TRUSTED source only", async () => {

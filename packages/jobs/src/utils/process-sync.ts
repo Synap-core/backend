@@ -485,6 +485,8 @@ async function applyRejectedGateOnFail(
       targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       data: proposals.data,
+      // The person who decided; null when an agent took its proposal back.
+      reviewedBy: proposals.reviewedBy,
     })
     .from(proposals)
     .where(eq(proposals.id, ev.subjectId))
@@ -546,6 +548,7 @@ async function applyRejectedGateOnFail(
       toStage: target,
       userId: s.userId,
       stageWrite: "door",
+      ...(p.reviewedBy ? { personRefused: true } : {}),
     });
     logger.info(
       { sessionId: s.id, from: stageKey, to: target },

@@ -204,6 +204,7 @@ async function executeTemplateApplyApproval({
       ? { versionStamped: applied.finished?.versionStamped ?? false }
       : {}),
     ...(refusals.length > 0 ? { refusals } : {}),
+    ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
   };
 }
 
@@ -1000,6 +1001,56 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // Where the space's AI posts go (`PATCH …/delivery-preferences`): the
+      // approver is the person who set the outside targets it names.
+      if (inner.operation === "set_delivery_preferences") {
+        const {
+          applyDeliveryPreferences,
+          assertRunsSpace,
+          DeliveryPreferencesSchema,
+        } = await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
+        const parsedRules = DeliveryPreferencesSchema.safeParse(
+          inner.deliveryPreferences
+        );
+        if (!parsedRules.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "The delivery settings of this request are not valid.",
+          });
+        }
+        await applyDeliveryPreferences({
+          workspaceId: targetWorkspaceId,
+          preferences: parsedRules.data,
+          personId: userId,
+          actorUserId: userId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // "This target is fine from now on" (`askToAllowTargetOnce`).
+      if (inner.operation === "allow_delivery_target") {
+        if (typeof inner.target !== "string" || !inner.target) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This request names no delivery target.",
+          });
+        }
+        const { allowDeliveryTarget, assertRunsSpace } =
+          await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
+        await allowDeliveryTarget({
+          workspaceId: targetWorkspaceId,
+          target: inner.target,
+          personId: userId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // `workspaces.setExtension`: REPLAY the procedure as the APPROVER. It
       // plans again from the space as it is now (the preview on the proposal
       // is what the reviewer saw, never what is applied) and its gate holds
@@ -1122,6 +1173,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });
@@ -1246,6 +1298,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });

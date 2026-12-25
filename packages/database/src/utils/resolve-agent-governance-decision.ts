@@ -3674,6 +3674,8 @@ export function reasonToRung(reason: string): string {
       return "born-final";
     case PROPOSE_REASON.LIFECYCLE_REOPEN:
       return "lifecycle-reopen";
+    case PROPOSE_REASON.REOPENS_FINISHED:
+      return "reopens-finished";
     case PROPOSE_REASON.ADMIN:
       return "admin-actions";
     case PROPOSE_REASON.SCOPE_IDENTITY_CHANGE:

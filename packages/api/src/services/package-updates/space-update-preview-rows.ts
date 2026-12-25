@@ -86,7 +86,12 @@ export interface SpaceUpdateChanges {
   /** Left out with no choice to make, one line each with why. */
   notAdded?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
+  layerTwo?: {
+    applied: string[];
+    replaced: string[];
+    leftOut?: string[];
+    kept?: string[];
+  };
 }
 
 export interface SpaceUpdatePreview {
@@ -342,6 +347,14 @@ export function spaceUpdatePreviewRows(
   if (c.layerTwo?.leftOut?.length) {
     changed = true;
     row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
+  if (c.layerTwo?.kept?.length) {
+    changed = true;
+    row(
+      "layerTwoKept",
+      "Already installed, left as they are (a new version has its own update)",
+      c.layerTwo.kept
+    );
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;

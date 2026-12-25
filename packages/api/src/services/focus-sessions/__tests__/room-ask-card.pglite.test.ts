@@ -129,7 +129,7 @@ const { blockExpectedOutput } = await import("../block-output.js");
 const { fileAsk } = await import("../file-ask.js");
 const { updateExpectedOutputsLocked } = await import("../delegate-output.js");
 const { fileAskList } = await import("../file-ask-list.js");
-const { withEscalationSlot } = await import("../evaluations/record.js");
+const { reconcileGradeSlots } = await import("../evaluations/record.js");
 const { postChannelMessage } = await import("../../messaging/post-message.js");
 const { completeFocusSession } = await import("../complete-session.js");
 const { newlyOwedSlots } = await import("../notify-needs-you.js");
@@ -309,27 +309,26 @@ describe("every ask lands in the room", () => {
     await expectOneCard(channelId, "Publish the launch post?");
   });
 
-  it("an evaluation's owed grade (the escalation slot, no agent)", async () => {
-    const { sessionId, channelId } = await seed([]);
+  it("an owed grade (declared up front, its output made, no agent)", async () => {
+    const { sessionId, channelId } = await seed([
+      { key: "copy", kind: "document", label: "Copy", status: "done" },
+    ] as never);
     const criterion = {
       key: "tone",
       statement: "The tone is right",
       required: true,
       check: { kind: "human" },
+      outputKey: "copy",
     } as never;
     await updateExpectedOutputsLocked(
       sessionId,
       (current) =>
         fileAskList(
           current,
-          withEscalationSlot(
-            current,
-            criterion,
-            "Failed twice"
-          ) as ExpectedOutput[],
-          { door: "criterion_escalation" }
+          reconcileGradeSlots(current, [criterion])!.outputs,
+          { door: "criterion_grade" }
         ),
-      // The escalation door owes the ask in this transaction (`record.ts`).
+      // The grade door owes the ask in this transaction (`record.ts`).
       {
         owe: async (tx, slots) => {
           await oweSlotsAsked(tx, { userId: OWNER, sessionId, ...slots });
@@ -342,7 +341,7 @@ describe("every ask lands in the room", () => {
         [sessionId]
       )
     ).rows;
-    await expectOneCard(channelId, row!.expected_outputs[0]!.label);
+    await expectOneCard(channelId, row!.expected_outputs[1]!.label);
   });
 
   it("post_message question + slotLabel already wrote it: no second card", async () => {

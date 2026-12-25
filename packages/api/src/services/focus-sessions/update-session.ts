@@ -857,7 +857,7 @@ export const expectedOutputWireSchema = z.object({
   // `.nullable()` because silence means KEEP (see `SERVER_OWNED_OUTPUT_FIELDS`)
   // and so "clear this pointer" needs an explicit way to say itself.
   ref: outputRefWireSchema.nullable().optional(),
-  // The criterion a criterion slot stands for — stamped by the escalation in
+  // The criterion a criterion slot stands for — stamped in
   // `evaluations/record.ts`, never authored by a client. On the wire for the
   // same round-trip reason as `owedSince`: a naive echo must not lose it.
   criterionKey: z.string().optional(),
@@ -1092,7 +1092,7 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The close door's receipt that the agent kept the ask owed. An agent that
   // could author it would keep its own ask alive past every session's end.
   "keptOwedAt",
-  // Stamped by the escalation that files a criterion slot. SERVER-STAMPED, not
+  // Stamped by the door that files a criterion's grade slot. SERVER-STAMPED, not
   // merely erasure-protected: an agent that could author it would point the
   // scorecard at a criterion it did not fail.
   "criterionKey",

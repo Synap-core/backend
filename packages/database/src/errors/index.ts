@@ -15,10 +15,26 @@ export class ProfileNotFoundError extends Error {
   }
 }
 
+/** A field's value the write carried that is not one of its options. */
+export interface RefusedOption {
+  /** The property's key. */
+  field: string;
+  /** The values the field does not offer (one, or each unknown pick of a multi-select). */
+  rejected: string[];
+}
+
 export class PropertyValidationError extends Error {
   constructor(
     public readonly errors: Array<{ field: string; message: string }>,
-    public readonly profileId: string
+    public readonly profileId: string,
+    /**
+     * The values refused because they are not an option of their field, typed
+     * (the message says the same in words): what lets a door tell a person that
+     * a waiting template update adds the state. Empty for any other refusal.
+     */
+    public readonly refusedOptions: RefusedOption[] = [],
+    /** The space whose lens the write was checked through; null = pod-wide. */
+    public readonly workspaceId: string | null = null
   ) {
     const errorMessages = errors
       .map((e) => `${e.field}: ${e.message}`)

@@ -63,6 +63,7 @@ import {
 } from "./market-sources.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
+import { kindConflictSays } from "../template-apply/kind-conflict-says.js";
 
 export type PlanAction = "found" | "install" | "compose" | "absent";
 
@@ -194,7 +195,7 @@ export async function planPackInstall(
         if (!report.ok) {
           const why = [
             ...report.validationErrors,
-            ...report.profiles.conflicts.map((c) => `kind conflict: ${c}`),
+            ...report.profiles.conflicts.map(kindConflictSays),
           ];
           fail(
             slug,

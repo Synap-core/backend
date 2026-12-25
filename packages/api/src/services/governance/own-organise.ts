@@ -29,6 +29,7 @@
  * person made in chat, starting a track.
  */
 import {
+  and,
   db,
   eq,
   focusSessions,
@@ -36,7 +37,11 @@ import {
   isDerivedSession,
   isOwnFreshWork,
   classifyLifecycleMove,
+  lifecycleTransitionOutbox,
+  desc,
+  drizzleSql,
   type StatusMoveTarget,
+  type StatusTransition,
 } from "@synap/database";
 import { getAgentFocusProjectId } from "../agent-identity-service.js";
 import { trackFilingStampsUses } from "../focus-sessions/session-undo.js";
@@ -178,4 +183,52 @@ export async function ownWorkOrganiseForTaskClose(input: {
     subjectType: "entity",
     subjectIds: [target.entityId],
   });
+}
+
+/**
+ * Is this agent taking back its OWN close: a task whose latest move is this
+ * agent's, in this same session, into the status it stands in, with no person's
+ * approval behind it? Then the reopen applies as before (a slip undone at
+ * once); any other reopen asks (`REOPENS_FINISHED`).
+ *
+ * Read off the transition log (`lifecycle_transition_outbox`: written with the
+ * status, kept after delivery), never from the caller's input. A status written
+ * without a move has no row that says so, and asks. A failed read throws: the
+ * move is refused, never applied on a guess.
+ */
+export async function reopensOwnClose(input: {
+  agentUserId: string | null | undefined;
+  sessionId: string | null | undefined;
+  target: Pick<
+    StatusMoveTarget,
+    "entityId" | "entityType" | "role" | "current"
+  >;
+}): Promise<boolean> {
+  const { agentUserId, sessionId, target } = input;
+  if (!agentUserId || !sessionId || target.role) return false;
+  if (!target.entityType || !OWN_CLOSE_KINDS.includes(target.entityType)) {
+    return false;
+  }
+  const t = lifecycleTransitionOutbox.transition;
+  const [last] = await db
+    .select({ transition: t })
+    .from(lifecycleTransitionOutbox)
+    .where(
+      and(
+        // The subject index's own expression (0374).
+        drizzleSql`coalesce(${t} ->> 'subjectId', ${t} ->> 'entityId') = ${target.entityId}`,
+        drizzleSql`${t} ->> 'facetId' is null`
+      )
+    )
+    .orderBy(desc(lifecycleTransitionOutbox.createdAt))
+    .limit(1);
+  const move = last?.transition as Partial<StatusTransition> | undefined;
+  return (
+    !!move &&
+    move.to === target.current &&
+    move.actorKind === "agent" &&
+    move.agentUserId === agentUserId &&
+    move.sessionId === sessionId &&
+    !move.approvedBy
+  );
 }

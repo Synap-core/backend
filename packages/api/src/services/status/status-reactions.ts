@@ -86,6 +86,13 @@ const EFFECT_TARGET: Record<
   lift_access_block: null,
   tell_unblocked: null,
   recheck_answer: null,
+  // W1 S3's acts, on a session's end: none moves a status.
+  grade_ended_run: null,
+  write_closing_report: null,
+  wake_session_news: null,
+  run_goal_loop: null,
+  // Files a proposal in a session; it moves no status.
+  bind_session: null,
   // The room's cards; no status.
   converge_asks: null,
 };
