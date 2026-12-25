@@ -265,11 +265,12 @@ export function subjectMoveHold(input: {
     isTerminalLifecycleCategory(
       options[i]?.category as LifecycleCategory | null | undefined
     );
+  // CONTROL: as in #2797, a later step is not judged.
+  if (input.moment === "step") return null;
   if (finished(at) && !finished(to))
     return input.personsWord ? null : "subject_finished";
   if (input.moment === "step") return null;
   if (finished(at)) return to > at ? null : "subject_finished";
-  if (options.length > 0 && at < 0) return "subject_status_unknown";
   if (statusesAheadOfStage(input.stages, input.stageKey).has(current))
     return "subject_ahead";
   return at >= 0 && to >= 0 && at > to ? "subject_ahead" : null;

@@ -548,7 +548,6 @@ async function applyRejectedGateOnFail(
       toStage: target,
       userId: s.userId,
       stageWrite: "door",
-      ...(p.reviewedBy ? { personRefused: true } : {}),
     });
     logger.info(
       { sessionId: s.id, from: stageKey, to: target },

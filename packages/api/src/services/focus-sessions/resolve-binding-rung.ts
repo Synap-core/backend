@@ -194,7 +194,6 @@ function workLeft(
   )
     return false;
   // A status its path does not know: nothing says what it means, so no.
-  if (options.length > 0 && at < 0) return false;
   const stages = Array.isArray(p.stages) ? (p.stages as unknown[]) : [];
   if (!stagesMapSubjectStatus(stages)) return true;
   if (stageForSubjectStatus(stages, current) !== null) return true;
@@ -204,7 +203,7 @@ function workLeft(
       stageForSubjectStatus(stages, o.key) !== null ? i : -1
     )
   );
-  return at < last;
+  return at < 0 || at < last;
 }
 
 /** Rungs 3 and 4: a playbook that runs on a subject needs THAT subject. */

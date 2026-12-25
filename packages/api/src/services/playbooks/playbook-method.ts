@@ -448,7 +448,7 @@ export async function loadBoundPlaybookMethod(input: {
         guidance: guidance.text,
         learned: buildLearnedSection(playbook.metadata),
         stage,
-        standing: await loadStartStanding(input.sessionId, (obj, msg) =>
+        standing: await loadStartStanding(null, (obj, msg) =>
           logger.warn(obj, msg)
         ),
       }),
