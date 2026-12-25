@@ -144,7 +144,7 @@ function callOf(
   if (runs) {
     args.launch = true;
   } else {
-    args.goal = "<this session's outcome, one sentence>";
+    args.goal = "<its outcome, one sentence>";
     // A start that declares nothing, by a playbook that declares nothing, is
     // refused (NO_CRITERIA): the goal's own check does not count.
     if (!start || collectPlaybookCriteria(start.row).length === 0) {
@@ -338,8 +338,14 @@ async function stepsOf(
     first.playbook.why === "suggested"
       ? " (its words match; check it fits)"
       : "";
+  // Said, because an AI that adds `launch` leaves a draft nobody works
+  // (measured 25 Dec 2026: four runs started, none worked).
+  const how =
+    first.row.executor === "generate"
+      ? "It runs by itself."
+      : "Send `call` without `launch`: YOU do the work, one session per record, by the `method` its reply gives, then `complete_session`.";
   return {
-    next: `${head} start the playbook "${first.playbook.name}"${again}${guess}. Do not do its work by hand.${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}`,
+    next: `${head} start the playbook "${first.playbook.name}"${again}${guess}. ${how}${orElse.length > 0 ? " Its result is already in the pod? Take the next in `orElse`." : ""}`,
     call: callOf(goal.id, lead.c.key, first),
     ...(orElse.length > 0 ? { orElse } : {}),
     ...rest,

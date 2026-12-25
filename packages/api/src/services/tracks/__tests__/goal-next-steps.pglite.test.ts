@@ -266,6 +266,9 @@ describe("reading an open goal names its next step", () => {
         templateId: positioning,
       },
     });
+    // The AI works it: a launch would leave a draft nobody works.
+    expect(nextSteps?.next).toContain("without `launch`: YOU do the work");
+    expect(nextSteps?.call?.arguments).not.toHaveProperty("launch");
     // A playbook that declares no check: the start must, or it is refused.
     expect(nextSteps?.call?.arguments.criteria).toHaveLength(1);
     expect(nextSteps?.orElse).toEqual([
