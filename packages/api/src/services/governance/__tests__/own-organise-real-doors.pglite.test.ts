@@ -158,6 +158,7 @@ import {
 import { entitiesRouter } from "../../../routers/entities.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { moveStatus } from "../../lifecycle/move-status.js";
+import { updateEntities } from "../../entities/update-entities.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -325,6 +326,26 @@ const closeAsAgent = (taskId: string) =>
     })
   );
 
+const reopenAsAgent = (taskId: string, sessionId = WORK) =>
+  asAgent(
+    () =>
+      moveStatus({
+        entityId: taskId,
+        to: "todo",
+        expectedFrom: "done",
+        actor: { kind: "agent", userId: USER, agentUserId: AGENT },
+        sessionId,
+      }),
+    sessionId
+  );
+
+const moveAsPerson = (taskId: string, to: string) =>
+  moveStatus({
+    entityId: taskId,
+    to,
+    actor: { kind: "human", userId: USER },
+  });
+
 const filedInto = async (projectId: string) =>
   (
     await q<{ source_entity_id: string }>(
@@ -394,7 +415,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from projects; delete from proposals; delete from governance_rules; delete from events; delete from entities; delete from relations; delete from focus_sessions;"
+    "delete from projects; delete from proposals; delete from governance_rules; delete from events; delete from entities; delete from lifecycle_transition_outbox; delete from relations; delete from focus_sessions;"
   );
   await h.client!.exec(migration("0282_governance_reversible_default.sql"));
   await h.client!.exec(migration("0346b_governance_own_organise_default.sql"));
@@ -477,6 +498,67 @@ describe("ea47d64e: an agent organises its OWN fresh task through the real doors
     const close = await closeAsAgent(taskId);
     expect(close.status).toBe("proposed");
     expect(await statusOf(taskId)).toBe("todo");
+  });
+});
+
+describe("reopening a finished record asks for a yes", () => {
+  it("a person's finished task: the agent's reopen proposes, nothing written", async () => {
+    const taskId = await agentCreatesTask();
+    expect((await moveAsPerson(taskId, "done")).status).toBe("moved");
+
+    const reopened = await reopenAsAgent(taskId);
+    expect(reopened.status).toBe("proposed");
+    expect(await statusOf(taskId)).toBe("done");
+    const { rows } = await q<{ governance_reason: string }>(
+      `select governance_reason from proposals where status = 'pending'`
+    );
+    expect(rows).toEqual([{ governance_reason: "REOPENS_FINISHED" }]);
+  });
+
+  it("its own close, taken back in the same session, applies; from another session it asks", async () => {
+    const taskId = await agentCreatesTask();
+    expect((await closeAsAgent(taskId)).status).toBe("moved");
+    const other = await seedSession(null);
+    expect((await reopenAsAgent(taskId, other)).status).toBe("proposed");
+    expect(await statusOf(taskId)).toBe("done");
+
+    expect((await reopenAsAgent(taskId)).status).toBe("moved");
+    expect(await statusOf(taskId)).toBe("todo");
+  });
+
+  it("its own close, then a person reopened and closed it: it asks", async () => {
+    const taskId = await agentCreatesTask();
+    expect((await closeAsAgent(taskId)).status).toBe("moved");
+    await moveAsPerson(taskId, "todo");
+    await moveAsPerson(taskId, "done");
+    expect((await reopenAsAgent(taskId)).status).toBe("proposed");
+  });
+
+  it("the bulk door files it for review too, and a person reopens freely", async () => {
+    const ids = [await agentCreatesTask(), await agentCreatesTask()];
+    for (const id of ids) await moveAsPerson(id, "done");
+    const res = await asAgent(() =>
+      updateEntities({
+        ctx: {
+          db: h.db,
+          authenticated: true,
+          userId: USER,
+          agentUserId: AGENT,
+          workspaceId: null,
+          sessionId: WORK,
+        } as never,
+        agentUserId: AGENT,
+        source: "agent",
+        validate: true,
+        items: ids.map((id) => ({
+          id,
+          patch: { properties: { status: "todo" } },
+        })),
+      })
+    );
+    expect(res.items.map((i) => i.verdict)).toEqual(["propose", "propose"]);
+
+    expect((await moveAsPerson(ids[0]!, "todo")).status).toBe("moved");
   });
 });
 

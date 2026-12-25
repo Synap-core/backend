@@ -191,6 +191,15 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
       atSessionBirth: true,
     },
   },
+  REOPENS_FINISHED: {
+    subjectType: "entity",
+    action: "transition",
+    lifecycleMove: {
+      intoTerminal: false,
+      humanOnly: false,
+      outOfTerminal: true,
+    },
+  },
   // The host step's second pass: the agent's COMPUTER asks.
   HOST_ASKS_FIRST: {
     subjectType: "entity",
