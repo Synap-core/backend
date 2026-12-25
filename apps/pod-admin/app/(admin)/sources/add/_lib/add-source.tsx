@@ -449,7 +449,7 @@ function AiStart() {
           answer.triggered ? open(sessionId) : failed(null),
         onError: (err) => {
           redirectToLoginIfUnauthorized(err);
-          failed(readableError(err.message));
+          failed(readableError(err.message) ?? null);
         },
       }
     );
