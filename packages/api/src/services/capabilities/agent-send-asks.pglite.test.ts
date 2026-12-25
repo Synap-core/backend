@@ -1276,6 +1276,42 @@ describe("an email through the person's Google mailbox", () => {
     expect(mails.map((m) => m.to)).toEqual(["tom@new.test"]);
   });
 
+  it("a record its owner does not read has no address for them, asked for or approved", async () => {
+    boxes = [box("main")];
+    const before = await ask();
+    const [was] = (
+      await q<{ user_id: string; workspace_id: string | null }>(
+        `select user_id, workspace_id from entities where id = $1`,
+        [TOM]
+      )
+    ).rows;
+    const place = (userId: string, workspaceId: string | null) =>
+      q(`update entities set user_id = $2, workspace_id = $3 where id = $1`, [
+        TOM,
+        userId,
+        workspaceId,
+      ]);
+    await place(COLLEAGUE, randomUUID());
+    try {
+      await expect(approve(before.proposalId)).rejects.toThrow(
+        /no longer on this person's record/
+      );
+      expect(mails).toEqual([]);
+      await h.client!.exec(`delete from proposals; delete from channels`);
+      const out = await agentRuns("messaging.send", {
+        channelId: await mailConversation(),
+        content: TEXT,
+      });
+      expect(out.result?.held, JSON.stringify(out)).toMatchObject({
+        errorClass: "choose_address",
+        reason: expect.stringMatching(/no email address on this person's/),
+      });
+      expect(JSON.stringify(out)).not.toMatch(/tom@example/);
+    } finally {
+      await place(was!.user_id, was!.workspace_id);
+    }
+  });
+
   it("a first email without a subject is not filed; the answer says what to add", async () => {
     boxes = [box("main")];
     const out = await ask({ subject: undefined });

@@ -42,6 +42,8 @@
  *     send mail. Once allowed, the person approves it.
  *   - `no_sender` (email): the mailbox's own address cannot be read, so the
  *     request cannot say where the mail goes out from.
+ *   - `no_subject` (email): a first email from a mailbox that takes no subject.
+ *     Once a Google mailbox is connected, the person approves it.
  *   - `linkedin_limit`: the sending LinkedIn account used today's limit, or
  *     LinkedIn paused it for the day (`linkedin-account-limits.ts`). Held
  *     until `until` (the next UTC midnight): from then it reads as not held
@@ -143,7 +145,7 @@ export function chooseAccountToSendFrom(
 }
 
 /** The holds that carry nothing but their sentence. */
-const KEPT_CLASSES = [
+export const KEPT_CLASSES = [
   "no_connection",
   "choose_account",
   "choose_address",

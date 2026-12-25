@@ -29,6 +29,7 @@ import {
   refreshGoogleMailboxes,
 } from "./google-mail.js";
 import { isMailAddress } from "./mail-mime.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 
 const logger = createLogger({ module: "mail-send" });
 
@@ -263,7 +264,15 @@ async function addressToWriteTo(args: {
     ? await db
         .select({ title: entities.title, properties: entities.properties })
         .from(entities)
-        .where(and(eq(entities.id, personId), isNull(entities.deletedAt)))
+        .where(
+          and(
+            eq(entities.id, personId),
+            isNull(entities.deletedAt),
+            // As the conversation's owner reads it: a record out of their
+            // sight answers like one without an address.
+            entityReadVisibleWhere(args.channel.userId)
+          )
+        )
         .limit(1)
     : [];
   const who = person?.title ?? "this person";
