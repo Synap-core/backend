@@ -45,6 +45,7 @@ import {
 } from "../../utils/message-anchor.js";
 import { selectSlotToAnswer } from "./answer-slot.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
+import { askRevised } from "./ask-version.js";
 import { resolveWakeAgentType, resolveWakeTarget } from "./session-answer.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
 import { agentRepliedAfter, findNewestSlotThreadSeed } from "./slot-thread.js";
@@ -91,6 +92,8 @@ export async function askAboutSlot(params: {
   note?: string;
   /** `askFingerprint(ask)` of the ask the client rendered; default: the slot's. */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<AskAboutSlotResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -110,6 +113,9 @@ export async function askAboutSlot(params: {
     : [];
   const chosen = selectSlotToAnswer(outputs, params.expectedLabel);
   if ("refused" in chosen) return { status: chosen.refused };
+  if (askRevised(outputs[chosen.index], params.askVersion)) {
+    return { status: "ask_revised" };
+  }
   if (!session.channelId) return { status: "no_room" };
   const channelId = session.channelId;
   const slot = outputs[chosen.index]!;
