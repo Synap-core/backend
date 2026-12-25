@@ -150,7 +150,11 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { advanceSessionStage } from "../advance-stage.js";
-import { loadStartStanding } from "../../playbooks/playbook-method.js";
+import { moveStatus } from "../../lifecycle/move-status.js";
+import {
+  loadStartStanding,
+  renderPlaybookMethod,
+} from "../../playbooks/playbook-method.js";
 import { updateFocusSession } from "../update-session.js";
 import {
   stageReopensSubject,
@@ -419,7 +423,7 @@ describe("a run leaves a finished status only on a person's word", () => {
       stageWrite: "door",
       ...extra,
     });
-    return { out, status: await statusOf(post), runId: run.id };
+    return { out, status: await statusOf(post), runId: run.id, post };
   };
 
   it.each([
@@ -464,6 +468,24 @@ describe("a run leaves a finished status only on a person's word", () => {
         /already Published, so it was not moved/
       );
     }
+  });
+
+  it("held, then the person reopens it: the next kickoff does not say it still stands there", async () => {
+    const { runId, post } = await step({
+      personRefused: { saidReopens: null },
+    });
+    const moved = await moveStatus({
+      entityId: post,
+      to: "In Draft",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(moved.status).toBe("moved");
+    const kickoff = renderPlaybookMethod({
+      standing: await loadStartStanding(runId, () => undefined),
+    });
+    expect(kickoff).toMatch(
+      /^When this run last tried to move its record \(read where it stands now/
+    );
   });
 
   it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
