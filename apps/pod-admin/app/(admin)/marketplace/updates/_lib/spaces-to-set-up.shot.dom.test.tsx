@@ -4,6 +4,7 @@
  * with fixtures (the readme in `app/_lib/__shots__`): none, one,
  * three.
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -74,17 +75,19 @@ describe("Updates › Waits for your setup", () => {
         })
         .ok("workspaces.templateHealth", { workspaces: [] } as never),
       element: (
-        <ConsoleRoleProvider role="admin">
-          <PageShell>
-            {opened ? (
-              <Opened>
+        <QueryClientProvider client={new QueryClient()}>
+          <ConsoleRoleProvider role="admin">
+            <PageShell>
+              {opened ? (
+                <Opened>
+                  <UpdatesTab />
+                </Opened>
+              ) : (
                 <UpdatesTab />
-              </Opened>
-            ) : (
-              <UpdatesTab />
-            )}
-          </PageShell>
-        </ConsoleRoleProvider>
+              )}
+            </PageShell>
+          </ConsoleRoleProvider>
+        </QueryClientProvider>
       ),
       shows: ["Everything you installed matches the catalog", ...shows],
     });
