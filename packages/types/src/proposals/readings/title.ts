@@ -55,6 +55,7 @@ import {
   proposalSubjectName,
 } from "./subject.js";
 import { statusMoveView } from "./status-move.js";
+import { credentialUpdateView } from "./credential-update.js";
 
 export interface ProposalHeading {
   /** What approving does, as a sentence: the verb, the kind and the name. */
@@ -258,6 +259,19 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // A credential change says whether the key is replaced, and of which one.
+  const credential =
+    !special && readingKindOf(p) === "credentialUpdate"
+      ? credentialUpdateView(payload)
+      : null;
+  const credentialTitle = credential?.name
+    ? proposalsT()(
+        credential.replacesKey
+          ? "proposals.reading.credential.replaceKey"
+          : "proposals.reading.credential.change",
+        { name: credential.name }
+      )
+    : null;
   // A goal's request that opens a sub-project or moves the goal is titled by
   // the pod, for this reader ("Move "X" from A to B"): the payload then holds
   // that in words, not the ids behind it.
@@ -286,6 +300,7 @@ export function proposalHeading(
     imported ??
     moveTitle ??
     releaseTitle ??
+    credentialTitle ??
     goalAsk ??
     setTitle;
   const heading =
@@ -310,6 +325,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      credentialTitle ??
       goalAsk ??
       setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),

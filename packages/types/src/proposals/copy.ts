@@ -87,6 +87,9 @@ export const en = {
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // An agent's ask to change a capability's credential.
+  "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
+  "proposals.reading.credential.change": 'Change the credential "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -256,6 +259,10 @@ export const fr: Catalog<typeof en> = {
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.replaceKey":
+    "Remplacer la clé de «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.change":
+    "Modifier l’identifiant «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":

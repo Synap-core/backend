@@ -1,15 +1,171 @@
 import { TRPCError } from "@trpc/server";
-import { db, proposals, eq, transitionProposal } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
-import { removeCredential } from "../../../services/capabilities/capability-connections.js";
+import {
+  db,
+  proposals,
+  and,
+  eq,
+  isNull,
+  transitionProposal,
+  decryptServerSide,
+} from "@synap/database";
+import {
+  ProposalStatus,
+  secrets,
+  secretAuditLog,
+} from "@synap/database/schema";
+import {
+  removeCredential,
+  updateCredential,
+} from "../../../services/capabilities/capability-connections.js";
+import {
+  credentialUpdateRequest,
+  handedOverBy,
+} from "../../../services/proposals/credential-update-request.js";
 import {
   registerProposalExecutor,
   attachFailureMeta,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 
-/** Register the capability credential approve executors (removal). */
+/**
+ * The key the approver handed over on the request. Only theirs: the ref must
+ * have been written by their own hand-over (never by the request as filed, or
+ * by an agent's revision), and the secret must be their own.
+ */
+async function handedOverKey(args: {
+  secretId: string | null;
+  revisionHistory: unknown;
+  approverId: string;
+}): Promise<{ id: string; value: string }> {
+  const { secretId, revisionHistory, approverId } = args;
+  if (!secretId || !handedOverBy(revisionHistory, secretId, approverId)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Add the new key on this request, then approve. Nothing was changed.",
+    });
+  }
+  const [source] = await db
+    .select()
+    .from(secrets)
+    .where(and(eq(secrets.id, secretId), isNull(secrets.deletedAt)))
+    .limit(1);
+  if (
+    !source ||
+    source.userId !== approverId ||
+    source.encryptionMode !== "server"
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "The key added on this request is not one of yours that the pod can read. Add it again, then approve. Nothing was changed.",
+    });
+  }
+  return {
+    id: source.id,
+    value: decryptServerSide(
+      {
+        encryptedData: source.encryptedData,
+        iv: source.iv,
+        authTag: source.authTag,
+      },
+      { column: "secrets.encrypted_data", rowId: source.id }
+    ),
+  };
+}
+
+/** Register the capability credential approve executors. */
 export function registerCapabilityCredentialExecutors(): void {
+  // ── capability/update_credential ───────────────────────────────────────────
+  // An agent asked to change a credential (`PATCH
+  // /capabilities/:id/credentials/:credentialId`). The request holds no key: a
+  // person adds it on the request, and approving writes it through the same
+  // service door as their own call, as them.
+  registerProposalExecutor({
+    key: "capability/update_credential",
+    widensCredential: true,
+    async execute({ proposal, userId, input, deps }) {
+      const request = credentialUpdateRequest(proposal.data);
+      if (!request) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Credential change proposal is missing its capability or credential. Nothing was changed.",
+        });
+      }
+      const key = request.replacesKey
+        ? await handedOverKey({
+            secretId: request.newKeySecretId,
+            revisionHistory: proposal.revisionHistory,
+            approverId: userId,
+          })
+        : null;
+
+      try {
+        await updateCredential({
+          ...request.changes,
+          capabilityId: request.capabilityId,
+          credentialId: request.credentialId,
+          actorUserId: userId,
+          ...(key ? { value: key.value } : {}),
+        });
+      } catch (err) {
+        throw attachFailureMeta(
+          new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `Couldn't apply — ${
+              err instanceof Error
+                ? err.message
+                : "the credential could not be changed"
+            }. Nothing was changed.`,
+          }),
+          { errorClass: "conflict" }
+        );
+      }
+
+      // A key typed on the request existed only to get here: leave one secret.
+      // A secret the person already had is theirs and stays.
+      if (key && request.newKeyIsNew && key.id !== request.credentialId) {
+        await db
+          .update(secrets)
+          .set({
+            deletedAt: new Date(),
+            deletedBy: userId,
+            updatedAt: new Date(),
+          })
+          .where(eq(secrets.id, key.id));
+        await db.insert(secretAuditLog).values({
+          secretId: key.id,
+          userId,
+          action: "deleted",
+          metadata: {
+            via: "capability-connections",
+            capabilityId: request.capabilityId,
+            copiedInto: request.credentialId,
+          },
+        });
+      }
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
   // ── capability/delete_credential ───────────────────────────────────────────
   // An agent asked to remove a credential (`DELETE
   // /capabilities/:id/credentials/:credentialId`). Approving removes it through

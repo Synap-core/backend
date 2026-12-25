@@ -820,6 +820,8 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // never installs on a computer by itself (decision c78d8bcf): its install
   // ask reaches the gate, so this floor is live for it.
   "installation.request" satisfies GateEventKey,
+  // An agent's change to a capability's credential always asks the person.
+  "capability.update_credential" satisfies GateEventKey,
   // Filed directly today (`createPendingProposal` / `insertPendingProposal`),
   // so these never reach the engine: the floor holds the day one does, and
   // refuses "Make a rule from this" for them.
@@ -2818,6 +2820,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "capability/create": "disruptive", // egress
   "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
+  "capability/update_credential": "disruptive", // scope: which key a capability acts with
   "cell/create": "disruptive", // struct (2.09)
   "cell/define": "disruptive", // struct (2.09)
   "cell/install": "disruptive", // struct (2.09)
@@ -3049,6 +3052,7 @@ export const GATE_DOOR_REACH = {
   "capability/create": "egress",
   "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
+  "capability/update_credential": "scope",
   "cell/create": "struct",
   "cell/define": "struct",
   "cell/install": "struct",
@@ -3515,6 +3519,12 @@ export const GATE_WRITE_DOORS = {
   // (`routers/proposals/executors/capability-credential.ts`).
   "capability/delete_credential": "gate",
   "capability/renderer.set": "gate",
+  // `PATCH /capabilities/:id/credentials/:credentialId`: an agent ASKS to
+  // change a credential; a HUMAN_GATE_EVENT_KEYS floor keeps it asking. The
+  // request never holds a key: a person adds the new one on it, and approving
+  // applies it as them
+  // (`routers/proposals/executors/capability-credential.ts`).
+  "capability/update_credential": "gate",
   "cell/create": "gate",
   "cell/define": "gate",
   // `POST /cells/install` and `DELETE /cells/:typeKey` (Hub REST). Approved by

@@ -125,6 +125,21 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  credentialUpdate: {
+    targetType: "capability",
+    targetId: "00000000-0000-4000-8000-0000000000c1",
+    proposalType: "update_credential",
+    data: {
+      targetType: "capability",
+      changeType: "update_credential",
+      data: {
+        credentialId: "00000000-0000-4000-8000-0000000000c1",
+        name: "Work key",
+        replacesKey: true,
+        changes: {},
+      },
+    },
+  },
   // An agent's personality ask, as the gate files it (decision 689e87e9):
   // the request envelope with the fields nested under `data`.
   personality: {
@@ -292,6 +307,12 @@ describe("the registry and the readers agree", () => {
 });
 
 describe("readProposal", () => {
+  it("a credential change names the credential and says the key is replaced", () => {
+    const r = readProposal(FIXTURES.credentialUpdate);
+    expect(r.body.kind).toBe("credentialUpdate");
+    expect(r.heading.title).toBe('Replace the key of "Work key"');
+  });
+
   it("a move reads as the move, titled where it goes", () => {
     const r = readProposal(FIXTURES.statusMove);
     expect(r.key).toBe("entity/transition");

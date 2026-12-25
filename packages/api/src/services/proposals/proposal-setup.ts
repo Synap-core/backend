@@ -65,6 +65,10 @@ import {
   parseVaultReference,
   vaultSecretIdOf,
 } from "@synap-core/types/vault";
+import {
+  credentialUpdateRequest,
+  isCredentialUpdate,
+} from "./credential-update-request.js";
 import type {
   CapabilityDefinition,
   CapabilityParamObtain,
@@ -221,6 +225,34 @@ function installTarget(
   return { slug, params, name: slug, source };
 }
 
+/** The row name of a credential change's new key. */
+export const CREDENTIAL_KEY_SETUP_PARAM = "newKey";
+
+/**
+ * The setup of a credential change that replaces a key: one secret row, filled
+ * once a person put a vault secret on the request. Null for any other request.
+ */
+export function credentialUpdateSetup(data: unknown): ProposalSetup | null {
+  const request = credentialUpdateRequest(data);
+  if (!request?.replacesKey) return null;
+  const satisfied = request.newKeySecretId !== null;
+  return {
+    params: [
+      {
+        name: CREDENTIAL_KEY_SETUP_PARAM,
+        label: request.name ? `New key for ${request.name}` : "New key",
+        required: true,
+        secret: true,
+        satisfied,
+        ...(request.newKeySecretId
+          ? { ref: makeVaultReference(request.newKeySecretId) }
+          : {}),
+      },
+    ],
+    blocking: !satisfied,
+  };
+}
+
 /**
  * Batch-derive `setup` for every `capability.install` row in a page.
  *
@@ -256,6 +288,10 @@ export async function resolveProposalSetups(
   for (const row of rows) {
     const t = installTarget(row);
     const id = typeof row.id === "string" ? row.id : null;
+    if (id && isCredentialUpdate(row) && isActionable(row)) {
+      const setup = credentialUpdateSetup(row.data);
+      if (setup) out.set(id, setup);
+    }
     if (t && id) {
       targets.push({
         id,
