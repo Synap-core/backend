@@ -43,18 +43,26 @@ const REFUSED = {
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
   (await h.client!.query<T>(sql, p)).rows;
 
-function app(userId: string) {
+function app(userId: string, boundTo?: string) {
   const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   hub.use("*", async (c, next) => {
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
     c.set("userId", userId);
+    if (boundTo) {
+      c.set("keyType", "service");
+      c.set("keyWorkspaceId", boundTo);
+    }
     await next();
   });
   registerChannelsRoutes(hub);
   return hub;
 }
-async function link(body: Record<string, unknown>, userId = BRIDGE) {
-  const res = await app(userId).request("/channels", {
+async function link(
+  body: Record<string, unknown>,
+  userId = BRIDGE,
+  boundTo?: string
+) {
+  const res = await app(userId, boundTo).request("/channels", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -78,7 +86,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from channels; delete from entities; delete from workspace_members; delete from workspaces; delete from users;`
+    `delete from channels; delete from automations; delete from playbooks; delete from entities; delete from workspace_members; delete from workspaces; delete from users;`
   );
   for (const id of [BRIDGE, OTHER])
     await q(
@@ -148,6 +156,14 @@ describe("as the bridges call it", () => {
     await first();
     expect((await link({ workspaceId: OPS, relink: true })).status).toBe(200);
     expect((await channelsNow())[0]).toMatchObject({ workspace_id: OPS });
+  });
+
+  it("with a service key bound to the space: linked there, and nowhere else", async () => {
+    expect((await link({}, BRIDGE, CRM)).status).toBe(200);
+    expect(
+      (await link({ workspaceId: OPS, relink: true }, BRIDGE, CRM)).status
+    ).toBe(403);
+    expect(await channelsNow()).toMatchObject([{ workspace_id: CRM }]);
   });
 
   it("a client that still waits for its approval is linked by its id", async () => {
@@ -224,4 +240,42 @@ it("the card of a channel says nothing of an item its reader cannot read", async
   expect(seen.channel.id).toBe(body.channelId);
   expect(seen.linkedEntity).toBeNull();
   expect(JSON.stringify(seen)).not.toContain("Secret client");
+});
+
+it("nor names an automation or a playbook of a space its reader is not in", async () => {
+  const { body } = await link({});
+  for (const [space, name] of [
+    [CRM, "of the space"],
+    [THEIRS, "of another space"],
+  ]) {
+    await q(
+      `insert into automations (id, name, created_by, workspace_id, trigger_type, trigger_config, status) values ($1,$2,$3,$4,'event',$5::jsonb,'active')`,
+      [
+        randomUUID(),
+        `Automation ${name}`,
+        OTHER,
+        space,
+        JSON.stringify({ channelId: body.channelId }),
+      ]
+    );
+    await q(
+      `insert into playbooks (id, name, created_by, workspace_id, status) values ($1,$2,$3,$4,'active')`,
+      [randomUUID(), `Playbook ${name}`, OTHER, space]
+    );
+  }
+  const names = async () => {
+    const seen = await card(body.channelId);
+    return [...seen.automations, ...seen.playbooks].map(
+      (x: { name: string }) => x.name
+    );
+  };
+  expect(await names()).toEqual([
+    "Automation of the space",
+    "Playbook of the space",
+  ]);
+  // Their personal channel: in no space, so nothing narrows it but the reader.
+  await q(`update channels set workspace_id = null where id = $1`, [
+    body.channelId,
+  ]);
+  expect(JSON.stringify(await names())).not.toContain("another space");
 });
