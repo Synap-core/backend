@@ -1410,7 +1410,6 @@ async function listAgentWriteRuns(
     ])
   );
   const receiptRuns: UnifiedRun[] = rows.map((r) => {
-    const data = (r.data ?? {}) as Record<string, unknown>;
     // The model sometimes volunteers a rationale on an auto-approved write
     // (permission-check threads it into `data.reasoning`) — it is the single
     // most useful line to show, so prefer it over the bare action label.
