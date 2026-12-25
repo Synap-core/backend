@@ -115,6 +115,7 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 import { runWithActingAgent } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../proposals.js";
+import { buildProposalChanges } from "./changes.js";
 import { viewsRouter as hubViewsRouter } from "../hub-protocol/views.js";
 import { viewsRouter } from "../views.js";
 
@@ -293,5 +294,13 @@ describe("an approved change to a view", () => {
         .update({ id: viewId, name: "Mine now" })
     ).rejects.toThrow();
     expect((await stored(viewId))!.name).toBe("Invoices");
+  });
+
+  it("is shown whole before it is approved", () => {
+    const shown = buildProposalChanges(
+      { id: "v", name: "Unpaid", metadata: { note: "by hand" } },
+      "update"
+    ).map((change) => change.path);
+    expect(shown).toEqual(expect.arrayContaining(["name", "metadata"]));
   });
 });

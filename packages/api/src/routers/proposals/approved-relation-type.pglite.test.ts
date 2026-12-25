@@ -234,4 +234,15 @@ describe("an approved relation type", () => {
     expect(await types("waits_for")).toEqual([]);
     expect(await statusOf(proposalId)).toBe("pending");
   });
+
+  it("does not rename a type somebody made in the meantime", async () => {
+    const { proposalId } = await asked("invoices", VIEWER);
+    await q(
+      `insert into relation_defs (id, slug, display_name, workspace_id, user_id) values ($1, 'invoices', 'Theirs', $2, $3)`,
+      [randomUUID(), SPACE, EDITOR]
+    );
+    await expect(approve(ADMIN, proposalId)).rejects.toThrow();
+    expect(await types("invoices")).toMatchObject([{ display_name: "Theirs" }]);
+    expect(await statusOf(proposalId)).toBe("approval_failed");
+  });
 });

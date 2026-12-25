@@ -519,6 +519,7 @@ export function registerCatchAllExecutor(): void {
         // Written now, and settled only then.
         const written = await applyOnTheYes(doorKey, {
           proposalId: input.proposalId,
+          targetId: proposal.targetId,
           workspaceId: proposal.workspaceId,
           userId: proposal.subjectUserId ?? userId,
           agentUserId: proposal.agentUserId ?? null,

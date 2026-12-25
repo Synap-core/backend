@@ -9,9 +9,11 @@
 import { TRPCError } from "@trpc/server";
 import {
   and,
+  cellInstances,
   db,
   eq,
   eventRepository,
+  getWorkspaceMembership,
   isUniqueViolation,
   type LinkEndpointType,
   type LinkType,
@@ -19,14 +21,18 @@ import {
   ProjectMemberRepository,
   projects,
 } from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
 import type { Context } from "../../context.js";
 import type { ProposalEffect } from "../../routers/proposals/execution-registry.js";
 import { insertCellInstance } from "../cells/create-cell-instance.js";
+import { isOutputRefVisible } from "../focus-sessions/assert-output-ref-visible.js";
 import { insertLinks } from "../links/links-service.js";
 import { assertAnchorAdmin } from "../sharing/anchor-admin.js";
 
 export interface ApprovedCreate {
   proposalId: string;
+  /** What the request names as made. */
+  targetId: string;
   /** The space the request was filed in. */
   workspaceId: string | null;
   /** The person it was filed for. */
@@ -136,22 +142,55 @@ const WRITERS: Record<string, Writer> = {
     };
   },
 
-  "cell/create": async ({ data, userId, workspaceId, agentUserId }) => {
+  "cell/create": async ({
+    data,
+    userId,
+    workspaceId,
+    agentUserId,
+    targetId,
+  }) => {
     if (!workspaceId) throw refused("The request names no space.");
+    // Membership, not the right to write: a viewer's request may be approved.
+    if (!(await getWorkspaceMembership(db, workspaceId, userId)))
+      throw refused("Whoever asked for this cell has left the space.");
     if (data.html && !data.sourceDocumentId) {
       // Filed before a page had its own door: its page was never written.
       throw refused(
         "This request is from an older version and its page was never written. Ask for it again."
       );
     }
+    // The cell shows its page to everybody who sees the cell.
+    const page = text(data.sourceDocumentId);
+    if (
+      page &&
+      !(await isOutputRefVisible({ userId, kind: "document", refId: page }))
+    )
+      throw refused("Whoever asked for this cell cannot open its page.");
+    const id = isUuid(targetId) ? targetId : undefined;
+    const [there] = id
+      ? await db
+          .select({
+            userId: cellInstances.userId,
+            in: cellInstances.workspaceId,
+          })
+          .from(cellInstances)
+          .where(eq(cellInstances.id, id))
+          .limit(1)
+      : [];
+    if (there) {
+      if (there.userId !== userId || there.in !== workspaceId)
+        throw refused("The request names a cell that is not theirs.");
+      return { applied: "verified", rows: 0, subject: "cell" };
+    }
     const row = await insertCellInstance({
+      id,
       workspaceId,
       userId,
       cellType: texts(data, "cellType").cellType,
       config: bag(data.config),
       name: text(data.name),
       isTemplate: data.isTemplate === true,
-      sourceDocumentId: text(data.sourceDocumentId),
+      sourceDocumentId: page,
       agentUserId,
     });
     return {

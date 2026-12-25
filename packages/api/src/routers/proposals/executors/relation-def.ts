@@ -1,5 +1,12 @@
 import { TRPCError } from "@trpc/server";
-import { db, proposals, eq, transitionProposal } from "@synap/database";
+import {
+  and,
+  db,
+  proposals,
+  eq,
+  relationDefs,
+  transitionProposal,
+} from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import type { Context } from "../../../context.js";
 import { relationDefsRouter } from "../../relation-defs.js";
@@ -31,6 +38,22 @@ export function registerRelationDefExecutors(): void {
         .where(eq(proposals.id, input.proposalId));
       if (row?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
+      }
+
+      // The door would rename a type somebody made in the meantime: that is not
+      // what was approved.
+      const taken = await db.query.relationDefs.findFirst({
+        where: and(
+          eq(relationDefs.slug, String(inner.slug)),
+          eq(relationDefs.workspaceId, workspaceId)
+        ),
+        columns: { id: true },
+      });
+      if (taken && taken.id !== inner.id) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `The relation type "${String(inner.slug)}" exists already in this space. Nothing was changed.`,
+        });
       }
 
       const caller = relationDefsRouter.createCaller({
@@ -65,7 +88,7 @@ export function registerRelationDefExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return { success: true, primaryId: made.relationDef?.id };
     },
   });
 }

@@ -153,8 +153,8 @@ beforeAll(async () => {
     [KIND]
   );
   await q(
-    `insert into relation_defs (id, slug, display_name, workspace_id) values ($1, 'relates_to', 'Relates to', null)`,
-    [randomUUID()]
+    `insert into relation_defs (id, slug, display_name, workspace_id, user_id) values ($1, 'relates_to', 'Relates to', null, $2)`,
+    [randomUUID(), OWNER]
   );
 }, 120_000);
 
@@ -172,13 +172,14 @@ const approve = async (userId: string, proposalId: string) =>
 async function asked(
   person: string,
   targetType: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  agent: string | null = null
 ): Promise<string> {
   const id = randomUUID();
   const targetId = (data.id as string | undefined) ?? randomUUID();
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, subject_user_id, data)
-     values ($1, $2, $3, $4, 'create', 'pending', $5, $5, $6::jsonb)`,
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, subject_user_id, data, agent_user_id)
+     values ($1, $2, $3, $4, 'create', 'pending', $5, $5, $6::jsonb, $7)`,
     [
       id,
       SPACE,
@@ -195,6 +196,7 @@ async function asked(
         changeType: "create",
         data,
       }),
+      agent,
     ]
   );
   return id;
@@ -286,7 +288,90 @@ describe("an approved relation", () => {
   });
 });
 
+describe("an approved relation an agent asked for", () => {
+  it("is written on its person's yes, and names the agent", async () => {
+    const agent = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type)
+       values ($1, $2, 'agent', $3, 'claude-code')`,
+      [agent, `${agent}@x.test`, EDITOR]
+    );
+    const [from, to] = [await record(EDITOR), await record(EDITOR)];
+    const id = await asked(
+      EDITOR,
+      "relation",
+      {
+        id: randomUUID(),
+        sourceEntityId: from,
+        targetEntityId: to,
+        type: "relates_to",
+      },
+      agent
+    );
+    await approve(EDITOR, id);
+    expect(
+      await q(
+        `select user_id, agent_user_id from relations where source_entity_id = $1`,
+        [from]
+      )
+    ).toEqual([{ user_id: EDITOR, agent_user_id: agent }]);
+    expect(await statusOf(id)).toBe("approved");
+  });
+});
+
 describe("an approved cell", () => {
+  const cells = (name: string) =>
+    q(`select id, user_id from cell_instances where name = $1`, [name]);
+  const targetOf = async (id: string) =>
+    (
+      await q<{ target_id: string }>(
+        `select target_id from proposals where id = $1`,
+        [id]
+      )
+    )[0]!.target_id;
+
+  it("keeps the id its request names, and a second yes makes no second cell", async () => {
+    const id = await asked(EDITOR, "cell", { cellType: "clock", name: "Two" });
+    const made = [{ id: await targetOf(id), user_id: EDITOR }];
+    await approve(ADMIN, id);
+    expect(await cells("Two")).toEqual(made);
+    // The cell was written, closing the request failed.
+    await q(`update proposals set status = 'approval_failed' where id = $1`, [
+      id,
+    ]);
+    await approve(ADMIN, id);
+    expect(await cells("Two")).toEqual(made);
+    expect(await statusOf(id)).toBe("approved");
+  });
+
+  it("is not written for somebody who left the space", async () => {
+    const gone = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [gone, `${gone}@x.test`]
+    );
+    const id = await asked(gone, "cell", { cellType: "clock", name: "Gone" });
+    await expect(approve(ADMIN, id)).rejects.toThrow();
+    expect(await cells("Gone")).toEqual([]);
+    expect(await statusOf(id)).toBe("approval_failed");
+  });
+
+  it("shows only a page who asked can open", async () => {
+    const page = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size)
+       values ($1, $2, null, 'Page', 'html', 'k', 'k', 1)`,
+      [page, OWNER]
+    );
+    const id = await asked(EDITOR, "cell", {
+      cellType: "html-embed",
+      name: "Page",
+      sourceDocumentId: page,
+    });
+    await expect(approve(ADMIN, id)).rejects.toThrow();
+    expect(await cells("Page")).toEqual([]);
+  });
+
   it("is written on the yes", async () => {
     const id = await asked(EDITOR, "cell", {
       cellType: "clock",
