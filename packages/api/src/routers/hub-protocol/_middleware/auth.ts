@@ -652,6 +652,7 @@ export const hubAuthMiddleware = async (
           externalUserId,
           {
             parentOwnerUserId: keyRecord.userId,
+            seatWorkspaceId: keyRecord.workspaceId,
           }
         );
         if (mapping) {
