@@ -21,4 +21,6 @@ export {
   DEFAULT_KEY_TTL_DAYS,
   resolveKeyExpiry,
   NO_SPACE_ID,
+  isPodPlaceSpaceList,
+  namesNoSpaceId,
 } from "@synap-core/types/grants";
