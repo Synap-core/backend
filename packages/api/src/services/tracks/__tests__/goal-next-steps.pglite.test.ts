@@ -360,6 +360,43 @@ describe("reading an open goal names its next step", () => {
     });
   });
 
+  it("started for two, one proven: the other stays open and says what is next", async () => {
+    const grade = (sessionId: string, key: string, verdict: string) =>
+      q(
+        `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+         values ($1, $2, $3, $4, 1, $5, 'judge', 'model', '{}'::jsonb, now())`,
+        [randomUUID(), sessionId, OWNER, key, verdict]
+      );
+    const worked = async (deals: string[]) => {
+      const { id: projectId, ids } = await project(
+        deals.map((title) => ({ kind: "deal" as const, title }))
+      );
+      const id = await goal({ projectId, criteria: CHECKS.slice(1, 3) });
+      const s = await session(id, {
+        playbookId: win,
+        status: "closed",
+        keys: ["deals-won", "deals-recorded"],
+        subjectId: ids[0],
+      });
+      await grade(s, "deals-won", "pass");
+      await grade(s, "deals-recorded", "fail");
+      return (await read(id)).nextSteps!;
+    };
+    // A deal is left: the playbook again, for the open check alone.
+    const again = await worked(["First", "Second"]);
+    expect(again.next).toMatch(/^NEXT MOVE for deals-recorded/);
+    expect(again.call?.arguments).toMatchObject({
+      templateId: win,
+      goalCriterionKeys: ["deals-recorded"],
+    });
+    // None is left: no new start, and what to do is said.
+    const spent = await worked(["Only"]);
+    expect(spent.call).toBeUndefined();
+    expect(JSON.stringify(spent)).toContain(
+      "each playbook had its turn: grade it, or ask the person what is missing"
+    );
+  });
+
   it("a check a person proves is never the next move", async () => {
     const human = CHECKS.filter((c) => c.check.kind === "human");
     const { nextSteps } = await read(await goal({ criteria: human }));
