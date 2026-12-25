@@ -256,17 +256,26 @@ async function moversOf(
   const usable = (p: CriterionPlaybook) =>
     p.blocked === null || (p.blocked === "record" && !!p.record);
   const own = read.playbooks.filter((p) => p.why !== "suggested");
+  // Named only where a person can act on it. One this caller may not start, or
+  // that is here and not theirs to see, is said to exist, never by its name.
+  const where = read.missing.flatMap((m) =>
+    m.space
+      ? [`"${m.name}" is archived in the space "${m.space}"`]
+      : m.install
+        ? [
+            `"${m.name}" comes with the space "${m.install}", which they can install`,
+          ]
+        : []
+  );
+  const unnamed =
+    read.missing.length - where.length + own.filter((p) => !usable(p)).length;
   const persons = [
-    ...read.missing.map((m) =>
-      m.space
-        ? `"${m.name}" is archived in the space "${m.space}"`
-        : m.install
-          ? `"${m.name}" comes with the space "${m.install}", which they can install`
-          : `"${m.name}" is not here for you`
-    ),
-    ...own
-      .filter((p) => !usable(p))
-      .map((p) => `"${p.name}" is not yours to start`),
+    ...where,
+    ...(unnamed > 0
+      ? [
+          `${unnamed === 1 ? "a playbook" : `${unnamed} playbooks`} you may not start`,
+        ]
+      : []),
   ];
   // A playbook only the matcher found is a guess: it stands alone, never
   // beside, or in place of, what the goal itself names.

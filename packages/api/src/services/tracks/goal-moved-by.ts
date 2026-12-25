@@ -18,14 +18,19 @@ export function movedByOf(
   return ("goal" in read ? read.goal?.movedBy : undefined) ?? {};
 }
 
+/** The name a template installed it under; `null` for one a person wrote. */
+function givenName(p: Pick<Playbook, "metadata">): string | null {
+  const slug = readMarketSource(
+    p.metadata as Record<string, unknown> | null
+  )?.packageSlug;
+  return slug ? playbookNameStamp(p as Playbook, slug) : null;
+}
+
 /** The names a playbook goes by in a template: the one it gave, then the shown one. */
 export function playbookTemplateNames(
   p: Pick<Playbook, "name" | "metadata">
 ): string[] {
-  const slug = readMarketSource(
-    p.metadata as Record<string, unknown> | null
-  )?.packageSlug;
-  const given = slug ? playbookNameStamp(p as Playbook, slug) : null;
+  const given = givenName(p);
   return given && given !== p.name ? [given, p.name] : [p.name];
 }
 
@@ -50,7 +55,8 @@ export function playbookNamed<
 >(rows: readonly P[], name: string, home: string | null): P | undefined {
   const near = (p: P) =>
     p.workspaceId === home ? 0 : p.workspaceId === null ? 1 : 2;
-  const given = (p: P) => (playbookTemplateNames(p)[0] === name ? 0 : 1);
+  // One a person wrote under the same name was never the template's.
+  const given = (p: P) => (givenName(p) === name ? 0 : 1);
   return rows
     .filter((p) => playbookTemplateNames(p).includes(name))
     .sort(

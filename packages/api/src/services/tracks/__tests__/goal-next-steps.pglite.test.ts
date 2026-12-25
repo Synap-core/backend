@@ -350,8 +350,14 @@ describe("reading an open goal names its next step", () => {
 
   it("who may not run a playbook is not named it", async () => {
     const { nextSteps } = await read(await goal(), VIEWER);
-    expect(JSON.stringify(nextSteps)).not.toContain("Write the positioning");
-    expect(JSON.stringify(nextSteps)).not.toContain(win);
+    const said = JSON.stringify(nextSteps);
+    for (const hidden of ["Write the positioning", "Qualify a lead", win])
+      expect(said).not.toContain(hidden);
+    expect(said).not.toContain("Win a deal");
+    // It is said to be a person's, never handed over as open work.
+    expect(nextSteps?.later?.[0]).toContain(
+      "leads-match: a person does this: 2 playbooks you may not start"
+    );
   });
 
   it("a check a session works on is that session's; the next one leads", async () => {
@@ -444,7 +450,7 @@ describe("a session in a goal", () => {
     expect(JSON.stringify(first)).not.toContain("Gone");
 
     // Mira's session waits for a person: Hugo is still next, not "taken".
-    await run(mira!, "active");
+    const waiting = await run(mira!, "active");
     const { nextSteps } = await read(id);
     expect(nextSteps?.next).toContain("leads-match");
     expect(nextSteps?.call?.arguments.subjectEntityId).toBe(hugo);
@@ -453,8 +459,16 @@ describe("a session in a goal", () => {
     expect(nextSteps?.openSessions).toHaveLength(1);
     expect(nextSteps?.openSessions?.[0]).toMatch(/^"Work" \(.+\): \S/);
 
-    // Every open lead worked: the template's first playbook, not run yet.
-    const last = await after(await run(hugo!, "closed"));
+    // Every lead is taken, Mira's run is open: that check is under way, so
+    // the next check leads.
+    const underWay = await after(await run(hugo!, "closed"));
+    expect(underWay?.next).toContain("NEXT MOVE for deals-won");
+
+    // Mira's run is over too: the template's first playbook, not run yet.
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [
+      waiting,
+    ]);
+    const last = (await read(id)).nextSteps;
     expect(last?.next).toContain('"Write the positioning"');
     expect(JSON.stringify(last)).not.toContain(hugo);
   });
@@ -564,7 +578,12 @@ describe("the template's playbook, whatever a person made of it", () => {
     const renamed = await playbook("Look at a lead", {
       metadata: installedAs("Check the fit"),
     });
-    await playbook("Check the fit");
+    // The namesake sorts first by id: only the template's name can decide.
+    const namesake = await playbook("Check the fit");
+    await q(`update playbooks set id = $2 where id = $1`, [
+      namesake,
+      "00000000-0000-4000-8000-000000000001",
+    ]);
     const { nextSteps } = await read(
       await goal({
         criteria: checks,
@@ -584,7 +603,7 @@ describe("the template's playbook, whatever a person made of it", () => {
     );
     expect(nextSteps?.call).toBeUndefined();
     expect(nextSteps?.later?.[0]).toContain(
-      'a person does this: "Write a page nobody has" is not here for you'
+      "a person does this: a playbook you may not start"
     );
   });
 
@@ -625,7 +644,7 @@ describe("the template's playbook, whatever a person made of it", () => {
       `insert into workspaces (id, name, owner_id, package_slug) values ($1, 'Not mine', $2, 'operations')`,
       [randomUUID(), VIEWER]
     );
-    expect(await said()).toContain("is not here for you");
+    expect(await said()).toContain("a playbook you may not start");
     expect(await said()).not.toContain("Client work");
   });
 
