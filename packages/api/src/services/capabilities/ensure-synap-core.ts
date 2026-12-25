@@ -1908,7 +1908,6 @@ async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
 export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
   if ((await absentBuiltInVerbs(names)).length === 0) return [];
   // The pod's own act, whoever installs: not under the caller's key or agent.
-  await runOutsideRequestContext(runOwnerSeed);
   return absentBuiltInVerbs(names);
 }
 

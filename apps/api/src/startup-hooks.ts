@@ -854,10 +854,7 @@ async function runStartupHooksInner(): Promise<void> {
   // skills, the capture agent, the Import playbook. Idempotent + non-fatal. After
   // the pod-owner invariant; a pod with no owner yet gets them as soon as it
   // has one, never at a next boot.
-  await seedForOwnerAtStart({
-    owner: resolvePodOwnerUserId,
-    seed: seedForOwner,
-  });
+  await seedForOwner();
 
   // Move pre-0313 app keys onto their app's own agent now, so the owner can set
   // its write mode before the app's first call. Idempotent + non-fatal; a key
