@@ -965,6 +965,12 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
         ],
         { first: null, second: false },
       ],
+      // A failed check's old card folded there is nobody's question: it never
+      // hides the next one (decision 472bad3b).
+      [
+        [answered, { ...f1, kind: "criterion", askedBy: undefined }, f2],
+        { first: true, second: false },
+      ],
     ] as const) {
       const id = await insertSession(LIVE, [...slots]);
       for (const slot of slots) {

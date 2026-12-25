@@ -130,7 +130,7 @@ import {
   sessionRunners,
 } from "@synap/database";
 import { recordSessionEvaluation } from "../../services/focus-sessions/evaluations/record.js";
-import { evaluateSession } from "../../services/focus-sessions/evaluations/evaluate.js";
+import { sessionEvaluationHandlers } from "../../routers/mcp/handlers/session-evaluation.js";
 import { completeFocusSession } from "../../services/focus-sessions/complete-session.js";
 import {
   CRITERIA_UNMET_NOTIFICATION_TYPE,
@@ -335,14 +335,23 @@ describe("session attention notifications", () => {
     const last = await exhaust(id, "typecheck");
     // Really spent, or the silence below proves nothing.
     expect(last).toMatchObject({ status: "recorded", exhausted: true });
-    const out = await evaluateSession({
-      sessionId: id,
+    // Through the agent's own door: it is what used to file the card.
+    const res = await sessionEvaluationHandlers.synap_evaluate_session!({
+      toolName: "synap_evaluate_session",
+      args: { sessionId: id },
       userId: USER,
       agentUserId: AGENT,
-    });
-    expect(out.status).toBe("evaluated");
+      apiKeyScopes: ["mcp.read", "mcp.write"],
+    } as never);
+    const reply = JSON.parse((res.content as Array<{ text: string }>)[0]!.text);
+    expect(reply).toMatchObject({ status: "evaluated" });
     expect(await notifs()).toEqual([]);
     expect(h.pushes).toHaveLength(0);
+    const { rows } = await q<{ expected_outputs: unknown[] }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [id]
+    );
+    expect(rows[0]!.expected_outputs).toEqual([]);
   });
 
   // ── Close with required criteria unmet ────────────────────────────────────
