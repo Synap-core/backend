@@ -451,6 +451,15 @@ export async function sweepGoalLoops(
   // Lazy: it imports this module (the shared count), never the reverse.
   const { sweepPathwayReplans } = await import("./pathway-replan.js");
   const pathways = await sweepPathwayReplans({ pageSize });
+  // Goals graded while a goal's check counted one space only: counted again,
+  // once each. Its own failure never costs the loops above their report.
+  try {
+    const { recountGoalChecks } = await import("./goal-recount.js");
+    await recountGoalChecks();
+  } catch (err) {
+    failed++;
+    logger.error({ err }, "goal recount failed; the next tick tries again");
+  }
   return {
     checked: checked + pathways.checked,
     proposed: proposed + pathways.proposed,

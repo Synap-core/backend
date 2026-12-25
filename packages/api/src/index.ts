@@ -608,6 +608,8 @@ export {
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
 export { registerRunSubjectRefusedNotice } from "./notifications/run-subject-refused-notice.js";
+// A goal's check was wrongly counted as met: the words of its built-in rule.
+export { registerGoalRecountedNotice } from "./notifications/goal-recount-notice.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.

@@ -1020,6 +1020,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         api.registerCriteriaUnmetNotice();
         // A run that could not start for its record: its owner is told.
         api.registerRunSubjectRefusedNotice();
+        // A goal's check wrongly counted as met (`builtin:recounted-goal-told`).
+        api.registerGoalRecountedNotice();
         // The relations' declarations (a parent's roll-up, pod default 1)
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.
