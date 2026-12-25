@@ -40,6 +40,7 @@ import {
   drizzleSql,
   firstStageKey,
   getParentSessionId,
+  resolveStatusMoveTarget,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
@@ -154,12 +155,19 @@ export async function loadBindingFacts(input: {
       .where(eq(entities.id, input.subjectEntityId))
       .limit(1);
     if (row) {
+      const at = await resolveStatusMoveTarget(db, {
+        entityId: input.subjectEntityId,
+        workspaceId: input.workspaceId,
+      });
       subject = {
         id: input.subjectEntityId.toLowerCase(),
         kind: row.kind ?? null,
         title: row.title ?? null,
         preview: row.preview ?? null,
         properties: (row.properties as Record<string, unknown> | null) ?? {},
+        path: at.ok
+          ? { current: at.target.current, options: at.target.lifecycle.options }
+          : null,
       };
     }
   }

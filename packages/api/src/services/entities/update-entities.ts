@@ -55,6 +55,7 @@ import {
   entities,
   resolveStatusMoveTarget,
   classifyStatusMove,
+  reopensFinished,
   type StatusMoveTarget,
   type UnmodeledProperty,
 } from "@synap/database";
@@ -70,7 +71,10 @@ import {
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
-import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
+import {
+  ownWorkOrganiseForTaskClose,
+  reopensOwnClose,
+} from "../governance/own-organise.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import { moveHoldInputShape } from "../lifecycle/hold-input.js";
 
@@ -499,7 +503,21 @@ async function planItems(
               ? "agent"
               : "intelligence"
             : "user",
-          lifecycleMove: move.lifecycleMove,
+          lifecycleMove: {
+            ...move.lifecycleMove,
+            // The status door's own rule: a reopen asks, unless the agent
+            // takes back its own close.
+            outOfTerminal:
+              reopensFinished(move.target.lifecycle, move.from, move.to) &&
+              !(
+                agent &&
+                (await reopensOwnClose({
+                  agentUserId: mover.actor.agentUserId,
+                  sessionId: ctx.sessionId,
+                  target: move.target,
+                }))
+              ),
+          },
           ...(ownWorkOrganise ? { ownWorkOrganise: true } : {}),
           sessionId: ctx.sessionId ?? undefined,
           data: { id, entityId: id, expectedFrom: move.from, to: move.to },

@@ -86,6 +86,7 @@ import {
 import { RUN_PARAMS_METADATA_KEY } from "../playbook-lifecycle.js";
 import {
   loadRunMethodParts,
+  loadStartStanding,
   renderPlaybookMethod,
 } from "../playbook-method.js";
 import { paramOwedSlots } from "../../focus-sessions/param-slots.js";
@@ -553,6 +554,9 @@ export async function startAgentTask(p: {
     guidance,
     learned,
     stage: p.stage,
+    standing: await loadStartStanding(p.sessionId, (obj, msg) =>
+      logger.warn(obj, `external-agent: ${msg}`)
+    ),
   });
 
   const origin = podPublicOrigin() ?? null;
