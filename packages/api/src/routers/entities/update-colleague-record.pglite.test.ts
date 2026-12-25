@@ -206,12 +206,13 @@ const AS_MADE = {
   deleted: false,
 };
 
+/** Each from a space of their own: the door refuses a space one is not in. */
 const as = async (userId: string) =>
   entitiesRouter.createCaller({
     db: await h.init(),
     authenticated: true,
     userId,
-    workspaceId: MONEY,
+    workspaceId: userId === OUTSIDER ? ELSEWHERE : MONEY,
   } as never);
 const change = { title: "Invoice 12b", properties: { amount: 250 } };
 const CHANGED = { ...AS_MADE, title: "Invoice 12b", amount: "250" };
