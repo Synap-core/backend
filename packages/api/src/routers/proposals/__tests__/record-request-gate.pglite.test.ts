@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -49,7 +50,11 @@ const h = vi.hoisted(() => {
       const db = await state.init();
       return {
         db,
-        sql: undefined,
+        // The event log appends through the raw client.
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
         getDb: async () => db,
         setCurrentUser: async () => undefined,
         clearCurrentUser: async () => undefined,
@@ -154,9 +159,10 @@ import { mergeProposalRevision } from "../../../services/proposals/proposals-ser
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const [KEEPER, EDITOR, ADMIN, LEFT, AGENT] = Array.from({ length: 5 }, () =>
-  randomUUID()
-) as [string, string, string, string, string];
+const [KEEPER, EDITOR, ADMIN, LEFT, AGENT, HELPER] = Array.from(
+  { length: 6 },
+  () => randomUUID()
+) as [string, string, string, string, string, string];
 const W = randomUUID();
 const POD_ADMIN_SPACE = randomUUID();
 const KIND = randomUUID();
@@ -251,8 +257,32 @@ const listed = async (userId: string, workspaceId?: string) =>
     } as never)
   ).items as Array<Record<string, unknown> & { id: string }>;
 
+/**
+ * The unique indexes, as the baseline declares them: the tables are made from
+ * their columns alone, and what an approval writes says ON CONFLICT.
+ */
+const UNIQUE_INDEXES = readFileSync(
+  new URL(
+    "../../../../../database/migrations/0000_baseline_schema.sql",
+    import.meta.url
+  ),
+  "utf8"
+).match(/CREATE UNIQUE INDEX[^;]*;/g)!;
+
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  const refused: string[] = [];
+  for (const statement of UNIQUE_INDEXES) {
+    await h.client!.exec(statement).catch((e: Error) => {
+      refused.push(e.message);
+    });
+  }
+  // A few name a table or a function this database does not have.
+  expect(UNIQUE_INDEXES.length - refused.length).toBeGreaterThan(80);
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'h@example.test', 'agent', $2)`,
+    [HELPER, EDITOR]
+  );
   for (const u of [KEEPER, EDITOR, ADMIN]) {
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -470,7 +500,7 @@ describe("somebody who may not read the record", () => {
     const company = await record(KEEPER);
     const perm = (await checkPermissionOrPropose({
       userId: EDITOR,
-      agentUserId: AGENT,
+      agentUserId: HELPER,
       workspaceId: W,
       subjectType: "entity",
       action: "create",
@@ -491,9 +521,13 @@ describe("somebody who may not read the record", () => {
         ],
       },
     } as never)) as { proposalId: string };
+    expect(perm).toHaveProperty("proposalId");
     const seen = await as(EDITOR).get({ proposalId: perm.proposalId });
-    expect(JSON.stringify(seen)).toContain("Call");
-    expect(JSON.stringify(seen)).not.toContain("Quillfeather");
+    // The gate opened a session for it, whose goal is the agent's reason. It is
+    // the reader's own session, shown by the session's rule, not the request's.
+    const { sessionGoal: _theirs, ...asked } = seen as Record<string, unknown>;
+    expect(JSON.stringify(asked)).toContain("Call");
+    expect(JSON.stringify(asked)).not.toContain("Quillfeather");
     expect(seen.viewerCanReview).toBe(true);
   });
 
@@ -807,7 +841,7 @@ describe("what each door stores is known, part by part", () => {
   const gate = (over: Record<string, unknown> = {}) =>
     checkPermissionOrPropose({
       userId: EDITOR,
-      agentUserId: AGENT,
+      agentUserId: HELPER,
       workspaceId: W,
       subjectType: "entity",
       action: "create",
@@ -912,10 +946,10 @@ describe("what each door stores is known, part by part", () => {
         (r) => r.id
       );
     const before = new Set(await ids());
-    await file();
+    const answer = await file();
     const filed = (await ids()).filter((id) => !before.has(id));
     // The door did file one: an empty answer would prove nothing.
-    expect(filed.length).toBeGreaterThan(0);
+    expect(filed.length, JSON.stringify(answer)).toBeGreaterThan(0);
     for (const id of filed) {
       const { rows } = await q<{ data: Record<string, unknown> }>(
         `select data from proposals where id = $1`,
@@ -930,8 +964,8 @@ describe("a long queue", () => {
   const SOLO = randomUUID();
   const S = randomUUID();
   // SOLO's own agent files this queue.
-  const HELPER = randomUUID();
-  const here = { space: S, agent: HELPER };
+  const SOLO_HELPER = randomUUID();
+  const here = { space: S, agent: SOLO_HELPER };
   const files: Array<(i: number) => Promise<string>> = [
     async () => {
       const id = await record(SOLO);
@@ -954,7 +988,7 @@ describe("a long queue", () => {
         randomUUID(),
         {
           sourceEntityId: await record(SOLO),
-          targetEntityId: await record(HELPER),
+          targetEntityId: await record(SOLO_HELPER),
           type: "related_to",
         },
         here
@@ -1026,7 +1060,7 @@ describe("a long queue", () => {
     );
     await q(
       `insert into users (id, email, user_type, created_by_user_id) values ($1, 'helper@example.test', 'agent', $2)`,
-      [HELPER, SOLO]
+      [SOLO_HELPER, SOLO]
     );
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, 'S', $2, '{}'::jsonb)`,
