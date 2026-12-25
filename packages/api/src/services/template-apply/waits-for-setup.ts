@@ -5,12 +5,23 @@
  */
 import type { TemplateState } from "@synap/database";
 
+import { setupNeedOf } from "../proposals/setup-required-error.js";
+
 export interface WaitsForSetup {
   /** The version the space has, but for those parts. */
   version: string;
   /** What waits, one line each, as the apply recorded it. */
   lines: string[];
+  /** The same in the person's words, each once: "Apify API token". */
+  needs: string[];
 }
+
+/** A line that names no key or account is said by the name of what waits. */
+const needsOf = (lines: string[]): string[] => [
+  ...new Set(
+    lines.map((l) => setupNeedOf(l) ?? l.replace(/^Waits on |: .*$/g, ""))
+  ),
+];
 
 /**
  * Is setup ALL that `slug` still needs on this space? Null for anything else:
@@ -22,25 +33,23 @@ export function waitsForSetup(
   slug: string
 ): WaitsForSetup | null {
   if (!state) return null;
-  if (state.slug === slug)
-    return state.state === "partial" &&
-      state.pendingVersion &&
-      state.needsSetup?.length &&
-      !state.failures?.length &&
-      !state.proposals?.length
-      ? {
-          version: state.pendingVersion,
-          // Recorded as `<layer>:<name>: <why>`: the layer is the pod's word.
-          lines: state.needsSetup.map((l) => l.replace(/^[a-zA-Z]+:/, "")),
-        }
-      : null;
+  if (state.slug === slug) {
+    if (
+      state.state !== "partial" ||
+      !state.pendingVersion ||
+      !state.needsSetup?.length ||
+      state.failures?.length ||
+      state.proposals?.length
+    )
+      return null;
+    // Recorded as `<layer>:<name>: <why>`: the layer is the pod's word.
+    const lines = state.needsSetup.map((l) => l.replace(/^[a-zA-Z]+:/, ""));
+    return { version: state.pendingVersion, lines, needs: needsOf(lines) };
+  }
   const kept = state.packs?.find((p) => p.slug === slug)?.notAdded;
-  return kept?.setupFor
-    ? {
-        version: kept.setupFor,
-        lines: kept.items
-          .filter((i) => i.setup)
-          .map((i) => (i.name ? `${i.name}: ${i.why}` : i.why)),
-      }
-    : null;
+  if (!kept?.setupFor) return null;
+  const lines = kept.items
+    .filter((i) => i.setup)
+    .map((i) => (i.name ? `${i.name}: ${i.why}` : i.why));
+  return { version: kept.setupFor, lines, needs: needsOf(lines) };
 }

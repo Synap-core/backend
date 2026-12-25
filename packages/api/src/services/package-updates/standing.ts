@@ -81,6 +81,8 @@ export interface InstalledPackage extends PackageStanding {
    * the catalog's version for one of them (`catalog-choice.ts`).
    */
   differsIn?: string[];
+  /** workspace: each space that has it all but its person's setup. */
+  setupIn?: Array<{ workspaceId: string; name: string; needs: string[] }>;
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -143,6 +145,7 @@ function unfinishedReason(state: TemplateState | null | undefined): string {
  * Null = none of these.
  */
 function openVerdict(input: {
+  space: { id: string; name: string };
   state: TemplateState | null;
   slug: string;
   latestVersion: string | null;
@@ -161,6 +164,13 @@ function openVerdict(input: {
         installedVersion,
         reason: "All of it is here but what waits for your setup.",
         waitsForSetup: setup.lines,
+        setupIn: [
+          {
+            workspaceId: input.space.id,
+            name: input.space.name,
+            needs: setup.needs,
+          },
+        ],
       };
 }
 
@@ -207,6 +217,7 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
     into.waitsForSetup = [
       ...new Set([...(into.waitsForSetup ?? []), ...next.waitsForSetup]),
     ];
+  if (next.setupIn) into.setupIn = [...(into.setupIn ?? []), ...next.setupIn];
   if (next.differsIn)
     into.differsIn = [...(into.differsIn ?? []), ...next.differsIn];
   // "It stopped" is said whatever another space of the package has to say.
@@ -373,6 +384,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
             differsIn: [w.id],
           }
         : (openVerdict({
+            space: w,
             state,
             slug,
             latestVersion: health.latestVersion,
@@ -436,6 +448,7 @@ export async function listSpacePackages(): Promise<InstalledPackage[]> {
               differsIn: [w.id],
             }
           : (openVerdict({
+              space: w,
               state,
               slug: overlay.slug,
               latestVersion: health.latestVersion,

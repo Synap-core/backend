@@ -218,6 +218,16 @@ export interface SpaceToName {
   templates: Array<{ slug: string; name: string }>;
 }
 
+/** A space that has all of a template but what waits on its person's setup. */
+export interface SpaceToSetUp {
+  workspaceId: string;
+  name: string;
+  /** The template, or the extension: its page finishes the space. */
+  slug: string;
+  /** What it waits for, as the person says it ("Apify API token"). */
+  needs: string[];
+}
+
 /**
  * What a private space's update brings to every space: a pod admin's half of
  * it. Never says which space.
@@ -287,6 +297,11 @@ export interface PackageUpdateList {
    * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
    */
   spacesToName?: SpaceToName[];
+  /**
+   * Spaces that wait only for a key or an account, for a pod admin who is in
+   * them. Not updates, and in no count. Absent = none, or the pod's own read.
+   */
+  spacesToSetUp?: SpaceToSetUp[];
   /**
    * How many more items have a new version but are not this person's to
    * update: in a private space, or somebody's own. Only their number is told.
@@ -529,6 +544,8 @@ export interface PackageUpdatePlan {
    * are missing by name); with `forAdmin`, why one both answered did not.
    */
   unfinished?: string;
+  /** What a space of it still waits for: a key, an account, by its name. */
+  waitsForSetup?: string[];
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,

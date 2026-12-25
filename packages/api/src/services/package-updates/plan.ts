@@ -590,6 +590,9 @@ export async function wholePackagePlan(
             return undefined;
           })
       : undefined;
+  const needs = (p.setupIn ?? [])
+    .filter((s) => p.workspaceIds.includes(s.workspaceId))
+    .flatMap((s) => (readable(s.workspaceId) ? s.needs : []));
   return {
     slug: p.slug,
     kind: p.kind,
@@ -602,6 +605,7 @@ export async function wholePackagePlan(
     ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
     ...(p.unfinished && p.reason ? { unfinished: p.reason } : {}),
+    ...(needs.length > 0 ? { waitsForSetup: [...new Set(needs)] } : {}),
     ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0
@@ -773,6 +777,15 @@ export async function listPackageUpdates(
       });
     }
   }
+  // Each space by its name, for who is in it.
+  const forSetup =
+    viewer && !viewer.own
+      ? packages.flatMap((p) =>
+          (p.setupIn ?? [])
+            .filter((s) => readable(s.workspaceId))
+            .map((s) => ({ ...s, slug: p.slug }))
+        )
+      : [];
   // A person is asked; the pod's own read has nobody to ask.
   const toName = viewer && !viewer.own ? await spacesToName(readable) : [];
   const { partsForAdmins } = await import("./admin-part.js");
@@ -782,6 +795,7 @@ export async function listPackageUpdates(
     ...(others > 0 ? { waitingForOthers: others } : {}),
     unreadable,
     ...(toName.length > 0 ? { spacesToName: toName } : {}),
+    ...(forSetup.length > 0 ? { spacesToSetUp: forSetup } : {}),
     installed: packages.map(toStanding),
   };
 }

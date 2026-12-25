@@ -49,6 +49,10 @@ import {
 import { finishTemplateApply } from "../template-apply-finisher.js";
 import { templateApplyWarning } from "../template-health.js";
 import { isFinishedHere } from "../template-apply/given-version.js";
+import {
+  SetupRequiredError,
+  setupNeedOf,
+} from "../proposals/setup-required-error.js";
 import { waitsForSetup } from "../template-apply/waits-for-setup.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -143,6 +147,8 @@ describe("an extension: is setup all that is left?", () => {
         expect.stringContaining("connect google"),
         expect.stringContaining("Waits on unipile-linkedin"),
       ],
+      // As the person says it, and what several things wait on said once.
+      needs: ["Unipile v2 API key", "Google"],
     });
     // Something else that needs it finds it there, and leaves it alone.
     expect(isFinishedHere(state, "ext")).toBe(true);
@@ -176,6 +182,37 @@ describe("an extension: is setup all that is left?", () => {
     ],
   ])("no: %s", async (_what, post, more) => {
     expect(waitsForSetup(await extension(post, more), "ext")).toBeNull();
+  });
+});
+
+describe("what a recorded setup sentence asks for", () => {
+  const missing = { failureClass: "missing_field" as const };
+  const account = { failureClass: "no_connection" as const };
+  it.each([
+    [{ ...missing, labels: ["Apify API token"] }, "Apify API token"],
+    [
+      { ...missing, labels: ["Cal.com API key", "Host"] },
+      "Cal.com API key, Host",
+    ],
+    [{ ...account, connection: { provider: "google" } }, "Google"],
+    [
+      {
+        ...account,
+        connection: { provider: "google", state: "expired" as const },
+      },
+      "Google",
+    ],
+    [
+      {
+        ...missing,
+        message:
+          "Needs setup: Apify API token points at a vault reference that is not valid.",
+      },
+      "Apify API token",
+    ],
+    [missing, null],
+  ])("%j", (input, need) => {
+    expect(setupNeedOf(new SetupRequiredError(input).message)).toBe(need);
   });
 });
 

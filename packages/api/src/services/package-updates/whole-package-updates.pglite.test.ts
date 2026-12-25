@@ -1502,6 +1502,46 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
     };
     const listed = async () =>
       (await listPackageUpdates()).updates.map((u) => u.slug);
+    const spaceName = async () =>
+      (
+        (await q(`select name from workspaces where id = $1`, [WS_BRAND]))
+          .rows[0] as { name: string }
+      ).name;
+
+    it("each such space is named with what it waits for, to a person who is in it", async () => {
+      const list = () => listPackageUpdates({ userId: OWNER });
+      await lacks("business-model", LATEST["business-model"]!);
+      const seen = await list();
+      expect(seen.spacesToSetUp).toEqual([
+        {
+          workspaceId: WS_BRAND,
+          name: await spaceName(),
+          slug: "business-model",
+          needs: ["Apify API key"],
+        },
+      ]);
+      expect(
+        (await getPackageUpdatePlan("business-model", { userId: OWNER }))
+          .waitsForSetup
+      ).toEqual(["Apify API key"]);
+      // Another update of it, or a part that failed: listed there, not here.
+      await lacks("business-model", "h-before");
+      expect((await list()).spacesToSetUp).toBeUndefined();
+
+      await lacks("business-model", LATEST["business-model"]!);
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        WS_BRAND,
+        randomUUID(),
+      ]);
+      await q(`delete from workspace_members where workspace_id = $1`, [
+        WS_BRAND,
+      ]);
+      expect((await list()).spacesToSetUp).toBeUndefined();
+      expect(
+        (await getPackageUpdatePlan("business-model", { userId: OWNER }))
+          .waitsForSetup
+      ).toBeUndefined();
+    });
 
     describe.each(["brand-library", "business-model"])("%s", (slug) => {
       it("at the newest version: no update, not listed, and what waits is named", async () => {
