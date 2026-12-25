@@ -295,6 +295,7 @@ const PERSON_DELIVERABLES: Array<[string, NeedsYouSlotFacts]> = [
       owner: "human",
       kind: "criterion",
       criterionKey: "k",
+      askedBy: "agent-1",
       ask: { mode: "choose", options: [] },
     },
   ],
@@ -328,6 +329,18 @@ const ROWS: ReadonlyArray<{
     rulesOut: "criterion read as asked",
     session: LIVE,
     slot: { owner: "human", criterionKey: "k" },
+  },
+  {
+    rulesOut: "a failed check's old card still listed (decision 472bad3b)",
+    session: LIVE,
+    slot: {
+      owner: "human",
+      kind: "criterion",
+      criterionKey: "k",
+      blockedReason: "decision",
+      owedSince: ago(DAY),
+      ask: { mode: "choose", options: [] },
+    },
   },
   {
     rulesOut: "empty criterion key read as a cause",
@@ -540,6 +553,7 @@ const ROWS: ReadonlyArray<{
       owner: "human",
       kind: "criterion",
       criterionKey: "k",
+      askedBy: "agent-1",
       ask: { mode: "choose", options: [] },
     },
   },
@@ -950,6 +964,12 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
           f2,
         ],
         { first: null, second: false },
+      ],
+      // A failed check's old card folded there is nobody's question: it never
+      // hides the next one (decision 472bad3b).
+      [
+        [answered, { ...f1, kind: "criterion", askedBy: undefined }, f2],
+        { first: true, second: false },
       ],
     ] as const) {
       const id = await insertSession(LIVE, [...slots]);
