@@ -31,6 +31,7 @@ import {
 } from "./official-catalog-trust.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
+import { officialCatalogToAsk } from "@synap/jobs/workers/cp-catalog-sync.js";
 
 export interface CPCapabilityTemplate {
   key: string;
@@ -51,14 +52,14 @@ interface OwnedCapabilityTemplate extends CPCapabilityTemplate {
 }
 
 /**
- * Raw Control-Plane fetch — the network call. Resilient: returns `null` on ANY
- * failure (no CP configured, non-2xx, timeout, parse error) so the caller decides
+ * Raw catalog fetch — the network call. Resilient: returns `null` on ANY
+ * failure (catalog off, non-2xx, timeout, parse error) so the caller decides
  * how to degrade. Keeps the 8s timeout. Never throws.
  */
 export async function fetchCPCapabilityTemplatesFromCP(): Promise<
   CPCapabilityTemplate[] | null
 > {
-  const base = controlPlaneBaseUrl();
+  const base = await officialCatalogToAsk();
   if (!base) return null;
 
   try {
@@ -149,7 +150,7 @@ async function resolveCPCapabilityTemplateByKey(
   const owned = await fetchCPCapabilityTemplateByKeyAsOwner(key);
   if (owned) return { door: "owner", template: owned };
 
-  const base = controlPlaneBaseUrl();
+  const base = await officialCatalogToAsk();
   if (!base) return null;
 
   try {
@@ -180,7 +181,7 @@ async function resolveCPCapabilityTemplateByKey(
  * cp-catalog-sync) mirrors the syncByDefault=true public list; writing a non-default
  * item into it would leak it back into every pod's default catalog browse, the exact
  * thing syncByDefault exists to prevent. Resilient: returns `null` on ANY failure
- * (404, no CP configured, timeout), never throws.
+ * (404, catalog off, timeout), never throws.
  */
 export async function fetchCPCapabilityTemplateByKey(
   key: string
