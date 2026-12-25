@@ -101,6 +101,13 @@ export function firstStageKey(stages: unknown): string | null {
   return typeof key === "string" && key.length > 0 ? key : null;
 }
 
+const hasStage = (
+  stages: unknown,
+  key: string | null | undefined
+): key is string =>
+  !!key &&
+  readStages(stages).some((s) => (s as { key?: unknown } | null)?.key === key);
+
 /**
  * The stage list to COPY onto a new session. Anything that is not an array is
  * no stages — a jsonb column can hold whatever was last written to it, and a
@@ -147,7 +154,11 @@ export function sessionDefinitionColumns(
     stages: readStages(playbook?.stages),
     // "Seeded from the playbook's first stage on instantiation" (the column's
     // contract); a stageless playbook leaves it NULL.
-    currentStage: startStageKey ?? firstStageKey(playbook?.stages),
+    // A later step only when it is one of this playbook's: a staged run is
+    // never born without a step, nor at one it does not have.
+    currentStage: hasStage(playbook?.stages, startStageKey)
+      ? startStageKey
+      : firstStageKey(playbook?.stages),
     expectedOutputs: slots as never[],
     // A criterion sharing a slot's key names it (`outputKey`, W4): the input
     // normalisation of every criteria write door, here for every birth.
