@@ -433,22 +433,34 @@ describe("value forms of a declared record's properties", () => {
   });
 
   it("a constant converts like any value: it is left out where the kind types it otherwise", () => {
-    const handler = handlerFor(mappingOf({ service: { value: "spotify" } }));
-    const ctx = ctxFor(mapping);
+    // Each handler runs the mapping on ITS context's tool row: build both from one.
+    const constant = mappingOf({ service: { value: "spotify" } });
     const asNumber = {
-      ...ctx,
+      ...ctxFor(constant),
       landing: {
         workspaceId: "ws-1",
         valueTypes: new Map([["service", "number"]]) as never,
       },
     };
     expect(
-      handler.mapItems([TRACK], asNumber).graph.entities[0]!.properties
+      handlerFor(constant).mapItems([TRACK], asNumber).graph.entities[0]!
+        .properties
     ).toEqual({});
-    const flag = handlerFor(mappingOf({ flag: { value: true } }));
+    const asString = {
+      ...asNumber,
+      landing: {
+        workspaceId: "ws-1",
+        valueTypes: new Map([["service", "string"]]) as never,
+      },
+    };
     expect(
-      flag.mapItems([TRACK], {
-        ...ctx,
+      handlerFor(constant).mapItems([TRACK], asString).graph.entities[0]!
+        .properties
+    ).toEqual({ service: "spotify" });
+    const flagged = mappingOf({ flag: { value: true } });
+    expect(
+      handlerFor(flagged).mapItems([TRACK], {
+        ...ctxFor(flagged),
         landing: {
           workspaceId: "ws-1",
           valueTypes: new Map([["flag", "boolean"]]) as never,
