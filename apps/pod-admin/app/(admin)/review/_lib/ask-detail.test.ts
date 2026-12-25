@@ -756,6 +756,39 @@ describe("a relayed answer waiting for the tap", () => {
   });
 });
 
+describe("the ask version the person saw goes back with their answer", () => {
+  const signal = {
+    kind: "owed-slot",
+    title: "Ship it?",
+    target: { kind: "session", id: "11111111-1111-4111-8111-111111111111" },
+    ask: { mode: "confirm" } as Ask,
+    pendingRelay: null,
+  };
+  const yes = { type: "confirm", confirmed: true } as const;
+
+  it("2 → 2 on the answer and on both relay taps", () => {
+    const s = askSlotOf({ ...signal, askVersion: 2 })!;
+    const built = answerCall(s, yes);
+    expect(built.ok && built.call.askVersion).toBe(2);
+    expect(relayCall(s, "confirm").askVersion).toBe(2);
+    expect(relayCall(s, "reject").askVersion).toBe(2);
+  });
+
+  it("absent → absent, never an invented 1", () => {
+    const s = askSlotOf(signal)!;
+    const built = answerCall(s, yes);
+    expect(built.ok).toBe(true);
+    expect(built.ok && built.call).not.toHaveProperty("askVersion");
+    expect(relayCall(s, "confirm")).not.toHaveProperty("askVersion");
+  });
+
+  it("a revision that keeps the ask still reads as a changed question", () => {
+    const seen = slot(choose);
+    expect(askStaleness(seen, slot(choose, { askVersion: 2 }))).toBe("changed");
+    expect(askStaleness(seen, slot(choose, { askVersion: 1 }))).toBe("same");
+  });
+});
+
 describe("answerCall — Refuse, on every mode (founder D2, 16 Nov 2026)", () => {
   const modes: Array<[string, Ask | null]> = [
     ["confirm", { mode: "confirm", prompt: "Ship it?" }],

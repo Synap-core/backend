@@ -23,16 +23,20 @@ process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
 
-const { calls, buttons, toasts, mutations, SESSION } = vi.hoisted(() => ({
-  SESSION: "6f1c2c1e-0000-4000-8000-000000000001",
-  toasts: [] as unknown[],
-  mutations: [] as Array<{
-    door: string;
-    onSuccess?: (data: unknown, call: unknown) => void;
-  }>,
-  calls: [] as Array<[string, unknown]>,
-  buttons: [] as Array<{ children?: unknown; onPress?: () => void }>,
-}));
+const { calls, buttons, toasts, mutations, invalidated, SESSION } = vi.hoisted(
+  () => ({
+    invalidated: [] as string[],
+    SESSION: "6f1c2c1e-0000-4000-8000-000000000001",
+    toasts: [] as unknown[],
+    mutations: [] as Array<{
+      door: string;
+      onSuccess?: (data: unknown, call: unknown) => void;
+      onError?: (err: unknown, call: unknown) => void;
+    }>,
+    calls: [] as Array<[string, unknown]>,
+    buttons: [] as Array<{ children?: unknown; onPress?: () => void }>,
+  })
+);
 
 vi.mock("next/navigation", () => ({
   usePathname: () => `/open/document/x`,
@@ -62,8 +66,13 @@ vi.mock("../../../../lib/trpc", () => {
   const door = (name: string) => ({
     useMutation: (opts?: {
       onSuccess?: (data: unknown, call: unknown) => void;
+      onError?: (err: unknown, call: unknown) => void;
     }) => {
-      mutations.push({ door: name, onSuccess: opts?.onSuccess });
+      mutations.push({
+        door: name,
+        onSuccess: opts?.onSuccess,
+        onError: opts?.onError,
+      });
       return {
         mutate: (input: unknown) => {
           calls.push([name, input]);
@@ -75,13 +84,17 @@ vi.mock("../../../../lib/trpc", () => {
   });
   return {
     trpc: {
-      // Every `utils.<router>.<proc>.invalidate()` is a no-op here.
+      // Every `utils.<router>.<proc>.invalidate()` is only recorded here.
       useUtils: () => {
-        const deep: unknown = new Proxy(() => deep, {
-          get: () => deep,
-          apply: () => Promise.resolve(),
-        });
-        return deep;
+        const at = (path: string): unknown =>
+          new Proxy(() => {}, {
+            get: (_t, key) => at(path ? `${path}.${String(key)}` : String(key)),
+            apply: () => {
+              invalidated.push(path);
+              return Promise.resolve();
+            },
+          });
+        return at("");
       },
       focusSessions: {
         answerOutput: door("focusSessions.answerOutput"),
@@ -114,6 +127,16 @@ const SOURCE = [
   ":::",
 ].join("\n");
 
+const STORED = {
+  kind: "decision",
+  label: "Ship it?",
+  key: "ship-it",
+  owner: "human",
+  status: "pending",
+  owedSince: "2026-11-16T09:00:00.000Z",
+  ask: ASK,
+};
+
 const openRead = (): EmbedAskRead =>
   askEmbedRead(
     {
@@ -123,17 +146,7 @@ const openRead = (): EmbedAskRead =>
         title: "Launch plan",
         status: "active",
         viewerRole: "owner",
-        expectedOutputs: [
-          {
-            kind: "decision",
-            label: "Ship it?",
-            key: "ship-it",
-            owner: "human",
-            status: "pending",
-            owedSince: "2026-11-16T09:00:00.000Z",
-            ask: ASK,
-          },
-        ],
+        expectedOutputs: [STORED],
       },
       dataUpdatedAt: 5,
     },
@@ -222,6 +235,48 @@ describe("an open ask", () => {
     expect(new Set(calls.map(([door]) => door))).toEqual(
       new Set(["focusSessions.answerOutput"])
     );
+  });
+
+  it("sends the slot's ask version with the answer", () => {
+    const revised = askEmbedRead(
+      {
+        isLoading: false,
+        error: null,
+        data: {
+          title: "Launch plan",
+          status: "active",
+          viewerRole: "owner",
+          expectedOutputs: [{ ...STORED, askVersion: 2 }],
+        },
+      },
+      { sessionId: SESSION, slot: "ship-it" }
+    );
+    draw(revised);
+    calls.length = 0;
+    buttons.find((b) => b.children === "Yes")!.onPress!();
+    expect(calls[0]![1]).toMatchObject({ askVersion: 2 });
+  });
+
+  it("a revised question (409) shows the pod's words and refetches needs-you", () => {
+    mutations.length = 0;
+    draw(openRead());
+    toasts.length = 0;
+    invalidated.length = 0;
+    mutations.find((m) => m.door === "focusSessions.answerOutput")!.onError!(
+      {
+        message:
+          "ask_changed: This question was changed after you opened it. Read the new version and answer again.",
+        data: { code: "CONFLICT", httpStatus: 409 },
+      },
+      {}
+    );
+    expect(toasts).toEqual([
+      expect.objectContaining({
+        title:
+          "This question was changed after you opened it. Read the new version and answer again.",
+      }),
+    ]);
+    expect(invalidated).toContain("signals.invalidate");
   });
 
   it("a quiet receipt: an answer toasts nothing from the embed, but still toasts from the default card", () => {

@@ -30687,6 +30687,8 @@ export interface OwedSlot {
 	 * surface hands the whole row to the card adapter (`askCardSlotOf`).
 	 */
 	paramName?: string;
+	/** The stored ask version; an answer sends it back. */
+	askVersion?: number;
 	/** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
 	causeKey?: string;
 	/**
@@ -44191,6 +44193,8 @@ export interface Signal {
 	 * and kind.
 	 */
 	paramName?: string;
+	/** The stored ask version; an answer sends it back. */
+	askVersion?: number;
 	/**
 	 * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
 	 * cause are one thing for the person to do (`distinctKeyOf`). Its `count`

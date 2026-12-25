@@ -407,6 +407,12 @@ export interface Signal {
    */
   paramName?: string;
   /**
+   * The stored ask version of an `owed-slot` (`ExpectedOutput.askVersion`):
+   * an answer sends it back, so a question revised since is refused
+   * (`ask_revised`). Absent when the slot has none, and on every other kind.
+   */
+  askVersion?: number;
+  /**
    * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
    * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
    * is then every ask this card stands for, itself and the ones merged into
@@ -692,6 +698,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "keptOwedAt",
   "laterUntil",
   "paramName",
+  "askVersion",
   "causeKey",
   "class",
   "lifetimeHours",
@@ -1545,6 +1552,8 @@ export interface OwedSlotSignalInput {
   laterUntil?: string;
   /** A param slot's param, straight from `listOwedSlots`. */
   paramName?: string;
+  /** The stored ask version, straight from `listOwedSlots`. */
+  askVersion?: number;
   /** The ask's cause, straight from `listOwedSlots`. */
   causeKey?: string;
   /**
@@ -1617,6 +1626,8 @@ export interface OwedSlotSignalInput {
  *                                      (past) wears a "Back" mark (D3).
  *   paramName                       → `paramName` — the param a param slot
  *                                      asks for; the card adapter reads it.
+ *   askVersion                      → `askVersion` — the version the person
+ *                                      is shown; their answer sends it back
  *   causeKey                        → `causeKey` — one cause, one thing
  *   askCount                        → `count` — the asks merged into this
  *                                      card, itself included
@@ -1678,6 +1689,7 @@ const _PROJECTED_OWED_SLOT_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "blocksOpenPr",
@@ -1744,7 +1756,7 @@ function owedInstant(owedSince: string): Date {
  * person sees the moment the draft is accepted (answering one accepts it):
  *   kind, icon, blockedReason, why, claimedDone, criterionKey, ref, ask,
  *   pendingRelay, askedBy, askedByName, askCause, keptOwedAt, paramName,
- *   causeKey, askCount →
+ *   askVersion, causeKey, askCount →
  *     one row stands for N asks, and any single ask's reason/pointer/answer
  *     region on it would misdescribe the other N-1. The row is a door to the
  *     session, where every ask renders in full.
@@ -1777,6 +1789,7 @@ const _WITHHELD_DRAFT_ASK_FIELDS = [
   "unblocks",
   "keptOwedAt",
   "paramName",
+  "askVersion",
   "causeKey",
   "askCount",
   "sessionStatus",
@@ -1955,6 +1968,7 @@ export function signalFromOwedSlot(
     ...(row.keptOwedAt ? { keptOwedAt: row.keptOwedAt } : {}),
     ...(row.laterUntil ? { laterUntil: row.laterUntil } : {}),
     ...(row.paramName ? { paramName: row.paramName } : {}),
+    ...(row.askVersion !== undefined ? { askVersion: row.askVersion } : {}),
     ...(causeKey ? { causeKey } : {}),
     ...(row.askedBy && row.askedByName
       ? {
