@@ -532,7 +532,7 @@ export async function executePlaybookRun(
         "playbook_run: goal mixes {{...}} and @{arg:...} grammars — the @{arg:...} references will not be substituted"
       );
     }
-    return resolved || goalTemplate;
+    return (resolved || goalTemplate) + " ";
   };
 
   const chainContext = automationContext
