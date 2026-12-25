@@ -401,6 +401,8 @@ export const inviteProcedures = {
           userId: true,
           role: true,
           joinedAt: true,
+          // An id; the shared hooks' member type requires it.
+          invitedBy: true,
         },
         with: {
           user: {

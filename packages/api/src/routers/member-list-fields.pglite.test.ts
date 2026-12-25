@@ -101,6 +101,7 @@ describe("a list of people hands out only what its page shows", () => {
     const olive = rows.find((r) => r.userId === OWNER)!;
     expect(keys(olive)).toEqual([
       "id",
+      "invitedBy",
       "joinedAt",
       "role",
       "user",

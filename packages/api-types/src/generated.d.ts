@@ -84980,6 +84980,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				id: string;
+				invitedBy: string | null;
 				joinedAt: Date;
 				role: string;
 				user: {
