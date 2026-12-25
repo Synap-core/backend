@@ -360,6 +360,7 @@ describe("the built-in rules", () => {
         "focus_session.relay_corrected.completed",
         "focus_session.needs_you_raised.completed",
       ].join(","),
+      "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:track.update.completed",
       "focus_session",
