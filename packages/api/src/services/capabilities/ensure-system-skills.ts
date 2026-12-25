@@ -211,7 +211,7 @@ async function wordsSynapWrote(
   return (
     kept.find(
       (v) =>
-        v.name === extractTitle(v.body ?? "", stem) &&
+        stem !== "" &&
         rowHash({
           body: v.body ?? "",
           teachesTools: teachesTools ?? [],
