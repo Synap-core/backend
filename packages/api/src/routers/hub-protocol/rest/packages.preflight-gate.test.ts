@@ -414,6 +414,31 @@ describe("POST /packages/preflight — an app holding package.install", () => {
   });
 });
 
+describe("POST /packages/preflight — a body that only names a template", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const preflight = (slug: string) =>
+    buildApp().request("/packages/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _meta: { slug } }),
+    });
+
+  it("previews the catalog's definition, not an empty space", async () => {
+    mockPreflight.mockResolvedValue(okReport);
+    await preflight("creator-pack");
+    expect(mockPreflight.mock.calls[0]![0].definition).toMatchObject({
+      workspaceName: "Creator pack",
+      profiles: catalogPack.profiles,
+    });
+  });
+
+  it("a template this pod cannot get previews nothing", async () => {
+    const res = await preflight("not-in-any-catalog");
+    expect([404, 503]).toContain(res.status);
+    expect(mockPreflight).not.toHaveBeenCalled();
+  });
+});
+
 /**
  * L7: a fresh install an app asks for (`package.install`) answers the one
  * space per domain rule like every caller: a live space already holding the
