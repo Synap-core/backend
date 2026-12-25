@@ -481,8 +481,11 @@ export function renderSummary(input: {
  * failure. Peek the previous terminal run (started before this one) — post iff
  * that run did not itself succeed. A first-ever run with no prior run is not a
  * "change", so it stays quiet.
+ *
+ * Looks past `skipped` runs: they did no work, so a rule that failed, then had
+ * nothing to do, then worked is back to green with the last one.
  */
-async function isFirstSuccessAfterFailure(
+export async function isFirstSuccessAfterFailure(
   run: AutomationRun
 ): Promise<boolean> {
   const prev = await db.query.automationRuns.findFirst({
@@ -490,14 +493,13 @@ async function isFirstSuccessAfterFailure(
       eq(automationRuns.automationId, run.automationId),
       ne(automationRuns.id, run.id),
       settledRunStatusWhere(automationRuns.status),
+      ne(automationRuns.status, "skipped"),
       lt(automationRuns.startedAt, run.startedAt)
     ),
     orderBy: desc(automationRuns.startedAt),
     columns: { status: true },
   });
-  // A prior `skipped` run (precondition-gated, did no work) is NOT a failure to
-  // recover from — only a genuine non-`completed` terminal run counts.
-  return !!prev && prev.status !== "completed" && prev.status !== "skipped";
+  return !!prev && prev.status !== "completed";
 }
 
 // ── A run that did nothing ─────────────────────────────────────────────────────

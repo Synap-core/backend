@@ -59,6 +59,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 
 import { handleAutomationExecute } from "@synap/jobs/workers/automation-executor.js";
 import { registerCapabilityExecutor } from "@synap/jobs/workers/capability-dispatch.js";
+import { isFirstSuccessAfterFailure } from "@synap/jobs/utils/post-run-summary.js";
 import { registerSessionCloser } from "@synap/jobs/utils/session-close.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { AccessContext } from "../../access/index.js";
@@ -289,5 +290,38 @@ describe("a list that leaves records out", () => {
     );
     expect(chosen.count).toBe(2);
     expect(chosen.notListed).toBeUndefined();
+  });
+});
+
+// `changes` mode tells the first success after a failure. An empty day between
+// them is now a skip, and must not swallow it.
+describe("back to green, with empty days between", () => {
+  it.each([
+    [["failed", "skipped", "skipped"], true],
+    [["failed"], true],
+    [["failed", "completed", "skipped"], false],
+    [["skipped"], false],
+    [[], false],
+  ])("after %j: told %s", async (before, told) => {
+    const rule = randomUUID();
+    const day = (n: number) => new Date(Date.UTC(2026, 0, 1 + n));
+    const add = async (status: string, n: number) => {
+      const id = randomUUID();
+      await q(
+        `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
+         values ($1,$2,$3,'cron','{}'::jsonb,$4,0,$5)`,
+        [id, rule, WORK, status, day(n)]
+      );
+      return id;
+    };
+    for (const [n, status] of before.entries()) await add(status, n);
+    const id = await add("completed", before.length);
+    expect(
+      await isFirstSuccessAfterFailure({
+        id,
+        automationId: rule,
+        startedAt: day(before.length),
+      } as never)
+    ).toBe(told);
   });
 });

@@ -121,6 +121,7 @@ import {
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
+import { READ_ONLY_NODE_TYPES } from "./node-effects.js";
 import { NOT_LISTED_KEY } from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
@@ -2742,24 +2743,10 @@ export function runSkipReasonOf(
     : null;
 }
 
-/** Steps that write, start and tell nothing by themselves. */
-const ONLY_LOOKS: ReadonlySet<string> = new Set([
-  "trigger",
-  "condition",
-  "switch",
-  "transform",
-  "guard",
-  "compute",
-  "select",
-  "delay",
-  "claim",
-  "query",
-  "entity_read",
-  "related_entities",
-  "messages_query",
-  "proposals_query",
-  "runs_query",
-]);
+/** Steps that write, start and tell nothing by themselves (a loop's body may). */
+const ONLY_LOOKS: ReadonlySet<string> = new Set(
+  [...READ_ONLY_NODE_TYPES, "delay", "claim"].filter((t) => t !== "loop")
+);
 
 /**
  * A run whose list was empty and in which nothing else happened: no step wrote,
