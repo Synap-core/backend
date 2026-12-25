@@ -535,6 +535,8 @@ export async function advanceSessionStage(
           fromStage,
           userId,
           agentUserId: input.agentUserId ?? null,
+          // The way back may be a checked step: the refusal still counts there.
+          ...(input.personRefused ? { personsWord: true } : {}),
           ...subjectMover(input),
         });
         if (pass.reached) result.subjectReached = pass.reached;
