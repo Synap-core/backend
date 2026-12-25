@@ -114,15 +114,16 @@ export interface PostChannelMessageParams {
    */
   slotLabel?: string;
   /**
-   * With a `question` + `slotLabel`: HOW the person answers it — already
-   * parsed (`AskSchema`). The question is filed ON the slot as its `why` +
-   * `ask` (`fileRoomQuestionOnSlot`); absent ⇒ a free-text answer.
+   * With a `question`: HOW the person answers it — already parsed
+   * (`AskSchema`). With a `slotLabel` it is filed ON that slot
+   * (`fileRoomQuestionOnSlot`); without one the question is its OWN ask
+   * (`slotless-room-question.ts`). Absent ⇒ a free-text answer.
    */
   ask?: SlotAsk;
   /**
-   * With a `question` + `slotLabel`: what answers it without the person (A7),
-   * vetted by the post door BEFORE posting (`vetRoomQuestionResolvesWhen`);
-   * filed with the question on its slot (the block door checks it again).
+   * With a `question`: what answers it without the person (A7). With a
+   * `slotLabel`, vetted by the post door BEFORE posting
+   * (`vetRoomQuestionResolvesWhen`); without one, when the ask is planned.
    */
   resolvesWhen?: AskResolvesWhen;
   /**
@@ -249,6 +250,11 @@ export interface PostChannelMessageResult {
     deduped?: { key: string | null; label: string; asked: string };
     /** What asking cost (A9): open questions and asks today, against the soft caps. */
     askCost?: AskCost;
+    /** A question with no `slotLabel`: the session and key of the ask it became. */
+    sessionId?: string;
+    key?: string;
+    /** `status: "proposed"`: the proposal the person reviews first. */
+    proposalId?: string;
   };
 }
 
@@ -579,6 +585,28 @@ async function claimRoomRun(
   }
 }
 
+/** The push a plain question owes, when its ask was not filed after all. */
+async function tellPlainQuestion(
+  params: PostChannelMessageParams
+): Promise<void> {
+  const roomQuestion = await import("./room-question-needs-you.js");
+  const planned = await roomQuestion.planRoomQuestion({
+    channelId: params.channelId,
+    content: params.content,
+    userId: params.userId,
+    agentUserId: params.agentUserId,
+    kind: params.kind,
+  });
+  if (!planned) return;
+  const owed = await db.transaction((tx) =>
+    roomQuestion.owePlannedRoomQuestion(tx, planned)
+  );
+  if (!owed) return;
+  const { dispatchNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
+  await dispatchNeedsYou(owed);
+}
+
 export async function postChannelMessage(
   params: PostChannelMessageParams
 ): Promise<PostChannelMessageResult> {
@@ -640,16 +668,90 @@ export async function postChannelMessage(
     ? postedMessageIdFor(channelId, explicitKey)
     : randomUUID();
 
+  // A QUESTION WITH NO OUTPUT NAMED IS ITS OWN ASK (D2): planned here, so the
+  // message is born stamped with it; filed after the insert.
+  const slotlessParams =
+    agentUserId &&
+    params.kind === "question" &&
+    !params.slotLabel?.trim() &&
+    !params.slotCopy &&
+    !params.sessionPost &&
+    !params.settleSessionPost &&
+    !params.comment &&
+    !params.providerConfirmationId
+      ? { agentUserId }
+      : null;
+  const slotless = slotlessParams
+    ? await import("../focus-sessions/slotless-room-question.js")
+    : null;
+  const plan = slotless
+    ? await slotless.planSlotlessRoomQuestion({
+        channelId,
+        messageId: msgId,
+        keyed: Boolean(explicitKey),
+        question: content,
+        ...(params.ask ? { ask: params.ask } : {}),
+        ...(params.resolvesWhen ? { resolvesWhen: params.resolvesWhen } : {}),
+        userId,
+        agentUserId: slotlessParams!.agentUserId,
+      })
+    : null;
+  if (plan?.status === "replayed") {
+    return {
+      ...duplicateReceipt(msgId, channelId),
+      ...(triggerAI
+        ? {
+            aiTurn: {
+              status: "skipped" as const,
+              reason: "duplicate_post" as const,
+            },
+          }
+        : {}),
+    };
+  }
+  const asked = plan?.status === "file" ? plan : null;
+  if (asked) {
+    slotNames = [asked.slot.label, asked.slot.key];
+    slotRef = { slotKey: asked.slot.key };
+  }
+
+  /** What filing the question did, whichever kind of question it is. */
+  const fileQuestion = async (
+    messageId: string,
+    edited = false
+  ): Promise<PostChannelMessageResult["slot"]> => {
+    if (plan?.status === "proposed") {
+      return { status: "proposed", proposalId: plan.proposalId };
+    }
+    if (!asked) return fileSlotQuestion(params, messageId);
+    const filed = await slotless!.fileSlotlessRoomQuestion(asked, {
+      channelId,
+      messageId,
+      userId,
+      agentUserId: agentUserId!,
+      edited,
+    });
+    // Not asked after all: the words stand, and the person is told of them.
+    if (
+      !edited &&
+      filed.status !== "blocked" &&
+      !slotless!.slotlessFilingIsQuiet(filed)
+    ) {
+      await tellPlainQuestion(params);
+    }
+    return filed;
+  };
+
   const editedId =
     slotNames &&
-    !params.separateCards &&
+    (asked || !params.separateCards) &&
     !params.sessionPost &&
     !params.settleSessionPost
       ? await editOpenSlotQuestion(params, slotNames, slotRef, msgId)
       : null;
   if (editedId && agentUserId) {
     await claimRoomRun(channelId, agentUserId);
-    const slot = await fileSlotQuestion(params, editedId);
+    const slot = await fileQuestion(editedId, true);
     return {
       success: true,
       messageId: editedId,
@@ -685,7 +787,9 @@ export async function postChannelMessage(
     agentUserId &&
     params.kind === "question" &&
     !params.sessionPost &&
-    !params.slotCopy
+    !params.slotCopy &&
+    // An ask's own door tells the person (the slot write).
+    !asked
       ? await import("./room-question-needs-you.js")
       : null;
   const questionPlan = roomQuestion
@@ -754,10 +858,13 @@ export async function postChannelMessage(
                       [ROOM_POST_META_KEY]: {
                         ...roomPostMeta(
                           params.kind,
-                          params.slotLabel,
+                          asked?.slot.label ?? params.slotLabel,
                           params.providerConfirmationId,
                           slotRef
                         ),
+                        ...(asked?.elsewhere
+                          ? { askSessionId: asked.sessionId }
+                          : {}),
                         ...(params.slotCopy ? { slotCopy: true } : {}),
                       },
                     }
@@ -805,7 +912,7 @@ export async function postChannelMessage(
     // the prior write is authoritative, and its AI turn already fired — do NOT
     // re-trigger (at-most-once external effect). The slot filing still runs:
     // it converges (a re-stamp), it is not an external effect.
-    const slot = await fileSlotQuestion(params, msgId);
+    const slot = await fileQuestion(msgId);
     return {
       ...duplicateReceipt(msgId, channelId),
       ...(slot ? { slot } : {}),
@@ -849,7 +956,7 @@ export async function postChannelMessage(
     await dispatchNeedsYou(needsYou);
   }
 
-  const slot = await fileSlotQuestion(params, msgId);
+  const slot = await fileQuestion(msgId);
 
   let aiTurn: PostAiTurn | undefined;
   if (triggerAI) {

@@ -1296,13 +1296,10 @@ export function registerThreadsRoutes(app: HubHono): void {
     }
     const { threadId } = c.req.valid("param");
     const body = c.req.valid("json");
-    // A typed ask only rides a question ABOUT A SLOT — it becomes that slot's
-    // ask (`fileRoomQuestionOnSlot`). Refused before anything is written.
-    if (body.ask && (body.kind !== "question" || !body.slotLabel?.trim())) {
-      return c.json(
-        { error: "ask goes with kind 'question' and a slotLabel" },
-        400
-      );
+    // A typed ask only rides a QUESTION — the named slot's, or the one the
+    // question becomes. Refused before anything is written.
+    if (body.ask && body.kind !== "question") {
+      return c.json({ error: "ask goes with kind 'question'" }, 400);
     }
     try {
       // SECURITY — acting identity MUST come from the verified auth context,
@@ -1382,6 +1379,9 @@ export function registerThreadsRoutes(app: HubHono): void {
               ? {
                   slot: {
                     status: slot.status,
+                    ...(slot.sessionId ? { sessionId: slot.sessionId } : {}),
+                    ...(slot.key ? { key: slot.key } : {}),
+                    ...(slot.proposalId ? { proposalId: slot.proposalId } : {}),
                     ...(slot.deduped ? { deduped: slot.deduped } : {}),
                     ...(slot.warnings ? { warnings: slot.warnings } : {}),
                   },
