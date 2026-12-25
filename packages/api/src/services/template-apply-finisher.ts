@@ -259,7 +259,6 @@ function missingGuides(
           {
             name: g.slug,
             why: "This guide is not on this pod, so AIs work here without it.",
-            guide: true as const,
           },
         ]
       : []

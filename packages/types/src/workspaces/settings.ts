@@ -105,8 +105,6 @@ export interface TemplatePackNotAddedItem {
   why: string;
   /** It waits on the person (a key, an account): not a fault to retry. */
   setup?: true;
-  /** A guide the pod does not have: the extension is complete without it. */
-  guide?: true;
 }
 
 export interface TemplateState {
