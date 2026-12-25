@@ -58,6 +58,8 @@ import {
   OPEN_THE_RUN,
   readRunContent,
   RUN_CONTENT_MAX,
+  ASK_THE_OWNER,
+  MAY_QUOTE,
 } from "./run-content.js";
 
 const OWNER = randomUUID();
@@ -70,11 +72,15 @@ const RULE = randomUUID();
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
-async function record(space: string, title: string): Promise<string> {
+async function record(
+  space: string,
+  title: string,
+  owner = OWNER
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'company',$4,'{}'::jsonb)`,
-    [id, OWNER, space, title]
+    [id, owner, space, title]
   );
   return id;
 }
@@ -606,6 +612,116 @@ describe("a step", () => {
       message: why,
       note: CONTENT_NOT_SHOWN,
     });
+  });
+});
+
+describe("why it stopped, for the rule's owner", () => {
+  /** What an outside system sent: nobody can say whose words these are. */
+  const WEBHOOK = {
+    type: "webhook",
+    webhookSubscriptionId: "sub",
+    body: { note: "from outside" },
+  };
+  const failed = (start: object, error: string, by = "system") =>
+    run(start as never, [{ type: "command", output: { text: "x" }, error }], {
+      error,
+      by,
+    });
+
+  it("is theirs to read whatever started it, the error only; a colleague is told whom to ask", async () => {
+    const { id } = await failed(WEBHOOK, "The mailbox refused the message");
+    const mine = await getRun(OWNER, id);
+    expect(mine.run.errorMessage).toBe("The mailbox refused the message");
+    expect(mine.steps[0]!.errorMessage).toBe("The mailbox refused the message");
+    expect(mine.steps[0]!.output).toEqual({ note: CONTENT_NOT_SHOWN });
+    expect(mine.steps[0]!.resolvedInputs).toEqual({ note: CONTENT_NOT_SHOWN });
+    expect(JSON.stringify(mine)).not.toContain("from outside");
+    const theirs = await getRun(COLLEAGUE, id);
+    for (const said of [theirs.run.errorMessage, theirs.steps[0]!.errorMessage])
+      expect(said).toBe(ASK_THE_OWNER);
+  });
+
+  it("not when the run names a record they may not read, or one that is gone", async () => {
+    await q(
+      `delete from workspace_members where user_id = $1 and workspace_id = $2`,
+      [OWNER, PRIVATE]
+    );
+    await q(`update workspaces set owner_id = $1 where id = $2`, [
+      READER,
+      PRIVATE,
+    ]);
+    try {
+      const hidden = await record(PRIVATE, "Dupin", READER);
+      for (const entityId of [hidden, randomUUID()]) {
+        const { id } = await failed(
+          { ...WEBHOOK, body: { entityId } },
+          "Dupin has no address"
+        );
+        const mine = await getRun(OWNER, id);
+        expect(mine.run.errorMessage).toBe(MAY_QUOTE);
+        expect(JSON.stringify(mine)).not.toContain("Dupin");
+      }
+    } finally {
+      await q(`update workspaces set owner_id = $1 where id = $2`, [
+        OWNER,
+        PRIVATE,
+      ]);
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), PRIVATE, OWNER]
+      );
+    }
+  });
+
+  // An error can repeat a name nobody gave an id for.
+  it("not when the start holds words of somebody else on the pod", async () => {
+    const typed = { triggeredBy: COLLEAGUE, note: "Dupin" };
+    for (const [start, by] of [
+      [{ type: "manual", ...typed }, COLLEAGUE],
+      // Typed so that it looks like it came from outside.
+      [{ ...WEBHOOK, ...typed }, COLLEAGUE],
+      // Another automation passed it on.
+      [{ ...WEBHOOK, note: "Dupin" }, "automation"],
+      [{ note: "Dupin" }, "automation"],
+      [{ eventType: "command.run.completed", note: "Dupin" }, "system"],
+    ] as const) {
+      const { id } = await failed(start, "Dupin has no address", by);
+      const mine = await getRun(OWNER, id);
+      expect(mine.run.errorMessage, JSON.stringify(start)).toBe(MAY_QUOTE);
+      expect(JSON.stringify(mine)).not.toContain("Dupin");
+    }
+    // Their own words, and a tool's report from outside, are no such thing.
+    for (const [start, by] of [
+      [{ type: "manual", triggeredBy: OWNER, note: "mine" }, OWNER],
+      [{ eventType: "ci.run_failed", data: { job: "lint" } }, "system"],
+    ] as const) {
+      const { id } = await failed(start, "The mailbox refused it", by);
+      expect((await getRun(OWNER, id)).run.errorMessage).toBe(
+        "The mailbox refused it"
+      );
+    }
+  });
+
+  it("short, on one line, and with nothing a page could turn into a link", async () => {
+    const { id } = await failed(
+      WEBHOOK,
+      `Refused:\n  see https://elsewhere.example/pay ${"x".repeat(400)}`
+    );
+    const said = (await getRun(OWNER, id)).run.errorMessage!;
+    expect(said).toMatch(/^Refused: see elsewhere\.example\/pay x+…$/);
+    expect(said.length).toBe(300);
+  });
+
+  it("a limited key is not the owner", async () => {
+    const { id } = await failed(WEBHOOK, "The mailbox refused the message");
+    const said = await runWithGrant(
+      grantOfScope({
+        permissions: ["entity.read", "automation.read"],
+        workspaceIds: [TEAM],
+      }),
+      () => read(OWNER, id)
+    );
+    expect(said).not.toContain("mailbox");
   });
 });
 

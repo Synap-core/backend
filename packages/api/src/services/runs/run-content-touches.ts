@@ -368,6 +368,25 @@ export const START_TOUCHES: Readonly<
   ]),
 };
 
+/** Facts an outside system reports: of what is undeclared, no one's words on this pod. */
+const OUTSIDE_EVENTS = new Set(["ci", "dev", "external_webhook"]);
+
+/**
+ * Did an outside system start this run, as the pod itself stored it? A start by
+ * hand always carries `triggeredBy` beside whatever was typed, and a run
+ * another automation started says so on its row: neither can pass for one.
+ */
+export function sentFromOutside(run: {
+  triggeredBy: string | null;
+  triggerPayload: unknown;
+}): boolean {
+  const p = object(run.triggerPayload);
+  if (run.triggeredBy === "automation" || "triggeredBy" in p) return false;
+  return typeof p.eventType === "string"
+    ? OUTSIDE_EVENTS.has(p.eventType.split(".")[0]!)
+    : p.type === "webhook" && typeof p.webhookSubscriptionId === "string";
+}
+
 /** The records a run's start is made of; null = it cannot be told. */
 export function recordsOfStart(payload: unknown): Records {
   const p = object(payload);

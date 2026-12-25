@@ -60,6 +60,7 @@ import {
   type Needed,
   type RecordTable,
   type Records,
+  sentFromOutside,
 } from "./run-content-touches.js";
 
 const logger = createLogger({ module: "run-content" });
@@ -68,6 +69,24 @@ export { CONTENT_NOT_SHOWN };
 
 /** What a list says of a run that stopped, to everybody: its text is content. */
 export const OPEN_THE_RUN = "Open the run to read why it stopped.";
+
+/** To somebody who is not the rule's owner, beside {@link CONTENT_NOT_SHOWN}. */
+export const ASK_THE_OWNER = `${CONTENT_NOT_SHOWN} Ask the rule's owner why it stopped.`;
+/** To the owner, when the error may quote what they cannot read. */
+export const MAY_QUOTE = `${CONTENT_NOT_SHOWN} It may name something you cannot open.`;
+/** An error text the owner reads: what came from outside may be quoted in it. */
+const OWNER_ERROR_MAX = 300;
+
+/** Short, on one line, and no address a page could turn into a link. */
+function ownerError(text: string): string {
+  const line = text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\//gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > OWNER_ERROR_MAX
+    ? `${line.slice(0, OWNER_ERROR_MAX - 1)}…`
+    : line;
+}
 
 /** Content longer than this, in all, is not looked through: it is not shown. */
 export const RUN_CONTENT_MAX = 5_000_000;
@@ -91,6 +110,8 @@ const REF = new RegExp(
 /** One part of a run: the records it is made of, and every id written in it. */
 interface Part {
   records: Records;
+  /** The things it names as such, also when nothing else of it can be told. */
+  things: Needed[];
   ids: Set<string>;
 }
 function partOf(records: Records, ...content: unknown[]): Part {
@@ -103,6 +124,7 @@ function partOf(records: Records, ...content: unknown[]): Part {
   // A thing named as such must be there: one that is gone is not readable.
   return {
     records: records && [...records, ...things],
+    things,
     ids: withAll(ids, things),
   };
 }
@@ -146,12 +168,19 @@ async function rowsOf(
   return found;
 }
 
+interface Verdict {
+  start: boolean;
+  steps: Map<string, boolean>;
+  /** The reader's part in the rule: its owner reads why it stopped. */
+  owner: "reads why" | "may quote what they cannot read" | null;
+}
+
 /** Which parts of the run are proven readable: its start, and each step. */
 async function judge(
   viewer: AccessContext,
   run: Run,
   steps: readonly Step[]
-): Promise<{ start: boolean; steps: Map<string, boolean> }> {
+): Promise<Verdict> {
   // May they read it at all: never narrowed by the space they are looking at.
   const access = viewer.withLens(undefined);
   const flow = (
@@ -228,7 +257,23 @@ async function judge(
 
   const startShown = about.every(reads) && proven(start, startedIt);
   const bad = steps.filter((s) => !proven(parts.get(s.id)!, isOwner));
+  // Why their own rule stopped: the error text only. It may quote anything the
+  // run held, so not when a record it names is one they may not read (or is
+  // gone, which nobody can look up), and not when it started from words of
+  // somebody else on this pod, which can name a record without its id.
+  const mayQuote =
+    [...ids].some(refused) ||
+    ![
+      ...about,
+      ...everyPart.flatMap((p) => [...(p.records ?? []), ...p.things]),
+    ].every(reads) ||
+    !(start.records || startedIt || sentFromOutside(run));
   return {
+    owner: !isOwner
+      ? null
+      : mayQuote
+        ? "may quote what they cannot read"
+        : "reads why",
     start: startShown,
     steps: new Map(
       steps.map((s) => [
@@ -351,7 +396,7 @@ async function shown(
   steps: Step[],
   tooLarge: boolean
 ): Promise<{ run: Run; steps: Step[] }> {
-  let verdict = { start: false, steps: new Map<string, boolean>() };
+  let verdict: Verdict = { start: false, steps: new Map(), owner: null };
   if (!tooLarge)
     try {
       verdict = await judge(viewer, run, steps);
@@ -359,6 +404,12 @@ async function shown(
       // Not looked up is not "readable": all of it is hidden.
       logger.error({ err, runId: run.id }, "run content not judged: not shown");
     }
+  const why = <T extends string | null | undefined>(error: T): T | string => {
+    const told = runErrorShown(error);
+    if (told === error || !error) return error;
+    if (verdict.owner === "reads why") return ownerError(error);
+    return verdict.owner ? MAY_QUOTE : ASK_THE_OWNER;
+  };
   const outcome =
     verdict.start && steps.every((s) => verdict.steps.get(s.id) === true);
   return {
@@ -371,7 +422,7 @@ async function shown(
         ? {}
         : {
             outputSummary: hiddenOutcome(run.outputSummary),
-            errorMessage: runErrorShown(run.errorMessage),
+            errorMessage: why(run.errorMessage),
           }),
     },
     steps: steps.map((s) =>
@@ -381,7 +432,7 @@ async function shown(
             ...s,
             resolvedInputs: { note: CONTENT_NOT_SHOWN },
             output: hiddenAnswer(s.output),
-            errorMessage: runErrorShown(s.errorMessage),
+            errorMessage: why(s.errorMessage),
           }
     ),
   };
