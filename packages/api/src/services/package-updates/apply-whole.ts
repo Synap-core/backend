@@ -38,6 +38,7 @@
  * never a proposal that would apply the template and leave the data behind.
  */
 
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
@@ -82,6 +83,7 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { recordCapabilitiesApplied } from "./receipts.js";
 import {
   answerMissingAutomations,
   askedOf,
@@ -287,6 +289,7 @@ async function applyUnderLock(
   chosen?: string
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
 
   if (pkg.kind === RENDERER_BUNDLE_KIND) {
     const { applyRendererBundleUpdate } =
@@ -416,6 +419,7 @@ async function applyUnderLock(
           }
         );
         if (reply.warning) warnings.push(reply.warning);
+        if (reply.guidesOff) guidesOff.push(reply.guidesOff);
       } catch (err) {
         // The spaces after it still get theirs. It stays offered.
         stopped.push(err);
@@ -478,17 +482,21 @@ async function applyUnderLock(
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
+    await recordCapabilitiesApplied(userId, report.applied, {
+      fromVersion: pkg.installedVersion,
+      toVersion: pkg.latestVersion,
+    });
   } else {
     refuseFieldKind(pkg);
   }
 
-  // No receipt: a receipt records field changes to undo, and a whole-package
-  // update changed none (additive, the pod's edits kept). The space records
-  // its own apply (`settings.template`), the capability its stamp.
+  // None to undo: a whole-package update names no field (additive, the pod's
+  // edits kept). The space records its own apply (`settings.template`).
   return {
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }
 
@@ -619,6 +627,7 @@ async function fileSpaceUpdate(
 
   const proposalIds: string[] = [];
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
   for (const workspaceId of pkg.workspaceIds) {
     const targetWorkspaceId = await door.installTarget(workspaceId, pkg.slug);
     const already = targetWorkspaceId ? undefined : waiting.get(workspaceId);
@@ -681,11 +690,13 @@ async function fileSpaceUpdate(
       { slug: pkg.slug, workspaceId }
     );
     if (reply.warning) warnings.push(reply.warning);
+    if (reply.guidesOff) guidesOff.push(reply.guidesOff);
   }
   if (proposalIds.length > 0) return { status: "proposed", proposalIds };
   return {
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }

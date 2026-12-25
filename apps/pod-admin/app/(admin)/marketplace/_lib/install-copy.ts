@@ -116,6 +116,8 @@ export const en = {
   "setup.kept": "Nothing was written. Your choices are kept.",
   "setup.again": "Add it again",
 
+  "ready.guidesOff":
+    "{n, plural, one {1 guide came with this and is off: read it and turn it on.} other {# guides came with this and are off: read them and turn them on.}}",
   "ready.installed": "{name} is on your pod.",
   "ready.proposed":
     "Sent for review. It is added once someone with access approves it.",
@@ -264,6 +266,8 @@ export const fr: Catalog<typeof en> = {
   "setup.kept": "Rien n’a été écrit. Vos choix sont conservés.",
   "setup.again": "L’ajouter à nouveau",
 
+  "ready.guidesOff":
+    "{n, plural, one {1 guide est arrivé avec ce paquet et il est désactivé : lisez-le, puis activez-le.} other {# guides sont arrivés avec ce paquet et ils sont désactivés : lisez-les, puis activez-les.}}",
   "ready.installed": "{name} est sur votre pod.",
   "ready.proposed":
     "Envoyé pour vérification. Il est ajouté dès qu’une personne autorisée l’approuve.",

@@ -12,6 +12,7 @@
  */
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -161,6 +162,7 @@ import {
   readTemplateState,
   reconcileWorkspaceFromDefinition,
 } from "@synap/database";
+import { __forgetTemplateBodiesForTest } from "../../../../packages/api/src/services/capabilities/resolve-workspace-template.js";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
 const OWNER = randomUUID();
@@ -509,6 +511,59 @@ describe("a space known only by its old subtype", () => {
     expect(await broughtTo(id)).toEqual([]);
     expect(h.playbooks).not.toHaveBeenCalled();
     expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
+  });
+});
+
+/**
+ * A pod rolled back to an older image still lists the newest version ("h-new")
+ * and asks for it by name at start. The control plane answers with the last
+ * version of the pod's level, whole, never "not found"
+ * (control-plane-api `packages.pod-level.pglite.test.ts`, "a rolled-back pod").
+ */
+describe("a pod rolled back below the newest version's level", () => {
+  const answering = (answer: () => Response) =>
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      expect(String(url)).toBe(`${CATALOG}/api/packages/crm/h-new`);
+      return answer();
+    });
+  // The resolver keeps an admitted body by (source, slug, version): the first
+  // test's answer would serve the second one's refusal.
+  beforeEach(() => __forgetTemplateBodiesForTest());
+  afterEach(() => {
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response("down", { status: 503 })
+    );
+  });
+
+  it("starts on its own level's version: neither the newest nor the built-in copy", async () => {
+    await listed("crm");
+    const id = await space("crm", "h-new");
+    const content = h.content("Kept view");
+    answering(() =>
+      Response.json({
+        package: {
+          slug: "crm",
+          version: "h-1",
+          definition: { workspaceName: "crm", ...content },
+        },
+      })
+    );
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await broughtTo(id)).toEqual([content.profiles[0]!.displayName]);
+    expect(said(id)).toEqual([]);
+  });
+
+  it("a refusal instead leaves the space as it is, and says so", async () => {
+    await listed("crm");
+    const id = await space("crm", "h-new");
+    answering(() => Response.json({ error: "x" }, { status: 404 }));
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await broughtTo(id)).toEqual([]);
+    expect(said(id)).toEqual(["crm"]);
   });
 });
 

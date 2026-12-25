@@ -41,7 +41,9 @@ import {
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { lookupCatalogEntry } from "../capabilities/marketplace-install.js";
 import {
+  isSystemSkillSource,
   loadInstalledStandaloneRows,
+  NOT_SHIPPED,
   type InstalledStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
@@ -455,6 +457,15 @@ async function capabilityPackages(): Promise<InstalledPackage[]> {
   return out;
 }
 
+/** One of Synap's own skills a person edited: the software is its catalog. */
+async function shippedEntry(slug: string) {
+  const { shippedSystemSkill } =
+    await import("../capabilities/shipped-system-skills.js");
+  const shipped = shippedSystemSkill(slug);
+  if (!shipped) throw new Error(NOT_SHIPPED);
+  return shipped;
+}
+
 /** Views, skills and automations installed from a package (`marketSource`). */
 async function standalonePackages(): Promise<InstalledPackage[]> {
   const out: InstalledPackage[] = [];
@@ -468,7 +479,9 @@ async function standalonePackages(): Promise<InstalledPackage[]> {
     const k = key(kind, slug);
     if (!latestBySlug.has(k)) {
       try {
-        const entry = await lookupCatalogEntry(row.adapter.catalogKind, slug);
+        const entry = isSystemSkillSource(row.source)
+          ? await shippedEntry(slug)
+          : await lookupCatalogEntry(row.adapter.catalogKind, slug);
         latestBySlug.set(k, {
           version: entry?.version ?? null,
           name: entry?.name ?? null,

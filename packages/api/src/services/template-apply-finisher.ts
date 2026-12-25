@@ -245,6 +245,27 @@ function notLanded(bag: Record<string, unknown>): {
   };
 }
 
+/**
+ * The guides the package links and this pod does not have. They hold nothing
+ * back (the apply converged without them), so they are said beside what could
+ * not be added, never counted as a failure.
+ */
+function missingGuides(
+  bag: Record<string, unknown> | null
+): TemplatePackNotAddedItem[] {
+  const guides = Array.isArray(bag?.skills) ? bag.skills : [];
+  return (guides as Array<{ slug?: unknown; status?: unknown }>).flatMap((g) =>
+    g?.status === "unresolved" && typeof g.slug === "string"
+      ? [
+          {
+            name: g.slug,
+            why: "This guide is not on this pod, so AIs work here without it.",
+          },
+        ]
+      : []
+  );
+}
+
 export async function finishTemplateApply(
   input: FinishTemplateApplyInput
 ): Promise<FinishTemplateApplyResult> {
@@ -444,10 +465,13 @@ async function finishTemplateApplyOutcome(
               notAdded: null,
             }
           : pendingPack;
+      const guides = missingGuides(post);
+      const landedPack =
+        pack && guides.length > 0
+          ? { ...pack, notAdded: { at: now, by: userId, items: guides } }
+          : pack;
       if (versionHeld || packHeld) held = hold!;
       versionWasHeld = versionHeld;
-      // A new hold replaces the record; the space's own stamp landing clears
-      // it (a pack converging says nothing about the space's own version).
       // Recorded with a version it earned, never before.
       const settled = (
         ends: Array<{ slug?: string | null; version?: string } | undefined>
@@ -458,6 +482,8 @@ async function finishTemplateApplyOutcome(
         );
         return given === current?.given ? {} : { given };
       };
+      // A new hold replaces the record; the space's own stamp landing clears
+      // it (a pack converging says nothing about the space's own version).
       const holdRecord =
         versionHeld || packHeld
           ? heldPatch(hold)
@@ -469,9 +495,12 @@ async function finishTemplateApplyOutcome(
           withPack,
           input,
           current?.packs,
-          converged
-            ? []
-            : [...refused!.map((why) => ({ why })), ...landed.items],
+          [
+            ...(converged
+              ? []
+              : [...refused!.map((why) => ({ why })), ...landed.items]),
+            ...guides,
+          ],
           // It ended, and what is left waits on the person: not "stopped".
           !converged &&
             !!pack &&
@@ -485,7 +514,7 @@ async function finishTemplateApplyOutcome(
         // recorded: that is the pack's convergence, not the space's.
         return converged && pack
           ? {
-              packs: withPack(current.packs, pack, now),
+              packs: withPack(current.packs, landedPack!, now),
               ...settled([pack]),
               ...(packHeld ? heldPatch(hold) : {}),
             }
@@ -496,7 +525,7 @@ async function finishTemplateApplyOutcome(
       if (input.overlay)
         return converged && pack
           ? {
-              packs: withPack(current?.packs, pack, now),
+              packs: withPack(current?.packs, landedPack!, now),
               ...settled([pack]),
               ...holdRecord,
             }
@@ -513,7 +542,9 @@ async function finishTemplateApplyOutcome(
           ...(pendingVersionStamp && !versionHeld
             ? { version: pendingVersionStamp }
             : {}),
-          ...(pack ? { packs: withPack(current?.packs, pack, now) } : {}),
+          ...(landedPack
+            ? { packs: withPack(current?.packs, landedPack, now) }
+            : {}),
           ...settled([
             pack,
             versionHeld

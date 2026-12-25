@@ -13072,7 +13072,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   },
                   "shownItems": {
                     "type": "array",
@@ -13081,7 +13081,7 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
-                    "maxItems": 500
+                    "maxItems": 20000
                   }
                 },
                 "required": ["expectedVersion"]
@@ -42762,7 +42762,7 @@
       "post": {
         "tags": ["Views"],
         "summary": "The board of a place: find it, or make it",
-        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key must hold `view.read` at the place: one reading views only in named spaces reaches no place outside them, a pod-wide `view.read` reaches the pod's and a project's board. A place's board is separate from its Home.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {

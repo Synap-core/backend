@@ -17,10 +17,13 @@ const h = vi.hoisted(() => {
     catalog: new Map<string, Record<string, unknown>>(),
     /** What layer 2 was handed. */
     layerTwo: [] as Array<Record<string, unknown>>,
+    keepsCapabilities: [] as unknown[],
     /** Changes to records the engine says are pending. */
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
     layerTwoFails: null as string | null,
+    /** What the real layer 2 would do on the way. */
+    duringLayerTwo: null as null | (() => Promise<void>),
     /** Why the pod would refuse a move, by what is left behind. */
     refusesMove: null as null | ((leave: string[]) => string | null),
     locks: new Map<string, Promise<unknown>>(),
@@ -115,8 +118,11 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   applyPackagePostWorkspace: async (input: {
     body: Record<string, unknown>;
+    keepInstalledCapabilities?: boolean;
   }) => {
+    h.keepsCapabilities.push(input.keepInstalledCapabilities);
     h.layerTwo.push(input.body);
+    await h.duringLayerTwo?.();
     if (h.layerTwoFails) throw new Error(h.layerTwoFails);
     return {};
   },
@@ -163,6 +169,7 @@ import {
   sayNotNow,
   skipOwnSpaceUpdate,
 } from "./owner-update.js";
+import { guideWritten } from "../capabilities/guides-left-off.js";
 import { answerAdminPart } from "./admin-part.js";
 import {
   assertItemChoices,
@@ -261,6 +268,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.layerTwo.length = 0;
+  h.keepsCapabilities.length = 0;
   h.pending = [];
   h.ran.length = 0;
   h.layerTwoFails = null;
@@ -444,6 +452,33 @@ describe("the owner of a space accepts its update", () => {
     });
     expect(await everySpaces()).toEqual(before);
     expect(await offered()).toBe(false);
+  });
+
+  it("brings a guide that stays off: their answer says it, with its page when they may turn it on", async () => {
+    publish(IN_THE_SPACE, {
+      playbooks: [{ name: "Follow up", goalTemplate: "Write back" }],
+    });
+    const guide = randomUUID();
+    await q(
+      `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, metadata) values ($1,'greet members','instruction','workspace',$2,$3,false,'active','{}'::jsonb)`,
+      [guide, MINE, ANN]
+    );
+    h.duringLayerTwo = () =>
+      guideWritten(guide, {
+        fresh: true,
+        from: { slug: "crm", name: "CRM" },
+      });
+    try {
+      const done = await accept();
+      expect(done).toMatchObject({
+        status: "applied",
+        guidesOff: [{ count: 1, guides: [{ id: guide }] }],
+      });
+      expect(done).not.toHaveProperty("warning");
+    } finally {
+      h.duringLayerTwo = null;
+      await q(`delete from skills where id = $1`, [guide]);
+    }
   });
 
   it("one that reaches further: their part lands, nothing every space reads is written, and the rest is said and stays offered", async () => {
@@ -1131,6 +1166,8 @@ describe("an update that also reaches every space is answered in two halves", ()
     expect(await invoice()).toBe(1);
     expect(h.ran).toEqual(["days"]);
     expect(h.layerTwo.at(-1)!.capabilities).toHaveLength(1);
+    // An update of a space: one installed at another version is not rewritten.
+    expect(h.keepsCapabilities.at(-1)).toBe(true);
     expect(await offered()).toBe(false);
     expect(await toldTo(BOB)).toEqual([]);
     expect(

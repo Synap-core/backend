@@ -66,6 +66,7 @@ import {
   withAiUsageCapture,
 } from "@synap/intelligence-client";
 import { createLogger } from "@synap-core/core";
+import { unfilledPlaceholders } from "../focus-sessions/param-slots.js";
 import {
   PlaybookParamsError,
   renderSubjectParamValues,
@@ -653,19 +654,20 @@ export async function executeGenerateRun(
   const doc = await loadPatchDocument(subject.documentId);
   const content = await readPatchDocumentContent(doc);
 
+  const goalValues = withDeclaredParamsDefaulted(
+    declaredParams,
+    renderSubjectParamValues(declaredParams, resolution.values, {
+      id: subjectId,
+      title: subject.title,
+    })
+  );
+  // As the run funnel: an override still reading `{param}` is rendered here.
   const goal =
-    input.goalOverride ??
-    resolveGoal(
-      playbook.goalTemplate,
-      withDeclaredParamsDefaulted(
-        declaredParams,
-        renderSubjectParamValues(declaredParams, resolution.values, {
-          id: subjectId,
-          title: subject.title,
-        })
-      ),
-      playbook.id
-    );
+    input.goalOverride != null
+      ? unfilledPlaceholders([input.goalOverride], declaredParams).length > 0
+        ? resolveGoal(input.goalOverride, goalValues, playbook.id)
+        : input.goalOverride
+      : resolveGoal(playbook.goalTemplate, goalValues, playbook.id);
 
   // ── The run row: the record, before anything is spent. ─────────────────────
   const { buildDefinitionSnapshot } = await import("./run-playbook.js");

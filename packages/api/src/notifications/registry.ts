@@ -1452,29 +1452,6 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    type: "system.capability_update_available",
-    category: "system",
-    needsYou: "item",
-    label: "Capability Updates Available",
-    icon: "package",
-    priority: "normal",
-    // `count` + `names` come from the boot reconcile report (the caller). One
-    // grouped bell item — never one-per-drifted-capability.
-    titleTemplate: "{{count}} capability updates available",
-    bodyTemplate: "Updated templates are ready to apply: {{names}}",
-    defaultChannels: ["in_app"],
-    ttl: 0,
-    actions: [
-      {
-        id: "review",
-        label: "Review",
-        variant: "primary",
-        // Apply lives on the capabilities surface (tRPC applyUpdates), not here.
-        handler: { type: "navigate", app: "capabilities" },
-      },
-    ],
-  },
-  {
     // An update of a space waits, said to whoever can accept it
     // (`services/package-updates/space-update-notices.ts`): ONE open notice
     // per admin for the whole pod, and one per space to its owner where no

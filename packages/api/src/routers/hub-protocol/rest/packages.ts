@@ -49,11 +49,13 @@ import {
 import { resolvePackageNoun } from "@synap-core/types/vocabulary";
 import type { DependencySeedOutcome } from "../../../services/package-dependency-resolver.js";
 import { resolvePreflightComposeTarget } from "../../../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../../../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../../../services/dependency-profiles.js";
 import {
   ProjectResolveError,
   resolveProjectForPackInstall,
 } from "../../../services/resolve-project-for-pack-install.js";
+import { kindConflictSays } from "../../../services/template-apply/kind-conflict-says.js";
 import { linkProjectToWorkspace } from "../../../utils/project-workspace.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 
@@ -754,12 +756,20 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       targetWorkspaceId: body.targetWorkspaceId,
     });
-    const report = await preflightWorkspaceFromDefinition({
+    const checked = await preflightWorkspaceFromDefinition({
       definition: body as unknown as WorkspaceDefinitionInput,
       userId,
       composeTarget,
       dependencyProfiles: await resolveDependencyProfiles(body),
     });
+    const refused = await automationsRefusedLines({
+      definition: body,
+      userId,
+      workspaceId: composeTarget?.workspaceId,
+    });
+    const report = refused.length
+      ? { ...checked, notAdded: [...(checked.notAdded ?? []), ...refused] }
+      : checked;
     // What an apply would DO — the same lookup and plan `/apply` runs
     // (`previewTemplateApply`), with no lock and no write.
     const packageSlug = body._meta?.slug?.trim() || undefined;
@@ -933,7 +943,9 @@ export function registerPackagesRoutes(app: HubHono): void {
                       (cf) =>
                         `${cf.slug} (declared ${cf.declaredKind}, exists as ${cf.existingKind})`
                     )
-                    .join(", ")}`
+                    .join(
+                      ", "
+                    )}. ${preflight.profiles.conflicts.map(kindConflictSays).join(" ")}`
                 : "template would not resolve cleanly against the pod catalog",
           validationErrors: preflight.validationErrors,
           conflicts: preflight.profiles.conflicts,
@@ -1294,6 +1306,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     }
     // The pod's ONE sentence for why it is not finished (the CLI prints it).
     if (applied.warning) result.templateApplyWarning = applied.warning;
+    if (applied.guidesOff) result.guidesOff = applied.guidesOff;
 
     // Stamp uses-edges onto every resolved require/compose workspace (shared
     // domains the engagement spans). Main workspace is stamped in post above;

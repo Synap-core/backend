@@ -74,6 +74,7 @@ import {
   refuseAgentCaller,
 } from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { recordRefusedVersion } from "../template-apply-finisher.js";
 import { templateApplyWarningFor } from "../template-health.js";
@@ -503,6 +504,7 @@ async function applyOwnUnderLock(
         : []),
       ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
     ]),
+    ...(reply.guidesOff ? { guidesOff: [reply.guidesOff] } : {}),
   };
 }
 
@@ -541,7 +543,8 @@ export async function sayNotNow(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
   input: { slug: string; workspaceId?: string }
 ): Promise<{ ok: true }> {
-  const { answerForNow } = await import("./space-update-notices.js");
+  const { answerBesideForNow, answerForNow } =
+    await import("./space-update-notices.js");
   if (input.workspaceId) {
     const { userId, pkg } = await ownedUpdate(ctx, {
       slug: input.slug,
@@ -557,8 +560,13 @@ export async function sayNotNow(
     return { ok: true };
   }
   const userId = ctx.userId as string;
-  await assertPodAdmin(userId);
   refuseAgentCaller(ctx, 'Only a person says "Not now" to an update.');
+  // An item of their own, when they are no pod admin.
+  if (!(await isPodAdmin(userId))) {
+    if (!(await answerBesideForNow(userId, input.slug)))
+      await assertPodAdmin(userId);
+    return { ok: true };
+  }
   const waiting = (await listSpacePackages()).filter(
     (p) => p.slug === input.slug && p.hasUpdate && p.latestVersion
   );
@@ -569,5 +577,6 @@ export async function sayNotNow(
       waiting.flatMap((p) => p.workspaceIds),
       waiting[0].latestVersion!
     );
+  else await answerBesideForNow(userId, input.slug);
   return { ok: true };
 }

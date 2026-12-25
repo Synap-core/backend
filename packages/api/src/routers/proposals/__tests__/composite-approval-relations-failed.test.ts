@@ -50,6 +50,8 @@ const dbStub = {
 
 /** What the stubbed materializer reports for the next approval. */
 let materializeResult: Record<string, unknown> = {};
+/** `plan`: a plan's step failed. `stop`: an op of the graph threw. */
+let applyFails: "plan" | "stop" | undefined;
 
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -70,9 +72,46 @@ vi.mock("../../entities.js", () => ({
 vi.mock("../../relations.js", () => ({
   relationsRouter: { createCaller: () => ({}) },
 }));
-vi.mock("../../../utils/materialize-composite.js", () => ({
-  materializeCompositeGraph: async () => materializeResult,
-}));
+vi.mock("../../../utils/materialize-composite.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../utils/materialize-composite.js")
+    >();
+  return {
+    ...actual,
+    materializeCompositeGraph: async (
+      ...args: Parameters<typeof actual.materializeCompositeGraph>
+    ) => {
+      if (applyFails === "plan") {
+        throw new actual.CompositePlanApplyError(
+          [
+            {
+              opIndex: 1,
+              ref: "c1",
+              op: "create_entity",
+              reason: 'Failed query: insert into "entities"',
+            },
+          ],
+          { undone: {}, notCompensated: [] }
+        );
+      }
+      if (applyFails === "stop") {
+        // The real materializer, over a door that refuses the second record.
+        return actual.materializeCompositeGraph(
+          args[0],
+          {
+            create: async (input: { title?: string }) => {
+              if (input.title === "Acme") throw new Error("refused");
+              return { status: "created", id: "ent-p1" };
+            },
+          } as never,
+          args[1] as never
+        );
+      }
+      return materializeResult;
+    },
+  };
+});
 vi.mock("../../../services/proposals/reconcile-proposal-properties.js", () => ({
   reconcileApprovedProperties: async (a: unknown) => a,
 }));
@@ -155,6 +194,7 @@ const ENTITIES = [
 
 beforeEach(() => {
   updates.length = 0;
+  applyFails = undefined;
 });
 
 describe("composite approval reports the edges that did not land", () => {
@@ -215,5 +255,49 @@ describe("composite approval reports the edges that did not land", () => {
 
     expect(result.success).toBe(true);
     expect(result).not.toHaveProperty("relationsFailed");
+  });
+});
+
+describe("an approval that did not apply keeps its receipt", () => {
+  it("a failed plan: every step not run, the failed one marked, no raw error", async () => {
+    applyFails = "plan";
+    await expect(applyProposalApproval(compositeArgs())).rejects.toThrow();
+    const failed = updates.find((u) => u.status === "approval_failed");
+    const { receipt } = (
+      failed!.data as {
+        materialized: { receipt: Array<Record<string, unknown>> };
+      }
+    ).materialized;
+    expect(receipt.map((e) => [e.key, e.state, e.failed])).toEqual([
+      ["p1", "not_run", undefined],
+      ["c1", "not_run", true],
+      ["p1->c1:part_of", "not_run", undefined],
+    ]);
+    expect(JSON.stringify(receipt)).not.toContain("Failed query");
+  });
+
+  it("an import that stopped: what landed, what failed, what was not reached; its status does not move", async () => {
+    applyFails = "stop";
+    await expect(applyProposalApproval(compositeArgs())).rejects.toThrow(
+      "refused"
+    );
+    expect(updates.some((u) => "status" in u)).toBe(false);
+    // Written in place (`data || …`): the receipt is the statement's one value.
+    const stored = updates
+      .flatMap(
+        (u) =>
+          (u.data as { queryChunks?: unknown[] } | undefined)?.queryChunks ?? []
+      )
+      .find((c): c is string => typeof c === "string" && c.startsWith("["));
+    expect(
+      (JSON.parse(stored!) as Array<Record<string, unknown>>).map((e) => [
+        e.key,
+        e.state,
+      ])
+    ).toEqual([
+      ["p1", "landed"],
+      ["c1", "not_run"],
+      ["p1->c1:part_of", "not_run"],
+    ]);
   });
 });

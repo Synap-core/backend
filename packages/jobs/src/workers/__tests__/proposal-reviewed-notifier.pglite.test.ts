@@ -163,6 +163,28 @@ describe("the proposal decision line", () => {
     expect(emit).toHaveBeenCalledTimes(2);
   });
 
+  it("writes nothing in a Pod care room; the origin still hears it", async () => {
+    const care = randomUUID();
+    const careRoom = randomUUID();
+    await h.client!.query(
+      `insert into focus_sessions (id, user_id, goal, status, channel_id, metadata) values ($1, 'user-owner', 'Review', 'active', $2, '{"standing":"pod-care"}'::jsonb)`,
+      [care, careRoom]
+    );
+    const alone = await proposal({ sessionId: care });
+    await notify(alone, "approved");
+    expect(await lines(alone)).toEqual([]);
+    expect(emit).not.toHaveBeenCalled();
+
+    const threaded = await proposal({ sessionId: care, threadId: THREAD });
+    await notify(threaded, "approved");
+    expect(await channelsOf(threaded)).toEqual([THREAD]);
+
+    // Control: the same proposal in an ordinary session writes in its room.
+    const ordinary = await proposal();
+    await notify(ordinary, "approved");
+    expect(await channelsOf(ordinary)).toEqual([ROOM]);
+  });
+
   it("writes nothing with no thread and no session", async () => {
     const id = await proposal({ sessionId: null });
     await notify(id, "approved");

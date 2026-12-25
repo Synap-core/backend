@@ -142,6 +142,12 @@ import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
 // Type-only: the enabler is imported at its call site, only when an install
 // turns something on (it pulls the enable doors' graph).
 import type { EnableOnInstall } from "./enable-on-install.js";
+import {
+  guideWritten,
+  nameInstalling,
+  tellGuides,
+  type GuidesOff,
+} from "./guides-left-off.js";
 import type { EnableManyItemResult } from "./enable-many.js";
 // Type-only: the resolver is imported dynamically at its call site (it imports
 // this module for its cell and skill dependencies).
@@ -648,8 +654,30 @@ export async function applyCapabilityDefinition(
   CreateCapabilityResult & {
     webhooks: InstalledToolWebhook[];
     dependencies?: ResolvedPackageDependency[];
+    /** The guides it brought that are off, and who may turn them on. */
+    guidesOff?: GuidesOff;
   }
 > {
+  const element = capabilityElementOf(definition) as {
+    key: string;
+    name?: string;
+  };
+  const { result, guidesOff } = await tellGuides(
+    {
+      pack: { slug: element.key, name: element.name ?? element.key },
+      userId: requireUserId(ctx.userId),
+    },
+    () => applyCapabilityOnce(definition, params, ctx, opts)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function applyCapabilityOnce(
+  definition: unknown,
+  params: Record<string, unknown> | undefined,
+  ctx: Context,
+  opts: CreateCapabilityOptions
+) {
   const dependencies = await ensureCapabilityDependencies(
     definition,
     ctx,
@@ -1569,6 +1597,16 @@ export async function installedConnectionOf(input: {
 export async function applyMarketInstall(
   input: ApplyMarketInstallInput
 ): Promise<Record<string, unknown>> {
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug: input.slug, name: input.slug }, userId: input.userId },
+    () => installOne(input)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function installOne(
+  input: ApplyMarketInstallInput
+): Promise<Record<string, unknown>> {
   // RC4 payload-in: when the caller supplies the definition, it IS the resolved
   // definition — skip lookupCatalogEntry AND every resolve/fetch path below (so
   // a PRIVATE package the pod can't fetch unauthenticated still installs). With
@@ -1592,6 +1630,7 @@ export async function applyMarketInstall(
     : await lookupCatalogEntry(input.kind, input.slug, source.cacheKey);
   // The identity everything this install creates is stamped with.
   const pslug = provenanceSlug(source, input.slug);
+  nameInstalling({ slug: pslug, name: entry?.name });
 
   // An approved proposal installs exactly the listing its reviewer was shown.
   if (
@@ -2272,6 +2311,11 @@ export async function applyMarketInstall(
           : qualifiedPackageId(source.id, definition.slug ?? input.slug),
         metadata,
       });
+      if (result.status === "created" && definition.kind === "instruction")
+        await guideWritten(result.id, {
+          fresh: true,
+          from: { slug: pslug, name: skillFields.name },
+        });
       return { kind: "skill", ...result };
     }
 

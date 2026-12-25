@@ -32,6 +32,7 @@
  *     claims WINDOWED (so a later identical run is not blocked forever).
  */
 
+import { withoutGuidesTold } from "./guides-left-off.js";
 import {
   enhanceFor,
   type LimitEnhance,
@@ -1814,7 +1815,7 @@ async function runDirectWriteVerbOnce(opts: {
         .update(capabilityRunReceipts)
         .set({
           status: "completed",
-          result: ran.result ?? null,
+          result: withoutGuidesTold(ran.result) ?? null,
           completedAt: new Date(),
         })
         .where(eq(capabilityRunReceipts.id, claimId));
@@ -1894,7 +1895,7 @@ export function slimMirrorRunSummary(runResult: unknown): {
  * approve-executor's) so the runs read-layer catches BOTH from one filter.
  * Best-effort throughout: never throws — the run already succeeded.
  */
-async function recordDirectCapabilityRun(opts: {
+async function recordDirectCapabilityRun(given: {
   correlationId: string;
   userId: string;
   workspaceId: string | null;
@@ -1924,6 +1925,8 @@ async function recordDirectCapabilityRun(opts: {
   outcome?: "error";
   error?: string;
 }): Promise<void> {
+  // Whatever named the run: one started by its skill's id carries no verb.
+  const opts = { ...given, runResult: withoutGuidesTold(given.runResult) };
   const label = opts.verbId ?? opts.skillId;
   const meter = meterCapabilityRun(opts.metered.metadata, {
     result: opts.runResult,
