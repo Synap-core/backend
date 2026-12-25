@@ -588,6 +588,12 @@ function ReviewUpdate({
 
       {forAdmin}
 
+      {!!plan.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: plan.waitingForOthers })}
+        </p>
+      )}
+
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
         const changed = row.fields.filter((f) => f.state !== "same");

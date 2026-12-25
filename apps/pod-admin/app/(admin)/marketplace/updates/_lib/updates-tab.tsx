@@ -185,6 +185,12 @@ export function UpdatesTab() {
         </section>
       )}
 
+      {!!list.data.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: list.data.waitingForOthers })}
+        </p>
+      )}
+
       {(groups.length > 0 || unreadable.length > 0) && current.length > 0 && (
         <p className="flex items-start gap-2 text-[12.5px] text-foreground/65">
           <CheckCircle2

@@ -199,6 +199,22 @@ describe("one of Synap's own skills", () => {
     }
   });
 
+  it("a history that starts at the person's first edit: that edit is never taken for Synap's text", async () => {
+    const first = v(1).replace("middle", "my middle");
+    await edit(first);
+    // As an edit saves it: the person's words, beside the hash they replaced.
+    await q(
+      `insert into skill_versions (skill_id, revision, content_hash, name, description, body, metadata) select id, 1, 'x', name, description, body, metadata from skills where slug = $1`,
+      [SLUG]
+    );
+    await edit(mine(1).replace("middle", "my middle"));
+    await start(v(2));
+    const asked = await body();
+    expect(asked).toMatchObject({ state: "both", base: null });
+    expect(asked.merged).toBeUndefined();
+    expect((await skill()).body).toContain("my middle");
+  });
+
   it("a no is not asked again until Synap changes it again", async () => {
     await edit(mine(1));
     await start(v(1));

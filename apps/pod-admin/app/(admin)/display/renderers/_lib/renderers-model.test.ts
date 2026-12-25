@@ -84,6 +84,7 @@ const receipt = (over: Record<string, unknown> = {}): PackageUpdateReceipt =>
     toVersion: V2,
     appliedAt: "2026-11-23T11:00:00.000Z",
     source: "automatic",
+    appliedBy: null,
     changes: [],
     undoUntil: "2026-12-23T11:00:00.000Z",
     undoneAt: null,

@@ -54,6 +54,7 @@
  * imported back by packages/api.
  */
 
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { db, inArray } from "@synap/database";
@@ -286,7 +287,7 @@ const ADAPTERS: KindAdapter[] = [
     async assertMayWrite(row, userId) {
       const { assertViewAccess } = await import("../../routers/views.js");
       await assertViewAccess(
-        row as Parameters<typeof assertViewAccess>[0],
+        row as unknown as Parameters<typeof assertViewAccess>[0],
         userId,
         "write"
       );
@@ -324,7 +325,7 @@ const ADAPTERS: KindAdapter[] = [
     },
     creatorOf: (row) => row.userId as string,
     async assertMayWrite(row, userId) {
-      const skill = row as {
+      const skill = row as unknown as {
         userId: string;
         workspaceId: string | null;
         scope: string;
@@ -777,7 +778,8 @@ export async function reconcileStandaloneConfigsToTemplates(
           report.skipped.push({
             ...base,
             name: "",
-            reason: "in a private space, or another person's own: theirs to update",
+            reason:
+              "in a private space, or another person's own: theirs to update",
           });
           continue;
         }

@@ -563,6 +563,13 @@ describe("updates that wait on spaces", () => {
       expect(await open()).toEqual(["6 updates are waiting"]);
     });
 
+    it("somebody's own skill is not said to an admin, who may not update it", async () => {
+      await skill("tone");
+      await q(`update skills set scope = 'user' where slug = 'tone'`);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      expect(await open()).toEqual([]);
+    });
+
     it('"Not now" to one takes it off that person\'s line until its next version', async () => {
       await skill("tone");
       await syncSpaceUpdateNotices();

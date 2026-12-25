@@ -73,6 +73,7 @@ import {
   GRANT_DEFAULT_EXEC_MODE,
   type CapabilityDefinitionWithPlaybooks,
 } from "./create-from-definition.js";
+import { deepEqual } from "./market-source.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { knownIntentSetFor } from "./intent-registry.js";
 import {

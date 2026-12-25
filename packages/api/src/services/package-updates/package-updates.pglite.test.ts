@@ -588,3 +588,98 @@ describe("apply, receipt and undo", () => {
     expect((await skill(UPD)).body).toBe("edited later");
   });
 });
+
+describe("what is not this person's to update", () => {
+  const OTHER = randomUUID();
+  const THEIRS = randomUUID();
+  const SPACE = randomUUID();
+  const source = (packageSlug: string, baseline: object) => ({
+    packageSlug,
+    packageVersion: "h-1",
+    installedAt: "2026-10-13T00:00:00.000Z",
+    baseline,
+  });
+  const theirSkill = async (slug: string) => {
+    await insertSkill(
+      THEIRS,
+      "Private notes",
+      "old notes",
+      "catalog words",
+      source(slug, { body: "old notes", description: "catalog words" })
+    );
+    await q(`update skills set user_id = $1 where id = $2`, [OTHER, THEIRS]);
+  };
+  const asOwner = { userId: OWNER };
+
+  it("one of somebody else's in the same package: counted, never shown, never written", async () => {
+    await theirSkill("notes-skill");
+    const list = await listPackageUpdates(asOwner);
+    expect(list.waitingForOthers).toBe(1);
+    const plan = await getPackageUpdatePlan("notes-skill", asOwner);
+    expect(plan.rows.map((r) => r.rowId)).toEqual([UPD]);
+    expect(plan.waitingForOthers).toBe(1);
+    expect(JSON.stringify([list, plan])).not.toContain("Private notes");
+
+    const done = await applyPackageUpdate(person(), {
+      slug: "notes-skill",
+      expectedVersion: "h-2",
+      choices: {},
+    });
+    expect(done).toMatchObject({
+      status: "applied",
+      receipt: { slug: "notes-skill" },
+    });
+    expect((await skill(UPD)).body).toBe("new notes");
+    expect((await skill(THEIRS)).body).toBe("old notes");
+  });
+
+  it("only somebody else's: no update is listed or opened, and its number is told", async () => {
+    h.catalogs["their-skill"] = {
+      ...h.catalogs["notes-skill"],
+      name: "Their skill",
+    };
+    await theirSkill("their-skill");
+    const list = await listPackageUpdates(asOwner);
+    expect(list.updates.map((u) => u.slug)).not.toContain("their-skill");
+    expect(list.installed.map((p) => p.slug)).not.toContain("their-skill");
+    expect(list.waitingForOthers).toBe(1);
+    await expect(
+      getPackageUpdatePlan("their-skill", asOwner)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("an automation in a private space: counted, and an operator's own pass leaves it", async () => {
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'Private digest','old','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active',$4::jsonb)`,
+      [
+        THEIRS,
+        SPACE,
+        OTHER,
+        JSON.stringify({
+          marketSource: source("digest", { description: "old" }),
+        }),
+      ]
+    );
+    h.catalogs.digest = {
+      source: "https://cp.example",
+      version: "h-2",
+      name: "Digest",
+      definition: {
+        automations: [{ name: "Private digest", description: "new" }],
+      },
+    };
+    const list = await listPackageUpdates(asOwner);
+    expect(list.waitingForOthers).toBe(1);
+    expect(JSON.stringify(list)).not.toContain("Private digest");
+
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["digest"],
+      receipt: { source: "person", userId: OWNER },
+    });
+    expect(report.updated).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain("Private digest");
+    const { rows } = await q(`select description from automations`);
+    expect(rows).toEqual([{ description: "old" }]);
+    await q(`delete from automations`);
+  });
+});
