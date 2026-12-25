@@ -16,7 +16,7 @@ import { requiredPermissionFor } from "@synap/governance-policy";
 /** The acts on a record: approving one replays its door as the approver. */
 const RECORD_TARGETS = ["entity", "facet", "relation"];
 /** The other acts approved the same way, as `subject/action`. */
-const MORE_ACTS = ["view/update"];
+const MORE_ACTS = ["view/update", "relation_def/create"];
 /** These two replay no door: their executors ask their own rule. */
 const OWN_RULE = ["merge", "purge"];
 

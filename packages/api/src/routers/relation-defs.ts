@@ -58,6 +58,8 @@ export const relationDefsRouter = router({
   create: workspaceProcedure
     .input(
       z.object({
+        /** Reserved by a request: its approval makes the type it named. */
+        id: z.string().uuid().optional(),
         slug: z
           .string()
           .min(1)
@@ -72,7 +74,7 @@ export const relationDefsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       const repo = new RelationDefRepository(db);
-      const relationDefId = randomUUID();
+      const relationDefId = input.id ?? randomUUID();
       const correlationId = randomUUID();
 
       const requestedEvent = await auditLog({
@@ -93,7 +95,7 @@ export const relationDefsRouter = router({
         source: "user",
         correlationId,
         requestedEventId: requestedEvent?.id,
-        data: { id: relationDefId, ...input },
+        data: { ...input, id: relationDefId },
       });
       if ("denied" in permission && permission.denied) {
         throw new TRPCError({ code: "FORBIDDEN", message: permission.reason });
