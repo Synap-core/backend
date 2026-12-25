@@ -67,6 +67,7 @@ import {
   entities,
   focusSessions,
   links,
+  liveLinkWhere,
   messages,
   MessageAuthorType,
   and,
@@ -509,7 +510,8 @@ export async function loadCancelledSteps(params: {
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         eq(links.toId, params.sessionId),
-        eq(links.linkType, "spawned_from")
+        eq(links.linkType, "spawned_from"),
+        liveLinkWhere()
       )
     );
   const stepIds = steps.map((s) => s.id).filter(isUuid);

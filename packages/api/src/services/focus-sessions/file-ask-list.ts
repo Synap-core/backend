@@ -64,6 +64,8 @@ export const FILE_ASK_DOORS = [
   "decision_reactor",
   /** A criterion's grade, declared up front. */
   "criterion_grade",
+  /** A criterion's grade, brought by the answer to a question that named it. */
+  "criterion_question",
   /** Pod care's card (a disk filling up). */
   "pod_care",
   /** The agent-template self-heal's card. */

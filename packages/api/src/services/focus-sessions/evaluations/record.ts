@@ -778,7 +778,9 @@ export async function fileNamedGradeSlot(p: {
       const rest = current.filter(
         (o) => !(isCheckTheAgentKeeps(o) && o.criterionKey === criterion.key)
       );
-      return fileAskList(current, [...rest, card], { door: "criterion_grade" });
+      return fileAskList(current, [...rest, card], {
+        door: "criterion_question",
+      });
     },
     {
       owe: async (tx, slots) => {
