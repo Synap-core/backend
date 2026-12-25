@@ -10,7 +10,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AnswerPackageUpdatePartInput,
   PackageUpdatePart,
@@ -103,9 +103,18 @@ function Part({
   const shown = all ? choices : choices.slice(0, BOXES_SHOWN);
   // Only what was on the page can be a no: the rest is still asked.
   const shownItems = [...shown, ...(unfolded ? refused : [])].map((c) => c.id);
+  // "Show all" goes once pressed: the keyboard goes on at the first new box.
+  const boxes = useRef<HTMLDivElement>(null);
+  const [openedAll, setOpenedAll] = useState(false);
+  useEffect(() => {
+    if (openedAll)
+      boxes.current
+        ?.querySelectorAll<HTMLInputElement>("input")
+        [BOXES_SHOWN]?.focus();
+  }, [openedAll]);
   return (
     <li className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10">
-      <div className="flex min-w-0 flex-1 basis-60 flex-col gap-3">
+      <div ref={boxes} className="flex min-w-0 flex-1 basis-60 flex-col gap-3">
         {part.lines.length > 0 && (
           <ul className="flex flex-col gap-1 type-caption text-foreground">
             {part.lines.map((line) => (
@@ -126,7 +135,10 @@ function Part({
                 radius="md"
                 className="w-fit"
                 isDisabled={busy}
-                onPress={() => setAll(true)}
+                onPress={() => {
+                  setAll(true);
+                  setOpenedAll(true);
+                }}
               >
                 {t("parts.showAll", { n: choices.length })}
               </Button>
@@ -166,7 +178,8 @@ function Part({
             void onAnswer({
               id: part.id,
               answer: "yes",
-              acceptItems: [...ticked],
+              // One refused since, in a closed fold, is not theirs to send.
+              acceptItems: shownItems.filter((id) => ticked.has(id)),
               shownItems,
             })
           }
