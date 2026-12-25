@@ -840,6 +840,13 @@ async function resolveBoundCredentialRef(
 
 // ── External messaging send ──────────────────────────────────────────────────
 
+/** What an AI post to an outside channel carries, on its request too. */
+export interface AiDelivery {
+  postId: string;
+  workspaceId: string;
+  agentUserId: string | null;
+}
+
 export interface SendExternalMessageInput {
   /**
    * The conversation thread id (external platform id). Optional when
@@ -887,6 +894,12 @@ export interface SendExternalMessageInput {
    * proposal, whoever asked: never sent directly. Tighten-only.
    */
   mustPropose?: boolean;
+  /**
+   * An AI post of a space going to an outside channel (`delivery-router.ts`):
+   * recorded as written by the AI, counted by `postId`, and beyond the key's
+   * grant it asks instead of being refused.
+   */
+  delivery?: AiDelivery | null;
   /** Why the outer gate asked for review (`proposals.governance_reason`). */
   governanceReason?: string | null;
   /** What a pod app asked, for the approval screen (intent actions). */
@@ -1115,7 +1128,8 @@ export async function sendExternalMessage(
         action: "send",
         workspaceId: linkedChannel?.workspaceId ?? null,
       });
-      if (denial) return { success: false, error: denial };
+      if (denial && !input.delivery) return { success: false, error: denial };
+      beyondGrant = !!denial;
     }
   }
 
@@ -1231,6 +1245,8 @@ export async function sendExternalMessage(
     held = held ?? limitHold;
     const gateResult = await gateMessagingSend({
       ...input,
+      // An AI post asks as the agent that wrote it.
+      agentUserId: input.agentUserId ?? input.delivery?.agentUserId ?? null,
       guidance,
       // A held send is filed, never dispatched (it would fail): a `run` the
       // gate would allow becomes a review, like every other mustPropose.
@@ -1373,8 +1389,21 @@ export async function sendExternalMessage(
           id: msgId,
           channelId,
           userId,
-          role: MessageRole.USER,
-          authorType: MessageAuthorType.HUMAN,
+          // Who WROTE it: an AI post says so, whoever approved it.
+          ...(input.delivery
+            ? {
+                role: MessageRole.ASSISTANT,
+                authorType: MessageAuthorType.AI_AGENT,
+                metadata: {
+                  proactiveAi: true,
+                  deliveryPostId: input.delivery.postId,
+                  agentUserId: input.delivery.agentUserId,
+                } as (typeof messages.$inferInsert)["metadata"],
+              }
+            : {
+                role: MessageRole.USER,
+                authorType: MessageAuthorType.HUMAN,
+              }),
           messageCategory: MessageCategory.CHAT,
           content: body,
           hash: msgHash,
@@ -1415,7 +1444,11 @@ export async function sendExternalMessage(
       correlationId,
       target: threadId,
       status: "sent",
-      data: { accountId, messageId: messageId ?? null },
+      data: {
+        accountId,
+        messageId: messageId ?? null,
+        ...(input.delivery ? { deliveryPostId: input.delivery.postId } : {}),
+      },
     });
   } catch (err) {
     logger.error(
@@ -1428,6 +1461,18 @@ export async function sendExternalMessage(
       },
       "recordExternalAction failed after a completed sendMessage — audit row missing, send was NOT retried"
     );
+  }
+
+  if (input.delivery) {
+    // Lazy: it reads this module's constants and files through the gate.
+    const { noticeFirstOutsidePost } =
+      await import("../services/delivery-settings.js");
+    await noticeFirstOutsidePost({
+      workspaceId: input.delivery.workspaceId,
+      provider: provider ?? "messaging",
+      channelRef: threadId,
+      content: body,
+    });
   }
 
   return { success: true, messageId, correlationId };
@@ -2013,6 +2058,7 @@ async function gateMessagingSend(
         ...(input.intentRequest ? { intentRequest: input.intentRequest } : {}),
         ...(input.subject ? { subject: input.subject } : {}),
         ...(input.guidance ? { guidance: input.guidance } : {}),
+        ...(input.delivery ? { delivery: input.delivery } : {}),
         ...(input.held ? { held: input.held } : {}),
         capabilityKind: "tool",
         capabilityId,

@@ -330,6 +330,13 @@ export function applyTextEdits(
  * the field is pinned here. Nothing a reviser legitimately expresses requires
  * changing it: it is stamped once, by the door that created the proposal.
  */
+/** The requests that decide where a space's AI posts go. */
+const DELIVERY_REQUEST = "workspace.update:delivery";
+const DELIVERY_OPERATIONS: ReadonlySet<unknown> = new Set([
+  "set_delivery_preferences",
+  "allow_delivery_target",
+]);
+
 /**
  * Fields a revise may not change for ONE proposal type (on top of
  * `PROTECTED_ENVELOPE_FIELDS`). A `messaging.external.send` is a message to
@@ -349,6 +356,7 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "provider",
     "platform",
     "threadId",
+    "delivery",
   ],
   // `webhook/inbound_source.connect` (decision abaaa696): the card's request
   // (which source, which host project, which variables), the preview the
@@ -397,6 +405,20 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   "personality.create": ["slug", "scope"],
   "personality.update": ["id", "slug", "scope", "__before"],
   "personality.archive": ["id", "slug", "scope", "__before"],
+  // Which change of a space a request is: a revise never turns one into
+  // another (its card would still describe the first).
+  "workspace.update": ["operation"],
+  "workspaces.update": ["operation"],
+  // Where a space's AI posts go (`services/delivery-settings.ts`): the outside
+  // channel and the sentence that names it ARE what the person approves.
+  [DELIVERY_REQUEST]: [
+    "id",
+    "operation",
+    "target",
+    "deliveryPreferences",
+    "summary",
+    "_summary",
+  ],
 };
 
 /**
@@ -443,6 +465,14 @@ export function typeProtectedKey(
 ): string | undefined {
   if (!proposalType) return undefined;
   if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
+  // Filed flat or with its change under `data`: the operation says which.
+  const inner = (envelope.data ?? {}) as Record<string, unknown>;
+  if (
+    DELIVERY_OPERATIONS.has(inner.operation) ||
+    DELIVERY_OPERATIONS.has(envelope.operation)
+  ) {
+    return DELIVERY_REQUEST;
+  }
   const qualified =
     typeof envelope.targetType === "string"
       ? `${envelope.targetType}.${proposalType}`
@@ -468,6 +498,12 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
   "personality.archive":
     "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
+  "workspace.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  "workspaces.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  [DELIVERY_REQUEST]:
+    "it names the outside channel the person approves. Withdraw it and ask for the other one.",
 };
 
 /**
