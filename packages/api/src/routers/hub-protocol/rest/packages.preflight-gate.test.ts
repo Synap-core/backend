@@ -39,6 +39,10 @@ vi.mock("../../../services/template-apply-finisher.js", () => ({
   })),
 }));
 
+const refused = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock("../../../services/automations/refused-in-package.js", () => ({
+  automationsRefusedLines: async () => refused.lines,
+}));
 vi.mock("../../../services/preflight-compose-target.js", () => ({
   resolvePreflightComposeTarget: (...a: unknown[]) => mockComposeTarget(...a),
 }));
@@ -362,6 +366,17 @@ describe("POST /packages/{preflight,apply} — a body the schema refuses", () =>
     expect(mockPreflight).toHaveBeenCalledTimes(1);
   });
 
+  it("/packages/preflight: lists the automations the install will refuse", async () => {
+    mockComposeTarget.mockResolvedValue(undefined);
+    mockPreflight.mockResolvedValue(okReport);
+    refused.lines = ['Automation "Chase" will not be added: why'];
+    const res = await post("/packages/preflight", contentOsLike(10));
+    refused.lines = [];
+    expect(await res.json()).toMatchObject({
+      notAdded: ['Automation "Chase" will not be added: why'],
+    });
+  });
+
   it("an unreadable JSON body is a 400, not a 500", async () => {
     const res = await buildApp().request("/packages/apply", {
       method: "POST",
@@ -410,6 +425,31 @@ describe("POST /packages/preflight — an app holding package.install", () => {
     expect(json).not.toHaveProperty("dataChanges");
     // Nothing of the pod was read for it.
     expect(mockComposeTarget).not.toHaveBeenCalled();
+    expect(mockPreflight).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /packages/preflight — a body that only names a template", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const preflight = (slug: string) =>
+    buildApp().request("/packages/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _meta: { slug } }),
+    });
+
+  it("previews the catalog's definition, not an empty space", async () => {
+    mockPreflight.mockResolvedValue(okReport);
+    await preflight("creator-pack");
+    expect(mockPreflight.mock.calls[0]![0].definition).toMatchObject({
+      workspaceName: "Creator pack",
+      profiles: catalogPack.profiles,
+    });
+  });
+
+  it("a template this pod cannot get previews nothing", async () => {
+    const res = await preflight("not-in-any-catalog");
+    expect([404, 503]).toContain(res.status);
     expect(mockPreflight).not.toHaveBeenCalled();
   });
 });
