@@ -1371,6 +1371,44 @@ describe("an open goal's counts are measured again, and only a change is written
     });
   });
 
+  it("counted by an approval while the hourly round counts it: one new grade and one notice, both ways", async () => {
+    const w = await work((t) => [noneOverdue(t)]);
+    const invoice = await record(w.projectId, B, "sent");
+    await evaluate(w);
+    const both = () => {
+      h.whileCounting = () => recheckGoal(w.trackId);
+      return recheck();
+    };
+    await q(`update entities set status = 'overdue' where id = $1`, [invoice]);
+    expect(await both()).toEqual({ checked: 1, changed: 0, failed: 0 });
+    expect(await verdicts(w)).toEqual(["pass", "fail"]);
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]).toMatchObject({
+      data: { lines: "“No invoice is overdue”: now 1; the bar is at most 0." },
+    });
+    await q(`update entities set status = 'paid' where id = $1`, [invoice]);
+    expect(await both()).toEqual({ checked: 1, changed: 0, failed: 0 });
+    expect(await verdicts(w)).toEqual(["pass", "fail", "pass"]);
+    expect(h.notices).toHaveLength(1);
+  });
+
+  it("a newer count on a run whose check names no goal does not hold the next ones back", async () => {
+    const w = await work((t) => [atLeastPaid(t, 1)]);
+    const invoice = await record(w.projectId, B, "sent");
+    await evaluate(w);
+    const plain = atLeastPaid(null, 1);
+    const run = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, track_id, status, goal, criteria, expected_outputs, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'active', 'work', $6::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [run, OWNER, A, w.projectId, w.trackId, JSON.stringify([plain])]
+    );
+    await oldGrade({ sessionId: run, userId: OWNER }, plain, "fail", 0);
+    await q(`update entities set status = 'paid' where id = $1`, [invoice]);
+    expect(await recheck()).toEqual({ checked: 1, changed: 1, failed: 0 });
+    expect(await verdicts(w)).toEqual(["fail", "pass"]);
+  });
+
   it("a capped tick goes on where the last one stopped", async () => {
     const goals = [
       await work((t) => [noneOverdue(t)]),
