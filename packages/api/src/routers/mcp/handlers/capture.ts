@@ -1085,7 +1085,11 @@ const captureHandler = async (
     });
     if (graphResult instanceof FencedPlanStepError)
       return toolError(
-        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} ${
+          graphResult.limitedToSpaces
+            ? "Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others."
+            : "Drop that step, or ask the person to allow it for this key."
+        }`
       );
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did

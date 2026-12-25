@@ -311,6 +311,7 @@ export const readHandlers = {
       userId,
       agentUserId,
       sources: capped.sources,
+      answered: Boolean(capped.answer),
     });
     const startBlock = couldStart ? { couldStart } : {};
 

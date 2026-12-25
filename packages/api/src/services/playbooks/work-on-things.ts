@@ -9,11 +9,7 @@
  * ONE rule, on what a playbook DECLARES, never on words:
  *   - it is made for the record's kind or one of its roles
  *     (`subjectProfile.profileSlug`), and its filter passes;
- *   - its STATE fits (`playbookFitsState`): the status it names as its moment
- *     (an activator's `status`) is the record's; or its stages carry that
- *     status, or start after it; one that names no status fits any open
- *     record. A finished record is offered only the playbook that names that
- *     finished status.
+ *   - its STATE fits (`record-state.ts`, the one rule for every offer);
  *   - someone starts it: one that only runs by itself is not offered.
  * When nothing fits the records themselves, the records ONE relation away are
  * asked the same (a message is sent to a person, who is a lead in outreach).
@@ -21,30 +17,13 @@
  * Read through the floors of the doors that call it: the playbooks a key may
  * use (`readStartables`), the records and relations they may see.
  */
-import {
-  and,
-  db,
-  desc,
-  inArray,
-  isNull,
-  loadFacetRowsBatch,
-  or,
-  ProfileResolutionService,
-} from "@synap/database";
-import { entities, profiles, relations } from "@synap/database/schema";
-import { AccessContext, scopedDb } from "../../access/index.js";
-import type { Playbook } from "@synap/database/schema";
-import {
-  readPlaybookParams,
-  stageForSubjectStatus,
-  stageOnApproved,
-  stagesMapSubjectStatus,
-} from "@synap/playbooks";
 import { createLogger } from "@synap-core/core";
-import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
-import { getUserMemberWorkspaceIds } from "../../routers/hub-protocol/rest/_shared.js";
-import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
+import { and, db, desc, inArray, or } from "@synap/database";
+import { relations, type Playbook } from "@synap/database/schema";
+import { readPlaybookParams } from "@synap/playbooks";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
+import { playbookFitsState, readRecordFaces } from "./record-state.js";
 import { START_RULE, STARTABLES_UNREAD } from "./start-rule.js";
 import { readStartables, startableLine } from "./startable.js";
 import { evaluateSubjectFilter } from "./subject-filter.js";
@@ -54,51 +33,6 @@ export const WORK_LISTED = 3;
 /** Records read, and named per playbook. */
 const THINGS_READ = 50;
 const SUBJECTS_NAMED = 10;
-
-/** The options of a lifecycle, in order, as the rule reads them. */
-export interface StateOptions {
-  options: ReadonlyArray<{ key: string; category?: string | null }>;
-}
-
-const CLOSED: ReadonlySet<string> = new Set(TERMINAL_LIFECYCLE_CATEGORIES);
-
-/**
- * How well a playbook fits a status: 3 its declared moment, 2 its stages
- * carry the record on from here, 1 it names no status, 0 not now. PURE.
- */
-export function playbookFitsState(
-  playbook: Pick<Playbook, "subjectProfile" | "stages">,
-  status: string | null,
-  lifecycle: StateOptions | undefined
-): 0 | 1 | 2 | 3 {
-  const moments = readPlaybookProcess(
-    playbook.subjectProfile
-  ).activators.flatMap((a) => a.status ?? []);
-  if (status !== null && moments.includes(status)) return 3;
-
-  const options = lifecycle?.options ?? [];
-  const at = options.findIndex((o) => o.key === status);
-  if (at >= 0 && CLOSED.has(options[at]!.category ?? "")) return 0;
-
-  const stages: unknown[] = Array.isArray(playbook.stages)
-    ? playbook.stages
-    : [];
-  if (stagesMapSubjectStatus(stages)) {
-    if (status !== null && stageForSubjectStatus(stages, status) !== null)
-      return 2;
-    const first = options.findIndex((o) =>
-      stages.some(
-        (s) =>
-          (s as { subjectStatus?: unknown } | null)?.subjectStatus === o.key ||
-          stageOnApproved(s) === o.key
-      )
-    );
-    // Not started yet: no status, or one that comes before its first stage.
-    return status === null || (at >= 0 && first > at) ? 2 : 0;
-  }
-  // It names its moment, and this is not it.
-  return moments.length > 0 ? 0 : 1;
-}
 
 export interface WorkRow {
   name: string;
@@ -130,14 +64,6 @@ const NOTE_WRITTEN =
 
 const logger = createLogger({ module: "work-on-things" });
 
-/** One record as one kind or role it is, with that one's own fields. */
-interface Face {
-  id: string;
-  slug: string;
-  properties: Record<string, unknown>;
-  status: string | null;
-}
-
 interface Pooled {
   playbook: Playbook;
   slug: string;
@@ -157,72 +83,13 @@ async function fitting(
   ids: readonly string[],
   pool: readonly Pooled[]
 ): Promise<Found[]> {
-  const access = scopedDb(AccessContext.agent({ userId }));
-  const rows = await db
-    .select({
-      id: entities.id,
-      slug: entities.type,
-      properties: entities.properties,
-    })
-    .from(entities)
-    .where(
-      and(
-        inArray(entities.id, [...ids]),
-        isNull(entities.deletedAt),
-        access.predicate(entities)
-      )
-    );
-  if (rows.length === 0) return [];
-  const facets = await loadFacetRowsBatch(
-    db,
-    rows.map((r) => r.id),
-    {
-      userId,
-      allowedWorkspaceIds: spacesWithinRequestGrant(
-        await getUserMemberWorkspaceIds(userId)
-      ),
-    }
-  );
-  const faces: Face[] = rows.flatMap((row) => [
-    {
-      id: row.id,
-      slug: row.slug,
-      properties: (row.properties ?? {}) as Record<string, unknown>,
-      status: null,
-    },
-    ...(facets.get(row.id) ?? []).map((f) => ({
-      id: row.id,
-      slug: f.slug,
-      properties: f.properties,
-      status: f.status,
-    })),
-  ]);
-  const slugs = new Set(faces.map((f) => f.slug));
-  const made = pool.filter((c) => slugs.has(c.slug));
-  if (made.length === 0) return [];
-
-  const kinds = await db
-    .select({ id: profiles.id, slug: profiles.slug })
-    .from(profiles)
-    .where(inArray(profiles.slug, [...new Set(made.map((c) => c.slug))]));
-  const lifecycles = await new ProfileResolutionService(
-    db
-  ).getEffectiveLifecycles(kinds.map((k) => k.id));
-  const lifecycleOf = (slug: string) =>
-    kinds
-      .filter((k) => k.slug === slug)
-      .map((k) => lifecycles.get(k.id))
-      .find((l) => l !== undefined);
-
-  return made.flatMap(({ playbook, slug, filter }) => {
-    const lifecycle = lifecycleOf(slug);
+  const faces = await readRecordFaces(userId, ids);
+  return pool.flatMap(({ playbook, slug, filter }) => {
     const fits = faces.flatMap((face) => {
       if (face.slug !== slug) return [];
       if (evaluateSubjectFilter(filter, face.properties) === "fail") return [];
-      const value = lifecycle && face.properties[lifecycle.propertySlug];
-      const status = typeof value === "string" ? value : face.status;
-      const fit = playbookFitsState(playbook, status, lifecycle);
-      return fit > 0 ? [{ id: face.id, status, fit }] : [];
+      const fit = playbookFitsState(playbook, face);
+      return fit > 0 ? [{ id: face.id, status: face.status, fit }] : [];
     });
     if (fits.length === 0) return [];
     const fit = Math.max(...fits.map((f) => f.fit));
@@ -235,7 +102,7 @@ async function fitting(
  * itself? One whose every activator is in `run` mode is the pod's own work:
  * named, it answers nobody's "do this".
  */
-function startedByHand(p: Playbook): boolean {
+export function startedByHand(p: Playbook): boolean {
   const { activators } = readPlaybookProcess(p.subjectProfile);
   return activators.length === 0 || activators.some((a) => a.mode !== "run");
 }

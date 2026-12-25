@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   startables: null as unknown,
   work: undefined as unknown,
   asked: [] as unknown[],
+  unfit: new Set<string>(),
 }));
 
 vi.mock("../../../services/playbooks/startable.js", async (importOriginal) => ({
@@ -28,6 +29,10 @@ vi.mock("../../../services/playbooks/work-on-things.js", () => ({
   },
 }));
 
+vi.mock("../../../services/playbooks/record-state.js", () => ({
+  unfitForRecord: async () => h.unfit,
+}));
+
 import { askCouldStart } from "./ask-could-start.js";
 
 const template = (id: string, name: string, scope: string | null) => ({
@@ -41,13 +46,14 @@ const template = (id: string, name: string, scope: string | null) => ({
 });
 const goal = template("g1", "Sign the first clients", "project");
 const lead = template("w1", "Qualify a lead", null);
-const ask = (query: string, sources: unknown[] = []) =>
-  askCouldStart({ query, userId: "u", sources: sources as never });
+const ask = (query: string, sources: unknown[] = [], answered = false) =>
+  askCouldStart({ query, userId: "u", sources: sources as never, answered });
 
 beforeEach(() => {
   h.startables = { goals: [goal], work: [lead] };
   h.work = undefined;
   h.asked = [];
+  h.unfit = new Set();
 });
 
 describe("askCouldStart", () => {
@@ -66,15 +72,26 @@ describe("askCouldStart", () => {
     expect(said).not.toHaveProperty("onTheseRecords");
   });
 
-  it("records found: the playbooks made for them, whatever the words", async () => {
+  it("a record the question names: the playbooks made for it", async () => {
     h.work = { note: "n", playbooks: [{ name: "Qualify a lead" }] };
-    const said = await ask("vaut le coup", [
+    const said = await ask("Brumelle, vaut le coup", [
       { substrate: "semantic", id: "e1", title: "Brumelle" },
-      { substrate: "procedural", id: "k1", title: "A runbook" },
+      { substrate: "procedural", id: "k1", title: "Brumelle runbook" },
+      // Found by the search, not what the question is about.
+      { substrate: "semantic", id: "e2", title: "Rivemont Conseil" },
     ]);
     expect(said).toEqual({ onTheseRecords: h.work });
     // Only records are read, never a runbook's id.
     expect(h.asked).toEqual([["e1"]]);
+  });
+
+  it("words that name a playbook the found record is past: not offered", async () => {
+    const paid = [{ substrate: "semantic", id: "e1", title: "Brumelle" }];
+    expect((await ask("qualify the lead Brumelle", paid))?.fits).toHaveLength(
+      1
+    );
+    h.unfit = new Set(["w1"]);
+    expect(await ask("qualify the lead Brumelle", paid)).toBeUndefined();
   });
 
   it("nothing found: the goal templates by name", async () => {
@@ -87,11 +104,17 @@ describe("askCouldStart", () => {
   });
 
   it("a plain question with an answer is left alone", async () => {
-    expect(
-      await ask("who runs purchasing", [
-        { substrate: "semantic", id: "e2", title: "Paul Revel" },
-      ])
-    ).toBeUndefined();
+    const found = [{ substrate: "semantic", id: "e2", title: "Paul Revel" }];
+    expect(await ask("who runs purchasing", found, true)).toBeUndefined();
+  });
+
+  it("found records nobody asked about never replace the list of names", async () => {
+    h.work = { note: "n", playbooks: [{ name: "Qualify a lead" }] };
+    const found = [{ substrate: "semantic", id: "e2", title: "Paul Revel" }];
+    expect(await ask("trouver des prospects", found)).toMatchObject({
+      goals: ["Sign the first clients"],
+      work: ["Qualify a lead"],
+    });
   });
 
   it("no playbook access: no hint. A failed read is said, never 'none fits'", async () => {

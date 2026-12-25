@@ -53,7 +53,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database";
-import { playbookFitsState, workOnThings } from "./work-on-things.js";
+import { workOnThings } from "./work-on-things.js";
 
 const ME = "user-me";
 const OTHER = "user-other";
@@ -304,32 +304,5 @@ describe("a failed read", () => {
     } finally {
       await h.client!.exec(`alter table gone rename to entity_facets`);
     }
-  });
-});
-
-describe("playbookFitsState", () => {
-  const staged = {
-    subjectProfile: { profileSlug: "lead" },
-    stages: [{ key: "a", name: "A", subjectStatus: "researching" }],
-  } as never;
-  const at = (status: string | null) =>
-    playbookFitsState(staged, status, LEAD_STATES);
-  it("before or in its stages fits; past them or finished does not", () => {
-    expect([null, "new", "researching"].map(at)).toEqual([2, 2, 2]);
-    expect(["outreach", "converted"].map(at)).toEqual([0, 0]);
-  });
-
-  it("a finished status fits only the playbook that names it", () => {
-    const names = {
-      subjectProfile: {
-        profileSlug: "lead",
-        activators: [
-          { on: "enters_status", mode: "propose", status: "converted" },
-        ],
-      },
-      stages: [],
-    } as never;
-    expect(playbookFitsState(names, "converted", LEAD_STATES)).toBe(3);
-    expect(playbookFitsState(names, "new", LEAD_STATES)).toBe(0);
   });
 });

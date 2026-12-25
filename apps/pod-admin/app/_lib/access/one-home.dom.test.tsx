@@ -346,6 +346,13 @@ describe("the Keys drawer", () => {
     expect(button(/^Change$/)).toBeUndefined();
   });
 
+  it("keeps the key prefix behind Details", async () => {
+    open("person", "Ada");
+    expect(body()).not.toContain("synap_user");
+    await press(button(/Details/));
+    expect(body()).toContain("synap_user");
+  });
+
   it("a person's own key keeps Change", () => {
     open("person", "Ada");
     expect(button(/^Change$/)).toBeTruthy();

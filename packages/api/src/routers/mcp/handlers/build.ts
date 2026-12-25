@@ -422,6 +422,8 @@ async function alsoStartable(p: {
   agentUserId?: string | null;
   /** The ranked rows the reply already carries. */
   ranked: ReadonlyArray<{ id: string }>;
+  /** The record asked about: what does not fit its state is not listed. */
+  entityId?: string;
 }) {
   const { readStartables, startableLine, startableRow } =
     await import("../../../services/playbooks/startable.js");
@@ -437,7 +439,16 @@ async function alsoStartable(p: {
   const rest = (rows: typeof found.goals) =>
     rows.filter((r) => !p.ranked.some((m) => m.id === r.id));
   const goals = rest(found.goals);
-  const work = rest(found.work);
+  const unfit = p.entityId
+    ? await (
+        await import("../../../services/playbooks/record-state.js")
+      ).unfitForRecord({
+        userId: p.userId,
+        entityId: p.entityId,
+        offered: found.work,
+      })
+    : new Set<string>();
+  const work = rest(found.work).filter((w) => !unfit.has(w.id));
   if (goals.length + work.length === 0) return undefined;
   const listedGoals = goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
     ...startableRow(g),
@@ -1146,6 +1157,7 @@ export const buildHandlers = {
           userId,
           agentUserId,
           ranked: result,
+          ...(args.entityId?.trim() ? { entityId: args.entityId } : {}),
         })
       : undefined;
     // Only reshape in the AMBIGUOUS case (auto-picked among several member

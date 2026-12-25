@@ -8,7 +8,8 @@
  *   - the words name a template (THE ranker's own floor);
  *   - a playbook is made for a record it found, in the state that is in
  *     (`work-on-things.ts`: "Is Brumelle worth it?" on a new lead);
- *   - nothing was found at all: the goal templates and playbooks, by name.
+ *   - nothing found is clearly about the question, and it got no answer: the
+ *     goal templates and playbooks, by name.
  * A failed read is said as such and never costs the answer.
  */
 import { createLogger } from "@synap-core/core";
@@ -27,6 +28,8 @@ import {
   START_RULE,
   STARTABLES_UNREAD,
 } from "../../../services/playbooks/start-rule.js";
+import { unfitForRecord } from "../../../services/playbooks/record-state.js";
+import { tokenize } from "../../../services/routing/suggest-routes.js";
 
 const FITS_LISTED = 5;
 const GOALS_NAMED = 24;
@@ -45,11 +48,21 @@ const HOW_TO = `The person wants something done or true, not only an answer? One
 
 const logger = createLogger({ module: "ask-could-start" });
 
+/** At least half of the words of the record's title are in the question. */
+function clearlyAbout(query: string, title: string): boolean {
+  const asked = tokenize(query);
+  const words = [...tokenize(title).keys()];
+  const shared = words.filter((w) => asked.has(w)).length;
+  return shared > 0 && shared * 2 >= words.length;
+}
+
 export async function askCouldStart(p: {
   query: string;
   userId: string;
   agentUserId?: string | null;
   sources: ReadonlyArray<{ substrate: string; id: string; title: string }>;
+  /** The pod composed an answer. */
+  answered?: boolean;
 }): Promise<AskCouldStart | typeof STARTABLES_UNREAD | undefined> {
   try {
     const found = await readStartables(p);
@@ -58,15 +71,28 @@ export async function askCouldStart(p: {
     const byId = new Map(all.map((t) => [t.id, t]));
     const ids = matchStartables(all, p.query).map((t) => t.id);
 
-    // The records it found, and the playbooks made for them in their state:
-    // from what a playbook declares, whatever the words were.
+    // Only records the question is clearly about: a search always finds
+    // something, and a playbook for a record nobody asked about sent an agent
+    // away from the list it needed.
+    const about = p.sources.filter(
+      (s) => s.substrate === "semantic" && clearlyAbout(p.query, s.title)
+    );
+    // Not in the state that record is in: not offered, by words either.
+    const unfit = about[0]
+      ? await unfitForRecord({
+          userId: p.userId,
+          entityId: about[0].id,
+          offered: found.work,
+        })
+      : new Set<string>();
     const work = await workOnThings({
       userId: p.userId,
       agentUserId: p.agentUserId ?? null,
-      ids: p.sources.filter((s) => s.substrate === "semantic").map((s) => s.id),
+      ids: about.map((s) => s.id),
     });
 
     const fits = [...new Set(ids)]
+      .filter((id) => !unfit.has(id))
       .map((id) => byId.get(id))
       .filter((t) => t !== undefined)
       .slice(0, FITS_LISTED);
@@ -84,7 +110,9 @@ export async function askCouldStart(p: {
       };
     }
     if (work) return { onTheseRecords: work };
-    if (p.sources.length > 0 || all.length === 0) return undefined;
+    // Every name, when nothing found is clearly about the question and it got
+    // no answer.
+    if (about.length > 0 || p.answered || all.length === 0) return undefined;
     return {
       howTo: HOW_TO,
       goals: found.goals.slice(0, GOALS_NAMED).map((g) => g.name),

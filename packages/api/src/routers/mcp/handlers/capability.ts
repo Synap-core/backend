@@ -9,6 +9,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { canRead, userPrincipal } from "../../../access/door.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -47,6 +48,17 @@ import {
   CAPABILITIES_PAGE_DEFAULT,
 } from "./shared.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
+import {
+  playbooksUsingTool,
+  toolsFound,
+  toolsNamed,
+} from "../../../services/playbooks/playbooks-using-tool.js";
+
+/** `playbooksUsingThis` on a reply about a tool; absent when there is none. */
+async function usingThis(p: Parameters<typeof playbooksUsingTool>[0]) {
+  const using = await playbooksUsingTool(p);
+  return using ? { playbooksUsingThis: using } : {};
+}
 
 export const capabilityHandlers = {
   // Governed FIELD retirement — the same door as capability verb
@@ -377,7 +389,7 @@ export const capabilityHandlers = {
     });
   },
   synap_list_capabilities: async (ctx) => {
-    const { toolName, args, userId, apiKeyScopes } = ctx;
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // OPTIONAL — absent means the POD lens, which is what "what can this pod
     // do?" almost always means. It is a LENS here, never an authorization: no
@@ -423,6 +435,7 @@ export const capabilityHandlers = {
         intent
       );
       return ok({
+        ...(await usingThis({ userId, agentUserId, tools: [intent] })),
         intent: args.intent,
         matches,
         // Empty is a real answer, not silence — say so, the same way the
@@ -651,6 +664,13 @@ export const capabilityHandlers = {
       }));
 
     return ok({
+      ...(query
+        ? await usingThis({
+            userId,
+            agentUserId,
+            tools: toolsNamed(query, capabilities),
+          })
+        : {}),
       integrations: sections.integrations,
       skills: sections.skills,
       commands: sections.commands,
@@ -744,6 +764,19 @@ export const capabilityHandlers = {
       sessionId: sessionId ?? null,
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
+    // Named beside the outcome, never in its way: the playbooks this tool is a
+    // step of, for a run that follows none.
+    const { entityId, to } = (args.parameters ?? {}) as Record<string, unknown>;
+    const record = [entityId, to].find(
+      (v): v is string => z.string().uuid().safeParse(v).success
+    );
+    const using = await usingThis({
+      userId,
+      agentUserId,
+      tools: args.verbId ? [args.verbId] : [],
+      ...(record ? { entityId: record } : {}),
+      sessionId,
+    });
     // Surface the same discriminated outcome the hub door returns, in a shape
     // the agent reads naturally (proposed is NOT an error). A `kind:"error"`
     // (the verb ran and its handler failed) surfaces as an error to the agent —
@@ -755,6 +788,7 @@ export const capabilityHandlers = {
       // needs a reconnect — the same signal the Hub door surfaces on its 424.
       return ok({
         error: outcome.message,
+        ...using,
         ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
         ...(outcome.providerRef ? { providerRef: outcome.providerRef } : {}),
         // A rate limit's time to try again, a provider setup's own link:
@@ -780,7 +814,7 @@ export const capabilityHandlers = {
         ...(outcome.enable ? { enable: outcome.enable } : {}),
       });
     }
-    return ok(outcome);
+    return ok({ ...outcome, ...using });
   },
   synap_create_verb: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, sessionId } =
@@ -1287,6 +1321,13 @@ export const capabilityHandlers = {
         error: `Forbidden: no access to workspace ${found.forbidden}`,
       });
     }
-    return ok(found.result);
+    return ok({
+      ...(await usingThis({
+        userId,
+        agentUserId,
+        tools: toolsFound(found.result.capabilities?.matches ?? []),
+      })),
+      ...found.result,
+    });
   },
 } satisfies McpHandlerMap;

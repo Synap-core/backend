@@ -26,7 +26,8 @@ import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import {
   useConsoleLocale,
   useT,
@@ -121,8 +122,8 @@ function useCrumbs(last?: string) {
   const { space, backHref } = useSpace();
   return [
     space
-      ? { label: navLabel("spaces"), href: navHref("spaces") }
-      : { label: navLabel("marketplace"), href: navHref("marketplace") },
+      ? { label: navWord("spaces"), href: navHref("spaces") }
+      : { label: navWord("marketplace"), href: navHref("marketplace") },
     {
       label: space ? t("review.trail.space") : t("review.trail"),
       href: backHref,
