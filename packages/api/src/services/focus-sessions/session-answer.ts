@@ -259,6 +259,8 @@ export interface OpenQuestion {
   confirmationId: string | null;
   /** The ask version the card shows (`roomPost.askVersion`; absent = 1). */
   askVersion: number;
+  /** The session holding its slot, when not the room's (`roomPost.askSessionId`). */
+  askSessionId?: string;
   timestamp: Date;
 }
 
@@ -317,6 +319,7 @@ export async function findOpenQuestion(
       slotLabel: meta.slotLabel ?? null,
       confirmationId: meta.confirmationId ?? null,
       askVersion: meta.askVersion ?? 1,
+      ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
       timestamp: row.timestamp,
     };
   }
@@ -1186,12 +1189,27 @@ export async function recordOwnerRoomReply(p: {
   wake: boolean;
 }): Promise<OwnerRoomReplyResult> {
   try {
-    const session = await resolveRoomSession(p.channelId);
+    const roomSession = await resolveRoomSession(p.channelId);
+    const question = await findOpenQuestion(p.channelId);
+    // A question asked outside its session's room is answered on THAT session,
+    // by a key that may answer its asks.
+    let session: { id: string; userId: string } | null = roomSession;
+    if (question?.askSessionId) {
+      const [held] = await db
+        .select({ id: focusSessions.id, userId: focusSessions.userId })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, question.askSessionId))
+        .limit(1);
+      const denied = held
+        ? await grantWriteDenial(await answerGrantWrite(held.id))
+        : null;
+      if (held && !denied) session = held;
+      else if (!roomSession) return { status: "no_session" };
+    }
     if (!session) return { status: "no_session" };
     // v1: the OWNER only — see the module docblock (open AI-principal decision).
     if (session.userId !== p.userId) return { status: "not_owner" };
 
-    const question = await findOpenQuestion(p.channelId);
     // A redelivery of a refused reply: the card may show the new version by
     // now, which these words never saw.
     if (await wasRefusedAsRevised(p.channelId, p.messageId)) {
