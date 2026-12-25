@@ -276,6 +276,7 @@ import { grantDenialCodeMiddleware } from "../_middleware/grant-denial-code.js";
 import { registerCaptureRoutes } from "./capture.js";
 import { registerProjectsRoutes } from "./projects.js";
 import { registerTracksRoutes } from "./tracks.js";
+import { getObjectGraph } from "../../../services/object-graph/graph-service.js";
 import { createProjectGoverned } from "../../../services/projects/create-project.js";
 import {
   resolveTrackFiling,
@@ -1351,6 +1352,16 @@ describe("a plan that names an existing goal asks what the key may read, as the 
       }
     );
   });
+
+  it.each(GRANTS)(
+    "the graph of a goal names it to the same keys: %s",
+    async (_key, grant, allowed) => {
+      const read = () => getObjectGraph(OWNER, "track", GOAL_BRAND);
+      const graph = await (grant ? runWithGrant(grant, read) : read());
+      expect(graph.object.name === "A goal").toBe(allowed);
+      expect(graph.found).toBe(allowed);
+    }
+  );
 
   it("one that reads the goals of a project names those", async () => {
     const grant = GRANTS.at(-1)![1];
