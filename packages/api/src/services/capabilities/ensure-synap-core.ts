@@ -38,6 +38,7 @@
  * intentionally NON-FATAL: with no owner yet it is skipped with a log line.
  */
 
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
   db,
@@ -1951,7 +1952,8 @@ export async function removedBuiltInTools(): Promise<string[]> {
 /**
  * Put ONE removed built-in tool back, switched on. `false` = it was not
  * removed. Under the seed's lock (`seed-for-owner.ts`), so no start runs
- * beside it. A seed that fails leaves the tool removed, and throws.
+ * beside it. A seed that fails leaves the tool removed, and throws; one that
+ * is back but could not be switched on throws too, and says that.
  */
 export async function putBackBuiltInTool(name: string): Promise<boolean> {
   return withAdvisoryLock("synap:seed", "for-owner", async () => {
@@ -1976,11 +1978,22 @@ export async function putBackBuiltInTool(name: string): Promise<boolean> {
             eq(skills.name, name),
             eq(skills.approved, false)
           )
-        );
+        )
+        .catch((err: unknown) => {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `The built-in tool "${name}" is back, but not switched on. Switch it on from its page.`,
+            cause: err,
+          });
+        });
       return true;
     }
     await db.transaction((tx) => noteBuiltInRemoved(tx, name));
-    throw new Error(`The built-in tool "${name}" could not be put back.`);
+    // Not a server fault's code: a person would read a masked sentence.
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `The built-in tool "${name}" could not be put back. It is still removed.`,
+    });
   });
 }
 

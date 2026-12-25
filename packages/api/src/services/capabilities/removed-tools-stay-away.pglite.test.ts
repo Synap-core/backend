@@ -367,7 +367,10 @@ describe("the built-in tools a person switched off or removed", () => {
       try {
         await expect(
           as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" })
-        ).rejects.toThrow(/could not be put back/);
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: expect.stringContaining("could not be put back"),
+        });
       } finally {
         await q(`drop trigger stops on skills`);
       }
@@ -378,14 +381,23 @@ describe("the built-in tools a person switched off or removed", () => {
 
     it("a seed that made it and could not switch it on is never answered as done", async () => {
       await remove("entity.query");
-      await failing("before update on skills", "new.approved");
+      // Its own switch alone: the seed also writes the tools that are on.
+      await failing(
+        "before update on skills",
+        "new.name = 'entity.query' and new.approved"
+      );
       try {
         await expect(
           as(PERSON).capabilities.putBackBuiltIn({ name: "entity.query" })
-        ).rejects.toThrow();
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: expect.stringContaining("is back, but not switched on"),
+        });
       } finally {
         await q(`drop trigger stops on skills`);
       }
+      expect(await approved("entity.query")).toBe(false);
+      await start();
       expect(await approved("entity.query")).toBe(false);
     });
 
