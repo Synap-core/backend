@@ -24,6 +24,11 @@ export const en = {
   /** The same, when what the run checked is not known or not shown. */
   "goal.criterion.claim.otherCheckUnknown":
     "Passed another check than the one asked here.",
+  /** A yes stands, and the last count could not be made: the viewer's own yes, or someone's. The reason follows a colon. */
+  "goal.criterion.uncounted.yours":
+    "You accepted this; it could not be counted on {day}",
+  "goal.criterion.uncounted.accepted":
+    "Accepted; it could not be counted on {day}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -33,6 +38,10 @@ export const fr: Catalog<typeof en> = {
     "A réussi « {checked} », mais ce critère demande « {asked} ». N'acceptez que s'il y répond aussi.",
   "goal.criterion.claim.otherCheckUnknown":
     "Une autre vérification que celle demandée ici a réussi.",
+  "goal.criterion.uncounted.yours":
+    "Vous l'avez accepté ; il n'a pas pu être compté le {day}",
+  "goal.criterion.uncounted.accepted":
+    "Accepté ; il n'a pas pu être compté le {day}",
 };
 
 /** The goal model's catalogs, for a surface that composes its own translator. */

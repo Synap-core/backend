@@ -933,3 +933,41 @@ describe("verdicts", () => {
     expect(v.refusal).toMatch(/agent/i);
   });
 });
+
+describe("a yes that stands over a count that could not be made", () => {
+  const rowFor = (
+    userId: string,
+    reason: string | null,
+    locale: "en" | "fr" = "en"
+  ) =>
+    goalCriterionRows(
+      goal({
+        criteria: [
+          crit("paid", "met", {
+            acceptance: {
+              decision: "accepted",
+              by: JUDGE,
+              at: NOW.toISOString(),
+            },
+            uncounted: { at: "2026-10-25T12:00:00.000Z", reason },
+          }),
+          crit("other", "met"),
+        ],
+      }),
+      person(userId),
+      locale
+    );
+
+  it("says it to who accepted it, to others, and without a reason that is withheld", () => {
+    expect(rowFor(JUDGE, "Records not visible")[0]!.uncounted).toMatch(
+      /^You accepted this; it could not be counted on .*25.*: Records not visible$/
+    );
+    expect(rowFor(OWNER, null)[0]!.uncounted).toMatch(
+      /^Accepted; it could not be counted on .*25.*\.$/
+    );
+    expect(rowFor(JUDGE, null, "fr")[0]!.uncounted).toMatch(
+      /^Vous l'avez accepté/
+    );
+    expect(rowFor(JUDGE, "x")[1]!.uncounted).toBeNull();
+  });
+});

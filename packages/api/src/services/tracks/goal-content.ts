@@ -976,6 +976,7 @@ export async function loadTrackGoalFacts(
       allStates.flatMap((st) => [
         ...(st.claim ? [st.claim.sessionId] : []),
         ...(st.currentValueSessionId ? [st.currentValueSessionId] : []),
+        ...(st.uncounted ? [st.uncounted.sessionId] : []),
       ])
     ),
   ];
@@ -1065,15 +1066,23 @@ export async function loadTrackGoalFacts(
         const valueShown =
           s.currentValueSessionId === null ||
           shownRuns.has(s.currentValueSessionId);
+        // Why a count could not be made is the run's content too.
+        const whyShown =
+          !s.uncounted?.note || shownRuns.has(s.uncounted.sessionId);
         return {
           ...c,
           mark: s.mark,
           acceptanceState: s.acceptanceState,
           meaning: s.meaning,
           currentValue: valueShown ? s.currentValue : null,
+          uncounted: s.uncounted && {
+            at: s.uncounted.at,
+            reason: whyShown ? s.uncounted.note : null,
+          },
           claim: s.claim ? claimView(s.claim) : null,
           evidenceWithheld:
             !valueShown ||
+            !whyShown ||
             (s.claim !== null && !shownRuns.has(s.claim.sessionId)),
           servedBy: servedOf.get(`${track.id}:${c.key}`) ?? [],
         };

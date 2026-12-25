@@ -3110,6 +3110,16 @@ export interface GoalCriterionView {
 	meaning: CriterionCheckMeaning;
 	currentValue: string | null;
 	/**
+	 * Accepted by a person, and the last count after that could not be made:
+	 * said beside the mark, so the yes hides nothing. `reason: null` = none
+	 * given, or withheld as the run's content (`evidenceWithheld`). `null` or
+	 * absent: nothing to say.
+	 */
+	uncounted?: {
+		at: string;
+		reason: string | null;
+	} | null;
+	/**
 	 * Who claimed it, in which run, what backs it — the current passing
 	 * evaluation (`null` when none: never claimed, or accepted from an outside
 	 * decision with no run). `undefined` never: a write's fallback reads `null`.
