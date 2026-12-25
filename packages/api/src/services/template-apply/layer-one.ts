@@ -444,8 +444,15 @@ export async function applyLayerOne(
       }).catch(async (err: unknown) => {
         // A build that stopped half way left a space: its retry must know what
         // it was given too.
-        const left = await findTarget().catch(() => null);
-        if (left?.found) await keepGiven(left.workspaceId, ownVersion);
+        try {
+          const left = await findTarget();
+          if (left.found) await keepGiven(left.workspaceId, ownVersion);
+        } catch (lookupErr) {
+          logger.warn(
+            { err: lookupErr, packageSlug },
+            "template apply: a build stopped, and what it was given could not be recorded"
+          );
+        }
         throw err;
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
