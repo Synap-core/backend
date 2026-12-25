@@ -938,10 +938,10 @@ async function writeSubjectStatusValue(input: {
       return fromMove(move, proc.statusProperty, value);
     }
 
-    const current = (subject.properties as Record<string, unknown> | null)?.[
+    const written = (subject.properties as Record<string, unknown> | null)?.[
       proc.statusProperty
     ];
-    if (current === value) return { status: "skipped", reason: "already_set" };
+    if (written === value) return { status: "skipped", reason: "already_set" };
 
     // THE status door (work model L2) when the playbook's statusProperty IS
     // the subject kind's declared lifecycle: compare-and-set, the lifecycle
