@@ -98,7 +98,7 @@ describe("the built-in rules", () => {
       ],
       [
         CRITERIA_UNMET_REACTION_ID,
-        "A session that ends with required criteria unmet tells you",
+        "A session that ends or stops on unmet criteria tells you",
         50,
       ],
       [
@@ -252,17 +252,20 @@ describe("the built-in rules", () => {
       (r) => r.id === CRITERIA_UNMET_REACTION_ID
     )!;
     expect(told).toMatchObject({
-      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      when: { subjectType: "focus_session", to: ["closed", "failed", "stale"] },
       via: { link: "subject" },
       do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     });
-    const move = (to: string, category: "done" | "lost") => ({
+    const move = (to: string, category: "done" | "lost" | "paused") => ({
       subjectType: "focus_session" as const,
       to,
       category,
     });
     expect(reactionMatches(told, move("closed", "done"))).toBe(true);
     expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    // A session that goes quiet on a spent check has no card (472bad3b).
+    expect(reactionMatches(told, move("stale", "paused"))).toBe(true);
+    expect(reactionMatches(told, move("paused", "paused"))).toBe(false);
     expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 

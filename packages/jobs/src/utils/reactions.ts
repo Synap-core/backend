@@ -444,7 +444,7 @@ export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 
-/** Pod rule: an ended session with required criteria unmet tells its owner. */
+/** Pod rule: a session ended (or stopped) on unmet criteria tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
 

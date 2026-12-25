@@ -648,6 +648,8 @@ describe("session evaluations", () => {
     expect(last.evaluations).toContainEqual(
       expect.objectContaining({ criterionKey: "typecheck", verdict: "fail" })
     );
+    // What the owner's grade control reads.
+    expect(last.spent).toEqual(["typecheck"]);
     // Still the agent's work: nothing owed by the person.
     expect((await sessionRow(id)).expected_outputs).toHaveLength(0);
     // …and the room says so, as the pod, once (on the spending attempt).

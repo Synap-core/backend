@@ -139,8 +139,8 @@ export interface NotificationDef {
    * This is not `groupBy`. `groupBy` is DISPLAY collapsing — N rows exist and
    * the bell stacks them, which is fine for a bell and wrong for a phone: N
    * rows means N pushes. A type that can be emitted repeatedly for the same
-   * subject (a second criterion escalating in the same session, a redelivered
-   * close event) needs the row itself not to be written a second time.
+   * subject (a session that stops, then closes, on the same unmet criterion; a
+   * redelivered close event) needs the row itself not to be written a second time.
    *
    * Opt-IN on purpose. Applying a window to every type would silently swallow
    * `proposal.created`, which groups by AGENT and legitimately fires once per
@@ -232,9 +232,9 @@ export type NotificationNeedsYouRole =
  * session per six hours.
  *
  * Six hours, not "forever": a redelivered event, a retried evaluation pass, and
- * a second criterion escalating in the same run all land inside one working
+ * a second ask in the same run all land inside one working
  * block and are one piece of news ("this session needs you"). A session that
- * escalates again TOMORROW is genuinely news again, and a permanent key would
+ * asks again TOMORROW is genuinely news again, and a permanent key would
  * silence it forever with nothing to say so. Six hours is the smallest window
  * that covers a working block without making that claim.
  */
@@ -2270,8 +2270,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     /**
      * A session closed with required criteria still unmet. Producer: the
      * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
-     * effect), on the session's move into closed or failed; its words are
-     * `session-criteria-unmet-notice.ts`.
+     * effect), on the session's move into closed or failed, and into stale
+     * when a check the AI failed twice is what is left (decision 472bad3b);
+     * its words are `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an
@@ -2291,9 +2292,12 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Closed with criteria unmet",
     icon: "flag",
     priority: "normal",
-    titleTemplate: "Closed and flagged: {{sessionTitle}}",
+    // ICU: `status` picks the title's word, `stale` = it stopped, not closed.
+    messageSyntax: "icu",
+    titleTemplate:
+      "{status, select, stale {Stopped and flagged} other {Closed and flagged}}: {sessionTitle}",
     bodyTemplate:
-      "{{statusLabel}} with {{unmetSummary}} — open the session to decide what to do.",
+      "{statusLabel} with {unmetSummary} — open the session to decide what to do.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",

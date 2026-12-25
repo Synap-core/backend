@@ -897,11 +897,13 @@ export async function heldByCheckGate(
 
 /**
  * The RESUME half of a `check` stage gate (services/playbooks/stage-gate.ts):
- * a session paused by a check gate goes back to `active` once every required
+ * a session paused by a check gate (or gone stale in that pause: it keeps the
+ * gate's hold, and is what the owner opens from the notice) goes back to
+ * `active` once every required
  * outcome of the stage it left is met (`checkGateFailing`). Called after every
  * evaluation and every human grade, and by the step rule when an outcome
  * settles (W6) — re-running the check IS the resume, no proposal involved.
- * Guarded on `status = 'paused'` AND the gate's own hold being the current one
+ * Guarded on `paused` / `stale` AND the gate's own hold being the current one
  * ({@link heldByCheckGate}), so a session paused for another reason is never
  * resumed by it, even with a stale `checkGate` record. Resuming writes the judged
  * stage's `onApproved`, then the gated stage's `subjectStatus` (the pass the
@@ -923,7 +925,7 @@ export async function resumeCheckGateIfMet(params: {
   ] as { fromStage?: unknown; stageKey?: unknown } | undefined;
   if (
     !session ||
-    session.status !== "paused" ||
+    (session.status !== "paused" && session.status !== "stale") ||
     typeof gate?.fromStage !== "string" ||
     typeof gate.stageKey !== "string" ||
     !(await heldByCheckGate(session.id, gate.stageKey))
@@ -956,7 +958,7 @@ export async function resumeCheckGateIfMet(params: {
   // The check gate's own release: the system's move.
   const { rows: resumed } = await setSessionStatus(db, {
     sessionId: session.id,
-    from: "paused",
+    from: ["paused", "stale"],
     to: "active",
     actor: { kind: "system", userId: params.userId },
     reason: "Its check gate now passes.",
@@ -966,6 +968,10 @@ export async function resumeCheckGateIfMet(params: {
     },
   });
   if (resumed.length === 0) return false;
+  if (session.status === "stale") {
+    const { reviveStaleRuns } = await import("../revive-stale-session.js");
+    await reviveStaleRuns(session.id);
+  }
   // The gate PASSED: the stage it judged (`fromStage`) reached its
   // `onApproved`, then the gated stage's `subjectStatus` is written now — the
   // advance door held both while the check failed (decision D2). Only while

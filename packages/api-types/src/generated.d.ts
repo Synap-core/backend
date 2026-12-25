@@ -4153,7 +4153,7 @@ export interface OutcomeCriterion {
 export type SessionInputNeed = 
 /** A playbook param value (`PARAM_SLOT_KIND`). */
 "param"
-/** A pass/fail grade on an escalated criterion (`CRITERION_SLOT_KIND`). */
+/** A pass/fail grade on a criterion (`CRITERION_SLOT_KIND`). */
  | "grade"
 /** A blocker class (`BLOCKED_REASONS`: decision, credential, …). */
  | (string & {});
@@ -30888,6 +30888,11 @@ export interface SessionEvaluationSummary {
 	/** The CURRENT row per criterion (human wins), for criteria still declared. */
 	evaluations: SessionEvaluationRow[];
 	verdict: SessionVerdict;
+	/**
+	 * Keys of the criteria whose automatic checks are spent without a pass and
+	 * that no person graded: the owner's grade is what still moves them.
+	 */
+	spent: string[];
 }
 export type PlaybookScope = "project" | "session";
 declare const TEMPLATE_OPT_OUT: "pass templateId: null";
@@ -32388,6 +32393,8 @@ export interface PacketEvaluationItem {
 	attempt: number;
 	rationale: string | null;
 	createdAt: string;
+	/** Its automatic checks are spent: only the owner's grade still moves it. */
+	checksSpent?: true;
 }
 /** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
 export type PacketCheckJobsSection = PacketDevboxJobsSection;

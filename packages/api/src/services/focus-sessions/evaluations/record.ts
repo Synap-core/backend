@@ -791,6 +791,33 @@ export interface SessionEvaluationSummary {
   /** The CURRENT row per criterion (human wins), for criteria still declared. */
   evaluations: SessionEvaluationRow[];
   verdict: SessionVerdict;
+  /**
+   * Keys of the criteria whose automatic checks are spent without a pass and
+   * that no person graded: the owner's grade is what still moves them.
+   */
+  spent: string[];
+}
+
+/** {@link SessionEvaluationSummary.spent}: `criterionAttempts`' own bound. */
+function spentCriteria(
+  criteria: readonly SessionCriterion[],
+  rows: readonly SessionEvaluationRow[],
+  current: readonly SessionEvaluationRow[]
+): string[] {
+  const latest = new Map(current.map((r) => [r.criterionKey, r]));
+  return criteria
+    .filter((c) => {
+      const now = latest.get(c.key);
+      return (
+        c.check.kind !== "human" &&
+        !!now &&
+        now.verdict !== "pass" &&
+        now.evaluatorKind !== "human" &&
+        criterionAttempts(rows.filter((r) => r.criterionKey === c.key))
+          .spentBy !== null
+      );
+    })
+    .map((c) => c.key);
 }
 
 /** Pure: project a session's criteria + all its rows into the read shape. */
@@ -807,6 +834,7 @@ export function summarizeEvaluations(
     criteria,
     evaluations,
     verdict: computeSessionVerdict(criteria, evaluations),
+    spent: spentCriteria(criteria, rows, evaluations),
   };
 }
 

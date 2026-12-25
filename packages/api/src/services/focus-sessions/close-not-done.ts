@@ -47,7 +47,6 @@
 import {
   checkedOutputKeys,
   deriveSlotKeys,
-  isCheckTheAgentKeeps,
   isDeliverableOutstanding,
 } from "@synap-core/types/units";
 import {
@@ -274,8 +273,6 @@ export function openRequiredWork(args: {
     const label = typeof s.label === "string" && s.label ? s.label : key;
     if (!key && !label) return;
     if (!isDeliverableOutstanding(s)) return;
-    // A failed check's old slot: its criterion is listed above.
-    if (isCheckTheAgentKeeps(s)) return;
     // Owed by the person: holds an agent's close (founder, 29 Oct), the
     // person-owned slot an outcome-with-`verify` folds into included.
     if (s.owner === "human") {

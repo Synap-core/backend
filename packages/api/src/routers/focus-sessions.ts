@@ -2165,8 +2165,8 @@ export const focusSessionsRouter = router({
 
   /**
    * The OWNER's verdict on one criterion — final, and it overrides every
-   * evidence / capability / judge row. Discharges the criterion's escalation
-   * slot when one was filed, and resumes a check-gated pause it clears.
+   * evidence / capability / judge row. Discharges the criterion's grade slot
+   * when it has one, and resumes a check-gated pause it clears.
    */
   grade: protectedProcedure
     .input(

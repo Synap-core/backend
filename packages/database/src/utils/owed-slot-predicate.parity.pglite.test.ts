@@ -270,7 +270,7 @@ afterAll(async () => {
 
 describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
   it("non-vacuity: the table holds both answers and the clause set is real", async () => {
-    expect(OWED_SLOT_CLAUSES.length).toBe(5);
+    expect(OWED_SLOT_CLAUSES.length).toBe(6);
     const answers = ROWS.map(
       (r) => deliverableOwedBy(r.slot as never) === "you"
     );

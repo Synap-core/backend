@@ -1223,6 +1223,8 @@ export interface PacketEvaluationItem {
   attempt: number;
   rationale: string | null;
   createdAt: string;
+  /** Its automatic checks are spent: only the owner's grade still moves it. */
+  checksSpent?: true;
 }
 
 type SessionRow = typeof focusSessions.$inferSelect;
@@ -3823,6 +3825,9 @@ export async function projectContinuationPacket(
           attempt: e.attempt,
           rationale: e.rationale,
           createdAt: e.createdAt.toISOString(),
+          ...(summary.spent.includes(e.criterionKey)
+            ? { checksSpent: true as const }
+            : {}),
         })),
       }))
       .catch(

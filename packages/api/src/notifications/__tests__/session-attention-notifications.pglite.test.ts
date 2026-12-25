@@ -128,6 +128,8 @@ import {
   notificationPreferences,
   users,
   sessionRunners,
+  db,
+  setSessionStatus,
 } from "@synap/database";
 import { recordSessionEvaluation } from "../../services/focus-sessions/evaluations/record.js";
 import { sessionEvaluationHandlers } from "../../routers/mcp/handlers/session-evaluation.js";
@@ -354,6 +356,63 @@ describe("session attention notifications", () => {
     expect(rows[0]!.expected_outputs).toEqual([]);
   });
 
+  // ── …and nobody is left to move it (finding cffc7667) ────────────────────
+
+  /** The reaper's own move, through the one session status write. */
+  async function goStale(sessionId: string) {
+    const { transitions } = await setSessionStatus(db, {
+      sessionId,
+      from: ["active", "paused"],
+      to: "stale",
+      actor: { kind: "system" },
+      reason: "No activity for 24 hours.",
+      defaultHold: { on: "nobody", reason: "No activity for 24 hours." },
+    });
+    expect(transitions).toHaveLength(1);
+    await handleReactions({ transitionId: transitions[0]!.transitionId });
+  }
+
+  it("a session that goes stale on a check failed twice tells its owner once, naming the check", async () => {
+    const id = await seed({ title: "Ship the parser" });
+    await exhaust(id, "typecheck");
+    await goStale(id);
+    const rows = await notifs();
+    expect(rows.map((r) => r.type)).toEqual([CRITERIA_UNMET_NOTIFICATION_TYPE]);
+    expect(rows[0]!.title).toBe("Stopped and flagged: Ship the parser");
+    // Only the spent one: the other the agent can still check.
+    expect(rows[0]!.body).toContain(
+      "1 required criterion not met: “Typecheck passes”"
+    );
+    expect(rows[0]!.body).not.toMatch(/[{}]/);
+    expect(rows[0]!.source_id).toBe(id);
+    expect(h.pushes).toHaveLength(1);
+  });
+
+  it("CONTROL: a stale session whose agent can still check, or whose owner graded it, says nothing", async () => {
+    const open = await seed();
+    await recordSessionEvaluation({
+      sessionId: open,
+      userId: USER,
+      agentUserId: AGENT,
+      criterionKey: "typecheck",
+      verdict: "fail",
+      evaluatorKind: "evidence",
+    });
+    await goStale(open);
+    const graded = await seed();
+    await exhaust(graded, "typecheck");
+    await recordSessionEvaluation({
+      sessionId: graded,
+      userId: USER,
+      criterionKey: "typecheck",
+      verdict: "fail",
+      evaluatorKind: "human",
+    });
+    await goStale(graded);
+    expect(await notifs()).toEqual([]);
+    expect(h.pushes).toHaveLength(0);
+  });
+
   // ── Close with required criteria unmet ────────────────────────────────────
 
   it("close: a session closing with a required criterion unmet notifies once, and pushes", async () => {
@@ -377,7 +436,9 @@ describe("session attention notifications", () => {
     const row = rows[0]!;
     expect(row.title).toBe("Closed and flagged: Ship the parser");
     // `unmetSummary` inflects; `statusLabel` comes from the vocabulary door.
-    expect(row.body).toContain("1 required criterion not met");
+    expect(row.body).toContain(
+      "1 required criterion not met: “Typecheck passes”"
+    );
     expect(row.body).not.toContain("{{");
     expect(row.source_type).toBe("session");
     expect(row.source_id).toBe(id);
@@ -396,7 +457,9 @@ describe("session attention notifications", () => {
 
     const rows = await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.body).toContain("2 required criteria not met");
+    expect(rows[0]!.body).toContain(
+      "2 required criteria not met: “Typecheck passes” and 1 more"
+    );
     expect(rows[0]!.body).not.toContain("criterion not met");
   });
 

@@ -66,10 +66,16 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     // door's event. The notice re-derives the verdict from the session's
     // rows (api `session-criteria-unmet-notice.ts`) and says nothing when
     // every required criterion is met; `cancelled` is not in WHEN on
-    // purpose (cancelling ends the obligation).
+    // purpose (cancelling ends the obligation). `stale` too (decision
+    // 472bad3b): a failed check has no card, so a session that goes quiet on
+    // one would wait, then be cancelled, with nobody told. The notice speaks
+    // on `stale` only for a check whose tries are spent.
     id: "builtin:ended-with-criteria-unmet-told",
-    title: "A session that ends with required criteria unmet tells you",
-    when: { subjectType: "focus_session", to: ENDED_NOT_CANCELLED },
+    title: "A session that ends or stops on unmet criteria tells you",
+    when: {
+      subjectType: "focus_session",
+      to: [...ENDED_NOT_CANCELLED, "stale"],
+    },
     via: { link: "subject" },
     do: { effect: "notify", notification: "session.closed.criteria_unmet" },
     order: 50,

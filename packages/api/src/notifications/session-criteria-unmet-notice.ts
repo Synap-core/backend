@@ -16,6 +16,12 @@
  * landing between the close and the rule must not be announced as unmet. The
  * row is the one authority.
  *
+ * STALE SPEAKS ONLY FOR A SPENT CHECK (decision 472bad3b, 24 Dec 2026). A
+ * check the AI failed twice is never a card, so a session that goes quiet on
+ * one (its agent gone, or its run held at a check gate) has nobody left to
+ * move it: its owner is told when the reaper finds it quiet. A stale session
+ * whose agent can still check stays silent, as before.
+ *
  * CANCELLED IS EXEMPT, on purpose (and not in the rule's WHEN). `closed` and
  * `failed` are a session ENDING while its criteria stand — news. `cancelled`
  * is the one exit that ends the obligation (the work was deliberately stopped
@@ -29,6 +35,7 @@
  * `NotificationService.create()` suppresses a redelivered move itself.
  */
 import { db, eq, focusSessions } from "@synap/database";
+import { isCriterionRequired } from "@synap/playbooks";
 import {
   resolveSessionTitle,
   sessionStatusesIn,
@@ -72,13 +79,19 @@ export function criteriaUnmetGroupKey(sessionId: string): string {
  * and not in `@synap-core/types/vocabulary` (which names domain values; see
  * `.claude/rules/vocabulary.md` on what does not belong in it). The word
  * "criterion/criteria" is English inflection, which is exactly why the template
- * cannot do it: `{{…}}` interpolation has no conditionals.
+ * cannot do it: `{{…}}` interpolation has no conditionals. It names the first
+ * one, so the news says what failed.
  */
-export function unmetSummary(requiredUnmet: number): string {
-  return requiredUnmet === 1
-    ? "1 required criterion not met"
-    : `${requiredUnmet} required criteria not met`;
+export function unmetSummary(unmet: readonly string[]): string {
+  const [first = ""] = unmet;
+  const name = `“${first.length > NAMED_MAX ? `${first.slice(0, NAMED_MAX - 1)}…` : first}”`;
+  return unmet.length === 1
+    ? `1 required criterion not met: ${name}`
+    : `${unmet.length} required criteria not met: ${name} and ${unmet.length - 1} more`;
 }
+
+/** Longest criterion statement quoted in the notice. */
+const NAMED_MAX = 80;
 
 /** The notice, built from the session's rows (see the header). */
 export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
@@ -98,12 +111,23 @@ export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
     .from(focusSessions)
     .where(eq(focusSessions.id, target.subjectId))
     .limit(1);
-  if (!session || !FLAGGABLE_TERMINAL_STATUSES.has(session.status)) {
+  const stale = session?.status === "stale";
+  if (!session || !(stale || FLAGGABLE_TERMINAL_STATUSES.has(session.status))) {
     return null;
   }
   // THE DERIVATION, from `session_evaluations`.
-  const { verdict } = await loadSessionEvaluationSummary(session);
-  if (verdict.requiredUnmet === 0) return null;
+  const { criteria, evaluations, spent } =
+    await loadSessionEvaluationSummary(session);
+  const passed = new Set(
+    evaluations.filter((e) => e.verdict === "pass").map((e) => e.criterionKey)
+  );
+  const unmet = criteria.filter(
+    (c) =>
+      isCriterionRequired(c) &&
+      !passed.has(c.key) &&
+      (!stale || spent.includes(c.key))
+  );
+  if (unmet.length === 0) return null;
   return {
     sourceType: "session",
     // The session is the destination — the registry's `navigate-object`
@@ -116,8 +140,10 @@ export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
       // The ONE door for a lifecycle value's human name — never a local
       // map (`.claude/rules/vocabulary.md`).
       statusLabel: resolveStatusLabel(session.status),
-      unmetSummary: unmetSummary(verdict.requiredUnmet),
-      requiredUnmet: verdict.requiredUnmet,
+      // The title's word: a stale session is not closed.
+      status: session.status,
+      unmetSummary: unmetSummary(unmet.map((c) => c.statement)),
+      requiredUnmet: unmet.length,
     },
   };
 };
