@@ -30,15 +30,11 @@ vi.mock("@synap/storage", () => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import {
-  and,
-  eq,
-  focusSessions,
-  SESSION_ROOM_CONTEXT_TYPE,
-} from "@synap/database";
+import { and, eq, focusSessions } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
+import { SESSION_ROOM_CONTEXT_TYPE } from "../../../utils/channel-visibility.js";
 import { otherGradeReaders } from "./grade-readers.js";
 import {
   buildJudgeMaterial,
