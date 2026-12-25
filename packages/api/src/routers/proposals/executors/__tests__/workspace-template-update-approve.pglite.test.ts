@@ -24,7 +24,7 @@
  * with the one rule that matters here: an AGENT's floored write proposes, a
  * person's applies.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -376,6 +376,25 @@ async function playbookNames(ws: string): Promise<string[]> {
   );
   return rows.map((r) => r.name);
 }
+
+// The door asks the live catalog, by name, whether a body is a former version:
+// here it gives what this file's catalog holds, never the real one (some of
+// these slugs are real templates).
+beforeAll(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL | Request) => {
+      const slug = decodeURIComponent(String(url).split("/").pop()!);
+      const version = h.templates.get(slug)?.version;
+      return version
+        ? new Response(JSON.stringify({ package: { version } }))
+        : new Response("not here", { status: 503 });
+    })
+  );
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
