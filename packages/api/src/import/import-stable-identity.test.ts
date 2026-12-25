@@ -772,6 +772,129 @@ describe("settling a run against what the pod holds around its notes", () => {
   });
 });
 
+describe("an older copy of the note is not the record an idea repeats", () => {
+  const NOTE = "00000000-0000-4000-8000-00000000000a";
+  const COPY = "00000000-0000-4000-8000-00000000000b";
+  const note = [
+    "### Other fermions:",
+    "Nature made 2 other set of Fermions, acting like the other 4:",
+    "- Electron < Muon < Tau",
+    "- Down quark < Strange < Bottom",
+    "But the other 2 generations of particles are unstable, and rapidly transform to the first generation. And we don't know why 2nd and 3rd generation exists.",
+    "## Bosons: force => 4",
+    ">Each force as is own boson",
+    "- Photons, responsible of electromagnetism",
+    "- Gluon, responsible of the strong force",
+  ].join("\n");
+  // An earlier import's rewording of the whole note.
+  const rewording = [
+    "Other fermions: two other generations act like the first four: Electron < Muon < Tau; Down < Strange < Bottom quark. The other 2 generations of particles are unstable and rapidly transform to the first generation. Why the 2nd and 3rd generations exist is unknown, we don't know.",
+    "Bosons: force => 4. Each force has its own boson: Photons (responsible of electromagnetism); Gluon (responsible of the strong force). Nature made 2 other set of Fermions.",
+  ].join("\n");
+  const copy = (kind: string, content: string) => ({
+    id: COPY,
+    kind,
+    title: "Standard Model particles: fermions and bosons overview",
+    properties: {},
+    body: { content },
+  });
+  const run = (profileSlug: string): CompositeProposalOperation[] => [
+    {
+      op: "create_entity",
+      ref: "src0",
+      profileSlug: "note",
+      title: "The standard model",
+      content: note,
+      existingEntityId: NOTE,
+    },
+    {
+      op: "create_entity",
+      ref: "e0",
+      profileSlug,
+      title: "Heavier generations decay into the first one",
+      content:
+        "But the other 2 generations of particles are unstable, and rapidly transform to the first generation.",
+    },
+    {
+      op: "create_entity",
+      ref: "p0",
+      profileSlug: "person",
+      title: "Paul Dirac",
+    },
+    {
+      op: "create_relation",
+      type: "derived_from",
+      sourceRef: "e0",
+      targetRef: "src0",
+    },
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "e0",
+      targetRef: "p0",
+    },
+  ];
+  const settle = (profileSlug: string, older: ReturnType<typeof copy>) =>
+    settleAgainstPod(
+      run(profileSlug),
+      { drawnBefore: new Map([[NOTE, [older]]]), edges: [] },
+      variantTitleKey
+    );
+
+  it("folds the idea into the note, its links with it", () => {
+    const ops = run("knowledge");
+    const out = settle("knowledge", copy("note", rewording));
+    expect([...out.folded]).toEqual([
+      ["e0", "Heavier generations decay into the first one"],
+    ]);
+    expect(out.linkedRefs.size).toBe(0);
+    expect(out.operations).toEqual([
+      ops[0],
+      ops[2],
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "src0",
+        targetRef: "p0",
+      },
+    ]);
+  });
+
+  it("a note the run holds no row for is named by its pod id", () => {
+    const out = settleAgainstPod(
+      run("knowledge")
+        .slice(1)
+        .map((op) =>
+          op.op === "create_relation" && op.targetRef === "src0"
+            ? { ...op, targetRef: NOTE }
+            : op
+        ),
+      {
+        drawnBefore: new Map([[NOTE, [copy("note", rewording)]]]),
+        edges: [],
+      },
+      variantTitleKey
+    );
+    // No note text in the run, so nothing tells a copy: linked as before.
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+
+  it("an older record about one part of the note is still linked", () => {
+    const part =
+      "The 2nd and 3rd generations of particles are unstable and rapidly transform to the first generation.";
+    const out = settle("knowledge", copy("knowledge", part));
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+
+  it("an act keeps its link to the older record", () => {
+    const out = settle("task", copy("note", rewording));
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+});
+
 describe("mentionExisting", () => {
   const RECORD = "bf2676ea-f05e-4349-80db-c0ba344e323d";
   const NOTE_ID = "c0a02a1b-8bc6-499f-9cd4-abe7154d775f";
