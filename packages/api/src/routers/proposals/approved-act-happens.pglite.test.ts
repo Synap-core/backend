@@ -112,9 +112,10 @@ import { entitiesRouter } from "../entities.js";
 import { proposalsRouter } from "../proposals.js";
 import { relationsRouter } from "../relations.js";
 
-const [OWNER, ADMIN, EDITOR, VIEWER, MAKER] = Array.from({ length: 5 }, () =>
-  randomUUID()
-) as [string, string, string, string, string];
+const [OWNER, ADMIN, EDITOR, EDITOR_2, VIEWER, MAKER] = Array.from(
+  { length: 6 },
+  () => randomUUID()
+) as [string, string, string, string, string, string];
 const [MONEY, OTHER, KIND, LEAD] = Array.from({ length: 4 }, () =>
   randomUUID()
 ) as [string, string, string, string];
@@ -125,7 +126,7 @@ const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const id of [OWNER, ADMIN, EDITOR, VIEWER, MAKER])
+  for (const id of [OWNER, ADMIN, EDITOR, EDITOR_2, VIEWER, MAKER])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `${id}@x.test`]
@@ -141,6 +142,7 @@ beforeAll(async () => {
       [OWNER, "owner"],
       [ADMIN, "admin"],
       [EDITOR, "editor"],
+      [EDITOR_2, "editor"],
       [VIEWER, "viewer"],
       [MAKER, "viewer"],
     ])
@@ -332,6 +334,53 @@ describe("a yes to one's own request", () => {
     await approve(EDITOR, proposalId);
     expect(await ACTS.role!.happened(id)).toBe(true);
   });
+});
+
+it("somebody who asked and left the space since is told no names", async () => {
+  const LEAVER = randomUUID();
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'leaver@x.test', 'human')`,
+    [LEAVER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+    [randomUUID(), MONEY, LEAVER]
+  );
+  const act = ACTS.delete!;
+  const { id, proposalId } = await asked(act, LEAVER);
+  await q(`delete from workspace_members where user_id = $1`, [LEAVER]);
+  const told = await approve(LEAVER, proposalId).then(
+    () => "done",
+    (err: unknown) => String(err)
+  );
+  expect(told).toContain("stays open for somebody who may decide it");
+  expect(told).not.toMatch(/Olive|Ada/);
+  expect(await act.happened(id)).toBe(false);
+  expect(await statusOf(proposalId)).toBe("pending");
+});
+
+it("where any editor may decide, one editor's yes deletes what another asked to delete, never their own", async () => {
+  const act = ACTS.delete!;
+  const theirs = await asked(act, EDITOR, "agent");
+  // By default an editor does not decide.
+  await expect(approve(EDITOR_2, theirs.proposalId)).rejects.toThrow();
+  expect(await act.happened(theirs.id)).toBe(false);
+
+  const policy = (settings: object) =>
+    q(`update workspaces set settings = $2 where id = $1`, [
+      MONEY,
+      JSON.stringify(settings),
+    ]);
+  await policy({ aiGovernance: { proposalApprovalPolicy: "any_editor" } });
+  try {
+    await expect(approve(EDITOR, theirs.proposalId)).rejects.toThrow();
+    expect(await act.happened(theirs.id)).toBe(false);
+    await approve(EDITOR_2, theirs.proposalId);
+    expect(await act.happened(theirs.id)).toBe(true);
+    expect(await statusOf(theirs.proposalId)).toBe("approved");
+  } finally {
+    await policy({});
+  }
 });
 
 describe("a change a viewer asks for", () => {

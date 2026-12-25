@@ -1,3 +1,4 @@
+import { SPACE_MANAGE_ROLES } from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -23,13 +24,14 @@ interface AskedAct {
   proposalType?: string | null;
   workspaceId: string | null;
   agentUserId?: string | null;
+  proposedByUserId?: string | null;
   data: unknown;
 }
 
 /** Did `userId` ask for this, themselves or through their own agent? */
 async function askedBy(proposal: AskedAct, userId: string): Promise<boolean> {
   const data = proposal.data as Record<string, unknown> | null;
-  if (data?.sourceId === userId || data?.proposedByUserId === userId)
+  if (data?.sourceId === userId || proposal.proposedByUserId === userId)
     return true;
   return (
     !!proposal.agentUserId &&
@@ -49,7 +51,7 @@ async function othersWhoDecide(
     .where(
       and(
         eq(workspaceMembers.workspaceId, workspaceId),
-        inArray(workspaceMembers.role, ["owner", "admin"]),
+        inArray(workspaceMembers.role, [...SPACE_MANAGE_ROLES]),
         ne(users.id, userId),
         eq(users.userType, "human")
       )
@@ -97,7 +99,11 @@ export async function runApprovedAct<T>(
   if (!own.allowed && (await askedBy(proposal, userId)))
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `You asked for this yourself, and your role here does not let you do it alone. Nothing was changed: the request stays open for ${await othersWhoDecide(proposal.workspaceId, userId)} to decide.`,
+      // People are named to a member of the space only: whoever asked may
+      // have left it since.
+      message: own.role
+        ? `You asked for this yourself, and your role here does not let you do it alone. Nothing was changed: the request stays open for ${await othersWhoDecide(proposal.workspaceId, userId)} to decide.`
+        : "Nothing was changed: the request stays open for somebody who may decide it.",
     });
 
   const inner = (proposal.data as { data?: { id?: unknown } } | null)?.data;

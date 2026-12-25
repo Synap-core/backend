@@ -87,6 +87,8 @@ type ProposalRow = {
   sessionId: string | null;
   projectId: string | null;
   agentUserId: string | null;
+  /** The person who asked, when a person did. */
+  proposedByUserId?: string | null;
   createdBy?: string | null;
   /** The owner floor (0248) — see `proposals.subjectUserId` in the schema. */
   subjectUserId?: string | null;
