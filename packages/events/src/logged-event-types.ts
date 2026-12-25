@@ -1243,6 +1243,20 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // The same, for a skill opened to every space: who did, and from where.
+  SKILL_REACH_RECORDED: {
+    type: "skill.reach.recorded",
+    label: "Skill reach recorded",
+    domain: "Capabilities",
+    description:
+      "Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it.",
+    subject: { type: "skill", id: "the skill" },
+    payload: P.SkillReachRecordedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   WAIT_SUPERSEDED: {
     type: "wait.superseded",
     label: "Wait superseded",

@@ -51,6 +51,7 @@ import { FilterChip, FilterRow } from "../../../(admin)/components/filter-chip";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
 import { objectViewsT } from "./copy";
+import { connectsLineKey, type ReachSentBy } from "../../knowhow/knowhow-model";
 import { DoorChip } from "../door-chip";
 import { SectionTitle } from "../../../(admin)/components/section-title";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -216,7 +217,7 @@ export interface ReachRowLike {
   demoted?: true;
   notBecause?: "agent-type" | "no-ref";
   draft?: true;
-  sentBy?: "session-start";
+  sentBy?: ReachSentBy;
   editedSinceSent?: true;
   namedAtStart?: true;
   blockedBy?: "skill-off";
@@ -271,7 +272,8 @@ export function reachMarks(r: ReachRowLike): {
  * rule's strength and the personality that loads it, each a door to its page.
  * Read in one space at a time (the Space chip); outside any space only the
  * pod's and its person's reach it. An agent that connects by itself is told
- * once that its rules are sent when it starts work, and when they last were. A failed read says so; a part the pod
+ * once how its rules are sent (when it starts work, with every prompt, at
+ * each run), and when they last were. A failed read says so; a part the pod
  * could not read (`unavailable`) is said, never folded into "none".
  */
 export function AgentKnowsTab({
@@ -357,7 +359,7 @@ export function AgentKnowsTab({
         <>
           {data.agent.delivery === "connects" && (
             <p className="text-[12.5px] text-foreground/70">
-              {t("agent.knows.connects")}
+              {t(connectsLineKey(data.sentBy))}
               {data.lastSentAt &&
                 ` ${tk("reaches.lastSent", { when: formatRelative(data.lastSentAt) })}.`}
             </p>
