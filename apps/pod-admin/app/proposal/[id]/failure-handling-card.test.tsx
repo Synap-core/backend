@@ -282,7 +282,7 @@ describe("a failed request this person may not decide", () => {
     const html = render();
     const seen = text(html);
     expect(seen).toContain("the email is not valid");
-    expect(seen).toContain("Only people in its session can.");
+    expect(seen).toContain("Only people in the job it belongs to can.");
     expect(html.match(/data-cannot-decide/g)).toHaveLength(1);
     expect(html).not.toContain("data-failure-action");
     expect(seen).not.toContain("Needs you: try it again");

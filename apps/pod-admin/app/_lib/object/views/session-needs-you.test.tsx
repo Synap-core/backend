@@ -817,7 +817,7 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
       const seenText = text(render(section));
       expect(seenText).toContain("Approve all 1");
       expect(seenText).toMatch(
-        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in its session can\./
+        /Quarterly budget.*You can’t decide this request\. An admin of Sales who is in the job it belongs to can\./
       );
       // Said of that one alone.
       expect(seenText.match(/can’t decide/g)).toHaveLength(1);

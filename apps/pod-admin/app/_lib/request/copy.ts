@@ -53,11 +53,11 @@ export const en = {
     "You can’t decide this request. An editor of {space} can.",
   // Filed in a session: the role is not enough, they must be in it too.
   "cannotDecide.adminInSession":
-    "You can’t decide this request. An admin of {space} who is in its session can.",
+    "You can’t decide this request. An admin of {space} who is in the job it belongs to can.",
   "cannotDecide.editorInSession":
-    "You can’t decide this request. An editor of {space} who is in its session can.",
+    "You can’t decide this request. An editor of {space} who is in the job it belongs to can.",
   "cannotDecide.session":
-    "You can’t decide this request. Only people in its session can.",
+    "You can’t decide this request. Only people in the job it belongs to can.",
   "cannotDecide.record":
     "You can’t decide this request. It is about something you can’t open.",
   "cannotDecide.notShown":
@@ -222,11 +222,11 @@ export const fr: Catalog<typeof en> = {
   "cannotDecide.editor":
     "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} le peut.",
   "cannotDecide.adminInSession":
-    "Vous ne pouvez pas décider de cette demande. Un admin de {space} présent dans sa session le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un admin de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.editorInSession":
-    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} présent dans sa session le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.session":
-    "Vous ne pouvez pas décider de cette demande. Seules les personnes de sa session le peuvent.",
+    "Vous ne pouvez pas décider de cette demande. Seules les personnes du travail auquel elle appartient le peuvent.",
   "cannotDecide.record":
     "Vous ne pouvez pas décider de cette demande. Elle porte sur quelque chose que vous ne pouvez pas ouvrir.",
   "cannotDecide.notShown":

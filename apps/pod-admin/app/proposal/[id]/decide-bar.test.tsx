@@ -437,19 +437,19 @@ describe("a request this person may not decide: why, in place of every button", 
       "filed in a session, an admin is not enough: in it too",
       "not-authorized: requires admin",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${CANNOT} An admin of Sales who is in its session can.`,
+      `${CANNOT} An admin of Sales who is in the job it belongs to can.`,
     ],
     [
       "filed in a session, an editor is not enough: in it too",
       "not-authorized: requires editor",
       { sessionId: "77777777-7777-4777-8777-777777777777" },
-      `${CANNOT} An editor of Sales who is in its session can.`,
+      `${CANNOT} An editor of Sales who is in the job it belongs to can.`,
     ],
     [
       "only the people of its session",
       "session-only",
       {},
-      `${CANNOT} Only people in its session can.`,
+      `${CANNOT} Only people in the job it belongs to can.`,
     ],
     [
       "a record they cannot open: nobody is promised",
@@ -521,7 +521,10 @@ describe("a request this person may not decide: why, in place of every button", 
   it.each([
     ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
     ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
-    ["session-only", `${NON} Seules les personnes de sa session le peuvent.`],
+    [
+      "session-only",
+      `${NON} Seules les personnes du travail auquel elle appartient le peuvent.`,
+    ],
     [
       "record-only",
       `${NON} Elle porte sur quelque chose que vous ne pouvez pas ouvrir.`,
@@ -538,8 +541,14 @@ describe("a request this person may not decide: why, in place of every button", 
   });
 
   it.each([
-    ["admin", "Un admin de Sales présent dans sa session le peut."],
-    ["editor", "Un éditeur de Sales présent dans sa session le peut."],
+    [
+      "admin",
+      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
+    [
+      "editor",
+      "Un éditeur de Sales qui participe au travail auquel elle appartient le peut.",
+    ],
   ])("speaks French, filed in a session: %s", (role, who) => {
     setAmbientCatalogLocale("fr");
     state.proposal = refused(`not-authorized: requires ${role}`, {

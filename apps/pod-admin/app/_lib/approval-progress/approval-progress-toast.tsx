@@ -243,7 +243,7 @@ export function ResumeButton({
   if (request.isError && !request.data)
     return (
       <div className="flex flex-col gap-1.5">
-        <span data-verdict-unread="" className="text-[12px]">
+        <span data-verdict-unread="" className="type-meta">
           {t("cannotDecide.unread")}
         </span>
         <Button

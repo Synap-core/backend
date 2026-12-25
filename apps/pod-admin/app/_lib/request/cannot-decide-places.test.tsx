@@ -123,7 +123,7 @@ describe("a Review row this person may not decide", () => {
             ...over,
           })
         )
-      ).toContain("An admin of Sales who is in its session can.");
+      ).toContain("An admin of Sales who is in the job it belongs to can.");
   });
 
   it("CONTROL: one they may decide keeps Approve and says none of it", () => {
@@ -175,7 +175,7 @@ describe("Resume, on the toast of a stopped approval", () => {
       data: { viewerCanReview: false, viewerCanReviewReason: "session-only" },
     };
     const html = toast();
-    expect(text(html)).toContain("Only people in its session can.");
+    expect(text(html)).toContain("Only people in the job it belongs to can.");
     expect(html).not.toContain("<button");
   });
 
@@ -186,7 +186,7 @@ describe("Resume, on the toast of a stopped approval", () => {
         data: { viewerCanReview: false, viewerCanReviewReason: "session-only" },
       };
       expect(text(toast())).toContain(
-        "Seules les personnes de sa session le peuvent."
+        "Seules les personnes du travail auquel elle appartient le peuvent."
       );
       read.get = { isError: true };
       expect(text(toast())).toContain("Synap n’a pas pu vérifier");

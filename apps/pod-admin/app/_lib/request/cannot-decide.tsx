@@ -124,7 +124,7 @@ export function CannotDecide({ request }: { request: UndecidableRequest }) {
   return (
     <p
       data-cannot-decide=""
-      className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/80"
+      className="flex items-start gap-2 type-caption leading-relaxed text-foreground/80"
     >
       <Lock
         aria-hidden
