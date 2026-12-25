@@ -11,18 +11,21 @@ import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "owner-seed" });
 
-type Seed = () => Promise<boolean>;
+type Seed = (opts?: { onlyIfNever?: boolean }) => Promise<boolean>;
 let seed: Seed | null = null;
 
 export function provideOwnerSeed(run: Seed): void {
   seed = run;
 }
 
-/** `true` = the built-in tools are all there. Never throws. */
+/**
+ * Seed a pod that never was; on any other, only wait for a seed that runs.
+ * `true` = the built-in tools are all there. Never throws.
+ */
 export async function runOwnerSeed(): Promise<boolean> {
   if (!seed) {
     logger.error("The pod's own seed was not loaded: nothing was seeded");
     return false;
   }
-  return seed();
+  return seed({ onlyIfNever: true });
 }

@@ -17,10 +17,10 @@ describe("the pod's own seed, handed in", () => {
   });
 
   it("loaded: it runs, and its answer is given", async () => {
-    const seed = vi.fn(async () => true);
+    const seed = vi.fn(async (_opts?: { onlyIfNever?: boolean }) => true);
     provideOwnerSeed(seed);
     await expect(runOwnerSeed()).resolves.toBe(true);
-    expect(seed).toHaveBeenCalledTimes(1);
+    expect(seed.mock.calls).toEqual([[{ onlyIfNever: true }]]);
   });
 
   // That the real one is handed in by loading its module, and that an install

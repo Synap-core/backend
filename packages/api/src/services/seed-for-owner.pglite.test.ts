@@ -246,6 +246,32 @@ describe("what a new pod seeds for its owner", () => {
     );
   });
 
+  it("on a pod that was seeded, an install brings back nothing a person took away", async () => {
+    await anOwnerExists();
+    await seedForOwner();
+    await q(`update skills set approved = false where name = 'channel.create'`);
+    await q(`delete from skills where name = 'entity.query'`);
+    const before = await q(
+      `select name, approved from skills where kind = 'builtin' order by name`
+    );
+
+    expect(await install(DIGEST)).toEqual([
+      { name: "Digest", status: "error", message: TOOLS_NOT_READY },
+    ]);
+    expect(await automations()).toEqual([]);
+    expect(
+      await q(
+        `select name, approved from skills where kind = 'builtin' order by name`
+      )
+    ).toEqual(before);
+  });
+
+  it("an install beside a seed that runs waits for it", async () => {
+    await anOwnerExists();
+    const [, said] = await Promise.all([seedForOwner(), install(DIGEST)]);
+    expect(said).toMatchObject([{ name: "Digest", status: "created" }]);
+  });
+
   it("when the seed fails, the install says what it left out; doing it again adds it once, in the template's state", async () => {
     const other = {
       ...DIGEST,
