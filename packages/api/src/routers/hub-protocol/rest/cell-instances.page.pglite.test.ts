@@ -189,7 +189,10 @@ describe("a cell made through the Hub", () => {
       const other = await ask(THEIRS, AGENT);
       expect(other.status, other.said).toBe(404);
       expect(await cells()).toHaveLength(1);
-      expect(await requests()).toEqual([]);
+      // The receipt of the cell that was made; the other one left nothing.
+      expect(await q(`select status from proposals`)).toEqual([
+        { status: "auto_approved" },
+      ]);
     } finally {
       await q(`delete from governance_rules`);
     }
