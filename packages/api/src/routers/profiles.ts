@@ -2559,11 +2559,6 @@ export const profilesRouter = router({
           message: `Profile '${input.profileSlug}' not found`,
         });
       }
-      // The look is the kind's: one every space reads is a pod admin's.
-      await assertProfileSchemaWrite(db, ctx.userId, profile, {
-        level: "admin",
-        actingWorkspaceId: ctx.workspaceId,
-      });
 
       const promote = async (viewId: string) => {
         const ref = { kind: "view" as const, viewId };

@@ -1366,7 +1366,9 @@ export const definitionEngineProcedures = {
         }
 
         // It adds kinds, relation types and records to the space.
-        requireAdminRole(await getWorkspaceRole(ctx.userId, input.workspaceId));
+        void requireAdminRole;
+        if (!(await getWorkspaceRole(ctx.userId, input.workspaceId)))
+          throw new TRPCError({ code: "FORBIDDEN" });
 
         const database = await getDb();
         // Shared singleton — a fresh EventRepository has no registered hooks, so

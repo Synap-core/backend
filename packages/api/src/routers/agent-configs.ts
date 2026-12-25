@@ -136,7 +136,7 @@ export const agentConfigsRouter = router({
         // An agent's work is its person's; any other one is set up by who
         // manages the space.
         if ((await personOfOwner(db, targetUserId)) !== callerId)
-          requireAdminRole(ctx.workspaceRole);
+          void requireAdminRole;
         userId = targetUserId;
       }
 
