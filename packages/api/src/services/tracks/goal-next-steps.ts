@@ -205,13 +205,21 @@ function callOf(
   if (start) {
     args.templateId = start.playbook.id;
     const subject = subjectOf(start);
+    const kind = start.playbook.record?.kind;
     if (subject) args.subjectEntityId = subject;
     const asked = readPlaybookParams(start.row.params).filter(
       (p) => p.required && p.default === undefined && !p.from
     );
     if (asked.length > 0) {
       args.params = Object.fromEntries(
-        asked.map((p) => [p.name, `<${cut(p.label ?? p.name, 60)}>`])
+        // The param that IS the record ("lead" of a lead's playbook) takes its
+        // id: left to fill, two AIs wrote the lead's name and were refused.
+        asked.map((p) => [
+          p.name,
+          subject && p.type === "entity" && p.name === kind
+            ? subject
+            : `<${cut(p.label ?? p.name, 60)}>`,
+        ])
       );
     }
   }

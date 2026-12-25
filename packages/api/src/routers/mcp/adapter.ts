@@ -389,22 +389,6 @@ async function executeToolCall(
     filed?.status === "ok" && filed.topicHint && firstTopicHint(filed.topicHint)
       ? withNote(ambiguityNoted, topicHintNote(filed.topicHint))
       : ambiguityNoted;
-  // A write filed in a run on one record of a goal: the next record, once.
-  // `synap_update_session` says it as `goalNext` when a run hands over.
-  const [filedIn] = filed?.status === "ok" ? filed.filedIn : [];
-  const nextRecord =
-    agentUserId &&
-    filedIn?.kind === "session" &&
-    !handled.isError &&
-    !NAMES_NEXT_ITSELF.has(toolName)
-      ? await (
-          await import("./goal-steps.js")
-        ).nextRecordNote(
-          { userId, agentUserId, apiKeyScopes, keyType, keyWorkspaceId },
-          filedIn.sessionId
-        )
-      : undefined;
-  const guided = nextRecord ? withNote(disclosed, nextRecord) : disclosed;
   // The same fact as data. The Note above stays (clients may read it); this is
   // what a client can branch on — including an explicit `sessionId` that was
   // DROPPED, which the Note never covered. Reads carry no attribution, and
@@ -416,8 +400,8 @@ async function executeToolCall(
   const attributed =
     attribution &&
     attributionCarriesNews(attribution, resolution?.session?.sessionId)
-      ? withSessionAttribution(guided, attribution)
-      : guided;
+      ? withSessionAttribution(disclosed, attribution)
+      : disclosed;
   // An AGENT is told which of its proposals were decided since its last call
   // (approved / rejected / approval_failed + reason, ≤3 per reply) — otherwise
   // it can only learn it by polling get_proposal (ticket 437d7370). A call with
@@ -564,13 +548,6 @@ function withSessionDisclosure(
 }
 
 /** Appends one text Note to a tool result without disturbing its payload. */
-/** Doors whose own reply names the goal's next step. */
-const NAMES_NEXT_ITSELF: ReadonlySet<string> = new Set([
-  "synap_start_session",
-  "synap_update_session",
-  "synap_complete_session",
-]);
-
 function withNote(result: CallToolResult, note: string): CallToolResult {
   return {
     ...result,
