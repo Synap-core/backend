@@ -60,7 +60,12 @@ export const AuthStatusSchema = z
         scopes: z.array(
           z.object({
             permissions: z.array(z.string()),
-            workspaceIds: z.array(z.string()).nullable(),
+            workspaceIds: z
+              .array(z.string())
+              .nullable()
+              .describe(
+                'The spaces the scope is limited to (null = not limited). Exactly `["00000000-0000-0000-0000-000000000000"]` is the pod place: an app\'s writes at the rows in no space.'
+              ),
             projectIds: z.array(z.string()).nullable(),
             entityIds: z.array(z.string()).nullable(),
           })

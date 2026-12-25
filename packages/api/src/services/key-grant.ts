@@ -31,6 +31,7 @@ import {
 } from "@synap/database";
 import { apiKeys, grants as grantRows, users } from "@synap/database/schema";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import {
   GRANT_PRESETS,
   holderOfGrant,
@@ -38,6 +39,7 @@ import {
   MAX_GRANT_PERMISSIONS,
   meetScope,
   NO_SPACE_ID,
+  NO_SPACE_PLACE,
   parsePlace,
   PlaceError,
   pinningWithin,
@@ -211,6 +213,12 @@ const countOf = (ids: readonly string[], one: string, many: string) =>
     ? `no ${one}`
     : `${ids.length} ${ids.length === 1 ? one : many} (${listIds(ids)})`;
 
+/** The pod place after "limited to", in this phrasing's English. */
+function podPlaceLimit(): string {
+  const label = resolvePlaceLabel(NO_SPACE_PLACE, undefined, "en");
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
 /**
  * What bounds a key that is NOT full access, as a phrase that reads after
  * "this key is": "limited to 1 space (<id>)", "not granted `*` (it allows:
@@ -226,7 +234,10 @@ export function describeGrantLimit(grant: KeyGrant): string {
     .filter((s) => s.permissions.length > 0)
     .map((s) => {
       const limits: string[] = [];
-      if (s.workspaceIds)
+      // The pod place's reserved id is no space (decision 097415a5).
+      if (s.workspaceIds?.length === 1 && s.workspaceIds[0] === NO_SPACE_ID)
+        limits.push(podPlaceLimit());
+      else if (s.workspaceIds)
         limits.push(countOf(s.workspaceIds, "space", "spaces"));
       if (s.projectIds)
         limits.push(countOf(s.projectIds, "project", "projects"));
@@ -519,6 +530,16 @@ export function scopesWithinLive(
     for (const l of live) {
       const met = meetScope(w, l);
       if (!met) continue;
+      // The pod place (decision 097415a5) is an app's alone: a key cut down
+      // to an app's live grants (an AI it connects, a hosted agent) never
+      // inherits it unless it was asked for it, and never with a pin.
+      if (
+        met.workspaceIds?.includes(NO_SPACE_ID) &&
+        (!w.workspaceIds?.includes(NO_SPACE_ID) ||
+          met.projectIds != null ||
+          met.entityIds != null)
+      )
+        continue;
       out.push({
         permissions: met.permissions,
         ...(met.workspaceIds ? { workspaceIds: met.workspaceIds } : {}),
