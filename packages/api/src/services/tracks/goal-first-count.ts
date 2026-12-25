@@ -68,15 +68,10 @@ export function resetGoalFirstCountForTests(): void {
   after = null;
 }
 
-interface UngradedCheck extends MeasuredGrade {
-  /** When the goal began, in ms. */
-  goalBegan: number | string;
-}
-
 /** By goal, after `after`; a goal's checks are never split over two ticks. */
 async function ungradedChecks(
   limit: number
-): Promise<{ checks: UngradedCheck[]; more: boolean }> {
+): Promise<{ checks: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
   const result: unknown = await db.execute(drizzleSql`
     SELECT * FROM (
@@ -123,7 +118,7 @@ async function ungradedChecks(
   // `execute` resolves to the rows (postgres-js) or to `{ rows }` (pglite).
   const rows = (
     Array.isArray(result) ? result : (result as { rows: unknown[] }).rows
-  ) as UngradedCheck[];
+  ) as MeasuredGrade[];
   const last = rows.at(-1)?.trackId;
   const whole = rows.filter((r) => r.trackId !== last);
   const more = rows.length === limit;
@@ -153,7 +148,7 @@ export async function countUngradedChecks(
     if (metByNothing(g)) continue;
     checked++;
     try {
-      const now = await countSinceGoalBegan(g, new Date(Number(g.goalBegan)));
+      const now = await countSinceGoalBegan(g);
       if (!now || !("passed" in now) || !now.passed) continue;
       const day = todayInTimeZone(
         await personTimeZone(await getDb(), g.userId)

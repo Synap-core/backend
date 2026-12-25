@@ -1365,12 +1365,24 @@ describe("a check a run carries and nobody graded is counted by the pod", () => 
         [id, randomUUID(), ago(days)]
       );
 
-    it("two paid by hand since, one of them 40 days ago: met", async () => {
+    it("two paid by hand since, one of them 40 days ago: met, and it stays so; one moved back: it falls, told once", async () => {
       const w = await goal();
-      await paidOn(w, 40);
+      const first = await paidOn(w, 40);
       await paidOn(w, 1);
-      await hour();
-      expect(await verdictsOf(w)).toEqual(["pass"]);
+      // From before the goal: it never fills an empty place.
+      await paidOn(w, 60);
+      const told = () => h.notices.filter((n) => n.type === "track.recounted");
+      for (const _ of [1, 2, 3]) {
+        await hour();
+        expect(await verdictsOf(w)).toEqual(["pass"]);
+        expect(told()).toEqual([]);
+      }
+      await q(`update entities set status = 'sent' where id = $1`, [first]);
+      for (const _ of [1, 2]) {
+        await hour();
+        expect(await verdictsOf(w)).toEqual(["pass", "fail"]);
+        expect(told()).toHaveLength(1);
+      }
     });
 
     it("two before it, or one before and one after: nothing", async () => {
