@@ -44,6 +44,7 @@ import { ErrorNote } from "../../copy-button";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useProposalDecision } from "../../../proposal/[id]/use-proposal-decision";
 import { objectPage } from "../content/markdown-model";
+import { CannotDecideText } from "../../request/cannot-decide";
 import { objectViewsT } from "./copy";
 import {
   afterGateDecision,
@@ -401,7 +402,7 @@ function GateIcon({ state }: { state: string }) {
  * A gate waiting on a person. Approve / Send back, the review's own path,
  * only when the read says THIS reader may decide it (`canReview`).
  */
-function GateCard({
+export function GateCard({
   stageName,
   proposalId,
   canReview,
@@ -443,6 +444,14 @@ function GateCard({
               : canReview
                 ? "waits for your approval."
                 : "waits for approval."}
+          {!canReview && !decided && (
+            <span data-cannot-decide="">
+              {" "}
+              {/* This read sends the verdict without its reason: the
+                  request's own page, behind the name, says it. */}
+              <CannotDecideText request={{ viewerCanReview: false }} />
+            </span>
+          )}
         </span>
       </span>
       {canReview && !decided && (

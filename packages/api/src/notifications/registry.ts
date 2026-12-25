@@ -1452,6 +1452,20 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
+    // What a start did with the built-in tools of a pod that already had some,
+    // once, to its admins (`services/capabilities/built-in-tools-notice.ts`).
+    type: "system.built_in_tools",
+    category: "system",
+    needsYou: "informational",
+    label: "Built-in tools changed",
+    icon: "package",
+    priority: "normal",
+    titleTemplate: "Check this pod's built-in tools",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // An update of a space waits, said to whoever can accept it
     // (`services/package-updates/space-update-notices.ts`): ONE open notice
     // per admin for the whole pod, and one per space to its owner where no

@@ -304,6 +304,8 @@ const ACTION_VERB_ROWS = {
   delete: { imperative: "Delete", past: "Deleted" },
   archive: { imperative: "Archive", past: "Archived" },
   restore: { imperative: "Restore", past: "Restored" },
+  // A removed built-in tool, made again by a pod admin.
+  put_back: { imperative: "Put back", past: "Put back" },
   run: { imperative: "Run", past: "Ran" },
   // A propose-mode rule's THEN: it files a proposal instead of acting. Without
   // the row the past mood humanized to "Propose" ("Rule X propose …").

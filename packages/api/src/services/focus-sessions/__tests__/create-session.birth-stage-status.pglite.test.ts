@@ -153,6 +153,8 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { createFocusSession } from "../create-session.js";
 import {
+  loadBoundPlaybookMethod,
+  STANDING_LEAD,
   loadStartStanding,
   renderPlaybookMethod,
 } from "../../playbooks/playbook-method.js";
@@ -384,6 +386,18 @@ describe("a session birth never reopens a done or lost subject", () => {
         expect(await loadStartStanding(res.session.id, () => undefined)).toBe(
           say
         );
+        // And the packet of an agent that picks the run up.
+        const method = await loadBoundPlaybookMethod({
+          playbookId: playbook,
+          stageKey: "fix",
+          stages: fixStages,
+          userId: USER,
+          sessionId: res.session.id,
+        });
+        expect(method).toMatchObject({ status: "ok" });
+        expect((method as { text: string }).text).toContain(
+          `${STANDING_LEAD} ${say}`
+        );
       });
 
   it("an agent's start on an OPEN subject still writes the first stage's status, and keeps no sentence", async () => {
@@ -406,7 +420,7 @@ describe("the kickoff says where the subject stood", () => {
     const without = renderPlaybookMethod({ stage });
     expect(renderPlaybookMethod({ stage, standing: null })).toBe(without);
     expect(renderPlaybookMethod({ stage, standing: "It is paid." })).toBe(
-      `${without}\n\nWhen this run started: It is paid.`
+      `${without}\n\n${STANDING_LEAD} It is paid.`
     );
   });
 });

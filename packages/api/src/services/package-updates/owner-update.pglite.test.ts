@@ -1954,7 +1954,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         {
           id,
           label: LABEL,
-          note: "Every space on this pod can then use it, with its tools and connection. This can't be undone here yet.",
+          note: "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page, unless its capability gets new parts or another space builds on it first.",
           suggested: false,
         },
       ]);

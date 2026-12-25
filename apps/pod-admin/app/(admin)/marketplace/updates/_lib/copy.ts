@@ -167,7 +167,9 @@ export const en = {
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
   "space.choices": "Tick what you want changed",
-  "space.saidNo": "You said no before ({n})",
+  "space.saidNo": "Said no before ({n})",
+  "space.unread":
+    "What there is to choose here could not be read. Nothing here is taken as a no.",
   "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
@@ -472,7 +474,9 @@ export const fr: Catalog<typeof en> = {
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
   "space.choices": "Cochez ce que vous voulez changer",
-  "space.saidNo": "Vous aviez dit non ({n})",
+  "space.saidNo": "Déjà refusé ({n})",
+  "space.unread":
+    "Les choix de cet espace n’ont pas pu être lus. Rien ici n’est pris pour un non.",
   "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",

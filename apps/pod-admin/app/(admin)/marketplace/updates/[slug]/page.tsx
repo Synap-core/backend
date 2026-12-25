@@ -23,7 +23,7 @@ import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref } from "../../../../../lib/console-nav";
@@ -33,6 +33,10 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import {
+  openedSkillOf,
+  SkillOpened,
+} from "../../../../_lib/knowhow/skill-opened";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -159,6 +163,13 @@ function PackageUpdate() {
   const plan = usePackageUpdatePlan(slug, { space });
   // The pod's list and its queue are an admin's.
   const list = usePackageUpdateList({ enabled: !space });
+  const [reloads, setReloads] = useState(0);
+
+  async function onReload() {
+    const read = await plan.refetch();
+    if (!read.isError) setReloads((n) => n + 1);
+    return read;
+  }
 
   useEffect(() => {
     if (plan.error) redirectToLoginIfUnauthorized(plan.error);
@@ -174,7 +185,8 @@ function PackageUpdate() {
         plan={plan.data}
         list={list.data?.updates ?? null}
         read={{ error: plan.error, dataUpdatedAt: plan.dataUpdatedAt }}
-        onReload={() => plan.refetch()}
+        reloads={reloads}
+        onReload={onReload}
       />
     );
   }
@@ -223,6 +235,8 @@ type Outcome =
       changedNothing: boolean;
       /** When the page they answered was read: a later read says what is left. */
       answeredAt: number;
+      /** The skills they ticked to open to every space. */
+      opened: string[];
     }
   | { kind: "stopped" };
 
@@ -230,12 +244,15 @@ function ReviewUpdate({
   plan,
   list,
   read,
+  reloads,
   onReload,
 }: {
   plan: PackageUpdatePlan;
   list: readonly PackageUpdateSummary[] | null;
   /** How the last read of `plan` went. */
   read: { error: unknown; dataUpdatedAt: number };
+  /** How often "Reload" read it again. */
+  reloads: number;
   onReload: () => Promise<{ isError: boolean }>;
 }) {
   const t = useT(CATALOGS);
@@ -267,6 +284,12 @@ function ReviewUpdate({
     hasNews(plan) ? "news" : "reviewUpdate"
   );
   const [stopping, setStopping] = useState(false);
+  // "Reload" goes once pressed, and a new version draws the page again: the
+  // keyboard goes on at the step's heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (reloads > 0) heading.current?.focus();
+  }, [reloads]);
   const apply = useApplyPackageUpdate(space);
   const detach = useDetachPackage();
 
@@ -286,6 +309,7 @@ function ReviewUpdate({
         result,
         changedNothing: decision.primary === "keep",
         answeredAt: read.dataUpdatedAt,
+        opened: [...accepted].flatMap((id) => openedSkillOf(id) ?? []),
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -404,7 +428,9 @@ function ReviewUpdate({
           />
           <h2
             id="update-step"
-            className="text-[16px] font-medium tracking-tight text-foreground"
+            ref={heading}
+            tabIndex={-1}
+            className="text-[16px] font-medium tracking-tight text-foreground focus:outline-none"
           >
             {STEP_LABEL[at]}
           </h2>
@@ -1178,6 +1204,9 @@ function SpaceChanges({
         disabled={disabled}
         onTick={onTick}
       />
+      {!space.choices && (
+        <p className="type-meta text-foreground/75">{t("space.unread")}</p>
+      )}
       {space.choices?.some(
         (c) => c.id.startsWith("move:") && (!c.saidNo || ticked.has(c.id))
       ) && (
@@ -1328,6 +1357,9 @@ function Receipt({
                   : t("receipt.undoFailed")}
         </p>
       )}
+      {/* A skill they just opened to every space: who, and its Undo. */}
+      {outcome.kind === "receipt" &&
+        outcome.opened.map((id) => <SkillOpened key={id} skillId={id} />)}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {onNewChoices ? (
           <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>

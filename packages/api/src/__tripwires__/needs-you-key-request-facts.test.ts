@@ -50,6 +50,8 @@ const NOT_A_READ_INPUT: Record<string, string> = {
   getDerivedSessionId: "where a write is filed (the guessed session)",
   getNamedSessionId: "where a write is filed (the named session)",
   getRequestClientKey: "which client wrote: the runner and session records",
+  getRequestClientName:
+    "how the standing rules went out (prompt, run): the served stamp",
   getRequestConversationCwd: "what a client reports about itself, recorded",
   getRequestProcess: "what a client reports about itself, recorded",
   getRequestRunnerState: "what a client reports about itself, recorded",

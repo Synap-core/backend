@@ -26,6 +26,7 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    sends: [] as Array<{ queue: string; sessionId: string }>,
     facts: [] as Array<Record<string, unknown>>,
     /** What the fake IS answers on `/api/judge-criteria`, and how often it was asked. */
     judge: null as null | ((keys: string[]) => Response | Promise<Response>),
@@ -83,7 +84,12 @@ vi.mock("@synap/events", async (importOriginal) => {
     dispatchOwed: vi.fn(async () => undefined),
     emitSideEffects: vi.fn(async () => undefined),
     dispatchLifecycleTransition: vi.fn(async () => undefined),
-    getBoss: () => ({ send: async () => null }),
+    getBoss: () => ({
+      send: async (queue: string, data: { sessionId: string }) => {
+        h.sends.push({ queue, sessionId: data.sessionId });
+        return "job";
+      },
+    }),
   };
 });
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
@@ -128,14 +134,15 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
   })),
 }));
 
-import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
-import { endedRunGradeReactor, gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRun } from "../grade-ended-run.js";
+import { gradeEndedRunReactionEffect } from "../../reactions/grade-ended-run-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 import { planOldRunBatch, startOldRunBatch } from "../old-run-batch.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -225,25 +232,19 @@ async function run(
   return id;
 }
 
-/** Deliver every `closed` fact owed so far to the reactor; the jobs it queued. */
+/** Run the grading rule on every `closed` fact owed so far; the jobs it queued. */
 async function deliverCloses(): Promise<string[]> {
-  const jobs: string[] = [];
-  const boss = {
-    send: async (queue: string, data: { sessionId: string }) => {
-      expect(queue).toBe(ENDED_RUN_GRADE_QUEUE);
-      jobs.push(data.sessionId);
-      return "job";
-    },
-  };
-  for (const fact of h.facts) {
-    const payload = fact as unknown as ReactorPayload;
-    if (endedRunGradeReactor.match!(payload)) {
-      await endedRunGradeReactor.handler(payload, {
-        boss,
-      } as unknown as ReactorDeps);
+  h.sends.length = 0;
+  for (const fact of h.facts as Array<Record<string, string>>) {
+    if (fact.subjectType !== "focus_session" || fact.action !== "closed") {
+      continue;
     }
+    await runSessionRule(gradeEndedRunReactionEffect, fact.subjectId!, USER);
   }
-  return jobs;
+  return h.sends.map((s) => {
+    expect(s.queue).toBe(ENDED_RUN_GRADE_QUEUE);
+    return s.sessionId;
+  });
 }
 
 const grades = async (id: string) =>

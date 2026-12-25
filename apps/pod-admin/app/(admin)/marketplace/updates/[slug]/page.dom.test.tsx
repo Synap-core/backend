@@ -79,6 +79,10 @@ vi.mock("@heroui/react", () => ({
     </button>
   ),
 }));
+vi.mock("../../../../_lib/knowhow/skill-opened", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  SkillOpened: ({ skillId }: { skillId: string }) => <i>Opened {skillId}</i>,
+}));
 vi.mock("../../../../_lib/object/object-page", () => ({
   ObjectPage: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -225,12 +229,49 @@ describe.each([
     await press(/^Reload/);
     expect(box.textContent).not.toContain(STALE.message);
     expect(box.textContent).toContain("Box late");
+    // The button is gone: the keyboard goes on at the step's heading.
+    expect(document.activeElement?.id).toBe("update-step");
     expect(ticked()).toEqual(["Box a", "Box b"]);
     h.refusal = null;
     await press(/^Update/);
     expect(h.sent.at(-1)).toMatchObject({
       acceptItems: ["a", "b"],
       shownItems: ["a", "b", "late"],
+    });
+  });
+
+  it("a box somebody else refused meanwhile: folded on Reload, its tick not sent", async () => {
+    await tick("b");
+    h.refusal = STALE;
+    h.next = plan([
+      choice("a", { suggested: true }),
+      choice("b", { saidNo: true }),
+    ]);
+    await press(/^Update/);
+    await press(/^Reload/);
+    expect(box.textContent).toContain("Said no before (1)");
+    h.refusal = null;
+    await press(/^Update/);
+    expect(h.sent.at(-1)).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
+    });
+  });
+
+  it("a space whose boxes could not be read says so, and the other's ticks are sent", async () => {
+    const p = plan([choice("a", { suggested: true })]);
+    h.plan = {
+      ...p,
+      spaces: [...p.spaces, { workspaceId: "x", name: "Second", changes: [] }],
+    };
+    await draw();
+    expect(box.textContent).toContain(
+      "could not be read. Nothing here is taken as a no."
+    );
+    await press(/^Update/);
+    expect(h.sent.at(-1)).toMatchObject({
+      acceptItems: ["a"],
+      shownItems: ["a"],
     });
   });
 
@@ -244,6 +285,21 @@ describe.each([
     await press(/^See the choices left/);
     expect(box.textContent).toContain("Box late");
     expect(ticked()).toEqual([]);
+  });
+
+  it("the receipt has the Undo of a skill opened to every space", async () => {
+    h.plan = plan([
+      choice("reach:s1:scope:pod"),
+      choice("reach:s2:agents:"),
+      choice("reach:s3:scope:pod"),
+    ]);
+    await draw();
+    await tick("reach:s1");
+    await tick("reach:s2");
+    await press(/^Update/);
+    expect([...box.querySelectorAll("i")].map((i) => i.textContent)).toEqual([
+      "Opened s1",
+    ]);
   });
 
   it("a box they ticked that did not land is still asked: never said as updated", async () => {
