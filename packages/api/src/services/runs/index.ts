@@ -61,6 +61,7 @@ import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { AccessContext } from "../../access/index.js";
+import { playbookRunTexts } from "./playbook-run-texts.js";
 import { listedError, readRunContent } from "./run-content.js";
 import {
   runSubjectColumn,
@@ -727,8 +728,8 @@ async function playbookLedgerRunRows(
       startedAt: playbookRuns.startedAt,
       completedAt: playbookRuns.completedAt,
       workspaceId: playbookRuns.workspaceId,
-      summary: playbookRuns.summary,
-      error: playbookRuns.error,
+      // The run's own words: only to who may read its session.
+      ...playbookRunTexts(userId),
       stopReason: playbookRuns.stopReason,
       // The run's room lives on its session (playbook → 1 channel per run).
       channelId: focusSessions.channelId,
