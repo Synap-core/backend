@@ -215,9 +215,13 @@ async function createdByPerson(
         .where(and(ev.where, eq(ev.c.subjectId, entityId)))
         .orderBy(asc(ev.c.timestamp))
   );
-  const created = writes[0];
-  if (created?.type !== CREATED || created.status !== status) return null;
-  if (writes.some((w) => w.status !== null && w.status !== status)) return null;
+  if (writes[0]?.type !== CREATED) return null;
+  const said = writes.filter((w) => w.status !== null);
+  let set: (typeof writes)[number] | undefined;
+  for (let i = said.length - 1; i >= 0 && said[i]!.status === status; i--)
+    set = said[i];
+  if (!set) return null;
+  const setAt = set.at.getTime();
   const byPerson = (w: (typeof writes)[number]) =>
     !!w.approvedBy ||
     (!w.proposalId &&
@@ -228,9 +232,9 @@ async function createdByPerson(
       w.source !== "system" &&
       w.source !== "intelligence");
   return writes
-    .filter((w) => w.at.getTime() - created.at.getTime() <= SAME_WRITE_MS)
+    .filter((w) => Math.abs(w.at.getTime() - setAt) <= SAME_WRITE_MS)
     .every(byPerson)
-    ? created.at
+    ? set.at
     : null;
 }
 
