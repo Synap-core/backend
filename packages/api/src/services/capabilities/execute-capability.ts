@@ -1227,24 +1227,26 @@ export async function executeCapability(input: {
     capabilityVerbHasExternalEffect(skillRow) ||
     input.idempotencyKey != null
   ) {
-    return attachConnectBlock(
-      await runDirectWriteVerbOnce({
-        skillRow,
-        parameters,
-        verbId: verbId ?? null,
-        userId,
-        workspaceId,
-        connectionSelector: input.connectionSelector ?? null,
-        agentUserId: input.agentUserId ?? null,
-        idempotencyKey: input.idempotencyKey,
-        sessionId: input.sessionId ?? null,
-        observability: input.observability ?? "full",
-        automationRun: input.automationRun ?? null,
-        readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
-      }),
+    const once = await runDirectWriteVerbOnce({
       skillRow,
+      parameters,
+      verbId: verbId ?? null,
       userId,
-      { workspaceId, verbId: verbId ?? null }
+      workspaceId,
+      connectionSelector: input.connectionSelector ?? null,
+      agentUserId: input.agentUserId ?? null,
+      idempotencyKey: input.idempotencyKey,
+      sessionId: input.sessionId ?? null,
+      observability: input.observability ?? "full",
+      automationRun: input.automationRun ?? null,
+      readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
+    });
+    return (
+      requestFiledInstead(skillRow, once) ??
+      attachConnectBlock(once, skillRow, userId, {
+        workspaceId,
+        verbId: verbId ?? null,
+      })
     );
   }
 
@@ -1285,11 +1287,7 @@ export async function executeCapability(input: {
     });
   }
 
-  // Allowed to run here, and its own gate still asked the person: nothing was
-  // sent, so the answer is the request (with its link), never "applied".
-  const askedInstead = isSelfGatedBuiltin(skillRow)
-    ? proposedBySelfGate(ran.result)
-    : null;
+  const askedInstead = requestFiledInstead(skillRow, ran);
   if (askedInstead) return askedInstead;
 
   // OBSERVABILITY (additive, best-effort). Until now a direct run returned
@@ -1381,8 +1379,25 @@ function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
   return skill.kind === "builtin" && SELF_GATED_BUILTIN_VERBS.has(skill.name);
 }
 
-/** The request a self-gated verb's own gate filed, as this door's answer. */
-function proposedBySelfGate(result: unknown): ExecuteCapabilityResult | null {
+/**
+ * A run this door let through whose verb was still asked for further down (a
+ * self-gated send, a provider call its own gate reviews): nothing went out, so
+ * the answer is the request with its link, never "applied". The same for a
+ * second call with the same idempotency key, which replays the stored answer.
+ */
+function requestFiledInstead(
+  skillRow: ResolvedSkillRow,
+  ran: { kind: string; result?: unknown }
+): ExecuteCapabilityResult | null {
+  if (ran.kind !== "run") return null;
+  return isSelfGatedBuiltin(skillRow) ||
+    capabilityVerbHasExternalEffect(skillRow)
+    ? filedRequest(ran.result)
+    : null;
+}
+
+/** The request a verb's own gate filed, as this door's answer. */
+function filedRequest(result: unknown): ExecuteCapabilityResult | null {
   const proposalId = (result as { proposalId?: unknown } | null)?.proposalId;
   if (!isProposedEnvelope(result) || typeof proposalId !== "string") {
     return null;
@@ -1419,7 +1434,7 @@ async function runSelfGatedBuiltin(
     reasons?: unknown;
     mergeProposalId?: unknown;
   };
-  const proposed = proposedBySelfGate(ran.result);
+  const proposed = filedRequest(ran.result);
   if (proposed) return proposed;
   // A retire door answers with the review that already waits for the same
   // thing: that review is the answer, not a second one.
