@@ -4,7 +4,9 @@
  * checks (`automationRefusal`). Reads only.
  *
  * A name the package or what it requires brings is not missing. When one of
- * those cannot be read here, a missing name is not said: it may come with it.
+ * those cannot be read here for certain, a missing name is not said: it may
+ * come with it. So the list can be incomplete, and is never wrong: the install
+ * says the rest.
  */
 import type { PackagePostWorkspaceBody } from "../package-apply-post-workspace.js";
 
@@ -20,6 +22,8 @@ export async function automationsRefusedLines(input: {
   userId: string;
   /** The space it lands on, when there is one already. */
   workspaceId?: string | null;
+  /** From an added source: what it requires is not read from Synap's catalog. */
+  fromSource?: boolean;
 }): Promise<string[]> {
   const pack = input.definition as Pack;
   if (!pack.automations?.length) return [];
@@ -37,7 +41,9 @@ export async function automationsRefusedLines(input: {
   const capability = async (slug: string | undefined, definition?: object) => {
     const found =
       definition ??
-      (slug ? await catalogCapability(slug).catch(() => null) : null);
+      (slug && !input.fromSource
+        ? await catalogCapability(slug).catch(() => null)
+        : null);
     if (!found) {
       unsure = true;
       return;
@@ -54,14 +60,19 @@ export async function automationsRefusedLines(input: {
       if (seen.has(`${kind}:${slug}`)) continue;
       seen.add(`${kind}:${slug}`);
       if (kind === "capability") await capability(slug);
+      // The skill comes first, under a name only its own package tells.
+      if (kind === "skill") unsure = true;
       if (kind !== "workspace") continue;
-      const template = await resolveWorkspaceTemplate(slug).catch(() => null);
+      const template = input.fromSource
+        ? null
+        : await resolveWorkspaceTemplate(slug).catch(() => null);
+      // The copy built into the pod has no version, and may be an older one.
+      if (!template?.version) unsure = true;
       if (template)
         await brings({
           ...(template.packageDefinition as Pack),
           dependencies: template.dependencies as Pack["dependencies"],
         });
-      else unsure = true;
     }
   };
   await brings(pack);

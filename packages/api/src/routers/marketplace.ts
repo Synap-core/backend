@@ -1151,6 +1151,7 @@ export const marketplaceRouter = router({
             definition,
             userId: ctx.userId,
             workspaceId: composeTarget?.workspaceId,
+            fromSource: !view.source.official,
           }))
         );
         report = await preflightWorkspaceFromDefinition({

@@ -69,7 +69,7 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     return body
       ? {
           slug,
-          version: "1",
+          version: body.builtIn ? undefined : "1",
           workspaceDefinition: body,
           packageDefinition: body,
           dependencies: body.dependencies ?? [],
@@ -486,6 +486,45 @@ describe("the check before an install, on the pack's automations", () => {
     expect(await lines({ ...clubEvents([runs]), capabilities })).toEqual([]);
   });
 
+  it("a skill it requires is installed first: a step that names it is not said to be refused", async () => {
+    h.catalog.club = club();
+    const [trigger] = refused.flowDefinition.nodes;
+    const says = {
+      ...refused,
+      flowDefinition: {
+        ...refused.flowDefinition,
+        nodes: [
+          trigger,
+          { id: "write", type: "skill", data: { skillName: "greeter" } },
+        ],
+      },
+    };
+    const pack = clubEvents([says]);
+    expect(await lines(pack)).toHaveLength(1);
+    const greeter = { slug: "greeter", kind: "skill", relation: "require" };
+    expect(
+      await lines({
+        ...pack,
+        dependencies: [...pack.dependencies, greeter],
+      })
+    ).toEqual([]);
+  });
+
+  it("what it requires is known only from an older copy, or is another source's: nothing is claimed missing", async () => {
+    h.catalog.club = club();
+    const pack = clubEvents([refused]);
+    expect(await lines(pack)).toHaveLength(1);
+    expect(
+      await automationsRefusedLines({
+        definition: pack,
+        userId: OWNER,
+        fromSource: true,
+      })
+    ).toEqual([]);
+    h.catalog.club = { ...club(), builtIn: true };
+    expect(await lines(pack)).toEqual([]);
+  });
+
   it("what it requires cannot be read: a missing name is not claimed, a wrong trigger still is", async () => {
     expect(await lines(clubEvents([refused]))).toEqual([]);
     const badTrigger = {
@@ -585,6 +624,7 @@ describe("what an extension could not add", () => {
       {
         name: "system/club/host",
         why: expect.stringContaining("not on this pod"),
+        guide: true,
       },
     ]);
     const [shown] = await readSpaceExtensions(workspaceId, OWNER);
