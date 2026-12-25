@@ -104,6 +104,7 @@ import {
   describeAnswerRefusal,
   relaySessionAnswer,
 } from "../session-answer.js";
+import { sessionUnblockNotifyReactor } from "../../../notifications/session-unblock-reactor.js";
 import { personCheckLine } from "../person-check.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -264,6 +265,70 @@ describe("the person's own check", () => {
       verdict: "pass",
     });
     expect(await line(ask())).toBeUndefined();
+  });
+});
+
+/** The agent named the check on its question: what follows the answer. */
+describe("a question that names the person's check", () => {
+  const NAMED = ask({
+    unblocksTarget: { criterion: "lead-decision-chosen" },
+  });
+  const slots = async (id: string) =>
+    (
+      await q<{ expected_outputs: Array<Record<string, unknown>> }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!.expected_outputs;
+  const answered = (sessionId: string) =>
+    sessionUnblockNotifyReactor.handler(
+      {
+        subjectType: "focus_session",
+        action: "slot_answered",
+        subjectId: sessionId,
+        userId: OWNER,
+        data: {
+          sessionId,
+          unblocksTarget: { criterion: "lead-decision-chosen" },
+          value: { type: "chip", chip: options[0] },
+          answeredAt: new Date().toISOString(),
+        },
+      } as never,
+      {} as never
+    );
+
+  it("brings its card once: Pass grades it; until then nothing holds the close", async () => {
+    const id = await session([NAMED]);
+    expect(await tap(id, NAMED.label)).toMatchObject({ status: "answered" });
+    await answered(id);
+    await answered(id);
+    const cards = (await slots(id)).filter((s) => s.kind === "criterion");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      owner: "human",
+      criterionKey: "lead-decision-chosen",
+      ask: { options: [{ label: "Pass" }, { label: "Fail" }] },
+    });
+    expect(await grades(id)).toEqual([]);
+
+    const out = await evaluate(id);
+    expect(out.close).toContain("No check or output holds your close");
+
+    await answerSessionSlot({
+      sessionId: id,
+      userId: OWNER,
+      expectedLabel: cards[0]!.key as string,
+      value: { type: "chip", chip: { label: "Pass", value: "pass" } },
+    } as never);
+    expect(
+      (await grades(id)).filter((g) => g.evaluator_kind === "human")
+    ).toEqual([
+      {
+        criterion_key: "lead-decision-chosen",
+        verdict: "pass",
+        evaluator_kind: "human",
+      },
+    ]);
   });
 });
 
