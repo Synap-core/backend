@@ -7,6 +7,7 @@
  */
 import {
   and,
+  asc,
   desc,
   drizzleSql,
   eq,
@@ -32,6 +33,7 @@ import {
   type MeasureDetail,
 } from "../capabilities/measure-check.js";
 import {
+  NotAllSeen,
   isNotMeasurable,
   runMeasureCheck,
   type MeasureOptions,
@@ -70,7 +72,9 @@ export interface MeasuredGrade {
 }
 
 export type Counted =
-  { passed: boolean; detail: MeasureDetail } | { reason: string };
+  | { passed: boolean; detail: MeasureDetail }
+  /** `short`: it was counted, and did not reach the bar for this reader. */
+  | { reason: string; short?: true };
 
 /**
  * The grades a sweep asks for. The first three hold a number counted in one
@@ -202,7 +206,10 @@ async function count(
     );
   } catch (err) {
     if (!isNotMeasurable(err)) throw err;
-    return { reason: err.message };
+    return {
+      reason: err.message,
+      ...(err instanceof NotAllSeen ? { short: true as const } : {}),
+    };
   }
 }
 
@@ -212,16 +219,19 @@ async function count(
  *
  * TIME ALONE NEVER MAKES IT FALL. A finished column counts only what entered it
  * in the last {@link BOARD_WINDOW_DAYS} days, so "two deals are won" would stop
- * being met a month after they were, with nothing changed. A check that has
- * been met is counted from where it was then: what had entered by that window
- * and STILL stands there, with no end. So a deal moved back or deleted is
- * missed, and an older one, from before that window, never fills its place. A
- * check that names its own `windowDays` asks about a period, and falls with it.
+ * being met a month after they were, with nothing changed. An "at least" that
+ * has been met is counted from where it was the FIRST time (the sweeps write
+ * passes of their own: the last one would move the window): what had entered by
+ * that window and STILL stands there, with no end. So a deal moved back or
+ * deleted is missed, and an older one, from before that window, never fills its
+ * place. A check that names its own `windowDays` asks about a period, and falls
+ * with it. One that was refused is not counted twice.
  */
 export async function countNow(g: MeasuredGrade): Promise<Counted> {
   const now = await count(g);
-  if (("passed" in now && now.passed) || !leavesByTime(g)) return now;
-  const metAt = await lastMetAt(g);
+  if ("passed" in now ? now.passed : !now.short) return now;
+  if (!leavesByTime(g)) return now;
+  const metAt = await firstMetAt(g);
   if (metAt === null) return now;
   const since = await count(g, {
     boardDays: BOARD_WINDOW_DAYS + Math.ceil((Date.now() - metAt) / DAY_MS),
@@ -229,22 +239,24 @@ export async function countNow(g: MeasuredGrade): Promise<Counted> {
   return "passed" in since ? since : now;
 }
 
-/** A board column, with no period of its own. */
+/** "At least N" of a board column, with no period of its own. */
 function leavesByTime(g: MeasuredGrade): boolean {
-  const { op, params } = g.params as {
+  const { op, params, comparator } = g.params as {
     op?: unknown;
     params?: Record<string, unknown>;
+    comparator?: unknown;
   };
   return (
     op === "lifecycle.board" &&
     typeof params?.column === "string" &&
-    params.windowDays === undefined
+    params.windowDays === undefined &&
+    [undefined, "gte", "gt"].includes(comparator as string | undefined)
   );
 }
 
-/** When this very check was last counted as met, on any run of the goal. */
-async function lastMetAt(g: MeasuredGrade): Promise<number | null> {
-  const [met] = await (
+/** When this very check was first counted as met, on any run of the goal. */
+async function firstMetAt(g: MeasuredGrade): Promise<number | null> {
+  const passes = await (
     await getDb()
   )
     .select({
@@ -265,18 +277,19 @@ async function lastMetAt(g: MeasuredGrade): Promise<number | null> {
         eq(sessionEvaluations.verdict, "pass")
       )
     )
-    .orderBy(desc(sessionEvaluations.createdAt))
-    .limit(1);
-  if (!met) return null;
-  const graded = met.criterion as CriterionCheckContract | null;
-  // Null on a row older than 0571: it counts as it always did.
-  const same =
-    !graded ||
-    sameCriterionCheck(g.criterionKey, graded, {
-      statement: g.statement,
-      check: g.check,
-    });
-  return same ? new Date(met.at).getTime() : null;
+    .orderBy(asc(sessionEvaluations.createdAt));
+  const met = passes.find((p) => {
+    const graded = p.criterion as CriterionCheckContract | null;
+    // Null on a row older than 0571: it counts as it always did.
+    return (
+      !graded ||
+      sameCriterionCheck(g.criterionKey, graded, {
+        statement: g.statement,
+        check: g.check,
+      })
+    );
+  });
+  return met ? new Date(met.at).getTime() : null;
 }
 
 /** The line of a check: what it says, and what it counted for whom. */

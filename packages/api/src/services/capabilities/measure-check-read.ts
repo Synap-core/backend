@@ -59,6 +59,9 @@ function defined<T extends Record<string, unknown>>(input: T): T {
 /** The read ran and no number can be trusted from it: never a failed read. */
 export class NotMeasurable extends Error {}
 
+/** It was counted, and things the reader may not see could change the result. */
+export class NotAllSeen extends NotMeasurable {}
+
 /** What a pod read refuses BY NAME. tRPC wraps a plain failure in another code. */
 const REFUSED: ReadonlySet<TRPCError["code"]> = new Set([
   "BAD_REQUEST",
@@ -231,7 +234,7 @@ export async function runMeasureCheck(
       ctx.userId
     );
     if (unread.size > 0) {
-      throw new NotMeasurable(
+      throw new NotAllSeen(
         `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
       );
     }

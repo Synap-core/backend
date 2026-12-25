@@ -1329,15 +1329,23 @@ describe("time alone never makes a met check fall", () => {
     return out.failed;
   };
   const told = () => h.notices.filter((n) => n.type === "track.recounted");
+  /** Two hours more change nothing: a pass the sweep wrote moves no window. */
+  async function staysSo(w: { sessionId: string }) {
+    const [grades, notices] = [await verdictsOf(w), told().length];
+    expect(await hour()).toBe(0);
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(grades);
+    expect(told()).toHaveLength(notices);
+  }
 
   it.each([60, 400])(
     "met %i days ago, nothing changed: no grade, nobody told",
     async (days) => {
       const w = await metGoal(days);
       expect(await hour()).toBe(0);
-      expect(await hour()).toBe(0);
       expect(await verdictsOf(w)).toEqual(["pass"]);
       expect(told()).toEqual([]);
+      await staysSo(w);
     }
   );
 
@@ -1346,6 +1354,58 @@ describe("time alone never makes a met check fall", () => {
     expect(await hour()).toBe(0);
     expect(await verdictsOf(w)).toEqual(["pass", "pass"]);
     expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("a run graded it not met only because the 30 days were over: met again, nobody told", async () => {
+    const w = await metGoal(60);
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, workspace_id, criterion_key, criterion, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)
+       select gen_random_uuid(), session_id, user_id, workspace_id, criterion_key, criterion, 2, 'fail', evaluator_kind, evaluator_id, evidence, $2 from session_evaluations where session_id = $1`,
+      [w.sessionId, daysBack(1)]
+    );
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass", "fail", "pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("a paid one the run's owner may not read does not turn it into 'not measured' by time", async () => {
+    const w = await metGoal(60);
+    await record(w.projectId, C, "paid");
+    expect(await hour()).toBe(0);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    expect(told()).toEqual([]);
+    await staysSo(w);
+  });
+
+  it("'at most' is never counted over a longer time", async () => {
+    const atMost = (t: string) => {
+      const c = twoPaid(t);
+      return {
+        ...c,
+        check: {
+          ...c.check,
+          params: { ...c.check.params, threshold: 1, comparator: "lte" },
+        },
+      } as Check;
+    };
+    const w = await work((t) => [atMost(t)]);
+    await evaluate(w);
+    expect(await verdictsOf(w)).toEqual(["pass"]);
+    await q(
+      `update session_evaluations set created_at = $2 where session_id = $1`,
+      [w.sessionId, daysBack(60)]
+    );
+    const older = await record(w.projectId, B, "paid");
+    await q(`update entities set created_at = $2 where id = $1`, [
+      older,
+      daysBack(50),
+    ]);
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    expect(await hour()).toBe(0);
+    expect((told()[0]!.data as { lines: string }).lines).toContain("now 2;");
   });
 
   it("a goal reached 60 days ago by an older pod's count: nobody told", async () => {
@@ -1353,6 +1413,7 @@ describe("time alone never makes a met check fall", () => {
     expect(await hour()).toBe(0);
     expect(await verdictsOf(w)).toEqual(["pass"]);
     expect(told()).toEqual([]);
+    await staysSo(w);
   });
 
   it.each([
@@ -1391,6 +1452,7 @@ describe("time alone never makes a met check fall", () => {
       expect(await hour()).toBe(0);
       expect(await verdictsOf(w)).toEqual(["pass", "fail", "pass"]);
       expect(told()).toHaveLength(1);
+      await staysSo(w);
     }
   );
 
