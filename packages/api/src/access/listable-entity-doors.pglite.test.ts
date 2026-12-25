@@ -834,8 +834,6 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",
-  "services/proposals/undo-record-rule.ts":
-    "write target: whose the records are that an undo puts back, by id",
   "services/links/dependency-relation-read.ts":
     "edges of a focal object (opening it), not an entity listing",
   "services/object-graph/graph-service.ts":
@@ -877,6 +875,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
+  "utils/record-write-rule.ts":
+    "write target: may somebody note on this one person that they want no contact, by id",
 };
 
 const API_SRC = join(__dirname, "..");

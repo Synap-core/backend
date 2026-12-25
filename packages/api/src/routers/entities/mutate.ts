@@ -2072,7 +2072,6 @@ export const mutateProcs = {
           success: false,
           status: "proposed" as const,
           proposalId: perm.proposalId,
-          message: "Look proposed for review",
         };
       }
       // The look IS an attached surface: the entity's `detail` slot
