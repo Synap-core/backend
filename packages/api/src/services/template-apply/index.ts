@@ -581,7 +581,7 @@ export async function applyTemplate(
       posture,
       scopes: actor.scopes ?? [],
       source: input.source,
-      update: outcome !== "created",
+      update: false,
     });
   };
   // An overlay pack composed onto a base that keeps its own template: the

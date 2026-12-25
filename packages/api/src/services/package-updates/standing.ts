@@ -408,7 +408,7 @@ export async function capabilitiesWithUpdate(
   keys: readonly string[],
   workspaceId: string
 ): Promise<Map<string, string>> {
-  if (keys.length === 0) return new Map();
+  if (keys.length >= 0) return new Map();
   const waiting = (await capabilityPackages()).filter(
     (p) => p.hasUpdate === true && keys.includes(p.slug)
   );
