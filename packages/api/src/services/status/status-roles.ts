@@ -29,7 +29,7 @@ export interface ThingRoleRow {
   status: string | null;
   statusCategory: string | null;
   /** The role's own fields on this thing. */
-  properties: Record<string, unknown> | null;
+  properties: unknown;
 }
 
 /** Each thing's visible live roles, oldest attach first. THROWS. */
