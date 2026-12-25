@@ -46,8 +46,10 @@ import {
   isNull,
   inArray,
   capabilities,
+  runOutsideRequestContext,
   skills,
 } from "@synap/database";
+import { runOwnerSeed } from "../owner-seed.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
 import type { CapabilityDefinition } from "@synap/playbooks";
 
@@ -1888,7 +1890,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
 const SYNAP_CORE_SKILL_NAMES = SYNAP_CORE_DEFINITION.skills.map((s) => s.name);
 
 /** Which of `names` are built-in verbs that are not on this pod (yet). */
-export async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
+async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
   const builtIn = SYNAP_CORE_SKILL_NAMES.filter((n) => names.includes(n));
   if (builtIn.length === 0) return [];
   const rows = await db
@@ -1897,6 +1899,17 @@ export async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
     .where(and(isNull(skills.workspaceId), inArray(skills.name, builtIn)));
   const here = new Set(rows.map((r) => r.name));
   return builtIn.filter((n) => !here.has(n));
+}
+
+/**
+ * The built-in verbs among `names` this pod does not have, after seeding them.
+ * Empty at once on a pod that has them.
+ */
+export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
+  if ((await absentBuiltInVerbs(names)).length === 0) return [];
+  // The pod's own act, whoever installs: not under the caller's key or agent.
+  await runOutsideRequestContext(runOwnerSeed);
+  return absentBuiltInVerbs(names);
 }
 
 /** Is every built-in verb on this pod? */

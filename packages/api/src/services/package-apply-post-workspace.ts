@@ -1136,7 +1136,8 @@ export async function applyPackagePostWorkspace(
       });
     };
     // A new pod's built-in tools may not be there yet: this seeds them first.
-    const { missingBuiltInVerbs } = await import("./seed-for-owner.js");
+    const { missingBuiltInVerbs } =
+      await import("./capabilities/ensure-synap-core.js");
     const noTool = await missingBuiltInVerbs(
       body.automations.flatMap((a) => flowVerbIds(a.flowDefinition))
     );
