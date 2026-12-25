@@ -57,6 +57,7 @@ import {
   answerFor,
   readHalves,
   recordHalf,
+  tellAnew,
   UPDATE_LOCK,
   type AdminAnswer,
   type AdminHalf,
@@ -491,7 +492,7 @@ async function applyOwnUnderLock(
   if (
     answeredAll &&
     ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
-  )
+  ) {
     await recordHalf(
       at,
       { owner: { said: "yes", by: userId, at: new Date().toISOString() } },
@@ -499,6 +500,10 @@ async function applyOwnUnderLock(
       // which a pod admin is asked about.
       { settles: choice }
     );
+    // It waited for their key, and was nobody else's. Now an admin's part of it
+    // is asked, also of one who was told of this version before.
+    if (pkg.hasUpdate !== true) await tellAnew(at);
+  }
   return {
     status: "applied",
     receipt: null,
