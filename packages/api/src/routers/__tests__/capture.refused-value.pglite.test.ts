@@ -77,7 +77,10 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  externalLinksUniqueIndexDdl,
+  pgliteAllTablesDdl,
+} from "../../__tests__/pglite-ddl.js";
 
 const { captureRouter } = await import("../capture.js");
 
@@ -118,6 +121,7 @@ async function kind(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(externalLinksUniqueIndexDdl());
   await q(
     `insert into users (id, email, user_type) values ($1,'me@x','human')`,
     [USER]

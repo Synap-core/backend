@@ -282,6 +282,29 @@ export function sessionBlocksOpenIndexDdl(): string {
   return m[0];
 }
 
+const EXTERNAL_LINKS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0261_entity_external_links_unique_per_connection.sql"
+);
+
+/**
+ * The migration's one-row-per-outside-id index: a capture notes under which key
+ * it made each record with an upsert on it (`makeExternalLinkIdempotency`).
+ * Throws when the migration no longer has it.
+ */
+export function externalLinksUniqueIndexDdl(): string {
+  const sql = readFileSync(EXTERNAL_LINKS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "entity_external_links_provider_external_id_connection_idx"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EXTERNAL_LINKS_MIGRATION} has no entity_external_links_provider_external_id_connection_idx index statement.`
+    );
+  }
+  return m[0];
+}
+
 /** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
