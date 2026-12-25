@@ -18994,8 +18994,16 @@ export interface ReconcileReport {
 			slug: string;
 			templateType: string;
 		}>;
-		/** Existing property whose enum options were synced to the template (values added). */
+		/**
+		 * Existing property whose enum options were synced to the template (values
+		 * added). `added` names each option the update brings: its key (what a
+		 * write carries) and its label.
+		 */
 		enumsUpdated: Array<{
+			added: Array<{
+				key: string;
+				label: string;
+			}>;
 			profile: string;
 			slug: string;
 		}>;
@@ -26909,6 +26917,8 @@ export interface UpdateEntitiesResult {
 		id: string;
 		proposalId?: string;
 		reason: string;
+		/** The stable code of a typed refusal (`STATE_WAITS_FOR_UPDATE`). */
+		reasonCode?: string;
 	}>;
 	/**
 	 * Present ONLY when an applied item sent property keys its kind does not

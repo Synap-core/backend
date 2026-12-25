@@ -190,6 +190,17 @@ export interface PropertyIssue {
   didYouMean?: string;
 }
 
+/** The refusals of a closed set among `issues`, typed for `PropertyValidationError`. */
+export function refusedOptionsOf(
+  issues: readonly PropertyIssue[]
+): Array<{ field: string; rejected: string[] }> {
+  return issues.flatMap((i) =>
+    i.kind === "not_in_options" && i.rejected
+      ? [{ field: i.key, rejected: i.rejected }]
+      : []
+  );
+}
+
 /** One constraint a value breaks; `rejected` only for a closed set. */
 interface ConstraintFailure {
   message: string;
