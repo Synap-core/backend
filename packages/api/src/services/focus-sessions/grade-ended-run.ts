@@ -9,7 +9,8 @@
  *
  * WHY ON THE CLOSE EVENT, not in the sweep: every way a run ends goes through
  * `completeFocusSession`, which owes one durable `focus_session.closed` fact.
- * The reactor only checks the row and enqueues; the judge runs in a job.
+ * The rule heard on it (`builtin:ended-run-is-graded`) only checks the row
+ * and enqueues; the judge runs in a job.
  *
  * WHICH RUNS ({@link gradableRun}): a `run` session that closed `closed`,
  * whose last playbook run was claimed and `completed`, and that the pod ran
@@ -38,15 +39,11 @@
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
+import { factJobId, getBoss } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
 } from "@synap/jobs/workers/ended-run-grade-worker.js";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
 import { gradableAgentClose } from "./agent-close-grade.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
 import {
@@ -160,38 +157,47 @@ export async function gradeEndedRun({
   return grade;
 }
 
-export const endedRunGradeReactor: Reactor = {
-  id: "ended-run-grade",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_CLOSE_ACTION &&
-    !!payload.subjectId,
-  async handler(payload, { boss }) {
-    const sessionId = payload.subjectId;
-    // Read here too, so the many closes that are no such run queue no job.
-    if (!sessionId) return;
-    // The list the close promised, on its own fact: no promise without a job,
-    // and no job without a promise.
-    const promised = payload.data?.gradedAfterClose;
-    if (Array.isArray(promised) && promised.length === 0) return;
-    const agentClose = Array.isArray(promised) ? true : undefined;
-    if (!(await dueOf(sessionId, undefined, agentClose))) return;
-    await boss.send(
-      ENDED_RUN_GRADE_QUEUE,
-      {
-        sessionId,
-        ...(agentClose ? { agentClose } : {}),
-      } satisfies EndedRunGradeJobData,
-      { retryLimit: 3, retryDelay: 60 }
-    );
-  },
-};
-
-let registered = false;
-
-/** Register the reactor. Called by apps/api's side-effect-reactors starter, in every role. */
-export function registerEndedRunGradeReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(endedRunGradeReactor);
+/**
+ * Is this close one to grade, and by whose rule? `close` is the close fact's
+ * own data. An agent's close carries the list it promised (`gradedAfterClose`),
+ * empty too: no promise without a job, and no job without a promise.
+ */
+export async function endedRunDue(
+  sessionId: string,
+  close: Readonly<Record<string, unknown>>
+): Promise<{ agentClose?: true } | null> {
+  const promised = close.gradedAfterClose;
+  if (Array.isArray(promised) && promised.length === 0) return null;
+  const agentClose = Array.isArray(promised) ? true : undefined;
+  if (!(await dueOf(sessionId, undefined, agentClose))) return null;
+  return agentClose ? { agentClose } : {};
 }
+
+/**
+ * Queue the grading of this ended run, when it is one to grade (the
+ * `builtin:ended-run-is-graded` rule, `services/reactions/grade-ended-run-effect.ts`).
+ * Read here too, so the many closes that are no such run queue no job. The
+ * job id comes from the close fact, so a second delivery queues no second job.
+ */
+export async function enqueueEndedRunGrade(
+  sessionId: string,
+  factId: string,
+  agentClose?: true
+): Promise<boolean> {
+  if (!(await dueOf(sessionId, undefined, agentClose))) return false;
+  await getBoss().send(
+    ENDED_RUN_GRADE_QUEUE,
+    {
+      sessionId,
+      ...(agentClose ? { agentClose } : {}),
+    } satisfies EndedRunGradeJobData,
+    {
+      id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
+      retryLimit: 3,
+      retryDelay: 60,
+    }
+  );
+  return true;
+}
+
+const ENDED_RUN_GRADED_RULE_ID = "builtin:ended-run-is-graded";
