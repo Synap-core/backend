@@ -592,7 +592,7 @@ export async function wholePackagePlan(
       : undefined;
   const needs = (p.setupIn ?? [])
     .filter((s) => p.workspaceIds.includes(s.workspaceId))
-    .flatMap((s) => (readable(s.workspaceId) ? s.needs : []));
+    .flatMap((s) => s.needs);
   return {
     slug: p.slug,
     kind: p.kind,
@@ -782,7 +782,6 @@ export async function listPackageUpdates(
     viewer && !viewer.own
       ? packages.flatMap((p) =>
           (p.setupIn ?? [])
-            .filter((s) => readable(s.workspaceId))
             .map((s) => ({ ...s, slug: p.slug }))
         )
       : [];

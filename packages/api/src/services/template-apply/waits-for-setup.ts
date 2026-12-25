@@ -19,7 +19,7 @@ export interface WaitsForSetup {
 /** A line that names no key or account is said by the name of what waits. */
 const needsOf = (lines: string[]): string[] => [
   ...new Set(
-    lines.map((l) => setupNeedOf(l) ?? l.replace(/^Waits on |: .*$/g, ""))
+    lines.map((l) => (setupNeedOf(l) ? l : l))
   ),
 ];
 
