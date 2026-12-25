@@ -16,7 +16,9 @@
  *
  * READ ONLY. Membership grants SEEING the session (page, outputs, criteria,
  * plan, usage, document, evaluations). Every WRITE stays owner-only: the write
- * doors keep their `eq(focusSessions.userId, …)` floor on purpose. Proposal
+ * doors keep their `eq(focusSessions.userId, …)` floor on purpose. One
+ * exception, `mayWriteInSession`: recording an output, what a turn used, how a
+ * run ended and asking for the room follow who takes part. Proposal
  * review rights are untouched (`canReviewProposal`, workspace roles).
  *
  * Why BOTH the FK and the stamp — each alone is forgeable:
