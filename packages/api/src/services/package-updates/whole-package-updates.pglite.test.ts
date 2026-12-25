@@ -49,6 +49,7 @@ const h = vi.hoisted(() => ({
   playbooks: undefined as undefined | Array<Record<string, unknown>>,
   /** True, or the one space whose apply throws. */
   installFails: false as boolean | string,
+  podAdmin: false,
   /** The catalog's definition of a capability; null = the real read. */
   capability: null as null | Record<string, unknown>,
   /** The apply lands its version, as the real one does. */
@@ -135,6 +136,16 @@ vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
     resolveCatalogDefinition: async (
       ...args: Parameters<typeof actual.resolveCatalogDefinition>
     ) => h.capability ?? actual.resolveCatalogDefinition(...args),
+  };
+});
+// Who the pod's admins are has its own suite: a choice asks it.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/workspace-role.js")>();
+  return {
+    ...actual,
+    isPodAdmin: async (userId: string) =>
+      h.podAdmin || actual.isPodAdmin(userId),
   };
 });
 // Synap's defaults have their own suite (`base-defaults.pglite.test.ts`): here
@@ -357,6 +368,7 @@ beforeEach(async () => {
   h.template = {};
   h.playbooks = undefined;
   h.installFails = false;
+  h.podAdmin = false;
   h.capability = null;
   h.lands = false;
   const at = "2026-10-20T00:00:00.000Z";
@@ -1427,6 +1439,7 @@ describe("a space that is ahead of the catalog, or misses automations", () => {
   });
 
   it("a person chooses the catalog's version for that space, after reading what is not known and what changes", async () => {
+    h.podAdmin = true;
     const { latestVersion } = await ahead();
     const read = await getCatalogChoice(person(), choice);
     expect(read.differs).toContain("it may be newer");
