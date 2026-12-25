@@ -45,6 +45,8 @@ export interface LayerTwoLines {
   replaced: string[];
   /** Not made: the person took away what it needs. With why. */
   leftOut?: string[];
+  /** Installed, and left as it is: it has an update of its own. */
+  kept?: string[];
 }
 
 interface At {
@@ -71,6 +73,9 @@ const nameOf = (v: unknown): string => {
 const line = (kind: string, name: string, more = ""): string =>
   `${resolveObjectNoun(kind)} "${name}"${more}`;
 const UP_TO_DATE = ": brought up to date";
+/** Its definition is the template's own: it has no update anywhere else. */
+const SKILLS_ASK_AGAIN =
+  ". A skill you approved asks for your approval again if what it runs changes";
 
 /** Does the version applied differ from the capability set up here? */
 async function movesCapability(
@@ -123,8 +128,23 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
           )
         ),
     ]);
+    const { capabilitiesWithUpdate } = await import("./standing.js");
+    const ownUpdate = await capabilitiesWithUpdate(
+      items.flatMap((item, n) => (itemOf(item).definition ? [] : [keys[n]!])),
+      at.workspaceId
+    );
     const applied: string[] = [];
+    const kept: string[] = [];
     for (const [n, item] of items.entries()) {
+      const waiting = itemOf(item).definition
+        ? undefined
+        : ownUpdate.get(keys[n]!);
+      if (waiting) {
+        kept.push(
+          line("capability", waiting, ": its new version waits on Updates")
+        );
+        continue;
+      }
       const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
       if (here.length > 0 && !(await movesCapability(keys[n]!, item, here)))
         continue;
@@ -132,11 +152,11 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
         line(
           "capability",
           named.find((c) => c.slug === keys[n])?.name ?? nameOf(item),
-          here.length > 0 ? UP_TO_DATE : ""
+          here.length > 0 ? `${UP_TO_DATE}${SKILLS_ASK_AGAIN}` : ""
         )
       );
     }
-    return { applied };
+    return { applied, ...(kept.length > 0 ? { kept } : {}) };
   },
 
   // A loop reuses the playbooks that are here: with all of them, it adds none.
@@ -285,6 +305,7 @@ export async function layerTwoLines(
       applied = [],
       replaced = [],
       leftOut = [],
+      kept = [],
     } = await read(items, {
       ...at,
       automations: body.automations as DeclaredAutomation[] | undefined,
@@ -292,6 +313,7 @@ export async function layerTwoLines(
     out.applied.push(...applied);
     out.replaced.push(...replaced);
     if (leftOut.length > 0) out.leftOut = [...(out.leftOut ?? []), ...leftOut];
+    if (kept.length > 0) out.kept = [...(out.kept ?? []), ...kept];
   }
   return out;
 }

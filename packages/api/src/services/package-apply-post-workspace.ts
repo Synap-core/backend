@@ -616,6 +616,13 @@ export interface ApplyPackagePostWorkspaceInput {
   agentUserId?: string;
   /** Hub API scopes; approve path may pass []. */
   scopes?: string[];
+  /**
+   * An update of a space that is already here: a capability of the catalog
+   * with an update of its own waiting stays as it is. The yes was to the
+   * space, and applying it would rewrite the capability's skills and switch off an
+   * approved one whose code changed.
+   */
+  keepInstalledCapabilities?: boolean;
 }
 
 /**
@@ -682,6 +689,16 @@ export async function applyPackagePostWorkspace(
   const setupBlockedVerbs = new Map<string, { key: string; message: string }>();
   if (body.capabilities?.length) {
     const caps: unknown[] = [];
+    const ownUpdate = input.keepInstalledCapabilities
+      ? await (
+          await import("./package-updates/standing.js")
+        ).capabilitiesWithUpdate(
+          body.capabilities.flatMap((c) =>
+            c.definition || !c.templateKey ? [] : [c.templateKey]
+          ),
+          workspaceId
+        )
+      : new Map<string, string>();
     for (const cap of body.capabilities) {
       let verbNames: string[] = [];
       try {
@@ -699,6 +716,20 @@ export async function applyPackagePostWorkspace(
           continue;
         }
         verbNames = definitionVerbNames(definition);
+        const waiting =
+          !cap.definition && cap.templateKey
+            ? ownUpdate.get(cap.templateKey)
+            : undefined;
+        if (cap.templateKey && waiting) {
+          // An automation on an action only its new version has waits for it.
+          for (const verbName of verbNames)
+            setupBlockedVerbs.set(verbName, {
+              key: cap.templateKey,
+              message: `the new version of "${waiting}" waits on Updates.`,
+            });
+          caps.push({ key: cap.templateKey, status: "kept", name: waiting });
+          continue;
+        }
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},

@@ -22,8 +22,12 @@
  */
 
 import {
+  and,
   db,
   eq,
+  inArray,
+  isNull,
+  or,
   workspaces,
   capabilities,
   readTemplateState,
@@ -393,6 +397,43 @@ async function capabilityPackages(): Promise<InstalledPackage[]> {
     });
   }
   return out;
+}
+
+/**
+ * Of these capabilities, by template key, the ones this space uses that have an
+ * update of their own on Updates. It has its own yes: an update of a space
+ * leaves such a capability as it is.
+ */
+export async function capabilitiesWithUpdate(
+  keys: readonly string[],
+  workspaceId: string
+): Promise<Map<string, string>> {
+  if (keys.length === 0) return new Map();
+  const waiting = (await capabilityPackages()).filter(
+    (p) => p.hasUpdate === true && keys.includes(p.slug)
+  );
+  if (waiting.length === 0) return new Map();
+  const here = await db
+    .select({ id: capabilities.id })
+    .from(capabilities)
+    .where(
+      and(
+        inArray(
+          capabilities.id,
+          waiting.flatMap((p) => p.containerIds)
+        ),
+        or(
+          isNull(capabilities.workspaceId),
+          eq(capabilities.workspaceId, workspaceId)
+        )
+      )
+    );
+  const ids = new Set(here.map((c) => c.id));
+  return new Map(
+    waiting
+      .filter((p) => p.containerIds.some((id) => ids.has(id)))
+      .map((p) => [p.slug, p.name])
+  );
 }
 
 /** Views, skills and automations installed from a package (`marketSource`). */
