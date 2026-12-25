@@ -354,9 +354,20 @@ describe("a yes to one's own request", () => {
   });
 
   it("an editor's agent's role is the editor's own to say yes to", async () => {
-    const { id, proposalId } = await asked(ACTS.role!, EDITOR, "agent");
-    await approve(EDITOR, proposalId);
-    expect(await ACTS.role!.happened(id)).toBe(true);
+    // An agent gives a role without asking, unless the pod says to ask.
+    await q(
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by, created_at)
+       values ($1, 'any', 'pod', 'action', 'facet.attach', 'propose', $2, now())`,
+      [randomUUID(), OWNER]
+    );
+    try {
+      const { id, proposalId } = await asked(ACTS.role!, EDITOR, "agent");
+      await approve(EDITOR, proposalId);
+      expect(await ACTS.role!.happened(id)).toBe(true);
+      expect(await statusOf(proposalId)).toBe("approved");
+    } finally {
+      await q(`delete from governance_rules`);
+    }
   });
 });
 
@@ -413,8 +424,8 @@ describe("a change a viewer asks for", () => {
       ids.length === 1
         ? records.update({ id: ids[0]!, title: "Changed" })
         : records.updateMany({
-            items: ids.map((id) => ({ id, title: "Changed" })),
-          } as never),
+            items: ids.map((id) => ({ id, patch: { title: "Changed" } })),
+          }),
   };
   it.each([
     ["one record", 1],
