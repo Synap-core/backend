@@ -124,6 +124,7 @@ import "../../access/grant-read.js";
 import { executeCapability } from "./execute-capability.js";
 import { sendExternalMessage } from "../../connectors/external-dispatch.js";
 import { resolveMessagingAccountForPlatform } from "../../routers/proposals/apply-approval.js";
+import { mergeProposalRevision } from "../proposals/proposals-service.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerMessagingExecutors } from "../../routers/proposals/executors/messaging.js";
 
@@ -652,6 +653,44 @@ describe("one request per conversation", () => {
     await approve(first.proposalId);
     await approve(first.proposalId);
     expect(wentOut()).toEqual([{ from: "acc-mail", text: "Newer text" }]);
+  });
+
+  it("a person edited it: the assistant's next text does not touch their words, and the yes sends theirs", async () => {
+    await connectMailbox();
+    const channelId = await mailConversation();
+    const ask = (content: string) =>
+      agentRuns("messaging.send", { channelId, subject: SUBJECT, content });
+    const first = await ask("Assistant's text");
+    await mergeProposalRevision({
+      proposalId: first.proposalId,
+      patch: { kind: "envelope", fields: { body: "The person's own words" } },
+      actorId: OWNER,
+    });
+    const next = await ask("Assistant's second text");
+    expect(next.proposalId).toBe(first.proposalId);
+    expect(next.result.note).toMatch(/their text stays/);
+    expect(await proposals()).toHaveLength(1);
+    await approve(first.proposalId);
+    expect(wentOut()).toEqual([
+      { from: "acc-mail", text: "The person's own words" },
+    ]);
+  });
+
+  it("one person, another mailbox by name of the person: still one request, for the new mailbox", async () => {
+    await connectMailbox("acc-a");
+    await connectMailbox("acc-b");
+    const a = await agentRuns(
+      "messaging.send",
+      mail(TOM, { accountId: "acc-a" })
+    );
+    const b = await agentRuns(
+      "messaging.send",
+      mail(TOM, { accountId: "acc-b" })
+    );
+    expect(b.proposalId).not.toBe(a.proposalId);
+    const open = await pending();
+    expect(open.map((p) => p.id)).toEqual([b.proposalId]);
+    expect(open[0]!.data).toMatchObject({ accountId: "acc-b" });
   });
 
   const reply = (body: string, accountId: string) =>

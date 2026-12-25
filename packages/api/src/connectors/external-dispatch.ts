@@ -1763,8 +1763,15 @@ export async function undecidedSendOn(input: {
   channelId: string;
   /** A thread id is unique only on its tool: the tool it must be on. */
   threadProvider?: string;
+  /**
+   * The person the channel is with, on its tool. A second account opens a
+   * second channel for the same person, and theirs is still one request.
+   */
+  person?: { entityId: string; provider: string };
 }): Promise<{
   id: string;
+  targetId: string;
+  personEdited: boolean;
   agentUserId: string | null;
   status: string;
   data: unknown;
@@ -1775,13 +1782,23 @@ export async function undecidedSendOn(input: {
       agentUserId: proposals.agentUserId,
       status: proposals.status,
       data: proposals.data,
+      targetId: proposals.targetId,
+      revisionHistory: proposals.revisionHistory,
     })
     .from(proposals)
     .where(
       and(
         eq(proposals.proposalType, "messaging.external.send"),
         eq(proposals.targetType, "messaging"),
-        eq(proposals.targetId, input.channelId),
+        input.person
+          ? or(
+              eq(proposals.targetId, input.channelId),
+              and(
+                drizzleSql`${proposals.data} ->> 'entityId' = ${input.person.entityId}`,
+                drizzleSql`${proposals.data} ->> 'provider' = ${input.person.provider}`
+              )
+            )
+          : eq(proposals.targetId, input.channelId),
         input.threadProvider
           ? drizzleSql`${proposals.data} ->> 'platform' = ${input.threadProvider}`
           : undefined,
@@ -1795,7 +1812,9 @@ export async function undecidedSendOn(input: {
       desc(proposals.createdAt)
     )
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  const { revisionHistory, ...undecided } = row;
+  return { ...undecided, personEdited: personEditedWords(revisionHistory) };
 }
 
 /**
@@ -1863,9 +1882,28 @@ type MessagingGateResult =
 /**
  * What happened to the request already waiting for the same conversation: it
  * took the new words (`updated`), it holds the same ones (`unchanged`), or the
- * new request took its place (`replaced`).
+ * new request took its place (`replaced`). A person edited it: it stays as they
+ * left it (`kept`), or its words moved to the new request for another account
+ * (`replaced_keeping_words`).
  */
-export type WaitingSend = "updated" | "unchanged" | "replaced";
+export type WaitingSend =
+  "updated" | "unchanged" | "kept" | "replaced" | "replaced_keeping_words";
+
+/** Did a person (no acting agent) change the words of this request? */
+function personEditedWords(history: unknown): boolean {
+  if (!Array.isArray(history)) return false;
+  return history.some((entry) => {
+    const e = (entry ?? {}) as {
+      actingAgentUserId?: unknown;
+      patch?: Record<string, unknown>;
+    };
+    return (
+      !e.actingAgentUserId &&
+      !!e.patch &&
+      ("body" in e.patch || "subject" in e.patch)
+    );
+  });
+}
 
 /**
  * Gate an AGENT-initiated messaging send through `gateCapabilityExecution` — the
@@ -2008,6 +2046,7 @@ async function gateMessagingSend(
       ownerUserId: input.userId,
       channelId: targetId,
       ...(channel ? {} : { threadProvider: provider }),
+      ...(entityId ? { person: { entityId, provider } } : {}),
     });
     const waitingData = (undecided?.data ?? {}) as Record<string, unknown>;
     // The account is what the person approves with the words: a request for
@@ -2017,6 +2056,21 @@ async function gateMessagingSend(
       accountId;
     const sameAuthor =
       (undecided?.agentUserId ?? null) === (input.agentUserId ?? null);
+    // What a person edited stays theirs: the new text never overwrites it. For
+    // another account the new request carries their words over.
+    if (undecided?.personEdited && sameAccount) {
+      return {
+        kind: "propose",
+        proposalId: undecided.id,
+        waiting: "kept",
+      };
+    }
+    const words = undecided?.personEdited
+      ? {
+          body: String(waitingData.body ?? input.body),
+          subject: (waitingData.subject as string | undefined) ?? null,
+        }
+      : { body: input.body, subject: input.subject ?? null };
     if (
       undecided?.status === ProposalStatus.PENDING &&
       sameAuthor &&
@@ -2064,7 +2118,7 @@ async function gateMessagingSend(
       proposalType: "messaging.external.send",
       data: {
         threadId: input.threadId,
-        body: input.body,
+        body: words.body,
         platform: provider,
         ...(channel
           ? {
@@ -2082,7 +2136,7 @@ async function gateMessagingSend(
             ? { accountId }
             : {}),
         ...(input.intentRequest ? { intentRequest: input.intentRequest } : {}),
-        ...(input.subject ? { subject: input.subject } : {}),
+        ...(words.subject ? { subject: words.subject } : {}),
         ...(input.guidance ? { guidance: input.guidance } : {}),
         ...(input.held ? { held: input.held } : {}),
         capabilityKind: "tool",
@@ -2111,7 +2165,7 @@ async function gateMessagingSend(
           id: proposal.id,
           proposalType: "messaging.external.send",
           targetType: "messaging",
-          targetId,
+          targetId: undecided.targetId,
         },
         from: UNDECIDED_PROPOSAL_STATUSES,
       });
@@ -2120,7 +2174,13 @@ async function gateMessagingSend(
     return {
       kind: "propose",
       proposalId: proposal.id,
-      ...(replaces ? { waiting: "replaced" as const } : {}),
+      ...(replaces
+        ? {
+            waiting: undecided?.personEdited
+              ? ("replaced_keeping_words" as const)
+              : ("replaced" as const),
+          }
+        : {}),
     };
   }
 

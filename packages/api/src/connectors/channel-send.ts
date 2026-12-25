@@ -279,7 +279,8 @@ export async function resolveSendAccount(
       .where(
         and(
           eq(messagingAccounts.userId, channel.userId),
-          eq(messagingAccounts.externalId, wanted)
+          eq(messagingAccounts.externalId, wanted),
+          eq(messagingAccounts.status, "connected")
         )
       )
       .limit(1);

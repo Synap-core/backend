@@ -3686,8 +3686,11 @@ const WAITING_SEND_NOTE = {
     "A message in this conversation was already waiting for the person's yes: that one request now holds this text. Nothing was sent.",
   unchanged:
     "This same message is still waiting for the person's yes. Nothing was sent, and no second request was made.",
+  kept: "The person edited the message waiting in this conversation, so their text stays as it is and yours was not used. Nothing was sent. Talk to them if it should change.",
+  replaced_keeping_words:
+    "This request takes the place of the one that was waiting, for the account you named. The person had edited it, so it keeps their words, not yours. Nothing was sent.",
   replaced:
-    "This request takes the place of the one that was waiting in this conversation. Nothing was sent.",
+    "This request tak the place of the one that was waiting in this conversation. Nothing was sent.",
 } as const;
 
 const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
