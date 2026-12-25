@@ -15880,6 +15880,13 @@ export interface CompositeCreateTrackOp {
 	/** A goal lives in a project: a `create_project` ref or a real id. */
 	projectRef?: string;
 	projectId?: string;
+	/** A goal template, and the answers to its params: filled in at filing. */
+	playbookId?: string;
+	params?: Record<string, unknown>;
+	/** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+	id?: string;
+	/** Server-stamped with `playbookId`: the template as it was then. */
+	goalOrigin?: Record<string, unknown>;
 	direction?: string;
 	kpi?: Record<string, unknown>;
 	criteria?: Array<Record<string, unknown>>;
@@ -18994,8 +19001,16 @@ export interface ReconcileReport {
 			slug: string;
 			templateType: string;
 		}>;
-		/** Existing property whose enum options were synced to the template (values added). */
+		/**
+		 * Existing property whose enum options were synced to the template (values
+		 * added). `added` names each option the update brings: its key (what a
+		 * write carries) and its label.
+		 */
 		enumsUpdated: Array<{
+			added: Array<{
+				key: string;
+				label: string;
+			}>;
 			profile: string;
 			slug: string;
 		}>;
@@ -25595,6 +25610,8 @@ export interface DocumentEditSkip {
 	reason: RevertSkipReason;
 	detail: string;
 }
+/** How one operation settled — what progress counts. */
+export type MaterializeOpOutcome = "created" | "failed" | "linked" | "skipped";
 /**
  * A record an approval left out on purpose: the reviewer chose "use existing
  * records" for every twin, and the same-name gate found SEVERAL existing
@@ -25907,6 +25924,17 @@ export interface MaterializeLinkRemovalResult {
 	/** False when the edge was already gone (a no-op, nothing to restore). */
 	removed: boolean;
 }
+/**
+ * How an op ended when no result row of its own says it: a relation (its row
+ * carries no index), or an op that was left out without stopping the run,
+ * with the reason. `buildMaterializedRecord` turns it into the receipt.
+ */
+export interface MaterializeOpNote {
+	opIndex: number;
+	outcome: MaterializeOpOutcome;
+	/** SAFE to show (`shownReason`), never a thrown message. */
+	reason?: string;
+}
 /** Per-op result for a `create_document` op (connected plan). */
 export interface MaterializeDocumentResult {
 	ref: string;
@@ -25916,6 +25944,14 @@ export interface MaterializeDocumentResult {
 	recordedOnSessionId?: string;
 }
 export interface MaterializeResult {
+	/**
+	 * The ops this call was given: every `opIndex` below refers to it. Always
+	 * set by the materializer; absent on a result built by hand, whose record
+	 * then carries no receipt.
+	 */
+	operations?: CompositeProposalOperation[];
+	/** How the ops ended that no row below accounts for. */
+	opNotes?: MaterializeOpNote[];
 	/** Count of entities CREATED (excludes linked existing entities). */
 	created: number;
 	/** Count of relations created. */
@@ -26388,6 +26424,14 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
 	failedOps?: MaterializedFailedOp[];
 	/** Ops not tried because they wait on a failed member: `on` = its keys. */
 	waiting?: MaterializedWaitingOp[];
+	/**
+	 * How EVERY op of the plan ended, one entry per op in plan order. Stamped by
+	 * every run, a fully successful one included (the four fields above exist
+	 * only for a stopped one). The newest run's is kept, except that an op an
+	 * earlier attempt landed stays `landed` while its row is there. It says how
+	 * the apply ended: an op undone later is marked on its `byOp` entry.
+	 */
+	receipt?: MaterializedReceiptEntry[];
 }
 /** One op of a run, addressed the way `byOp` keys it. */
 export interface MaterializedOpRef {
@@ -26416,6 +26460,27 @@ export interface MaterializedWaitingOp extends MaterializedOpRef {
 export interface MaterializedSkippedOp extends MaterializedOpRef {
 	/** Why it was left out — redacted at write. */
 	reason: string;
+}
+/** How one op of the plan ended: its line on the receipt. */
+export interface MaterializedReceiptEntry {
+	/** As {@link MaterializedOpRef.key}; the op's row, when it has one, is `byOp[key]`. */
+	key: string;
+	/** Its index in the plan's `operations`. */
+	opIndex: number;
+	op: string;
+	/**
+	 * `landed`: applied. `linked`: it matched an object that already existed.
+	 * `skipped`: left out, the run went on. `not_run`: it did not apply, because
+	 * it failed (`failed`) or because of a step that did.
+	 */
+	state: "landed" | "linked" | "not_run" | "skipped";
+	/**
+	 * Always set for `skipped` and `not_run`; on `landed`, only for a failed
+	 * plan's row that could not be rolled back. Safe to show.
+	 */
+	reason?: string;
+	/** Set on a `not_run` op that was tried and failed itself. */
+	failed?: true;
 }
 declare const ROW_PATCH_KINDS: readonly [
 	"skill",
@@ -26859,6 +26924,8 @@ export interface UpdateEntitiesResult {
 		id: string;
 		proposalId?: string;
 		reason: string;
+		/** The stable code of a typed refusal (`STATE_WAITS_FOR_UPDATE`). */
+		reasonCode?: string;
 	}>;
 	/**
 	 * Present ONLY when an applied item sent property keys its kind does not
@@ -32926,6 +32993,18 @@ export interface StartHere {
 		lens: "pod" | "project";
 		/** The window `rollup.moved` counts over. */
 		rollupWindowDays: number;
+	} | StartHereUnavailable;
+	/**
+	 * What a person's wish can start: the goal templates the caller may use, as
+	 * "name: what it is for", and how many playbooks. `howTo` names the call
+	 * that finds the one that fits (`services/playbooks/startable.ts`). Absent
+	 * when there is nothing to start.
+	 */
+	couldStart?: {
+		goals: string[];
+		howTo: string;
+		moreGoals?: number;
+		playbooks: number;
 	} | StartHereUnavailable;
 	/**
 	 * Where the PINNED space or project stands (present only when orient is
@@ -75367,6 +75446,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listDetail?: "lean";
 					listOmitted?: {
 						operations?: number;
+						receipt?: number;
 						relations?: number;
 						texts?: string[];
 					};
@@ -75469,6 +75549,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listDetail?: "lean";
 					listOmitted?: {
 						operations?: number;
+						receipt?: number;
 						relations?: number;
 						texts?: string[];
 					};
@@ -75748,6 +75829,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					projectIds?: string[];
 					projectSubjectIds?: Record<string, string>;
 					propertyDiffs?: EntityPropertyDiff[];
+					receipt?: MaterializedReceiptEntry[];
 					relationIds?: string[];
 					rendererBindingIds?: string[];
 					rowPatches?: RowPatchRecord[];
