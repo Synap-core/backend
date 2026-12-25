@@ -11,8 +11,9 @@ export interface RecountedLine {
   statement: string;
   /** Day, both numbers and the bar: only for a reader of all it counted. */
   counted: string;
-  /** The kind or role it counts. */
+  /** The kind or role it counts, and the one status when it counts one. */
   profileSlug: string;
+  status?: string;
 }
 
 export interface GoalRecounted {
@@ -26,7 +27,8 @@ const isLine = (l: unknown): l is RecountedLine => {
   return (
     typeof r?.statement === "string" &&
     typeof r.counted === "string" &&
-    typeof r.profileSlug === "string"
+    typeof r.profileSlug === "string" &&
+    (r.status === undefined || typeof r.status === "string")
   );
 };
 

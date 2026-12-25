@@ -465,9 +465,10 @@ describe("records the reader may not read are not counted, and never read as non
     const w = await work((t) => [
       noneOverdue(t),
       atLeastPaid(t, 1),
-      { ...atLeastPaid(t, 2), key: "two" },
+      { ...atLeastPaid(t, 3), key: "two" },
     ]);
     await record(w.projectId, B, "paid");
+    await record(w.projectId, C, "paid");
     await record(w.projectId, C, "overdue");
     const g = await evaluate(w);
     expect(g.overdue!.verdict).toBe("unmeasured");
@@ -722,6 +723,41 @@ describe("the number is only for who may read everything it counted", () => {
     expect(JSON.stringify(owner.paid!.evidence)).not.toContain("value");
     expect(owner.contracts!.rationale).toContain("counted 1");
     expect((await read(WIDE)).paid!.rationale).toContain("counted 1");
+  });
+
+  it("a hidden record outside what was counted hides nothing; without one status, any does", async () => {
+    const checks = (t: string) => [
+      atLeastPaid(t, 2),
+      noneOverdue(t),
+      {
+        ...measure(
+          "live",
+          "Something is open",
+          { profileSlug: "invoice", trackId: t },
+          0,
+          "gte"
+        ),
+      } as Check,
+    ];
+    const w = await work(checks, { userId: WIDE, goalOwner: OWNER });
+    await record(w.projectId, B, "paid");
+    await record(w.projectId, B, "paid");
+    // A draft of somebody else, in a space OWNER does not read.
+    await record(w.projectId, C, "sent");
+    await evaluate(w);
+    const owner = await seenBy(w.trackId, OWNER);
+    expect(owner.paid!.currentValue).toContain("counted 2");
+    expect(owner.paid!.claim!.evidence).toMatchObject({ result: { value: 2 } });
+    expect(owner.overdue!.currentValue).toContain("counted 0");
+    expect(owner.live!.currentValue).toBe(COUNT_WITHHELD);
+
+    // OWNER's own run: the hidden draft does not leave them unmeasured.
+    const own = await work(checks);
+    await record(own.projectId, B, "paid");
+    await record(own.projectId, B, "paid");
+    await record(own.projectId, C, "sent");
+    const g = await evaluate(own);
+    expect([g.paid!.verdict, g.overdue!.verdict]).toEqual(["pass", "pass"]);
   });
 
   it("a stored report never holds the number", () => {

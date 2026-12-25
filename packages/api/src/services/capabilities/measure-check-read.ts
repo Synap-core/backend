@@ -31,6 +31,7 @@ import {
 import type { Context } from "../../context.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
+  MEASURE_CHECK_VERB,
   compareMeasure,
   measureCheckParams,
   measureValue,
@@ -198,11 +199,11 @@ export async function runMeasureCheck(
     spec.op !== "attention.count" &&
     moreCouldChange(measured.value, comparator, spec.threshold)
   ) {
-    const { goalsHoldingUnread } =
+    const { goalCountOf, goalsHoldingUnread } =
       await import("../tracks/goal-count-reader.js");
     const profileSlug = str(params.profileSlug)!;
     const unread = await goalsHoldingUnread(
-      [{ profileSlug, trackId }],
+      [goalCountOf({ capability: MEASURE_CHECK_VERB, params: spec })!],
       ctx.userId
     );
     if (unread.size > 0) {

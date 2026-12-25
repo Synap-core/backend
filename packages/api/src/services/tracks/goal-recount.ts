@@ -176,6 +176,7 @@ export async function recountGoalChecks(
       try {
         const now = await countNow(g);
         const before = Number(g.before);
+        const count = goalCountOf(g);
         if (goals === "open") {
           const out = await evaluateSession({
             sessionId: g.sessionId,
@@ -199,7 +200,8 @@ export async function recountGoalChecks(
               before,
               "detail" in now ? now.detail : now
             ),
-            profileSlug: goalCountOf(g)?.profileSlug ?? "",
+            profileSlug: count?.profileSlug ?? "",
+            ...(count?.status ? { status: count.status } : {}),
           });
         }
       } catch (err) {

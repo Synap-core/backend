@@ -4,9 +4,13 @@
  * A goal's counted check (`measure.check` naming the goal) counts with the
  * rights of the run's owner, over the project's records in every space they
  * read. Its NUMBER is then a fact about records another reader may not read.
- * So it is shown only to a reader who may read every record it could count
+ * So it is shown only to a reader who may read every record in what it counted
  * (`goalsHoldingUnread`: the person's own rights and the calling key's grant);
- * anyone else reads met or not met, and {@link COUNT_WITHHELD}.
+ * anyone else reads met or not met, and {@link COUNT_WITHHELD}. A hidden draft
+ * says nothing about "2 paid", so it hides nothing there; a hidden paid one
+ * does, or the number would give it away beside the one the reader sees. Asked
+ * of the records as they are NOW: a hidden one that left the counted status
+ * since no longer holds the number back.
  *
  * ONE rule, applied where a grade's words and evidence leave the pod: the
  * goal's facts (`loadTrackGoalFacts`), a run's evaluations (tRPC, Hub REST,
@@ -17,6 +21,7 @@
  * NOT covered: a number a person or an agent wrote in their own words.
  */
 import { getDb, inArray, sessionEvaluations } from "@synap/database";
+import { UNCLASSIFIED_STATUS } from "@synap-core/types/lifecycle";
 import { MEASURE_CHECK_VERB } from "../capabilities/measure-check.js";
 import { thingsUnreadInGoals } from "../lifecycle/status-groups.js";
 
@@ -31,14 +36,16 @@ export const COUNT_ON_GOAL =
 export interface GoalCount {
   trackId: string;
   profileSlug: string;
+  /** The one status it counts. Absent: any (all live ones, what reached done). */
+  status?: string;
 }
 
 export const goalCountKey = (c: GoalCount): string =>
-  `${c.trackId}:${c.profileSlug}`;
+  `${c.trackId}:${c.profileSlug}:${c.status ?? ""}`;
 
 /**
- * Of these counts, which goal's project holds things of that kind or role that
- * `userId` may NOT read ({@link goalCountKey})? The count is then only a part
+ * Of these counts, which would take in things `userId` may NOT read
+ * ({@link goalCountKey})? The count is then only a part
  * of it for them: "none left" cannot be told from it, and a number counted
  * with wider rights is not theirs to read. A yes or no, never how many.
  */
@@ -52,7 +59,18 @@ export async function goalsHoldingUnread(
     [...new Set(counts.map((c) => c.profileSlug))],
     userId
   );
-  return new Set(found.map(goalCountKey));
+  return new Set(
+    counts
+      .filter((c) =>
+        found.some(
+          (f) =>
+            f.trackId === c.trackId &&
+            f.profileSlug === c.profileSlug &&
+            (c.status === undefined || f.status === c.status)
+        )
+      )
+      .map(goalCountKey)
+  );
 }
 
 /** What a check counts for a goal, or `null` when it is no goal's count. */
@@ -70,10 +88,17 @@ export function goalCountOf(check: unknown): GoalCount | null {
     c.params?.op === "attention.count"
   )
     return null;
-  const { trackId, profileSlug } = c.params?.params ?? {};
-  return typeof trackId === "string" && typeof profileSlug === "string"
-    ? { trackId, profileSlug }
-    : null;
+  const { trackId, profileSlug, column } = c.params?.params ?? {};
+  if (typeof trackId !== "string" || typeof profileSlug !== "string")
+    return null;
+  return {
+    trackId,
+    profileSlug,
+    // The unclassified column is many statuses: it asks about any.
+    ...(typeof column === "string" && column !== UNCLASSIFIED_STATUS
+      ? { status: column }
+      : {}),
+  };
 }
 
 /**

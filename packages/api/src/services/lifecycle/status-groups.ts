@@ -591,15 +591,18 @@ export async function countThingsByProfileAndStatus(params: {
 
 /**
  * Of these goals and slugs, which project holds a listable thing of that kind
- * or role `userId` may NOT read? Asked WITHOUT the reader's floor on purpose:
- * the answer is a goal and a slug the caller named, never a row or a number.
- * Two reads for any number of goals. A failed read THROWS.
+ * or role `userId` may NOT read, and in which statuses? Asked WITHOUT the
+ * reader's floor on purpose: never a row or a number, and the statuses stay in
+ * the pod (`goalsHoldingUnread` answers only the counts it was asked). Two
+ * reads for any number of goals. A failed read THROWS.
  */
 export async function thingsUnreadInGoals(
   trackIds: readonly string[],
   slugs: readonly string[],
   userId: string
-): Promise<Array<{ trackId: string; profileSlug: string }>> {
+): Promise<
+  Array<{ trackId: string; profileSlug: string; status: string | null }>
+> {
   if (trackIds.length === 0 || slugs.length === 0) return [];
   const rows = await db
     .select({
@@ -635,7 +638,7 @@ export async function thingsUnreadInGoals(
   const [ofKinds, ofRoles] = await Promise.all([
     kindIds.length > 0
       ? db
-          .selectDistinct(found)
+          .selectDistinct({ ...found, status: entities.status })
           .from(projectTracks)
           .innerJoin(relations, filed)
           .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
@@ -650,7 +653,7 @@ export async function thingsUnreadInGoals(
       : [],
     roleIds.length > 0
       ? db
-          .selectDistinct(found)
+          .selectDistinct({ ...found, status: entityFacets.status })
           .from(projectTracks)
           .innerJoin(relations, filed)
           .innerJoin(entities, eq(entities.id, relations.sourceEntityId))

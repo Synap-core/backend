@@ -55,6 +55,7 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
   const count = (l: RecountedLine) => ({
     trackId: goal.id,
     profileSlug: l.profileSlug,
+    ...(l.status ? { status: l.status } : {}),
   });
   const unread = await goalsHoldingUnread(recounted.lines.map(count), to);
   return {
