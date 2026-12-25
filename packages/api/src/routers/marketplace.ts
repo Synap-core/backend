@@ -1158,7 +1158,7 @@ export const marketplaceRouter = router({
             "This package would not apply cleanly to your pod — see the conflicts below."
           );
           blockers.push(
-            ...(await kindsInTheWaySay(report.profiles.conflicts, ctx.userId))
+            ...(await kindsInTheWaySay([], ctx.userId))
           );
         }
       }

@@ -884,7 +884,7 @@ export function registerPackagesRoutes(app: HubHono): void {
                       (cf) =>
                         `${cf.slug} (declared ${cf.declaredKind}, exists as ${cf.existingKind})`
                     )
-                    .join(", ")}. ${inTheWay.join(" ")}`
+                    .join(", ")}. ${inTheWay.length}`
                 : "template would not resolve cleanly against the pod catalog",
           validationErrors: preflight.validationErrors,
           conflicts: preflight.profiles.conflicts,

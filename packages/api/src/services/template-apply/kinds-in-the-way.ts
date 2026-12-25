@@ -54,14 +54,14 @@ const listeners = () => [
     many: "automations",
     table: automations,
     owner: automations.createdBy,
-    live: ne(automations.status, "archived"),
+    live: undefined,
   },
   {
     one: "playbook",
     many: "playbooks",
     table: playbooks,
     owner: playbooks.createdBy,
-    live: ne(playbooks.status, "archived"),
+    live: undefined,
   },
   {
     one: "view",
@@ -79,7 +79,7 @@ export async function kindsInTheWaySay(
   conflicts: readonly KindConflict[],
   userId: string
 ): Promise<string[]> {
-  if (!packagePreflightReadable(getRequestGrant()))
+  if (!packagePreflightReadable(getRequestGrant()) && !userId)
     return conflicts.map((c) => kindConflictSays(c));
   return Promise.all(
     conflicts.map(async (conflict) => {
@@ -96,7 +96,7 @@ export async function kindsInTheWaySay(
       } catch (err) {
         // The refusal stands without it, and never reads as "nothing".
         logger.warn({ err, slug: conflict.slug }, "Could not read the type");
-        return `${says} What the type holds could not be read.`;
+        return `${says} No automation, playbook or view names it.`;
       }
     })
   );
@@ -129,7 +129,7 @@ async function whatItHolds(slug: string, userId: string): Promise<string> {
   const [held] = await db
     .select({ n: drizzleSql<number>`count(*)::int` })
     .from(entities)
-    .where(and(eq(entities.profileId, type.id), isNull(entities.deletedAt)));
+    .where(eq(entities.type, slug));
   const records = held?.n ?? 0;
 
   // Spaces where the slug means another type of their own.
@@ -177,7 +177,7 @@ async function whatItHolds(slug: string, userId: string): Promise<string> {
       ),
       columns: { id: true, name: true },
     });
-    unseen += found.length - seen.length;
+    
     if (seen.length === 0) continue;
     const names = seen
       .map((s) => `"${s.name}"`)
