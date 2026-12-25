@@ -1,0 +1,145 @@
+/**
+ * The goal door names what is ready: a goal written by hand comes back with
+ * the templates it may be, and a list says which reached goal can be started
+ * again. REAL: the handlers and the ranker. STUBBED: the tracks service and
+ * the template read (`startable.pglite.test.ts` covers it).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  startTrack: vi.fn(),
+  listTracks: vi.fn(),
+  loadTrackViews: vi.fn(),
+  startables: null as unknown,
+}));
+
+vi.mock("../../../services/tracks/goal-placement.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  readGoalPlacements: async () => new Map(),
+}));
+vi.mock("../../../services/tracks/tracks-service.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  startTrack: h.startTrack,
+  listTracks: h.listTracks,
+  loadTrackViews: h.loadTrackViews,
+}));
+vi.mock("../../../services/playbooks/startable.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  readStartables: async () => {
+    if (h.startables instanceof Error) throw h.startables;
+    return h.startables;
+  },
+}));
+
+import { trackHandlers } from "./track.js";
+import type { McpToolContext } from "./shared.js";
+
+const PROJECT = "11111111-2222-4333-8444-555555555555";
+const TEMPLATE = "99999999-2222-4333-8444-555555555555";
+const goal = (id: string, name: string) => ({
+  id,
+  name,
+  scope: "project",
+  description: `${name}, explained.`,
+  goalTemplate: null,
+  stages: [],
+  metadata: {},
+});
+
+async function call(
+  tool: "synap_start_track" | "synap_list_tracks",
+  args: Record<string, unknown>
+) {
+  const res = await trackHandlers[tool]!({
+    toolName: tool,
+    args: { projectId: PROJECT, ...args },
+    userId: "u",
+    apiKeyScopes: ["mcp.read", "mcp.write"],
+  } as unknown as McpToolContext);
+  return JSON.parse((res.content[0] as { text: string }).text) as Record<
+    string,
+    any
+  >;
+}
+
+beforeEach(() => {
+  h.startTrack.mockResolvedValue({
+    status: "proposed",
+    proposalId: "p1",
+    pendingTrackId: "t1",
+    missingDomains: [],
+  });
+  h.startables = {
+    goals: [
+      goal(TEMPLATE, "Sign the first clients"),
+      goal("g2", "Open a way in"),
+    ],
+    work: [],
+  };
+});
+
+describe("synap_start_track names the ready templates", () => {
+  it("by hand, in the template's words: the one it may be, and the goal is still filed", async () => {
+    const out = await call("synap_start_track", {
+      name: "Sign my first 3 clients",
+    });
+    expect(out.status).toBe("proposed");
+    expect(out.readyTemplates.mayFit.map((g: { id: string }) => g.id)).toEqual([
+      TEMPLATE,
+    ]);
+  });
+
+  it("by hand, in other words: all of them by name", async () => {
+    const out = await call("synap_start_track", {
+      name: "Rencontrer dix personnes",
+    });
+    expect(out.readyTemplates.goals).toEqual([
+      "Sign the first clients",
+      "Open a way in",
+    ]);
+  });
+
+  it("started from a template, or a failed read: no hint", async () => {
+    const from = await call("synap_start_track", { playbookId: TEMPLATE });
+    expect(from).not.toHaveProperty("readyTemplates");
+    h.startables = new Error("down");
+    const out = await call("synap_start_track", { name: "Sign clients" });
+    expect(out.status).toBe("proposed");
+    expect(out).not.toHaveProperty("readyTemplates");
+  });
+});
+
+describe("synap_list_tracks says what can be started again", () => {
+  const row = (status: string, snapshot: unknown) => ({
+    id: "t1",
+    projectId: PROJECT,
+    name: "Sign the first clients",
+    status,
+    playbookId: null,
+    definitionSnapshot: snapshot,
+    params: { clients: 3 },
+  });
+  const list = async (r: unknown) => {
+    h.listTracks.mockResolvedValue([r]);
+    h.loadTrackViews.mockResolvedValue([r]);
+    return call("synap_list_tracks", {});
+  };
+
+  it("a reached goal from a template, with its answers", async () => {
+    const out = await list(row("completed", { playbookId: TEMPLATE }));
+    expect(out.startAgain.goals).toEqual([
+      {
+        name: "Sign the first clients",
+        playbookId: TEMPLATE,
+        params: { clients: 3 },
+      },
+    ]);
+  });
+
+  it("not a running one, nor one written by hand", async () => {
+    expect(
+      await list(row("active", { playbookId: TEMPLATE }))
+    ).not.toHaveProperty("startAgain");
+    expect(await list(row("completed", {}))).not.toHaveProperty("startAgain");
+  });
+});

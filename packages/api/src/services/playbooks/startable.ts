@@ -28,7 +28,10 @@ import {
 import { isGoalTemplate } from "../tracks/goal-template.js";
 import { rankRouteCandidates } from "../routing/suggest-routes.js";
 import { dedicatedSubjectId } from "./pinned-subject.js";
-import { playbookSearchText, playbookTriggers } from "./playbook-search-text.js";
+import {
+  playbookSearchText,
+  playbookTriggers,
+} from "./playbook-search-text.js";
 
 /** The longest "what it is for" a listed row carries, in characters. */
 export const STARTABLE_LINE_CAP = 110;

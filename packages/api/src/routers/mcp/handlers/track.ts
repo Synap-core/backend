@@ -30,6 +30,8 @@ import {
 } from "../../../services/tracks/tracks-service.js";
 import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
 import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
+import { goalStartedFrom } from "../../../services/tracks/goal-template.js";
+import type { ProjectTrack } from "@synap/database/schema";
 import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
@@ -120,6 +122,23 @@ function leanTrackRow(view: TrackView) {
 }
 
 /**
+ * "That worked, now five more": the goals of this page that were reached and
+ * came from a template, each with what starts it again and the answers it had.
+ */
+function startAgain(rows: readonly ProjectTrack[]) {
+  const reached = rows.flatMap((r) => {
+    const playbookId = r.status === "completed" ? goalStartedFrom(r) : null;
+    return playbookId ? [{ name: r.name, playbookId, params: r.params }] : [];
+  });
+  return reached.length > 0
+    ? {
+        note: "Reached. For more of the same, start a new goal: synap_start_track with this playbookId and new params.",
+        goals: reached,
+      }
+    : undefined;
+}
+
+/**
  * Each row with where its goal sits (ticket 3fb0e2c3): `parentGoalId` and
  * `pillars` (the space ids it advances, primary first), each only when set,
  * so a page of root goals costs nothing more. ONE read for the page.
@@ -204,10 +223,12 @@ export const trackHandlers = {
         LIST_PAGE_MAX
       );
       const views = await loadTrackViews(page, ctx);
+      const again = startAgain(page);
       return {
         items: await withPlacement(
           detail === "full" ? views : views.map(leanTrackRow)
         ),
+        ...(again ? { startAgain: again } : {}),
         ...paging,
       };
     });

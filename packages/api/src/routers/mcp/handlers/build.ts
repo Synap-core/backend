@@ -418,7 +418,13 @@ async function alsoStartable(p: {
 }) {
   const { readStartables, startableRow, STARTABLE_WORK_LISTED } =
     await import("../../../services/playbooks/startable.js");
-  const found = await readStartables(p);
+  let found: Awaited<ReturnType<typeof readStartables>>;
+  try {
+    found = await readStartables(p);
+  } catch {
+    // The ranked rows still stand; "nothing else" would be a guess.
+    return { status: "unavailable" as const };
+  }
   if (!found) return undefined;
   const rest = (rows: typeof found.goals) =>
     rows.filter((r) => !p.offered.includes(r.id));
