@@ -157,7 +157,10 @@ import {
   leftAsIsWarnings,
 } from "../../../../packages/api/src/services/template-apply/start-left-as-is.js";
 import { appliedPackageVersion } from "../../../../packages/api/src/services/applied-package-version.js";
-import { reconcileWorkspaceFromDefinition } from "@synap/database";
+import {
+  readTemplateState,
+  reconcileWorkspaceFromDefinition,
+} from "@synap/database";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
 const OWNER = randomUUID();
@@ -337,6 +340,27 @@ describe("a pod the catalog has served", () => {
 
     expect(await broughtTo(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
+  });
+
+  it("never names a space by itself, so one with a version and no name keeps it", async () => {
+    await listed("content-os", "Catalog view");
+    const id = await spaceWith(null, {
+      workspaceSubtype: "content-os",
+      packageVersion: "h-1",
+    });
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await broughtTo(id)).toEqual(["Catalog view"]);
+    const [row] = await q<{ slug: string | null; settings: unknown }>(
+      `select package_slug as slug, settings from workspaces where id = $1`,
+      [id]
+    );
+    expect(row!.slug).toBeNull();
+    expect(readTemplateState(row!.settings)).toMatchObject({
+      slug: null,
+      version: "h-1",
+    });
   });
 
   it.each([
