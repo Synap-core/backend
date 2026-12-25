@@ -19,39 +19,8 @@ export interface AppliedApprovalFailureInput {
   err: unknown;
   /** The person's sentence (`rejectionReason`). */
   sentence: string;
-  /** Absent: read from what was thrown. */
-  errorClass?: FailureErrorClass;
+  errorClass: FailureErrorClass;
 }
-
-/**
- * An approved request whose worker wrote NOTHING, and a retry would not change
- * that. Thrown where the worker skips a write, so a skip is never announced as
- * done: the request reads failed, with `sentence` for the person. "It is there
- * already" is no skip: that returns.
- */
-export class NothingWrittenError extends Error {
-  constructor(
-    /** For the log and the agent. */
-    message: string,
-    readonly sentence: string,
-    readonly errorClass: FailureErrorClass
-  ) {
-    super(message);
-    this.name = "NothingWrittenError";
-  }
-}
-
-/** The person's sentence for a write that failed on every try. */
-export const APPROVED_WRITE_FAILED_SENTENCE =
-  "This was approved, but the change could not be made after several tries. Approve it again to try once more, or reject it.";
-
-/** The person's sentence for a request that does not hold what it needs. */
-export const APPROVED_REQUEST_INCOMPLETE_SENTENCE =
-  "This was approved, but nothing was changed: the request does not hold everything it needs. Ask whoever sent it to send it again.";
-
-/** The person's sentence for a request this worker has no way to apply. */
-export const APPROVED_REQUEST_UNKNOWN_SENTENCE =
-  "This was approved, but nothing was changed: this pod does not know how to make this change.";
 
 type AppliedApprovalFailureRecorder = (
   input: AppliedApprovalFailureInput

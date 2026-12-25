@@ -54,8 +54,7 @@ export interface AppliedApprovalFailure {
   err: unknown;
   /** The person's sentence, stored as `rejectionReason`. */
   sentence: string;
-  /** Absent: read from `err`. */
-  errorClass?: FailureErrorClass;
+  errorClass: FailureErrorClass;
 }
 
 /** True when the proposal was moved to `approval_failed`. */
@@ -78,10 +77,7 @@ export async function recordAppliedApprovalFailure(
     return false;
   }
 
-  const meta = {
-    ...classifyThrownFailure(err),
-    ...(errorClass ? { errorClass } : {}),
-  };
+  const meta = { ...classifyThrownFailure(err), errorClass };
   const errorId = await recordProposalFault({
     proposalId,
     err,
