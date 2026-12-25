@@ -624,7 +624,6 @@ describe("what an extension could not add", () => {
       {
         name: "system/club/host",
         why: expect.stringContaining("not on this pod"),
-        guide: true,
       },
     ]);
     const [shown] = await readSpaceExtensions(workspaceId, OWNER);

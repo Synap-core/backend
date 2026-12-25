@@ -5,8 +5,8 @@
  *
  * A name the package or what it requires brings is not missing. When one of
  * those cannot be read here for certain, a missing name is not said: it may
- * come with it. So the list can be incomplete, and is never wrong: the install
- * says the rest.
+ * come with it. So is one that what it requires sets up in another space. The
+ * list can thus be incomplete, and is never wrong: the install says the rest.
  */
 import type { PackagePostWorkspaceBody } from "../package-apply-post-workspace.js";
 
