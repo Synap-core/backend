@@ -77,6 +77,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { applyMarketInstall } from "./marketplace-install.js";
+import { DEFAULT_CATALOG_SOURCE } from "@synap/jobs/workers/cp-catalog-sync.js";
 
 const TEMPLATE_DEFINITION = {
   workspaceName: "Sales Pipeline",
@@ -94,6 +95,7 @@ describe("applyMarketInstall — by-key fallback", () => {
   });
   afterEach(() => {
     global.fetch = origFetch;
+    delete process.env.SYNAP_CATALOG_SOURCE;
     if (origCpUrl === undefined) delete process.env.CONTROL_PLANE_URL;
     else process.env.CONTROL_PLANE_URL = origCpUrl;
   });
@@ -137,8 +139,29 @@ describe("applyMarketInstall — by-key fallback", () => {
     });
   });
 
-  it("throws a clear NOT_FOUND for a template with no cache row when no CP is configured", async () => {
+  it("a pod with no Control Plane asks Synap's public catalog, by the same name", async () => {
     delete process.env.CONTROL_PLANE_URL;
+    const fetchMock = vi.fn(
+      async (_url: string | URL | Request) =>
+        new Response(
+          JSON.stringify({ package: { definition: TEMPLATE_DEFINITION } }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await applyMarketInstall({
+      kind: "template",
+      slug: "sales-pipeline",
+      userId: "user-1",
+      workspaceId: null,
+    });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      `${DEFAULT_CATALOG_SOURCE}/api/packages/sales-pipeline`,
+    ]);
+  });
+
+  it("throws a clear NOT_FOUND for a template with no cache row when the catalog is switched off", async () => {
+    process.env.SYNAP_CATALOG_SOURCE = "off";
     const fetchMock = vi.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -149,7 +172,7 @@ describe("applyMarketInstall — by-key fallback", () => {
         userId: "user-1",
         workspaceId: null,
       })
-    ).rejects.toThrow(/no Control Plane is configured to re-resolve it/);
+    ).rejects.toThrow(/switched off on this pod/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -269,8 +292,8 @@ describe("applyMarketInstall — by-key fallback", () => {
     expect(defineCellMock).not.toHaveBeenCalled();
   });
 
-  it("throws a clear NOT_FOUND for a cell with no cache row when no CP is configured", async () => {
-    delete process.env.CONTROL_PLANE_URL;
+  it("throws a clear NOT_FOUND for a cell with no cache row when the catalog is switched off", async () => {
+    process.env.SYNAP_CATALOG_SOURCE = "off";
     const fetchMock = vi.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -281,7 +304,7 @@ describe("applyMarketInstall — by-key fallback", () => {
         userId: "user-1",
         workspaceId: null,
       })
-    ).rejects.toThrow(/no Control Plane is configured to re-resolve it/);
+    ).rejects.toThrow(/switched off on this pod/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
