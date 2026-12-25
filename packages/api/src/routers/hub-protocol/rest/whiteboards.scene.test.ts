@@ -249,6 +249,47 @@ describe("GET /whiteboards/:viewId/scene: which source answers", () => {
     expect(body.scene.counts.records).toBe(2);
   });
 
+  it("a legacy `yjs:` body whose earlier part is missing → 502 stored_unreadable", async () => {
+    // Yjs takes such an update without a word, and keeps it aside.
+    const doc = new Y.Doc();
+    const map = doc.getMap(`tl_map_${DOC}`);
+    map.set("page:p", { typeName: "page", id: "page:p" });
+    const before = Y.encodeStateVector(doc);
+    map.set("shape:s", RECORDS["shape:s"]);
+    const later = Y.encodeStateAsUpdate(doc, before);
+    expect(() => Y.applyUpdate(new Y.Doc(), later)).not.toThrow();
+    m.storageBody = `yjs:${Buffer.from(later).toString("base64")}`;
+    const res = await get();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ reason: "stored_unreadable" });
+  });
+
+  it("closed, then open: the same board has the same version", async () => {
+    const old = {
+      ...RECORDS,
+      "shape:c": {
+        typeName: "shape",
+        id: "shape:c",
+        type: "entityCard",
+        x: 0,
+        y: 0,
+        parentId: "page:page",
+        props: { w: 1, h: 1, entityId: "e1", title: "An older copy" },
+      },
+    };
+    const version = async () =>
+      ((await (await get()).json()) as { contentVersion: string })
+        .contentVersion;
+    m.storageBody = JSON.stringify({ store: old });
+    const closed = await version();
+    const { title: _title, ...props } = old["shape:c"].props;
+    m.fetchImpl = liveRoom({
+      ...old,
+      "shape:c": { ...old["shape:c"], props },
+    });
+    expect(await version()).toBe(closed);
+  });
+
   it("a legacy `yjs:` body that is cut → 502 stored_unreadable", async () => {
     const doc = new Y.Doc();
     doc.getMap(`tl_map_${DOC}`).set("shape:s", RECORDS["shape:s"]);

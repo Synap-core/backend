@@ -1,8 +1,7 @@
 /**
- * A board's file from before the names of other things were taken out of it
- * (`@synap-core/types/whiteboard` `boardReferences`), kept ONCE beside it. It
- * still holds those names, so nothing serves it: it is there for the operator
- * to restore, and goes when the board is deleted (`withBoardCopies`).
+ * A board's file as it was before the first save that rewrites it, kept ONCE
+ * beside it. Nothing serves it: it is there for the operator to restore, and
+ * goes when the board is deleted (`withBoardCopies`).
  */
 import { isStorageObjectNotFound, type IFileStorage } from "./interface.js";
 

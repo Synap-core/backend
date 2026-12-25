@@ -101,6 +101,7 @@ import {
   boardContentReferences,
   boardPlaceOf,
   boardRoomId,
+  readStoredBoardBody,
 } from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
@@ -2078,6 +2079,19 @@ export const viewsRouter = router({
         });
       }
 
+      // What is stored, read back as the next read will: its version is the
+      // base of the caller's next write. A store no read could open is refused.
+      const contentStr = JSON.stringify(servedViewContent(view.type, content));
+      let written: Record<string, unknown>;
+      try {
+        written = readStoredBoardBody(JSON.parse(contentStr)).records;
+      } catch (error) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The store is not a board's: ${(error as Error).message}. Nothing was written.`,
+        });
+      }
+
       // Save content to storage + create version snapshot
       let doc = null;
       let newVersion = 0;
@@ -2086,10 +2100,6 @@ export const viewsRouter = router({
           columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
-
-        const contentStr = JSON.stringify(
-          servedViewContent(view.type, content)
-        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
@@ -2159,7 +2169,7 @@ export const viewsRouter = router({
         viewId: view.id,
         version: newVersion, // Return the new version
         // The board's content version now: the base of the next write.
-        contentVersion: boardContentVersion(input.store ?? {}),
+        contentVersion: boardContentVersion(written),
         broadcastSuccess,
         status: "updated",
       };

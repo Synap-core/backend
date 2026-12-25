@@ -4,6 +4,9 @@
  * through the real persistence adapter and the real y-socket.io hooks, on real
  * Y.Docs; storage and the document row are mocked.
  */
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 import * as Y from "yjs";
@@ -374,5 +377,54 @@ describe("the file from before the names were taken out", () => {
     await room.s.persistence.writeState(ROOM, room.doc);
     expect(files[`${KEY}.original`]).toBe(FIRST);
     expect(files[KEY]).toContain("shape:b");
+  });
+});
+
+describe("a version restored into an open board", () => {
+  it("the room is sent references only, and the board is the version's", async () => {
+    const { createServer } = await import("http");
+    const { setupBridge } = await import("../bridge.js");
+    const room = await openRoom();
+    const http = createServer();
+    setupBridge(new SocketIOServer(), http, () => ({
+      documents: new Map([[ROOM, room.doc]]),
+    }));
+    await new Promise<void>((r) => http.listen(0, "127.0.0.1", () => r()));
+    const { port } = http.address() as { port: number };
+    try {
+      const state = Y.encodeStateAsUpdate(browser(card("v", "COPY v")));
+      const res = await fetch(`http://127.0.0.1:${port}/yjs/${ROOM}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state: Buffer.from(state).toString("base64") }),
+      });
+      expect(await res.json()).toMatchObject({ applied: true });
+    } finally {
+      await new Promise<void>((r) => http.close(() => r()));
+    }
+    expect(room.doc.getMap(MAP).get("shape:v")).toEqual(card("v"));
+    expect(room.sent()).toContain("shape:v");
+    expect(room.sent()).not.toContain("COPY");
+  });
+
+  it("no update is applied to a room outside the rule", () => {
+    const src = fileURLToPath(new URL("..", import.meta.url));
+    // A document room's own cache: never a board's room.
+    const DOCUMENTS: Record<string, number> = {
+      "document-room.ts": 1,
+      "yjs-server.ts": 1,
+    };
+    const bare: Record<string, number> = {};
+    for (const file of readdirSync(src).filter((f) => f.endsWith(".ts"))) {
+      const code = readFileSync(join(src, file), "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+      const all = code.match(/\bapplyUpdate(?:V2)?\(/g)?.length ?? 0;
+      const held =
+        code.match(/writeAsReferences\(\s*\w+,\s*\(\) =>\s*Y\.applyUpdate\(/g)
+          ?.length ?? 0;
+      if (all > held) bare[file] = all - held;
+    }
+    expect(bare).toEqual(DOCUMENTS);
   });
 });

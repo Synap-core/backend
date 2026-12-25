@@ -385,6 +385,47 @@ describe("views.updateContent — a board changed since it was read is refused",
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it("opening an older board does not change its version, and the write returns the one read next", async () => {
+    const card = (extra: object) => ({
+      "shape:c": {
+        id: "shape:c",
+        typeName: "shape",
+        type: "entityCard",
+        props: { entityId: "e1", ...extra },
+      },
+    });
+    const closed = card({ title: "An older copy", status: "open" });
+    const open = card({});
+    expect(boardContentVersion(closed)).toBe(boardContentVersion(open));
+
+    // Read closed, then somebody opens it: the write still lands.
+    board.records = open;
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      store: closed,
+      version: 1,
+      baseContentVersion: boardContentVersion(closed),
+    });
+    const stored = JSON.parse(String(upload.mock.calls.at(-1)![1])).store;
+    expect(stored).toEqual(open);
+    expect(result.contentVersion).toBe(boardContentVersion(stored));
+  });
+
+  it("a store no board could open is refused, nothing written", async () => {
+    await expect(
+      caller().updateContent({
+        viewId: VIEW_ID,
+        store: { error: { code: 500 } },
+        version: 1,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("Nothing was written"),
+    });
+    expect(upload).not.toHaveBeenCalled();
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
   it("the version ignores key order: the same records read from either copy match", () => {
     const a = {
       "shape:a": { id: "shape:a", props: { w: 1, h: 2 } },
