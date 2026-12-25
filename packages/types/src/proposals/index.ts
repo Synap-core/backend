@@ -1625,6 +1625,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;

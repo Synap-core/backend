@@ -28,8 +28,20 @@ import {
   type TrackActor,
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
-import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
+import { createLogger } from "@synap-core/core";
+import {
+  matchStartables,
+  readStartables,
+  startableRow,
+} from "../../../services/playbooks/startable.js";
+import { STARTABLES_UNREAD } from "../../../services/playbooks/start-rule.js";
+import {
+  parseTrackGoalInput,
+  pickTrackGoalInput,
+} from "../../../services/tracks/goal-content.js";
 import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
+import { goalStartedFrom } from "../../../services/tracks/goal-template.js";
+import type { ProjectTrack } from "@synap/database/schema";
 import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
@@ -57,6 +69,34 @@ import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import { hasBlockerEdits, parseBlockerEdits } from "./blocker-args.js";
 
 const Uuid = z.string().uuid();
+
+/**
+ * A goal was written by hand while the pod has ready ones: name them, the
+ * ones its words match first. A hint in the reply, never a refusal; a failed
+ * read says so and never costs the goal.
+ */
+async function readyGoalTemplates(ctx: McpToolContext) {
+  try {
+    const goals = (await readStartables(ctx))?.goals ?? [];
+    if (goals.length === 0) return undefined;
+    const words = [ctx.args.name, ctx.args.endState, ctx.args.direction]
+      .filter((w) => typeof w === "string")
+      .join(" ");
+    const fits = matchStartables(goals, words).slice(0, READY_FITS);
+    return {
+      note: "You wrote this goal by hand. If one of these is the same goal, use it: its checks are ready. Start it with playbookId, and take this one back.",
+      ...(fits.length > 0
+        ? { mayFit: fits.map((g) => startableRow(g)) }
+        : { goals: goals.slice(0, READY_NAMED).map((g) => g.name) }),
+    };
+  } catch (err) {
+    logger.warn({ err }, "start_track: goal templates NOT read");
+    return STARTABLES_UNREAD;
+  }
+}
+const logger = createLogger({ module: "mcp-track" });
+const READY_FITS = 3;
+const READY_NAMED = 24;
 
 function actorOf(ctx: McpToolContext): TrackActor {
   return {
@@ -94,6 +134,23 @@ function leanTrackRow(view: TrackView) {
 }
 
 /**
+ * "That worked, now five more": the goals of this page that were reached and
+ * came from a template, each with what starts it again and the answers it had.
+ */
+function startAgain(rows: readonly ProjectTrack[]) {
+  const reached = rows.flatMap((r) => {
+    const playbookId = r.status === "completed" ? goalStartedFrom(r) : null;
+    return playbookId ? [{ name: r.name, playbookId, params: r.params }] : [];
+  });
+  return reached.length > 0
+    ? {
+        note: "Reached. For more of the same, start a new goal: synap_start_track with this playbookId and new params.",
+        goals: reached,
+      }
+    : undefined;
+}
+
+/**
  * Each row with where its goal sits (ticket 3fb0e2c3): `parentGoalId` and
  * `pillars` (the space ids it advances, primary first), each only when set,
  * so a page of root goals costs nothing more. ONE read for the page.
@@ -118,6 +175,116 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   } catch (err) {
     return ok({ error: err instanceof Error ? err.message : String(err) });
   }
+}
+
+/** What {@link startGoalInNewProject} carries (or reads as the call's own). */
+const NEW_PROJECT_TAKES: ReadonlySet<string> = new Set([
+  "newProject",
+  "playbookId",
+  "name",
+  "params",
+  "direction",
+  "kpi",
+  "endState",
+  "criteria",
+  "dropConditions",
+  "workKind",
+  "uncertainty",
+  "reasoning",
+  "sessionId",
+  "workspaceId",
+]);
+
+/**
+ * A goal whose project does not exist yet: both filed as ONE plan, so the
+ * person says yes once and the goal does not wait for a second call after the
+ * project is approved. The same door as `synap_capture` `projects` + `tracks`.
+ */
+async function startGoalInNewProject(ctx: McpToolContext) {
+  const { args } = ctx;
+  const name = str(args.newProject?.name);
+  if (!name) return { error: "newProject needs a name." };
+  const playbookId = uuid(args.playbookId);
+  if (args.playbookId != null && !playbookId)
+    return { error: "playbookId must be a uuid (a goal template)." };
+  if (!playbookId && !str(args.name))
+    return { error: "Name the goal, or pass the playbookId of a template." };
+  if (args.home != null)
+    return {
+      error:
+        "home is for a goal in a project that exists: leave it out with newProject.",
+    };
+  // Refused here, to its author, never at the person's approval.
+  const goal = parseTrackGoalInput(
+    Object.fromEntries(
+      Object.entries(pickTrackGoalInput(args)).filter(([k]) =>
+        NEW_PROJECT_TAKES.has(k)
+      )
+    )
+  );
+  // Everything else that was sent is NAMED in the reply, by subtraction: a
+  // field added to the tool later cannot vanish here.
+  const notTaken = Object.keys(args).filter(
+    (k) =>
+      (args as Record<string, unknown>)[k] != null && !NEW_PROJECT_TAKES.has(k)
+  );
+  const { submitCaptureGraph } =
+    await import("../../../services/capture-agent/submit-capture-graph.js");
+  const result = await submitCaptureGraph({
+    userId: ctx.userId,
+    ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
+    workspaceId: ctx.requestedWorkspaceId ?? null,
+    source: "agent",
+    ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+    entities: [],
+    relations: [],
+    plan: {
+      projects: [
+        {
+          ref: "project",
+          name,
+          ...(str(args.newProject?.description)
+            ? { description: str(args.newProject?.description) }
+            : {}),
+        },
+      ],
+      tracks: [
+        {
+          ref: "goal",
+          projectRef: "project",
+          name: str(args.name) ?? "",
+          ...(playbookId ? { playbookId } : {}),
+          ...(args.params ? { params: args.params } : {}),
+          ...(str(args.direction) ? { direction: str(args.direction) } : {}),
+          ...(args.kpi ? { kpi: args.kpi } : {}),
+          ...goal,
+        },
+      ],
+    } as unknown as NonNullable<
+      Parameters<typeof submitCaptureGraph>[0]["plan"]
+    >,
+    summary: str(args.reasoning) ?? `Start the project "${name}" with its goal`,
+  });
+  const ready = playbookId ? undefined : await readyGoalTemplates(ctx);
+  return {
+    status: result.writeReceipt.state === "pending" ? "proposed" : "started",
+    ...result,
+    message:
+      result.writeReceipt.state === "pending"
+        ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
+        : "The project and its goal are started.",
+    // Neither has an id to give yet: the next step is read from its project.
+    afterYes: proposedGoalLine(undefined),
+    ...(notTaken.length > 0
+      ? {
+          notTaken: {
+            fields: notTaken,
+            note: "Not set: they need a goal that exists. Once it is approved, set them with synap_update_track.",
+          },
+        }
+      : {}),
+    ...(ready ? { readyTemplates: ready } : {}),
+  };
 }
 
 export const trackHandlers = {
@@ -182,11 +349,13 @@ export const trackHandlers = {
       const views = await loadTrackViews(page, ctx);
       // An agent that lists the one open goal of a project works in it next.
       const active = views.filter((v) => v.status === "active");
+      const again = startAgain(page);
       return {
         items: await withPlacement(
           detail === "full" ? views : views.map(leanTrackRow)
         ),
         ...(active.length === 1 ? await goalStepsField(ctx, active[0]!) : {}),
+        ...(again ? { startAgain: again } : {}),
         ...paging,
       };
     });
@@ -194,11 +363,16 @@ export const trackHandlers = {
 
   synap_start_track: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
+    if (ctx.args.newProject) {
+      return ctx.args.projectId
+        ? ok({ error: "Pass projectId or newProject, not both." })
+        : run(() => startGoalInNewProject(ctx));
+    }
     const projectId = uuid(ctx.args.projectId);
     if (!projectId) {
       return ok({
         error:
-          "projectId (uuid) is required — find it with synap_list_projects.",
+          "projectId (uuid) is required — find it with synap_list_projects, or pass newProject when the person starts something new.",
       });
     }
     // OPTIONAL (W1): a track needs no method. A playbookId given but malformed
@@ -236,16 +410,22 @@ export const trackHandlers = {
         actor: actorOf(ctx),
       });
       const domainsNote = missingStageDomainsNote(result.missingDomains);
+      const ready =
+        playbookId || result.status === "exists"
+          ? undefined
+          : await readyGoalTemplates(ctx);
       if (result.status === "proposed") {
         return {
           ...result,
           afterYes: proposedGoalLine(result.pendingTrackId),
           ...(domainsNote ? { domainsNote } : {}),
+          ...(ready ? { readyTemplates: ready } : {}),
         };
       }
       const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
+        ...(ready ? { readyTemplates: ready } : {}),
         ...(result.home ? { home: result.home } : {}),
         ...(await goalStepsField(ctx, track)),
         track,

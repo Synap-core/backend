@@ -13,6 +13,7 @@
  * the caller's own floor. Words only: a start is `synap_start_session`, with
  * its own checks and approval. A check a person proves is never the next move.
  */
+import { START_RULE } from "../playbooks/start-rule.js";
 import {
   and,
   asc,
@@ -55,12 +56,6 @@ const RECORDS_ASK_ABOVE = 10;
 /** The caller's open sessions named, the longest open first. */
 const OPEN_SESSIONS = 6;
 const SAID_MAX = 90;
-/**
- * When to start, when to only name: the words of `playbooks/start-rule.ts`
- * (#2755). Read from there once that is on main, before this merges.
- */
-const START_RULE =
-  "They clearly asked for that work: start it now. They asked a question or only mentioned something: name what fits and wait. A goal, or work that runs by itself: after their yes.";
 
 /**
  * A record that exists is never offered as a start: in three trial runs an AI

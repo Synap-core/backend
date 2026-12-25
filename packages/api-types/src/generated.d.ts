@@ -15880,6 +15880,15 @@ export interface CompositeCreateTrackOp {
 	/** A goal lives in a project: a `create_project` ref or a real id. */
 	projectRef?: string;
 	projectId?: string;
+	/** A goal template, and the answers to its params: filled in at filing. */
+	playbookId?: string;
+	params?: Record<string, unknown>;
+	/** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+	id?: string;
+	/** Server-stamped with `playbookId`: the template as it was then. */
+	goalOrigin?: Record<string, unknown>;
+	uncertainty?: string;
+	dropConditions?: string[];
 	direction?: string;
 	kpi?: Record<string, unknown>;
 	criteria?: Array<Record<string, unknown>>;
@@ -33038,6 +33047,18 @@ export interface StartHere {
 		lens: "pod" | "project";
 		/** The window `rollup.moved` counts over. */
 		rollupWindowDays: number;
+	} | StartHereUnavailable;
+	/**
+	 * What a person's wish can start: the goal templates the caller may use, as
+	 * "name: what it is for", and how many playbooks. `howTo` names the call
+	 * that finds the one that fits (`services/playbooks/startable.ts`). Absent
+	 * when there is nothing to start.
+	 */
+	couldStart?: {
+		goals: string[];
+		howTo: string;
+		moreGoals?: number;
+		playbooks: number;
 	} | StartHereUnavailable;
 	/**
 	 * Where the PINNED space or project stands (present only when orient is
