@@ -711,6 +711,22 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // Pending proposals filed before every proposal bound a session get one,
+  // through the live filing's door. Idempotent: a bound row is never read
+  // again. Non-fatal; what is left is retried at the next boot.
+  try {
+    const { bindLegacyPendingProposals } = await import("@synap/api");
+    const result = await bindLegacyPendingProposals();
+    if (result.scanned > 0) {
+      logger.info(result, "Bound pending proposals that had no session");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to bind pending proposals with no session (non-fatal; retried at the next boot)"
+    );
+  }
+
   // Seed system profiles and property definitions on every startup.
   // This is idempotent — it only creates what's missing.
   // Ensures existing installations pick up new property defs added in code updates.
