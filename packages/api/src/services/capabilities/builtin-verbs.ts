@@ -56,7 +56,6 @@ import {
   or,
   desc,
   drizzleSql,
-  inArray,
   channels,
   entities,
   relations,
@@ -3598,8 +3597,6 @@ const messagingSendParams = z.object({
    * envelope from the DB (Proton) or live thread (Stalwart/JMAP).
    */
   subject: z.string().max(2000).optional(),
-  /** An email: which address on the person's record, when they have several. */
-  address: z.string().max(320).optional(),
   inReplyTo: z.string().max(1000).optional(),
 });
 
@@ -3625,15 +3622,6 @@ async function resolveSendTarget(
   /** An agent, an app or an automation asks: its message can be kept. */
   asked = false
 ): Promise<{ provider: string; accountId: string | null }> {
-  const { GMAIL_PROVIDER, isMailProvider, refreshGoogleMailboxes } =
-    await import("../../connectors/google-mail.js");
-  if (!provider || isMailProvider(provider)) {
-    // The person's Google mailboxes are accounts too. A failed read leaves the
-    // list as it was; the send door reads again and says so.
-    await refreshGoogleMailboxes(userId).catch((err: unknown) =>
-      logger.warn({ err }, "messaging.send: the mailboxes could not be read")
-    );
-  }
   const rows = await db
     .select({
       provider: messagingAccounts.provider,
@@ -3643,10 +3631,6 @@ async function resolveSendTarget(
     .from(messagingAccounts)
     .where(eq(messagingAccounts.userId, userId));
   const lower = (v: string | null | undefined) => (v ?? "").toLowerCase();
-  const onTool = (tool: string) =>
-    !provider ||
-    lower(tool) === lower(provider) ||
-    (isMailProvider(provider) && isMailProvider(tool));
   if (accountId) {
     const account = rows.find((r) => r.externalId === accountId);
     if (!account) {
@@ -3655,7 +3639,7 @@ async function resolveSendTarget(
         message: "That account is not one of your connected accounts.",
       });
     }
-    if (!onTool(account.provider)) {
+    if (provider && lower(provider) !== lower(account.provider)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `That account is on ${account.provider}, not ${provider}.`,
@@ -3664,7 +3648,9 @@ async function resolveSendTarget(
     return { provider: lower(account.provider), accountId: account.externalId };
   }
   const connected = rows.filter(
-    (r) => r.status === "connected" && onTool(r.provider)
+    (r) =>
+      r.status === "connected" &&
+      (!provider || lower(r.provider) === lower(provider))
   );
   if (connected.length === 1) {
     return {
@@ -3675,16 +3661,7 @@ async function resolveSendTarget(
   if (provider && connected.length === 0) {
     // A tool with no per-person account (Discord's bot): the channel
     // carries no account and the send door decides.
-    return {
-      provider: isMailProvider(provider) ? GMAIL_PROVIDER : lower(provider),
-      accountId: null,
-    };
-  }
-  // Several on ONE tool: the message is kept, and the request asks the person
-  // which account it goes out from.
-  const tools = new Set(connected.map((r) => lower(r.provider)));
-  if (asked && tools.size === 1) {
-    return { provider: [...tools][0]!, accountId: null };
+    return { provider: lower(provider), accountId: null };
   }
   throw new TRPCError({
     code: "BAD_REQUEST",
@@ -3696,19 +3673,6 @@ async function resolveSendTarget(
         : "You have several connected accounts: name the one to send from (accountId, see messaging.accounts).",
   });
 }
-
-/** What to say when a request for the same conversation was already waiting. */
-const WAITING_SEND_NOTE = {
-  updated:
-    "A message in this conversation was already waiting for the person's yes: that one request now holds this text. Nothing was sent.",
-  unchanged:
-    "This same message is still waiting for the person's yes. Nothing was sent, and no second request was made.",
-  kept: "The person edited the message waiting in this conversation, so their text stays as it is and yours was not used. Nothing was sent. Talk to them if it should change.",
-  replaced_keeping_words:
-    "This request takes the place of the one that was waiting, for the account you named. The person had edited it, so it keeps their words, not yours. Nothing was sent.",
-  replaced:
-    "This request takes the place of the one that was waiting in this conversation. Nothing was sent.",
-} as const;
 
 const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = messagingSendParams.parse(params);
@@ -3840,12 +3804,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
       accountId ?? (typeof meta.accountId === "string" ? meta.accountId : null);
     if (!accountId && channel.externalSource) {
       accountId = (
-        await resolveSendTarget(
-          ctx.userId,
-          channel.externalSource,
-          undefined,
-          !!agentUserId || mustPropose
-        )
+        await resolveSendTarget(ctx.userId, channel.externalSource, undefined)
       ).accountId;
     }
   }
@@ -3866,7 +3825,6 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     governanceReason: ctx.governanceReason ?? null,
     intentRequest: ctx.intentRequest ?? null,
     subject: input.subject ?? null,
-    toAddress: input.address ?? null,
   });
 
   return {
@@ -3880,7 +3838,6 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     // flow reads it as pending, not errored.
     ...(result.proposed ? { proposed: true } : {}),
     ...(result.proposalId ? { proposalId: result.proposalId } : {}),
-    ...(result.waiting ? { note: WAITING_SEND_NOTE[result.waiting] } : {}),
     // Filed but not sendable yet (not a connection): kept, never refused.
     ...(result.held ? { held: result.held } : {}),
     // Where the person connects the account it waits for.
@@ -3905,10 +3862,6 @@ const messagingAccountsParams = z.object({
 
 const messagingAccountsHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = messagingAccountsParams.parse(params ?? {});
-  const { isMailProvider, refreshGoogleMailboxes } =
-    await import("../../connectors/google-mail.js");
-  const mail = isMailProvider(input.provider);
-  if (!input.provider || mail) await refreshGoogleMailboxes(ctx.userId);
   const rows = await db
     .select({
       externalId: messagingAccounts.externalId,
@@ -3921,11 +3874,9 @@ const messagingAccountsHandler: BuiltinVerbHandler = async (params, ctx) => {
       and(
         eq(messagingAccounts.userId, ctx.userId),
         eq(messagingAccounts.status, "connected"),
-        mail
-          ? inArray(messagingAccounts.provider, ["gmail", "email"])
-          : input.provider
-            ? drizzleSql`lower(${messagingAccounts.provider}) = lower(${input.provider})`
-            : undefined
+        input.provider
+          ? drizzleSql`lower(${messagingAccounts.provider}) = lower(${input.provider})`
+          : undefined
       )
     );
   return {

@@ -491,20 +491,12 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
             );
           }
           // A REFUSAL ON PERMISSION (the person may not do this here: a PDF
-          // whose home they only read, a file they cannot read; someone who
-          // asked not to be contacted) is the
+          // whose home they only read, a file they cannot read) is the
           // caller's to act on, not a server fault: a 403, so its sentence,
           // class and code survive the 5xx sanitizer.
-          if (ec === "permission" || ec === "do_not_contact") {
+          if (ec === "permission") {
             return c.json(
-              {
-                error: outcome.message,
-                errorClass: ec,
-                ...(outcome.enableProposal
-                  ? { enableProposal: outcome.enableProposal }
-                  : {}),
-                ...reasonCode,
-              },
+              { error: outcome.message, errorClass: ec, ...reasonCode },
               403
             );
           }

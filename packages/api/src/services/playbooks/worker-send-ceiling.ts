@@ -64,8 +64,6 @@ export async function refuseWorkerSendPastCeiling(opts: {
   if (used < ceiling) return null;
   return {
     reason: WORKER_SKIP_REASONS.volumeCeiling,
-    message: opts.replay
-      ? `Not sent: this worker reached today's limit of ${ceiling} sends that can't be undone. It can send again tomorrow (UTC).`
-      : `Not sent: this worker reached today's limit of ${ceiling} sends that can't be undone, counting those still waiting for a yes. It is blocked and files no more until someone decides on the waiting ones or, for those sent today, until tomorrow (UTC).`,
+    message: `Not sent: this worker reached today's limit of ${ceiling} sends that can't be undone. It can send again tomorrow (UTC).`,
   };
 }
