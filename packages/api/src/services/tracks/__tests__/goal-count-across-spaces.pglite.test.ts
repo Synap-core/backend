@@ -31,6 +31,12 @@ const h = vi.hoisted(() => {
     whileCounting: null as null | (() => Promise<unknown>),
     /** The fact cannot be owed. */
     oweFails: false,
+    /** The jobs queued, as pg-boss was handed them. */
+    sent: [] as Array<{
+      queue: string;
+      data: unknown;
+      options: { id?: string; startAfter?: number };
+    }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -110,6 +116,16 @@ vi.mock("@synap/events", async (importOriginal) => {
   return {
     ...real,
     emitSideEffects: async () => undefined,
+    getBoss: () => ({
+      send: async (
+        queue: string,
+        data: unknown,
+        options: { id?: string; startAfter?: number }
+      ) => {
+        h.sent.push({ queue, data, options });
+        return options.id;
+      },
+    }),
     dispatchOwed: async () => 0,
     oweAndDispatch: async () => null,
     oweEvent: async (...args: Parameters<typeof real.oweEvent>) => {
@@ -134,6 +150,7 @@ import { lifecycleRouter } from "../../../routers/lifecycle.js";
 import { evaluateSession } from "../../focus-sessions/evaluations/evaluate.js";
 import { recountGoalChecks } from "../goal-recount.js";
 import {
+  recheckGoal,
   recheckGoalCounts,
   resetGoalRecheckForTests,
 } from "../goal-recheck.js";
@@ -149,13 +166,22 @@ import {
 import { listSessionEvaluations } from "../../focus-sessions/evaluations/record.js";
 import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import {
+  GOAL_COUNT_DELAY_SECONDS,
+  GOAL_COUNT_QUEUE,
+  handleGoalCount,
+  registerGoalCounter,
+} from "@synap/jobs/workers/goal-count-worker.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
   notifyReactionEffect,
   registerReactionNotice,
 } from "../../reactions/notify-effect.js";
 import { GOALS_REACTION_NOTICES } from "../../reactions/areas/goals.js";
-import { REACTION_AREA_NOTICES } from "../../reactions/areas/index.js";
+import {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "../../reactions/areas/index.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -408,6 +434,7 @@ beforeEach(async () => {
   h.readsFail = false;
   h.whileCounting = null;
   h.oweFails = false;
+  h.sent = [];
   resetGoalRecheckForTests();
   // Each case's goals are its own: the recount reads every goal of the pod.
   await q(`delete from session_evaluations`);
@@ -1214,6 +1241,134 @@ describe("an open goal's counts are measured again, and only a change is written
     expect(runs.rows.map((r) => r.status)).toEqual(["closed", "closed"]);
     expect(h.notices.filter((n) => n.type === "track.recounted")).toEqual([]);
     expect(await recheck()).toEqual({ checked: 1, changed: 0, failed: 0 });
+  });
+
+  describe("a person approves what a run of the goal proposed", () => {
+    beforeAll(async () => {
+      for (const e of REACTION_AREA_EFFECTS)
+        if (e.key === "count_goal") registerReactionEffect(e);
+      registerGoalCounter(recheckGoal);
+      // What the job reads of pg-boss's own table.
+      await h.client!.exec(
+        `create schema if not exists pgboss;
+         create table if not exists pgboss.job (id uuid primary key, name text, data jsonb, state text);`
+      );
+    });
+
+    /** The approval's fact, delivered twice; the jobs it queued. */
+    async function approve(sessionId: string | null) {
+      const [proposal, event] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, session_id)
+         values ($1, $2, 'entity', $3, 'update', '{}'::jsonb, 'approved', $4)`,
+        [proposal, B, randomUUID(), sessionId]
+      );
+      await q(
+        `insert into events (id, timestamp, type, subject_type, subject_id, user_id, workspace_id, data)
+         values ($1, now(), 'proposal.approved.completed', 'proposal', $2, $3, $4, '{}'::jsonb)`,
+        [event, proposal, OWNER, B]
+      );
+      const before = h.sent.length;
+      await handleReactions({ eventId: event });
+      await handleReactions({ eventId: event });
+      return h.sent.slice(before).filter((s) => s.queue === GOAL_COUNT_QUEUE);
+    }
+    /** pg-boss works this job; `waiting` are the others still in line. */
+    async function runJob(
+      job: { data: unknown; options: { id?: string } },
+      waiting: Array<{ data: unknown; options: { id?: string } }> = []
+    ) {
+      await q(`delete from pgboss.job`);
+      for (const [j, state] of [
+        [job, "active"] as const,
+        ...waiting.map((w) => [w, "created"] as const),
+      ])
+        await q(`insert into pgboss.job values ($1, $2, $3::jsonb, $4)`, [
+          j.options.id,
+          GOAL_COUNT_QUEUE,
+          JSON.stringify(j.data),
+          state,
+        ]);
+      await handleGoalCount({ id: job.options.id!, data: job.data as object });
+      await deliver();
+    }
+
+    it("the goal is counted shortly after: met though the run spent its tries and closed, no try spent, nobody told", async () => {
+      const w = await work((t) => [atLeastPaid(t, 1)]);
+      const other = await work((t) => [atLeastPaid(t, 1)]);
+      const invoice = await record(w.projectId, B, "sent");
+      const theirs = await record(other.projectId, B, "sent");
+      for (const _ of [1, 2, 3]) await evaluateSession(w);
+      await evaluateSession(other);
+      expect(await verdicts(w)).toEqual(["fail", "fail"]);
+      await q(`update focus_sessions set status = 'closed' where id = $1`, [
+        w.sessionId,
+      ]);
+
+      const jobs = await approve(w.sessionId);
+      expect(jobs[0]).toMatchObject({
+        data: { trackId: w.trackId },
+        options: { startAfter: GOAL_COUNT_DELAY_SECONDS },
+      });
+      // A second delivery is the same job.
+      expect(new Set(jobs.map((j) => j.options.id)).size).toBe(1);
+
+      // The approved move is applied before the job runs; another goal's too,
+      // which this approval is not about.
+      await q(`update entities set status = 'paid' where id in ($1, $2)`, [
+        invoice,
+        theirs,
+      ]);
+      await runJob(jobs[0]!);
+      expect(await verdicts(w)).toEqual(["fail", "fail", "pass"]);
+      expect(await markOf(w)).toBe("met");
+      expect(await verdicts(other)).toEqual(["fail"]);
+      expect(h.notices).toEqual([]);
+    });
+
+    it("approvals in a row: only the last one's job counts", async () => {
+      const w = await work((t) => [atLeastPaid(t, 1)]);
+      const invoice = await record(w.projectId, B, "sent");
+      await evaluateSession(w);
+      const [first] = await approve(w.sessionId);
+      const [last] = await approve(w.sessionId);
+      expect(first!.options.id).not.toBe(last!.options.id);
+      await q(`update entities set status = 'paid' where id = $1`, [invoice]);
+      await runJob(first!, [last!]);
+      expect(await verdicts(w)).toEqual(["fail"]);
+      await runJob(last!);
+      expect(await verdicts(w)).toEqual(["fail", "pass"]);
+    });
+
+    it("a count that cannot be read fails the job, so it is tried again", async () => {
+      const w = await work((t) => [atLeastPaid(t, 1)]);
+      await record(w.projectId, B, "sent");
+      await evaluateSession(w);
+      const [job] = await approve(w.sessionId);
+      h.readsFail = true;
+      await expect(runJob(job!)).rejects.toThrow(/could not be read/);
+      expect(await verdicts(w)).toEqual(["fail"]);
+    });
+
+    it("nothing for no session, a goal that is over, or one that counts nothing", async () => {
+      const over = await work((t) => [atLeastPaid(t, 1)], {
+        status: "completed",
+      });
+      const judged = await work(() => [
+        { key: "tone", statement: "It reads well", check: { kind: "judge" } },
+      ]);
+      const noGoal = await work((t) => [atLeastPaid(t, 1)]);
+      await q(`update focus_sessions set track_id = null where id = $1`, [
+        noGoal.sessionId,
+      ]);
+      for (const sessionId of [
+        null,
+        over.sessionId,
+        judged.sessionId,
+        noGoal.sessionId,
+      ])
+        expect(await approve(sessionId)).toEqual([]);
+    });
   });
 
   it("a capped tick goes on where the last one stopped", async () => {

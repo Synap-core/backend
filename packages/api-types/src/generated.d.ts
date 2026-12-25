@@ -35019,6 +35019,14 @@ export type ReactionDo =
 	effect: "run_goal_loop";
 }
 /**
+ * The goal of the approved proposal's session has its counted checks
+ * measured again shortly after (queue `goal-count`). An act: it writes a
+ * grade, only when the answer changed.
+ */
+ | {
+	effect: "count_goal";
+}
+/**
  * A proposal filed with no session while its person had no Pod care yet
  * (`data.sessionBindPending`): open that session and bind the row to it,
  * after the filing committed. An act: no status moves. Plans nothing on a

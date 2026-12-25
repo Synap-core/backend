@@ -48,6 +48,7 @@ import {
   countNow,
   countedLine,
   decisionOn,
+  markAndTell,
   measuredGrades,
   stoodOnCount,
   tellOwed,
@@ -95,6 +96,32 @@ export async function recheckGoalCounts(
   });
   // No more: the round is over, and the next tick starts at the first goal.
   after = more ? (grades.at(-1)?.trackId ?? null) : null;
+  const out = await recheckGrades(grades);
+  if (tell) out.failed += (await tellOwed(limit)).failed;
+  return out;
+}
+
+/**
+ * The same for ONE goal, now: an approval may have changed what it counts
+ * (`goal-count-now.ts`). The hourly round keeps its place. THROWS when the
+ * goal cannot be listed or its owner told; both stay due for the hour.
+ */
+export async function recheckGoal(
+  trackId: string
+): Promise<{ checked: number; changed: number; failed: number }> {
+  const { grades } = await measuredGrades({
+    listing: "measured",
+    limit: GOAL_RECHECK_PER_TICK,
+    trackId,
+  });
+  const out = await recheckGrades(grades);
+  await markAndTell(trackId);
+  return out;
+}
+
+async function recheckGrades(
+  grades: readonly MeasuredGrade[]
+): Promise<{ checked: number; changed: number; failed: number }> {
   let checked = 0;
   let changed = 0;
   let failed = 0;
@@ -149,6 +176,5 @@ export async function recheckGoalCounts(
       );
     }
   }
-  if (tell) failed += (await tellOwed(limit)).failed;
   return { checked, changed, failed };
 }

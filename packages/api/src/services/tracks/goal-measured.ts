@@ -89,6 +89,8 @@ export async function measuredGrades(p: {
   listing: Listing;
   limit: number;
   after?: string | null;
+  /** This goal alone. */
+  trackId?: string;
 }): Promise<{ grades: MeasuredGrade[]; more: boolean }> {
   const db = await getDb();
   const ofGoals =
@@ -156,6 +158,7 @@ export async function measuredGrades(p: {
       ) carried ON true
       WHERE ${ofGoals} ${ofDecision}
         ${p.after ? drizzleSql`AND s.track_id > ${p.after}::uuid` : drizzleSql``}
+        ${p.trackId ? drizzleSql`AND s.track_id = ${p.trackId}::uuid` : drizzleSql``}
         AND e.evaluator_kind = 'capability'
         AND e.evaluator_id = ${MEASURE_CHECK_VERB}
         AND NOT EXISTS (
