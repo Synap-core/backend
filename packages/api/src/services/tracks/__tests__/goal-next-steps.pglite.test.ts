@@ -360,6 +360,32 @@ describe("reading an open goal names its next step", () => {
     });
   });
 
+  it("the goal's own playbook is started for what no other is named for", async () => {
+    const own = async (trackId: string) => {
+      await q(`update project_tracks set playbook_id = $2 where id = $1`, [
+        trackId,
+        win,
+      ]);
+      const { nextSteps } = await read(trackId);
+      expect(nextSteps?.call?.arguments.templateId).toBe(win);
+      return nextSteps?.call?.arguments.goalCriterionKeys;
+    };
+    const [leads, won, recorded, words, signed] = CHECKS;
+    // The template gives the leads to other playbooks, and "signed" to none.
+    expect(
+      await own(await goal({ criteria: [won, leads, recorded, signed] }))
+    ).toEqual(["deals-won", "deals-recorded", "signed"]);
+    // A goal that names none: all are its own playbook's, a person's never.
+    expect(
+      await own(
+        await goal({
+          template: positioning,
+          criteria: [leads, won, words, signed],
+        })
+      )
+    ).toEqual(["leads-match", "deals-won", "signed"]);
+  });
+
   it("started for two, one proven: the other stays open and says what is next", async () => {
     const grade = (sessionId: string, key: string, verdict: string) =>
       q(

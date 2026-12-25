@@ -96,6 +96,11 @@ export interface CriterionPlaybook {
   /** When to use it, in its author's words. */
   description: string | null;
   why: "declared" | "goal" | "suggested";
+  /**
+   * The keys of the goal's checks it moves: those the goal names it for, and,
+   * when it is the goal's own, those the goal names no playbook for.
+   */
+  moves: string[];
   /** Its declared params: what a start must answer. */
   params: unknown;
   /** The space a start from here lands in. */
@@ -254,6 +259,17 @@ export async function readCriterionPlaybooks(input: {
   for (const name of names) add(ofName(name), "declared");
   add(ofId(runPlaybookId), "goal");
   for (const m of strong) add(ofId(m.id), "suggested");
+  const moves = (row: Playbook, why: CriterionPlaybook["why"]): string[] =>
+    why === "suggested"
+      ? []
+      : readGoalCriteria(track.criteria).flatMap(({ key }) => {
+          const by = Object.hasOwn(movedBy, key) ? movedBy[key]! : [];
+          const moved =
+            by.length > 0
+              ? by.some((name) => playbookNamed([row], name, home))
+              : row.id === runPlaybookId;
+          return moved ? [key] : [];
+        });
   const lacking = names.filter((name) => !ofName(name));
   const spaces =
     lacking.length > 0 ? await listMemberWorkspaces(actor.userId) : [];
@@ -360,6 +376,7 @@ export async function readCriterionPlaybooks(input: {
           name: row.name,
           description: playbookDescriptionPreview(row.description) ?? null,
           why,
+          moves: moves(row, why),
           params: row.params,
           workspaceId,
           subjectId,
