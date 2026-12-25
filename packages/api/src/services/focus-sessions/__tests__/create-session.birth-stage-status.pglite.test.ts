@@ -153,6 +153,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { createFocusSession } from "../create-session.js";
 import {
+  loadBoundPlaybookMethod,
   loadStartStanding,
   renderPlaybookMethod,
 } from "../../playbooks/playbook-method.js";
@@ -383,6 +384,18 @@ describe("a session birth never reopens a done or lost subject", () => {
         // What the kickoff of a run the pod works itself renders.
         expect(await loadStartStanding(res.session.id, () => undefined)).toBe(
           say
+        );
+        // And the packet of an agent that picks the run up.
+        const method = await loadBoundPlaybookMethod({
+          playbookId: playbook,
+          stageKey: "fix",
+          stages: fixStages,
+          userId: USER,
+          sessionId: res.session.id,
+        });
+        expect(method).toMatchObject({ status: "ok" });
+        expect((method as { text: string }).text).toContain(
+          `When this run started: ${say}`
         );
       });
 
