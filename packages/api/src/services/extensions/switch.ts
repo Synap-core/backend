@@ -63,7 +63,10 @@ import {
   resolveObjectNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
-import type { WorkspaceSettings } from "@synap-core/types/workspaces/settings";
+import type {
+  TemplatePackNotAddedItem,
+  WorkspaceSettings,
+} from "@synap-core/types/workspaces/settings";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   resolveWorkspaceTemplate,
@@ -540,6 +543,17 @@ export interface SpaceExtension {
   requiredBy: RequiringTemplate[];
   /** Why the switch cannot be used now, or null. `adds` is then null. */
   refusal: string | null;
+  /**
+   * What its last install or update could not add; null = nothing refused, or
+   * it is off. `items` only for the person who ran it: they were worded for
+   * them, and may name what another member may not know.
+   */
+  notAdded: {
+    count: number;
+    items: TemplatePackNotAddedItem[] | null;
+    /** The catalog has it, so its update page can run it again. */
+    canRetry: boolean;
+  } | null;
 }
 
 const UNREADABLE_OFF = (slug: string) =>
@@ -619,6 +633,14 @@ export async function readSpaceExtensions(
       slug: pack.slug,
       name: nameOf(pack.slug, templates.get(pack.slug)),
       requiredBy: needed.get(pack.slug) ?? [],
+      notAdded:
+        pack.notAdded && !pack.off
+          ? {
+              count: pack.notAdded.items.length,
+              items: pack.notAdded.by === userId ? pack.notAdded.items : null,
+              canRetry: !!templates.get(pack.slug),
+            }
+          : null,
     };
     const cannot = (state: "on" | "off", refusal: string): SpaceExtension => ({
       ...head,

@@ -127,6 +127,7 @@ import {
   registerReactionEffect,
   resetReactionEffectsForTests,
 } from "@synap/jobs/utils/reaction-effects.js";
+import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   notifyReactionEffect,
   reactionNoticeGroupKey,
@@ -261,6 +262,7 @@ beforeEach(() => {
     // The pod's built-ins are always on: a thing's close also reaches the
     // recurring-items rule, which plans nothing for a thing with no repeat.
     createNextOccurrenceReactionEffect,
+    quietRoomReactionEffect,
   ]) {
     registerReactionEffect(e);
   }

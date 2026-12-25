@@ -93,6 +93,11 @@ const DOORS = [
   // S4's act: the asks merged into one that ended, through the answer doors
   // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
   "settleMergedAsks",
+  // A proposal's late session: the insert door's own second step, which
+  // writes only a row still marked and unbound.
+  "bindPendingProposalSession",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

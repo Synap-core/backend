@@ -36,9 +36,11 @@ import {
   expandCatalogReference,
   proposeTemplateApply,
   resolvePackageContents,
+  resolveCatalogReference,
   routeNamedInstall,
   type NamedInstallRoute,
 } from "../../../services/template-apply/propose.js";
+import { isOutdatedCatalogCopy } from "../../../services/template-apply/catalog-copy.js";
 import { packagePreflightReadable } from "../../../access/grant-door-fence.js";
 import {
   packageObjectCount,
@@ -47,11 +49,13 @@ import {
 import { resolvePackageNoun } from "@synap-core/types/vocabulary";
 import type { DependencySeedOutcome } from "../../../services/package-dependency-resolver.js";
 import { resolvePreflightComposeTarget } from "../../../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../../../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../../../services/dependency-profiles.js";
 import {
   ProjectResolveError,
   resolveProjectForPackInstall,
 } from "../../../services/resolve-project-for-pack-install.js";
+import { kindConflictSays } from "../../../services/template-apply/kind-conflict-says.js";
 import { linkProjectToWorkspace } from "../../../utils/project-workspace.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 
@@ -620,6 +624,28 @@ const CATALOG_DEFINITION_UNREADABLE = {
     "The catalog's definition of this package could not be read, so nothing was installed.",
 };
 
+/** A request that only names a template this pod cannot get: why, and no write. */
+function catalogReferenceRefused(
+  c: Parameters<typeof readJsonBody>[0],
+  refused: { kind: "missing" | "unreadable"; slug: string }
+) {
+  return refused.kind === "missing"
+    ? c.json(
+        {
+          code: "TEMPLATE_NOT_IN_CATALOG",
+          error: `The catalog has no "${refused.slug}" for this pod, so nothing was installed.`,
+        },
+        404
+      )
+    : c.json(
+        {
+          code: "CATALOG_UNREADABLE",
+          error: `The catalog could not be read, so "${refused.slug}" was not installed. Try again in a moment.`,
+        },
+        503
+      );
+}
+
 /** The wire shape of the 409 a refused apply answers. */
 function dataChangesNeedConsentBody(
   pending: TemplateDataChange[],
@@ -685,7 +711,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     const userId = c.get("userId");
     const read = await readPackageBody(c);
     if (!read.ok) return read.res;
-    const { raw, body } = read;
+    let { raw, body } = read;
     // A key the fence admitted on `package.install` alone (an app asking to
     // "Add to my pod"): what the package itself brings (no pod read, no
     // connection state), and the pod's parts said withheld, never empty.
@@ -710,17 +736,34 @@ export function registerPackagesRoutes(app: HubHono): void {
         200
       );
     }
+    // A body that only names a template previews what `/apply` would install.
+    const reference = await resolveCatalogReference(read);
+    if (reference && reference.kind !== "catalog")
+      return catalogReferenceRefused(c, reference);
+    if (reference) {
+      const named = namedInstallBody(read, reference);
+      if (!named) return c.json(CATALOG_DEFINITION_UNREADABLE, 502);
+      ({ raw, body } = named);
+    }
     const composeTarget = await resolvePreflightComposeTarget({
       definition: body,
       userId,
       targetWorkspaceId: body.targetWorkspaceId,
     });
-    const report = await preflightWorkspaceFromDefinition({
+    const checked = await preflightWorkspaceFromDefinition({
       definition: body as unknown as WorkspaceDefinitionInput,
       userId,
       composeTarget,
       dependencyProfiles: await resolveDependencyProfiles(body),
     });
+    const refused = await automationsRefusedLines({
+      definition: body,
+      userId,
+      workspaceId: composeTarget?.workspaceId,
+    });
+    const report = refused.length
+      ? { ...checked, notAdded: [...(checked.notAdded ?? []), ...refused] }
+      : checked;
     // What an apply would DO — the same lookup and plan `/apply` runs
     // (`previewTemplateApply`), with no lock and no write.
     const packageSlug = body._meta?.slug?.trim() || undefined;
@@ -782,7 +825,28 @@ export function registerPackagesRoutes(app: HubHono): void {
       raw: read.raw,
       body: read.body,
     });
-    const named = namedInstallBody(read, namedRoute);
+    // The same, asked by a person: the pod reads the template itself.
+    const reference =
+      namedRoute.kind === "unchanged"
+        ? await resolveCatalogReference(read)
+        : null;
+    if (reference && reference.kind !== "catalog")
+      return catalogReferenceRefused(c, reference);
+    // An old page's copy of a template never replaces the newer one a space has.
+    if (
+      namedRoute.kind === "unchanged" &&
+      !reference &&
+      (await isOutdatedCatalogCopy({ userId, raw: read.raw }))
+    )
+      return c.json(
+        {
+          code: "OUTDATED_TEMPLATE_COPY",
+          error:
+            "This is a former version of the template, and the space already has another one, so nothing was changed. Reload the page you installed from and try again.",
+        },
+        409
+      );
+    const named = namedInstallBody(read, reference ?? namedRoute);
     if (!named) return c.json(CATALOG_DEFINITION_UNREADABLE, 502);
     const { raw, body } = named;
     // The pod never trusts a caller's version LABEL: a caller that asks for a
@@ -876,7 +940,9 @@ export function registerPackagesRoutes(app: HubHono): void {
                       (cf) =>
                         `${cf.slug} (declared ${cf.declaredKind}, exists as ${cf.existingKind})`
                     )
-                    .join(", ")}`
+                    .join(
+                      ", "
+                    )}. ${preflight.profiles.conflicts.map(kindConflictSays).join(" ")}`
                 : "template would not resolve cleanly against the pod catalog",
           validationErrors: preflight.validationErrors,
           conflicts: preflight.profiles.conflicts,
@@ -1233,6 +1299,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     }
     // The pod's ONE sentence for why it is not finished (the CLI prints it).
     if (applied.warning) result.templateApplyWarning = applied.warning;
+    if (applied.guidesOff) result.guidesOff = applied.guidesOff;
 
     // Stamp uses-edges onto every resolved require/compose workspace (shared
     // domains the engagement spans). Main workspace is stamped in post above;

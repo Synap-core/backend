@@ -525,6 +525,22 @@ export function safeFailureSentence(
   return redactForStorage(rawFailureSentence(err, meta), SAFE_SENTENCE_MAX);
 }
 
+/**
+ * True for an error whose message IS the database's (its SQL, its values). A
+ * sentence an author wrote over a database cause ("One of the new names was
+ * just taken…") is not: it stays. Nor is a plain error's own sentence re-thrown
+ * by tRPC, so an equal message counts only when the cause is the database's.
+ */
+function quotesDatabaseError(err: TRPCError): boolean {
+  const cause = err.cause as
+    { query?: unknown; severity?: unknown } | undefined;
+  return (
+    /\bFailed query:/.test(err.message) ||
+    (err.message === err.cause?.message &&
+      (typeof cause?.query === "string" || typeof cause?.severity === "string"))
+  );
+}
+
 function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
   // "Already exists" is said to the PERSON, naming the record. The gate's own
   // message (the candidate list with ids) stays in the agent-only `detail`;
@@ -544,7 +560,10 @@ function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
   if (meta.errorClass === "kind_missing" && meta.kindMissing) {
     return kindMissingSentence(meta.kindMissing);
   }
-  if (err instanceof TRPCError) return err.message;
+  // A procedure that threw a plain error is wrapped by tRPC with that error's
+  // OWN message, so a database error arrives here as a TRPCError reading
+  // "Failed query: <sql>": the class says it, never that text.
+  if (err instanceof TRPCError && !quotesDatabaseError(err)) return err.message;
 
   // A DUCK-TYPED setup-required failure declares its own message and declares
   // it VALUE-FREE (it names param LABELS, never what was supplied — the whole
@@ -620,6 +639,8 @@ export const CLASS_TRPC_CODE: Record<FailureErrorClass, TRPCError["code"]> = {
   missing_field: "BAD_REQUEST",
   validation: "BAD_REQUEST",
   conflict: "CONFLICT",
+  // A choice the person owes, not a clash: the request is incomplete.
+  space_choice: "PRECONDITION_FAILED",
   auth: "UNAUTHORIZED",
   no_connection: "PRECONDITION_FAILED",
   transient: "TIMEOUT",

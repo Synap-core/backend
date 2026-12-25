@@ -8,6 +8,11 @@
  *  - an editor member gets an `edit` room and write ticket, writes content and
  *    places shapes; a viewer member only reads; a non-member sees nothing;
  *  - that member cannot rename, delete, or replace the metadata; the owner can;
+ *  - the project's owner deletes it with no member row (making a project
+ *    writes none);
+ *  - any OTHER view stays owner-only to delete: a space editor cannot delete
+ *    a colleague's space view (the delete passes the row's owner only for a
+ *    project's board);
  *  - every OTHER object exposed to the same project (an ordinary whiteboard, a
  *    scoped bento, a session's scoped board) stays read-only for the member.
  *
@@ -374,6 +379,34 @@ describe("a project's own board", () => {
     expect(left.rows).toHaveLength(0);
   });
 
+  // A project made writes no member row for its maker: the project's own
+  // owner (`projects.user_id`) still deletes its board.
+  it("the project's owner deletes its board without a member row", async () => {
+    const maker = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [maker, `${maker}@x.test`]
+    );
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, name) values ($1, $2, 'Autumn')`,
+      [project, maker]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), project, EDITOR]
+    );
+    const { id } = await exposedView(
+      "whiteboard",
+      { scopedSurface: true },
+      project,
+      EDITOR
+    );
+    await as(maker).delete({ id });
+    const left = await q(`select id from views where id = $1`, [id]);
+    expect(left.rows).toHaveLength(0);
+  });
+
   it("every other exposed object of the project stays read-only", async () => {
     const others = [
       await exposedView("whiteboard", {}),
@@ -392,5 +425,39 @@ describe("a project's own board", () => {
         code: "FORBIDDEN",
       });
     }
+  });
+});
+
+// Only a project's own board is deleted past its row's owner. Any other view
+// stays owner-only: a writer of its space passes the write floor, and the
+// delete still reaches only their own row (as before #2606).
+describe("any other view", () => {
+  it("a space editor cannot delete a colleague's space view; its owner can", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, provisioning_status, settings) values ($1, 'Team', $2, 'ready', '{}'::jsonb)`,
+      [space, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [EDITOR, "editor"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), space, user, role]
+      );
+    }
+    const id = randomUUID();
+    await q(
+      `insert into views (id, user_id, workspace_id, type, name, metadata, config) values ($1, $2, $3, 'table', 'Deals', '{}'::jsonb, '{}'::jsonb)`,
+      [id, OWNER, space]
+    );
+    const rows = async () =>
+      (await q(`select id from views where id = $1`, [id])).rows;
+
+    await expect(as(EDITOR).delete({ id })).rejects.toThrow("View not found");
+    expect(await rows()).toHaveLength(1);
+    await as(OWNER).delete({ id });
+    expect(await rows()).toHaveLength(0);
   });
 });

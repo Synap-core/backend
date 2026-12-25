@@ -575,6 +575,13 @@ export interface WorkspacePreflightReport {
  */
 export interface PreflightComposeTarget {
   workspaceId?: string;
+  /**
+   * A pack: its dependencies are installed before it lands, on `workspaceId` or
+   * on the space one of them makes. What they bring to that space is in
+   * `baseProfileSlugs`; what they declare pod-wide (`dependencyProfiles`)
+   * resolves too.
+   */
+  dependenciesFirst?: true;
   baseProfileSlugs?: Iterable<string>;
   /**
    * The base the dependency step will CREATE from its template (not installed
@@ -622,9 +629,9 @@ export async function preflightWorkspaceFromDefinition(opts: {
   /** Set when the apply COMPOSES (see `PreflightComposeTarget`). */
   composeTarget?: PreflightComposeTarget;
   /**
-   * The create door's `dependencyProfiles`. Ignored on a compose apply: it
-   * reconciles onto the base and resolves an undeclared slug through that
-   * workspace's lens only (`PreflightComposeTarget`).
+   * The create door's `dependencyProfiles`. Ignored on a compose apply, except
+   * a pack's (`dependenciesFirst`): it reconciles onto the base and resolves an
+   * undeclared slug through that workspace's lens only.
    */
   dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
 }): Promise<WorkspacePreflightReport> {
@@ -634,7 +641,9 @@ export async function preflightWorkspaceFromDefinition(opts: {
   // Same normalization the create door applies (aliases, then references).
   let definition = withDependencyProfileReferences(
     withSeedAlias(opts.definition),
-    opts.composeTarget ? [] : opts.dependencyProfiles
+    opts.composeTarget && !opts.composeTarget.dependenciesFirst
+      ? []
+      : opts.dependencyProfiles
   );
 
   const report: WorkspacePreflightReport = {

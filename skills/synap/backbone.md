@@ -85,12 +85,22 @@ Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a l
   via: { link: "subject" },
   do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
   order: 40,
+  area: "things", // the rule lives in built-ins/<area>.ts
   source: "built_in",
   enabled: true,
 }
 ```
 
 `do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+Hard rules (one path, W1):
+
+- A reaction is a declared rule in `BUILT_IN_REACTIONS`, in its area's file. Never a new `registerReactor` (ratchet).
+- Its effect writes through a listed door and is safe on a second delivery (re-read or claim; a delivered-twice test proves it).
+- A rule hears a status move or a fact owed `"full"`. If the door still fires and forgets, make it owe the fact first.
+- A reaction runs a job later. Handle what may have happened in between (an answer, a second move): order never loses an event.
+- Converting a reactor keeps its parity: `alwaysOn` if it could not be paused, `underChainGuard: false` if it ran at any depth.
+- A clock is a Wait, never a new timer or poll. Every door that fires one slot shares one claim and a compare-and-set.
 
 ### Ask the person: the one question door
 

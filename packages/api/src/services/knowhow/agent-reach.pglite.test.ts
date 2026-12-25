@@ -10,8 +10,9 @@
  *    a rule over the standing tier is named as skipped (`too-long`); a skill
  *    for other agent types does not reach it; a personality's skill is marked
  *    as the personality's;
- *  - an agent that connects from outside gets NO rule pushed: a rule with a
- *    slug is "when it fits", a rule-loop rule with none never reaches it;
+ *  - an agent that connects from outside is SENT the standing rules at start
+ *    (the standing read's, slug or not) and no skill body; a send older than a
+ *    rule's edit reads "not sent since your edit";
  *  - the standing read itself: the exact STANDING RULES bytes the IS writes
  *    (an oracle written here from the IS's rules, not from the mirror), the
  *    same text a pod-run turn's inputs give, its fences (house agent, the
@@ -151,6 +152,7 @@ vi.mock("../agent-identity-service.js", () => ({
 }));
 
 import {
+  agentStandingServed,
   apiKeys,
   governanceRules,
   links,
@@ -231,6 +233,7 @@ const ids: Record<string, string> = {};
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(skills));
   await h.client!.exec(pgliteTableDdl(links));
+  await h.client!.exec(pgliteTableDdl(agentStandingServed));
   ids.mustProse = await seed({
     name: "Never delete a client file",
     slug: "rules/never-delete",
@@ -445,29 +448,82 @@ describe("a rule whose skill is off", () => {
   });
 });
 
-describe("an agent that connects from outside: nothing is pushed", () => {
-  it("a rule with a slug loads when it fits; a rule with none never reaches it", async () => {
+describe("an agent that connects from outside: sent its rules at start", () => {
+  it("its standing rules always reach, slug or not; skills load by name", async () => {
     const r = await readAgentReach({
       viewerUserId: PERSON,
       agentUserId: OUTSIDE,
     });
     expect(r.agent.delivery).toBe("connects");
     expect(byId(r.rules, ids.mustProse)).toMatchObject({
-      reaches: "when-it-fits",
+      reaches: "always",
+      sentBy: "session-start",
       strength: "must",
     });
     expect(byId(r.rules, ids.loopRule)).toMatchObject({
-      reaches: "no",
-      notBecause: "no-ref",
+      reaches: "always",
+      sentBy: "session-start",
+    });
+    // Never sent anything yet: no time, and nothing to call stale.
+    expect(r.lastSentAt).toBeUndefined();
+    expect(r.rules.some((i) => i.editedSinceSent)).toBe(false);
+    expect(byId(r.rules, ids.hugeRule)).toMatchObject({ skipped: "too-long" });
+    expect(byId(r.rules, ids.hugeRule)?.sentBy).toBeUndefined();
+    // Core DNA is named at start, never pushed.
+    expect(byId(r.skills, ids.core)).toMatchObject({
+      reaches: "when-it-fits",
+      namedAtStart: true,
     });
     // The load door filters nothing by agent type.
     expect(byId(r.skills, ids.deploy)).toMatchObject({
       reaches: "when-it-fits",
     });
-    // No rule's words are in its context: nothing reads "always".
-    expect([...r.rules, ...r.skills].some((i) => i.reaches === "always")).toBe(
-      false
-    );
+    // No skill's body is in its context.
+    expect(r.skills.some((i) => i.reaches === "always")).toBe(false);
+  });
+
+  it("a send older than a rule's edit: not sent since your edit", async () => {
+    h.personality = null;
+    const current = await standingFor();
+    if (!current.served) throw new Error(`refused: ${current.why}`);
+    const stamp = async (version: string, at: string) => {
+      await h.client!.exec(`delete from agent_standing_served`);
+      await h.client!.query(
+        `insert into agent_standing_served (agent_user_id, channel, version, served_at)
+         values ($1, 'orient', $2, $3)`,
+        [OUTSIDE, version, at]
+      );
+      return readReachesNow({
+        viewerUserId: PERSON,
+        skillId: ids.mustProse,
+      });
+    };
+    const outside = (now: Awaited<ReturnType<typeof readReachesNow>>) =>
+      now.agents.find((a) => a.agentUserId === OUTSIDE);
+    try {
+      const long = "2026-01-01T00:00:00.000Z";
+      const stale = await stamp("an-older-version", long);
+      expect(outside(stale)).toMatchObject({
+        sentBy: "session-start",
+        lastSentAt: long,
+        editedSinceSent: true,
+      });
+      // The CURRENT words were sent, however long ago: nothing is stale.
+      const held = await stamp(current.standing.version, long);
+      expect(outside(held)?.editedSinceSent).toBeUndefined();
+      // Sent after the rule's last change.
+      const later = await stamp("an-older-version", "2099-01-01T00:00:00.000Z");
+      expect(outside(later)?.editedSinceSent).toBeUndefined();
+      expect(outside(later)?.lastSentAt).toBe("2099-01-01T00:00:00.000Z");
+    } finally {
+      await h.client!.exec(`delete from agent_standing_served`);
+    }
+  });
+
+  it("the agent the pod runs is never said to be sent anything", async () => {
+    const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
+    expect(r.lastSentAt).toBeUndefined();
+    expect([...r.rules, ...r.skills].some((i) => i.sentBy)).toBe(false);
   });
 
   it("the agent the pod runs does not get a rule scoped to another type", async () => {
@@ -487,6 +543,7 @@ describe("an agent that connects from outside: nothing is pushed", () => {
 
 describe("Reaches now: the agents one rule reaches", () => {
   it("a pod-wide Must prose rule reaches both agents, each its own way", async () => {
+    // One in its turn, the other sent at start.
     h.personality = null;
     const now = await readReachesNow({
       viewerUserId: PERSON,
@@ -495,8 +552,12 @@ describe("Reaches now: the agents one rule reaches", () => {
     expect(now.kind).toBe("rule");
     expect(now.spaces).toEqual({ kind: "everywhere" });
     expect(now.agents.map((a) => [a.agentUserId, a.reaches]).sort()).toEqual([
-      [OUTSIDE, "when-it-fits"],
+      [OUTSIDE, "always"],
       [RUNS, "always"],
+    ]);
+    expect(now.agents.map((a) => [a.agentUserId, a.sentBy]).sort()).toEqual([
+      [OUTSIDE, "session-start"],
+      [RUNS, undefined],
     ]);
     // A person's own Synap AI is named as one (drawn as the AI tile); no
     // other agent carries the flag.
@@ -509,12 +570,15 @@ describe("Reaches now: the agents one rule reaches", () => {
     expect(now.unreadAgents).toBe(0);
   });
 
-  it("a rule-loop rule (no slug) reaches only the agent the pod runs", async () => {
+  it("a rule-loop rule (no slug) reaches both: its words are sent", async () => {
     const now = await readReachesNow({
       viewerUserId: PERSON,
       skillId: ids.loopRule,
     });
-    expect(now.agents.map((a) => a.agentUserId)).toEqual([RUNS]);
+    expect(now.agents.map((a) => a.agentUserId).sort()).toEqual([
+      OUTSIDE,
+      RUNS,
+    ]);
   });
 
   it("a rule over the tier reaches no one's words: named as skipped", async () => {
@@ -845,7 +909,7 @@ describe("Know-how overview", () => {
     });
     expect(get(ids.mustProse).reach).toEqual([
       { agentUserId: RUNS, delivery: "pushed" },
-      { agentUserId: OUTSIDE, delivery: "on-request" },
+      { agentUserId: OUTSIDE, delivery: "pushed" },
     ]);
     expect(get(extra.spaceRule)).toMatchObject({
       delivery: "every-turn",
@@ -922,7 +986,8 @@ describe("Know-how overview", () => {
       expect(o.items.find((i) => i.id === ids.mustProse)).toMatchObject({
         delivery: "every-turn",
       });
-      expect(o.unreadAgents).toBe(1);
+      // Both: the connected agent's standing read reads that space too.
+      expect(o.unreadAgents).toBe(2);
     } finally {
       h.failSpace = null;
     }

@@ -520,17 +520,17 @@ describe.each([
   ["the Review dock", dock],
   ["the /proposal page", page],
 ])("%s — one of each", (_host, render) => {
-  it("a member sees no Advanced: no ids, no raw request", () => {
+  it("a member sees no Details: no ids, no raw request", () => {
     // The provider's own default is "member": the reader here is one.
     const html = render();
-    expect(count(text(html), /\bAdvanced\b/)).toBe(0);
+    expect(count(text(html), /\bDetails\b/)).toBe(0);
     expect(html).not.toMatch(/Proposal ID/i);
   });
 
-  it("exactly ONE Advanced, and no second raw-request disclosure", () => {
+  it("exactly ONE Details, and no second raw-request disclosure", () => {
     viewer.role = "admin";
     const seen = text(render());
-    expect(count(seen, /\bAdvanced\b/)).toBe(1);
+    expect(count(seen, /\bDetails\b/)).toBe(1);
     expect(seen).not.toMatch(/raw request/i);
   });
 
@@ -609,7 +609,7 @@ describe.each([
     const html = render();
     expect(count(html, /data-review-decision/)).toBe(1);
     const at = html.indexOf("data-review-decision");
-    const bar = html.slice(at, html.indexOf("Advanced", at));
+    const bar = html.slice(at, html.indexOf("Details", at));
     const seen = text(bar);
     expect(seen).not.toMatch(/Can't be undone/);
     // Approve, then the ONE Refuse trigger; the verb is Refuse, never Reject.
@@ -624,7 +624,7 @@ describe.each([
     expect(seen).not.toMatch(/If you reject|You decide as|Recorded in the/);
     // The bar is the story's footer: after the timeline; Advanced is last.
     expect(at).toBeGreaterThan(html.indexOf("</ol>"));
-    expect(html.indexOf("Advanced")).toBeGreaterThan(at);
+    expect(html.indexOf("Details")).toBeGreaterThan(at);
   });
 
   // Founder, 17 Nov 2026: "no duplication". Each of who asked, for whom, the
@@ -668,7 +668,7 @@ describe.each([
     const after = at(html, 'data-story-node="after"');
     const decision = at(html, "data-review-decision");
     const provenance = at(html, "data-review-provenance");
-    const advanced = html.indexOf("Advanced");
+    const advanced = html.indexOf("Details");
     expect(before).toBeLessThan(head);
     // Who asked is the head's one row of chips, at the top.
     expect(head).toBeLessThan(provenance);

@@ -12,7 +12,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -29,7 +29,8 @@ import {
   Plug,
 } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatRelative,
   formatTimestamp,
@@ -63,8 +64,11 @@ export function FeedSourcePage({
   id,
   state,
   serviceCrumb,
+  extras,
 }: {
   id: string;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
   /** Its state from the `connectors.sources` row. */
@@ -124,7 +128,7 @@ export function FeedSourcePage({
   const row = ((configs.data ?? []) as SourceConfigRow[]).find(
     (c) => c.id === id
   );
-  const crumbs = [{ label: navLabel("sources"), href: navHref("sources") }];
+  const crumbs = [{ label: navWord("sources"), href: navHref("sources") }];
 
   if (isAdmin && configs.isLoading) return <PageFallback />;
   if (!isAdmin || configs.isError || !row) {
@@ -282,6 +286,7 @@ export function FeedSourcePage({
             )}
           </div>
         </SectionCard>
+        {extras}
       </ObjectPage>
     </PageShell>
   );

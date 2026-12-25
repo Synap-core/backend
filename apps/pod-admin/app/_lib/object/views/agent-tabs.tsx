@@ -48,6 +48,7 @@ import {
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navSection } from "../../../../lib/console-nav";
+import { formatRelative } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
 import { AgentAccessChooser } from "../../access/agent-access-chooser";
@@ -218,6 +219,9 @@ export interface ReachRowLike {
   demoted?: true;
   notBecause?: "agent-type" | "no-ref";
   draft?: true;
+  sentBy?: "session-start";
+  editedSinceSent?: true;
+  namedAtStart?: true;
   blockedBy?: "skill-off";
   factSkillId?: string;
   strength?: "guidance" | "must";
@@ -225,14 +229,21 @@ export interface ReachRowLike {
 
 /**
  * The marks one row draws (polish rule 1: the exception, not the default).
- * A rule that always reaches says nothing about it; a skill says Always or
- * When it fits (both are information). Words only where they differ:
+ * A rule that always reaches (in every turn, or sent at start to an agent
+ * that connects) says nothing about it; a skill says Always, When it fits or
+ * Named at start (each is information). Words only where they differ:
  * Doesn't reach (and why), Skipped, Draft, Must, Its skill is off.
  */
 export function reachMarks(r: ReachRowLike): {
-  reach: "always" | "when-it-fits" | null;
+  reach: "always" | "when-it-fits" | "named" | null;
   exception:
-    "not-type" | "not-ref" | "skipped-long" | "skipped-room" | "draft" | null;
+    | "not-type"
+    | "not-ref"
+    | "skipped-long"
+    | "skipped-room"
+    | "draft"
+    | "edit-not-sent"
+    | null;
   must: boolean;
   skillOff: boolean;
 } {
@@ -247,15 +258,19 @@ export function reachMarks(r: ReachRowLike): {
           ? "skipped-room"
           : r.draft
             ? "draft"
-            : null;
+            : r.editedSinceSent
+              ? "edit-not-sent"
+              : null;
   const reach =
     r.reaches === "no"
       ? null
-      : r.demoted
-        ? "when-it-fits"
-        : r.kind === "rule" && r.reaches === "always"
-          ? null
-          : r.reaches;
+      : r.namedAtStart
+        ? "named"
+        : r.demoted
+          ? "when-it-fits"
+          : r.kind === "rule" && r.reaches === "always"
+            ? null
+            : r.reaches;
   return {
     reach,
     exception,
@@ -271,7 +286,7 @@ export function reachMarks(r: ReachRowLike): {
  * rule's strength and the personality that loads it, each a door to its page.
  * Read in one space at a time (the Space chip); outside any space only the
  * pod's and its person's reach it. An agent that connects by itself is told
- * once that no rule is pushed to it. A failed read says so; a part the pod
+ * once that its rules are sent when it starts work, and when they last were. A failed read says so; a part the pod
  * could not read (`unavailable`) is said, never folded into "none".
  */
 export function AgentKnowsTab({
@@ -354,6 +369,8 @@ export function AgentKnowsTab({
           {data.agent.delivery === "connects" && (
             <p className="text-[12.5px] text-foreground/70">
               {t("agent.knows.connects")}
+              {data.lastSentAt &&
+                ` ${t("agent.knows.lastSent", { when: formatRelative(data.lastSentAt) })}`}
             </p>
           )}
           {data.unavailable.length > 0 && (
@@ -437,6 +454,7 @@ function ReachList({
     "skipped-long": t("agent.knows.skippedLong"),
     "skipped-room": t("agent.knows.skippedRoom"),
     draft: t("agent.knows.draft"),
+    "edit-not-sent": t("agent.knows.editNotSent"),
   } as const;
   return (
     <TabSection title={title} count={rows.length} door={door}>
@@ -509,7 +527,9 @@ function ReachList({
                 <span className="shrink-0 text-[11.5px] text-foreground/55">
                   {m.reach === "always"
                     ? t("agent.knows.always")
-                    : t("agent.knows.whenFits")}
+                    : m.reach === "named"
+                      ? t("agent.knows.namedAtStart")
+                      : t("agent.knows.whenFits")}
                 </span>
               )}
             </li>

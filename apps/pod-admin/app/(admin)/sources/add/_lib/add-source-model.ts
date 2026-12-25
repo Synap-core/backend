@@ -60,7 +60,7 @@ export interface OfferInput {
   capabilityId?: string;
   providerId?: string;
   name: string;
-  state: "connected" | "installed" | "installable";
+  state: "connected" | "installed" | "installable" | "not_offered";
   connect: "broker" | "vault" | "none";
   arrival: "pull" | "push" | "feed";
   /** Every intake type it brings (the filter chips narrow by these). */
@@ -70,6 +70,19 @@ export interface OfferInput {
    * offer with none opens the Sources list.
    */
   connectionId?: string | null;
+}
+
+/**
+ * `not_offered`: installed, but the pod has nothing to connect it through yet
+ * (a pod admin sets it up). The tile says so and has no door: a Connect would
+ * fail. An admin reads what to do, a member that a pod admin sets it up.
+ */
+export function offerSetupNote(
+  offer: OfferInput,
+  isPodAdmin: boolean
+): "admin" | "member" | null {
+  if (offer.state !== "not_offered") return null;
+  return isPodAdmin ? "admin" : "member";
 }
 
 export type OfferSource = "installed" | "providers" | "catalog";
@@ -173,6 +186,9 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
           href: flowHref({ step: "vault", service: offer.key, intent: intake }),
         };
       }
+      return list;
+    // No door: the tile is not pressable ({@link offerSetupNote}).
+    case "not_offered":
       return list;
     case "installable":
       return {

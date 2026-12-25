@@ -204,6 +204,9 @@ const PROCEDURES: Record<
     input: { id: IN, workspaceId: WS },
     once: true,
   },
+  adminSetInboundSourceService: {
+    input: { id: IN, workspaceId: WS, service: "github" },
+  },
   deliveriesForSubscription: { input: { subscriptionId: IN } },
   deliveries: { input: { subscriptionId: OUT } },
 };
