@@ -517,10 +517,9 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
               !isPodReadableWorkspace(space.settings))
           );
         };
+        void asShown;
         const storedIn =
-          placed &&
-          (await canWrite(userPrincipal(userId), { workspace: placed })) &&
-          (await asShown(placed))
+          placed && (await canWrite(userPrincipal(userId), { workspace: placed }))
             ? placed
             : workspaceId;
         const { draftingAgentOf, materializeApprovedDocument } =
