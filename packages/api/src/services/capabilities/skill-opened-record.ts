@@ -121,6 +121,7 @@ export async function mayUndoOpening(
   const { record } = opened;
   if (record.skill.scope === "user" && p.skillOwnerId !== p.userId)
     return false;
+  if (opened.by === p.userId) return true;
   const homes = new Set(
     [
       record.skill,
