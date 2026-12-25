@@ -74,6 +74,7 @@ import {
   templateRulesConverged,
   baseDefaultsVersion,
   isSuperseded,
+  dateOldNos,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
   installedForStart,
@@ -556,6 +557,15 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       logger.warn(
         { err, workspaceId: ws.id },
         "Installed-pack reconcile failed (non-fatal)"
+      );
+    }
+    try {
+      await dateOldNos(ws);
+    } catch (err) {
+      // Its old answers still hold; the next start dates them.
+      logger.warn(
+        { err, workspaceId: ws.id },
+        "What a space said no to was not dated (non-fatal)"
       );
     }
   }

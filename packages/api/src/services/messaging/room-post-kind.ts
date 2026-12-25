@@ -16,11 +16,28 @@ export {
   type RoomPostRecord,
 } from "@synap-core/types/ask";
 
+/** Which slot, and which version of its ask, a question post stands for. */
+export type RoomPostSlotRef = Pick<RoomPostMeta, "slotKey" | "askVersion">;
+
+/** The ref of a stored slot under `key`; its `askVersion` when it has one. Pure. */
+export function roomPostSlotRef(
+  slot: unknown,
+  key: string | null | undefined
+): RoomPostSlotRef {
+  const version = (slot as { askVersion?: unknown } | null | undefined)
+    ?.askVersion;
+  return {
+    ...(key ? { slotKey: key } : {}),
+    ...(typeof version === "number" ? { askVersion: version } : {}),
+  };
+}
+
 /** The persisted marker for an agent post. Pure. */
 export function roomPostMeta(
   kind: RoomPostKind | undefined,
   slotLabel?: string | null,
-  confirmationId?: string | null
+  confirmationId?: string | null,
+  slotRef?: RoomPostSlotRef
 ): RoomPostMeta {
   const label = typeof slotLabel === "string" ? slotLabel.trim() : "";
   const confirmation =
@@ -28,7 +45,7 @@ export function roomPostMeta(
   return {
     kind: kind ?? "update",
     ...(kind === "question" && label
-      ? { slotLabel: label.slice(0, ROOM_POST_SLOT_LABEL_MAX) }
+      ? { slotLabel: label.slice(0, ROOM_POST_SLOT_LABEL_MAX), ...slotRef }
       : {}),
     ...(kind === "question" && label && confirmation
       ? { confirmationId: confirmation.slice(0, 200) }

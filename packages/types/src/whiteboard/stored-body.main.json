@@ -1,0 +1,972 @@
+{
+  "madeBy": "the load and save of packages/realtime/src/yjs-server.ts at 30c961c9ae",
+  "bodies": [
+    {
+      "what": "a new board: drawn on",
+      "seed": {},
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a new board: drawn on, opened again",
+      "seed": {},
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, no records: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas"
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, no records: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas"
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, its list once required: opened",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": []
+      },
+      "body": "{\"store\":{\"elements\":[]}}"
+    },
+    {
+      "what": "the content door, its list once required: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": []
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, its list once required: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": []
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, ids beside: opened",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "embeddedEntities": ["e1"]
+      },
+      "body": "{\"store\":{\"elements\":[],\"embeddedEntities\":[\"e1\"]}}"
+    },
+    {
+      "what": "the content door, ids beside: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "embeddedEntities": ["e1"]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[],\"embeddedEntities\":[\"e1\"],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, ids beside: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "embeddedEntities": ["e1"]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[],\"embeddedEntities\":[\"e1\"],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, a list with items: opened",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "body": "{\"store\":{\"elements\":[{\"id\":\"old\"}]}}"
+    },
+    {
+      "what": "the content door, a list with items: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[{\"id\":\"old\"}],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, a list with items: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"elements\":[{\"id\":\"old\"}],\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, records: opened",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, records: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "the content door, records: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "elements": [],
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a snapshot: opened",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        },
+        "schema": {
+          "schemaVersion": 2,
+          "sequences": {}
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a snapshot: drawn on",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        },
+        "schema": {
+          "schemaVersion": 2,
+          "sequences": {}
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a snapshot: drawn on, opened again",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          }
+        },
+        "schema": {
+          "schemaVersion": 2,
+          "sequences": {}
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a snapshot in the store: opened",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "store": {
+          "store": {
+            "document:document": {
+              "typeName": "document",
+              "id": "document:document"
+            },
+            "page:page": {
+              "typeName": "page",
+              "id": "page:page",
+              "name": "Page 1"
+            },
+            "shape:a": {
+              "typeName": "shape",
+              "id": "shape:a",
+              "type": "geo",
+              "x": 1
+            }
+          },
+          "schema": {
+            "schemaVersion": 2,
+            "sequences": {}
+          }
+        }
+      },
+      "body": "{\"store\":{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}},\"schema\":{\"schemaVersion\":2,\"sequences\":{}}}}"
+    },
+    {
+      "what": "a snapshot in the store: drawn on",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "store": {
+          "store": {
+            "document:document": {
+              "typeName": "document",
+              "id": "document:document"
+            },
+            "page:page": {
+              "typeName": "page",
+              "id": "page:page",
+              "name": "Page 1"
+            },
+            "shape:a": {
+              "typeName": "shape",
+              "id": "shape:a",
+              "type": "geo",
+              "x": 1
+            }
+          },
+          "schema": {
+            "schemaVersion": 2,
+            "sequences": {}
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}},\"schema\":{\"schemaVersion\":2,\"sequences\":{}},\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "a snapshot in the store: drawn on, opened again",
+      "seed": {
+        "version": 1,
+        "category": "canvas",
+        "store": {
+          "store": {
+            "document:document": {
+              "typeName": "document",
+              "id": "document:document"
+            },
+            "page:page": {
+              "typeName": "page",
+              "id": "page:page",
+              "name": "Page 1"
+            },
+            "shape:a": {
+              "typeName": "shape",
+              "id": "shape:a",
+              "type": "geo",
+              "x": 1
+            }
+          },
+          "schema": {
+            "schemaVersion": 2,
+            "sequences": {}
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}},\"schema\":{\"schemaVersion\":2,\"sequences\":{}},\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "bare records: opened",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "bare records: drawn on",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "bare records: drawn on, opened again",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "bare records beside a list: opened",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        },
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"elements\":[{\"id\":\"old\"}]}}"
+    },
+    {
+      "what": "bare records beside a list: drawn on",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        },
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"elements\":[{\"id\":\"old\"}],\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "bare records beside a list: drawn on, opened again",
+      "seed": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Page 1"
+        },
+        "shape:a": {
+          "typeName": "shape",
+          "id": "shape:a",
+          "type": "geo",
+          "x": 1
+        },
+        "elements": [
+          {
+            "id": "old"
+          }
+        ]
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"elements\":[{\"id\":\"old\"}],\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "records beside an unknown object: opened",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          },
+          "theme": {
+            "dark": true
+          }
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Page 1\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"theme\":{\"dark\":true}}}"
+    },
+    {
+      "what": "records beside an unknown object: drawn on",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          },
+          "theme": {
+            "dark": true
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"theme\":{\"dark\":true},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    },
+    {
+      "what": "records beside an unknown object: drawn on, opened again",
+      "seed": {
+        "store": {
+          "document:document": {
+            "typeName": "document",
+            "id": "document:document"
+          },
+          "page:page": {
+            "typeName": "page",
+            "id": "page:page",
+            "name": "Page 1"
+          },
+          "shape:a": {
+            "typeName": "shape",
+            "id": "shape:a",
+            "type": "geo",
+            "x": 1
+          },
+          "theme": {
+            "dark": true
+          }
+        }
+      },
+      "drawn": {
+        "document:document": {
+          "typeName": "document",
+          "id": "document:document"
+        },
+        "page:page": {
+          "typeName": "page",
+          "id": "page:page",
+          "name": "Renamed"
+        },
+        "shape:b": {
+          "typeName": "shape",
+          "id": "shape:b",
+          "type": "geo",
+          "x": 1
+        }
+      },
+      "body": "{\"store\":{\"document:document\":{\"typeName\":\"document\",\"id\":\"document:document\"},\"page:page\":{\"typeName\":\"page\",\"id\":\"page:page\",\"name\":\"Renamed\"},\"shape:a\":{\"typeName\":\"shape\",\"id\":\"shape:a\",\"type\":\"geo\",\"x\":1},\"theme\":{\"dark\":true},\"shape:b\":{\"typeName\":\"shape\",\"id\":\"shape:b\",\"type\":\"geo\",\"x\":1}}}"
+    }
+  ]
+}

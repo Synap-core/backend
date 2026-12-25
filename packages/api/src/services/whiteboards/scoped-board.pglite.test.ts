@@ -175,6 +175,10 @@ import {
   resolveScopedSurface,
 } from "./scoped-board.js";
 import { placeOnBoard } from "./place-on-board.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { runWithGrant } from "@synap/database";
+import { registerWhiteboardsRoutes } from "../../routers/hub-protocol/rest/whiteboards.js";
+import { restDoorAllowed } from "../../access/grant-door-fence.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { and, eq } from "drizzle-orm";
@@ -473,6 +477,121 @@ describe("the board of a place: one resolver", () => {
   });
 });
 
+// Reading a place is not enough to MAKE its board (review of #2474): a
+// space or junction needs the space's write floor; a project its writing
+// members, its owner, or the writers of its space. A reader whose place has
+// no board is told "none", as a look tells them, never an error.
+describe("who makes a place's board", () => {
+  it("a viewer and a project viewer are told none and make nothing; an editor and a project editor make it", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, provisioning_status, settings) values ($1, 'Makers', $2, 'ready', '{}'::jsonb)`,
+      [space, ALICE]
+    );
+    const [eve, finn] = [randomUUID(), randomUUID()];
+    for (const id of [eve, finn]) {
+      await q(
+        `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+        [id, `${id}@x.test`]
+      );
+    }
+    // Bob writes the space; Dan, Eve and Finn only read it.
+    for (const [user, role] of [
+      [ALICE, "owner"],
+      [BOB, "editor"],
+      [DAN, "viewer"],
+      [eve, "viewer"],
+      [finn, "viewer"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), space, user, role]
+      );
+    }
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Fair')`,
+      [project, ALICE, space]
+    );
+    // Eve writes the project (editor); Finn reads it (viewer).
+    for (const [user, role] of [
+      [eve, "editor"],
+      [finn, "viewer"],
+    ] as const) {
+      await q(
+        `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), project, user, role]
+      );
+    }
+    const none = (place: unknown) => ({
+      viewId: null,
+      documentId: null,
+      title: null,
+      created: false,
+      place,
+    });
+
+    const spacePlace = { kind: "space" as const, workspaceId: space };
+    const before = await boardCount();
+    expect(
+      await resolveBoardOfPlace({ userId: DAN, place: spacePlace })
+    ).toEqual(none(spacePlace));
+    // The tRPC door's answer: no view, no error.
+    expect(
+      await resolveScopedSurface({
+        userId: DAN,
+        type: "whiteboard",
+        place: spacePlace,
+      })
+    ).toEqual({ view: null, status: "none" });
+    // An outsider is still refused (the read floor), never told "none".
+    await expect(
+      resolveScopedSurface({
+        userId: CAROL,
+        type: "whiteboard",
+        place: spacePlace,
+      })
+    ).rejects.toMatchObject({ reason: "forbidden" });
+    expect(await boardCount()).toBe(before);
+    const bobSpace = await resolveBoardOfPlace({
+      userId: BOB,
+      place: spacePlace,
+    });
+    expect(bobSpace.created).toBe(true);
+    // Once it exists, the viewer resolves it.
+    expect(
+      (await resolveBoardOfPlace({ userId: DAN, place: spacePlace })).viewId
+    ).toBe(bobSpace.viewId);
+
+    // A space viewer reads the project, a project viewer reads it: neither
+    // makes its board; a project editor does, though only a space reader.
+    const projectPlace = { kind: "project" as const, projectId: project };
+    for (const userId of [DAN, finn]) {
+      expect(
+        await resolveBoardOfPlace({ userId, place: projectPlace })
+      ).toEqual(none(projectPlace));
+    }
+    expect(await boardCount()).toBe(before + 1);
+    expect(
+      (await resolveBoardOfPlace({ userId: eve, place: projectPlace })).created
+    ).toBe(true);
+
+    // A junction needs both: Eve writes the project, not the space.
+    const junction = {
+      kind: "junction" as const,
+      workspaceId: space,
+      projectId: project,
+    };
+    expect(await resolveBoardOfPlace({ userId: eve, place: junction })).toEqual(
+      none(junction)
+    );
+    expect(await boardCount()).toBe(before + 2);
+    expect(
+      (await resolveBoardOfPlace({ userId: BOB, place: junction })).created
+    ).toBe(true);
+  });
+});
+
 describe("a project board made before 0573 (per creator, not exposed)", () => {
   it("is refused to another member until 0573 exposes it; then they resolve and read the same board", async () => {
     const place = { kind: "project" as const, projectId: LEGACY_PROJECT };
@@ -565,6 +684,118 @@ describe("the place door by place", () => {
     expect(await boardCount()).toBe(before);
   });
 });
+
+/** Hub `GET /whiteboards/:viewId/state`, the route itself, as `userId`. */
+const readState = async (
+  userId: string,
+  viewId: string,
+  keyWorkspaceId: string | null = null
+) => {
+  const app = new OpenAPIHono();
+  app.use("*", async (c, next) => {
+    for (const [k, v] of Object.entries({
+      userId,
+      scopes: ["hub-protocol.read"],
+      keyWorkspaceId,
+    }))
+      c.set(k as never, v as never);
+    await next();
+  });
+  registerWhiteboardsRoutes(app as never);
+  const res = await app.request(`/whiteboards/${viewId}/state`);
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+describe("a board says which place it is the board of (GET state)", () => {
+  const boardOf = async (
+    place: Parameters<typeof resolveBoardOfPlace>[0]["place"]
+  ) => (await resolveBoardOfPlace({ userId: ALICE, place })).viewId!;
+
+  it("answers each kind of place, the same the resolver was asked", async () => {
+    for (const place of [
+      { kind: "pod" as const },
+      { kind: "space" as const, workspaceId: SPACE },
+      { kind: "project" as const, projectId: PROJECT },
+      { kind: "junction" as const, workspaceId: SPACE, projectId: PROJECT },
+    ]) {
+      const read = await readState(ALICE, await boardOf(place));
+      expect(read.status).toBe(200);
+      expect(read.body.place).toEqual(place);
+    }
+  });
+
+  it("answers null for a view that is no place's board", async () => {
+    // An ordinary whiteboard, a place's Home and a desktop session surface.
+    for (const [type, metadata] of [
+      ["whiteboard", "{}"],
+      ["bento", '{"scopedSurface": true}'],
+      ["whiteboard", `{"scopedSurface": true, "sessionId": "${randomUUID()}"}`],
+    ]) {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, type, category, name, workspace_id, project_id, user_id, metadata)
+         values ($1, $2, 'canvas', 'other', $3, $4, $5, $6::jsonb)`,
+        // A project of its own per row keeps clear of the board index.
+        [id, type, SPACE, randomUUID(), ALICE, metadata]
+      );
+      const read = await readState(ALICE, id);
+      expect(read.status).toBe(200);
+      expect(read.body.place).toBeNull();
+    }
+  });
+
+  it("tells a project member its board's place, and nobody outside", async () => {
+    const place = { kind: "project" as const, projectId: PROJECT };
+    const id = await boardOf(place);
+    expect((await readState(BOB, id)).body.place).toEqual(place);
+    for (const outsider of [CAROL, DAN])
+      expect((await readState(outsider, id)).status).toBe(404);
+  });
+
+  it("is never wider than the key: its bound space and its grant", async () => {
+    const space = { kind: "space" as const, workspaceId: SPACE };
+    const id = await boardOf(space);
+    expect((await readState(ALICE, id, SPACE)).status).toBe(200);
+    expect((await readState(ALICE, id, OTHER_SPACE)).status).toBe(404);
+
+    const grant = (permissions: string[], workspaceIds: string[]) =>
+      ({
+        scopes: [
+          { permissions, workspaceIds, projectIds: null, entityIds: null },
+        ],
+      }) as never;
+    // An app (pinned to spaces, holding view.read) reaches the door ...
+    const path = `/whiteboards/${id}/state`;
+    expect(restDoorAllowed("GET", path, grant(["view.read"], [SPACE]))).toBe(
+      true
+    );
+    expect(
+      restDoorAllowed("GET", path, grant(["entity.*.read"], [SPACE]))
+    ).toBe(false);
+    // ... and reads only the rows its grant names.
+    const inGrant = await runWithGrant(grant(["view.read"], [SPACE]), () =>
+      readState(ALICE, id)
+    );
+    expect(inGrant.body.place).toEqual(space);
+    const outside = await runWithGrant(
+      grant(["view.read"], [OTHER_SPACE]),
+      () => readState(ALICE, id)
+    );
+    expect(outside.status).toBe(404);
+  });
+});
+
+/** The migration after 0576 that drops an adopted board's `sessionId`. */
+const DROPS_ADOPTED_SESSION_ID = "0580_pod_board_drops_adopted_session_id.sql";
+const dropsAdoptedSessionId = () =>
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../database/migrations",
+      DROPS_ADOPTED_SESSION_ID
+    ),
+    "utf8"
+  );
 
 describe('0576: an old "Table" whiteboard is adopted as the pod board', () => {
   const migration = () =>
@@ -691,5 +922,36 @@ describe('0576: an old "Table" whiteboard is adopted as the pod board', () => {
 
     await h.client!.exec(migration());
     expect(await spaceOf(newerView)).toEqual(inSpace);
+  });
+
+  // 0576 merges its marker into the old metadata, so a "Table" board that
+  // carried a `sessionId` kept it: invisible to the pod resolver (it finds
+  // `sessionId` null) while holding the person's slot in the index. The next
+  // migration drops the key from the boards 0576 adopted.
+  it("a board adopted with a sessionId resolves once the next migration ran", async () => {
+    const hana = await person();
+    const table = await oldBoard(hana);
+    await q(
+      `update views set metadata = metadata || '{"sessionId": "s-1"}'::jsonb where id = $1`,
+      [table.viewId]
+    );
+    await h.client!.exec(migration());
+    // As 0576 leaves it: adopted, yet not found, and a first open conflicts.
+    expect(await spaceOf(table)).toEqual({ view: null, doc: null });
+    expect(
+      (
+        await resolveBoardOfPlace({
+          userId: hana,
+          place: { kind: "pod" },
+          create: false,
+        })
+      ).viewId
+    ).toBeNull();
+
+    await h.client!.exec(dropsAdoptedSessionId());
+    await h.client!.exec(dropsAdoptedSessionId());
+    expect(
+      await resolveBoardOfPlace({ userId: hana, place: { kind: "pod" } })
+    ).toMatchObject({ viewId: table.viewId, created: false });
   });
 });

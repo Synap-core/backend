@@ -32,6 +32,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_a: string, _b: string, run: () => unknown) =>
+      run(),
   };
 });
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
@@ -217,6 +219,8 @@ const update = async (acceptItems: string[], userId = ANN) =>
     expectedVersion: (await getPackageUpdatePlan("mail")).latestVersion!,
     choices: {},
     acceptItems,
+    // Every box of the page was on it.
+    shownItems: (await getPackageUpdatePlan("mail")).choices!.map((c) => c.id),
   });
 const run = (userId: string, workspaceId: string, skillId = SEND) =>
   executeCapability({ skillId, userId, workspaceId, parameters: {} });
@@ -418,6 +422,13 @@ describe('the tick "can be used in every space"', () => {
       BOB,
       SEND,
     ]);
+    // To everyone in its space: his to give, though he does not own the space.
+    h.more = {
+      skills: [
+        { name: "send_mail", scope: "workspace" },
+        { name: "read_mail", scope: "pod" },
+      ],
+    };
     const boxes = async (userId: string) =>
       (await getPackageUpdatePlan("mail", { userId })).choices!.map(
         (c) => c.label
@@ -443,7 +454,7 @@ describe('the tick "can be used in every space"', () => {
             templateKey: "mail",
             definition: {
               key: "mail",
-              skills: [{ name: "send_mail", scope: "pod" }],
+              skills: [{ name: "send_mail", scope: "workspace" }],
             },
           },
         ],
@@ -458,6 +469,27 @@ describe('the tick "can be used in every space"', () => {
     };
     expect((await asked(BOB)).boxes).toEqual([line]);
     expect(await asked(ANN)).toEqual({ boxes: [], waits: [] });
+  });
+
+  it("a box nobody could get through is not shown; one they can clear the way for is", async () => {
+    const opens = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.filter((c) =>
+        c.id.endsWith(":scope:pod")
+      ).length;
+    // Bob does not own the space the skills live in.
+    expect(await opens(BOB)).toBe(0);
+    expect(await opens(ANN)).toBe(2);
+    // Another tool of that name: renamed, it can be opened.
+    const twin = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+      [twin, ANN]
+    );
+    expect(await opens(ANN)).toBe(2);
+    await q(`delete from tools where id = $1`, [twin]);
+    // A capability with a playbook stays in its space, whoever asks.
+    await link("playbook", randomUUID(), "member_of", "capability", CAP);
+    expect(await opens(ANN)).toBe(0);
   });
 
   it("a tool of that name is in every space already: said, and nothing moves", async () => {

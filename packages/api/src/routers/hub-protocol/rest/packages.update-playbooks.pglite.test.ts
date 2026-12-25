@@ -1092,7 +1092,7 @@ describe("a playbook that changes template, or leaves one", () => {
     ).toContain("stays in Marketing and keeps running the playbook");
 
     const ids = [move.id, `carry:automation:${taken}`];
-    const warnings = await applyItemChoices({
+    const { warnings } = await applyItemChoices({
       userId: OWNER,
       ids,
       spaces: [waits],
@@ -1145,7 +1145,13 @@ describe("a playbook that changes template, or leaves one", () => {
     });
     expect([items.moves, items.doubles]).toEqual([
       [],
-      [{ name: "Campaign board", spaceName: "Marketing" }],
+      [
+        {
+          name: "Campaign board",
+          fromSpaceId: MARKETING,
+          spaceName: "Marketing",
+        },
+      ],
     ]);
   });
 

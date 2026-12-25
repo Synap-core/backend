@@ -192,6 +192,28 @@ describe("roomTimeline", () => {
     });
   });
 
+  it("after a rename the card is found by slotKey, and by label when it has no key", () => {
+    const slot = open({ key: "billing", label: "Payment account" });
+    const at = "2026-11-17T14:00:00Z";
+    const anchorOf = (roomPost: RoomMessageLike["roomPost"]) =>
+      roomTimeline([msg("q", at, { roomPost })], [slot]).find(
+        (i) => i.kind === "question"
+      );
+    expect(
+      anchorOf({
+        kind: "question",
+        slotLabel: "Stripe account",
+        slotKey: "billing",
+      })
+    ).toMatchObject({ anchorMessageId: "q" });
+    expect(anchorOf({ kind: "question", slotLabel: slot.label })).toMatchObject(
+      { anchorMessageId: "q" }
+    );
+    expect(
+      anchorOf({ kind: "question", slotLabel: slot.label, slotKey: "other" })
+    ).toMatchObject({ anchorMessageId: null });
+  });
+
   it("asked twice: the NEWEST question message anchors it, the older stays a message", () => {
     const slot = open();
     const q1 = msg("q1", "2026-11-17T14:00:00Z", {

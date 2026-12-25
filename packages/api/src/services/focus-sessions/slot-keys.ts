@@ -121,9 +121,13 @@ export function findSlotIndex<T>(
     if (byKey !== -1) return byKey;
   }
   if (!label) return -1;
-  return slots.findIndex(
-    (s, i) => normalizeExpectedLabel(labelOf(s)) === label && accept(s, i)
-  );
+  const named = (s: T, i: number) =>
+    normalizeExpectedLabel(labelOf(s)) === label && accept(s, i);
+  // A slot still in play wins over a WITHDRAWN namesake: a new outcome filed
+  // under a retired slot's words must not be shadowed by that record (the
+  // person's card for it carries only the label). The record is the fallback.
+  const live = slots.findIndex((s, i) => named(s, i) && !isRetiredSlot(s));
+  return live !== -1 ? live : slots.findIndex(named);
 }
 
 /**
@@ -201,6 +205,46 @@ export function declaredSlotKey(
   return DECLARED_SLOT_KEY_RE.test(key) && !taken.has(key) ? key : undefined;
 }
 
+/** A slot a door picked: its key (stored or derived) and its label. */
+export type SlotRef = { key?: string | null; label?: string | null };
+
+/** The ref of slot `index`: what a stamp needs to hit THAT slot, not a namesake. */
+export function slotRefAt(slots: readonly unknown[], index: number): SlotRef {
+  return { key: slotKeyAt(slots, index), label: labelOf(slots[index]) };
+}
+
+/**
+ * The indexes a stamp writes, given what the door has: a ref carrying a KEY
+ * hits exactly the slot `findSlotIndex` resolves (labels are not unique, so a
+ * door that picked the SECOND namesake by key must stamp it, not the first); a
+ * bare label hits every slot still in play under it, and only when none is, the
+ * withdrawn ones (a record never shadows or absorbs a live slot).
+ */
+export function stampTargets(
+  slots: readonly unknown[],
+  ref: string | SlotRef
+): Set<number> {
+  if (typeof ref !== "string" && ref.key?.trim()) {
+    const at = findSlotIndex(slots, ref);
+    return new Set(at === -1 ? [] : [at]);
+  }
+  const label = normalizeExpectedLabel(
+    typeof ref === "string" ? ref : ref.label
+  );
+  if (!label) return new Set();
+  const named: number[] = [];
+  slots.forEach((s, i) => {
+    if (normalizeExpectedLabel(labelOf(s)) === label) named.push(i);
+  });
+  const live = named.filter((i) => !isRetiredSlot(slots[i]));
+  return new Set(live.length ? live : named);
+}
+
+/** A slot the agent or the pod withdrew (`retiredAt` stamped). */
+export function isRetiredSlot(o: unknown): boolean {
+  return (o as { retiredAt?: unknown } | null | undefined)?.retiredAt != null;
+}
+
 /**
  * The stored twin of an incoming slot — by KEY first (stored or derived, the
  * same identity `findSlotIndex` resolves), then by the casefolded label — and
@@ -220,6 +264,9 @@ export function storedTwins<
   const keys = deriveSlotKeys(outputs);
   const byKey = new Map<string, T>();
   const byLabel = new Map<string, T>();
+  // The same, over the slots still in play: a WITHDRAWN slot is a record, not a
+  // twin by name (see `twinOf`).
+  const byLiveLabel = new Map<string, T>();
   const keyOf = new Map<T, string>();
   outputs.forEach((o, i) => {
     const key = keys[i];
@@ -232,6 +279,9 @@ export function storedTwins<
     // else (the delegation and satisfy doors both take the first match), so
     // this resolves it the same way rather than inventing a second answer.
     if (label && !byLabel.has(label)) byLabel.set(label, o);
+    if (label && !isRetiredSlot(o) && !byLiveLabel.has(label)) {
+      byLiveLabel.set(label, o);
+    }
   });
   return {
     twinOf: (item) => {
@@ -239,8 +289,46 @@ export function storedTwins<
       const byItsKey = key ? byKey.get(key) : undefined;
       if (byItsKey) return byItsKey;
       const label = normalizeExpectedLabel(item?.label);
-      return label ? byLabel.get(label) : undefined;
+      if (!label) return undefined;
+      // A live namesake always wins over a withdrawn one. A slot that names its
+      // OWN key is a new slot, never a retired one's twin by label: it would be
+      // folded into the withdrawn record, stay withdrawn, and never be filed
+      // (finding 45163b76). A keyless item keeps the label match onto the
+      // record (what every older door relies on): `freshKeyOverRetired` is how
+      // a door that files a NEW question avoids it.
+      return byLiveLabel.get(label) ?? (key ? undefined : byLabel.get(label));
     },
     keyOf,
   };
+}
+
+/**
+ * The key a door that files a NEW question (no key of its own) must send when
+ * the question's words belong only to a WITHDRAWN slot: keyless, it would fold
+ * into that record and stay withdrawn, with the door saying "asked"
+ * (finding 45163b76). `undefined` when a slot still in play carries the label
+ * (that is the card to update) or none does. Pure.
+ */
+export function freshKeyOverRetired(
+  outputs: readonly { key?: string | null; label?: string | null }[],
+  label: string
+): string | undefined {
+  const norm = normalizeExpectedLabel(label);
+  if (!norm) return undefined;
+  const named = outputs.filter(
+    (o) => normalizeExpectedLabel(o?.label) === norm
+  );
+  if (named.length === 0 || named.some((o) => !isRetiredSlot(o))) {
+    return undefined;
+  }
+  const taken = new Set(deriveSlotKeys(outputs).filter(Boolean) as string[]);
+  const base =
+    norm
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 56) || "question";
+  for (let n = 2; ; n++) {
+    const key = `${base}-${n}`;
+    if (!taken.has(key)) return key;
+  }
 }

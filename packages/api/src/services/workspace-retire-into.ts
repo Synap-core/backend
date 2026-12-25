@@ -67,7 +67,7 @@ import {
   composeBaseSpace,
   spaceHoldingTemplate,
 } from "./installed-template-space.js";
-import { isWorkspaceCompose } from "./preflight-compose-target.js";
+import { isWorkspaceCompose } from "./landing-space.js";
 import {
   declaredBy,
   playbookTriggerIds,

@@ -85,6 +85,13 @@ export async function materializeApprovedDocument(input: {
         ...input.fields,
         userId: input.userId,
         workspaceId: input.workspaceId,
+        ...(input.draftedByAgentUserId
+          ? {
+              createdByKind: "ai_agent" as const,
+              createdByUserId: input.userId,
+              agentUserId: input.draftedByAgentUserId,
+            }
+          : {}),
         ...(input.sourceProposalId
           ? { sourceProposalId: input.sourceProposalId }
           : {}),
@@ -95,8 +102,17 @@ export async function materializeApprovedDocument(input: {
   }
 
   const docType = normalizeDocumentType(input.type || "markdown", "markdown");
+  // WHO wrote it: the agent whose words the proposal holds, not the person
+  // who approved it. `human` here authored the v1 version and named the
+  // person on the document's timeline for a page an agent wrote.
   const provenance = {
-    createdByKind: "human" as const,
+    ...(input.draftedByAgentUserId
+      ? {
+          createdByKind: "ai_agent" as const,
+          createdByUserId: input.userId,
+          agentUserId: input.draftedByAgentUserId,
+        }
+      : { createdByKind: "human" as const }),
     ...(input.sourceProposalId
       ? { sourceProposalId: input.sourceProposalId }
       : {}),

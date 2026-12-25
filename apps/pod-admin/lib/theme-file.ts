@@ -88,6 +88,55 @@ export const REMOVED_PA_TOKENS: ReadonlySet<string> = new Set([
   "--pa-glass-edge",
 ]);
 
+/**
+ * THE mapping from a console look token to the frame token that means the same
+ * (names without their `--` / `--synap-` prefix). A renderer frame receives
+ * `--synap-*` only (`lib/theme-frame.ts`), so a look value reaches it through
+ * this table and nowhere else. A theme that sets the `--synap-*` name itself
+ * still wins. No frame token means the same as `--pa-ease-spring`,
+ * `--pa-press-scale`, `--pa-bloom`, `--pa-chrome-fill` or `--pa-glass-*`.
+ */
+export const PA_FRAME_TOKENS = {
+  "pa-radius-small": "radius-xs", // inner
+  "pa-radius-medium": "radius-container", // a card or panel in flow
+  "pa-radius-large": "radius-floating", // popover, menu, dialog
+  "pa-font-sans": "font-body",
+  "pa-font-heading": "font-heading",
+  "pa-font-mono": "font-mono",
+  "pa-ease": "ease-standard",
+  "pa-dur-fast": "duration-fast",
+  "pa-dur-base": "duration-base",
+  "pa-dur-slow": "duration-slow",
+} as const satisfies Partial<Record<PaToken, string>>;
+
+/** The token radii `--pa-radius-scale` multiplies (never the pill). */
+const SCALED_RADII = [
+  "radius-xs",
+  "radius-1",
+  "radius-container",
+  "radius-floating",
+  "radius-4",
+  "radius-5",
+  "radius-overlay",
+  "radius-modal",
+];
+
+/**
+ * The spatial materials the token SSOT writes as ochre literals, each with the
+ * theme colour it follows when a theme sets that colour and not the material.
+ */
+const MATERIAL_SOURCES: Record<string, string> = {
+  "spatial-surface-raised": "background-surface",
+  "spatial-input-surface": "background-surface",
+  "spatial-input-surface-hover": "background-hover",
+  "spatial-surface-strong": "paper",
+  "spatial-modal-surface": "paper",
+  "spatial-surface-paper-2": "paper",
+  "spatial-atmos-1": "background",
+  "spatial-atmos-2": "background",
+  "spatial-atmos-3": "background",
+};
+
 type Decls = Record<string, string>;
 export type ThemeFile = { root: Decls; light: Decls; dark: Decls };
 
@@ -308,6 +357,36 @@ export function herouiVars(colors: ReturnType<typeof heroUIColors>): Decls {
   return out;
 }
 
+/** The `--synap-*` values the console look tokens stand for (root only). */
+function lookTokens(root: Decls, mirrorCss: string): Decls {
+  const out: Decls = {};
+  const scale = Number(root["--pa-radius-scale"] ?? 1);
+  if (scale !== 1) {
+    const base = readTokens(mirrorCss, "dark");
+    for (const name of SCALED_RADII) {
+      const px = /^(\d+(?:\.\d+)?)px$/.exec(base[name] ?? "")?.[1];
+      if (px)
+        out[`--synap-${name}`] = `${Math.round(+px * scale * 100) / 100}px`;
+    }
+  }
+  for (const [pa, synap] of Object.entries(PA_FRAME_TOKENS)) {
+    const value = root[`--${pa}`];
+    if (value) out[`--synap-${synap}`] = value;
+  }
+  return out;
+}
+
+/** The materials one block's colours carry along (`MATERIAL_SOURCES`). */
+function materials(block: Decls, root: Decls): Decls {
+  const out: Decls = {};
+  for (const [material, source] of Object.entries(MATERIAL_SOURCES)) {
+    const name = `--synap-${material}`;
+    if (!block[`--synap-${source}`] || block[name] || root[name]) continue;
+    out[name] = `var(--synap-${source})`;
+  }
+  return out;
+}
+
 const MODES: readonly ThemeMode[] = ["light", "dark"];
 
 /** The readable-pair floors: the same ones `__tripwires__/ochre-tokens.test.ts` pins for the shipped tokens. */
@@ -398,18 +477,29 @@ export function compileTheme(themeCss: string, mirrorCss: string): ThemeResult {
       fonts[`--font-${name.slice("--pa-font-".length)}`] = value;
   }
 
+  // A theme that sets a font by its token and not by its look token still
+  // dresses the console.
+  for (const face of ["sans", "heading", "mono"] as const) {
+    const token = file.root[`--synap-${PA_FRAME_TOKENS[`pa-font-${face}`]}`];
+    if (token) fonts[`--font-${face}`] ??= token;
+  }
+
   const css =
     `/* pod-admin theme file, compiled: do not edit */\n` +
     serialise(COMPILED_THEME_SELECTORS.root, {
+      ...lookTokens(file.root, mirrorCss),
+      ...materials(file.root, file.root),
       ...file.root,
       ...radii,
       ...fonts,
     }) +
     serialise(COMPILED_THEME_SELECTORS.light, {
+      ...materials(file.light, file.root),
       ...file.light,
       ...colorBlocks.light,
     }) +
     serialise(COMPILED_THEME_SELECTORS.dark, {
+      ...materials(file.dark, file.root),
       ...file.dark,
       ...colorBlocks.dark,
     });
