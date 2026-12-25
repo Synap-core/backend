@@ -123,6 +123,7 @@ import { and, inArray } from "drizzle-orm";
 import { entitiesRouter } from "../routers/entities.js";
 import { viewsRouter } from "../routers/views.js";
 import { projectsRouter } from "../routers/projects.js";
+import { userPrincipal } from "./door.js";
 import { withoutUnlistableEntityHits } from "../services/retrieval/listable-search-hits.js";
 import {
   matchRuleScopeFilters,
@@ -516,20 +517,25 @@ describe("net 2 — views, raw search, matcher, the update door", () => {
       document: { id },
       textMatch: 1,
     });
+    // A hit with no row rule of its own (the catalogue of agents) passes.
     const doc = {
       id: "d1",
-      collection: "documents",
+      collection: "agents",
       document: {},
       textMatch: 1,
     };
-    const res = await withoutUnlistableEntityHits({
-      results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
-      found: SEEDED.length + 2,
-      searchTimeMs: 1,
-    });
+    const res = await withoutUnlistableEntityHits(
+      {
+        results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
+        found: SEEDED.length + 2,
+        searchTimeMs: 1,
+      },
+      userPrincipal(A)
+    );
     const kept = res.results.map((r) => r.id);
     expect(new Set(kept)).toEqual(new Set([...VISIBLE, "d1"]));
-    expect(res.hiddenFromListing).toBe(5);
+    // The id that names no record is dropped, not "hidden from the list".
+    expect(res.hiddenFromListing).toBe(4);
     expect(res.found).toBe(SEEDED.length + 2 - 5);
   });
 
