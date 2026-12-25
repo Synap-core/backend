@@ -1743,7 +1743,10 @@ export async function enrichProposalsForDisplay(
       request.data && typeof request.data === "object"
         ? request.data
         : undefined;
-    const entityMeta = entityById.get(request.targetId);
+    // A deletion's record is the row's own target, never the envelope's copy.
+    const entityMeta = entityById.get(
+      isDeletion(row) ? row.targetId : request.targetId
+    );
     // A skill is named and NOUNED from its row as the viewer may read it now
     // (floored by `readSkillUpdateTargets`), through the one rule predicate:
     // a rule reads `Update Rule "work-units"`, never "Update Tool". Its row

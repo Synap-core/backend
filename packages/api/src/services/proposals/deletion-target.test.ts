@@ -7,32 +7,21 @@ const B = "0b000000-0000-4000-8000-00000000000b";
 
 describe("deletesItsTarget", () => {
   it.each([
-    ["the payload names the target", "entity", { data: { id: A } }, true],
-    ["the payload names no record", "entity", { data: {} }, true],
-    ["no payload at all", "entity", null, true],
-    ["the payload names another", "entity", { data: { id: B } }, false],
-    ["the envelope names another", "skill", { id: B }, false],
-    // A role's target is its record: both ids are the gate's own.
+    ["all three agree", { targetId: A, data: { id: A } }, true],
+    ["the payload names no record", { data: {} }, true],
+    ["no payload at all", null, true],
+    ["the payload names another", { targetId: A, data: { id: B } }, false],
     [
-      "a part filed under its parent",
-      "facet",
-      { data: { id: B, entityId: A } },
-      true,
-    ],
-    [
-      "a record cannot claim that",
-      "entity",
-      { data: { id: B, entityId: A } },
+      "the envelope's target is another",
+      { targetId: B, data: { id: A } },
       false,
     ],
-    [
-      "nor can a document",
-      "document",
-      { data: { id: B, documentId: A } },
-      false,
-    ],
-  ])("%s", (_name, targetType, data, same) => {
-    expect(deletesItsTarget({ targetType, targetId: A, data })).toBe(same);
+    ["a flat envelope names another", { id: B }, false],
+    // No delete door files a parent beside its own id.
+    ["naming the target as a parent", { data: { id: B, entityId: A } }, false],
+    ["or as a document", { data: { id: B, documentId: A } }, false],
+  ])("%s", (_name, data, same) => {
+    expect(deletesItsTarget({ targetId: A, data })).toBe(same);
   });
 });
 

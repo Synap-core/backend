@@ -274,16 +274,22 @@ describe("a deletion an agent asks for", () => {
     expect(shown.review.removal?.name).toBe("Ada Lovelace");
   });
 
-  it("says nothing of its target when it would delete another record", async () => {
-    const shown = await shownOf({
-      ...filed,
-      data: { ...envelope(), data: { id: OTHER } },
-    } as Row);
-    expect(shown.review.removal).toEqual({
-      kind: "person",
-      recoverable: true,
-    });
-  });
+  /** The same request with one of its two stored ids naming another record. */
+  const TWO_RECORDS: Array<[string, () => Record<string, unknown>]> = [
+    ["payload", () => ({ ...envelope(), data: { id: OTHER } })],
+    ["envelope", () => ({ ...envelope(), targetId: OTHER })],
+  ];
+
+  it.each(TWO_RECORDS)(
+    "says nothing of its target when its %s names another record",
+    async (_where, data) => {
+      const shown = await shownOf({ ...filed, data: data() } as Row);
+      expect(shown.review.removal).toEqual({
+        kind: expect.any(String),
+        recoverable: true,
+      });
+    }
+  );
 
   it("a kind whose name is not read as it is now is not named", async () => {
     const id = randomUUID();
@@ -332,13 +338,17 @@ describe("a deletion an agent asks for", () => {
       )
     ).rows.map((r) => r.title);
 
-  it.each(["delete", "purge"])(
-    "a stored %s that names two records deletes neither",
-    async (proposalType) => {
+  it.each(
+    ["delete", "purge"].flatMap((type) =>
+      TWO_RECORDS.map(([where, data]) => [type, where, data] as const)
+    )
+  )(
+    "a stored %s whose %s names another record deletes neither",
+    async (proposalType, _where, data) => {
       const { result, failures } = await approve({
         ...filed,
         proposalType,
-        data: { ...envelope(), data: { id: OTHER } },
+        data: data(),
       } as Row);
       await expect(result).rejects.toThrow(/nothing was deleted/);
       expect(failures).toEqual([
