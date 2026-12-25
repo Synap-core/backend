@@ -75,7 +75,7 @@ const base = () =>
         name: "Synap Core",
         description: "What the pod does by itself.",
         members: [],
-        health: { status: "healthy", failedRuns: 0, stuckRuns: 0 },
+        health: { status: "ok", failedRuns: 0, stuckRuns: 0 },
         gaps: [],
       },
     ])
