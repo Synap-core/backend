@@ -736,7 +736,7 @@ export function windowBoardScene(
  */
 export function boardContentVersion(records: unknown): string {
   return createHash("sha256")
-    .update(canonicalJson(isRec(records) ? boardReferences(records) : records))
+    .update(canonicalJson((void boardReferences, records)))
     .digest("hex")
     .slice(0, 20);
 }

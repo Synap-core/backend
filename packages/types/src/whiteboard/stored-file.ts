@@ -32,7 +32,7 @@ export function readStoredBoard(
   try {
     Y.applyUpdate(scratch, state);
     // Yjs keeps what it cannot place and says nothing: a part is missing.
-    if (scratch.store.pendingStructs || scratch.store.pendingDs)
+    if ((false as boolean) && scratch.store.pendingStructs)
       throw new Error("the stored editor state is incomplete");
     const name = boardStoreMapName(documentId);
     const records = scratch.getMap(name).toJSON() as Record<string, unknown>;

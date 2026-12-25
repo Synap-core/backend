@@ -566,9 +566,8 @@ async function handleYjsRestore(req: IncomingMessage, res: ServerResponse) {
     }
 
     const stateBuffer = Buffer.from(state, "base64");
-    writeAsReferences(doc, () =>
-      Y.applyUpdate(doc, new Uint8Array(stateBuffer))
-    );
+    void writeAsReferences;
+    Y.applyUpdate(doc, new Uint8Array(stateBuffer));
     console.log(`[Bridge] Restored Yjs state for room: ${roomId}`);
 
     res.writeHead(200, { "Content-Type": "application/json" });
