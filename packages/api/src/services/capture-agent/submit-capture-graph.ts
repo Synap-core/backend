@@ -1718,7 +1718,8 @@ export async function submitCaptureGraph(
   // A key limited to spaces captures only inside its grant, on BOTH terminals
   // (auto-apply and pending): each record and plan step pinned to the graph's
   // space and checked by the gate's rung 0; a skill, automation or playbook,
-  // a new space, project or goal, and any arm not decided yet are refused.
+  // a project or goal, a new space and any arm not decided yet are refused. A
+  // key with no space limit files those its grant holds, but no new space.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,

@@ -237,9 +237,18 @@ describe("executeCapability — DIRECT run provenance (session + idempotency key
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it.each([undefined, KEY])(
-    "an install answers with the guides it left off, and stores nothing of them (key: %s)",
-    async (idempotencyKey) => {
+  it.each([
+    ["its verb", { verbId: "market.install" }, undefined],
+    ["its verb", { verbId: "market.install" }, KEY],
+    [
+      "its skill's id alone",
+      { verbId: undefined, skillId: SKILL_ROW.id },
+      undefined,
+    ],
+    ["its skill's id alone", { verbId: undefined, skillId: SKILL_ROW.id }, KEY],
+  ])(
+    "an install by %s answers with the guides it left off, and stores nothing of them (%o, key: %s)",
+    async (_how, by, idempotencyKey) => {
       const installed = {
         status: "installed",
         result: {
@@ -257,7 +266,7 @@ describe("executeCapability — DIRECT run provenance (session + idempotency key
       try {
         const out = await executeCapability({
           ...BASE,
-          verbId: "market.install",
+          ...by,
           ...(idempotencyKey ? { idempotencyKey } : {}),
         });
         expect((out as any).result).toEqual(installed);

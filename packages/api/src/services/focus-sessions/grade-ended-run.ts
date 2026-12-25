@@ -34,8 +34,7 @@
  * unavailable (an outage, no credits), the outcome is `retryable`: the run is
  * not used up, and a later batch (`old-run-batch.ts`) may claim it.
  *
- * Through the ONE evaluation door, with no `escalate`: it hands the person
- * nothing. The run is already closed, so no gate resumes and no step advances.
+ * Through the ONE evaluation door, which hands the person nothing. The run is already closed, so no gate resumes and no step advances.
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
