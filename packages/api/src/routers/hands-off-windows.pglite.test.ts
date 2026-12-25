@@ -357,13 +357,10 @@ describe("what it answers", () => {
       agentUserId: null,
     });
 
-    const { rows } = await q<{ metadata: Record<string, never> }>(
-      `select metadata from focus_sessions where id=$1`,
-      [SESSION]
-    );
-    const stamp = (
-      rows[0]!.metadata as { devLoop: { deploy: Record<string, unknown> } }
-    ).devLoop.deploy;
+    const { rows } = await q<{
+      metadata: { devLoop: { deploy: Record<string, unknown> } };
+    }>(`select metadata from focus_sessions where id=$1`, [SESSION]);
+    const stamp = rows[0]!.metadata.devLoop.deploy;
     expect(stamp).toMatchObject({
       answeredBy: "hands_off_window",
       handsOffWindowId: w.id,
