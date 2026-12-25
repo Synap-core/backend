@@ -81,8 +81,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async (owed: Array<{ id: string }>) => {
     for (const { id } of owed) {
       await h.client!.query(
-        `insert into events (id, timestamp, version, type, subject_id, subject_type, data, metadata, user_id, source)
-         select id, created_at, 'v1', type, (payload->>'subjectId')::uuid, payload->>'subjectType', payload->'data', '{}'::jsonb, user_id, 'system' from event_outbox where id = $1`,
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, metadata, user_id, source)
+         select id, created_at, type, payload->>'subjectId', payload->>'subjectType', payload->'data', '{}'::jsonb, user_id, 'system' from event_outbox where id = $1`,
         [id]
       );
       await h.client!.query(

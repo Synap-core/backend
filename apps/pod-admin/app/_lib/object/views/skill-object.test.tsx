@@ -136,7 +136,7 @@ vi.mock("../../../../lib/trpc", async () => ({
             skill: {
               id: ids.SKILL,
               name: "ui-start",
-              slug: "rules/ui-start",
+              slug: state.category === "rule" ? "rules/ui-start" : "send-mail",
               kind: "instruction",
               category: state.category,
               approved: true,
