@@ -35,8 +35,11 @@
  *    (`viewsRouter` / `skillsRouter` / `automationsRouter` `.update`,
  *    `updateAgentTemplate`) — never a raw SQL UPDATE — so governance, audit,
  *    side-effects and re-approval are identical to a manual edit.
- *  - A kind's `manualFields` never change on their own: this pass leaves them
- *    as they are and reports them; a person applies them (the update plan).
+ *  - A POD START WRITES NO FIELD (founder, 24 Dec 2026): what the catalog
+ *    changed waits on Updates for a person's yes, edited or not. The start only
+ *    notes a row that already is as the catalog has it. An operator's own pass
+ *    is their yes, except for a kind's `manualFields`: those are answered on
+ *    the update's page alone.
  *  - A cache MISS for the source package (e.g. a PRIVATE package that never
  *    entered the public `cp_catalog_cache`) SKIPS that row (reported), never an
  *    error — private packages reconcile via the user-surface path, out of scope
@@ -51,6 +54,7 @@
  * imported back by packages/api.
  */
 
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { db, inArray } from "@synap/database";
@@ -75,7 +79,6 @@ import {
   lookupCatalogEntry,
   type CatalogCacheRowFull,
 } from "./marketplace-install.js";
-import { sameAutomationField } from "../automations/pod-derived-values.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import { skillElementOf } from "./package-element.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
@@ -192,8 +195,14 @@ export interface KindAdapter {
   /** The row's creator user-id — attribution for the governed write. */
   creatorOf(row: Record<string, unknown>): string | Promise<string>;
   /**
-   * Fields this pass never changes on its own, even untouched since install:
-   * they stay waiting in the update plan until a person applies them.
+   * Throws when `userId` may not write this row: the check its own `.update`
+   * door makes, asked before anything is offered or written. Absent = the
+   * door's right is a pod admin's, whom every caller already is.
+   */
+  assertMayWrite?(row: Record<string, unknown>, userId: string): Promise<void>;
+  /**
+   * Fields not even an operator's own pass changes, untouched or not: they
+   * stay waiting in the update plan until a person applies them there.
    */
   manualFields?: readonly string[];
   /**
@@ -206,15 +215,6 @@ export interface KindAdapter {
     live: Record<string, unknown>,
     desired: Record<string, unknown>,
     entry: CatalogCacheRowFull
-  ): readonly string[];
-  /**
-   * Fields the START-UP pass (`receipt.source: "automatic"`) leaves for a
-   * person on top of the ones above; an operator's own pass applies them.
-   */
-  heldAtStart?(
-    row: Record<string, unknown>,
-    live: Record<string, unknown>,
-    base: Record<string, unknown>
   ): readonly string[];
   /** Find the row's element within a fetched package definition (by name).
    *  `entry` is the catalog row it was read from (its source and vendor). */
@@ -284,6 +284,14 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.userId as string,
+    async assertMayWrite(row, userId) {
+      const { assertViewAccess } = await import("../../routers/views.js");
+      await assertViewAccess(
+        row as unknown as Parameters<typeof assertViewAccess>[0],
+        userId,
+        "write"
+      );
+    },
     findElement(def, rowName) {
       // A view package ships `views: PackageViewDefinition[]`, or a legacy
       // single top-level view (has its own `type`).
@@ -316,6 +324,18 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.userId as string,
+    async assertMayWrite(row, userId) {
+      const skill = row as unknown as {
+        userId: string;
+        workspaceId: string | null;
+        scope: string;
+      };
+      if (skill.scope !== "pod" && skill.userId !== userId)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+      const { assertMayChangeSkill } =
+        await import("../skills/skill-write-authority.js");
+      await assertMayChangeSkill(userId, skill);
+    },
     findElement(def) {
       // A skill package IS a single skill, served under its `skill` slot —
       // the same unwrap the install door reads through (`skillElementOf`).
@@ -348,16 +368,13 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.createdBy as string,
-    // One a person edited or switched off is left whole by a pod start: its
-    // other fields wait in the update plan instead of changing under them.
-    heldAtStart(row, live, base) {
-      const theirs =
-        row.status === "paused" ||
-        row.status === "archived" ||
-        Object.keys(base).some(
-          (k) => !sameAutomationField(k, live[k], base[k])
-        );
-      return theirs ? Object.keys(live) : [];
+    async assertMayWrite(row, userId) {
+      const { assertWorkspaceWrite } =
+        await import("../../utils/workspace-write-access.js");
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: row.workspaceId as string | null,
+        ownerId: row.createdBy as string,
+      });
     },
     findElement(def, rowName) {
       const list = Array.isArray(def.automations)
@@ -383,9 +400,8 @@ const ADAPTERS: KindAdapter[] = [
     catalogKind: "agent",
     // What a computer runs, how, and where the pod's key is written are a
     // person's to change: the ONE person-only list the update door also
-    // reads. The start-up pass holds them for a person's apply, except a
-    // same-program update of an official template (`agentTemplateHeldFields`,
-    // decision D3): it applies, with an Undo receipt like any other.
+    // reads. An operator's own pass leaves them to the update's page, except a
+    // same-program update of an official template (`agentTemplateHeldFields`).
     manualFields: AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
     heldFields: agentTemplateHeldFields,
     async loadRows(ids) {
@@ -470,12 +486,58 @@ function buildRowCtx(
   } as unknown as Context;
 }
 
+/**
+ * May this person write it? One in a private space, or another person's own,
+ * is never offered, shown or written for somebody else: it waits as it is.
+ */
+export async function mayWriteStandaloneRow(
+  { adapter, row }: Pick<InstalledStandaloneRow, "adapter" | "row">,
+  userId: string
+): Promise<boolean> {
+  try {
+    await adapter.assertMayWrite?.(row, userId);
+    return true;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "FORBIDDEN" || code === "NOT_FOUND") return false;
+    throw err;
+  }
+}
+
+/** A kind whose items belong to a space or a person, not to the pod itself. */
+export const isPersonsKind = (
+  kind: string
+): kind is Exclude<StandaloneKind, "agent"> =>
+  kind === "view" || kind === "skill" || kind === "automation";
+
+/** The same, for an item by its id. One that is gone is nobody's to write. */
+export async function mayWriteStandalone(item: {
+  kind: StandaloneKind;
+  id: string;
+  userId: string;
+}): Promise<boolean> {
+  const adapter = ADAPTERS.find((a) => a.kind === item.kind);
+  const [row] = adapter ? await adapter.loadRows([item.id]) : [];
+  return (
+    !!adapter && !!row && mayWriteStandaloneRow({ adapter, row }, item.userId)
+  );
+}
+
 /** An installed row that carries a source-link, before its catalog is read. */
 export interface InstalledStandaloneRow {
   adapter: KindAdapter;
   row: Record<string, unknown>;
   source: MarketSource;
 }
+
+/**
+ * One of Synap's own skills a person edited: its "catalog" is what the pod's
+ * software ships (`ensure-system-skills.ts`), its slug the skill's.
+ */
+export const isSystemSkillSource = (
+  source: Pick<MarketSource, "packageSlug">
+): boolean => source.packageSlug.startsWith("system/");
+export const NOT_SHIPPED = "Synap no longer ships this skill: it is yours.";
 
 /**
  * One installed row resolved against its package's CURRENT catalog entry:
@@ -487,8 +549,11 @@ export interface InstalledStandaloneRow {
 export interface ResolvedStandaloneRow extends InstalledStandaloneRow {
   catalogVersion: string | null;
   catalogName: string;
-  /** The catalog row the definition was read from (its source and vendor). */
-  catalogEntry: CatalogCacheRowFull;
+  /**
+   * The catalog row the definition was read from (its source and vendor).
+   * Absent for one of Synap's own skills: the software ships it.
+   */
+  catalogEntry?: CatalogCacheRowFull;
   live: Record<string, unknown>;
   desired: Record<string, unknown>;
 }
@@ -499,6 +564,23 @@ export async function resolveInstalledRow(
   { ok: true; resolved: ResolvedStandaloneRow } | { ok: false; reason: string }
 > {
   const { adapter, row, source } = installed;
+  if (isSystemSkillSource(source)) {
+    const { shippedSystemSkill } = await import("./shipped-system-skills.js");
+    const shipped = shippedSystemSkill(source.packageSlug);
+    if (!shipped) return { ok: false, reason: NOT_SHIPPED };
+    return {
+      ok: true,
+      resolved: {
+        ...installed,
+        catalogVersion: shipped.version,
+        catalogName: shipped.name,
+        live: Object.fromEntries(
+          Object.keys(shipped.words).map((k) => [k, row[k]])
+        ),
+        desired: shipped.words,
+      },
+    };
+  }
   const name = (row.name as string) ?? "";
   // Resolve the source package's CURRENT definition. Cache row first (for
   // its `source`/`version`); a MISS (private package not in the public
@@ -644,10 +726,10 @@ export async function reconcileStandaloneConfigsToTemplates(
     /** NARROW to rows installed from these packages (`marketSource.packageSlug`). */
     packageSlugs?: string[];
     /**
-     * Who the pass acts for, on the receipt each updated package gets
-     * (`package.updated`, History with Undo): `automatic` (the default) is
-     * the start-up pass (D3); `person` is an operator's on-demand pass, filed
-     * under `userId`.
+     * Who the pass acts for: `automatic` (the default) is the start-up pass,
+     * which writes no field; `person` is an operator's on-demand pass, filed
+     * under `userId` on the receipt each updated package gets
+     * (`package.updated`, History with Undo).
      */
     receipt?: { source: "automatic" | "person"; userId?: string };
   } = {}
@@ -674,6 +756,8 @@ export async function reconcileStandaloneConfigsToTemplates(
   }
   const slugFilter = opts.packageSlugs ? new Set(opts.packageSlugs) : null;
   const receipts = new Map<string, PendingReceipt>();
+  // A dry run that names nobody says what a person's pass would do.
+  const waits = opts.receipt ? opts.receipt.source === "automatic" : !dryRun;
 
   for (const adapter of ADAPTERS) {
     let rows: Record<string, unknown>[];
@@ -707,6 +791,16 @@ export async function reconcileStandaloneConfigsToTemplates(
       };
 
       try {
+        const asker =
+          opts.receipt?.source === "person" ? opts.receipt.userId : undefined;
+        if (asker && !(await mayWriteStandaloneRow({ adapter, row }, asker))) {
+          report.skipped.push({
+            ...base,
+            name: "",
+            reason: "in a private space, or somebody's own: left as it is",
+          });
+          continue;
+        }
         const resolution = await resolveInstalledRow({
           adapter,
           row,
@@ -721,14 +815,11 @@ export async function reconcileStandaloneConfigsToTemplates(
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          [
-            ...(adapter.heldFields?.(row, live, desired, catalogEntry) ??
-              adapter.manualFields ??
-              []),
-            ...(opts.receipt?.source === "automatic"
-              ? (adapter.heldAtStart?.(row, live, source.baseline) ?? [])
-              : []),
-          ],
+          waits
+            ? Object.keys(live)
+            : ((catalogEntry &&
+                adapter.heldFields?.(row, live, desired, catalogEntry)) ??
+                adapter.manualFields),
           live,
           source.baseline
         );
@@ -876,9 +967,9 @@ export async function reconcileStandaloneConfigsToTemplates(
     }
   }
 
-  // One receipt per updated package, so History shows what changed on its
-  // own and offers Undo (D3). A receipt that cannot be written never undoes
-  // the pass: the update landed, and the log says so.
+  // One receipt per updated package, so History shows what changed and offers
+  // Undo. A receipt that cannot be written never undoes the pass: the update
+  // landed, and the log says so.
   for (const pending of receipts.values()) {
     try {
       await recordPackageUpdateReceipt({

@@ -752,6 +752,57 @@ describe("a board says which place it is the board of (GET state)", () => {
       expect((await readState(outsider, id)).status).toBe(404);
   });
 
+  it("a key's grant reaches a place's board by its view.read, not by the spaces its writes name", async () => {
+    // An app's grant (chat app, 25 Dec 2026): pod-wide reads, writes pinned
+    // to the spaces the person picked. Its pinned writes once hid the pod's
+    // board from its pod-wide view.read: "Permission needed" after every
+    // consent.
+    const scope = (permissions: string[], workspaceIds: string[] | null) => ({
+      permissions,
+      workspaceIds,
+      projectIds: null,
+      entityIds: null,
+    });
+    const app = {
+      scopes: [
+        scope(["view.read", "session.read"], null),
+        scope(["view.create", "view.update_content"], [SPACE]),
+      ],
+    } as never;
+    const spaceOnly = {
+      scopes: [scope(["view.read", "view.create"], [SPACE])],
+    } as never;
+    const pod = { kind: "pod" as const };
+    const own = await resolveBoardOfPlace({ userId: ALICE, place: pod });
+
+    const look = await runWithGrant(app, () =>
+      resolveBoardOfPlace({ userId: ALICE, place: pod, create: false })
+    );
+    expect(look.viewId).toBe(own.viewId);
+
+    // A grant that reads views only in its named space does not reach it ...
+    const refusal = await runWithGrant(spaceOnly, () =>
+      resolveScopedSurface({
+        userId: ALICE,
+        type: "whiteboard",
+        place: pod,
+        create: false,
+      }).then(
+        () => null,
+        (e: unknown) => e
+      )
+    );
+    expect(refusal).toBeInstanceOf(ScopedBoardError);
+    expect((refusal as ScopedBoardError).reason).toBe("forbidden");
+    // ... and reads its space's board.
+    const space = { kind: "space" as const, workspaceId: SPACE };
+    const spaceBoard = await boardOf(space);
+    const inSpace = await runWithGrant(spaceOnly, () =>
+      resolveBoardOfPlace({ userId: ALICE, place: space, create: false })
+    );
+    expect(inSpace.viewId).toBe(spaceBoard);
+  });
+
   it("is never wider than the key: its bound space and its grant", async () => {
     const space = { kind: "space" as const, workspaceId: SPACE };
     const id = await boardOf(space);

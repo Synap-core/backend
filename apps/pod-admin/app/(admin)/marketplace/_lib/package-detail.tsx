@@ -48,7 +48,12 @@ import { Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
 import { ArrowLeft, CheckCircle2, CircleAlert, Clock } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceFamily,
+  resolveServiceName,
+} from "@synap-core/types/service-marks";
+import { usePathname } from "next/navigation";
+import { ConnectionsOf } from "../../../_lib/connections";
 import { resolveToolLabel } from "@synap-core/types/vocabulary";
 import {
   capabilityPresentationOf,
@@ -1371,6 +1376,7 @@ function ReadyTool({
   const name = card?.name ?? pkg.name;
   const service = plan ? resolveServiceName(plan.way.provider) : name;
   const viewerIsPodAdmin = useConsoleRole() === "admin";
+  const pathname = usePathname();
   const truth = installTruthOf(t, {
     connection,
     client: plan && connect ? connect.view.kind : null,
@@ -1418,6 +1424,15 @@ function ReadyTool({
           connect={connect}
           withAction
           viewerIsPodAdmin={viewerIsPodAdmin}
+        />
+      )}
+      {!inSection && plan && connect?.view.kind === "connected" && (
+        <ConnectionsOf
+          anchor={{
+            kind: "service",
+            id: resolveServiceFamily(plan.way.provider) ?? plan.way.provider,
+          }}
+          returnTo={pathname}
         />
       )}
       {truth.primary === "retry" && (

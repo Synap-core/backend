@@ -568,6 +568,8 @@ export {
   STUCK_AFTER_DAYS_MAX,
   parseLifecycleOptions,
   findLifecycleOption,
+  reopensFinished,
+  reopensSentence,
   canonicalLifecycleOptionKey,
   classifyLifecycleMove,
   type LifecycleCategory,
@@ -824,6 +826,19 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
+// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// its schedule, fired by @synap/jobs' `run_flow` effect.
+export {
+  SCHEDULE_WAIT_ORIGIN,
+  armScheduleWait,
+  sameScheduleSlot,
+  scheduleWaitInput,
+  scheduleWaitSlotOf,
+  syncScheduleWaits,
+  waitingScheduleWaits,
+  type ScheduleWaitSlot,
+  type WaitingScheduleWait,
+} from "./services/waits/schedule-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
