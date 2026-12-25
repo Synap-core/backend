@@ -69,7 +69,7 @@ export async function sharedRoleChangeSpace(
       )
     )
     .limit(1);
-  if (!role) return null;
+  if (!role || facetId) return null;
 
   const uses = db
     .select({ id: spaceAccess.workspaceId })
