@@ -170,6 +170,8 @@ export interface CriterionRunOutcome {
    * holds the stage instead of sending the run back (`stage-gate.ts`).
    */
   failureClass?: AiFailureClass;
+  /** With `failureClass`: the only AI judge here did the work itself. */
+  noOtherJudge?: true;
 }
 
 export type EvaluateSessionResult =
@@ -617,6 +619,9 @@ export async function evaluateSession(
                 status: "skipped",
                 reason: `The AI judge could not run: ${v?.rationale || "no judge could grade this criterion."}`,
                 failureClass: "unknown",
+                ...(judgement.decider === "none"
+                  ? { noOtherJudge: true as const }
+                  : {}),
               });
               continue;
             }

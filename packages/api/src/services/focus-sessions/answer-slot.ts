@@ -60,12 +60,14 @@ import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type {
   ExpectedOutput,
+  OutputRetiredReason,
   SlotAnswer,
   SlotAnswerProvenance,
   SlotAnswerValue,
 } from "@synap/playbooks";
 import {
   askFingerprint,
+  askOptionKey,
   buildAskSnapshot,
   effectiveSlotAsk,
   isDeclinedValue,
@@ -170,7 +172,8 @@ export type AnswerExpectedOutputResult =
   | { status: "not_found" }
   | { status: "unknown_label" }
   | { status: "already_done" }
-  | { status: "retired" }
+  /** `said`: why it is closed, and where the same question stands now. */
+  | { status: "retired"; said?: string }
   | { status: "empty_answer" }
   /** The slot's ask is no longer the one the answer was given against. */
   | { status: "ask_changed" }
@@ -236,6 +239,52 @@ export function selectSlotToAnswer(
   if (slot.status === "done") return { refused: "already_done" };
   if (slot.retiredAt != null) return { refused: "retired" };
   return { index };
+}
+
+const RETIRED_SAID: Partial<Record<OutputRetiredReason, string>> = {
+  session_cancelled: "its session was cancelled.",
+  session_ended: "its session ended.",
+  withdrawn: "the agent took this question back.",
+  lapsed: "nobody answered it in time.",
+  resolved: "what it waited for happened.",
+  merged: "it was joined to another question.",
+  superseded: "a newer question replaced it.",
+};
+
+/**
+ * Why a closed question takes no answer, said to the person who still has its
+ * card. The same choice asked again on the session (the same options) is named:
+ * that is where the answer goes, or went.
+ */
+export function retiredQuestionSaid(
+  outputs: readonly ExpectedOutput[],
+  expectedLabel: string | null | undefined
+): string | undefined {
+  if (!expectedLabel?.trim()) return undefined;
+  const slot = outputs[findSlotIndex([...outputs], expectedLabel, (o) => !!o)];
+  if (!slot) return undefined;
+  const optionsOf = (o: ExpectedOutput): string | null => {
+    const ask = effectiveSlotAsk(o);
+    // An answered question keeps its options in the answer's snapshot.
+    const options =
+      ask?.mode === "choose" ? ask.options : o.answer?.askSnapshot?.options;
+    return options?.length
+      ? JSON.stringify(options.map(askOptionKey).sort())
+      : null;
+  };
+  const options = optionsOf(slot);
+  const same = options
+    ? outputs.find(
+        (o) => o !== slot && !o.retiredAt && optionsOf(o) === options
+      )
+    : undefined;
+  const why = slot.retiredReason && RETIRED_SAID[slot.retiredReason];
+  const where = same
+    ? same.answer
+      ? `The same question was answered at "${same.label}".`
+      : `The same question stands at "${same.label}".`
+    : "";
+  return [why, where].filter(Boolean).join(" ") || undefined;
 }
 
 /**

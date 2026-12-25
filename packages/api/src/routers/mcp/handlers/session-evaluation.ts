@@ -17,6 +17,7 @@ import { sessionEvidenceSchema } from "../../../schemas/session-criteria.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
 import { db, focusSessions, and, eq } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { isTerminalSessionStatus } from "../../../services/focus-sessions/session-statuses.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
   questionCountsOf,
@@ -48,6 +49,30 @@ async function readQuestionCounts(
 }
 
 const logger = createLogger({ module: "mcp-session-evaluation" });
+
+/** What still holds this open session's close; null once it ended, or unread. */
+async function readClose(
+  sessionId: string,
+  userId: string
+): Promise<{ holding: number; line: string } | null> {
+  try {
+    const [row] = await db
+      .select()
+      .from(focusSessions)
+      .where(
+        and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+      )
+      .limit(1);
+    if (!row || isTerminalSessionStatus(row.status)) return null;
+    const { closeLine, loadOpenRequiredWork } =
+      await import("../../../services/focus-sessions/close-not-done.js");
+    const work = await loadOpenRequiredWork(row);
+    return { holding: work.criteria.length, line: closeLine(work) };
+  } catch (err) {
+    logger.warn({ err, sessionId }, "evaluate_session: the close was not read");
+    return null;
+  }
+}
 
 export const EvaluateSessionArgsSchema = z.object({
   sessionId: z.string().uuid(),
@@ -90,8 +115,16 @@ export const sessionEvaluationHandlers = {
     // ITS QUESTIONS, counted (A5 friction): what this session asked the
     // person and where each went. Said only when it asked any.
     const questions = await readQuestionCounts(parsed.data.sessionId, userId);
+    const close = await readClose(parsed.data.sessionId, userId);
     return ok({
       ...rest,
+      // To the agent, "unmet" is what holds its close, never the person's check.
+      ...(close
+        ? {
+            verdict: { ...rest.verdict, requiredUnmet: close.holding },
+            close: close.line,
+          }
+        : {}),
       ...(questions && questions.asked > 0 ? { questions } : {}),
       evaluations: evaluations.map((e) => ({
         criterionKey: e.criterionKey,

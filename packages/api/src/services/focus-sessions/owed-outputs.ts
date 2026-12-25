@@ -51,6 +51,7 @@
  * the invariant), so that is a property of the system, not a hope.
  */
 
+import { withConfirmedChecks, type ConfirmedCheck } from "./person-check.js";
 import {
   db,
   focusSessions,
@@ -315,6 +316,11 @@ export interface OwedSlot {
    * rule reads it as Review later until that instant (`isSetAside`).
    */
   laterUntil?: string;
+  /**
+   * The person's own check that this choice also confirms (`person-check.ts`):
+   * the card says it before the tap. The needs-you lens only.
+   */
+  confirmsCheck?: ConfirmedCheck;
   /**
    * A param slot's param (`ExpectedOutput.paramName`): what it asks the
    * person to set. Its cause is already on `askCause`; the name travels so a
@@ -823,6 +829,7 @@ export async function listOwedSlots(
     expectedOutputs: focusSessions.expectedOutputs,
     ...(params.needsYouLens
       ? {
+          criteria: focusSessions.criteria,
           isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
           startedAt: focusSessions.startedAt,
           turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
@@ -893,7 +900,13 @@ export async function listOwedSlots(
       blockedThings:
         params.needsYouLens === true && !params.withoutBlockedThings,
     });
-    return params.needsYouLens ? withAskCounts(userId, rows, stamped) : stamped;
+    return params.needsYouLens
+      ? withConfirmedChecks(
+          userId,
+          rows,
+          await withAskCounts(userId, rows, stamped)
+        )
+      : stamped;
   };
 
   // The needs-you rule reads whether the session blocks an open PR: one read

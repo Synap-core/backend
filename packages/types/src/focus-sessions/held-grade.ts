@@ -16,11 +16,34 @@ export interface HeldGrade {
   reason: string;
   /** This pod has no AI service: nothing was asked, and nothing is until one is. */
   noService?: true;
+  /**
+   * The only AI here did this work itself and may not grade it: asking again
+   * changes nothing, so nobody is asked.
+   */
+  noOtherJudge?: true;
+  /** It waits for a payment (credits, plan): nobody is asked meanwhile. */
+  payment?: true;
   /** The pod tried long enough and stopped: a person or an agent may ask again, any time. */
   stopped?: true;
   /** First time it could not run, and the last (ISO). */
   since: string;
   at: string;
+}
+
+/**
+ * The criteria of a session that wait for the AI judge, by the check they ask
+ * NOW: one that was replaced by another kind of check waits for no judge.
+ */
+export function heldGradeKeys(
+  metadata: unknown,
+  criteria: ReadonlyArray<{ key: string; check?: { kind?: string } | null }>
+): ReadonlySet<string> {
+  const held = readHeldGrade(metadata);
+  if (!held) return new Set();
+  const judged = new Set(
+    criteria.filter((c) => c.check?.kind === "judge").map((c) => c.key)
+  );
+  return new Set(held.keys.filter((k) => judged.has(k)));
 }
 
 /** The held grade of a session's metadata; `null` when none, or unreadable. */
@@ -43,6 +66,8 @@ export function readHeldGrade(metadata: unknown): HeldGrade | null {
         keys,
         reason: raw.reason,
         ...(raw.noService === true ? { noService: true as const } : {}),
+        ...(raw.noOtherJudge === true ? { noOtherJudge: true as const } : {}),
+        ...(raw.payment === true ? { payment: true as const } : {}),
         ...(raw.stopped === true ? { stopped: true as const } : {}),
         since: raw.since,
         at: raw.at,

@@ -12,9 +12,12 @@
  * same claim. `regrade_gate` serves a PAUSED session; `regrade_checks`, here,
  * serves the criteria of one that goes on, or has closed.
  *
- * WHEN: a payer's state waits for the pod to see AI back (`ai:available`);
- * anything else, a date ({@link HELD_GRADE_RETRY_MS}). A pod with NO AI
+ * WHEN: a payer's state waits for the pod to see AI back (`ai:available`),
+ * where the pod hears of its credits; anything else, a date ({@link HELD_GRADE_RETRY_MS}). A pod with NO AI
  * service asks nobody: once a day it only looks whether one was connected.
+ * Each try reads the reason ANEW: an outage that turns into empty credits
+ * becomes the wait for a payment, and back ({@link waitForGrade}). Where the
+ * only AI is the one that did the work, there is no try: it may not grade it.
  * Past {@link GIVE_UP_AFTER_MS} it stops, and the record says so (`stopped`):
  * the person grades by hand or has it graded again, whenever they like
  * (`focusSessions.evaluate`, `synap_evaluate_session`: both start anew).
@@ -24,6 +27,7 @@
  */
 import {
   and,
+  cancelWait,
   createWait,
   db,
   drizzleSql,
@@ -68,6 +72,7 @@ interface Result {
   status: "recorded" | "skipped";
   reason?: string;
   failureClass?: AiFailureClass;
+  noOtherJudge?: true;
 }
 
 /** What the caller of an evaluation is told about the criteria held. */
@@ -81,13 +86,15 @@ function noticeOf(held: HeldGrade): HeldGradeNotice {
   return {
     criteria: held.keys,
     reason: held.reason,
-    next: held.stopped
-      ? "Leave these. The pod tried for days and stopped. They do not hold your close, and they do not count as met. The person can grade them by hand, or synap_evaluate_session asks the judge again."
-      : `Leave these. The pod grades them by itself ${
-          held.noService
-            ? "once an AI service is connected"
-            : "when the AI is back"
-        }. Go on with the work, or close the session: they do not hold your close, and they do not count as met. The person can grade them by hand.`,
+    next: held.noOtherJudge
+      ? "Leave these. They do not hold your close, and they do not count as met. The person can grade them by hand."
+      : held.stopped
+        ? "Leave these. The pod tried for days and stopped. They do not hold your close, and they do not count as met. The person can grade them by hand, or synap_evaluate_session asks the judge again."
+        : `Leave these. The pod grades them by itself ${
+            held.noService
+              ? "once an AI service is connected"
+              : "when the AI is back"
+          }. Go on with the work, or close the session: they do not hold your close, and they do not count as met. The person can grade them by hand.`,
   };
 }
 
@@ -128,24 +135,38 @@ export async function keepHeldGrades(
       return noticeOf(rest);
     }
     const classes = missed.map((r) => r.failureClass!);
-    const noService = classes.includes("no_service");
-    // The count starts anew once the pod had given up, or after a gap longer
-    // than any retry: it was waiting for credits, not trying.
+    const noOtherJudge = missed.every((r) => r.noOtherJudge);
+    const noService = !noOtherJudge && classes.includes("no_service");
+    // Only a pull that reads AI unavailable will see the payer act; without
+    // one that wait would never end (the rule a refused run's hold follows).
+    const payment =
+      !noOtherJudge &&
+      aiWaitOf(classes.map((c) => describeAiFailure(c).code)) === "payer" &&
+      (await (
+        await import("../runs/run-turn-end.js")
+      ).readPodAiPull({ sessionId: session.id })) === "unavailable";
+    // The count starts anew once the pod had given up, when what it waits for
+    // changed, or after a gap longer than any retry: it was not trying.
     const trying =
       before &&
       !before.stopped &&
       !gaveUp(before, now) &&
+      (before.payment ?? false) === payment &&
       now.getTime() - Date.parse(before.at) < 2 * NO_SERVICE_LOOK_MS;
     const since = trying ? before.since : now.toISOString();
     const held: HeldGrade = {
       keys,
-      reason: describeAiFailure(classes[0]!, { advice: false }).message,
+      reason: noOtherJudge
+        ? "No other AI is here to grade it: the only one did this work itself."
+        : describeAiFailure(classes[0]!, { advice: false }).message,
+      ...(noOtherJudge ? { noOtherJudge: true as const } : {}),
       ...(noService ? { noService: true as const } : {}),
+      ...(payment ? { payment: true as const } : {}),
       since,
       at: now.toISOString(),
     };
     await store(session.id, held);
-    await waitForGrade(session, classes, noService, now);
+    await waitForGrade(session, held, now);
     return noticeOf(held);
   } catch (err) {
     logger.error(
@@ -163,6 +184,15 @@ async function store(sessionId: string, held: HeldGrade): Promise<void> {
       metadata: mergeSessionMetadata({ [HELD_GRADE_METADATA_KEY]: held }),
     })
     .where(eq(focusSessions.id, sessionId));
+}
+
+async function heldNow(sessionId: string): Promise<HeldGrade | null> {
+  const [row] = await db
+    .select({ metadata: focusSessions.metadata })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  return readHeldGrade(row?.metadata);
 }
 
 /** The person graded this one: it waits for no judge. The grade stands either way. */
@@ -209,15 +239,19 @@ const gaveUp = (held: HeldGrade, now: Date): boolean =>
     ? now.getTime() - Date.parse(held.since) > NO_SERVICE_GIVE_UP_MS
     : Date.parse(held.at) - Date.parse(held.since) > GIVE_UP_AFTER_MS;
 
-/** One Wait per session, whatever its date: the one waiting serves them all. */
+/**
+ * One Wait per session, on what the last try met: a payment (`ai:available`,
+ * no limit, nobody asked), else a date. One waiting on the other thing ends;
+ * where no try can help, none waits. The Wait that is running this very try
+ * may be the one that ends: its effect's "again" then finds it ended.
+ */
 async function waitForGrade(
   session: { id: string; userId: string; workspaceId: string | null },
-  classes: readonly AiFailureClass[],
-  noService: boolean,
+  held: HeldGrade,
   now: Date
 ): Promise<void> {
-  const [waiting] = await db
-    .select({ id: waits.id })
+  const waiting = await db
+    .select({ id: waits.id, untilRef: waits.untilRef })
     .from(waits)
     .where(
       and(
@@ -226,34 +260,41 @@ async function waitForGrade(
         eq(waits.origin, HELD_GRADE_WAIT_ORIGIN),
         eq(waits.state, "waiting")
       )
-    )
-    .limit(1);
-  if (waiting) return;
-  const payer =
-    aiWaitOf(classes.map((c) => describeAiFailure(c).code)) === "payer";
-  const made = await createWait(
-    db,
-    {
-      userId: session.userId,
-      workspaceId: session.workspaceId,
-      subjectType: "focus_session",
-      subjectId: session.id,
-      subjectPart: HELD_GRADE_WAIT_PART,
-      until: payer
-        ? { moves: HOLD_AI_MOVES }
-        : {
-            date: new Date(
-              now.getTime() +
-                (noService ? NO_SERVICE_LOOK_MS : HELD_GRADE_RETRY_MS)
-            ).toISOString(),
-          },
-      then: { kind: "regrade_checks" },
-      origin: HELD_GRADE_WAIT_ORIGIN,
-    },
-    now
-  );
-  if (made.status === "invalid") throw new Error(made.message);
+    );
+  const right = (w: { untilRef: string }) =>
+    !held.noOtherJudge &&
+    (w.untilRef === HOLD_AI_MOVES) === (held.payment ?? false);
+  if (!held.noOtherJudge && !waiting.some(right)) {
+    const made = await createWait(
+      db,
+      {
+        userId: session.userId,
+        workspaceId: session.workspaceId,
+        subjectType: "focus_session",
+        subjectId: session.id,
+        subjectPart: HELD_GRADE_WAIT_PART,
+        until: held.payment
+          ? { moves: HOLD_AI_MOVES }
+          : {
+              date: new Date(now.getTime() + retryMs(held)).toISOString(),
+            },
+        then: { kind: "regrade_checks" },
+        origin: HELD_GRADE_WAIT_ORIGIN,
+      },
+      now
+    );
+    if (made.status === "invalid") throw new Error(made.message);
+  }
+  // After the new one stands: a crash between leaves two, never none.
+  for (const w of waiting) {
+    if (!right(w)) {
+      await cancelWait(db, { id: w.id, outcomeCode: "reason_changed" }, now);
+    }
+  }
 }
+
+const retryMs = (held: HeldGrade): number =>
+  held.noService ? NO_SERVICE_LOOK_MS : HELD_GRADE_RETRY_MS;
 
 /** The Wait's effect: ask the judge again for what is still held. */
 export const regradeChecksWaitEffect: WaitEffectOutside = {
@@ -294,7 +335,7 @@ export const regradeChecksWaitEffect: WaitEffectOutside = {
         workspaceId: session.workspaceId ?? undefined,
       });
       if (isUnsetIntelligenceEndpoint(service.endpoint)) {
-        return { status: "again", afterSeconds: NO_SERVICE_LOOK_MS / 1000 };
+        return { status: "again", afterSeconds: retryMs(held) / 1000 };
       }
     }
     const { evaluateSession } = await import("./evaluations/evaluate.js");
@@ -308,7 +349,11 @@ export const regradeChecksWaitEffect: WaitEffectOutside = {
       out.status === "evaluated" &&
       out.results.some((r) => r.status === "skipped" && r.failureClass)
     ) {
-      return { status: "again", afterSeconds: HELD_GRADE_RETRY_MS / 1000 };
+      const still = await heldNow(wait.subjectId);
+      return {
+        status: "again",
+        afterSeconds: (still ? retryMs(still) : HELD_GRADE_RETRY_MS) / 1000,
+      };
     }
     // Graded now, or not the judge's any more (the person graded it, a gate's
     // own check did, the criterion was withdrawn).

@@ -12,7 +12,7 @@ import {
   isDeliverableDelivered,
   type DeliverableFacts,
 } from "./deliverable.js";
-import { readHeldGrade } from "../focus-sessions/held-grade.js";
+import { heldGradeKeys, readHeldGrade } from "../focus-sessions/held-grade.js";
 import { deriveSlotKeys } from "./outcome.js";
 
 /**
@@ -79,7 +79,7 @@ export interface CriterionRow {
   verdict: CriterionVerdict;
   required: boolean;
   /** Its AI judge could not run (`readHeldGrade`): never read as "not checked". */
-  held?: "ai" | "no_service" | "stopped";
+  held?: "ai" | "no_service" | "no_other_judge" | "stopped";
 }
 
 /** Criteria + the current evaluation per criterion → one row each. */
@@ -88,6 +88,7 @@ export function criterionRows(
     key: string;
     statement: string;
     required?: boolean;
+    check?: { kind?: string } | null;
   }>,
   evaluations: ReadonlyArray<{
     criterionKey: string;
@@ -97,19 +98,22 @@ export function criterionRows(
   metadata?: unknown
 ): CriterionRow[] {
   const waits = readHeldGrade(metadata);
+  const waiting = heldGradeKeys(metadata, criteria);
   const byKey = new Map(evaluations.map((e) => [e.criterionKey, e.verdict]));
   return criteria.map((c) => ({
     key: c.key,
     statement: c.statement,
     verdict: byKey.get(c.key) ?? null,
     required: c.required !== false,
-    ...(waits?.keys.includes(c.key) && !byKey.has(c.key)
+    ...(waits && waiting.has(c.key) && !byKey.has(c.key)
       ? {
-          held: waits.stopped
-            ? ("stopped" as const)
-            : waits.noService
-              ? ("no_service" as const)
-              : ("ai" as const),
+          held: waits.noOtherJudge
+            ? ("no_other_judge" as const)
+            : waits.stopped
+              ? ("stopped" as const)
+              : waits.noService
+                ? ("no_service" as const)
+                : ("ai" as const),
         }
       : {}),
   }));
