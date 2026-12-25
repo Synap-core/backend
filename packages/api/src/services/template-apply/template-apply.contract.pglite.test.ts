@@ -2462,10 +2462,9 @@ describe("a template sent again never goes back to the catalog's version", () =>
   );
 
   describe("what an install only needs", () => {
-    /** Finished at the sent file, over an older catalog. */
+    /** Built from the sent file, once, and finished, over an older catalog. */
     async function ahead(slug: string) {
       await published(slug);
-      await catalogTrpc().installFromCatalog({ slug });
       expect((await send(sent(slug))).status).toBe(201);
       return theSpace(slug);
     }
