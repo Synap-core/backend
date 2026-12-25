@@ -163,8 +163,18 @@ vi.mock("../../../../lib/trpc", () => {
         list: {
           useQuery: (input: unknown) => {
             h.sessionsAsked.push(input);
+            // As the door: a playbook's run only for a caller that asks for it.
+            const { includeTrackedRuns } = input as {
+              includeTrackedRuns?: boolean;
+            };
             return {
-              data: h.sessions,
+              data: Array.isArray(h.sessions)
+                ? h.sessions.filter(
+                    (s) =>
+                      includeTrackedRuns ||
+                      (s as { kind?: string }).kind !== "run"
+                  )
+                : h.sessions,
               isLoading: false,
               isSuccess: true,
               isError: false,
@@ -447,6 +457,42 @@ describe("GoalObject — a promise and its progress, in order", () => {
     expect(out).not.toContain('data-testid="goal-rollup"');
     // No wait-type chip row at rest.
     expect(out).not.toContain("Your answer");
+  });
+
+  it("lists the goal's playbook runs with its other work: open ones move or ask, closed ones do not", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const run = (
+      id: string,
+      status: string,
+      title: string,
+      waitKind: string | null = null,
+      owedFromYou = 0
+    ) => ({
+      id,
+      kind: "run",
+      status,
+      title,
+      unitFacts: { owedFromYou, pendingDecisions: 0 },
+      holder: { status: "ok", holder: { waitKind } },
+    });
+    h.sessions = [
+      run("r-ask", "active", "Bill Brumelle", "answer", 1),
+      run("r-paused", "paused", "Bill Arvo", "date"),
+      { ...run("s", "active", "Write the reminder"), kind: "work" },
+      run("r-closed", "closed", "Bill Corin"),
+    ];
+    const out = render();
+    const needs = out.slice(
+      out.indexOf('data-testid="goal-needs-you"'),
+      out.indexOf('data-testid="goal-moving"')
+    );
+    const moving = out.slice(out.indexOf('data-testid="goal-moving"'));
+    expect(needs).toContain("Bill Brumelle");
+    expect(moving).toContain("Bill Arvo");
+    expect(moving).toContain("Paused");
+    expect(moving).toContain("Write the reminder");
+    // Closed work is what the goal produced, a run's like a session's.
+    expect(out).not.toContain("Bill Corin");
   });
 
   it("orders Done when, Needs you, Moving; only this goal's asks, never twice", () => {

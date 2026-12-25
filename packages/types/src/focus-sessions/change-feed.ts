@@ -21,7 +21,8 @@
  * the pod waking the session (`session_woken`: a `wake_session` Wait on it
  * fired, e.g. a lane's run ended blocked, so every client hears its lead
  * woken, not only the CLI's `signalAt`).
- * Not waking: a stage move, any other status move, a hold being set.
+ * Not waking: a stage move, any other status move, a hold being set, a
+ * standing rule changing (`rules_changed`: read the rules again, then go on).
  *
  * An event the woken agent caused ITSELF never rings (finding bd970b41): an
  * answer it relayed from its own chat (`relayedBy`), a proposal it decided
@@ -49,6 +50,7 @@ export const SESSION_CHANGE_KINDS = [
   "blocker_ended",
   "signal_raised",
   "session_woken",
+  "rules_changed",
 ] as const;
 export type SessionChangeKind = (typeof SESSION_CHANGE_KINDS)[number];
 
@@ -71,6 +73,7 @@ export const SESSION_CHANGE_WAKE = {
   blocker_ended: "always",
   signal_raised: "always",
   session_woken: "always",
+  rules_changed: "never",
 } as const satisfies Record<SessionChangeKind, "always" | "never" | "when">;
 
 /** The kinds that wake at least sometimes: what a client asks the feed for. */

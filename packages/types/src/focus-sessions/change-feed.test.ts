@@ -36,6 +36,7 @@ describe("the change feed's one wake rule (plan 07f8a997 W1)", () => {
     );
     expect(isWakeWorthy({ kind: "stage_moved" }, me)).toBe(false);
     expect(isWakeWorthy({ kind: "hold_set", move: resume }, me)).toBe(false);
+    expect(isWakeWorthy({ kind: "rules_changed" }, me)).toBe(false);
   });
 
   it("an unverified (asserted) fact never wakes, whatever its kind's rule", () => {
