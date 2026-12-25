@@ -14,6 +14,18 @@ import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({ passkey: false }));
 
+// ONE object, as the query cache hands it back: a new one per render would
+// make the page read the invite again and again.
+const PREVIEW = {
+  expired: false as const,
+  type: "workspace" as const,
+  workspaceName: "Studio",
+  inviterName: "Ada Owner",
+  role: "editor",
+  email: "grace@example.test",
+  expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+};
+
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -33,15 +45,7 @@ vi.mock("../../../lib/trpc", () => ({
     workspaces: {
       previewInvite: {
         useQuery: () => ({
-          data: {
-            expired: false,
-            type: "workspace",
-            workspaceName: "Studio",
-            inviterName: "Ada Owner",
-            role: "editor",
-            email: "grace@example.test",
-            expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
-          },
+          data: PREVIEW,
           isLoading: false,
           isError: false,
           refetch: async () => undefined,
