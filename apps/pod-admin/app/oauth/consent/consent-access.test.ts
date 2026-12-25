@@ -5,6 +5,7 @@
  * template spaces, edits in them).
  */
 import { describe, expect, it } from "vitest";
+import { NO_SPACE_ID } from "@synap-core/types/grants";
 import {
   KINDS_ROW,
   kindLevel,
@@ -25,6 +26,7 @@ import {
   draftHeadline,
   draftOf,
   firstDraft,
+  givable,
   heldAccessOf,
   inPhrase,
   kindsOn,
@@ -53,8 +55,10 @@ import {
   toggleReadProject,
   toggleReadSpace,
   toggleWritePlace,
+  toggleWritePodPlace,
   viewOnlySpaces,
   writeChoices,
+  writeParts,
   writePhrase,
   type ConsentAppWire,
   type ConsentDraft,
@@ -232,7 +236,11 @@ describe("what Allow sends", () => {
         "admin.everything",
       ]),
       read: { spaces: ["w-content", "w-elsewhere"], projects: ["p-unknown"] },
-      write: { spaces: ["w-eco", "w-elsewhere"], projects: [] },
+      write: {
+        spaces: ["w-eco", "w-elsewhere"],
+        projects: [],
+        podPlace: false,
+      },
     };
     expect(toAccess(d, offer)).toEqual({
       version: 2,
@@ -971,7 +979,7 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
     const d: ConsentDraft = {
       permissions: new Set(["entity.post.create"]),
       read: { spaces: ["w-gone"], projects: ["p-gone"] },
-      write: { spaces: ["w-gone"], projects: [] },
+      write: { spaces: ["w-gone"], projects: [], podPlace: false },
     };
     expect(inPhrase(d, {})).toBe(
       "a space you no longer see, or a project you no longer see"
@@ -1011,5 +1019,72 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
     expect(
       offerOfContract(c, "b").items[0]!.spaces.map((s) => s.workspaceId)
     ).toEqual(["b", "a"]);
+  });
+});
+
+describe("the pod place (decision 097415a5)", () => {
+  const offer = offerOfContract({
+    asked: {
+      permissions: [
+        {
+          permission: "entity.post.create",
+          tier: "write",
+          reason: null,
+          kindGroup: null,
+          allSpaces: false,
+          offerable: true,
+          podPlace: true,
+        },
+      ],
+      templates: [],
+    },
+    places: {
+      read: {
+        allSpaces: false,
+        spaces: [],
+        projects: [],
+        declaredSpaceIds: [],
+      },
+      write: {
+        spaces: [],
+        projects: [],
+        suggestedSpaceIds: [],
+        podPlace: ["entity.post.create"],
+      },
+    },
+  } as unknown as Parameters<typeof offerOfContract>[0]);
+
+  it("a write given only there is givable; first draft leaves the row unticked", () => {
+    expect(offer.items.every(givable)).toBe(true);
+    expect(firstDraft(offer).write.podPlace).toBe(false);
+  });
+
+  it("with the row unticked Allow is blocked: no place picked; ticked it is not, and it is named without a space door", () => {
+    const rows = canRows(offer, "person");
+    const draft = firstDraft(offer);
+    expect(draftBlockedReason(draft, offer, rows)).not.toBeNull();
+    const ticked = toggleWritePodPlace(draft);
+    expect(draftBlockedReason(ticked, offer, rows)).toBeNull();
+    expect(writePhrase(ticked, {})).toBe("Your pod (outside any space)");
+    expect(writeParts(ticked, {})[0]).toMatchObject({
+      kind: "podPlace",
+      id: NO_SPACE_ID,
+    });
+  });
+
+  it("a held pod place comes back ticked; two drafts differ by it", () => {
+    const held = toAccess(toggleWritePodPlace(firstDraft(offer)), offer);
+    expect(held.write.podPlace).toEqual(["entity.post.create"]);
+    const back = draftOf(held);
+    expect(back.write.podPlace).toBe(true);
+    expect(sameDraft(back, firstDraft(offer))).toBe(false);
+  });
+
+  it("the pod place has no pair form: the old pairs never carry it", () => {
+    const pairs = toApprovedPairs(
+      toggleWritePodPlace(firstDraft(offer)),
+      offer
+    );
+    expect(pairs).toEqual([]);
   });
 });
