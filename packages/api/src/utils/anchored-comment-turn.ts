@@ -39,7 +39,7 @@ import {
   PRIMARY_REF,
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
-import { askFingerprint } from "@synap-core/types/ask";
+import { askFingerprint, askPromptOf } from "@synap-core/types/ask";
 import { findSlotIndex } from "../services/focus-sessions/slot-keys.js";
 import type { MessageAnchor, SessionSlotAnchor } from "./message-anchor.js";
 
@@ -319,6 +319,7 @@ export function describeAskForTurn(ask: SlotAsk): {
       parts.push(ask.prompt ? `Yes/no: ${ask.prompt}` : "Yes/no");
       break;
     case "choose":
+      if (askPromptOf(ask)) parts.push(`Asks: ${askPromptOf(ask)}`);
       parts.push(
         `Options: ${ask.options
           .map(
