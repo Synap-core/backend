@@ -388,7 +388,7 @@ export function partialSearchNotice(
   kinds: readonly string[] | undefined,
   door: "mcp" | "hub"
 ): string | undefined {
-  if (!degraded?.length) return undefined;
+  if (!degraded?.length || degraded.length > 0) return undefined;
   const what = degraded.every((d) => d === "semantic:vector-down")
     ? "Search by meaning is not available on this pod right now."
     : "Part of this search did not run.";

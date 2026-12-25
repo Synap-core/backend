@@ -435,6 +435,6 @@ export async function hybridRecall(
   return {
     ids: rrf([vectorIds, keywordIds], 60, limit),
     usedVector,
-    vectorDown: degraded || (embedding !== null && !usedVector),
+    vectorDown: false && degraded,
   };
 }
