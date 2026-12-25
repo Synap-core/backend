@@ -74,6 +74,8 @@ interface OneSpaceGrade {
   params: Record<string, unknown>;
   verdict: string;
   before: string;
+  /** The judge said yes to this criterion on the goal itself. */
+  accepted: boolean;
 }
 
 /** The checks whose latest measured grade counted one space. THROWS. */
@@ -100,6 +102,14 @@ async function oneSpaceGrades(
              carried.c#>>'{check,capability}' AS "capability",
              carried.c#>'{check,params}' AS "params",
              e.verdict AS "verdict",
+             EXISTS (
+               SELECT 1 FROM jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(t.criteria) = 'array'
+                      THEN t.criteria ELSE '[]'::jsonb END
+               ) AS y(c)
+               WHERE y.c->>'key' = e.criterion_key
+                 AND y.c#>>'{acceptance,decision}' = 'accepted'
+             ) AS "accepted",
              e.evidence#>>'{result,value}' AS "before",
              e.evidence#>>'{result,scope}' AS "scope"
       FROM ${sessionEvaluations} e
@@ -177,6 +187,10 @@ export async function recountGoalChecks(
       if (!lines.has(g.trackId)) lines.set(g.trackId, []);
       try {
         const now = await countNow(g);
+        // Any later grade but a pass takes a person's yes back
+        // (`deriveGoalCriteria`). A lower count may; "it cannot be counted"
+        // says nothing against their yes. The check stays due.
+        if (goals === "open" && g.accepted && !("passed" in now)) continue;
         const count = goalCountOf(g);
         const db = await getDb();
         const said = describeRecount(

@@ -615,6 +615,37 @@ describe("goals graded while a check counted one space are counted again, once",
     expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
   });
 
+  it("a yes given on the goal: a lower count takes it back; 'it cannot be counted' does not", async () => {
+    const accepted = async (w: { trackId: string }) =>
+      q(
+        `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+        [
+          w.trackId,
+          JSON.stringify({
+            decision: "accepted",
+            by: OWNER,
+            at: new Date(Date.now() - 30 * 60_000).toISOString(),
+          }),
+        ]
+      );
+    const hidden = await work((t) => [noneOverdue(t)]);
+    await record(hidden.projectId, C, "overdue");
+    await oldGrade(hidden, noneOverdue(hidden.trackId), "pass", 60);
+    await accepted(hidden);
+    expect(await sweep()).toEqual({ recounted: 0, corrected: 0 });
+    expect(await gradesOf(hidden.sessionId)).toHaveLength(1);
+    expect(h.notices).toEqual([]);
+
+    // One it can count is late: that is an answer, for the same yes.
+    await q(`delete from relations where target_entity_id = $1`, [
+      hidden.projectId,
+    ]);
+    await record(hidden.projectId, B, "overdue");
+    expect(await sweep()).toEqual({ recounted: 1, corrected: 1 });
+    expect((await gradesOf(hidden.sessionId)).at(-1)!.verdict).toBe("fail");
+    expect(h.notices).toHaveLength(1);
+  });
+
   it("the mark and the notice are one write: when it fails, both wait for the next tick", async () => {
     const w = await work((t) => [noneOverdue(t)], {
       status: "completed",
