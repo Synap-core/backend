@@ -8,16 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   official: null as null | { enabled: boolean },
   ownerAsked: 0,
+  unreadable: false,
 }));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readMarketplaceSources: async () => ({
-    sources: [],
-    official: h.official,
-    status: {},
-    tombstones: {},
-    officialSignature: null,
-  }),
+  readMarketplaceSources: async () => {
+    if (h.unreadable) throw new Error("no settings");
+    return {
+      sources: [],
+      official: h.official,
+      status: {},
+      tombstones: {},
+      officialSignature: null,
+    };
+  },
   podCpAuthHeaders: async () => {
     h.ownerAsked++;
     return null;
@@ -44,6 +48,7 @@ let asked: string[] = [];
 beforeEach(() => {
   for (const name of Object.keys(before)) delete process.env[name];
   h.official = null;
+  h.unreadable = false;
   h.ownerAsked = 0;
   asked = [];
   vi.stubGlobal(
@@ -88,6 +93,7 @@ describe("a capability asked by name", () => {
       () => void (process.env.SYNAP_CATALOG_SOURCE = "off"),
     ],
     ["by a pod admin", () => void (h.official = { enabled: false })],
+    ["or not, nobody can read it", () => void (h.unreadable = true)],
   ])(
     "the catalog switched off %s: nothing is fetched, and it is said",
     async (_how, off) => {

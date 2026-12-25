@@ -72,6 +72,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: { select: () => chain },
+    // Nobody changed the pod's catalog sources.
+    readMarketplaceSources: async () => ({
+      sources: [],
+      official: null,
+      status: {},
+      tombstones: {},
+      officialSignature: null,
+    }),
     getWorkspaceMembership: vi.fn(),
   };
 });
