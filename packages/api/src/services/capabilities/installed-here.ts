@@ -56,10 +56,11 @@ const namesOf = (list: unknown): string[] =>
  * does not make them. One a person deleted here is not named.
  */
 export async function notMadeHere(
-  definition: { playbooks?: unknown; automations?: unknown },
+  definition: object,
   container: Pick<CapabilityRow, "workspaceId" | "metadata">,
   workspaceId: string
 ): Promise<string[]> {
+  const makes = definition as { playbooks?: unknown; automations?: unknown };
   const missing = async (
     table: typeof playbooks | typeof automations,
     names: string[]
@@ -91,10 +92,10 @@ export async function notMadeHere(
       name
     ).toLowerCase();
   return [
-    ...(await missing(playbooks, namesOf(definition.playbooks))).map(
+    ...(await missing(playbooks, namesOf(makes.playbooks))).map(
       (n) => `Playbook "${n}"`
     ),
-    ...(await missing(automations, namesOf(definition.automations)))
+    ...(await missing(automations, namesOf(makes.automations)))
       .filter((n) => !given.has(key(n)))
       .map((n) => `Automation "${n}"`),
   ];

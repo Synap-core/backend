@@ -721,11 +721,7 @@ export async function applyPackagePostWorkspace(
               key,
               message: `"${installed.name}" needs its new version for it: update it on Updates.`,
             });
-          const missing = await notMadeHere(
-            definition as object,
-            installed,
-            workspaceId
-          );
+          const missing = await notMadeHere(definition, installed, workspaceId);
           caps.push({
             key,
             status: "kept",
