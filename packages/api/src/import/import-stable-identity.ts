@@ -1044,6 +1044,124 @@ export function settleAgainstPod(
   };
 }
 
+/**
+ * A record the pod already held is not drawn from this run's note: the note
+ * `mentions` it, never `derived_from` the other way. Run after every step that
+ * links a row to an older record; `edges` are the pod's own around the matched
+ * notes, so a mention it holds is not filed again. A record linked because an
+ * earlier import drew it from this note is already dropped or joined by
+ * `settleAgainstPod`.
+ */
+export function mentionExisting(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: MatchedRecordEdges["edges"] = []
+): CompositeProposalOperation[] {
+  const idOf = podIdsByRef(operations);
+  const held = new Set(
+    edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
+  );
+  return operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      return [op];
+    const record = idOf(op.sourceRef);
+    if (!record) return [op];
+    const note = idOf(op.targetRef);
+    if (note && held.has(`mentions|${note}|${record}`)) return [];
+    return [
+      {
+        ...op,
+        type: "mentions",
+        sourceRef: op.targetRef,
+        targetRef: op.sourceRef,
+      },
+    ];
+  });
+}
+
+/**
+ * One row per pod record: rows naming the same `existingEntityId` become one,
+ * so the review shows the record once and every count counts it once. The
+ * first of them is kept, a file's note (`noteRefs`) before a record drawn out
+ * of one. A file's note is never dropped: later stages name it by its ref.
+ * A dropped row hands its `externalLinks` to the kept one, and its relations
+ * point at the kept ref, none filed twice. Run after every step that links a
+ * row to an older record. `folded`: dropped ref → kept ref.
+ */
+export function foldSameRecordRows(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  noteRefs: ReadonlySet<string>
+): {
+  operations: CompositeProposalOperation[];
+  folded: Map<string, string>;
+} {
+  type CreateEntity = Extract<
+    CompositeProposalOperation,
+    { op: "create_entity" }
+  >;
+  const rows = operations.filter(
+    (op): op is CreateEntity & { ref: string; existingEntityId: string } =>
+      op.op === "create_entity" && !!op.ref && !!op.existingEntityId
+  );
+  const keptRow = new Map<string, (typeof rows)[number]>();
+  for (const op of [
+    ...rows.filter((r) => noteRefs.has(r.ref)),
+    ...rows.filter((r) => !noteRefs.has(r.ref)),
+  ]) {
+    if (!keptRow.has(op.existingEntityId)) keptRow.set(op.existingEntityId, op);
+  }
+  const folded = new Map<string, string>();
+  /** The records that had more than one row. */
+  const records = new Set<string>();
+  const links = new Map<string, NonNullable<CreateEntity["externalLinks"]>>();
+  for (const op of rows) {
+    const kept = keptRow.get(op.existingEntityId)!;
+    if (kept === op || noteRefs.has(op.ref)) continue;
+    folded.set(op.ref, kept.ref);
+    records.add(op.existingEntityId);
+    if (op.externalLinks?.length)
+      links.set(kept.ref, [
+        ...(links.get(kept.ref) ?? []),
+        ...op.externalLinks,
+      ]);
+  }
+  if (folded.size === 0) return { operations: [...operations], folded };
+
+  const idOf = podIdsByRef(operations);
+  const filed = new Set<string>();
+  const out = operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op === "create_entity" && op.ref) {
+      if (folded.has(op.ref)) return [];
+      const extra = links.get(op.ref);
+      if (!extra) return [op];
+      const all = new Map(
+        [...(op.externalLinks ?? []), ...extra].map((l) => [
+          `${l.provider}|${l.externalId}`,
+          l,
+        ])
+      );
+      return [{ ...op, externalLinks: [...all.values()] }];
+    }
+    if (op.op !== "create_relation") return [op];
+    const source = idOf(op.sourceRef);
+    const target = idOf(op.targetRef);
+    if (records.has(source ?? "") || records.has(target ?? "")) {
+      // Both ends are now the one record.
+      if (source === target) return [];
+      const edge = `${op.type}|${source ?? op.sourceRef}|${target ?? op.targetRef}`;
+      if (filed.has(edge)) return [];
+      filed.add(edge);
+    }
+    return [
+      {
+        ...op,
+        sourceRef: folded.get(op.sourceRef) ?? op.sourceRef,
+        targetRef: folded.get(op.targetRef) ?? op.targetRef,
+      },
+    ];
+  });
+  return { operations: out, folded };
+}
+
 /** The entities whose fields a re-run compares (changed and moved files). */
 export function changedEntityIds(
   files: ReadonlyArray<KeyedImportFile>,

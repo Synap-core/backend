@@ -18,7 +18,7 @@ export function controlPlaneBaseUrl(
   env: Record<string, string | undefined> = process.env
 ): string | null {
   for (const key of ["CONTROL_PLANE_URL", "CP_URL"] as const) {
-    const value = env[key]?.trim().replace(/\/+$/, "");
+    const value = env[key]?.trim().replace(/(?<!\/)\/+$/, "");
     if (value) return value;
   }
   return null;

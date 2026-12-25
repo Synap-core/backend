@@ -76,6 +76,7 @@ import {
   runWithCallingKey,
   runWithGrant,
   runWithClientKey,
+  runWithClientName,
   runWithRunReport,
   getRequestRunReport,
   clientKeyForApiKey,
@@ -95,6 +96,7 @@ import {
   MODEL_PROVIDER_META_KEY,
   isProbeApiKey,
 } from "@synap/database";
+import { CLIENT_HEADER } from "@synap-core/types/agents";
 import { reportRunnerState } from "../../services/focus-sessions/session-runners.js";
 import {
   fencedProcessesAmong,
@@ -757,7 +759,10 @@ mcpHttpApp.post("/", async (c) => {
                       );
                       // W1: the key's grant bounds every write gate and scoped read below.
                       const res = await runWithGrant(grant, () =>
-                        transport.handleRequest(c.req.raw, { parsedBody })
+                        // K2 W3b: which client this is, for the standing stamp.
+                        runWithClientName(c.req.header(CLIENT_HEADER), () =>
+                          transport.handleRequest(c.req.raw, { parsedBody })
+                        )
                       );
                       return withFencedHeader(res, await fenced);
                     }

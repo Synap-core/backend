@@ -187,31 +187,20 @@ export const en = {
   "agent.pers.unresolved": "{name} (no longer found)",
   "agent.pers.failed": "Couldn’t load its personalities.",
   "agent.pers.writeFailed": "Couldn’t change its personalities",
-  "agent.knows.skills": "Skills",
-  "agent.knows.rules": "Rules",
-  "agent.knows.skillsDoor": "Know-how › Skills",
-  "agent.knows.rulesDoor": "Know-how › Rules",
   "agent.knows.failed": "Couldn’t load what reaches it.",
   "agent.knows.partial":
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
-    "It connects by itself: no rule is pushed to it. It loads a skill when it asks for one.",
+    "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.connectsPrompt":
+    "It connects by itself. Its rules are sent with every prompt. It loads a skill when it asks for one.",
+  "agent.knows.connectsRun":
+    "It connects by itself. Its rules are sent at each run. It loads a skill when it asks for one.",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
-  "agent.knows.aSpace": "A space",
-  "agent.knows.everywhere": "Everywhere",
-  "agent.knows.onlyYou": "Only me",
   "agent.knows.onlyItsPerson": "Only its person",
-  "agent.knows.always": "Every turn",
-  "agent.knows.whenFits": "When it fits",
-  "agent.knows.must": "Must",
-  "agent.knows.skillOff": "Its skill is off",
   "agent.knows.notType": "Not for this kind of agent",
   "agent.knows.notRef": "Can’t be loaded from outside",
-  "agent.knows.skippedLong": "Skipped: too long",
-  "agent.knows.skippedRoom": "Skipped: no room left",
-  "agent.knows.draft": "Draft",
-  "agent.knows.showAll": "Show all {n}",
   "agent.knows.hidden":
     "{n, plural, one {And # of its person’s own, which only they see.} other {And # of its person’s own, which only they see.}}",
   "agent.knows.none":
@@ -535,31 +524,20 @@ export const fr: Catalog<typeof en> = {
   "agent.pers.unresolved": "{name} (introuvable)",
   "agent.pers.failed": "Impossible de charger ses personnalités.",
   "agent.pers.writeFailed": "Impossible de changer ses personnalités",
-  "agent.knows.skills": "Compétences",
-  "agent.knows.rules": "Règles",
-  "agent.knows.skillsDoor": "Savoir-faire › Compétences",
-  "agent.knows.rulesDoor": "Savoir-faire › Règles",
   "agent.knows.failed": "Impossible de charger ce qui l’atteint.",
   "agent.knows.partial":
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
-    "Il se connecte seul : aucune règle ne lui est poussée. Il charge une compétence quand il la demande.",
+    "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsPrompt":
+    "Il se connecte seul. Ses règles lui sont envoyées avec chaque message. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsRun":
+    "Il se connecte seul. Ses règles lui sont envoyées à chaque exécution. Il charge une compétence quand il la demande.",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
-  "agent.knows.aSpace": "Un espace",
-  "agent.knows.everywhere": "Partout",
-  "agent.knows.onlyYou": "Moi seul",
   "agent.knows.onlyItsPerson": "Sa personne seulement",
-  "agent.knows.always": "À chaque tour",
-  "agent.knows.whenFits": "Quand c’est utile",
-  "agent.knows.must": "Obligatoire",
-  "agent.knows.skillOff": "Sa compétence est désactivée",
   "agent.knows.notType": "Pas pour ce type d’agent",
   "agent.knows.notRef": "Ne peut pas être chargée de l’extérieur",
-  "agent.knows.skippedLong": "Ignorée : trop longue",
-  "agent.knows.skippedRoom": "Ignorée : plus de place",
-  "agent.knows.draft": "Brouillon",
-  "agent.knows.showAll": "Tout voir ({n})",
   "agent.knows.hidden":
     "{n, plural, one {Et # des siennes, que seule sa personne voit.} other {Et # des siennes, que seule sa personne voit.}}",
   "agent.knows.none":

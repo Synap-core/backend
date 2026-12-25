@@ -19,6 +19,7 @@ import { db } from "@synap/database";
 import {
   webhookSubscriptions,
   webhookDeliveries,
+  INBOUND_SOURCE_SERVICES,
 } from "@synap/database/schema";
 import { eq, and } from "@synap/database";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
@@ -31,6 +32,7 @@ import {
   createInboundWebhookSource,
   listInboundWebhookSources,
   rotateInboundWebhookSecret,
+  setInboundWebhookSourceService,
 } from "../services/webhooks/inbound-source.js";
 import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-vault.js";
 import {
@@ -533,6 +535,8 @@ export const webhooksRouter = router({
       z.object({
         workspaceId: z.string().uuid(),
         name: z.string().trim().min(1).max(100),
+        /** Mark it as GitHub's: its deliveries become typed facts. */
+        service: z.enum(INBOUND_SOURCE_SERVICES).optional(),
       })
     )
     .mutation(({ ctx, input }) =>
@@ -540,8 +544,25 @@ export const webhooksRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         name: input.name,
+        service: input.service,
       })
     ),
+
+  /**
+   * Adopt an existing inbound source as a service's (`github`), or clear the
+   * mark with `service: null` (pod admin). The one call that makes a hook
+   * made by hand land typed facts in its space as its owner.
+   */
+  adminSetInboundSourceService: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        service: z.enum(INBOUND_SOURCE_SERVICES).nullable(),
+      })
+    )
+    .mutation(({ input }) => setInboundWebhookSourceService(input)),
 
   /** Replace an inbound source's secret (pod admin); shown once. */
   adminRotateInboundSourceSecret: podAdminProcedure

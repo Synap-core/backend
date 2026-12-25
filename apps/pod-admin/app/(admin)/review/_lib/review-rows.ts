@@ -80,6 +80,7 @@ import {
   type SweepMark,
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
+import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
 
@@ -188,6 +189,10 @@ export interface ProposalFacts {
   /** The changed entity's own kind, as the pod read it: never "Entity". */
   targetProfileSlug?: string | null;
   viewerCanReview: boolean;
+  /** Why not, its space and its session: what the row's sentence reads. */
+  viewerCanReviewReason?: string | null;
+  workspaceId?: string | null;
+  sessionId?: string | null;
   appName?: string | null;
   agentName?: string | null;
   authorName?: string | null;
@@ -324,6 +329,12 @@ export interface ReviewRow {
    * request.
    */
   hold: SweepHold | null;
+  /**
+   * The member the pod says this person may not decide (`hold`
+   * "undecidable"): the row says why, in the one sentence every other place
+   * says it (`cannot-decide.tsx`). Absent for any other hold.
+   */
+  undecidable?: UndecidableRequest | null;
   /**
    * Taken, but marked for the reader as the session page marks it
    * (`sweepMarkOf`: "Can't be undone", a removal or an access change); null
@@ -477,7 +488,8 @@ function proposalRow(
       )
     : [];
   const selectable = known && verdicts.every((v) => v.selectable);
-  const heldBy = verdicts.find((v) => !v.selectable);
+  const heldAt = verdicts.findIndex((v) => !v.selectable);
+  const heldBy = heldAt < 0 ? undefined : verdicts[heldAt];
   const hold =
     heldBy && "reason" in heldBy && SAID_HOLDS.has(heldBy.reason)
       ? heldBy.reason
@@ -528,6 +540,8 @@ function proposalRow(
       pickable && !onItsPage && sample !== undefined && !isRemoval(sample),
     sweep: pickable,
     hold: changes ? hold : null,
+    undecidable:
+      changes && hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
     mark: changes ? mark : null,
     batchIds: pickable ? members : null,
     inlineAllow: false,
@@ -602,6 +616,8 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     mark: null,
     inlineAllow: false,
     batchIds: null,
+    // About no object: the page of the pod it names (`Signal.link`).
+    objectHref: s.link ?? null,
     ids: [s.id, ...(s.target ? [s.target.id] : [])],
   };
 }
@@ -680,6 +696,7 @@ export function reviewRows(
       doorContext: {
         rowKey: s.id,
         target: s.target ?? null,
+        link: s.link ?? null,
         sessionId,
         inviteToken: s.invite?.token ?? null,
         entityId: s.convertible?.entities[0]?.entityId ?? null,

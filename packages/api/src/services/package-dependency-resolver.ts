@@ -60,6 +60,7 @@ import {
   and,
   eq,
   isNull,
+  getWorkspaceMembership,
   skills,
   drizzleSql,
   workspaces,
@@ -81,6 +82,7 @@ import {
   type ComposeReport,
 } from "./compose-overlay.js";
 import { extensionOffInCause } from "./extension-off.js";
+import { olderCatalogInCause } from "./template-apply/given-version.js";
 import { layerTwoFailedSentence } from "./template-health.js";
 import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
 import {
@@ -175,9 +177,17 @@ async function seedDependencyLayers(
 /**
  * A dependency on an extension that is switched OFF counts as present: it is
  * installed, a person switched it off, and installing something else never
- * switches it back on. Any other error is rethrown.
+ * switches it back on. So does one the catalog may be behind: it is left as it
+ * is, and says why. Any other error is rethrown.
  */
-function presentButOff(err: unknown): ResolveResult {
+function presentAsItIs(err: unknown): ResolveResult {
+  const older = olderCatalogInCause(err);
+  if (older)
+    return {
+      workspaceId: older.workspaceId,
+      action: "found",
+      message: `"${older.slug}" is already on this space and was left as it is. ${older.message}`,
+    };
   const off = extensionOffInCause(err);
   if (!off) throw err;
   return {
@@ -356,6 +366,50 @@ export async function findWorkspaceBySubtype(
   }
 
   return { id: matches[0].id };
+}
+
+/**
+ * The space that already holds this workspace dependency, or null when it is
+ * still to be installed. A `compose` dep needs editor+ on it (it is written to).
+ */
+export async function findDependencySpace(
+  dep: { slug: string; relation?: string },
+  userId: string
+): Promise<{ id: string } | null> {
+  const compose = dep.relation === "compose";
+  const existing = await findWorkspaceBySubtype(dep.slug, userId, compose);
+  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
+  // own package slug, never by subtype: the workspace carrying that subtype is
+  // its BASE, which says nothing about whether the overlay is on it.
+  const isOverlay =
+    !!existing &&
+    !compose &&
+    ((await resolveWorkspaceTemplate(dep.slug))?.dependencies ?? []).some(
+      (d) => (d.relation ?? "require") === "compose"
+    );
+  return isOverlay ? null : existing;
+}
+
+/**
+ * The space where this template is there and FINISHED, by its identity (its own
+ * template, or an extension), or null. What an install only needs it does not
+ * touch: updating it is a person's act. `findDependencySpace` alone missed a
+ * template whose space carries another domain name, and the install then
+ * re-synced it from the catalog. The access floors are that lookup's.
+ */
+async function finishedDependencySpace(
+  slug: string,
+  relation: PackageDependencyRelation,
+  userId: string
+): Promise<{ id: string } | null> {
+  const { spaceHoldingTemplate } =
+    await import("./installed-template-space.js");
+  const holder = await spaceHoldingTemplate(slug);
+  if (!holder || holder.off || !holder.finished) return null;
+  const member = await getWorkspaceMembership(db, holder.id, userId);
+  if (!member || (relation === "compose" && !WRITE_ROLES.has(member.role)))
+    return null;
+  return { id: holder.id };
 }
 
 /**
@@ -983,29 +1037,23 @@ async function ensureWorkspaceDependencyPresent(
     !(await resolveWorkspaceTemplate(slug)) &&
     (await sourceListsDependency("template", slug, sourceId))
   ) {
+    const there = await finishedDependencySpace(
+      qualifiedPackageId(sourceId, slug),
+      dep.relation,
+      userId
+    );
+    if (there) return record({ workspaceId: there.id, action: "found" });
     return record(
       await installWorkspaceFromSource(slug, userId, sourceId, path).catch(
-        presentButOff
+        presentAsItIs
       )
     );
   }
 
-  const existing = await findWorkspaceBySubtype(
-    slug,
-    userId,
-    dep.relation === "compose"
-  );
-  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
-  // own package slug, never by subtype: the workspace carrying that subtype is
-  // its BASE, which says nothing about whether the overlay is on it.
-  const isOverlay =
-    !!existing &&
-    dep.relation === "require" &&
-    ((await resolveWorkspaceTemplate(slug))?.dependencies ?? []).some(
-      (d) => (d.relation ?? "require") === "compose"
-    );
-  if (existing && !isOverlay)
-    return record({ workspaceId: existing.id, action: "found" });
+  const existing =
+    (await findDependencySpace(dep, userId)) ??
+    (await finishedDependencySpace(slug, dep.relation, userId));
+  if (existing) return record({ workspaceId: existing.id, action: "found" });
 
   // 2. Resolve the template — CACHE-FIRST (the freshest CP catalog entry a
   //    synced pod knows about), frozen-bundle fallback on any cache miss.
@@ -1121,9 +1169,10 @@ async function ensureWorkspaceDependencyPresent(
         // Record the transitive overlay (e.g. grants on Operations) in the base's
         // `installedPacks`, so boot re-syncs its layers + playbooks.
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     // The overlay's own capabilities/automations/playbooks/loops attach to the
     // base workspace it composed onto (e.g. grants' 4 grant capabilities land on
@@ -1167,9 +1216,10 @@ async function ensureWorkspaceDependencyPresent(
         userId,
         definition,
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     const seedOutcome = await seedDependencyLayers(
       primary.workspaceId,
@@ -1203,16 +1253,22 @@ async function ensureWorkspaceDependencyPresent(
   //     `internal-runbook.yaml` declares `operations-v1`, which `operations`
   //     itself derives, so keying on it would make installing internal-runbook
   //     idempotently return the OPERATIONS workspace.
-  const ws = await applyLayerOne({
-    definition,
-    userId,
-    proposalId: slug,
-    packageSlug: slug,
-    // The catalog body is what layer one builds: its version names it.
-    packageVersion: resolvedTemplate.version,
-    templateId: slug,
-    createdBy: "provisioning",
-  });
+  let ws: Awaited<ReturnType<typeof applyLayerOne>>;
+  try {
+    ws = await applyLayerOne({
+      definition,
+      userId,
+      proposalId: slug,
+      packageSlug: slug,
+      // The catalog body is what layer one builds: its version names it.
+      packageVersion: resolvedTemplate.version,
+      fromCatalog: true,
+      templateId: slug,
+      createdBy: "provisioning",
+    });
+  } catch (err) {
+    return record(presentAsItIs(err));
+  }
   // Layer 2, whenever layer one DID something: a new space (the workspace-
   // shaped definition drops the capabilities/automations/playbooks/loops
   // layers, so seed them via the shared door), or an existing one it

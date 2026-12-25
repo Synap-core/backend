@@ -65,6 +65,7 @@ import {
   workspaces,
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
+  openRoomQuestionIds,
   openRoomQuestionConditions,
   isNotSlotCopy,
   setSessionStatus,
@@ -95,6 +96,7 @@ import {
   WORKSPACE_MEMBERSHIP_MISS,
 } from "../../utils/permission-check.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { projectRoomAsksNow } from "./room-projector.js";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -928,13 +930,17 @@ export async function completeFocusSession(
           },
         });
       }
+      // A slot's card closes from the slot (room projector, after commit);
+      // only a question about no slot is closed here. Both are counted.
       if (!roomShared) {
         closedQuestions = (
-          await closeOpenRoomQuestions(tx, {
-            channelId: session.channelId,
-            closed: { reason: "session_ended", at },
-          })
+          await openRoomQuestionIds(tx, { channelId: session.channelId })
         ).length;
+        await closeOpenRoomQuestions(tx, {
+          channelId: session.channelId,
+          slotless: true,
+          closed: { reason: "session_ended", at },
+        });
       }
     }
 
@@ -1219,6 +1225,8 @@ export async function completeFocusSession(
   // (the automation matcher, the unblock reactor, webhooks...), each once.
   // Never throws; what fails stays owed and the sweeper retries it.
   if (closeOwed) await dispatchOwed(closeOwed);
+  // The ended session's slot cards close now, not at the next outbox drain.
+  await projectRoomAsksNow(sessionId);
 
   return {
     session: updated,

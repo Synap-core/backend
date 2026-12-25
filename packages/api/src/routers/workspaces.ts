@@ -114,6 +114,7 @@ import {
   installTarget,
   templateDoorReply,
   type TemplateDoorReply,
+  type TrpcTemplateApplyInput,
 } from "./workspaces/template-door.js";
 import { mcpServersProcedures } from "./workspaces/mcp-servers.js";
 import { briefProcedures } from "./workspaces/brief.js";
@@ -1942,6 +1943,10 @@ export async function installTemplateFromCatalog(
     proposalId?: string;
     /** See `ApplyTemplateInput.itemChoicesMade`. */
     itemChoicesMade?: boolean;
+    /** See `ApplyTemplateInput.withinSpace`. */
+    withinSpace?: TrpcTemplateApplyInput["withinSpace"];
+    /** The version a person chose over what the space has (`FromCatalog`). */
+    chosenVersion?: string;
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
@@ -1957,7 +1962,9 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    fromCatalog: input.chosenVersion ? { chosen: input.chosenVersion } : true,
     itemChoicesMade: input.itemChoicesMade,
+    withinSpace: input.withinSpace,
     identity: {
       packageSlug: input.slug,
       proposalId: input.proposalId,
@@ -2162,6 +2169,7 @@ export const workspaceCatalogRouter = router({
         proposalId: slug,
         createdBy: "provisioning",
         source: "packages.apply",
+        bodyFromCatalog: true,
         via: "workspaces.ensureTemplate",
         ...(input.reason ? { reason: input.reason } : {}),
       };

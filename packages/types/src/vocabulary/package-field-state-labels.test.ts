@@ -27,7 +27,9 @@ describe("package update words (one mark, every surface)", () => {
     for (const n of PACKAGE_UPDATE_NEEDS) {
       expect(PACKAGE_UPDATE_NEEDS_LABELS[n]).toMatch(/\S/);
     }
-    expect(resolvePackageUpdateNeedsLabel("choice")).toBe("Needs your choice");
+    expect(resolvePackageUpdateNeedsLabel("choice")).toBe(
+      "Has choices for you"
+    );
     expect(resolvePackageUpdateNeedsLabel("consent")).toBe("Needs your OK");
   });
 

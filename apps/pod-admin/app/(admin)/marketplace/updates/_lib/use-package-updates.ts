@@ -11,8 +11,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { trpc } from "../../../../../lib/trpc";
 import { useMemo } from "react";
-import type { PackageUpdateRowKind } from "./contract";
-import { updateHolds } from "./updates-model";
+import type { ApplyPackageUpdateInput, PackageUpdateRowKind } from "./contract";
+import { ownerInput, updateHolds } from "./updates-model";
 
 /** Every installed package compared with the catalog, one row each. */
 export function usePackageUpdateList({
@@ -41,23 +41,48 @@ export function useUpdateHolds({ enabled = true }: { enabled?: boolean } = {}) {
   return { holds, failed: q.isError };
 }
 
-/** One update, field by field (`packageUpdates.get`). */
-export function usePackageUpdatePlan(
-  slug: string,
-  { enabled = true }: { enabled?: boolean } = {}
-) {
-  return trpc.packageUpdates.get.useQuery(
-    { slug },
-    { enabled: enabled && !!slug, retry: false }
+/** The last update of one package, with who said yes. */
+export function useLastUpdate(slug: string) {
+  return trpc.packageUpdates.history.useQuery(
+    { slug, limit: 1 },
+    { select: (receipts) => receipts[0] ?? null }
   );
 }
 
-export function useApplyPackageUpdate() {
+/** One update, field by field (`packageUpdates.get`). */
+export function usePackageUpdatePlan(
+  slug: string,
+  {
+    enabled = true,
+    /** The space whose owner reads it; none = a pod admin. */
+    space,
+  }: { enabled?: boolean; space?: string } = {}
+) {
+  const asAdmin = trpc.packageUpdates.get.useQuery(
+    { slug },
+    { enabled: enabled && !!slug && !space, retry: false }
+  );
+  const asOwner = trpc.packageUpdates.getForSpace.useQuery(
+    { slug, workspaceId: space ?? "" },
+    { enabled: enabled && !!slug && !!space, retry: false }
+  );
+  return space ? asOwner : asAdmin;
+}
+
+export function useApplyPackageUpdate(space?: string) {
   const utils = trpc.useUtils();
   // `applyUpdate`: tRPC reserves `apply` as a procedure name.
-  return trpc.packageUpdates.applyUpdate.useMutation({
+  return useMutation({
+    mutationFn: (input: ApplyPackageUpdateInput) =>
+      space
+        ? utils.client.packageUpdates.applyForSpace.mutate(
+            ownerInput(space, input)
+          )
+        : utils.client.packageUpdates.applyUpdate.mutate(input),
     onSettled: () => {
       void utils.workspaces.templateHealth.invalidate();
+      // The line on Home closes with it.
+      void utils.signals.invalidate();
       return utils.packageUpdates.invalidate();
     },
   });
@@ -71,6 +96,38 @@ export function useNameSpaceTemplate() {
       void utils.workspaces.templateHealth.invalidate();
       return utils.packageUpdates.invalidate();
     },
+  });
+}
+
+/** A pod admin's answer for what a private space's update brings to every space. */
+export function useAnswerPart() {
+  const utils = trpc.useUtils();
+  return trpc.packageUpdates.answerPart.useMutation({
+    onSettled: () => {
+      void utils.signals.invalidate();
+      return utils.packageUpdates.list.invalidate();
+    },
+  });
+}
+
+/** The owner refuses this version for their space. */
+export function useSkipUpdate() {
+  const utils = trpc.useUtils();
+  return trpc.packageUpdates.skipForSpace.useMutation({
+    onSettled: () => utils.signals.invalidate(),
+  });
+}
+
+/** "Not now": the person is told no more of this version. */
+export function useNotNow(space?: string) {
+  const utils = trpc.useUtils();
+  return useMutation({
+    mutationFn: (slug: string) =>
+      utils.client.packageUpdates.notNow.mutate({
+        slug,
+        ...(space ? { workspaceId: space } : {}),
+      }),
+    onSettled: () => utils.signals.invalidate(),
   });
 }
 

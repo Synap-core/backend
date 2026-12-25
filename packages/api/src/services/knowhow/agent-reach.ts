@@ -25,10 +25,13 @@
  *       `turn-tiers.is-mirror.tripwire.test.ts`).
  *
  *   An agent that connects from outside (`external`: a computer's agent, an
- *   MCP client) gets NOTHING pushed: no rule, no skill body. It reads a skill
- *   only when it loads it (`synap_load_skill`), from `servableSkillsWhere` —
- *   the load door's own predicate, exported — and only by its slug, so a row
- *   with no slug (a rule the rule loop wrote) never reaches it.
+ *   MCP client) is SENT the standing rules when it starts work: the words of
+ *   `readStandingForAgent` (`./standing-for-agent.ts`), the one read the
+ *   delivery serves (`./standing-delivery.ts`), with the last send it stamped.
+ *   No skill body is sent: it reads a skill only when it loads it
+ *   (`synap_load_skill`), from `servableSkillsWhere` — the load door's own
+ *   predicate, exported — and only by its slug. An every-turn skill is named
+ *   to it at start.
  *
  * ── PRIVACY ─────────────────────────────────────────────────────────────────
  * The read runs AS THE AGENT'S PERSON. A viewer who is not that person never
@@ -51,6 +54,7 @@ import {
   type TurnSkillRow,
   type TurnTier,
 } from "./turn-tiers.js";
+import type { ReachSentBy } from "./standing-delivery.js";
 
 /**
  * What the IS asks the turn's skills read for (`fetchApprovedSkills`), pinned
@@ -63,6 +67,8 @@ export type ReachFrom =
   | { kind: "pod" }
   | { kind: "space"; workspaceId: string }
   | { kind: "person"; userId: string };
+
+export type { ReachSentBy };
 
 /** How an agent receives know-how. */
 export type ReachDelivery = "turn" | "connects";
@@ -101,6 +107,17 @@ export interface ReachItem {
    */
   draft?: true;
   /**
+   * An agent that connects: the pod sends it this rule's words, and when.
+   * `session-start`: in the replies it gets when it starts work (K2 W1);
+   * `prompt`: beside every prompt (the bridge); `run`: at each worker run.
+   * A record of sending, never of a model following them.
+   */
+  sentBy?: ReachSentBy;
+  /** With `sentBy`: the rule changed after the last words were sent. */
+  editedSinceSent?: true;
+  /** An every-turn skill: named to it at start, loaded on request. */
+  namedAtStart?: true;
+  /**
    * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
    * lineage.ts`) is turned off (not approved, or not active), so the know-how
    * the rule leans on reaches no agent. The rule's own words still reach as
@@ -130,6 +147,10 @@ export interface AgentReach {
   /** The space the read is for (an outside agent: its focus when none given). */
   workspaceId: string | null;
   personality: { slug: string; name: string } | null;
+  /** An agent that connects: how standing rules get to it (see `ReachItem`). */
+  sentBy?: ReachSentBy;
+  /** An agent that connects: when standing rules were last sent to it (ISO). */
+  lastSentAt?: string;
   skills: ReachItem[];
   rules: ReachItem[];
   /** The person's own skills and rules, counted for a viewer who is not them. */
@@ -149,7 +170,27 @@ type ReachRow = TurnSkillRow & {
   userId?: string | null;
   agentUserId?: string | null;
   metadata?: Record<string, unknown> | null;
+  updatedAt?: Date | string | null;
 };
+
+/** What the standing read sends an agent that connects, and what it last got. */
+export interface ConnectsSends {
+  /** The rows the read placed (a sent rule is listed even off the load lens). */
+  rows: readonly ReachRow[];
+  version: string;
+  /** Ids of the rules whose words are sent. */
+  rules: readonly string[];
+  /** Rules left out of the words, and why. */
+  skipped: ReadonlyArray<{ id: string; why: "too-long" | "no-room" }>;
+  /** Ids of the every-turn skills named at start. */
+  named: readonly string[];
+  /** Parts of the read that failed. */
+  unavailable: AgentReach["unavailable"];
+  /** How it gets them, when it last did that way, and the versions sent. */
+  sentBy: ReachSentBy;
+  lastSentAt: Date | null;
+  sentVersions: readonly string[];
+}
 
 export interface ReachAgentRow {
   id: string;
@@ -185,7 +226,14 @@ function item(
   workspaceId: string | null,
   reach: Pick<
     ReachItem,
-    "reaches" | "skipped" | "demoted" | "notBecause" | "tier"
+    | "reaches"
+    | "skipped"
+    | "demoted"
+    | "notBecause"
+    | "tier"
+    | "sentBy"
+    | "editedSinceSent"
+    | "namedAtStart"
   >,
   personality: { slug: string; name: string } | null
 ): ReachItem {
@@ -224,6 +272,57 @@ const fromPlacement = (
 });
 
 /**
+ * An agent that connects: what it is sent at start, else what it can load by
+ * slug. The load door filters nothing by agent type.
+ */
+function connectsItems(
+  rows: readonly ReachRow[],
+  workspaceId: string | null,
+  sends: ConnectsSends | null
+): ReachItem[] {
+  const sentRules = new Set(sends?.rules);
+  const skipped = new Map(sends?.skipped.map((r) => [r.id, r.why]));
+  const named = new Set(sends?.named);
+  const byId = new Map(
+    rows.filter((r) => r.kind === "instruction").map((r) => [r.id, r])
+  );
+  for (const r of sends?.rows ?? []) {
+    if ((sentRules.has(r.id) || skipped.has(r.id)) && !byId.has(r.id))
+      byId.set(r.id, r);
+  }
+  // Changed since the words last went out. A stamp of the CURRENT version
+  // proves it has today's words, whatever else touched the row since.
+  const lastSentAt = sends?.lastSentAt;
+  const hasCurrent = sends?.sentVersions.includes(sends.version);
+  const edited = (r: ReachRow): boolean =>
+    !hasCurrent &&
+    Boolean(lastSentAt && r.updatedAt) &&
+    new Date(r.updatedAt!).getTime() > lastSentAt!.getTime();
+
+  return [...byId.values()].map((r) => {
+    const why = skipped.get(r.id);
+    return item(
+      r,
+      workspaceId,
+      sentRules.has(r.id)
+        ? {
+            reaches: "always",
+            sentBy: sends!.sentBy,
+            ...(edited(r) ? { editedSinceSent: true as const } : {}),
+          }
+        : why
+          ? { reaches: "when-it-fits", skipped: why }
+          : named.has(r.id)
+            ? { reaches: "when-it-fits", namedAtStart: true }
+            : r.slug
+              ? { reaches: "when-it-fits" }
+              : { reaches: "no", notBecause: "no-ref" },
+      null
+    );
+  });
+}
+
+/**
  * The PURE half: rows + what the turn reads → items. Exported so a test can
  * drive it from real door output with nothing hand-built in between.
  */
@@ -234,25 +333,12 @@ export function reachItemsFor(input: {
   agentType?: string;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; name: string; skills: string[] } | null;
+  /** An agent that connects: what the standing read sends it. */
+  sends?: ConnectsSends | null;
 }): { items: ReachItem[]; rulesRoomUsed?: number } {
   const { rows, workspaceId } = input;
   if (input.delivery === "connects") {
-    // Nothing is pushed: a row reaches when the load door can hand it over,
-    // by its slug. The load door filters nothing by agent type.
-    return {
-      items: rows
-        .filter((r) => r.kind === "instruction")
-        .map((r) =>
-          item(
-            r,
-            workspaceId,
-            r.slug
-              ? { reaches: "when-it-fits" }
-              : { reaches: "no", notBecause: "no-ref" },
-            null
-          )
-        ),
-    };
+    return { items: connectsItems(rows, workspaceId, input.sends ?? null) };
   }
   const tiers = placeTurnSkills({
     rows,
@@ -340,23 +426,17 @@ export async function loadAgent(
 }
 
 /**
- * The turn's three reads, through the IS's own doors, as the agent's person.
+ * The turn's row read and space refs, through the IS's own doors, as the
+ * agent's person: the same for every agent of that person in that space.
  * Under a key grant (`runWithGrant`), the row read applies it itself (hub
  * `skills.getSkills`, EXECUTABLE_SKILLS): the standing read runs it there.
- *
- * @param wearer an agent that connects: it wears ITS OWN default personality
- *   (`users.agent_role`), or none, never the space's (ORCHESTRATOR DEFAULT,
- *   K2 W0, 22 Dec 2026: founder decision 5 of the Know-how research is open;
- *   override it here). Omitted: the turn's personality, as a chat turn.
  */
-export async function readTurnInputs(
+async function readTurnRows(
   personUserId: string,
-  workspaceId: string | null,
-  wearer: { agentUserId: string } | null = null
+  workspaceId: string | null
 ): Promise<{
   rows: ReachRow[];
   spaceAlwaysSlugs: string[];
-  personality: { slug: string; name: string; skills: string[] } | null;
   unavailable: AgentReach["unavailable"];
 }> {
   const unavailable: AgentReach["unavailable"] = [];
@@ -409,7 +489,27 @@ export async function readTurnInputs(
       })
     : Promise.resolve([] as string[]);
 
-  const personalityRead = (async () => {
+  const [rows, spaceAlwaysSlugs] = await Promise.all([rowsRead, briefRead]);
+  return { rows, spaceAlwaysSlugs, unavailable };
+}
+
+/**
+ * The personality a turn wears.
+ *
+ * @param wearer an agent that connects: it wears ITS OWN default personality
+ *   (`users.agent_role`), or none, never the space's (ORCHESTRATOR DEFAULT,
+ *   K2 W0, 22 Dec 2026: founder decision 5 of the Know-how research is open;
+ *   override it here). Null: the turn's personality, as a chat turn.
+ */
+async function readWornPersonality(
+  personUserId: string,
+  workspaceId: string | null,
+  wearer: { agentUserId: string } | null
+): Promise<{
+  personality: { slug: string; name: string; skills: string[] } | null;
+  unavailable: AgentReach["unavailable"];
+}> {
+  try {
     const { resolveTurnPersonality, agentDefaultPersonality } =
       await import("../personalities/personalities.js");
     let worn: { slug: string; name: string; skills: string[] } | null;
@@ -422,20 +522,43 @@ export async function readTurnInputs(
       });
       worn = res.ok ? res.personality : null;
     }
-    return worn
-      ? { slug: worn.slug, name: worn.name, skills: worn.skills }
-      : null;
-  })().catch(() => {
-    unavailable.push("personality");
-    return null;
-  });
+    return {
+      personality: worn
+        ? { slug: worn.slug, name: worn.name, skills: worn.skills }
+        : null,
+      unavailable: [],
+    };
+  } catch {
+    return { personality: null, unavailable: ["personality"] };
+  }
+}
 
-  const [rows, spaceAlwaysSlugs, personality] = await Promise.all([
-    rowsRead,
-    briefRead,
-    personalityRead,
+/**
+ * A turn's inputs: the rows and space refs, and the personality worn.
+ *
+ * @param turnRows the rows, when the caller already reads them (one request).
+ */
+export async function readTurnInputs(
+  personUserId: string,
+  workspaceId: string | null,
+  wearer: { agentUserId: string } | null = null,
+  turnRows?: ReturnType<typeof readTurnRows>
+): Promise<{
+  rows: ReachRow[];
+  spaceAlwaysSlugs: string[];
+  personality: { slug: string; name: string; skills: string[] } | null;
+  unavailable: AgentReach["unavailable"];
+}> {
+  const [turn, worn] = await Promise.all([
+    turnRows ?? readTurnRows(personUserId, workspaceId),
+    readWornPersonality(personUserId, workspaceId, wearer),
   ]);
-  return { rows, spaceAlwaysSlugs, personality, unavailable };
+  return {
+    rows: turn.rows,
+    spaceAlwaysSlugs: turn.spaceAlwaysSlugs,
+    personality: worn.personality,
+    unavailable: [...turn.unavailable, ...worn.unavailable],
+  };
 }
 
 /** What an outside agent can load: the load door's predicate, its lens. */
@@ -470,6 +593,56 @@ export async function readAgentReach(input: {
 }
 
 /**
+ * What the pod sends an agent that connects, in one space (or none): THE
+ * standing read and the served stamps. No key grant: this is what is sent to
+ * the agent, not what one of its keys may read now.
+ */
+async function readConnectsSends(
+  agent: ReachAgentRow,
+  personUserId: string,
+  workspaceId: string | null,
+  turnRows: ReturnType<typeof readTurnRows>
+): Promise<ConnectsSends | null> {
+  const [
+    { readStandingForAgent },
+    { readStandingSent, STANDING_SKILLS_NAMED },
+  ] = await Promise.all([
+    import("./standing-for-agent.js"),
+    import("./standing-delivery.js"),
+  ]);
+  const inputs = readTurnInputs(
+    personUserId,
+    workspaceId,
+    { agentUserId: agent.id },
+    turnRows
+  );
+  const [read, turn, sent] = await Promise.all([
+    readStandingForAgent({
+      agent,
+      workspaceId,
+      grant: null,
+      keyPersonUserId: personUserId,
+      readInputs: () => inputs,
+    }),
+    inputs,
+    readStandingSent(agent.id),
+  ]);
+  if (!read.served) return null;
+  const { standing } = read;
+  return {
+    rows: turn.rows,
+    version: standing.version,
+    rules: standing.rules.map((r) => r.id),
+    skipped: standing.skipped,
+    named: standing.everyTurnSkills
+      .slice(0, STANDING_SKILLS_NAMED)
+      .map((s) => s.id),
+    unavailable: standing.unavailable,
+    ...sent,
+  };
+}
+
+/**
  * One request's reads. A turn's inputs depend on the PERSON and the SPACE
  * only, never on which of that person's agents asks, so each pair is read once
  * however many agents (and, for the overview, skills) are answered from it.
@@ -487,9 +660,34 @@ export function createReachReads(viewerUserId: string) {
       return hit;
     };
   };
+  const turnRows = once((person, space) =>
+    readTurnRows(person!, space || null)
+  );
+  const sends = new Map<string, Promise<ConnectsSends | null>>();
   return {
     viewerUserId,
-    turn: once((person, space) => readTurnInputs(person!, space || null)),
+    turn: once((person, space) =>
+      readTurnInputs(person!, space || null, null, turnRows(person!, space!))
+    ),
+    /** What the standing read sends one connected agent (null: nothing). */
+    sends: (
+      agent: ReachAgentRow,
+      person: string,
+      space: string
+    ): Promise<ConnectsSends | null> => {
+      const key = `${agent.id}|${space}`;
+      let hit = sends.get(key);
+      if (!hit) {
+        hit = readConnectsSends(
+          agent,
+          person,
+          space || null,
+          turnRows(person, space)
+        );
+        sends.set(key, hit);
+      }
+      return hit;
+    },
     connects: once((person, space) => readConnectsRows(person!, space || null)),
     canReadSpace: once(async (space) => {
       const { canRead, userPrincipal } = await import("../../access/door.js");
@@ -531,6 +729,8 @@ async function computeReach(
   let reached: ReturnType<typeof reachItemsFor>;
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
+  let lastSentAt: string | undefined;
+  let sentBy: ReachSentBy | undefined;
   if (delivery === "turn") {
     const turn = await reads.turn(personUserId, workspaceId ?? "");
     unavailable = turn.unavailable;
@@ -546,11 +746,15 @@ async function computeReach(
       personality: turn.personality,
     });
   } else {
-    reached = reachItemsFor({
-      delivery,
-      rows: await reads.connects(personUserId, workspaceId ?? ""),
-      workspaceId,
-    });
+    const [rows, sends] = await Promise.all([
+      reads.connects(personUserId, workspaceId ?? ""),
+      reads.sends(agent, personUserId, workspaceId ?? ""),
+    ]);
+    // A part of the standing read that failed may hide an every-turn skill.
+    unavailable = sends?.unavailable ?? [];
+    lastSentAt = sends?.lastSentAt?.toISOString();
+    sentBy = sends?.sentBy;
+    reached = reachItemsFor({ delivery, rows, workspaceId, sends });
   }
   return {
     personUserId,
@@ -559,6 +763,8 @@ async function computeReach(
     workspaceId,
     personality,
     unavailable,
+    ...(sentBy ? { sentBy } : {}),
+    ...(lastSentAt ? { lastSentAt } : {}),
     ...reached,
   };
 }
@@ -597,6 +803,8 @@ async function readReachForAgent(input: {
     },
     workspaceId: reach.workspaceId,
     personality: reach.personality,
+    ...(reach.sentBy ? { sentBy: reach.sentBy } : {}),
+    ...(reach.lastSentAt ? { lastSentAt: reach.lastSentAt } : {}),
     skills: visible.filter((it) => it.kind === "skill"),
     rules: visible.filter((it) => it.kind === "rule"),
     hiddenPersonal: reach.items.length - visible.length,
@@ -659,6 +867,7 @@ export async function collectReach(
     agent: ReachAgentRow;
     delivery: ReachDelivery;
     items: ReachItem[];
+    lastSentAt?: string | undefined;
   }> = [];
   for (const agent of agents) {
     try {
@@ -672,6 +881,7 @@ export async function collectReach(
         agent,
         delivery: reach.delivery,
         items: namedTo(reads.viewerUserId, reach.personUserId, reach.items),
+        lastSentAt: reach.lastSentAt,
       });
     } catch {
       unread.add(agent.id);
@@ -681,7 +891,7 @@ export async function collectReach(
 
   const hits = new Map<string, ReachesNow["agents"]>();
   const turnHits = new Map<string, TurnHit[]>();
-  for (const { agent, delivery, items } of read) {
+  for (const { agent, delivery, items, lastSentAt } of read) {
     for (const hit of items) {
       if (hit.reaches === "no") continue;
       if (delivery === "turn")
@@ -696,6 +906,10 @@ export async function collectReach(
         reaches: hit.reaches,
         ...(hit.skipped ? { skipped: hit.skipped } : {}),
         ...(hit.demoted ? { demoted: true as const } : {}),
+        ...(hit.sentBy ? { sentBy: hit.sentBy } : {}),
+        ...(hit.sentBy && lastSentAt ? { lastSentAt } : {}),
+        ...(hit.editedSinceSent ? { editedSinceSent: true as const } : {}),
+        ...(hit.namedAtStart ? { namedAtStart: true as const } : {}),
         ...(hit.blockedBy
           ? { blockedBy: hit.blockedBy, factSkillId: hit.factSkillId }
           : {}),
@@ -733,6 +947,12 @@ export interface ReachesNow {
     reaches: "always" | "when-it-fits";
     skipped?: "too-long" | "no-room";
     demoted?: true;
+    /** See `ReachItem.sentBy`. */
+    sentBy?: ReachSentBy;
+    /** With `sentBy`: when standing rules were last sent to it (ISO). */
+    lastSentAt?: string;
+    editedSinceSent?: true;
+    namedAtStart?: true;
     /** A rule whose fact skill is off (see `ReachItem.blockedBy`). */
     blockedBy?: "skill-off";
     factSkillId?: string;

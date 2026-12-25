@@ -149,8 +149,15 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { advanceSessionStage } from "../advance-stage.js";
+import { moveStatus } from "../../lifecycle/move-status.js";
+import {
+  loadStartStanding,
+  renderPlaybookMethod,
+} from "../../playbooks/playbook-method.js";
 import { updateFocusSession } from "../update-session.js";
 import {
+  stageReopensSubject,
   writeGatePassStatuses,
   writeStageReachedStatus,
 } from "../stage-subject-status.js";
@@ -391,6 +398,124 @@ describe("a humanOnly reached status (founder default c)", () => {
       approver: { kind: "agent", userId: USER, agentUserId: AGENT },
     });
     expect(out).toMatchObject({ status: "proposed", value: "approved" });
+    expect(await statusOf(post)).toBe("In Draft");
+  });
+});
+
+describe("a run leaves a finished status only on a person's word", () => {
+  // The incident: a paid invoice, and the run goes on to "Chase".
+  const CHASE = [
+    { key: "publish", name: "Publish", subjectStatus: "Published" },
+    { key: "rework", name: "Rework", subjectStatus: "In Draft" },
+  ];
+  const step = async (extra: Record<string, unknown>) => {
+    const post = await seedPost("Published");
+    const run = await runOn(post, "publish", [], CHASE);
+    const out = await advanceSessionStage({
+      session: {
+        ...run,
+        currentStage: "publish",
+        projectId: null,
+        channelId: null,
+      },
+      toStage: "rework",
+      userId: USER,
+      stageWrite: "door",
+      ...extra,
+    });
+    return { out, status: await statusOf(post), runId: run.id, post };
+  };
+
+  it.each([
+    ["an agent", { agentUserId: AGENT }],
+    ["a person", {}],
+    ["the pod itself", { bySystem: {} }],
+  ])("%s advances: the run moves on, the record stays", async (_who, extra) => {
+    const { out, status } = await step(extra);
+    expect(out.changed).toBe(true);
+    expect(out.subjectStatus).toMatchObject({
+      status: "skipped",
+      reason: "subject_finished",
+      now: "Published",
+    });
+    expect(status).toBe("Published");
+  });
+
+  it("a person refused the gate: the record goes back only from where the request said it stood", async () => {
+    const said = (from: string) => ({
+      personRefused: {
+        saidReopens: { from, to: "In Draft", label: `${from} → In Draft` },
+      },
+    });
+    const covered = await step(said("Published"));
+    expect(covered.out.subjectStatus).toMatchObject({
+      status: "written",
+      value: "In Draft",
+    });
+    expect(covered.status).toBe("In Draft");
+
+    // It moved on since the request was filed, or the request did not say so.
+    for (const extra of [
+      said("Archived"),
+      { personRefused: { saidReopens: null } },
+    ]) {
+      const { out, status, runId } = await step(extra);
+      expect(out.changed).toBe(true);
+      expect(out.subjectStatus).toMatchObject({ reason: "subject_finished" });
+      expect(status).toBe("Published");
+      // The run hears why at its next kickoff.
+      expect(await loadStartStanding(runId, () => undefined)).toMatch(
+        /already Published, so it was not moved/
+      );
+    }
+  });
+
+  it("held, then the person reopens it: the next kickoff does not say it still stands there", async () => {
+    const { runId, post } = await step({
+      personRefused: { saidReopens: null },
+    });
+    const moved = await moveStatus({
+      entityId: post,
+      to: "In Draft",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(moved.status).toBe("moved");
+    const kickoff = renderPlaybookMethod({
+      standing: await loadStartStanding(runId, () => undefined),
+    });
+    expect(kickoff).toMatch(
+      /^When this run last tried to move its record \(read where it stands now/
+    );
+  });
+
+  it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
+    const post = await seedPost("Published");
+    const session = await runOn(post, "rework", [], CHASE);
+    const reopens = await stageReopensSubject({ session, stage: "rework" });
+    expect(reopens).toMatchObject({ from: "Published", to: "In Draft" });
+    expect(reopens!.label).toBe("Published → In Draft");
+    expect(await stageReopensSubject({ session, stage: "publish" })).toBeNull();
+    const pass = (personsWord?: { saidReopens: unknown }) =>
+      writeGatePassStatuses({
+        session,
+        gatedStage: "rework",
+        fromStage: "publish",
+        userId: USER,
+        ...(personsWord ? { personsWord } : {}),
+      });
+    // A check that passed is nobody's word.
+    expect((await pass()).entered).toMatchObject({
+      reason: "subject_finished",
+    });
+    // The request said nothing, or another status (finished since it was filed).
+    for (const saidReopens of [null, { ...reopens, from: "Archived" }]) {
+      expect((await pass({ saidReopens })).entered).toMatchObject({
+        reason: "subject_finished",
+      });
+    }
+    expect((await pass({ saidReopens: reopens })).entered).toMatchObject({
+      status: "written",
+    });
     expect(await statusOf(post)).toBe("In Draft");
   });
 });

@@ -2,7 +2,9 @@
  * `connectors.intakeOffers`: who can bring ONE intake type in (or, with no
  * intake, ANY of them: the "Add a source" grid), as one list — connected,
  * then installed but not connected, then installable. Each offer names every
- * intake type it brings (`intakes`), so a page can filter the one list.
+ * intake type it brings (`intakes`), so a page can filter the one list, and
+ * every record kind (`recordKinds`, from its enabled `record.<kind>` keys). A
+ * `record.<kind>` intake asks for the offers that bring that kind only.
  *
  *   installed  the caller's visible capabilities, by `tools[].metadata.sync.kinds`
  *   providers  the broker's declared integrations (`connectors.providers`)
@@ -40,6 +42,8 @@ import { createLogger } from "@synap-core/core";
 import {
   INTAKE_ARRIVALS,
   INTAKE_TYPES,
+  declaredRecordKinds,
+  recordKindOfIntakeKey,
   resolveIntakeType,
   type IntakeArrival,
   type IntakeTypeKey,
@@ -73,11 +77,16 @@ export const INTAKE_OFFER_SOURCES = [
 ] as const;
 export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
 
-/** Best first: the order of the list and of the dedup. */
+/**
+ * Best first: the order of the list and of the dedup. `not_offered` = it is
+ * installed and connects through the pod's broker, but the broker has no
+ * integration for it: a pod admin has to set it up before anyone can connect.
+ */
 export const INTAKE_OFFER_STATES = [
   "connected",
   "installed",
   "installable",
+  "not_offered",
 ] as const;
 export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
 
@@ -99,9 +108,13 @@ export interface IntakeOffer {
   name: string;
   state: IntakeOfferState;
   connect: "broker" | "vault" | "none";
+  /** Who acts when it cannot be connected yet (`not_offered`). */
+  setupBy?: "pod_admin";
   arrival: IntakeArrival;
   /** Every intake type it brings, in the closed list's order. */
   intakes: IntakeTypeKey[];
+  /** The profile slugs it brings as records (`record.<kind>` declarations). */
+  recordKinds: string[];
   /**
    * The caller's connection (its page), when the broker names it: the
    * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
@@ -152,12 +165,21 @@ function inOrder(types: Iterable<IntakeTypeKey>): IntakeTypeKey[] {
 function declaredIntakes(
   kinds: unknown,
   intake: IntakeTypeKey | null
-): { arrival: IntakeArrival; intakes: IntakeTypeKey[] } | undefined {
+):
+  | {
+      arrival: IntakeArrival;
+      intakes: IntakeTypeKey[];
+      recordKinds: string[];
+    }
+  | undefined {
   if (!kinds || typeof kinds !== "object") return undefined;
   const arrivalOf = new Map<IntakeTypeKey, IntakeArrival>();
+  const enabled: string[] = [];
   for (const [key, cfg] of Object.entries(kinds as SyncKinds)) {
     const type = resolveIntakeType(key);
-    if (!type || cfg?.enabled === false || arrivalOf.has(type)) continue;
+    if (!type || cfg?.enabled === false) continue;
+    enabled.push(key);
+    if (arrivalOf.has(type)) continue;
     arrivalOf.set(
       type,
       INTAKE_ARRIVALS.find((a) => a === cfg?.arrival) ??
@@ -167,7 +189,9 @@ function declaredIntakes(
   const intakes = inOrder(arrivalOf.keys());
   const first = intake ?? intakes[0];
   const arrival = first && arrivalOf.get(first);
-  return arrival ? { arrival, intakes } : undefined;
+  return arrival
+    ? { arrival, intakes, recordKinds: declaredRecordKinds(enabled) }
+    : undefined;
 }
 
 /** The known service a tool is, and the name a person reads. */
@@ -218,6 +242,7 @@ function offerOfCodeHost(
       connect: "broker",
       arrival: "pull",
       intakes: ["code-activity"],
+      recordKinds: [],
     },
   ];
 }
@@ -339,6 +364,7 @@ async function readInstalled(
         ...stateOf(refs),
         arrival: declared.arrival,
         intakes: declared.intakes,
+        recordKinds: declared.recordKinds,
       });
     }
     if (c.templateKey && packages.get(c.templateKey)?.state !== "connected") {
@@ -371,6 +397,9 @@ function offersOfProviders(
           ? { connectionId: p.connectionId }
           : {}),
         intakes,
+        recordKinds: declaredRecordKinds(
+          (p.syncKinds ?? []).map((k) => k.kind)
+        ),
         name: p.sourceName,
         // Offered by the pod's broker: one connect away, nothing to install.
         state: p.connected ? "connected" : "installed",
@@ -454,9 +483,33 @@ async function readCatalog(
           connect: way ? CONNECT_OF[way.kind] : "none",
           arrival: declared.arrival,
           intakes: declared.intakes,
+          recordKinds: declared.recordKinds,
         },
       ];
     });
+  });
+}
+
+/**
+ * An installed offer that connects through the broker, when the broker's
+ * integrations (a read that SUCCEEDED) do not hold its service: it cannot be
+ * connected until a pod admin sets it up, so it is `not_offered`, not a
+ * Connect that fails. The offers from the broker's own list are never marked.
+ */
+function markNotOffered(
+  offers: IntakeOffer[],
+  answer: ProvidersAnswer | null
+): IntakeOffer[] {
+  if (!answer || answer.nangoStatus === "error") return offers;
+  const held = new Set(
+    answer.providers.flatMap((p) => [p.id, normalizeServiceId(p.id)])
+  );
+  return offers.map((o) => {
+    if (o.state !== "installed" || o.connect !== "broker") return o;
+    const service = normalizeServiceId(o.key) ?? o.key;
+    return held.has(o.key) || held.has(service)
+      ? o
+      : { ...o, state: "not_offered", setupBy: "pod_admin" };
   });
 }
 
@@ -481,6 +534,9 @@ function dedupe(offers: IntakeOffer[]): IntakeOffer[] {
     kept.providerId ??= offer.providerId;
     kept.connectionId ??= offer.connectionId;
     kept.intakes = inOrder([...kept.intakes, ...offer.intakes]);
+    kept.recordKinds = [
+      ...new Set([...kept.recordKinds, ...offer.recordKinds]),
+    ];
   }
   return out.sort(
     (a, b) => rankOf(a.state) - rankOf(b.state) || a.name.localeCompare(b.name)
@@ -490,7 +546,7 @@ function dedupe(offers: IntakeOffer[]): IntakeOffer[] {
 export async function listIntakeOffers(input: {
   userId: string;
   caller: CatalogCaller;
-  /** Omitted: every intake type. */
+  /** Omitted: every intake type. `record.<kind>`: that kind's bringers only. */
   intake?: string;
   readProviders: () => Promise<ProvidersAnswer>;
   /**
@@ -502,6 +558,9 @@ export async function listIntakeOffers(input: {
   readCodeHost?: () => Promise<CodeHostAnswer>;
 }): Promise<IntakeOffersResult> {
   const intake = input.intake ? resolveIntakeType(input.intake)! : null;
+  const recordKind = input.intake
+    ? recordKindOfIntakeKey(input.intake)
+    : undefined;
   const failed = new Set<IntakeOfferSource>();
   const read = async <T>(
     source: IntakeOfferSource,
@@ -532,14 +591,17 @@ export async function listIntakeOffers(input: {
   ) {
     failed.add("providers");
   }
-  const fromCatalog = (catalog ?? []).map((offer): IntakeOffer => {
-    const here = installed?.packages.get(offer.packageSlug!);
-    return here
-      ? { ...offer, state: here.state, capabilityId: here.capabilityId }
-      : offer;
-  });
+  const fromCatalog = markNotOffered(
+    (catalog ?? []).map((offer): IntakeOffer => {
+      const here = installed?.packages.get(offer.packageSlug!);
+      return here
+        ? { ...offer, state: here.state, capabilityId: here.capabilityId }
+        : offer;
+    }),
+    providers
+  );
   const offers = dedupe([
-    ...(installed?.offers ?? []),
+    ...markNotOffered(installed?.offers ?? [], providers),
     ...(providers ? offersOfProviders(providers, intake) : []),
     // A failed read still offers GitHub, as not yet connected: `unavailable`
     // says the state could not be told.
@@ -547,7 +609,7 @@ export async function listIntakeOffers(input: {
       ? offerOfCodeHost(codeHost ?? { connected: false }, intake)
       : []),
     ...fromCatalog,
-  ]);
+  ]).filter((o) => !recordKind || o.recordKinds.includes(recordKind));
   const registry = await read("providers", () =>
     registryIdsOf(
       input.userId,

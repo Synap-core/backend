@@ -385,7 +385,7 @@ export function linkedinProviderAction(
   path: string
 ): { kind: LinkedinActionKind; accountExternalId: string } | null {
   if (method.toUpperCase() !== "POST") return null;
-  const p = path.split("?")[0]!.replace(/\/+$/, "");
+  const p = path.split("?")[0]!.replace(/(?<!\/)\/+$/, "");
   const invite = /^\/([^/]+)\/users\/me\/relation-requests$/.exec(p);
   if (invite) {
     return {

@@ -43,6 +43,7 @@ import {
 import type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplateState,
 } from "@synap-core/types/workspaces/settings";
@@ -50,6 +51,7 @@ import type {
 export type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackNotAdded,
   TemplatePackOff,
   TemplatePackOffUnreadable,
   TemplateState,
@@ -80,6 +82,7 @@ export interface TemplateStatePatch {
   declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
+  given?: TemplateState["given"] | null;
 }
 
 /** Promoted columns a reader can pass for a row whose settings lack the key. */
@@ -159,6 +162,13 @@ export function isPackOff(pack: Pick<TemplatePackEntry, "off">): boolean {
   return pack.off !== undefined;
 }
 
+const isNotAdded = (v: unknown): v is TemplatePackNotAdded =>
+  isObject(v) &&
+  typeof v.at === "string" &&
+  typeof v.by === "string" &&
+  Array.isArray(v.items) &&
+  v.items.every((i) => isObject(i) && typeof i.why === "string");
+
 function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: TemplatePackEntry[] = [];
@@ -172,7 +182,24 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       ...(str(e.firstInstall) ? { firstInstall: str(e.firstInstall)! } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
       ...(e.started === true ? { started: true as const } : {}),
+      ...(isNotAdded(e.notAdded) ? { notAdded: e.notAdded } : {}),
     });
+  }
+  return out;
+}
+
+function parseGiven(v: unknown): TemplateState["given"] {
+  if (!isObject(v)) return undefined;
+  const out: NonNullable<TemplateState["given"]> = {};
+  for (const [slug, e] of Object.entries(v)) {
+    if (!isObject(e) || !str(e.version)) continue;
+    out[slug] = {
+      version: str(e.version)!,
+      ...(e.catalog === null || str(e.catalog)
+        ? { catalog: str(e.catalog) ?? null }
+        : {}),
+      ...(e.newer === true ? { newer: true as const } : {}),
+    };
   }
   return out;
 }
@@ -217,6 +244,8 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)
     out.heldForDataChangesUnreadable = true;
+  const given = parseGiven(t.given);
+  if (given) out.given = given;
   return out;
 }
 
@@ -322,6 +351,11 @@ export function mergeTemplateState(
     else next[key] = value;
   }
   const out = next as unknown as TemplateState;
+  // A version is the version OF a template: a space that takes another one has
+  // none of it until an apply earns it. One whose template was not named keeps
+  // it: only its name was missing.
+  if (base.slug && out.slug !== base.slug && patch.version === undefined)
+    out.version = null;
   if (out.state !== "failed") {
     delete out.failedLayer;
     delete out.failedStep;
@@ -361,11 +395,17 @@ export function withPack(
     version?: string | null;
     started?: boolean;
     firstInstall?: string;
+    /** What this apply could not add; `null` or a version earned clears it. */
+    notAdded?: TemplatePackNotAdded | null;
   },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
   const existing = list.find((p) => p.slug === pack.slug);
+  const notAdded =
+    pack.notAdded === undefined && !pack.version
+      ? existing?.notAdded
+      : pack.notAdded;
   const entry: TemplatePackEntry = {
     slug: pack.slug,
     version:
@@ -386,6 +426,7 @@ export function withPack(
     (pack.version === undefined && existing?.started === true))
       ? { started: true as const }
       : {}),
+    ...(notAdded ? { notAdded } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -406,7 +447,8 @@ export const TEMPLATE_STATE_MIRROR_KEYS = [
  * `null`-valued `failedStep*` / `templateApply` are today's "cleared"
  * convention; the keys in `remove` are dropped from the blob. `packageSlug`
  * is written only when the state has one (identity is never erased here).
- * A pack's `off` is NOT mirrored: `template.packs` is its only home.
+ * A pack's `off` and `notAdded` are NOT mirrored: `template.packs` is their
+ * only home (the mirror is served to every member).
  */
 export function legacyMirror(t: TemplateState): {
   set: Partial<WorkspaceSettings>;

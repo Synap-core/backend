@@ -34,15 +34,10 @@ import {
   eq,
   workspaces,
   nextWorkspaceCapabilities,
-  reconcileWorkspaceFromDefinition,
   templateLinkKey,
   templateLinkWords,
-  type WorkspaceDefinitionInput,
   type WorkspaceSettings,
-  leaveOutDeletedTypes,
-  withoutAutomationsOn,
 } from "@synap/database";
-import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import {
@@ -57,18 +52,17 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
-import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
-import {
-  readTemplateItems,
-  templateLayersFor,
-} from "../template-apply/template-items.js";
 import {
   BASE_DEFAULTS_SLUG,
   readBaseDefaultsChanges,
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { layerTwoLines } from "./layer-two-lines.js";
-import { templateWords } from "./space-update-preview-rows.js";
+import { readUpdateEnginePass } from "./update-engine-pass.js";
+import {
+  heldForAdminLines,
+  templateWords,
+} from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -229,6 +223,10 @@ export async function previewSpaceTemplateUpdate(input: {
   targetVersion: string;
   /** The filed body: what layer 2 applies when the catalog resolves nothing. */
   body: Record<string, unknown>;
+  /** Read for the space's owner, who writes in this space alone. */
+  withinSpace?: boolean;
+  /** It is kept, and others read it: no words of another space. */
+  anyReader?: true;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
@@ -237,50 +235,8 @@ export async function previewSpaceTemplateUpdate(input: {
   try {
     if (input.slug === BASE_DEFAULTS_SLUG)
       return { ...head, changes: await baseDefaultsChanges(input) };
-    const layers = await templateLayersFor(input);
-    const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
-    const layerTwo = layers.layerTwo as unknown as {
-      automations?: DeclaredAutomation[];
-      playbooks?: Array<{ name: string } & Record<string, unknown>>;
-    };
-    const items = await readTemplateItems({
-      workspaceId: input.workspaceId,
-      packageSlug: input.slug,
-      definition: layerOne,
-      playbooks: layerTwo.playbooks,
-      capabilities: layers.layerTwo.capabilities,
-      automations: layerTwo.automations,
-      rules: layers.layerTwo.rules,
-      removedItems: layers.layerTwo.removedItems,
-      userId: input.userId,
-    });
-    // As the apply: an item that waits in another template is not made here.
-    // Nor is one that follows a type deleted on this pod.
-    const { types } = await leaveOutDeletedTypes(db, {
-      definition: layerOne,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-    });
-    const elsewhere = withoutItemsElsewhere(layerTwo, items.moves);
-    const applied = {
-      ...elsewhere,
-      ...(elsewhere.automations
-        ? {
-            automations: withoutAutomationsOn(elsewhere.automations, types)
-              .kept,
-          }
-        : {}),
-    };
-    const report = await reconcileWorkspaceFromDefinition({
-      validateFlow: unfilteredAiFanoutError,
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      definition: withoutItemsElsewhere(layerOne, items.moves),
-      movedViewsChecked: true,
-      installedByPackage: input.slug,
-      accepted: "update",
-      dryRun: true,
-    });
+    const { layers, layerOne, items, applied, report } =
+      await readUpdateEnginePass(input);
     const [ws] = await db
       .select({ settings: workspaces.settings })
       .from(workspaces)
@@ -359,7 +315,13 @@ export async function previewSpaceTemplateUpdate(input: {
         input.targetVersion
       )),
     };
-    return { ...head, changes };
+    return {
+      ...head,
+      changes,
+      ...(input.withinSpace
+        ? { forAdmin: heldForAdminLines(report.heldForAdmin, layerOne) }
+        : {}),
+    };
   } catch (err) {
     return {
       ...head,

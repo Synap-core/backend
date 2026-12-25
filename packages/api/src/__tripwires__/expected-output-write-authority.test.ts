@@ -79,6 +79,7 @@ const STORED: Required<
   attestedAt: "2026-09-01T12:00:00.000Z",
   retiredAt: "2026-09-01T13:00:00.000Z",
   retiredReason: "session_cancelled",
+  askVersion: 7,
   keptOwedAt: "2026-09-01T13:30:00.000Z",
   laterUntil: "2026-09-01T14:30:00.000Z",
   answerPickedUpAt: "2026-09-01T15:00:00.000Z",
@@ -162,6 +163,7 @@ const FORGED: typeof STORED = {
   attestedAt: "2026-09-08T12:00:00.000Z",
   retiredAt: "2026-09-08T13:00:00.000Z",
   retiredReason: "session_cancelled",
+  askVersion: 1,
   keptOwedAt: "2026-09-08T13:30:00.000Z",
   laterUntil: "2026-09-08T14:30:00.000Z",
   // An agent telling the person it read an answer it never read.
@@ -263,6 +265,14 @@ describe("tripwire: expected-output write authority", () => {
     for (const field of SERVER_STAMPED_OUTPUT_FIELDS) {
       const stored = storedSlot();
       delete stored[field];
+      // A patch naming its OWN key over a WITHDRAWN slot of the same label is a
+      // new slot, not a stamp on the withdrawn record (`storedTwins`, finding
+      // 45163b76): the key forgery is judged against a slot still in play, the
+      // withdrawn case has its own test below.
+      if (field === "key") {
+        delete stored.retiredAt;
+        delete stored.retiredReason;
+      }
       const patch = {
         kind: "doc",
         label: LABEL,
@@ -273,6 +283,20 @@ describe("tripwire: expected-output write authority", () => {
         `${field} was stampable by a client patch`
       ).toThrow(/server-stamped/i);
     }
+  });
+
+  it("a key proposed over a WITHDRAWN slot of the same label is a new slot, never a stamp on the record", () => {
+    const stored = storedSlot();
+    delete stored.key;
+    const merged = mergeExpectedOutputs(
+      [stored],
+      [{ kind: "doc", label: LABEL, key: "fresh-key" } as ExpectedOutput]
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.key).toBe("fresh-key");
+    // Nothing of the withdrawn record rides onto the new slot.
+    expect(merged[0]!.retiredAt).toBeUndefined();
+    expect(merged[0]!.status ?? "pending").toBe("pending");
   });
 
   it("REFUSES every server-stamped field a patch tries to OVERWRITE", () => {
@@ -293,8 +317,14 @@ describe("tripwire: expected-output write authority", () => {
         label: LABEL,
         [field]: FORGED[field],
       } as ExpectedOutput;
+      // As in the stamp case: a key is forged over a slot still in play.
+      const stored = storedSlot();
+      if (field === "key") {
+        delete stored.retiredAt;
+        delete stored.retiredReason;
+      }
       expect(
-        () => mergeExpectedOutputs([storedSlot()], [patch]),
+        () => mergeExpectedOutputs([stored], [patch]),
         `${field} was overwritable by a client patch`
       ).toThrow(/server-stamped/i);
     }

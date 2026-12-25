@@ -34,6 +34,7 @@
  * answers a client.
  */
 
+import { keptRequest } from "../../services/template-apply/other-space-words.js";
 import type { ProposalFailureMeta } from "./failure-classification.js";
 
 /** Failure fields that MAY be projected to a user. */
@@ -102,11 +103,11 @@ export interface ProposalFailureSiblings {
   materializationError?: string;
   /**
    * `runMaterializationUnderReceipt` — what a graph that stopped part-way DID
-   * land, plus `failedOp` / `notRun` / `skipped`. Written through a spread,
+   * land, plus `failedOp` / `notRun` / `skipped` / `receipt`. Written through a spread,
    * so the derived scan in `failure-sibling-redaction.test.ts` cannot see it:
    * classified here by decision. Its error-shaped strings are the safe
    * classified sentence (`failedOp.reason`) and `skipped[].reason`, redacted
-   * when the record is built (`buildStoppedRunRecord`).
+   * when the record is built (`settleOps`); `receipt[].reason` repeats those.
    */
   materialized?: unknown;
   /** `apply-approval` — the all-or-none composite plan report. */
@@ -158,7 +159,9 @@ void _siblingsClassified;
  * common case (no failure at all), so a page of 50 proposals allocates nothing.
  * Never mutates its input.
  */
-export function projectProposalDataForViewer<T>(data: T): T {
+export function projectProposalDataForViewer<T>(stored: T): T {
+  // Nor a text kept with the words of another space.
+  const data = keptRequest(stored);
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const record = data as Record<string, unknown>;
   const failure = record.failure;

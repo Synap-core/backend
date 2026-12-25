@@ -32,6 +32,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_a: string, _b: string, run: () => unknown) =>
+      run(),
   };
 });
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
@@ -73,6 +75,24 @@ vi.mock("../../connectors/index.js", async (importOriginal) => ({
     },
   }),
 }));
+// The owe is real; its delivery writes the log row, as the outbox does.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async (owed: Array<{ id: string }>) => {
+    for (const { id } of owed) {
+      await h.client!.query(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, metadata, user_id, source)
+         select id, created_at, type, payload->>'subjectId', payload->>'subjectType', payload->'data', '{}'::jsonb, user_id, 'system' from event_outbox where id = $1`,
+        [id]
+      );
+      await h.client!.query(
+        `update event_outbox set emitted_at = now() where id = $1`,
+        [id]
+      );
+    }
+    return owed.length;
+  },
+}));
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: async () => ({ id: randomUUID() }),
 }));
@@ -83,6 +103,7 @@ vi.mock("../../utils/domain-mutation.js", () => ({
 import { and, db, eq } from "@synap/database";
 import { skills } from "@synap/database/schema";
 import type { Context } from "../../types/context.js";
+import { skillsRouter } from "../../routers/skills.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   givenAutomationKey,
@@ -129,7 +150,7 @@ beforeEach(async () => {
   h.sent = [];
   h.more = {};
   await h.client!.exec(
-    `delete from space_access; delete from links; delete from skills; delete from secrets; delete from tools; delete from mcp_servers; delete from capabilities; delete from cp_catalog_cache; delete from workspace_members; delete from workspaces; delete from users;`
+    `delete from events; delete from event_outbox; delete from space_access; delete from links; delete from skills; delete from secrets; delete from tools; delete from mcp_servers; delete from capabilities; delete from cp_catalog_cache; delete from workspace_members; delete from workspaces; delete from users;`
   );
   for (const [id, name] of [
     [ANN, "Ann"],
@@ -217,6 +238,8 @@ const update = async (acceptItems: string[], userId = ANN) =>
     expectedVersion: (await getPackageUpdatePlan("mail")).latestVersion!,
     choices: {},
     acceptItems,
+    // Every box of the page was on it.
+    shownItems: (await getPackageUpdatePlan("mail")).choices!.map((c) => c.id),
   });
 const run = (userId: string, workspaceId: string, skillId = SEND) =>
   executeCapability({ skillId, userId, workspaceId, parameters: {} });
@@ -260,7 +283,7 @@ describe('the tick "can be used in every space"', () => {
       (await getPackageUpdatePlan("mail")).choices!.find((c) => c.id === id)
     ).toMatchObject({
       suggested: false,
-      note: "Every space on this pod can then use it, with its tools and connection. This can't be undone here yet.",
+      note: "Every space on this pod can then use it, with its tools and connection. You can undo this on the skill's page, unless its capability gets new parts or another space builds on it first.",
     });
   });
 
@@ -336,6 +359,76 @@ describe('the tick "can be used in every space"', () => {
 
   it("somebody who does not own the space: refused before anything is written", async () => {
     expect(await refused("send_mail", BOB)).toContain("a space you don't own");
+  });
+
+  describe("a skill shared with a space asks for the right on that space", () => {
+    const share = (skill: string, space: string) =>
+      q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('skill',$1,$2) on conflict do nothing`,
+        [skill, space]
+      );
+    const bobOwnsSecond = () =>
+      q(
+        `update workspace_members set role = 'owner' where user_id = $1 and workspace_id = $2`,
+        [BOB, SECOND]
+      );
+    const isOpen = async (id: string) =>
+      (
+        await q<{ scope: string }>(`select scope from skills where id = $1`, [
+          id,
+        ])
+      )[0]!.scope === "pod";
+    const offered = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId }))
+        .choices!.filter((c) => c.id.endsWith(":scope:pod"))
+        .map((c) => (c.id.includes(READ) ? "read" : "send"));
+
+    it("also once another skill of its capability is open to all", async () => {
+      await update([await box("send_mail")]);
+      // It has no space of its own now, only the share with Ann's.
+      await bobOwnsSecond();
+      expect(await offered(BOB)).toEqual([]);
+      await expect(update([await box("read_mail")], BOB)).rejects.toThrow(
+        "a space you don't own"
+      );
+      expect(await isOpen(READ)).toBe(false);
+      expect(await sees(BOB, SECOND, READ)).toBe(false);
+
+      expect(await offered(ANN)).toEqual(["read"]);
+      await update([await box("read_mail")]);
+      expect(await isOpen(READ)).toBe(true);
+    });
+
+    it("on every one of them, not on one", async () => {
+      await update([await box("send_mail")]);
+      await bobOwnsSecond();
+      await share(READ, SECOND);
+      await expect(update([await box("read_mail")], BOB)).rejects.toThrow(
+        "a space you don't own"
+      );
+      await q(`delete from space_access where workspace_id = $1`, [HOME]);
+      expect(await offered(BOB)).toEqual(["read"]);
+      await update([await box("read_mail")], BOB);
+      expect(await isOpen(READ)).toBe(true);
+    });
+
+    it("for one still in its own space too, and nothing of the pair is opened", async () => {
+      await share(READ, SECOND);
+      await q(
+        `update workspace_members set role = 'editor' where user_id = $1 and workspace_id = $2`,
+        [ANN, SECOND]
+      );
+      expect(await offered(ANN)).toEqual(["send"]);
+      await expect(
+        update([await box("send_mail"), await box("read_mail")])
+      ).rejects.toThrow("a space you don't own");
+      expect(h.reconciled).toBe(0);
+      expect(await homes()).toEqual(ALL(HOME));
+      // The other one is hers alone to open.
+      await update([await box("send_mail")]);
+      expect(await isOpen(SEND)).toBe(true);
+      expect(await isOpen(READ)).toBe(false);
+    });
   });
 
   it("another person's own skill is never opened for them", async () => {
@@ -418,6 +511,13 @@ describe('the tick "can be used in every space"', () => {
       BOB,
       SEND,
     ]);
+    // To everyone in its space: his to give, though he does not own the space.
+    h.more = {
+      skills: [
+        { name: "send_mail", scope: "workspace" },
+        { name: "read_mail", scope: "pod" },
+      ],
+    };
     const boxes = async (userId: string) =>
       (await getPackageUpdatePlan("mail", { userId })).choices!.map(
         (c) => c.label
@@ -443,7 +543,7 @@ describe('the tick "can be used in every space"', () => {
             templateKey: "mail",
             definition: {
               key: "mail",
-              skills: [{ name: "send_mail", scope: "pod" }],
+              skills: [{ name: "send_mail", scope: "workspace" }],
             },
           },
         ],
@@ -458,6 +558,27 @@ describe('the tick "can be used in every space"', () => {
     };
     expect((await asked(BOB)).boxes).toEqual([line]);
     expect(await asked(ANN)).toEqual({ boxes: [], waits: [] });
+  });
+
+  it("a box nobody could get through is not shown; one they can clear the way for is", async () => {
+    const opens = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.filter((c) =>
+        c.id.endsWith(":scope:pod")
+      ).length;
+    // Bob does not own the space the skills live in.
+    expect(await opens(BOB)).toBe(0);
+    expect(await opens(ANN)).toBe(2);
+    // Another tool of that name: renamed, it can be opened.
+    const twin = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+      [twin, ANN]
+    );
+    expect(await opens(ANN)).toBe(2);
+    await q(`delete from tools where id = $1`, [twin]);
+    // A capability with a playbook stays in its space, whoever asks.
+    await link("playbook", randomUUID(), "member_of", "capability", CAP);
+    expect(await opens(ANN)).toBe(0);
   });
 
   it("a tool of that name is in every space already: said, and nothing moves", async () => {
@@ -590,5 +711,216 @@ describe('the tick "can be used in every space"', () => {
   it("a capability with playbooks stays in its space", async () => {
     await link("playbook", randomUUID(), "member_of", "capability", CAP);
     expect(await refused()).toContain("belong to one space");
+  });
+
+  describe("undone", () => {
+    const as = (userId: string, more: object = {}) =>
+      skillsRouter.createCaller({ ...ctx(userId), ...more } as never);
+    /** Where everything is, and who has it. */
+    const everything = async () => ({
+      rows: await q(
+        `select id::text, workspace_id::text as home, null as scope, metadata -> 'automationsGiven' as given from capabilities
+         union all select id::text, workspace_id::text, null, null from tools
+         union all select id::text, workspace_id::text, null, null from mcp_servers
+         union all select id::text, workspace_id::text, null, null from secrets
+         union all select id::text, workspace_id::text, scope::text, null from skills
+         order by 1`
+      ),
+      shares: await q(
+        `select object_id::text, workspace_id::text from space_access order by 1, 2`
+      ),
+    });
+    const refusedUndo = async (
+      what: RegExp,
+      by = as(ANN),
+      skillId = SEND
+    ): Promise<void> => {
+      const before = await everything();
+      await expect(by.undoOpening({ id: skillId })).rejects.toThrow(what);
+      expect(await everything()).toEqual(before);
+    };
+
+    it.each(["workspace", "user"])(
+      "a skill of scope %s: everything is back where it was, and can be opened again",
+      async (scope) => {
+        await q(`update skills set scope = $1 where id = $2`, [scope, SEND]);
+        await q(
+          `update capabilities set metadata = metadata || '{"automationsGiven":{"Weekly":"given"}}'::jsonb where id = $1`,
+          [CAP]
+        );
+        await q(
+          `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Mail','http','{"sourceCapability":"mail"}'::jsonb)`,
+          [randomUUID(), HOME]
+        );
+        const before = await everything();
+        await update([await box("send_mail")]);
+        expect(await everything()).not.toEqual(before);
+        await as(ANN).undoOpening({ id: SEND });
+        expect(await everything()).toEqual(before);
+        await cannotRun(BOB, SECOND);
+        expect(await run(ANN, HOME)).toMatchObject(RAN);
+
+        expect(await as(ANN).opening({ id: SEND })).toBeNull();
+        await refusedUndo(/no opening of this skill/);
+        await update([await box("send_mail")]);
+        expect(await homes()).toEqual(ALL(null));
+      }
+    );
+
+    it("a share the skill beside it had before stays", async () => {
+      await q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('skill',$1,$2)`,
+        [READ, HOME]
+      );
+      const before = await everything();
+      await update([await box("send_mail")]);
+      await as(ANN).undoOpening({ id: SEND });
+      expect(await everything()).toEqual(before);
+    });
+
+    it("the page says who, when and from where; a space is named only to its members", async () => {
+      expect(await as(ANN).opening({ id: SEND })).toBeNull();
+      await update([await box("send_mail")]);
+      const said = {
+        skillName: "send_mail",
+        by: { id: ANN, name: "Ann" },
+        at: expect.any(Date),
+        own: false,
+      };
+      expect(await as(ANN).opening({ id: SEND })).toEqual({
+        ...said,
+        spaces: [{ id: HOME, name: "S" }],
+        privateSpaces: 0,
+        mayUndo: true,
+      });
+      expect(await as(BOB).opening({ id: SEND })).toBeNull();
+      // Bob runs the pod, and is not in Ann's space.
+      const pod = randomUUID();
+      await q(
+        `insert into workspaces (id, name, system_slug, owner_id) values ($1,'Pod Admin','pod-admin',$2)`,
+        [pod, BOB]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+        [randomUUID(), pod, BOB]
+      );
+      expect(await as(BOB).opening({ id: SEND })).toEqual({
+        ...said,
+        spaces: [],
+        privateSpaces: 1,
+        mayUndo: false,
+      });
+      await refusedUndo(/could open this skill/, as(BOB));
+    });
+
+    it("an agent, a key, or somebody who does not own the space: refused", async () => {
+      await update([await box("send_mail")]);
+      await refusedUndo(
+        /signed-in person/,
+        as(ANN, { agentUserId: randomUUID() })
+      );
+      await refusedUndo(/signed-in person/, as(ANN, { keyType: "user_pat" }));
+      await refusedUndo(/could open this skill/, as(BOB));
+    });
+
+    it("the skill beside it opened since: that one is undone first", async () => {
+      const before = await everything();
+      await update([await box("send_mail")]);
+      await update([await box("read_mail")]);
+      await refusedUndo(/"read_mail".*Undo that first/);
+      await as(ANN).undoOpening({ id: READ });
+      expect(await sees(BOB, SECOND, READ)).toBe(false);
+      expect(await sees(ANN, HOME, READ)).toBe(true);
+      await as(ANN).undoOpening({ id: SEND });
+      expect(await everything()).toEqual(before);
+    });
+
+    it("a tool server and a key that came since go back with it; what the whole pod had stays", async () => {
+      const server = randomUUID();
+      const [oldKey, newKey] = [randomUUID(), randomUUID()];
+      const key = (id: string) =>
+        q(
+          `insert into secrets (id, user_id, workspace_id, name, capability_id, is_pod_wide, encrypted_data, iv, auth_tag) values ($1,$2,null,'K',$3,false,'x','x','x')`,
+          [id, BOB, CAP]
+        );
+      await key(oldKey);
+      await update([await box("send_mail")]);
+      await key(newKey);
+      await q(
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,null,'late','Late','http','{"sourceCapability":"mail"}'::jsonb)`,
+        [server]
+      );
+      await as(ANN).undoOpening({ id: SEND });
+      const at = async (table: string, id: string) =>
+        (await q(`select workspace_id from ${table} where id = $1`, [id]))[0]!
+          .workspace_id;
+      expect(await at("mcp_servers", server)).toBe(HOME);
+      expect(await at("secrets", newKey)).toBe(HOME);
+      expect(await at("secrets", oldKey)).toBeNull();
+    });
+
+    it.each([
+      [
+        "a capability",
+        `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Second mail',$2,$3,'mail','{}'::jsonb)`,
+        "Second mail",
+      ],
+      [
+        "a tool",
+        `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
+        "mail",
+      ],
+      [
+        "a skill",
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status) values ($1,'read_mail','declarative','workspace',$2,$3,true,'active')`,
+        "read_mail",
+      ],
+      [
+        "a tool server",
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Theirs','http',jsonb_build_object('by', $3::text))`,
+        "Theirs",
+      ],
+    ])(
+      "its space has %s of that name now: both stay, and it is said",
+      async (_what, insert, name) => {
+        await q(
+          `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Mail','http','{"sourceCapability":"mail"}'::jsonb)`,
+          [randomUUID(), HOME]
+        );
+        await update([await box("send_mail")]);
+        await q(insert, [randomUUID(), HOME, ANN]);
+        await refusedUndo(new RegExp(`has another "${name}" now`));
+      }
+    );
+
+    it("who opened it and has the right no more cannot undo it", async () => {
+      await update([await box("send_mail")]);
+      await update([await box("read_mail")]);
+      await q(
+        `update workspace_members set role = 'editor' where user_id = $1 and workspace_id = $2`,
+        [ANN, HOME]
+      );
+      for (const id of [READ, SEND])
+        await refusedUndo(/could open this skill/, as(ANN), id);
+      expect(await as(ANN).opening({ id: READ })).toBeNull();
+    });
+
+    it("what came since would be left behind or cut off: refused, saying so", async () => {
+      await update([await box("send_mail")]);
+      const other = randomUUID();
+      await q(
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status) values ($1,'answer','declarative','workspace',$2,$3,true,'active')`,
+        [other, SECOND, BOB]
+      );
+      await link("skill", other, "requires", "tool", TOOL);
+      await refusedUndo(/another space uses its tools/);
+      await link("skill", other, "member_of", "capability", CAP);
+      await refusedUndo(/got new parts/);
+      await q(`update tools set workspace_id = $1 where id = $2`, [
+        SECOND,
+        TOOL,
+      ]);
+      await refusedUndo(/"mail" was moved since/);
+    });
   });
 });

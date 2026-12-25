@@ -139,8 +139,8 @@ export interface NotificationDef {
    * This is not `groupBy`. `groupBy` is DISPLAY collapsing — N rows exist and
    * the bell stacks them, which is fine for a bell and wrong for a phone: N
    * rows means N pushes. A type that can be emitted repeatedly for the same
-   * subject (a second criterion escalating in the same session, a redelivered
-   * close event) needs the row itself not to be written a second time.
+   * subject (a session that stops, then closes, on the same unmet criterion; a
+   * redelivered close event) needs the row itself not to be written a second time.
    *
    * Opt-IN on purpose. Applying a window to every type would silently swallow
    * `proposal.created`, which groups by AGENT and legitimately fires once per
@@ -194,6 +194,11 @@ export interface NotificationDef {
    */
   needsYou?: NotificationNeedsYouRole;
   /**
+   * Its producer closes it (`actioned`) once the person answered: until then
+   * needs-you keeps it, read or cleared from the bell.
+   */
+  staysUntilAnswered?: true;
+  /**
    * How unread rows of this type FOLD into one needs-you row. Omit ⇒ per
    * target (`(type, source)`, `foldNotifications`). `"groupKey"` ⇒ per the
    * producer's collapse key: the same agent failing on run after run is ONE
@@ -227,9 +232,9 @@ export type NotificationNeedsYouRole =
  * session per six hours.
  *
  * Six hours, not "forever": a redelivered event, a retried evaluation pass, and
- * a second criterion escalating in the same run all land inside one working
+ * a second ask in the same run all land inside one working
  * block and are one piece of news ("this session needs you"). A session that
- * escalates again TOMORROW is genuinely news again, and a permanent key would
+ * asks again TOMORROW is genuinely news again, and a permanent key would
  * silence it forever with nothing to say so. Six hours is the smallest window
  * that covers a working block without making that claim.
  */
@@ -1447,38 +1452,19 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    type: "system.capability_update_available",
-    category: "system",
-    needsYou: "item",
-    label: "Capability Updates Available",
-    icon: "package",
-    priority: "normal",
-    // `count` + `names` come from the boot reconcile report (the caller). One
-    // grouped bell item — never one-per-drifted-capability.
-    titleTemplate: "{{count}} capability updates available",
-    bodyTemplate: "Updated templates are ready to apply: {{names}}",
-    defaultChannels: ["in_app"],
-    ttl: 0,
-    actions: [
-      {
-        id: "review",
-        label: "Review",
-        variant: "primary",
-        // Apply lives on the capabilities surface (tRPC applyUpdates), not here.
-        handler: { type: "navigate", app: "capabilities" },
-      },
-    ],
-  },
-  {
-    // Updates of spaces wait for the people who can apply them, the pod's
-    // admins (`services/package-updates/space-update-notices.ts`): ONE open
-    // notice per admin for the whole pod, refreshed while unread, dismissed
-    // once nothing waits. A heads-up, not a headline ask: nothing is blocked.
+    // An update of a space waits, said to whoever can accept it
+    // (`services/package-updates/space-update-notices.ts`): ONE open notice
+    // per admin for the whole pod, and one per space to its owner where no
+    // admin can. Refreshed while unread, dismissed once nothing waits. A
+    // heads-up, not a headline ask: nothing is blocked.
     type: "space.update_waiting",
     category: "system",
     label: "Space updates waiting",
     icon: "package",
     priority: "normal",
+    // It waits for the person's yes or no, so it stays in Needs you until then.
+    needsYou: "item",
+    staysUntilAnswered: true,
     titleTemplate: "{{title}}",
     bodyTemplate: "{{body}}",
     dedupeWindowMs: 60 * 60 * 1000,
@@ -2161,15 +2147,11 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
-     * An agent spent its allowed automatic attempts on a REQUIRED criterion and
-     * still could not pass it, and the session was evaluated
-     * (`evaluate_session`, founder decision E3), so the grade is now the
-     * founder's to make.
-     *
-     * Producer: `escalateFailingCriteria` (`evaluations/record.ts`), in the
-     * same branch that files the owed slots — so the slot in the needs-you
-     * tray and the notification can never disagree about whether an
-     * escalation happened.
+     * NO PRODUCER since 25 Dec 2026 (decision 472bad3b: a failed check stays
+     * with the agent; `PRODUCERLESS_NOTIFICATION_TYPES`). Kept so the rows
+     * already written still render. It said: an agent spent its allowed
+     * automatic attempts on a REQUIRED criterion and still could not pass it,
+     * so the grade was the founder's to make.
      *
      * Category `ai`, not `governance`: nothing is being APPROVED here. The
      * governance category is the proposal lane (approve/reject an AI's write);
@@ -2265,8 +2247,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     /**
      * A session closed with required criteria still unmet. Producer: the
      * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
-     * effect), on the session's move into closed or failed; its words are
-     * `session-criteria-unmet-notice.ts`.
+     * effect), on the session's move into closed or failed, and into stale
+     * when a check the AI failed twice is what is left (decision 472bad3b);
+     * its words are `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an
@@ -2286,9 +2269,12 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Closed with criteria unmet",
     icon: "flag",
     priority: "normal",
-    titleTemplate: "Closed and flagged: {{sessionTitle}}",
+    // ICU: `status` picks the title's word, `stale` = it stopped, not closed.
+    messageSyntax: "icu",
+    titleTemplate:
+      "{status, select, stale {Stopped and flagged} other {Closed and flagged}}: {sessionTitle}",
     bodyTemplate:
-      "{{statusLabel}} with {{unmetSummary}} — open the session to decide what to do.",
+      "{statusLabel} with {unmetSummary} — open the session to decide what to do.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",
@@ -2338,6 +2324,10 @@ export function needsYouFoldBy(type: string | undefined): "groupKey" | null {
   if (!type) return null;
   return NOTIFICATION_REGISTRY_MAP.get(type)?.foldBy ?? null;
 }
+
+/** The types needs-you keeps after they are read (`staysUntilAnswered`). */
+export const staysUntilAnsweredTypes = (): string[] =>
+  NOTIFICATION_REGISTRY.filter((d) => d.staysUntilAnswered).map((d) => d.type);
 
 /**
  * The needs-you role of a notification type — its registry row's `needsYou`,

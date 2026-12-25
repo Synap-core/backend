@@ -20,6 +20,7 @@ import {
   NEEDS_YOU_ACTION_RULES,
   NOTIFICATION_DOOR_RULES,
   SIGNAL_KINDS,
+  signalFromNotification,
   unionNeedsYou,
   type SignalKind,
 } from "../needs-you-union.js";
@@ -154,6 +155,32 @@ describe("needs-you: no card without an action", () => {
       if (typeof rule !== "object") continue;
       if ("door" in rule) expect(isNeedsYouDoor(rule.door)).toBe(true);
       if ("status" in rule) expect(rule.status.length).toBeGreaterThan(20);
+    }
+  });
+
+  it("a row about no object opens the page its own link names, in this pod only", () => {
+    const row = (workspaceUrl: string | null) =>
+      signalFromNotification({
+        id: "n1",
+        type: "space.update_waiting",
+        title: "3 spaces have an update waiting",
+        category: "system",
+        sourceType: "pod",
+        sourceId: null,
+        createdAt: new Date(),
+        workspaceUrl,
+      });
+    const own = row("https://pod.example/open/update/crm?space=s1");
+    expect(own.link).toBe("/open/update/crm?space=s1");
+    expect(own.action).toMatchObject({ kind: "door", door: "link:open" });
+    for (const other of [
+      null,
+      "https://pod.example/login",
+      "javascript:alert(1)",
+      "https://pod.example/open/../login",
+    ]) {
+      expect(row(other).link).toBeUndefined();
+      expect(row(other).action ?? null).toBeNull();
     }
   });
 

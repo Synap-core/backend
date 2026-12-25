@@ -72,7 +72,10 @@ import {
   entityExternalLinks,
   connectionSyncState,
 } from "@synap/database/schema";
-import { reconcileLiveConnections } from "../capability-nango-sync.js";
+import {
+  reconcileLiveConnections,
+  resolveRowSyncProvider,
+} from "../capability-nango-sync.js";
 
 /** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
 function ddlFor(table: PgTable): string {
@@ -130,6 +133,34 @@ async function seedGoogleCapability(client: PGlite): Promise<string> {
     [randomUUID(), toolId, capabilityId]
   );
   return capabilityId;
+}
+
+/**
+ * A tool with a way to connect: the ANCHOR is named for the provider and holds
+ * the `member_of` link (and the sync config); the credentialRef sits on a METHOD
+ * row (`method_of` = the anchor, name `<tool>:<key>`).
+ */
+async function seedMethodCapability(
+  client: PGlite,
+  provider = "spotify"
+): Promise<{ capabilityId: string; anchorId: string }> {
+  const anchorId = randomUUID();
+  const capabilityId = randomUUID();
+  await client.query(`insert into tools (id, name) values ($1, $2)`, [
+    anchorId,
+    provider,
+  ]);
+  await client.query(
+    `insert into tools (id, name, credential_ref, method_of, auth_method)
+     values ($1, $2, $3, $4, 'synap_app')`,
+    [randomUUID(), `${provider}:synap_app`, `nango://${provider}`, anchorId]
+  );
+  await client.query(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type)
+     values ($1, 'tool', $2, 'capability', $3, 'member_of')`,
+    [randomUUID(), anchorId, capabilityId]
+  );
+  return { capabilityId, anchorId };
 }
 
 const live = (connectionId: string, provider = "google") => ({
@@ -199,6 +230,68 @@ describe("reconcileLiveConnections — a client refetch mirrors a new connection
 
     expect(await pointerRows(client)).toHaveLength(0);
     expect(holder.enqueued).toHaveLength(0);
+  });
+});
+
+describe("reconcileLiveConnections — a tool with a way to connect", () => {
+  it("mirrors the connection onto the anchor's capability and enqueues its first sync once", async () => {
+    const client = await freshDb();
+    const { capabilityId, anchorId } = await seedMethodCapability(client);
+
+    const outcome = await reconcileLiveConnections(USER, [
+      live("conn-1", "spotify"),
+    ]);
+
+    expect(outcome).toMatchObject({ ok: true, capabilities: 1 });
+    const rows = await pointerRows(client);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      capability_id: capabilityId,
+      account_hint: "conn-1",
+      user_id: USER,
+    });
+    expect(holder.enqueued).toEqual([
+      {
+        provider: "spotify",
+        connectionId: rows[0]!.id,
+        workspaceId: null,
+        reason: "connect",
+      },
+    ]);
+
+    // The sync door then finds the ANCHOR (where `metadata.sync` lives) for it.
+    const synced = await resolveRowSyncProvider(capabilityId, rows[0]!.id);
+    expect(synced?.provider).toBe("spotify");
+    expect(synced?.tool.id).toBe(anchorId);
+  });
+
+  it("is idempotent — a second call creates nothing and enqueues nothing", async () => {
+    const client = await freshDb();
+    await seedMethodCapability(client);
+
+    await reconcileLiveConnections(USER, [live("conn-1", "spotify")]);
+    await reconcileLiveConnections(USER, [live("conn-1", "spotify")]);
+
+    expect(await pointerRows(client)).toHaveLength(1);
+    expect(holder.enqueued).toHaveLength(1);
+  });
+
+  it("a plain package beside it still mirrors, once each", async () => {
+    const client = await freshDb();
+    const google = await seedGoogleCapability(client);
+    const spotify = await seedMethodCapability(client);
+
+    await reconcileLiveConnections(USER, [
+      live("conn-g"),
+      live("conn-s", "spotify"),
+    ]);
+
+    const byHint = new Map(
+      (await pointerRows(client)).map((r) => [r.account_hint, r.capability_id])
+    );
+    expect(byHint.get("conn-g")).toBe(google);
+    expect(byHint.get("conn-s")).toBe(spotify.capabilityId);
+    expect(holder.enqueued).toHaveLength(2);
   });
 });
 

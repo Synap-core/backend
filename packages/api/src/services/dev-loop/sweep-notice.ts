@@ -40,7 +40,7 @@ function prName(event: PullRequestEvent): string {
 
 /** Strip the trailing period a door reason may carry, so lines end once. */
 function clause(text: string): string {
-  return text.trim().replace(/\.+$/, "");
+  return text.trim().replace(/(?<!\.)\.+$/, "");
 }
 
 /**

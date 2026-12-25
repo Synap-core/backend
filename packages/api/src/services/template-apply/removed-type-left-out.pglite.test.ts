@@ -707,7 +707,10 @@ describe("the update page, after such an install", () => {
     });
     await update("no");
     expect(await audiences()).toEqual([{ id, is_active: false }]);
-    expect(await typeChoice(workspaceId, "no")).toBeUndefined();
+    // Folded: no longer a question, and theirs to take back.
+    expect(await typeChoice(workspaceId, "no")).toMatchObject({
+      saidNo: true,
+    });
   });
 
   it("an update nobody answered does not bring it back", async () => {

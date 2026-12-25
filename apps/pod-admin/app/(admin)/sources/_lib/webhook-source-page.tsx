@@ -5,10 +5,11 @@
  * row, slice U2): an outside service posts signed events to its address. An
  * Object page, column + rail, in the frame the connection page uses:
  *
- *   header   name, ONE state chip, one sentence, ⋯ (Delete)
+ *   header   name, ONE state chip, one sentence, ⋯ (Rotate secret, Pause /
+ *            Resume, Remove: the server's `actions`, through `controlsOf`)
  *   body     what came in (`WebhookDeliveries`): one mark per delivery
- *   rail     the address to post to (copy), Rotate secret (the new secret is
- *            shown once), Pause / Resume, the space and the last delivery
+ *   rail     the address to post to (copy), the space and the last delivery
+ *            (a new secret is shown once, after Rotate)
  *
  * No "Bring in again": a push source brings nothing in by itself. The doors
  * are the pod admin's (`integrations.admin*`); another member reads the page
@@ -17,13 +18,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
   Modal,
   ModalBody,
   ModalContent,
@@ -31,9 +28,9 @@ import {
   ModalHeader,
   addToast,
 } from "@heroui/react";
-import { MoreHorizontal } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../components/side-nav-role";
@@ -41,7 +38,11 @@ import { ConfirmModal } from "../../components/confirm-modal";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
-import { CopyButton } from "../../../_lib/copy-button";
+import { ConnectionMenu } from "../../../_lib/connections/connection-menu";
+import {
+  controlsOf,
+  type ConnectionAction,
+} from "../../../_lib/connections/connection-model";
 import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
 import type { Crumb } from "./service-page-model";
@@ -62,10 +63,19 @@ export interface WebhookSourceRow {
 
 export function WebhookSourcePage({
   row,
+  actions,
   spaceName,
   serviceCrumb,
+  extras,
+  service = null,
 }: {
   row: WebhookSourceRow;
+  /** The service the hook is marked as (`connectors.connection` → `inboundService`). */
+  service?: "github" | null;
+  /** The moves the server offers this caller (`connectors.connection`). */
+  actions: readonly ConnectionAction[];
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
   /** The space's name; null = not read (the page shows the pod, never an id). */
@@ -103,6 +113,8 @@ export function WebhookSourcePage({
 
   const refresh = () => {
     void utils.connectors.sources.invalidate();
+    // The ⋯ takes its moves from this read (Pause becomes Resume).
+    void utils.connectors.connection.invalidate();
     void utils.integrations.adminListInboundSources.invalidate();
   };
   const failed = (title: string) => (err: { message: string }) =>
@@ -119,6 +131,17 @@ export function WebhookSourcePage({
       refresh();
     },
     onError: failed(t("rotate.failed")),
+  });
+  const adopt = trpc.integrations.adminSetInboundSourceService.useMutation({
+    onSuccess: () => {
+      addToast({
+        title: t("adopt.done"),
+        description: t("adopt.doneBody"),
+        color: "success",
+      });
+      refresh();
+    },
+    onError: failed(t("adopt.failed")),
   });
   const toggle = trpc.integrations.adminToggleForWorkspace.useMutation({
     onSuccess: refresh,
@@ -149,33 +172,10 @@ export function WebhookSourcePage({
         </summary>
         <p className="mt-1.5">{t("rail.howTo")}</p>
       </details>
-      {canAct ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => setRotating(true)}
-          >
-            {t("rail.rotate")}
-          </Button>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            isLoading={toggle.isPending}
-            onPress={() =>
-              toggle.mutate({
-                id: row.id,
-                workspaceId: workspaceId!,
-                active: !active,
-              })
-            }
-          >
-            {active ? t("rail.pause") : t("rail.resume")}
-          </Button>
-        </div>
-      ) : (
+      {service === "github" && (
+        <p className="text-[12px] text-foreground/65">{t("rail.githubNote")}</p>
+      )}
+      {!canAct && (
         <p className="text-[12px] text-foreground/65">{t("rail.adminOnly")}</p>
       )}
       <FactsGrid
@@ -212,55 +212,50 @@ export function WebhookSourcePage({
         header={{
           kind: "source",
           title: row.name,
-          summary: t(active ? "summary.live" : "summary.paused"),
+          summary: t(
+            !active
+              ? "summary.paused"
+              : service === "github"
+                ? "summary.github"
+                : "summary.live"
+          ),
           status: {
             kind: toneOfState(state),
             label: tList(`state.${state}`),
           },
-          // Before the first delivery the one move is to copy the address.
-          primaryAction:
-            !lastArrival && address ? (
-              <CopyButton
-                text={address}
-                label={t("copy.url")}
-                copiedLabel={t("copy.done")}
-                size="md"
-                variant="solid"
-                color="primary"
-                onResult={(ok) => {
-                  if (!ok)
-                    addToast({ title: t("copy.failed"), color: "danger" });
-                }}
-              />
-            ) : undefined,
-          overflow: canAct ? (
-            <Dropdown placement="bottom-end">
-              <DropdownTrigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  radius="md"
-                  aria-label={t("more.label")}
-                  title={t("more.label")}
-                >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu aria-label={t("more.label")}>
-                <DropdownItem
-                  key="delete"
-                  className="text-danger"
-                  color="danger"
-                  onPress={() => setDeleting(true)}
-                >
-                  {t("more.delete")}
-                </DropdownItem>
-              </DropdownMenu>
-            </Dropdown>
-          ) : undefined,
+          overflow: (
+            <ConnectionMenu
+              controls={controlsOf(actions)}
+              handlers={
+                canAct
+                  ? {
+                      adopt: () =>
+                        adopt.mutate({
+                          id: row.id,
+                          workspaceId: workspaceId!,
+                          service: "github",
+                        }),
+                      rotate: () => setRotating(true),
+                      pause: () =>
+                        toggle.mutate({
+                          id: row.id,
+                          workspaceId: workspaceId!,
+                          active: false,
+                        }),
+                      resume: () =>
+                        toggle.mutate({
+                          id: row.id,
+                          workspaceId: workspaceId!,
+                          active: true,
+                        }),
+                      remove: () => setDeleting(true),
+                    }
+                  : {}
+              }
+            />
+          ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],
@@ -274,6 +269,7 @@ export function WebhookSourcePage({
           canRead={canAct}
           active={active}
         />
+        {extras}
       </ObjectPage>
 
       <Modal

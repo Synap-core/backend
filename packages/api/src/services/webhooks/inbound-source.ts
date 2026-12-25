@@ -58,6 +58,7 @@ import {
   readWebhookSourceDeclaration,
   INBOUND_WEBHOOK_SOURCE_COLUMNS,
   WebhookSourceDeclarationError,
+  type InboundSourceService,
   type InboundWebhookSourceRow,
 } from "@synap/database";
 import {
@@ -79,7 +80,7 @@ export function inboundWebhookAddress(id: string): {
   url: string | null;
 } {
   const path = `${INBOUND_WEBHOOK_PATH_PREFIX}${id}`;
-  const origin = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
+  const origin = process.env.PUBLIC_URL?.trim().replace(/(?<!\/)\/+$/, "");
   return { path, url: origin ? `${origin}${path}` : null };
 }
 
@@ -90,6 +91,12 @@ export interface InboundWebhookSource {
   active: boolean;
   createdAt: Date;
   lastTriggeredAt: Date | null;
+  /**
+   * The service the source belongs to (`github`): its deliveries are typed by
+   * that service's package map and recorded as facts in the space (0577).
+   * Null = a plain source.
+   */
+  service: InboundSourceService | null;
   /** The door's path, always known. */
   inboundPath: string;
   /** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
@@ -106,6 +113,7 @@ function toSource(row: InboundWebhookSourceRow): InboundWebhookSource {
     active: row.active,
     createdAt: row.createdAt,
     lastTriggeredAt: row.lastTriggeredAt,
+    service: row.service,
     inboundPath: address.path,
     inboundUrl: address.url,
   };
@@ -162,6 +170,8 @@ export async function createInboundWebhookSource(input: {
   userId: string;
   workspaceId: string;
   name: string;
+  /** Mark the source as a service's (`github`) from the start. */
+  service?: InboundSourceService;
 }): Promise<{
   source: InboundWebhookSource;
   secret: string;
@@ -198,6 +208,7 @@ export async function createInboundWebhookSource(input: {
           eventTypes: [],
           secret: null,
           secretRef,
+          service: input.service ?? null,
           active: true,
         })
         .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
@@ -269,6 +280,34 @@ export async function rotateInboundWebhookSecret(input: {
     });
   }
   return { source: toSource(row), secret };
+}
+
+/**
+ * Mark an existing source as a service's, or clear the mark (`null`): the
+ * one-call "adopt as GitHub" for a hook a person made by hand. From then on
+ * its deliveries are typed (`services/github/github-webhook-delivery.ts`);
+ * deliveries it already received stay as they were (never re-typed). The
+ * secret, the name and the automations bound to it are untouched.
+ */
+export async function setInboundWebhookSourceService(input: {
+  id: string;
+  workspaceId: string;
+  service: InboundSourceService | null;
+}): Promise<InboundWebhookSource> {
+  const [updated] = await db
+    .update(webhookSubscriptions)
+    .set({ service: input.service })
+    .where(
+      and(eq(webhookSubscriptions.id, input.id), isInboundIn(input.workspaceId))
+    )
+    .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
+  if (!updated) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Webhook source not found in this space.",
+    });
+  }
+  return toSource(updated);
 }
 
 /** A refused declaration as the doors' 400. */

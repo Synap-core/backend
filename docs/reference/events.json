@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 192,
+  "eventCount": 193,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2226,12 +2226,14 @@
       "filterKeys": [
         "askFingerprint",
         "askedByAgentUserId",
+        "askedByApiKeyId",
         "blockedReason",
         "decisionId",
         "expectedLabel",
         "kind",
         "repose",
         "sessionId",
+        "slotKey",
         "why"
       ],
       "payloadSchema": {
@@ -2239,12 +2241,14 @@
         "properties": {
           "sessionId": { "type": "string" },
           "expectedLabel": { "type": "string" },
+          "slotKey": { "type": "string" },
           "kind": { "type": ["string", "null"] },
           "blockedReason": { "type": ["string", "null"] },
           "why": { "type": ["string", "null"] },
           "ask": {},
           "askFingerprint": { "type": ["string", "null"] },
           "askedByAgentUserId": { "type": ["string", "null"] },
+          "askedByApiKeyId": { "type": "string" },
           "decisionId": { "type": "string" },
           "repose": { "type": "boolean", "const": true }
         },
@@ -5639,6 +5643,105 @@
           "mainGoalId": { "type": ["string", "null"] }
         },
         "required": ["id", "fromId", "goals", "sessions", "cuts", "mainGoalId"]
+      }
+    },
+    {
+      "key": "SKILL_REACH_RECORDED",
+      "type": "skill.reach.recorded",
+      "label": "Skill reach recorded",
+      "domain": "Capabilities",
+      "description": "Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it.",
+      "subject": { "type": "skill", "id": "the skill" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["did", "parts", "spaces"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "did": { "type": "string", "enum": ["opened", "undone"] },
+          "skill": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "home": { "type": ["string", "null"] },
+              "scope": { "type": ["string", "null"] }
+            },
+            "required": ["id", "home", "scope"]
+          },
+          "spaces": { "type": "array", "items": { "type": "string" } },
+          "containers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "home": { "type": ["string", "null"] }
+              },
+              "required": ["id", "home"]
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "home": { "type": ["string", "null"] }
+              },
+              "required": ["id", "home"]
+            }
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "home": { "type": ["string", "null"] }
+              },
+              "required": ["id", "home"]
+            }
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "home": { "type": ["string", "null"] }
+              },
+              "required": ["id", "home"]
+            }
+          },
+          "parts": { "type": "array", "items": { "type": "string" } },
+          "siblings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "home": { "type": "string" },
+                "scope": { "type": ["string", "null"] },
+                "shared": { "type": "boolean" }
+              },
+              "required": ["id", "home", "scope", "shared"]
+            }
+          }
+        },
+        "required": [
+          "did",
+          "skill",
+          "spaces",
+          "containers",
+          "tools",
+          "servers",
+          "keys",
+          "parts",
+          "siblings"
+        ]
       }
     },
     {

@@ -27,6 +27,8 @@ export const en = {
     "{service} refuses until something is turned on in its own settings. Ask your pod admin to turn it on.",
   "failure.permission":
     "It needs a permission you can grant: its request waits for you.",
+  "failure.choose_space":
+    "Several of your spaces can hold what it brings: one must be chosen.",
   "failure.rate_limit":
     "{service} asked to wait. Synap tries again on its own.",
   "failure.rate_limit.until":
@@ -43,6 +45,7 @@ export const en = {
   "remedy.reconnect": "Sign-in no longer works",
   "remedy.provider_setup": "Needs a setting turned on at {service}",
   "remedy.permission": "Needs a permission",
+  "remedy.choose_space": "Needs a space to be chosen",
   "remedy.rate_limit": "{service} asked to wait",
   "remedy.temporary": "A temporary problem",
   "remedy.our_bug": "Failed on our side",
@@ -50,8 +53,6 @@ export const en = {
   "primary.reviewOne": "Review what waits",
   "primary.reviewMany": "Review {n} waiting",
   "primary.syncAgain": "Sync again",
-  "more.label": "More",
-  "more.syncNow": "Sync now",
   "more.openTool": "Open its tool",
   "sync.queued": "A sync is on its way.",
   "sync.debounced": "A sync is already on its way.",
@@ -182,7 +183,6 @@ export const en = {
   "rules.noTemplate":
     "None of these rules tests a value you can change, so a new rule can’t start from one.",
   // Disconnect, from the connection's own page.
-  "disconnect.item": "Disconnect",
   "disconnect.title": "Disconnect {name}",
   "disconnect.consequence":
     "Synap stops reading from this account. What it already brought stays in the pod.",
@@ -210,6 +210,8 @@ export const fr: Catalog<typeof en> = {
     "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre pod de l’activer.",
   "failure.permission":
     "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
+  "failure.choose_space":
+    "Plusieurs de vos espaces peuvent recevoir ce qu’elle apporte : il faut en choisir un.",
   "failure.rate_limit":
     "{service} a demandé d’attendre. Synap réessaie de lui-même.",
   "failure.rate_limit.until":
@@ -225,6 +227,7 @@ export const fr: Catalog<typeof en> = {
   "remedy.reconnect": "La connexion ne fonctionne plus",
   "remedy.provider_setup": "Un réglage à activer chez {service}",
   "remedy.permission": "Une permission manque",
+  "remedy.choose_space": "Un espace à choisir",
   "remedy.rate_limit": "{service} a demandé d’attendre",
   "remedy.temporary": "Un problème passager",
   "remedy.our_bug": "Échec de notre côté",
@@ -232,8 +235,6 @@ export const fr: Catalog<typeof en> = {
   "primary.reviewOne": "Revoir ce qui attend",
   "primary.reviewMany": "Revoir les {n} en attente",
   "primary.syncAgain": "Synchroniser à nouveau",
-  "more.label": "Plus",
-  "more.syncNow": "Synchroniser maintenant",
   "more.openTool": "Ouvrir son outil",
   "sync.queued": "Une synchronisation est en route.",
   "sync.debounced": "Une synchronisation est déjà en route.",
@@ -358,7 +359,6 @@ export const fr: Catalog<typeof en> = {
   "rules.form.needsValue": "Remplissez chaque valeur.",
   "rules.noTemplate":
     "Aucune de ces règles ne teste une valeur modifiable : une nouvelle règle ne peut partir d’aucune.",
-  "disconnect.item": "Déconnecter",
   "disconnect.title": "Déconnecter {name}",
   "disconnect.consequence":
     "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le pod.",

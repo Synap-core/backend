@@ -3364,6 +3364,9 @@ function projectReviewItem(
     ...(op.description ? { description: op.description } : {}),
     ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
     ...(op.subjectEntityId ? { subjectEntityId: op.subjectEntityId } : {}),
+    ...(op.existingProjectId
+      ? { existingProjectId: op.existingProjectId }
+      : {}),
     ...(op.evidence ? { evidence: op.evidence } : {}),
   };
 }

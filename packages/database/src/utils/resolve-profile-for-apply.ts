@@ -103,6 +103,11 @@ export interface ProfileApplyResolution {
     retired?: ProfileRetirement;
   } | null;
   /**
+   * The ONE row `conflict` is about: a slug can be held by several rows. Beside
+   * `conflict`, not in it, because that object goes into replies as it is.
+   */
+  conflictProfileId?: string;
+  /**
    * ADVISORY divergence (unlike the structural `conflict` above). On a REUSE,
    * the template declared a `scope`/`entityScope` that differs from the live
    * row. Placement/visibility is owned by the FIRST creator — a later template
@@ -232,6 +237,7 @@ export async function resolveProfileForApply(
   const declaredKind = opts.declaredKind;
   const conflictWith = (existing: Profile): ProfileApplyResolution => ({
     ...base,
+    conflictProfileId: existing.id,
     conflict: {
       slug: opts.slug,
       existingKind: normalizeKind(existing.profileKind),

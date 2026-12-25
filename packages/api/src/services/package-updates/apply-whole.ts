@@ -38,6 +38,7 @@
  * never a proposal that would apply the template and leave the data behind.
  */
 
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
@@ -45,6 +46,7 @@ import {
   dataChangeConsent,
   runConsentedDataChanges,
   getActingAgentUserId,
+  withAdvisoryLock,
 } from "@synap/database";
 import {
   packageUpdateReviewPath,
@@ -56,7 +58,13 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import type { InstalledPackage } from "./standing.js";
+import {
+  asChoiceFor,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
+import { spacesWritableBy } from "./space-writers.js";
+import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
   acceptBaseDefaultsOn,
   BASE_DEFAULTS_NAME,
@@ -66,11 +74,16 @@ import {
   applyItemChoices,
   archiveItemChoices,
   schedulesLeftOn,
+  answeredItems,
   assertItemChoices,
+  assertMovable,
+  assertShown,
+  itemsWaiting,
   choicesMoved,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { recordCapabilitiesApplied } from "./receipts.js";
 import {
   answerMissingAutomations,
   askedOf,
@@ -84,7 +97,7 @@ import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges" | "acceptItems"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems" | "shownItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -93,7 +106,7 @@ export const PACKAGE_UPDATES_VIA = "package-updates.apply";
 const logger = createLogger({ module: "package-updates-apply" });
 
 /** The data changes a space update runs first, with the person's consent. */
-async function runAgreedDataChanges(
+export async function runAgreedDataChanges(
   slug: string,
   accept: string[] | undefined
 ): Promise<void> {
@@ -187,12 +200,12 @@ export async function applyWholePackageUpdate(
   pkg: InstalledPackage,
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
-  assertUpdateStillWaits(pkg, input.expectedVersion);
   const userId = ctx.userId as string;
   const agentUserId =
     getActingAgentUserId() ??
     ((ctx as { agentUserId?: string | null }).agentUserId || undefined);
   if (agentUserId) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
     return fileWholePackageUpdate(userId, agentUserId, pkg, input);
   }
   return applyWholeUpdateAsPerson(userId, pkg, input);
@@ -200,15 +213,83 @@ export async function applyWholePackageUpdate(
 
 /**
  * The person's apply: what a person does on pod admin, and what approving an
- * agent's capability update runs (as the approver). The caller checked that
- * the update still waits (`assertUpdateStillWaits`).
+ * agent's capability update runs (as the approver). One at a time: the second
+ * of two people who accept together reads what the first left, and is told it
+ * is done.
  */
 export async function applyWholeUpdateAsPerson(
   userId: string,
   pkg: InstalledPackage,
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
+  // Synap's defaults: accepting them twice changes nothing.
+  if (pkg.slug === BASE_DEFAULTS_SLUG) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
+    return applyUnderLock(userId, pkg, input);
+  }
+  const result = await withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
+    const { listInstalledPackages } = await import("./standing.js");
+    const now =
+      (await listInstalledPackages()).find(
+        (p) => p.kind === pkg.kind && p.slug === pkg.slug
+      ) ?? pkg;
+    if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
+      return {
+        status: "applied" as const,
+        receipt: null,
+        warning: ALREADY_ACCEPTED,
+      };
+    assertUpdateStillWaits(now, input.expectedVersion);
+    return applyUnderLock(userId, now, input);
+  });
+  if (pkg.kind === "workspace") {
+    // The pod's admins were told it waits: that is settled now. Outside the
+    // lock: it may finish another space's update of this same template.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
+  }
+  return result;
+}
+
+/**
+ * A person takes the catalog's version for ONE space that differs from it
+ * (`catalog-choice.ts`): its ordinary update, with the same questions and the
+ * same care for what they changed. The space follows the catalog again once
+ * all of it is there (`givenWhole`), and not before.
+ */
+export async function applyCatalogChoice(
+  userId: string,
+  workspaceId: string,
+  slug: string,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
+  const result = await withAdvisoryLock(UPDATE_LOCK, slug, async () => {
+    const chosen = (await listSpacePackages())
+      .filter((p) => p.slug === slug)
+      .flatMap((p) => asChoiceFor(p, workspaceId) ?? [])[0];
+    if (!chosen)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `There is no choice to make about "${slug}" on this space any more.`,
+      });
+    assertUpdateStillWaits(chosen, input.expectedVersion);
+    return applyUnderLock(userId, chosen, input, workspaceId);
+  });
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return result;
+}
+
+/** `chosen`: the one space a person takes the catalog's version for. */
+async function applyUnderLock(
+  userId: string,
+  pkg: InstalledPackage,
+  input: WholeInput,
+  chosen?: string
+): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
 
   if (pkg.kind === RENDERER_BUNDLE_KIND) {
     const { applyRendererBundleUpdate } =
@@ -227,6 +308,9 @@ export async function applyWholeUpdateAsPerson(
       workspaceIds: pkg.workspaceIds,
       version: input.expectedVersion,
     });
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
     return {
       status: "applied",
       receipt: null,
@@ -239,6 +323,24 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Only where this person may write: a private space on the same template
+    // keeps waiting for its owner.
+    const waitingFor = async () =>
+      new Set(
+        (await listSpacePackages())
+          .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
+          .flatMap((p) => p.workspaceIds)
+      );
+    const writable = await spacesWritableBy(
+      [userId],
+      chosen ? [chosen] : [...(await waitingFor())]
+    );
+    if (writable.size === 0)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only the owner of this private space can accept its update. Nothing was written.",
+      });
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
@@ -253,6 +355,7 @@ export async function applyWholeUpdateAsPerson(
       return read;
     };
     const waiting = await readItems();
+    assertShown(input);
     assertItemChoices(ids, waiting);
     // Every space's ticks together: two may ask for the same place.
     await assertWidenable(
@@ -260,6 +363,7 @@ export async function applyWholeUpdateAsPerson(
       waiting.flatMap(({ items }) => items.reach),
       new Set(ids)
     );
+    await assertMovable(userId, waiting, new Set(ids));
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -270,20 +374,37 @@ export async function applyWholeUpdateAsPerson(
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.
-    if (input.acceptItems)
-      warnings.push(
-        ...(await applyItemChoices({
-          userId,
-          ids,
-          spaces: await readItems(),
-        }))
+    let stayed: ReadonlySet<string> = new Set();
+    if (input.acceptItems) {
+      const made = await applyItemChoices({
+        userId,
+        ids,
+        // Only what was on their page is answered.
+        spaces: (await readItems()).map((s) => ({
+          ...s,
+          items: answeredItems(s.items, input),
+        })),
+      });
+      warnings.push(...made.warnings);
+      stayed = made.stayed;
+    }
+    /**
+     * Did their page show every question this space still has? A move that was
+     * refused as it was made is one again.
+     */
+    const answersAll = (workspaceId: string) =>
+      !stayed.has(workspaceId) &&
+      waiting.every(
+        (s) =>
+          s.workspaceId !== workspaceId ||
+          itemsWaiting(s.items, input).length === 0
       );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
     const stopped: unknown[] = [];
-    for (const workspaceId of pkg.workspaceIds) {
+    for (const workspaceId of writable) {
       try {
         const reply = await installTemplateFromCatalog(
           { userId, agentUserId: null },
@@ -291,10 +412,14 @@ export async function applyWholeUpdateAsPerson(
             slug: pkg.slug,
             workspaceId,
             itemChoicesMade:
-              input.acceptItems !== undefined && shown(workspaceId),
+              input.acceptItems !== undefined &&
+              shown(workspaceId) &&
+              answersAll(workspaceId),
+            ...(chosen ? { chosenVersion: input.expectedVersion } : {}),
           }
         );
         if (reply.warning) warnings.push(reply.warning);
+        if (reply.guidesOff) guidesOff.push(reply.guidesOff);
       } catch (err) {
         // The spaces after it still get theirs. It stays offered.
         stopped.push(err);
@@ -304,18 +429,24 @@ export async function applyWholeUpdateAsPerson(
         );
       }
     }
-    if (stopped.length === pkg.workspaceIds.length && stopped.length > 0)
+    if (stopped.length === writable.size && stopped.length > 0)
       throw stopped[0];
     if (stopped.length > 0)
       warnings.push(
-        `The update stopped half way on ${stopped.length} of ${pkg.workspaceIds.length} spaces. Accept it again to finish them.`
+        `The update stopped half way on ${stopped.length} of ${writable.size} spaces. Accept it again to finish them.`
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
-    // The pod's admins were told it waits: that is settled now.
-    const { syncSpaceUpdateNotices } =
-      await import("./space-update-notices.js");
-    await syncSpaceUpdateNotices();
+    // A choice for one space says nothing of the others.
+    const left = chosen
+      ? 0
+      : [...(await waitingFor())].filter((id) => !writable.has(id)).length;
+    if (left > 0)
+      warnings.push(
+        left === 1
+          ? "1 private space on this template keeps waiting for its owner."
+          : `${left} private spaces on this template keep waiting for their owners.`
+      );
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);
@@ -326,6 +457,7 @@ export async function applyWholeUpdateAsPerson(
             { slug: pkg.slug, containerIds: pkg.containerIds },
           ])
         : [];
+    assertShown(input);
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
     await assertWidenable(userId, reach, ticked);
@@ -334,7 +466,12 @@ export async function applyWholeUpdateAsPerson(
       reach,
       ticked
     );
-    await answerMissingAutomations(reach, ticked);
+    // Only what was on their page is answered; the rest stays a question.
+    const seen = new Set([...(input.shownItems ?? []), ...ticked]);
+    await answerMissingAutomations(
+      reach.filter((r) => seen.has(r.id)),
+      ticked
+    );
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
@@ -345,17 +482,21 @@ export async function applyWholeUpdateAsPerson(
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
+    await recordCapabilitiesApplied(userId, report.applied, {
+      fromVersion: pkg.installedVersion,
+      toVersion: pkg.latestVersion,
+    });
   } else {
     refuseFieldKind(pkg);
   }
 
-  // No receipt: a receipt records field changes to undo, and a whole-package
-  // update changed none (additive, the pod's edits kept). The space records
-  // its own apply (`settings.template`), the capability its stamp.
+  // None to undo: a whole-package update names no field (additive, the pod's
+  // edits kept). The space records its own apply (`settings.template`).
   return {
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }
 
@@ -410,7 +551,7 @@ async function fileWholePackageUpdate(
       );
     }
     // What their page shows them, and no more.
-    const reach = askedOf(
+    const reach = await askedOf(
       await readSkillReach([
         { slug: pkg.slug, containerIds: pkg.containerIds },
       ]),
@@ -486,6 +627,7 @@ async function fileSpaceUpdate(
 
   const proposalIds: string[] = [];
   const warnings: string[] = [];
+  const guidesOff: GuidesOff[] = [];
   for (const workspaceId of pkg.workspaceIds) {
     const targetWorkspaceId = await door.installTarget(workspaceId, pkg.slug);
     const already = targetWorkspaceId ? undefined : waiting.get(workspaceId);
@@ -523,6 +665,7 @@ async function fileSpaceUpdate(
           installedVersion: pkg.installedVersion,
           targetVersion: expectedVersion,
           body: body as unknown as Record<string, unknown>,
+          anyReader: true,
         });
     const filed = await proposeTemplateApply({
       userId,
@@ -547,11 +690,13 @@ async function fileSpaceUpdate(
       { slug: pkg.slug, workspaceId }
     );
     if (reply.warning) warnings.push(reply.warning);
+    if (reply.guidesOff) guidesOff.push(reply.guidesOff);
   }
   if (proposalIds.length > 0) return { status: "proposed", proposalIds };
   return {
     status: "applied",
     receipt: null,
     ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+    ...(guidesOff.length > 0 ? { guidesOff } : {}),
   };
 }

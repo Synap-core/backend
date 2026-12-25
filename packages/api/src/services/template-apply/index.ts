@@ -17,6 +17,7 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
+import { tellGuides, type GuidesOff } from "../capabilities/guides-left-off.js";
 import {
   db,
   layerOneUnconvergedLines,
@@ -48,6 +49,7 @@ import {
 } from "../template-health.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
+import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
   failedItemLines,
@@ -57,7 +59,12 @@ import {
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
-import { itemsWaiting, readTemplateItems } from "./template-items.js";
+import {
+  itemsWaiting,
+  movesRefused,
+  readTemplateItems,
+} from "./template-items.js";
+import { heldForAdminLines } from "../package-updates/space-update-preview-rows.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 export { resolveTarget, findLegacyWorkspaceMatch } from "./resolve-target.js";
@@ -119,12 +126,40 @@ export interface ApplyTemplateInput {
    */
   itemChoicesMade?: boolean;
   /**
+   * The owner of this space accepts its update, not a pod admin: nothing
+   * other spaces read is written. `held` is what the caller already left for
+   * a pod admin; with what layer 1 leaves, it keeps the update offered.
+   */
+  withinSpace?: {
+    workspaceId: string;
+    held: readonly string[];
+    /**
+     * A pod admin answered for what other spaces read
+     * (`package-updates/admin-part.ts`): "yes" writes it with the rest, "no"
+     * leaves it and no longer keeps the update offered.
+     */
+    admin?: "yes" | "no";
+  };
+  /**
    * The server resolved `definition` from the catalog itself (installFrom-
    * Catalog, adopt, a catalog install): the catalog's version names it, and
    * is what the stamp says on convergence. Only server code that fetched the
    * body sets it — never a value a caller sent.
    */
   catalogVersion?: string;
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: FromCatalog;
+  /**
+   * The caller sent this body to be applied: a space that already holds the
+   * template is re-synced to it, never to what the catalog holds
+   * (`LayerOneInput.sentVersion`). Not set by a door that only makes sure the
+   * space exists.
+   */
+  applySentBody?: boolean;
+  /** With it: the version label the body came with, before the door's own. */
+  sentLabel?: string;
+  /** The approved body is a former one: the catalog has moved since. */
+  outdatedBody?: boolean;
   /**
    * The body exactly as the caller sent it (before schema defaults and the
    * door's wrapper fields are stripped) — what a stamp request is hashed
@@ -195,6 +230,11 @@ export interface TemplateApplyResult {
   finished: FinishTemplateApplyResult | null;
   /** The pod's one sentence for why the apply is not finished, when it is not. */
   warning: string | null;
+  /**
+   * The guides it brought that are off. Not a reason it is unfinished, and
+   * never stored: names and links are for the person this apply ran for.
+   */
+  guidesOff?: GuidesOff;
 }
 
 /** The catalog package, through the Hub schema's defaults (statuses → active). */
@@ -230,7 +270,9 @@ async function normalizeCatalogBody(
 async function approvedCatalogDefinition(
   slug: string,
   body: Record<string, unknown>
-): Promise<Record<string, unknown> | undefined> {
+): Promise<
+  { definition: Record<string, unknown>; version?: string } | undefined
+> {
   try {
     const { resolveWorkspaceTemplate } =
       await import("../capabilities/resolve-workspace-template.js");
@@ -245,7 +287,7 @@ async function approvedCatalogDefinition(
       normalizeCatalogBody(catalog),
     ]);
     return appliedPackageVersion(sent) === appliedPackageVersion(own)
-      ? catalog
+      ? { definition: catalog, version: resolved.version ?? undefined }
       : undefined;
   } catch (err) {
     logger.warn(
@@ -264,6 +306,8 @@ async function applyLayerTwo(args: {
   posture: { agentUserId?: string };
   scopes: string[];
   source: string;
+  /** The space was here before this apply. */
+  update?: boolean;
 }): Promise<LayerTwoReport> {
   try {
     const post = await applyPackagePostWorkspace({
@@ -272,6 +316,7 @@ async function applyLayerTwo(args: {
       userId: args.userId,
       ...args.posture,
       scopes: args.scopes,
+      ...(args.update ? { keepInstalledCapabilities: true } : {}),
     });
     return { status: "applied", post };
   } catch (error) {
@@ -369,6 +414,7 @@ export async function applyCatalogLayerTwo(input: {
       // self-scopes. No agent scopes to forward.
       scopes: [],
       source: input.source,
+      update: !input.finish.built,
     });
   // Nothing claimed (no build, no version, no pack): no outcome of THIS
   // apply to write — finishing would mark the host space "active", or
@@ -400,17 +446,47 @@ function withoutLeftOut<T extends { leftOut?: unknown }>(result: T): T {
 export async function applyTemplate(
   input: ApplyTemplateInput
 ): Promise<TemplateApplyResult> {
+  const { identity, definition } = input;
+  const name =
+    identity.templateName ??
+    (definition as { _meta?: { name?: string } })._meta?.name ??
+    identity.workspaceName ??
+    definition.workspaceName;
+  const slug = identity.packageSlug ?? name ?? "template";
+  const { result, guidesOff } = await tellGuides(
+    { pack: { slug, name: name ?? slug }, userId: input.actor.userId },
+    () => applyOnce(input)
+  );
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
+}
+
+async function applyOnce(
+  input: ApplyTemplateInput
+): Promise<TemplateApplyResult> {
   const { definition, actor, identity } = input;
   const { userId } = actor;
+  const admin = input.withinSpace?.admin;
+  /** Only what this space alone reads is written. */
+  const onlyTheSpace = !!input.withinSpace && admin !== "yes";
   // The version this apply converges to — decided HERE, for every door, so
   // no door can stamp a label it was handed (review2 Q2).
+  // An approved body went through the door's schema when it was asked: its hash
+  // is not the one the catalog gave the same content, so the catalog names it.
+  const approvedAs =
+    actor.approved && identity.packageSlug && !input.catalogVersion
+      ? await approvedCatalogDefinition(
+          identity.packageSlug,
+          definition as Record<string, unknown>
+        )
+      : undefined;
+  const sentVersion = () =>
+    approvedAs?.version ??
+    appliedPackageVersion(
+      input.sentDefinition ?? (definition as Record<string, unknown>)
+    );
   const version =
     input.catalogVersion ??
-    (identity.packageVersion !== undefined
-      ? appliedPackageVersion(
-          input.sentDefinition ?? (definition as Record<string, unknown>)
-        )
-      : undefined);
+    (identity.packageVersion !== undefined ? sentVersion() : undefined);
 
   // ── Dependencies + compose (layer 1 of an overlay / pack / --onto) ──────
   // An adopt names its space: nothing to resolve or compose.
@@ -425,6 +501,9 @@ export async function applyTemplate(
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,
         packageVersion: version,
+        fromCatalog: input.fromCatalog,
+        sent: input.applySentBody ? { label: input.sentLabel } : undefined,
+        withinSpace: onlyTheSpace,
         deferCreate: true,
       });
 
@@ -454,12 +533,19 @@ export async function applyTemplate(
       templateName: identity.templateName,
       packageSlug: identity.packageSlug,
       packageVersion: version,
+      ...(input.applySentBody
+        ? { sentVersion: sentVersion(), sentLabel: input.sentLabel }
+        : {}),
+      fromCatalog: input.fromCatalog,
+      approvedBody: actor.approved && !input.outdatedBody && !input.fromCatalog,
       workspaceType: identity.workspaceType,
       createdBy: identity.createdBy,
       linkedAgentId: identity.linkedAgentId,
       onProgress: input.onProgress,
       adoptWorkspaceId: input.adoptWorkspaceId,
       catalogSource: input.catalogSource,
+      withinSpace: input.withinSpace?.workspaceId,
+      forEverySpaceToo: admin === "yes",
     });
     workspaceId = layerOne.workspaceId;
     outcome = layerOne.outcome;
@@ -552,6 +638,7 @@ export async function applyTemplate(
       posture,
       scopes: actor.scopes ?? [],
       source: input.source,
+      update: outcome !== "created",
     });
   };
   // An overlay pack composed onto a base that keeps its own template: the
@@ -564,8 +651,19 @@ export async function applyTemplate(
     layerOne?.reconciled ??
     (core.status === "composed" ? core.reconcile : undefined);
   const layerOneFailures = layerOneUnconvergedLines(resync);
+  // Answered by a pod admin: written with the rest, or left out for good.
+  const forAdmin = (
+    admin
+      ? []
+      : [
+          ...heldForAdminLines(resync?.heldForAdmin, definition),
+          ...(input.withinSpace?.held ?? []),
+        ]
+  ).map((line) => `Waits for a pod admin: ${line}`);
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
+  /** What cannot come here: told, and nothing waits on it. */
+  let refusedMoves: string[] = [];
   const finish = async (rest: FinishInput) => {
     const layerTwo = (layerOne?.packageDefinition ??
       callerBody) as LayerTwoBody;
@@ -585,6 +683,7 @@ export async function applyTemplate(
           rules: layerTwo.rules,
           userId,
         });
+        refusedMoves = movesRefused(items);
         waiting = itemsWaiting(
           // Just made: nothing of a person's to ask about. An item that sits in
           // another template still waits there.
@@ -613,7 +712,9 @@ export async function applyTemplate(
       {
         ...rest,
         overlay,
-        layerOneFailures: [...layerOneFailures, ...waiting],
+        overlaySlug: identity.packageSlug,
+        layerOneFailures,
+        choicesWaiting: [...forAdmin, ...waiting],
       }
     );
   };
@@ -631,6 +732,13 @@ export async function applyTemplate(
         pendingVersionStamp,
         pendingPack,
       });
+  } else if (
+    layerOne?.leftAsIs ||
+    (layerOne?.otherBody && (input.outdatedBody || !actor.approved))
+  ) {
+    // The space has something else than this body: none of it is applied, its
+    // playbooks included. An approved body that nothing says is outdated is the
+    // agent's own additions, and runs below.
   } else if (outcome === "unchanged" && !actor.approved) {
     // "unchanged" says the STAMP matches — not that every playbook the
     // template declares exists (a stamp written by a pass that did not create
@@ -653,7 +761,8 @@ export async function applyTemplate(
     // is exactly it (`approvedCatalogDefinition`).
     const catalog = (layerOne?.packageDefinition ??
       (actor.approved && actor.agentUserId && identity.packageSlug
-        ? await approvedCatalogDefinition(identity.packageSlug, callerBody)
+        ? (await approvedCatalogDefinition(identity.packageSlug, callerBody))
+            ?.definition
         : undefined)) as Record<string, unknown> | undefined;
     let body: (PackagePostWorkspaceBody & Record<string, unknown>) | null =
       callerBody;
@@ -683,6 +792,8 @@ export async function applyTemplate(
       // agent's own body and keeps the agent's governance.
       if (actor.approved) posture = {};
     }
+    // A capability is the whole pod's, whatever space its template names.
+    if (body && onlyTheSpace) body = { ...body, capabilities: undefined };
     if (body && (input.alwaysRunLayerTwo || declaresLayerTwo(body)))
       layer2 = await runLayerTwo(body, posture);
     finished = await finish({
@@ -691,8 +802,10 @@ export async function applyTemplate(
       pendingPack,
       // What a pending data change is matched on: the definition layer 1
       // re-synced to (the overlay, on a compose). The finisher holds an
-      // update's stamp on it.
-      definition: layerOne?.resyncedDefinition ?? definition,
+      // update's stamp on it, unless a pod admin refused the change.
+      ...(admin === "no"
+        ? {}
+        : { definition: layerOne?.resyncedDefinition ?? definition }),
     });
   }
 
@@ -705,6 +818,7 @@ export async function applyTemplate(
           overlay,
           [
             ...layerOneFailures,
+            ...forAdmin,
             ...waiting,
             ...failedItemLines(
               layer2.status === "applied" ? layer2.post : undefined
@@ -716,6 +830,7 @@ export async function applyTemplate(
         : null;
   // What a person took away and the update left so: nothing is unfinished.
   const leftOut = [
+    ...(layerOne?.leftAsIs ? [layerOne.leftAsIs] : []),
     // A view goes with a type that was passed over: both are said.
     ...[
       ...(layerOne?.built?.notAdded ?? []),
@@ -725,6 +840,7 @@ export async function applyTemplate(
         (name) => `Automation "${name}": it follows a type that was not added`
       ),
     ].map((line) => `Not added: ${line}.`),
+    ...refusedMoves.map((line) => `${line.replace(/\.$/, "")}.`),
     ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
     // A space just built had nothing to delete.
     ...(outcome === "created"
@@ -800,6 +916,7 @@ export async function unfinishedWarning(
 export interface PreviewTemplateApplyInput {
   userId: string;
   packageSlug?: string;
+  /** The version of the body sent: what an apply of it converges to. */
   packageVersion?: string;
   proposalId?: string;
   workspaceName?: string;
@@ -849,19 +966,11 @@ export async function previewTemplateApply(
       };
     return { action: { kind: "create" }, workspaceId: null };
   }
-  let version = input.packageVersion;
-  if (input.packageSlug) {
-    try {
-      const { resolveWorkspaceTemplate } =
-        await import("../capabilities/resolve-workspace-template.js");
-      version =
-        (await resolveWorkspaceTemplate(input.packageSlug))?.version ?? version;
-    } catch {
-      // Unresolvable catalog: the caller's version is what an apply would use.
-    }
-  }
   return {
-    action: planTemplateApply({ target: { state: target.state }, version }),
+    action: planTemplateApply({
+      target: { state: target.state },
+      version: input.packageVersion,
+    }),
     workspaceId: target.workspaceId,
   };
 }

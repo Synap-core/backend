@@ -88,6 +88,23 @@ export interface TemplatePackEntry {
   off?: TemplatePackOff | TemplatePackOffUnreadable;
   /** An apply of it began and has not finished: accepted again, it does. */
   started?: true;
+  /** What its last apply could not add. Absent = nothing was refused. */
+  notAdded?: TemplatePackNotAdded;
+}
+
+export interface TemplatePackNotAdded {
+  at: string;
+  /** Who ran that apply: the items were worded for them, and name things. */
+  by: string;
+  items: TemplatePackNotAddedItem[];
+}
+
+export interface TemplatePackNotAddedItem {
+  /** The item's own name; absent when the reason speaks for the whole. */
+  name?: string;
+  why: string;
+  /** It waits on the person (a key, an account): not a fault to retry. */
+  setup?: true;
 }
 
 export interface TemplateState {
@@ -143,6 +160,18 @@ export interface TemplateState {
    */
   heldForDataChanges?: string[];
   heldForDataChangesUnreadable?: true;
+  /**
+   * Per template (the space's own, each extension), by slug: the version last
+   * given to this space, and the one the catalog offered at that moment
+   * (`null` = none). `catalog` is kept only when what was given may be ahead of
+   * it (a body sent to the pod): then nothing that runs by itself puts that
+   * catalog version here. Absent = an ordinary install, or an old copy.
+   * `newer` = the live catalog said so: this pod's copy of it was behind.
+   */
+  given?: Record<
+    string,
+    { version: string; catalog?: string | null; newer?: true }
+  >;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }
@@ -1206,11 +1235,38 @@ export interface WorkspaceSettings {
   };
 
   /**
-   * The updates the pod's admins were told of: template slug to the version and
-   * who was told (`services/package-updates/space-update-notices.ts`,
+   * An update a space's owner and a pod admin each answer for their half of:
+   * template slug to the version and what each said
+   * (`services/package-updates/update-halves.ts`, @synap/api). Server-owned.
+   */
+  updateParts?: Record<
+    string,
+    {
+      version: string;
+      owner?: { said: "yes"; by: string; at: string };
+      /** `lines`: what they were shown; `id` names that to them. */
+      admin?: {
+        said: "yes" | "no";
+        by: string;
+        at: string;
+        id: string;
+        lines: string[];
+        /** Ids of the boxes they answered, and of those they ticked. */
+        choices?: string[];
+        ticked?: string[];
+      };
+    }
+  >;
+
+  /**
+   * The updates people were told of: template slug to the version, who was told
+   * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
    * @synap/api). Server-owned.
    */
-  updateNotices?: Record<string, { version: string; to: string[] }>;
+  updateNotices?: Record<
+    string,
+    { version: string; to: string[]; notNow?: string[] }
+  >;
 
   // ─── DevPlane settings ───────────────────────────────────────────────────────
   /** Settings for the DevPlane app embedded in this workspace */

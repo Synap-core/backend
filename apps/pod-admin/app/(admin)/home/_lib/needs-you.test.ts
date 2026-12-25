@@ -1,3 +1,4 @@
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -196,8 +197,12 @@ describe("the pod's resources (plan P3, G10)", () => {
         section(
           "resources",
           "degraded",
-          { available: true, level: "critical", alerts: [] },
-          "Your pod’s disk is nearly full"
+          {
+            available: true,
+            level: "critical",
+            alerts: [{ metric: "disk:data", level: "critical" }],
+          },
+          "the pod's own English sentence"
         ),
       ],
     }).rows;
@@ -208,6 +213,29 @@ describe("the pod's resources (plan P3, G10)", () => {
       label: "Open pod health",
       exit: { href: "/health" },
     });
+  });
+
+  it("says each alert in the person's language, a new metric plainly", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      const [row] = buildNeedsYou({
+        sections: [
+          section("resources", "degraded", {
+            available: true,
+            alerts: [
+              { metric: "disk:data", level: "critical" },
+              { metric: "somethingNew", level: "warning" },
+            ],
+          }),
+        ],
+      }).rows;
+      expect(row.headline).toBe(
+        "Le disque de votre pod est presque plein; Une ressource de votre pod est élevée"
+      );
+      expect(row.action).toMatchObject({ label: "Ouvrir santé du pod" });
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("never reaches a member, who cannot open Pod health", () => {

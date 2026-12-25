@@ -18,6 +18,7 @@ import {
 } from "@synap/database";
 import {
   listReactions,
+  type ReactionArea,
   type ReactionDeclaration,
   isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
@@ -34,6 +35,11 @@ export interface ReactionRuleView {
   do: string;
   enabled: boolean;
   source: ReactionDeclaration["source"];
+  /**
+   * The part of the pod it belongs to (sessions, proposals, ...): the list
+   * groups and pauses by it. Null only for a declaration that names none.
+   */
+  area: ReactionArea | null;
   /** Its moves fire other rules. */
   chains: boolean;
   /** A move into done or lost: proposed (the default, D3) or applied. */
@@ -58,6 +64,7 @@ export interface ReactionRuleView {
 }
 
 const SUBJECT_WORDS: Record<string, string> = {
+  "*": "Anything",
   entity: "A thing",
   track: "A goal",
   focus_session: "A session",
@@ -171,6 +178,26 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "hands your answer to what asked the question, which acts on it";
     case "settle_merged_asks":
       return "passes what you did on to the other sessions that asked for it";
+    case "push_needs_you":
+      return "is pushed to the person it was handed to";
+    case "lift_access_block":
+      return "unblocks the sessions that were waiting on it";
+    case "tell_unblocked":
+      return "frees what waited on it, and its owner is told";
+    case "recheck_answer":
+      return "has the output or criterion it named checked again";
+    case "grade_ended_run":
+      return "has its criteria graded, when the pod ran it";
+    case "write_closing_report":
+      return "gets its closing report written into its document";
+    case "wake_session_news":
+      return "wakes the agents waiting to hear about it";
+    case "run_goal_loop":
+      return "moves its goal on, if it was part of one: the next run or a retry is proposed";
+    case "bind_session":
+      return "is filed in your Pod care session, if it has no session yet";
+    case "converge_asks":
+      return "has its questions shown and kept current in its room";
   }
 }
 
@@ -251,6 +278,7 @@ export async function listReactionRules(input: {
       do: reactionDoWords(r),
       enabled: r.enabled,
       source: r.source,
+      area: r.area ?? null,
       chains: r.chains === true,
       terminal: r.terminal ?? "propose",
       terminalWhy: r.terminalWhy ?? null,

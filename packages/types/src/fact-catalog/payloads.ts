@@ -313,12 +313,15 @@ export const SessionUpdatedPayload = z.looseObject({
 export const SlotAskedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string(),
+  slotKey: z.string().optional(),
   kind: z.string().nullable().optional(),
   blockedReason: z.string().nullable(),
   why: z.string().nullable(),
   ask: z.unknown(),
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
+  /** The key the agent asked through (an agent can hold several). */
+  askedByApiKeyId: id.optional(),
   decisionId: id.optional(),
   /** New words on a question already open: not a new question (day cap). */
   repose: z.literal(true).optional(),
@@ -484,6 +487,33 @@ export const TrackMoveRecordedPayload = z.object({
   sessions: z.number().int(),
   cuts: z.array(z.looseObject({})),
   mainGoalId: id.nullable(),
+});
+
+/**
+ * A skill opened to every space, or put back (`skill.reach.recorded`): what
+ * moved to the whole pod and the space each came from. Its one reader is
+ * `services/capabilities/skill-opened-record.ts`.
+ */
+const movedRow = z.object({ id, home: id.nullable() });
+export const SkillReachRecordedPayload = z.object({
+  did: z.enum(["opened", "undone"]),
+  skill: movedRow.extend({ scope: z.string().nullable() }),
+  /** The spaces that had the skill before. */
+  spaces: z.array(id),
+  containers: z.array(movedRow),
+  tools: z.array(movedRow),
+  servers: z.array(movedRow),
+  keys: z.array(movedRow),
+  /** Everything the capability held then, moved or not. */
+  parts: z.array(id),
+  siblings: z.array(
+    z.object({
+      id,
+      home: id,
+      scope: z.string().nullable(),
+      shared: z.boolean(),
+    })
+  ),
 });
 
 export const TrackUpdatedPayload = z.looseObject({

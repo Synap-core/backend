@@ -40,6 +40,7 @@ const h = vi.hoisted(() => ({
   /** What the layer-1 reconcile reports (dry run or not). */
   report: null as null | Record<string, unknown>,
   reconciles: [] as Array<{ dryRun: boolean; workspaceId: string }>,
+  locks: [] as string[],
 }));
 
 function emptyReport(workspaceId: string, dryRun: boolean) {
@@ -121,8 +122,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       views: { wouldOrphan: [] },
     }),
     pendingTemplateDataChanges: async () => [],
-    withAdvisoryLock: async (_k1: string, _k2: string, fn: () => unknown) =>
-      fn(),
+    withAdvisoryLock: async (k1: string, k2: string, fn: () => unknown) => {
+      h.locks.push(`${k1}:${k2}`);
+      return fn();
+    },
   };
 });
 vi.mock("../../../services/capabilities/resolve-workspace-template.js", () => ({
@@ -204,6 +207,7 @@ vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { UPDATE_LOCK } from "../../../services/package-updates/update-halves.js";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { packageUpdateHandlers } from "./package-updates.js";
@@ -799,8 +803,11 @@ describe("the person approves the agent's update", () => {
     const out = await reply(callTool({ slug }));
     const [id] = out.proposalIds as string[];
 
+    h.locks = [];
     const result = (await approve(id!)) as unknown as Record<string, unknown>;
 
+    // Never beside a person who accepts the same update on pod admin.
+    expect(h.locks[0]).toBe(`${UPDATE_LOCK}:${slug}`);
     expect(result).toMatchObject({ success: true, primaryId: ws });
     expect(await playbookNames(ws)).toEqual([
       "Design to implementation",

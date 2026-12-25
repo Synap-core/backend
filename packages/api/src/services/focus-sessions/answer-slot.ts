@@ -65,6 +65,7 @@ import type {
   SlotAnswerValue,
 } from "@synap/playbooks";
 import {
+  askPromptOf,
   askFingerprint,
   buildAskSnapshot,
   effectiveSlotAsk,
@@ -75,7 +76,7 @@ import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
-import { findSlotIndex } from "./slot-keys.js";
+import { findSlotIndex, slotRefAt } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
 import { sendWaitHoldCheck } from "../lifecycle/wait-hold-check.js";
@@ -147,6 +148,17 @@ export interface AnswerExpectedOutputParams {
    */
   requireOpenAsk?: boolean;
   /**
+   * Exactly once: refused (`not_open`) when the slot already carries an
+   * answer, whoever owns it. The owner's room reply asks it; unlike
+   * `requireOpenAsk`, their own words still settle a waiting relay.
+   */
+  requireUnanswered?: boolean;
+  /**
+   * The slot's `askVersion` the person saw (absent on a slot = 1). Another
+   * version under the lock refuses (`ask_revised`), writing nothing.
+   */
+  askVersion?: number;
+  /**
    * The person's Confirm of a relay: the `relayedAt` of the relay they were
    * shown. Under the lock the slot must still carry THAT relay — a "Not what
    * I said" or a re-ask in between refuses (`no_pending_relay`).
@@ -163,6 +175,8 @@ export type AnswerExpectedOutputResult =
   | { status: "empty_answer" }
   /** The slot's ask is no longer the one the answer was given against. */
   | { status: "ask_changed" }
+  /** `askVersion`: the question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
   | { status: "not_open" }
   /** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
@@ -241,7 +255,9 @@ export function stampAnswered(
   const keepBlocker = isDeclinedValue(answer.value);
   const handedBack =
     slot.owner === "human" && handBack
-      ? stampUnblocked(outputs, slot.label, { keepBlocker })[index]!
+      ? stampUnblocked(outputs, slotRefAt(outputs, index), { keepBlocker })[
+          index
+        ]!
       : { ...slot };
   // A new answer has not been picked up yet — the prior receipt was about the
   // prior answer (`answer-pickup.ts`).
@@ -299,6 +315,9 @@ export async function answerExpectedOutput(
       // so the fingerprint, the snapshot and the decision filed below all see
       // that confirm. Words from the room (no value) stay a legacy answer.
       const stored = current[chosen.index]!;
+      if (params.requireUnanswered && !!stored.answer) {
+        return { status: "not_open" };
+      }
       if (
         params.requireOpenAsk &&
         (stored.owner !== "human" || !!stored.answer || !!stored.pendingRelay)
@@ -311,6 +330,12 @@ export async function answerExpectedOutput(
       ) {
         return { status: "no_pending_relay" };
       }
+      if (
+        params.askVersion !== undefined &&
+        (stored.askVersion ?? 1) !== params.askVersion
+      ) {
+        return { status: "ask_revised" };
+      }
       const shownAsk = params.value ? effectiveSlotAsk(stored) : stored.ask;
       const before: ExpectedOutput = shownAsk
         ? { ...stored, ask: shownAsk }
@@ -322,10 +347,9 @@ export async function answerExpectedOutput(
         return { status: "ask_changed" };
       }
 
-      // The question the person was SHOWN: a confirm's own prompt outranks the
+      // The question the person was SHOWN: the ask's own prompt outranks the
       // slot's `why` (the reason it is owed), which is only the fallback.
-      const prompt =
-        before.ask?.mode === "confirm" ? before.ask.prompt?.trim() : undefined;
+      const prompt = askPromptOf(before.ask);
       const question = prompt || before.why?.trim() || params.question?.trim();
       const declined = isDeclinedValue(params.value);
       const answer: SlotAnswer = {
