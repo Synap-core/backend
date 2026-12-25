@@ -228,7 +228,7 @@ describe("doors", () => {
     expect(holderHref({ kind: "app", id: "app_1" })).toBe(
       "/applications/key/app_1"
     );
-    expect(holderHref({ kind: "member", id: "u" })).toBe("/members?focus=u");
+    expect(holderHref({ kind: "member", id: "u" })).toBe("/members/u");
   });
 });
 

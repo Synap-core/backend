@@ -21,6 +21,7 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   agentAccessHref,
   computerAccessHref,
+  personAccessHref,
 } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { DetailDrawer } from "../../components/detail-drawer";
@@ -177,6 +178,8 @@ function accessHome(
       return holder.computerId
         ? computerAccessHref(holder.computerId, area)
         : null;
+    case "member":
+      return personAccessHref(holder.id, area);
     default:
       return null;
   }
@@ -223,6 +226,9 @@ function WhyActions({
   if (notTheirs(read.error) || read.error || !reading)
     return <div className="flex gap-2">{open}</div>;
   const canChange = reading.changeDoor === "editor" && reading.mayChange;
+  // A person's reading has no editor: their pod role and spaces are changed
+  // on their page, so their Change is always that door.
+  const door = holder.kind === "member" || canChange ? home : null;
   return (
     <div className="flex flex-col gap-2">
       {reading.changeDoor === "app-page" ? (
@@ -231,8 +237,8 @@ function WhyActions({
         <p className="text-[12px] text-foreground/65">{t("why.whoMay")}</p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {canChange && home ? (
-          <Button as={Link} href={home} size="md" color="primary" radius="md">
+        {door ? (
+          <Button as={Link} href={door} size="md" color="primary" radius="md">
             {ta("access.changeOnPage", { name })}
           </Button>
         ) : canChange ? (
@@ -245,7 +251,7 @@ function WhyActions({
             {t("why.change")}
           </Button>
         ) : null}
-        {canChange && home ? null : open}
+        {door ? null : open}
       </div>
       {editing ? (
         <AccessEditor

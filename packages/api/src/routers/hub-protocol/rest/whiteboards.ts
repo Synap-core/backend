@@ -13,7 +13,8 @@
  */
 
 import { db, views, eq, and } from "@synap/database";
-import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
+import { viewReadableWhere } from "../../../utils/view-visibility.js";
+import { grantReadPredicate } from "../../../access/grant-read.js";
 import {
   hasScope,
   logger,
@@ -35,6 +36,7 @@ import {
 } from "@synap-core/types/whiteboard";
 import {
   ScopedBoardError,
+  boardPlaceOfView,
   boardResolveReply,
   resolveScopedSurface,
 } from "../../../services/whiteboards/scoped-board.js";
@@ -429,7 +431,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
     tags: ["Views"],
     summary: "Place things on a whiteboard, or change what it holds",
     description:
-      "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, live views, cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A body that also names a `place` is refused (400): a request names its board once (use `POST /whiteboards/placements` to name it by place). A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
+      "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, views (a list, grid, gallery, kanban or pipeline draws in pod admin; any other type shows a door that opens it), cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A body that also names a `place` is refused (400): a request names its board once (use `POST /whiteboards/placements` to name it by place). A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
     request: {
       params: zOpenapi.object({ viewId: uuidParam }),
       body: PlacementRequestDoc,
@@ -626,7 +628,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
     tags: ["Views"],
     summary: "The board of a place: find it, or make it",
     description:
-      "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`). With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+      "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`) and you may write the place (the space's writers; the project's writing members, owner or the writers of its space); a reader of a place with no board gets `viewId: null`. With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key must hold `view.read` at the place: one reading views only in named spaces reaches no place outside them, a pod-wide `view.read` reaches the pod's and a project's board. A place's board is separate from its Home.",
     request: { body: BoardResolveRequestDoc },
     responses: {
       200: { description: "The board, or null", schema: BoardResolveReplyDoc },
@@ -706,7 +708,8 @@ export function registerWhiteboardsRoutes(app: HubHono) {
   /**
    * GET /whiteboards/:viewId/state
    *
-   * Returns the board's metadata only (view row). Its CONTENT (shapes, arrows,
+   * Returns the board's metadata only (view row), with `place`: the place it
+   * is the board of (`boardPlaceOfView`), null for any other view. Its CONTENT (shapes, arrows,
    * frames, from the live room or the stored file) is read through
    * `GET /whiteboards/:viewId/scene` (`readBoardScene`).
    */
@@ -717,21 +720,25 @@ export function registerWhiteboardsRoutes(app: HubHono) {
 
     const viewId = requireUuidParam(c, "viewId");
     if (viewId instanceof Response) return viewId;
-    // Floor the read to the caller's visibility — the SAME predicate views.list
-    // uses (isNull-personal-owned OR member/pod-visible workspace). Without it, a
+    // The list door's floor (`GET /views`): the caller's visibility (with a
+    // project's board shared to its members) AND the key's grant. Without it, a
     // valid hub-protocol.read key could fetch ANY view's row by id, leaking its
-    // documentId (the Yjs doc handle) across tenants on an id guess.
+    // documentId (the Yjs doc handle) across tenants on an id guess. A key
+    // bound to one space reads only that space's boards (as `/scene`).
     const userId = c.get("userId") as string;
+    const confined =
+      (c.get("keyWorkspaceId") as string | null | undefined) ?? null;
 
     try {
       const view = await db.query.views.findFirst({
         where: and(
           eq(views.id, viewId),
-          ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId)
+          viewReadableWhere(userId, undefined),
+          grantReadPredicate(views, userId)
         ),
       });
 
-      if (!view) {
+      if (!view || (confined && view.workspaceId !== confined)) {
         return c.json({ error: "Whiteboard not found" }, 404);
       }
 
@@ -740,6 +747,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
         documentId: view.documentId ?? null,
         title: view.name ?? null,
         workspaceId: view.workspaceId ?? null,
+        place: boardPlaceOfView(view),
         note: "Live shape state is maintained in the Yjs document accessed by connected clients.",
       });
     } catch (err) {

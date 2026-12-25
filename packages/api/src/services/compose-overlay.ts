@@ -157,6 +157,8 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** See `ReconcileOptions.withinSpace`. */
+  withinSpace?: boolean;
 }
 
 /**
@@ -292,6 +294,7 @@ export async function composeOntoBaseWorkspace(
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
       accepted: firstInstall ? "install" : "update",
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     if (leftOut)
       await sayLeftOut(db, {

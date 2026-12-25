@@ -26,7 +26,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import type { GrantRole } from "@synap-core/types/grants";
 import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
@@ -201,6 +201,7 @@ function RolesInner() {
               id: m.id,
               name: m.name,
               kind: "person" as const,
+              href: personHref(m.id),
             }))}
           />
         )

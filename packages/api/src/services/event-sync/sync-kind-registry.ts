@@ -35,6 +35,7 @@ import {
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
+import type { DeclaredValueType } from "./sync-mapping.js";
 import type { SkippedItem } from "./skip-samples.js";
 import type { ConnectionSyncRecord } from "./sync-state-store.js";
 
@@ -127,6 +128,20 @@ export interface SyncKindContext {
    * person's stored intake rules. Absent = none (a dry run).
    */
   connectionSync?: ConnectionSyncRecord;
+  /**
+   * Where this run's records land and the declared type of each property it
+   * fills, resolved ONCE for the run by a kind that has a `landing`
+   * (`declared-record-kinds.ts`) and carried here, never in a module-level
+   * store. Absent for a kind registered in code.
+   */
+  landing?: KindLanding;
+}
+
+export interface KindLanding {
+  /** The space the records land in (null: a pod-level kind). */
+  workspaceId: string | null;
+  /** The declared type of each property the mapping fills, by slug. */
+  valueTypes: ReadonlyMap<string, DeclaredValueType>;
 }
 
 export interface SyncFetchRequest {
@@ -173,6 +188,17 @@ export interface SyncKindHandler {
    * (what "open where it lives" can actually open). Never guessed.
    */
   openableProfileSlugs: string[];
+  /**
+   * Where this connection's records of the kind land, resolved per connection
+   * and kind BEFORE the run reads (a kind declared as data is not homed on
+   * the tool row: its space is the person's choice, or the one space they can
+   * write to that has the kind), with the declared type of each property the
+   * mapping fills. The runner sets `ctx.workspaceId` and `ctx.landing` from it,
+   * so the proposal, the upsert, the dedup, the typed values and every fact
+   * use it; a throw fails the kind where the person sees it, and nothing is
+   * read. Absent = the tool row's space (every kind registered in code).
+   */
+  landing?(ctx: SyncKindContext): Promise<KindLanding>;
   fetchPage(
     ctx: SyncKindContext,
     req: SyncFetchRequest
@@ -220,6 +246,23 @@ export interface SyncKindHandler {
     ctx: SyncKindContext,
     tx: SyncWriteTx
   ): Promise<boolean>;
+  /**
+   * What the source wrote into a record it is about to create, as the text a
+   * link's `sync_hash` keeps (`declared-record-kinds.ts`): carried on the first
+   * import's operations, so the approval stamps it when it creates the link.
+   */
+  linkSyncHash?(entity: SyncGraphEntity): string | undefined;
+  /**
+   * A record this run just CREATED (a steady write), in the same transaction:
+   * the kind records what the source wrote, so a later refresh can tell the
+   * source's values from a person's edit (`declared-record-kinds.ts`).
+   */
+  afterCreate?(
+    entityId: string,
+    entity: SyncGraphEntity,
+    ctx: SyncKindContext,
+    tx: SyncWriteTx
+  ): Promise<void>;
   /**
    * Its items land as their own CHANNEL records (`SyncGraph.records`, a mail
    * thread with its messages) before what is extracted from them. Written

@@ -6,6 +6,7 @@ import {
   eq,
   getWorkspaceMembership,
   transitionProposal,
+  withAdvisoryLock,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
@@ -120,46 +121,57 @@ async function executeTemplateApplyApproval({
     });
   }
 
+  // An update waits for the person who accepts the same one on pod admin
+  // (`applyWholeUpdateAsPerson` takes this lock).
+  const { UPDATE_LOCK } =
+    await import("../../../services/package-updates/update-halves.js");
+  const oneAtATime = <T>(apply: () => Promise<T>): Promise<T> =>
+    inner.operation === "template_update" && packageSlug
+      ? withAdvisoryLock(UPDATE_LOCK, packageSlug, apply)
+      : apply();
+
   // The ONE template apply, as the APPROVER: a fresh create, or the space
   // already holding the template re-synced (layer 1 from the catalog's fresh
   // copy, layer 2 from the same source), then the stamp — only if layer 2
   // converged. A layer-2 failure is recorded on the space and reported below,
   // never thrown: the space is in place.
   const applied = await approveTemplateApply(() =>
-    applyTemplate({
-      // The stored definition is both layers (the module reads layer 2 off it).
-      definition:
-        innerDefinition as import("@synap/database").WorkspaceDefinitionInput,
-      // Approver authority covers ONLY what the server resolved from the
-      // catalog; the agent's own body keeps the agent's governance (an
-      // automation lands as a draft, a floored write proposes). The agent is
-      // enrolled either way, so its follow-on writes don't collapse to joins.
-      actor: {
-        userId,
-        agentUserId: proposal.agentUserId ?? undefined,
-        approved: true,
-        scopes: [],
-      },
-      source: "approve:workspace/create",
-      alwaysRunLayerTwo: inner.source === "packages.apply",
-      identity: {
-        packageSlug,
-        // The version the apply door stamped onto the proposal — the FALLBACK
-        // for a private template the pod's catalog cache cannot resolve.
-        packageVersion: inner.packageVersion as string | undefined,
-        proposalId:
-          explicitKey ??
-          (isTemplateProposal ? packageSlug : undefined) ??
-          input.proposalId,
-        workspaceName: (inner.workspaceName as string | undefined) ?? name,
-        templateId: inner.templateId as string | undefined,
-        workspaceType: inner.workspaceType as
-          "personal" | "agent" | "project" | "operational" | undefined,
-        createdBy:
-          (inner.createdBy as "user" | "provisioning" | "plugin" | undefined) ??
-          "provisioning",
-      },
-    })
+    oneAtATime(() =>
+      applyTemplate({
+        // The stored definition is both layers (the module reads layer 2 off it).
+        definition:
+          innerDefinition as import("@synap/database").WorkspaceDefinitionInput,
+        // Approver authority covers ONLY what the server resolved from the
+        // catalog; the agent's own body keeps the agent's governance (an
+        // automation lands as a draft, a floored write proposes). The agent is
+        // enrolled either way, so its follow-on writes don't collapse to joins.
+        actor: {
+          userId,
+          agentUserId: proposal.agentUserId ?? undefined,
+          approved: true,
+          scopes: [],
+        },
+        source: "approve:workspace/create",
+        alwaysRunLayerTwo: inner.source === "packages.apply",
+        identity: {
+          packageSlug,
+          // The version the apply door stamped onto the proposal — the FALLBACK
+          // for a private template the pod's catalog cache cannot resolve.
+          packageVersion: inner.packageVersion as string | undefined,
+          proposalId:
+            explicitKey ??
+            (isTemplateProposal ? packageSlug : undefined) ??
+            input.proposalId,
+          workspaceName: (inner.workspaceName as string | undefined) ?? name,
+          templateId: inner.templateId as string | undefined,
+          workspaceType: inner.workspaceType as
+            "personal" | "agent" | "project" | "operational" | undefined,
+          createdBy:
+            (inner.createdBy as
+              "user" | "provisioning" | "plugin" | undefined) ?? "provisioning",
+        },
+      })
+    )
   );
   const workspaceId = applied.workspaceId;
   const refusals = layerTwoRefusals(applied, input.proposalId);
@@ -192,6 +204,7 @@ async function executeTemplateApplyApproval({
       ? { versionStamped: applied.finished?.versionStamped ?? false }
       : {}),
     ...(refusals.length > 0 ? { refusals } : {}),
+    ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
   };
 }
 
@@ -988,6 +1001,56 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // Where the space's AI posts go (`PATCH …/delivery-preferences`): the
+      // approver is the person who set the outside targets it names.
+      if (inner.operation === "set_delivery_preferences") {
+        const {
+          applyDeliveryPreferences,
+          assertRunsSpace,
+          DeliveryPreferencesSchema,
+        } = await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
+        const parsedRules = DeliveryPreferencesSchema.safeParse(
+          inner.deliveryPreferences
+        );
+        if (!parsedRules.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "The delivery settings of this request are not valid.",
+          });
+        }
+        await applyDeliveryPreferences({
+          workspaceId: targetWorkspaceId,
+          preferences: parsedRules.data,
+          personId: userId,
+          actorUserId: userId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // "This target is fine from now on" (`askToAllowTargetOnce`).
+      if (inner.operation === "allow_delivery_target") {
+        if (typeof inner.target !== "string" || !inner.target) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This request names no delivery target.",
+          });
+        }
+        const { allowDeliveryTarget, assertRunsSpace } =
+          await import("../../../services/delivery-settings.js");
+        await assertRunsSpace(targetWorkspaceId, userId);
+        await allowDeliveryTarget({
+          workspaceId: targetWorkspaceId,
+          target: inner.target,
+          personId: userId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // `workspaces.setExtension`: REPLAY the procedure as the APPROVER. It
       // plans again from the space as it is now (the preview on the proposal
       // is what the reviewer saw, never what is applied) and its gate holds
@@ -1110,6 +1173,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });
@@ -1234,6 +1298,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });

@@ -82,6 +82,17 @@ describe("buildProposalGraph — an import's resilient projects", () => {
     ]);
   });
 
+  it("says which project approval reuses", () => {
+    const data = vaultImport();
+    const op = data.operations.at(-1)!;
+    Object.assign(op, { existingProjectId: SPACE });
+    expect(buildProposalGraph(data).projects?.at(-1)).toEqual({
+      ref: "vproject1",
+      name: "WineSafe",
+      existingProjectId: SPACE,
+    });
+  });
+
   it("is not a plan: no isPlan, no plan step count, no plan lists", () => {
     const graph = buildProposalGraph(vaultImport());
     expect(graph.isPlan).toBeUndefined();

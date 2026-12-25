@@ -56,6 +56,7 @@ import {
   unreadFormerNames,
   type TemplateNameChange,
 } from "./template-item-name.js";
+import { nextDeclined } from "./template-given.js";
 import { readTemplateState, writeTemplateState } from "./template-state.js";
 import { holdNoticesUntilCommit } from "./request-write-context.js";
 import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
@@ -743,16 +744,21 @@ export async function applyTemplateNames<T = undefined>(
 export async function rememberDeclinedItems(
   db: Executor,
   workspaceId: string,
-  choices: { offered: readonly string[]; ticked: ReadonlySet<string> }
+  choices: {
+    /** Each with what the template says of it (`saysPrint`). */
+    offered: ReadonlyArray<{ id: string; says: string }>;
+    ticked: ReadonlySet<string>;
+  }
 ): Promise<void> {
   if (choices.offered.length === 0) return;
   await writeTemplateState(db, workspaceId, (current) => {
     if (!current) return null;
-    const next = new Set(current.declinedItems ?? []);
-    for (const id of choices.offered)
-      if (choices.ticked.has(id)) next.delete(id);
-      else next.add(id);
-    return { declinedItems: next.size > 0 ? [...next] : null };
+    const next = nextDeclined(
+      current.declinedItems ?? [],
+      choices.offered,
+      choices.ticked
+    );
+    return { declinedItems: next.length > 0 ? next : null };
   });
 }
 

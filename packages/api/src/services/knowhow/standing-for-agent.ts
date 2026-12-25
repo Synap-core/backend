@@ -14,8 +14,7 @@
  *     only there (pinned to the IS source by the mirror tripwire).
  * So `text` is byte for byte the STANDING RULES section a pod-run turn of this
  * agent's type, person and space receives. Know-how's reach of a connected
- * agent does NOT read it yet: nothing sends these words to one before K2 W1,
- * and reach says what is sent (W2 switches it).
+ * agent reads it too (`./agent-reach.ts`, K2 W2).
  *
  * What differs from a turn, on purpose:
  *   - personality: a connected agent wears its OWN default (`users.agent_role`)
@@ -40,7 +39,7 @@
  *      words into its turn; served again, they would arrive twice.
  *
  * NOT here: delivery (the `synap_standing` tool and the session/orient
- * replies, K2 W1), the served stamp, any UI.
+ * replies) and the served stamp (`./standing-delivery.ts`), any UI.
  */
 
 import { createHash } from "node:crypto";
@@ -102,6 +101,8 @@ const isEveryTurnTier = (t: TurnTier): t is EveryTurnTier =>
  *
  * @param grant the calling key's grant (null: no key grant).
  * @param keyPersonUserId the person the calling key acts for.
+ * @param readInputs this agent's turn inputs, when the caller already reads
+ *   them (`readTurnInputs` with this agent as the wearer): Know-how's reach.
  * @throws when the row read fails for another reason than the grant: with
  *   no rows there is no answer, never an empty one.
  */
@@ -110,6 +111,7 @@ export async function readStandingForAgent(input: {
   workspaceId: string | null;
   grant: KeyGrant | null;
   keyPersonUserId: string;
+  readInputs?: () => ReturnType<typeof readTurnInputs>;
 }): Promise<StandingRead> {
   const { agent, grant } = input;
   if (reachDelivery(agent) === "turn")
@@ -122,10 +124,13 @@ export async function readStandingForAgent(input: {
     return { served: false, why: "person" };
   let inputs: Awaited<ReturnType<typeof readTurnInputs>>;
   try {
-    inputs = await runWithGrant(grant, () =>
-      readTurnInputs(personUserId, input.workspaceId, {
-        agentUserId: agent.id,
-      })
+    inputs = await runWithGrant(
+      grant,
+      input.readInputs ??
+        (() =>
+          readTurnInputs(personUserId, input.workspaceId, {
+            agentUserId: agent.id,
+          }))
     );
   } catch (err) {
     if (err instanceof TRPCError && err.code === "FORBIDDEN")

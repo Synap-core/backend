@@ -17,7 +17,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -33,7 +33,8 @@ import {
 } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../components/side-nav-role";
@@ -64,8 +65,11 @@ export function WebhookSourcePage({
   row,
   spaceName,
   serviceCrumb,
+  extras,
 }: {
   row: WebhookSourceRow;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb: Crumb | null;
   /** The space's name; null = not read (the page shows the pod, never an id). */
@@ -260,7 +264,7 @@ export function WebhookSourcePage({
             </Dropdown>
           ) : undefined,
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],
@@ -274,6 +278,7 @@ export function WebhookSourcePage({
           canRead={canAct}
           active={active}
         />
+        {extras}
       </ObjectPage>
 
       <Modal

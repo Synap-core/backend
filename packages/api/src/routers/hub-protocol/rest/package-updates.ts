@@ -285,10 +285,11 @@ export function registerPackageUpdatesRoutes(app: HubHono): void {
     try {
       const denied = await refuseNonAdmin(c.get("userId") as string);
       if (denied) return c.json({ error: denied }, 403);
-      return c.json(
-        await listPackageUpdates({ userId: c.get("userId") as string }),
-        200
-      );
+      // `parts` is a person's to answer, on pod admin.
+      const { parts: _parts, ...list } = await listPackageUpdates({
+        userId: c.get("userId") as string,
+      });
+      return c.json(list, 200);
     } catch (err) {
       const e = errorBody(err, "list");
       return c.json(e.body, e.status);

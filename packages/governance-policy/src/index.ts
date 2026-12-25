@@ -1704,6 +1704,9 @@ export interface AgentPolicyInput {
    *                     pattern (`@reversible`), a glob (`entity.*`), `*` or
    *                     a profile-wide rule never does: "nothing publishes
    *                     itself" (W14; proposal 66f24f68 was the hole).
+   *  - `outOfTerminal` → the same as `intoTerminal`, in its own words
+   *                     (`REOPENS_FINISHED`): taking a finished thing back is
+   *                     as much a decision as finishing it.
    *  - otherwise      → execute (rung 2.86): a move between open/active/paused
    *                     options is routine once the agent is attributed — the
    *                     origin/ceiling floors (2.55/2.56) still apply above.
@@ -1723,9 +1726,10 @@ export interface AgentPolicyInput {
     born?: boolean;
     /**
      * The thing is CURRENTLY in a done or lost option and the move takes it
-     * to an open/active/paused one (a reopen). A fact the `moveStatus` door
-     * reads from the lifecycle's own option categories; on its own it decides
-     * nothing (an agent reopening a thing by hand applies, as before).
+     * to an open/active/paused one (a reopen), read by the doors from the
+     * lifecycle's own option categories (`reopensFinished`, @synap/database).
+     * Proposes by default (2.85), like a move INTO done/lost. The doors leave
+     * it out for an agent undoing its own close (`reopensOwnClose`).
      */
     outOfTerminal?: boolean;
     /**
@@ -2568,8 +2572,10 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     isNamedRuleOnlyWrite(eventKey) &&
     input.governanceRuleNamesWrite !== true;
   // The done/lost floor: every terminal move (a session's end moves nothing,
-  // so none is exempt; decision 5e377b06).
-  const terminalFloor = input.lifecycleMove?.intoTerminal === true;
+  // so none is exempt; decision 5e377b06), and every move back OUT of one.
+  // Dropping `|| reopens` turns the second half off.
+  const reopens = input.lifecycleMove?.outOfTerminal === true;
+  const terminalFloor = input.lifecycleMove?.intoTerminal === true || reopens;
   const broadAutoOnTerminalMove =
     input.governanceRuleVerdict === "auto" &&
     terminalFloor &&
@@ -2609,11 +2615,17 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
             reason: PROPOSE_REASON.BORN_FINAL,
             reasonCode: "BORN_FINAL",
           }
-        : {
-            verdict: "propose",
-            reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
-            reasonCode: "LIFECYCLE_TERMINAL",
-          };
+        : reopens
+          ? {
+              verdict: "propose",
+              reason: PROPOSE_REASON.REOPENS_FINISHED,
+              reasonCode: "REOPENS_FINISHED",
+            }
+          : {
+              verdict: "propose",
+              reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
+              reasonCode: "LIFECYCLE_TERMINAL",
+            };
     }
     return { verdict: "execute" };
   }
@@ -2804,6 +2816,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "bento/arrange": "reversible",
   "capability/attach": "disruptive", // egress
   "capability/create": "disruptive", // egress
+  "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
   "cell/create": "disruptive", // struct (2.09)
   "cell/define": "disruptive", // struct (2.09)
@@ -3034,6 +3047,7 @@ export const GATE_DOOR_REACH = {
   "bento/arrange": "internal",
   "capability/attach": "egress",
   "capability/create": "egress",
+  "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
   "cell/create": "struct",
   "cell/define": "struct",
@@ -3495,6 +3509,11 @@ export const GATE_WRITE_DOORS = {
   "bento/arrange": "gate",
   "capability/attach": "gate",
   "capability/create": "gate",
+  // `DELETE /capabilities/:id/credentials/:credentialId`: an agent ASKS to
+  // remove a credential; `delete` is a DESTRUCTIVE_ACTIONS token, so it always
+  // proposes. Approving removes it as the approver, who must own it
+  // (`routers/proposals/executors/capability-credential.ts`).
+  "capability/delete_credential": "gate",
   "capability/renderer.set": "gate",
   "cell/create": "gate",
   "cell/define": "gate",

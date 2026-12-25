@@ -78,7 +78,7 @@ export async function renderProposalForPrompt(
           ? ` [evidence below agent floor: ${evidence.counted}/${evidence.minimum}]`
           : "";
         lines.push(
-          `- create project: "${String(op.name ?? "")}" (ref ${String(op.ref)})${marker}`
+          `- ${op.existingProjectId ? "reuse existing" : "create"} project: "${String(op.name ?? "")}" (ref ${String(op.ref)})${marker}`
         );
       } else if (op.op === "create_session") {
         const edges = [

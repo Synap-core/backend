@@ -7,6 +7,7 @@ import { z as zOpenapi } from "@hono/zod-openapi";
 import {
   db,
   getDb,
+  getRequestGrant,
   users,
   entities,
   workspaces,
@@ -1124,6 +1125,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
               }
             : {}),
           ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
+          ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
         },
         200
       );
@@ -1391,7 +1393,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
    * into Discord, route a domain (e.g. `ai_insight`) to an `external` target
    * `{ kind:"external", provider:"discord", channelRef:"<discord channel id>" }`.
    * Merges per-domain into the existing preferences (does not clobber others).
-   * Owner/admin only — same membership gate as eve-provider-routing.
+   * Owner/admin only, and governed (`workspace/update`).
    */
   app.patch("/workspaces/:workspaceId/delivery-preferences", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -1427,21 +1429,14 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    // A delivery rule: { surfaces: (string | { kind, provider?, channelRef? })[] }.
-    const SurfaceTargetSchema = zOpenapi.object({
-      kind: zOpenapi.string(),
-      provider: zOpenapi.string().optional(),
-      channelRef: zOpenapi.string().optional(),
-    });
-    const RuleSchema = zOpenapi.object({
-      surfaces: zOpenapi.array(
-        zOpenapi.union([zOpenapi.string(), SurfaceTargetSchema])
-      ),
-    });
-    const parsed = zOpenapi
-      .object({
-        deliveryPreferences: zOpenapi.record(zOpenapi.string(), RuleSchema),
-      })
+    const {
+      applyDeliveryPreferences,
+      DeliveryPreferencesSchema,
+      describeDeliveryPreferences,
+      SET_DELIVERY_OPERATION,
+    } = await import("../../../services/delivery-settings.js");
+    const parsed = z
+      .object({ deliveryPreferences: DeliveryPreferencesSchema })
       .safeParse(body);
     if (!parsed.success) {
       return c.json(
@@ -1453,37 +1448,54 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       );
     }
 
-    try {
-      // Merge per-domain so we never clobber existing delivery rules.
-      const existing = await db.query.workspaces.findFirst({
-        where: eq(workspaces.id, workspaceId),
-        columns: { settings: true },
-      });
-      const currentPrefs =
-        ((existing?.settings ?? {}) as Record<string, unknown>)
-          .deliveryPreferences ?? {};
-      const mergedPrefs = {
-        ...(currentPrefs as Record<string, unknown>),
-        ...parsed.data.deliveryPreferences,
-      };
-
-      const dbConn = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
-      await workspaceRepo.mergeSettings(
-        workspaceId,
-        { deliveryPreferences: mergedPrefs },
-        userId
+    // Governed like the space's other settings (`workspace/update`, ADMIN
+    // floor): an agent's change is a request, approved through the
+    // `workspace/update` executor; a person's own applies here.
+    const agentUserId = c.get("agentUserId") as string | undefined;
+    if (!agentUserId && getRequestGrant()?.clientId) {
+      return c.json(
+        { error: "An app cannot change where a space's posts go." },
+        403
       );
-
-      return c.json({
-        ok: true,
+    }
+    const perm = await checkPermissionOrPropose({
+      userId,
+      agentUserId,
+      workspaceId,
+      subjectType: "workspace",
+      action: "update",
+      forcePropose: !!agentUserId,
+      data: {
+        id: workspaceId,
+        operation: SET_DELIVERY_OPERATION,
+        deliveryPreferences: parsed.data.deliveryPreferences,
+        summary: await describeDeliveryPreferences(
+          parsed.data.deliveryPreferences
+        ),
+      },
+    });
+    if ("denied" in perm && perm.denied) {
+      return c.json({ error: perm.reason }, 403);
+    }
+    if ("proposalId" in perm) {
+      return jsonGoverned(c, {
+        status: "proposed",
         workspaceId,
-        deliveryPreferences: mergedPrefs,
+        proposalId: perm.proposalId,
+        summary: perm.summary,
+        reviewPath: perm.reviewPath,
+        reviewUrl: perm.reviewUrl,
       });
+    }
+
+    try {
+      const deliveryPreferences = await applyDeliveryPreferences({
+        workspaceId,
+        preferences: parsed.data.deliveryPreferences,
+        personId: agentUserId ? null : userId,
+        actorUserId: userId,
+      });
+      return c.json({ ok: true, workspaceId, deliveryPreferences });
     } catch (err) {
       logger.error(
         { err, userId, workspaceId },

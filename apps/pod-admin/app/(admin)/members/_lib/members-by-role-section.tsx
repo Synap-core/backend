@@ -1,12 +1,15 @@
 "use client";
 
 /**
- * Members by role — every human with at least one workspace membership,
- * deduped and grouped under their highest role.
+ * People — every human with at least one space membership, deduped, grouped
+ * under their POD role, or their role in the chosen space (D4). A reader who
+ * may not read pod roles (a member) gets one plain list. A row opens the
+ * person's page.
  */
 
 import { CircleUser } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import {
   ResourceRow,
   ResourceRowEmpty,
@@ -19,56 +22,90 @@ import {
   ListSearch,
   useDebouncedQuery,
 } from "../../components/list-search-box";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { podRoleName } from "../../../_lib/access/roles";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { en, fr } from "../../components/copy";
+import { en as peopleEn, fr as peopleFr } from "./copy";
 import {
-  groupByPrimaryRole,
+  groupByRole,
   MEMBER_ROLES,
-  rolePillKind,
+  POD_ROLES,
   type PodMember,
 } from "./helpers";
+import type { PodRole } from "./use-pod-roles";
 
 const CATALOGS = { en, fr };
+const PEOPLE_CATALOGS = { en: peopleEn, fr: peopleFr };
 
 export function MembersByRoleSection({
   members,
+  bySpace,
+  podRoleOf,
   isLoading,
   isError,
   onRetry,
   onOpenMember,
+  actions,
+  lead,
 }: {
   members: PodMember[];
+  /** The members are one space's, each under the role held there. */
+  bySpace: boolean;
+  /** Pod roles, when the reader may read them and they are read. */
+  podRoleOf?: (userId: string) => PodRole | null;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
-  /** Absent for a member: their rows are read-only (no drawer, Lane M). */
+  /** Absent for a member: their rows are read-only (Lane M). */
   onOpenMember?: (member: PodMember) => void;
+  actions?: ReactNode;
+  /** Rows above the groups (the waiting change of owner). */
+  lead?: ReactNode;
 }) {
   const t = useT(CATALOGS);
+  const tp = useT(PEOPLE_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
   const search = useDebouncedQuery();
   const found = useMemo(
     () =>
       filterBySearch(members, search.query, (m) => [
         m.name,
         m.email,
-        m.primaryRole,
         ...m.workspaces.map((w) => w.name),
       ]),
     [members, search.query]
   );
-  const grouped = useMemo(() => groupByPrimaryRole(found), [found]);
+  const groups: Array<{
+    key: string;
+    label: string | null;
+    members: PodMember[];
+  }> = bySpace
+    ? groupByRole(found, MEMBER_ROLES, (m) => m.primaryRole).map((g) => ({
+        key: g.role,
+        label: resolveMemberRoleLabel(g.role, locale),
+        members: g.members,
+      }))
+    : podRoleOf
+      ? groupByRole(found, POD_ROLES, (m) => podRoleOf(m.id) ?? "member").map(
+          (g) => ({
+            key: g.role,
+            label: podRoleName(tr, g.role, locale),
+            members: g.members,
+          })
+        )
+      : [{ key: "all", label: null, members: found }];
+  const grouped = bySpace || Boolean(podRoleOf);
 
   return (
     <SectionCard
-      title="Members by role"
-      hint="Every human with at least one workspace membership"
-      actions={
-        members.length > 0 ? (
-          <span className="text-[11px] tabular text-foreground/65">
-            {members.length} {members.length === 1 ? "member" : "members"}
-          </span>
-        ) : null
+      title={tp(grouped ? "list.title" : "list.title.all")}
+      hint={
+        grouped ? tp(bySpace ? "list.hint.space" : "list.hint.pod") : undefined
       }
+      count={isLoading || isError ? undefined : members.length}
+      actions={actions}
     >
       {isLoading ? (
         <ResourceRowSkeleton count={3} />
@@ -86,46 +123,42 @@ export function MembersByRoleSection({
             onChange={search.setInput}
             label={t("listSearch.members")}
           />
+          {lead}
           {found.length === 0 && (
             <ResourceRowEmpty
               message={t("listSearch.none", { query: search.query })}
             />
           )}
-          {MEMBER_ROLES.map((role) => {
-            const bucket = grouped[role];
-            if (!bucket || bucket.length === 0) return null;
-            return (
-              <div key={role} className="flex flex-col">
-                <div className="px-3 pb-1 pt-2 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65">
-                  {role}s · {bucket.length}
+          {groups.map((group) => (
+            <div key={group.key} className="flex flex-col">
+              {group.label ? (
+                <div className="px-3 pb-1 pt-2 type-label font-medium uppercase tracking-wider text-foreground/65">
+                  {group.label} · {group.members.length}
                 </div>
-                <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                  {bucket.map((m) => (
-                    <div
-                      key={m.id}
-                      data-row-id={m.id}
-                      className="rounded-md transition-shadow"
-                    >
-                      <ResourceRow
-                        Icon={CircleUser}
-                        primary={m.name ?? m.email}
-                        secondary={`${m.email} · in ${m.workspaceCount} ${
-                          m.workspaceCount === 1 ? "workspace" : "workspaces"
-                        }`}
-                        status={{
-                          kind: rolePillKind(m.primaryRole),
-                          label: m.primaryRole,
-                        }}
-                        onSelect={
-                          onOpenMember ? () => onOpenMember(m) : undefined
-                        }
-                      />
-                    </div>
-                  ))}
-                </div>
+              ) : null}
+              <div className="-mx-2 divide-y divide-foreground/[0.05]">
+                {group.members.map((m) => (
+                  <div
+                    key={m.id}
+                    data-row-id={m.id}
+                    className="rounded-md transition-shadow"
+                  >
+                    <ResourceRow
+                      Icon={CircleUser}
+                      primary={m.name ?? m.email}
+                      secondary={tp("list.in", {
+                        email: m.email,
+                        n: m.workspaceCount,
+                      })}
+                      onSelect={
+                        onOpenMember ? () => onOpenMember(m) : undefined
+                      }
+                    />
+                  </div>
+                ))}
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       )}
     </SectionCard>

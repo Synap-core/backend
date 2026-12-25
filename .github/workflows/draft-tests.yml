@@ -5,7 +5,10 @@ name: Draft tests
 # "catch backend test-ratchet reds while the PR is still a draft", phase 1).
 # The rules live in scripts/ci/draft-tests.mjs; the tripwire is
 # scripts/ci/draft-tests.tripwire.test.ts.
-#   - Early tripwires (every draft push, SHADOW): every tripwire through the
+#   - Early tripwires (SHADOW; on opened, reopened and converted_to_draft, and
+#     on a later push only while the `run-tests` label is on; a plain draft
+#     push no longer runs them, to save CI minutes; mark the PR ready for the
+#     full CI): every tripwire through the
 #     Full suite's own judge and baseline (scripts/test-ratchet.mjs --select,
 #     scripts/test-ratchet-baseline.txt), one shard. The verdict goes to the
 #     job summary and file annotations; the job never fails on it. A RED
@@ -52,13 +55,14 @@ permissions:
 jobs:
   early-tripwires:
     name: Early tripwires (draft, shadow)
-    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' }}
+    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' && (github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'run-tests')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One run per PR; a newer push cancels the older one. A `labeled` event
-    # skips this job and gets its own group, so it never cancels a running one.
+    # One run per PR; a newer push cancels the older one. A `labeled` event, or
+    # a `synchronize` push without the `run-tests` label, skips this job and
+    # gets its own group, so it never cancels a running one.
     concurrency:
-      group: draft-tests-early-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && format('-skip-{0}', github.run_id) || '' }}
+      group: draft-tests-early-${{ github.event.pull_request.number }}${{ (github.event.action == 'labeled' || (github.event.action == 'synchronize' && !contains(github.event.pull_request.labels.*.name, 'run-tests'))) && format('-skip-{0}', github.run_id) || '' }}
       cancel-in-progress: true
 
     services:

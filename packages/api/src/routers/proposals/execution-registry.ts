@@ -19,6 +19,7 @@
  * behaviour — returns, events, ordering, idempotency — is identical.
  */
 
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
   ProposalLandedKind,
@@ -127,7 +128,9 @@ export interface ProposalExecutorDeps {
   ) => Promise<void>;
   resolveMessagingAccountForPlatform: (
     userId: string,
-    platform?: string
+    platform?: string,
+    /** The account the request was filed for: that one, or none. */
+    named?: string | null
   ) => Promise<{ id: string; externalId: string } | null>;
   /** Anything else an executor needs that is cheaper to inject than re-import. */
   [key: string]: unknown;
@@ -259,6 +262,8 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /** The guides an approved install left off: for the approver, never stored. */
+  guidesOff?: GuidesOff;
   /**
    * A capture that applied PART of itself (`success: false`): how much
    * landed, each member that could not be filed with the fix to offer first,

@@ -307,6 +307,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Wallets and paymasters",
           description: "Fees can be paid by a paymaster.",
+          properties: { ek_claim: "Paymasters and fees" },
           confidence: 1,
         },
         {
@@ -314,6 +315,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Gas is sponsored",
           description: "A sponsor pays the gas.",
+          properties: { ek_claim: "Wallets and paymasters" },
           excerpt: "A sentence the note never wrote anywhere.",
           confidence: 1,
         },
@@ -322,6 +324,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Gas is relayed",
           description: "A relayer pays the gas.",
+          properties: { ek_claim: "Encryption keys and their rotation" },
           excerpt: "Another sentence the note does not hold.",
           confidence: 1,
         },

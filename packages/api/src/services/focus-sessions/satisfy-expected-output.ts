@@ -615,8 +615,8 @@ export async function attestExpectedOutput(
     await linkSatisfiedOutputsToSubject({ sessionId: result.session.id });
     // The person DID what the criterion checks: their word is its grade,
     // through THE owner grade door (never throws: the stamp stands). Loaded
-    // on use: the grade door imports this module (it discharges an escalated
-    // criterion's slot through `attestExpectedOutput`).
+    // on use: the grade door imports this module (it discharges a criterion's
+    // grade slot through `attestExpectedOutput`).
     if (result.criterionMet) {
       const { gradeCriterionAfterAct } =
         await import("./evaluations/evaluate.js");
@@ -641,8 +641,8 @@ export async function attestExpectedOutput(
  * (`outcome-declarations.ts`: one slot and one criterion naming it, folded
  * into one outcome by the projection). The first such criterion when several
  * check the slot.
- * `criterionKey` stays the escalation's server stamp (`evaluations/record.ts`):
- * an escalated criterion slot is graded by its own pass/fail answer, never
+ * `criterionKey` stays the grade slot's server stamp (`evaluations/record.ts`):
+ * a criterion slot is graded by its own pass/fail answer, never
  * here. A confirm / choose / form is an answer, not a deed: `null`. A
  * machine-checked criterion (evidence / capability / judge) keeps its own
  * `verify`: the person saying "I did this" is not the measurement it

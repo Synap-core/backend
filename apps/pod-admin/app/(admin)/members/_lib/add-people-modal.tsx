@@ -47,16 +47,22 @@ export function AddPeopleModal({
   isOpen,
   onClose,
   spaceId = null,
+  email: initialEmail = "",
+  excludeSpaceIds,
 }: {
   isOpen: boolean;
   onClose: () => void;
   /** Opened from a space's people: that space is already picked. */
   spaceId?: string | null;
+  /** Opened from a person's page: their address, and into spaces. */
+  email?: string;
+  /** Spaces they are already in: not offered. */
+  excludeSpaceIds?: readonly string[];
 }) {
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
   const [scope, setScope] = useState<"pod" | "workspaces">(
-    spaceId ? "workspaces" : "pod"
+    spaceId || initialEmail ? "workspaces" : "pod"
   );
   const [selectedWs, setSelectedWs] = useState<Set<string>>(
     () => new Set(spaceId ? [spaceId] : [])
@@ -83,9 +89,11 @@ export function AddPeopleModal({
     () =>
       (wsQuery.data ?? []).filter((ws) => {
         const s = (ws.settings ?? {}) as Record<string, unknown>;
-        return s.systemSlug !== "pod-admin";
+        return (
+          s.systemSlug !== "pod-admin" && !excludeSpaceIds?.includes(ws.id)
+        );
       }),
-    [wsQuery.data]
+    [wsQuery.data, excludeSpaceIds]
   );
 
   const createInvite = trpc.workspaces.createInvite.useMutation();
@@ -144,9 +152,9 @@ export function AddPeopleModal({
   }
 
   function handleClose() {
-    setEmail("");
+    setEmail(initialEmail);
     setRole("editor");
-    setScope(spaceId ? "workspaces" : "pod");
+    setScope(spaceId || initialEmail ? "workspaces" : "pod");
     setSelectedWs(new Set(spaceId ? [spaceId] : []));
     setError(null);
     setResults(null);

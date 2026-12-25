@@ -34,6 +34,13 @@ Only custom properties, only these two families:
 | `--pa-ease-spring`, `--pa-dur-base/slow`, `--pa-press-scale` | declared for components to adopt                                                                       | nothing reads them yet                                                                                                                                                       |
 | `--pa-glass-blur/saturate`                                   | the backdrop of `.pa-glass` surfaces                                                                   | blur + saturate only: a surface keeps its own translucent fill and ring. Today the receiver card (sign-in, connect, consent) carries it; add the class to adopt it elsewhere |
 
+## What a renderer frame receives
+
+Frames (the session room, every card in it) get the theme's `--synap-*` values only. The compiler writes the matching
+ones for the look tokens (`PA_FRAME_TOKENS` in `lib/theme-file.ts`): radii, `--pa-radius-scale`, fonts, easing and
+durations. It also points the spatial surfaces at `--synap-paper` / `-background*` when a theme sets those and not the
+surface. The bloom, chrome fill, glass, spring and press tokens stay in the console.
+
 ## Versions: telling an admin their theme is older
 
 A bundled example starts with a marker, its FIRST comment: `/* @theme <id> @version <n> */` (id: lower-case letters, digits,

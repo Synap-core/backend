@@ -230,6 +230,8 @@ async function parseOutcomesArg(raw: unknown): Promise<
   | { error: string }
   | {
       list?: import("../../../services/focus-sessions/outcome-declarations.js").OutcomeDeclaration[];
+      /** Keys inside an `ask` the wire parse strips, named (never silent). */
+      askKeyWarnings?: string[];
     }
 > {
   if (raw === undefined || raw === null) return {};
@@ -242,7 +244,14 @@ async function parseOutcomesArg(raw: unknown): Promise<
       error: `Invalid outcomes: ${issue ? `${issue.path.join(".") || "outcomes"}: ${issue.message}` : "malformed"}. Nothing was changed.${issue?.path.includes("ask") ? ASK_SKILL_HINT : ""}`,
     };
   }
-  return { list: parsed.data };
+  const { unknownAskKeyWarnings } =
+    await import("../../../services/focus-sessions/update-session.js");
+  const askKeyWarnings = Array.isArray(raw)
+    ? raw.flatMap((o) =>
+        unknownAskKeyWarnings((o ?? {}) as { label?: unknown; ask?: unknown })
+      )
+    : [];
+  return { list: parsed.data, askKeyWarnings };
 }
 
 /**
@@ -858,6 +867,15 @@ export const sessionHandlers = {
     // where to read it, instead of the agent concluding nothing exists.
     return ok({
       ...result,
+      // A key inside an `ask` the wire parse stripped: named, never silent.
+      ...(outcomes.askKeyWarnings?.length
+        ? {
+            warnings: [
+              ...(("warnings" in result ? result.warnings : undefined) ?? []),
+              ...outcomes.askKeyWarnings,
+            ],
+          }
+        : {}),
       // The echo, never the whole row (`session-write-echo.ts`): the id, the
       // room and the outcome / criterion keys the agent continues with.
       ...(result.status === "created"
@@ -1938,6 +1956,22 @@ export const sessionHandlers = {
     const outcomeWarnings = (
       await import("../../../services/focus-sessions/outcome-declarations.js")
     ).factOutcomeWarnings(outcomes.list);
+    outcomeWarnings.push(...(outcomes.askKeyWarnings ?? []));
+    // The stored slots BEFORE this call: what an `outcomes` entry that did not
+    // land as a live slot is judged against (`unfiledOutcomeWarnings`).
+    let slotsBefore: ExpectedOutput[] = [];
+    if (outcomes.list && outcomes.list.length > 0) {
+      const [row] = await db
+        .select({ expectedOutputs: focusSessions.expectedOutputs })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (Array.isArray(row?.expectedOutputs)) {
+        slotsBefore = row.expectedOutputs as ExpectedOutput[];
+      }
+    }
     let outcomeLists:
       | { expectedOutputs: ExpectedOutput[]; criteria: SessionCriterion[] }
       | undefined;
@@ -2161,6 +2195,19 @@ export const sessionHandlers = {
             "not applied — the rest of this update was refused; fix it and send the call again.",
         }
       : {};
+    // An outcome the call declared that did not end as a live slot: said, so
+    // "updated" never stands for a write that filed nothing (finding 45163b76).
+    if (result.status === "updated" && outcomes.list?.length) {
+      const { unfiledOutcomeWarnings } =
+        await import("../../../services/focus-sessions/outcome-declarations.js");
+      outcomeWarnings.push(
+        ...unfiledOutcomeWarnings(
+          outcomes.list,
+          (result.session.expectedOutputs ?? []) as ExpectedOutput[],
+          slotsBefore
+        )
+      );
+    }
     switch (result.status) {
       case "not_found":
         return reply({

@@ -20,6 +20,7 @@ import {
   type ActivityOutcome,
 } from "@synap-core/types/activity";
 import {
+  normalizeObjectKind,
   nounInSentence,
   resolveActionLabel,
   resolveObjectNoun,
@@ -170,6 +171,15 @@ export interface AuditFacts {
   userId: string;
   /** The actor's name or email; null when the pod could not read it. */
   actorName: string | null;
+}
+
+/**
+ * An audit row's `subjectType` is the DB TABLE the row touched, plural
+ * (`api_keys`), where the object registry is keyed singular (`api_key`).
+ * `normalizeObjectKind` is the registry's own depluralizer and alias resolver.
+ */
+export function auditSubjectLabel(subjectType: string): string {
+  return resolveObjectNoun(normalizeObjectKind(subjectType));
 }
 
 function auditOutcome(phase: string): ActivityOutcome {

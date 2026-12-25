@@ -13,6 +13,7 @@ import {
   gridTools,
   INTAKE_FILTERS,
   offerDoor,
+  offerSetupNote,
   offerOpenDoor,
   sameServiceFamily,
   offersView,
@@ -400,6 +401,31 @@ describe("the door of each offer", () => {
       source: "acme",
       slug: "imap",
     });
+  });
+});
+
+describe("a tool the pod cannot connect yet (not_offered)", () => {
+  const spotify = offer({
+    key: "spotify",
+    providerId: "spotify",
+    state: "not_offered",
+    connect: "broker",
+  });
+
+  it("an admin is told what to do, a member that a pod admin does it", () => {
+    expect(offerSetupNote(spotify, true)).toBe("admin");
+    expect(offerSetupNote(spotify, false)).toBe("member");
+  });
+
+  it("has no connect step, unlike the same tool installed", () => {
+    expect(offerDoor(spotify, null)).toEqual({
+      kind: "open",
+      href: "/sources",
+    });
+    expect(offerDoor({ ...spotify, state: "installed" }, null).kind).toBe(
+      "step"
+    );
+    expect(offerSetupNote({ ...spotify, state: "installed" }, true)).toBeNull();
   });
 });
 

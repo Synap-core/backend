@@ -1,6 +1,6 @@
 /**
  * Session evaluations — the ONE write door, the evaluation ladder, the retry
- * bound + escalation, the check-gate resume, and what close does with both.
+ * bound (no card after it), the check-gate resume, and what close does with both.
  *
  * Reachability, not shape: rows are read back from PGlite. `session_evaluations`
  * is created by the REAL migration file (0267), so the CHECK constraints and
@@ -173,8 +173,9 @@ import {
 import {
   recordSessionEvaluation,
   attachSessionVerdicts,
-  escalateFailingCriteria,
-  isClippedUnmeasured,
+  loadSessionEvaluation,
+  declaredGradeWhy,
+  isJudgeUnmeasured,
   CLIPPED_MATERIAL_EVIDENCE,
   MAX_CLIPPED_JUDGE_VERDICTS,
   MAX_NON_HUMAN_ATTEMPTS,
@@ -228,6 +229,23 @@ const CRITERIA = [
   },
   { key: "signoff", statement: "Owner signs off", check: { kind: "human" } },
 ];
+
+/** A card as the pod filed it on a spent criterion before decision 472bad3b. */
+const OLD_CARD = {
+  key: "check-typecheck",
+  kind: "criterion",
+  label: "Check: Typecheck passes",
+  criterionKey: "typecheck",
+  owner: "human",
+  status: "pending",
+  blockedReason: "decision",
+  owedSince: "2026-12-23T00:00:00.000Z",
+};
+const setSlots = (id: string, slots: unknown[]) =>
+  q(`update focus_sessions set expected_outputs = $2::jsonb where id = $1`, [
+    id,
+    JSON.stringify(slots),
+  ]);
 
 async function seed(
   opts: {
@@ -478,7 +496,7 @@ describe("session evaluations", () => {
     ]);
   });
 
-  it("retry bound: a 3rd non-human attempt is refused; the 2nd failure of a REQUIRED criterion is spent, and evaluate_session files the human-owned slot", async () => {
+  it("retry bound: a 3rd non-human attempt is refused; the 2nd failure of a REQUIRED criterion is spent", async () => {
     const id = await seed();
     for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
       const r = await recordSessionEvaluation({
@@ -493,11 +511,6 @@ describe("session evaluations", () => {
       if (r.status === "recorded")
         expect(r.exhausted).toBe(i === MAX_NON_HUMAN_ATTEMPTS - 1);
     }
-    // E3: a spent self-grade is still the agent's work — no person slot yet.
-    expect((await sessionRow(id)).expected_outputs).toHaveLength(0);
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual(["typecheck"]);
     const third = await recordSessionEvaluation({
       sessionId: id,
       userId: USER,
@@ -508,47 +521,20 @@ describe("session evaluations", () => {
     });
     expect(third.status).toBe("attempts_exhausted");
     expect(await rowsFor(id)).toHaveLength(2);
-
-    const slots = (await sessionRow(id)).expected_outputs;
-    expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatchObject({
-      kind: "criterion",
-      owner: "human",
-      blockedReason: "decision",
-      status: "pending",
-    });
-    expect(typeof slots[0]!.owedSince).toBe("string");
-    // The SENTENCE the founder reads in the needs-you tray names the criterion
-    // by its STATEMENT. `typecheck` is the machine key and must not appear —
-    // a slug in a human sentence is the defect this pins.
-    expect(slots[0]!.why).toBe(
-      `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "Typecheck passes" pass or fail.`
-    );
-    expect(slots[0]!.why).not.toContain("typecheck");
-    // `why` is capped at 500 by every slot door; a long statement is clipped,
-    // never smuggled past the ceiling.
-    expect(String(slots[0]!.why).length).toBeLessThanOrEqual(500);
   });
 
-  it("the escalation slot carries its criterion KEY, out through the doors a UI calls", async () => {
+  it("a grade slot carries its criterion KEY, out through the doors a UI calls", async () => {
     // WHY A KEY AND NOT THE LABEL: the slot's label is prose
     // (`Check: <statement>`, clipped at 120), so a surface that wanted to open
     // the scorecard on the right criterion could only match that string back —
     // forking this file's label format into every UI and breaking the moment a
-    // statement is reworded. Driven through a REAL escalation and read off the
-    // tRPC door, never a hand-built slot: the point is that the value ARRIVES.
+    // statement is reworded. Read off the tRPC door: the value must ARRIVE.
     const id = await seed();
-    for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
-      await recordSessionEvaluation({
-        sessionId: id,
-        userId: USER,
-        agentUserId: AGENT,
-        criterionKey: "typecheck",
-        verdict: "fail",
-        evaluatorKind: "evidence",
-      });
-    }
-    await escalateFailingCriteria({ sessionId: id, userId: USER });
+    // A grade addressed to the person names the output it checks.
+    await setSlots(id, [
+      { key: "code", kind: "code", label: "Code", status: "done" },
+      { ...OLD_CARD, outputKey: "code" },
+    ]);
 
     const caller = focusSessionsRouter.createCaller({
       authenticated: true,
@@ -616,109 +602,111 @@ describe("session evaluations", () => {
     expect("criterionKey" in signalFromOwedSlot(slot as never)).toBe(false);
   });
 
-  it("a very long criterion statement is CLIPPED so the sentence still fits `why`", async () => {
-    const statement = "x".repeat(900);
-    const id = await seed({
-      criteria: [
-        {
-          key: "long",
-          statement,
-          check: { kind: "evidence", evidenceKey: "tsc" },
-        },
-      ],
+  it("a very long criterion statement is CLIPPED so the sentence still fits `why`", () => {
+    const why = declaredGradeWhy({
+      key: "long",
+      statement: "x".repeat(900),
+      check: { kind: "human" },
     });
-    for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
-      await recordSessionEvaluation({
-        sessionId: id,
-        userId: USER,
-        criterionKey: "long",
-        verdict: "fail",
-        evaluatorKind: "evidence",
-      });
-    }
-    await escalateFailingCriteria({ sessionId: id, userId: USER });
-    const slot = (await sessionRow(id)).expected_outputs[0]!;
-    expect(String(slot.why).length).toBeLessThanOrEqual(500);
-    expect(slot.why).toContain("…");
+    expect(why.length).toBeLessThanOrEqual(500);
+    expect(why).toContain("…");
     // It is still the STATEMENT that was clipped, not the instruction.
-    expect(slot.why).toContain("pass or fail.");
+    expect(why).toContain("pass or fail.");
   });
 
-  it("an OPTIONAL criterion failing twice files no slot", async () => {
-    const id = await seed();
-    for (let i = 0; i < 2; i++) {
-      await recordSessionEvaluation({
-        sessionId: id,
-        userId: USER,
-        criterionKey: "lint",
-        verdict: "fail",
-        evaluatorKind: "evidence",
-      });
-    }
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual([]);
-    expect((await sessionRow(id)).expected_outputs).toHaveLength(0);
-  });
-
-  it("E3: a spent self-grade mid-session stays the agent's — news in the room, no person slot; evaluate_session hands it over", async () => {
-    // Before (founder decision E3, 2026-10-27): the 2nd failed self-grade
-    // filed a "Check: …" slot in the founder's Needs you while the agent was
-    // still at work — 5 such slots in the census.
+  it("472bad3b: a check failed twice stays the agent's through evaluate_session — news in the room, no person slot, no notification", async () => {
+    // `evaluate_session` used to file a "Check: …" slot in the founder's Needs
+    // you here: 40 of them stood open on 25 Dec 2026.
     const id = await seed();
     await q(`update focus_sessions set channel_id = $2 where id = $1`, [
       id,
       randomUUID(),
     ]);
     roomPosts.length = 0;
-    for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
-      const out = await evaluateSession({
+    h.capability = {
+      kind: "run",
+      skillId: "s",
+      result: { passed: true },
+      ackState: "acked",
+    };
+    // Exactly what the `evaluate_session` doors call: no stage, no kinds.
+    const evaluate = () =>
+      evaluateSession({
         sessionId: id,
         userId: USER,
         agentUserId: AGENT,
         evidence: { tsc: { passed: false } },
-        kinds: ["evidence"],
       });
-      expect(out.status).toBe("evaluated");
-    }
+    await evaluate();
+    const last = await evaluate();
+    expect(last.status).toBe("evaluated");
+    if (last.status !== "evaluated") return;
+    // The agent reads whose move it is in the reply.
+    expect(last.results.find((r) => r.key === "typecheck")).toMatchObject({
+      verdict: "fail",
+      reason: expect.stringContaining("the person is not asked"),
+    });
+    expect(last.evaluations).toContainEqual(
+      expect.objectContaining({ criterionKey: "typecheck", verdict: "fail" })
+    );
+    // What the owner's grade control reads.
+    const read = () =>
+      loadSessionEvaluation({
+        id,
+        userId: USER,
+        criteria: CRITERIA as never,
+      });
+    expect((await read()).spent).toEqual(["typecheck"]);
     // Still the agent's work: nothing owed by the person.
     expect((await sessionRow(id)).expected_outputs).toHaveLength(0);
     // …and the room says so, as the pod, once (on the spending attempt).
-    expect(roomPosts).toHaveLength(1);
-    expect(roomPosts[0]).toMatchObject({ role: "system", userId: USER });
-    expect(String(roomPosts[0]!.content)).toContain(
-      '"Typecheck passes" is still not passing'
+    const news = roomPosts.filter((p) =>
+      String(p.content).includes('"Typecheck passes" is still not passing')
     );
-
-    // evaluate_session: the criterion the agent could not pass is the person's.
-    const evaluated = await evaluateSession({
-      sessionId: id,
-      userId: USER,
-      agentUserId: AGENT,
-      kinds: ["evidence"],
-      escalate: true,
-    });
-    expect(evaluated.status).toBe("evaluated");
-    const slots = (await sessionRow(id)).expected_outputs;
-    expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatchObject({
-      kind: "criterion",
-      criterionKey: "typecheck",
-      owner: "human",
-      blockedReason: "decision",
-    });
-    // Idempotent: evaluating again files nothing new.
-    await evaluateSession({
-      sessionId: id,
-      userId: USER,
-      kinds: ["evidence"],
-      escalate: true,
-    });
-    expect((await sessionRow(id)).expected_outputs).toHaveLength(1);
-    expect(roomPosts).toHaveLength(1);
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({ role: "system", userId: USER });
+    // Evaluating again, spent: still nothing for the person.
+    await evaluate();
+    expect((await sessionRow(id)).expected_outputs).toHaveLength(0);
   });
 
-  it("a human grade is final: it discharges the escalation slot and later non-human rows are refused", async () => {
+  it("472bad3b: a card filed before the change leaves the owed list with nothing written, and its criterion stays unmet", async () => {
+    const id = await seed();
+    for (let i = 0; i < MAX_NON_HUMAN_ATTEMPTS; i++) {
+      await recordSessionEvaluation({
+        sessionId: id,
+        userId: USER,
+        agentUserId: AGENT,
+        criterionKey: "typecheck",
+        verdict: "fail",
+        evaluatorKind: "evidence",
+      });
+    }
+    const caller = focusSessionsRouter.createCaller({
+      authenticated: true,
+      userId: USER,
+    } as never);
+    const owedHere = async () =>
+      (await caller.owed({ limit: 50 })).filter((o) => o.sessionId === id);
+    // Control: the same card, asked by an agent, IS listed.
+    await setSlots(id, [{ ...OLD_CARD, askedBy: AGENT }]);
+    expect(await owedHere()).toHaveLength(1);
+
+    await setSlots(id, [OLD_CARD]);
+    expect(await owedHere()).toEqual([]);
+    expect((await sessionRow(id)).expected_outputs).toEqual([OLD_CARD]);
+    const open = await loadOpenRequiredWork({
+      id,
+      userId: USER,
+      criteria: CRITERIA as never,
+      expectedOutputs: [OLD_CARD] as never,
+    });
+    expect(open.criteria).toContainEqual(
+      expect.objectContaining({ key: "typecheck", checksSpent: true })
+    );
+    expect(open.owedByPerson).toEqual([]);
+  });
+  it("a human grade is final: it discharges the old card and later non-human rows are refused", async () => {
     const id = await seed();
     for (let i = 0; i < 2; i++) {
       await recordSessionEvaluation({
@@ -729,7 +717,7 @@ describe("session evaluations", () => {
         evaluatorKind: "evidence",
       });
     }
-    await escalateFailingCriteria({ sessionId: id, userId: USER });
+    await setSlots(id, [OLD_CARD]);
     const human = await recordSessionEvaluation({
       sessionId: id,
       userId: USER,
@@ -790,11 +778,10 @@ describe("session evaluations", () => {
    * judge saw only part of the work) spent one of the two attempts, so two of
    * them handed the criterion to the person with no real check made. It now
    * spends none: it has its own bound (MAX_CLIPPED_JUDGE_VERDICTS), so a
-   * criterion whose work never fits still reaches the person, through the
-   * same door (`evaluate_session` → `escalateFailingCriteria`), told why.
+   * criterion whose work never fits is not re-judged forever.
    * The judge rung's marking is pinned in `judge-material.test.ts`.
    */
-  describe("a judge unmeasured over clipped material spends no attempt", () => {
+  describe("a judge unmeasured spends no attempt", () => {
     const DOCS = [
       { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
     ];
@@ -831,9 +818,6 @@ describe("session evaluations", () => {
       const second = await judgeRow(id, "fail", false);
       // Before: two non-human rows = spent, and evaluate_session asked the person.
       expect(second).toMatchObject({ status: "recorded", exhausted: false });
-      expect(
-        await escalateFailingCriteria({ sessionId: id, userId: USER })
-      ).toEqual([]);
       const open = await loadOpenRequiredWork(await session(id));
       expect(open.criteria.map((c) => c.key)).toEqual(["docs"]);
       expect(open.waiting.criteria).toEqual([]);
@@ -846,7 +830,7 @@ describe("session evaluations", () => {
       });
     });
 
-    it("TWO clipped unmeasured verdicts still reach the person: spent, and evaluate_session files the slot saying the judge saw only part", async () => {
+    it("TWO clipped unmeasured verdicts spend it: never re-judged, and the agent's to close with a reason", async () => {
       expect(MAX_CLIPPED_JUDGE_VERDICTS).toBe(2);
       const id = await seed({ criteria: DOCS });
       expect(await judgeRow(id, "unmeasured", true)).toMatchObject({
@@ -862,61 +846,48 @@ describe("session evaluations", () => {
         status: "attempts_exhausted",
         attempts: 2,
       });
-      // Never passing, and no longer the agent's move: waiting on the person.
       const open = await loadOpenRequiredWork(await session(id));
-      expect(open.criteria).toEqual([]);
-      expect(open.waiting.criteria.map((c) => c.key)).toEqual(["docs"]);
-      // The escalation door evaluate_session runs.
-      expect(
-        await escalateFailingCriteria({ sessionId: id, userId: USER })
-      ).toEqual(["docs"]);
-      const slots = (await sessionRow(id)).expected_outputs;
-      expect(slots).toHaveLength(1);
-      expect(slots[0]).toMatchObject({
-        kind: "criterion",
-        criterionKey: "docs",
-        owner: "human",
-        blockedReason: "decision",
-        why: 'The AI judge saw only part of the work 2 times — mark "Docs updated" pass or fail.',
-      });
+      expect(open.criteria).toEqual([
+        expect.objectContaining({ key: "docs", checksSpent: true }),
+      ]);
+      expect(open.waiting.criteria).toEqual([]);
     });
 
-    it("a GENUINE unmeasured (whole material) still counts as an attempt", async () => {
+    it("an unmeasured over WHOLE material spends no attempt either: the proof was not in it", async () => {
       const id = await seed({ criteria: DOCS });
       expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
         exhausted: false,
       });
-      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+      // One real failure is still the first one: the agent keeps its last try.
+      expect(await judgeRow(id, "fail", false)).toMatchObject({
         status: "recorded",
-        exhausted: true,
-        exhaustedBy: "attempts",
+        exhausted: false,
       });
-      expect(
-        await escalateFailingCriteria({ sessionId: id, userId: USER })
-      ).toEqual(["docs"]);
-      expect((await sessionRow(id)).expected_outputs[0]!.why).toBe(
-        'Checked 2 times and still not passing — mark "Docs updated" pass or fail.'
-      );
+      // Bounded on its own count, and never told as a failed check.
+      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+        exhausted: true,
+        exhaustedBy: "clipped",
+      });
     });
 
     it("only a JUDGE row can carry the exemption: posted evidence cannot claim it", () => {
       const marked = { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } };
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "judge",
           verdict: "unmeasured",
         })
       ).toBe(true);
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "evidence",
           verdict: "unmeasured",
         })
       ).toBe(false);
       expect(
-        isClippedUnmeasured({
+        isJudgeUnmeasured({
           ...marked,
           evaluatorKind: "judge",
           verdict: "fail",

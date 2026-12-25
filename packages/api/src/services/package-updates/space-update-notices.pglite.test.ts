@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  db: null as unknown,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -26,11 +27,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  h.db = db;
   return {
     ...actual,
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    pendingTemplateDataChanges: async () => [],
     eventRepository: { append: async () => undefined },
   };
 });
@@ -53,9 +56,15 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { syncSpaceUpdateNotices } from "./space-update-notices.js";
+import {
+  answerForNow,
+  syncSpaceUpdateNotices,
+} from "./space-update-notices.js";
 import { latestBaseDefaultsVersion } from "../template-apply/base-defaults.js";
+import { sayNotNow } from "./owner-update.js";
+import { listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
+import { notifCenterRouter } from "../../routers/notif-center.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP;
@@ -67,14 +76,20 @@ const SPACE = randomUUID();
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-/** Up to date on Synap's defaults, as a space is from its birth. */
+const seat = (space: string, user: string, role: string) =>
+  q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+    [randomUUID(), space, user, role]
+  );
+/** A space with its owner in it; `private_` = no pod admin is. */
 const space = async (
   id: string,
   owner: string,
   name: string,
-  template: Record<string, unknown>
-) =>
-  q(
+  template: Record<string, unknown>,
+  private_ = false
+) => {
+  await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
     [
       id,
@@ -87,6 +102,9 @@ const space = async (
       }),
     ]
   );
+  await seat(id, owner, "owner");
+  if (!private_) await seat(id, ADMIN, "editor");
+};
 const at = "2026-12-20T00:00:00.000Z";
 const catalog = async (slug: string, version: string) => {
   await q(`delete from cp_catalog_cache where slug = $1`, [slug]);
@@ -120,8 +138,14 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from notifications; delete from workspaces; delete from cp_catalog_cache;`
+    `delete from notifications; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from pod_members; delete from users;`
   );
+  for (const id of [OWNER, OTHER, ADMIN])
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'P','human')`,
+      [id, `${id}@x.test`]
+    );
+  await q(`select 1`);
   await space(SPACE, OWNER, "Clients", {
     slug: "crm",
     version: "h-1",
@@ -133,7 +157,9 @@ beforeEach(async () => {
 
 /** The pod's admins: the seats of its Pod Admin space. */
 const admins = async (...ids: string[]) => {
-  await q(`delete from workspace_members`);
+  await q(
+    `delete from workspace_members where workspace_id in (select id from workspaces where system_slug = 'pod-admin')`
+  );
   await q(`delete from workspaces where system_slug = 'pod-admin'`);
   const id = randomUUID();
   await q(
@@ -194,19 +220,35 @@ describe("updates that wait on spaces", () => {
     });
   });
 
-  it("a newer version refreshes the notice nobody read; once read, it is new news", async () => {
+  it("reading it or clearing the bell is no answer: it stays the person's, and a newer version is news", async () => {
     await catalog("crm", "h-2");
     await syncSpaceUpdateNotices();
+    const needsYou = async () =>
+      (
+        await notifCenterRouter
+          .createCaller({
+            db: h.db,
+            userId: ADMIN,
+            authenticated: true,
+          } as never)
+          .list({ workspaceId: [], status: "unread", unanswered: true })
+      ).notifications.map((n) => n.title);
+    for (const status of ["read", "dismissed"]) {
+      await q(`update notifications set status = $1`, [status]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      expect(await needsYou()).toEqual(["1 space has an update waiting"]);
+    }
     await catalog("crm", "h-3");
     expect(await syncSpaceUpdateNotices()).toEqual({
       ...NOTHING,
       refreshed: 1,
     });
-    expect(await notices()).toHaveLength(1);
-    await q(`update notifications set status = 'read'`);
-    await catalog("crm", "h-4");
-    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
     expect(await open()).toEqual(["1 space has an update waiting"]);
+    expect(await notices()).toHaveLength(1);
+    await accept("h-3");
+    await syncSpaceUpdateNotices();
+    expect((await notices()).map((n) => n.status)).toEqual(["actioned"]);
+    expect(await needsYou()).toEqual([]);
   });
 
   it("closes once nothing waits: accepted, or the space archived", async () => {
@@ -297,6 +339,7 @@ describe("updates that wait on spaces", () => {
   });
 
   it("an admin who leaves is told no more, and a new one is told", async () => {
+    await seat(SPACE, OTHER, "editor");
     await catalog("crm", "h-2");
     await syncSpaceUpdateNotices();
     await admins(OTHER);
@@ -310,6 +353,301 @@ describe("updates that wait on spaces", () => {
         .filter((n) => n.status === "unread")
         .map((n) => n.user_id)
     ).toEqual([OTHER]);
+  });
+
+  describe("a private space no pod admin is in", () => {
+    const PRIVATE = randomUUID();
+    const wait = async (owner = OTHER) => {
+      await accept("h-1");
+      await space(
+        PRIVATE,
+        owner,
+        "Journal",
+        { slug: "brand-library", version: "h-1", state: "active", at },
+        true
+      );
+      await catalog("brand-library", "h-2");
+    };
+    const said = async () =>
+      (
+        await q<{ user_id: string; title: string; body: string; url: string }>(
+          `select user_id, title, body, workspace_url as url from notifications where status = 'unread' order by title`
+        )
+      ).rows;
+
+    it("its owner is told by its name, with the door to it; the admins are not", async () => {
+      await wait();
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      expect(await said()).toEqual([
+        expect.objectContaining({
+          user_id: OTHER,
+          title: '"Journal" has an update waiting',
+          url: expect.stringMatching(
+            new RegExp(`/open/update/brand-library\\?space=${PRIVATE}$`)
+          ),
+        }),
+      ]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    });
+
+    it("beside one the admins can act on: each is said once, to one of them", async () => {
+      await wait();
+      await catalog("crm", "h-2");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 2 });
+      expect((await said()).map((n) => [n.user_id, n.title])).toEqual([
+        [OTHER, '"Journal" has an update waiting'],
+        [ADMIN, "1 space has an update waiting"],
+      ]);
+    });
+
+    it("an owner who is a pod admin gets the grouped notice alone", async () => {
+      await wait(ADMIN);
+      await catalog("crm", "h-2");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      expect((await said()).map((n) => [n.user_id, n.title])).toEqual([
+        [ADMIN, "2 spaces have an update waiting"],
+      ]);
+    });
+
+    it.each([
+      [
+        "left the space",
+        () =>
+          q(`delete from workspace_members where workspace_id = $1`, [PRIVATE]),
+      ],
+      [
+        "was removed from the pod",
+        () =>
+          q(
+            `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+            [randomUUID(), OTHER]
+          ),
+      ],
+    ])(
+      "an owner who %s: said to the admins, without the space's name",
+      async (_how, gone) => {
+        await wait();
+        await syncSpaceUpdateNotices();
+        await gone();
+        expect(await syncSpaceUpdateNotices()).toEqual({
+          ...NOTHING,
+          sent: 1,
+          closed: 1,
+        });
+        const [notice, ...others] = await said();
+        expect(others).toEqual([]);
+        expect(notice).toMatchObject({
+          user_id: ADMIN,
+          title: "1 private space has no owner who can accept an update",
+        });
+        expect(JSON.stringify(notice)).not.toContain("Journal");
+        // Beside a space they can act on, it is said in the same notice.
+        await catalog("crm", "h-2");
+        await syncSpaceUpdateNotices();
+        expect(await said()).toEqual([
+          expect.objectContaining({
+            title: "1 space has an update waiting",
+            body: expect.stringContaining(
+              "1 private space has no owner who can accept."
+            ),
+          }),
+        ]);
+      }
+    );
+  });
+
+  it('"Not now": that person is told no more of this version, the others are, and a newer one asks again', async () => {
+    await admins(ADMIN, OTHER);
+    await catalog("crm", "h-2");
+    await syncSpaceUpdateNotices();
+    await answerForNow(ADMIN, "crm", [SPACE], "h-2");
+    const told = async () =>
+      (await notices())
+        .filter((n) => n.status === "unread")
+        .map((n) => n.user_id);
+    expect(await told()).toEqual([OTHER]);
+    expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    // It stays offered.
+    expect(
+      (await listInstalledPackages()).find((p) => p.slug === "crm")!.hasUpdate
+    ).toBe(true);
+    await catalog("crm", "h-3");
+    await syncSpaceUpdateNotices();
+    expect((await told()).sort()).toEqual([ADMIN, OTHER].sort());
+  });
+
+  it("Synap's own defaults are the admins' to accept, on a private space too: one line, never its owner's", async () => {
+    await space(
+      randomUUID(),
+      OTHER,
+      "Journal",
+      { slug: "crm", version: "h-1", state: "active", at },
+      true
+    );
+    await q(`update workspaces set settings = settings - 'baseDefaults'`);
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    expect((await notices()).map((n) => [n.user_id, n.title])).toEqual([
+      [ADMIN, "Synap's defaults have an update waiting"],
+    ]);
+  });
+
+  describe("beside spaces: skills, automations, views, agents and capabilities", () => {
+    const FIELD = { base: { description: "old" }, to: "new" };
+    /** Installed from the marketplace; the catalog has another text now. */
+    const skill = async (slug: string, live = "old") => {
+      await q(
+        `insert into skills (id, user_id, slug, kind, scope, status, approved, name, description, metadata) values ($1,$2,$3,'instruction','pod','active',true,$3,$4,$5::jsonb)`,
+        [
+          randomUUID(),
+          OWNER,
+          slug,
+          live,
+          JSON.stringify({
+            marketSource: {
+              packageSlug: slug,
+              packageVersion: "h-1",
+              installedAt: at,
+              baseline: FIELD.base,
+            },
+          }),
+        ]
+      );
+      await q(
+        `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'skill',$2,$2,'h-2',$3::jsonb)`,
+        [
+          CP,
+          slug,
+          JSON.stringify({ skill: { name: slug, description: FIELD.to } }),
+        ]
+      );
+    };
+    const capability = async (slug: string) => {
+      await q(
+        `insert into capabilities (id, name, created_by, template_key, metadata) values ($1,$2,$3,$2,'{"contentHash":"aaaa"}'::jsonb)`,
+        [randomUUID(), slug, OWNER]
+      );
+      await q(
+        `insert into cp_catalog_cache (source, kind, slug, name, version, content_hash) values ($1,'capability',$2,$2,'h-2','bbbb')`,
+        [CP, slug]
+      );
+    };
+    beforeEach(() =>
+      h.client!.exec(`delete from skills; delete from capabilities;`)
+    );
+
+    it("many updates are one line, whose number is the rows of the Updates page", async () => {
+      await catalog("crm", "h-2");
+      for (const slug of ["tone", "facts", "plans"]) await skill(slug);
+      // Already as the catalog has it: only its version moved.
+      await skill("current", FIELD.to);
+      await capability("mail");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      const rows = (await listPackageUpdates({ userId: ADMIN })).updates.filter(
+        (u) => u.needs !== "nothing"
+      );
+      expect(rows.map((u) => u.slug).sort()).toEqual([
+        "crm",
+        "facts",
+        "mail",
+        "plans",
+        "tone",
+      ]);
+      expect(await open()).toEqual([`${rows.length} updates are waiting`]);
+      // Told once, and nothing more until something new comes.
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      await skill("news");
+      expect(await syncSpaceUpdateNotices()).toEqual({
+        ...NOTHING,
+        refreshed: 1,
+      });
+      expect(await open()).toEqual(["6 updates are waiting"]);
+    });
+
+    describe("one no admin may write", () => {
+      /** Whom each open line is for. */
+      const lines = async () =>
+        (await notices())
+          .filter((n) => n.status === "unread")
+          .map((n) => [n.user_id, n.title]);
+
+      it("somebody's own skill: they are told, on the same page, and the admin is not", async () => {
+        await skill("tone");
+        await q(`update skills set scope = 'user' where slug = 'tone'`);
+        expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+        expect(await lines()).toEqual([[OWNER, "1 update is waiting"]]);
+        expect((await notices())[0]!.workspace_url).toContain("/open/updates");
+        expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+        // "Not now" is theirs alone to say.
+        await expect(
+          sayNotNow({ userId: OTHER }, { slug: "tone" })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await sayNotNow({ userId: OWNER }, { slug: "tone" });
+        expect(await lines()).toEqual([]);
+      });
+
+      it("an automation of a private space: its owner is told; with nobody there, no one is", async () => {
+        const PRIVATE = randomUUID();
+        await space(PRIVATE, OTHER, "Journal", { slug: "none" }, true);
+        await q(
+          `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'Digest','old','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active',$4::jsonb)`,
+          [
+            randomUUID(),
+            PRIVATE,
+            OWNER,
+            JSON.stringify({
+              marketSource: {
+                packageSlug: "digest",
+                packageVersion: "h-1",
+                installedAt: at,
+                baseline: FIELD.base,
+              },
+            }),
+          ]
+        );
+        await q(
+          `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'automation','digest','digest','h-2',$2::jsonb)`,
+          [
+            CP,
+            JSON.stringify({
+              automations: [{ name: "Digest", description: FIELD.to }],
+            }),
+          ]
+        );
+        await syncSpaceUpdateNotices();
+        expect(await lines()).toEqual([[OTHER, "1 update is waiting"]]);
+        await q(
+          `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+          [randomUUID(), OTHER]
+        );
+        await syncSpaceUpdateNotices();
+        expect(await lines()).toEqual([]);
+        await q(`delete from automations`);
+      });
+    });
+
+    it('"Not now" to one takes it off that person\'s line until its next version', async () => {
+      await skill("tone");
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+      await sayNotNow({ userId: ADMIN }, { slug: "tone" });
+      expect(await open()).toEqual([]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      await q(
+        `update cp_catalog_cache set version = 'h-3' where slug = 'tone'`
+      );
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+    });
+
+    it("the capabilities' own notice of before is closed: they are in the line", async () => {
+      await q(
+        `insert into notifications (id, user_id, type, title, body, category, status, group_key, source_type) values ($1,$2,'system.capability_update_available','2 capability updates available','x','system','unread','system:capability_update_available','system')`,
+        [randomUUID(), ADMIN]
+      );
+      await capability("mail");
+      await syncSpaceUpdateNotices();
+      expect(await open()).toEqual(["1 update is waiting"]);
+    });
   });
 
   it("a start and a sync at the same moment leave one notice", async () => {

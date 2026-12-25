@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripComments } from "../../../scripts/strip-comments.mjs";
@@ -15,6 +15,10 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
  *
  * Rule: every `trpc.<router>.admin<Name>.use…Query(` in a view carries an
  * `enabled:` that names `viewerIsPodAdmin`.
+ *
+ * A person's page (`members/_lib/person-*.tsx`, lane T5) is an object body
+ * too and follows the same rule; it reads pod roles from the pod
+ * (`access.list`), never from the pod-admin space's members.
  */
 
 const VIEWS_DIR = join(
@@ -66,6 +70,31 @@ describe("object views never ask an admin-only door for a member", () => {
         (door) => `${f}: ${door}`
       )
     );
+    expect(offenders).toEqual([]);
+  });
+});
+
+const MEMBERS_DIR = join(VIEWS_DIR, "../../../(admin)/members");
+
+describe("a person's page", () => {
+  const files = readdirSync(join(MEMBERS_DIR, "_lib"))
+    .filter((f) => /^person-.*\.tsx$/.test(f) && !/\.test\.tsx$/.test(f))
+    .map((f) => join(MEMBERS_DIR, "_lib", f))
+    .concat(join(MEMBERS_DIR, "[id]/page.tsx"));
+
+  it("replaced the member drawer", () => {
+    expect(files.length).toBeGreaterThan(4);
+    expect(existsSync(join(MEMBERS_DIR, "_lib/member-drawer.tsx"))).toBe(false);
+  });
+
+  it("asks no ungated admin read and derives no pod role from a space", () => {
+    const offenders = files.flatMap((f) => {
+      const src = readFileSync(f, "utf8");
+      return [
+        ...ungatedAdminReads(src),
+        ...(src.includes("POD_ADMIN_SYSTEM_SLUG") ? [f] : []),
+      ];
+    });
     expect(offenders).toEqual([]);
   });
 });

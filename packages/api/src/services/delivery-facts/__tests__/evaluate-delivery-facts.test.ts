@@ -196,3 +196,42 @@ describe("readDeliveryPath", () => {
     expect(readDeliveryPath(v, "a..b")).toBeUndefined();
   });
 });
+
+describe("a workflow run's start", () => {
+  const run = {
+    action: "requested",
+    repository: { full_name: REPO },
+    workflow_run: {
+      head_sha: "e".repeat(40),
+      head_branch: "feat/x",
+      updated_at: "2026-12-24T09:00:00Z",
+      html_url: `https://github.com/${REPO}/actions/runs/11`,
+      name: "CI",
+      pull_requests: [{ number: 7 }],
+      conclusion: null,
+    },
+  };
+
+  it("requested is ci.started on the run's sha, the subject its finish shares, with no verdict", () => {
+    const started = mapDeliveryToFact(MAP, "workflow_run", "requested", run);
+    expect(started).toMatchObject({
+      type: "ci.started",
+      subjectType: "ci_run",
+      subjectRef: `${REPO}@${"e".repeat(40)}`,
+      data: { sha: "e".repeat(40), pr: 7, workflow: "CI", repo: REPO },
+    });
+    expect(started!.data).not.toHaveProperty("status");
+    const finished = mapDeliveryToFact(MAP, "workflow_run", "completed", {
+      ...run,
+      action: "completed",
+      workflow_run: { ...run.workflow_run, conclusion: "success" },
+    });
+    expect(finished!.subjectRef).toBe(started!.subjectRef);
+  });
+
+  it("in_progress is no fact: only a start and a finish are", () => {
+    expect(
+      mapDeliveryToFact(MAP, "workflow_run", "in_progress", run)
+    ).toBeNull();
+  });
+});
