@@ -261,8 +261,22 @@ describe("what a new pod seeds for its owner", () => {
         edges: [],
       },
     };
+    // Both at once: the tool nobody has is the reason to read.
+    const both = {
+      ...DIGEST,
+      key: "clients.both",
+      name: "Both",
+      flowDefinition: {
+        nodes: [
+          DIGEST.flowDefinition.nodes[0]!,
+          { ...other.flowDefinition.nodes[0]!, id: "second" },
+        ],
+        edges: [],
+      },
+    };
     // No owner to seed for.
-    const [digest, unknown] = await install(DIGEST, other);
+    const [digest, unknown, mixed] = await install(DIGEST, other, both);
+    expect(mixed!.message).toContain("nobody.has_this");
     expect(digest).toEqual({
       name: "Digest",
       status: "error",

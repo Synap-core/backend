@@ -447,6 +447,28 @@ export function placementKey(p: ActionPlacement): string {
 export const TOOLS_NOT_READY =
   "it needs this pod's built-in tools, which are not ready yet. Finishing this update from its page adds it";
 
+/**
+ * Is a missing built-in tool ALL a flow was refused for? Read from the two
+ * checks that say so: the flow's own (`references verb "x", which is not in the
+ * capability catalog`, one sentence per fault) and the space's (`names verb
+ * "x", which is not installed …`). Another fault, or a verb nobody has, is the
+ * reason to read.
+ */
+function refusedOnlyForVerbs(message: string, noTool: string[]): boolean {
+  const verbs: string[] = [];
+  const rest = message.replace(
+    /(?:\[[^\]]*\] Capability node "[^"]*" references|names) verb "([^"]+)", which is not (?:in the capability catalog\.|installed)/g,
+    (_said, verb: string) => {
+      verbs.push(verb);
+      return "";
+    }
+  );
+  const otherFault = /^Invalid automation flow:\s*\S/.test(rest);
+  return (
+    !otherFault && verbs.length > 0 && verbs.every((v) => noTool.includes(v))
+  );
+}
+
 /** The verbs a flow's capability nodes run (`data.verbId`). */
 function flowVerbIds(flow: { nodes?: unknown[] } | undefined): string[] {
   const out: string[] = [];
@@ -1264,9 +1286,7 @@ export async function applyPackagePostWorkspace(
         // Refused for a built-in tool the pod could not seed, and only then:
         // any other refusal keeps its own words.
         const message = (e as Error).message;
-        const notReady = noTool.some((v) =>
-          message.includes(`names verb "${v}"`)
-        );
+        const notReady = refusedOnlyForVerbs(message, noTool);
         autos.push(
           blockedBy
             ? {
