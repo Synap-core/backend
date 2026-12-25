@@ -461,7 +461,13 @@ describe("a request this person may not decide: why, in place of every button", 
     [
       "an install may be a pod admin's alone: no space admin is promised",
       "not-authorized: requires admin",
-      { proposalType: "capability.install" },
+      // About a package, as every install is: one about a record would be sent
+      // on to that record's page.
+      {
+        proposalType: "capability.install",
+        targetType: "capability",
+        targetId: "market:template:finance",
+      },
       CANNOT,
     ],
   ])("%s", (_name, reason, over, says) => {
