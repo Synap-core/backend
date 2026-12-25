@@ -658,7 +658,7 @@ export async function applyLayerOne(
     // throws again re-marks it.
     await reopenFailedLayerTwo(workspaceId, userId, version);
     // A chosen version is only given once it is whole (`givenWhole`).
-    if (!chosen) await keepGiven(workspaceId, version, fresh?.version);
+    await keepGiven(workspaceId, version, fresh?.version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
     const firstInstall =

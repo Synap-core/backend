@@ -104,7 +104,7 @@ export async function recordGiven(
   try {
     const given = await givenFor(input);
     await writeTemplateState(db, workspaceId, (current) =>
-      !given && current?.given?.[slug]?.version === version
+      !given && !current
         ? null
         : { given: { ...current?.given, [slug]: given ?? { version } } }
     );
