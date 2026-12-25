@@ -97,6 +97,23 @@ function titlePattern(titles: readonly string[]): RegExp | null {
     : null;
 }
 
+/** Where a new thing's own title is written, whole. */
+const OWN_TITLE = new Set(["title", "name", "targetName"]);
+
+/** The titles of the things the request makes itself. */
+function ownTitles(data: unknown, ids: ReadonlySet<string>): Set<string> {
+  const ops = operationsOf(data);
+  const made = ops
+    ? ops.filter((op, index) => !aboutHidden(data, op, index, ids))
+    : [bag(bag(data)?.data) ?? bag(data) ?? {}];
+  return new Set(
+    made
+      .flatMap((x) => [x.title, x.name])
+      .filter((t): t is string => typeof t === "string")
+      .map((t) => t.trim().toLowerCase())
+  );
+}
+
 /** A payload (or any part of one) with the hidden records left unnamed. */
 export function withoutHiddenRecords<T>(
   value: T,
@@ -105,6 +122,9 @@ export function withoutHiddenRecords<T>(
   const pattern = titlePattern(hidden.titles);
   const say = (text: string): string =>
     pattern ? text.replace(pattern, UNOPENABLE_RECORD) : text;
+
+  // A new thing that merely has the record's title is not the record.
+  const own = ownTitles(value, hidden.ids);
 
   const clean = (v: unknown, depth: number): unknown => {
     if (typeof v === "string") return say(v);
@@ -120,7 +140,11 @@ export function withoutHiddenRecords<T>(
         key,
         names && typeof inner === "string" && SAYS.test(key)
           ? UNOPENABLE_RECORD
-          : clean(inner, depth + 1),
+          : typeof inner === "string" &&
+              OWN_TITLE.has(key) &&
+              own.has(inner.trim().toLowerCase())
+            ? inner
+            : clean(inner, depth + 1),
       ])
     );
   };

@@ -97,7 +97,7 @@ describe("planAnchoredCommentTurn", () => {
         userId,
         anchor: {
           proposalId,
-          opRef: "t2",
+          opRef,
           field: null,
           contentVersion: 0,
         } as never,

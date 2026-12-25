@@ -78,6 +78,31 @@ describe("a request that points at a hidden record", () => {
     });
   });
 
+  it("keeps the title of a new thing that merely has the same one", () => {
+    const set = {
+      targetName: "Acme",
+      summary: "Acme, linked to Acme",
+      operations: [
+        { op: "create_entity", ref: "n", title: "Acme" },
+        { op: "create_entity", ref: "x", title: "Acme", existingEntityId: X },
+      ],
+    };
+    const out = withoutHiddenRecords(set, hidden);
+    expect(out.targetName).toBe("Acme");
+    expect(out.operations.map((o) => o.title)).toEqual([
+      "Acme",
+      UNOPENABLE_RECORD,
+    ]);
+    expect(out.summary).not.toContain("Acme");
+    // With no new thing of that title, the name can only be the record's.
+    expect(
+      withoutHiddenRecords(
+        { targetName: "Acme", operations: [set.operations[1]] },
+        hidden
+      ).targetName
+    ).toBe(UNOPENABLE_RECORD);
+  });
+
   it("tells pointing at it from changing it", () => {
     const set = (op: object) => ({ operations: [op] });
     for (const op of [
