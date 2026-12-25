@@ -181,8 +181,8 @@ describe("synap_match_playbooks — no signal, no match", () => {
       };
     };
     expect((await list(20)).work[0]).toMatch(/number 0: What it does/);
-    const names = await list(110);
-    expect(names.work).toHaveLength(110);
+    const names = await list(200);
+    expect(names.work).toHaveLength(200);
     expect(names.work[0]).toMatch(/number 0$/);
     const cut = await list(400);
     expect(cut.work.length + cut.moreWork!).toBe(400);
