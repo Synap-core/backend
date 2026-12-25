@@ -23988,6 +23988,55 @@ declare const OperationalEventTypes: {
 		readonly type: "skill.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SKILL_REACH_RECORDED: {
+		readonly class: "fact";
+		readonly description: "Who opened a skill to every space or undid it, and what the undo puts back. Only the skill's page reads it: no list, search or sync returns it.";
+		readonly domain: "Capabilities";
+		readonly label: "Skill reach recorded";
+		readonly payload: import("zod").ZodObject<{
+			containers: import("zod").ZodArray<import("zod").ZodObject<{
+				home: import("zod").ZodNullable<import("zod").ZodString>;
+				id: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			did: import("zod").ZodEnum<{
+				opened: "opened";
+				undone: "undone";
+			}>;
+			keys: import("zod").ZodArray<import("zod").ZodObject<{
+				home: import("zod").ZodNullable<import("zod").ZodString>;
+				id: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			parts: import("zod").ZodArray<import("zod").ZodString>;
+			servers: import("zod").ZodArray<import("zod").ZodObject<{
+				home: import("zod").ZodNullable<import("zod").ZodString>;
+				id: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			siblings: import("zod").ZodArray<import("zod").ZodObject<{
+				home: import("zod").ZodString;
+				id: import("zod").ZodString;
+				scope: import("zod").ZodNullable<import("zod").ZodString>;
+				shared: import("zod").ZodBoolean;
+			}, import("zod/v4/core").$strip>>;
+			skill: import("zod").ZodObject<{
+				home: import("zod").ZodNullable<import("zod").ZodString>;
+				id: import("zod").ZodString;
+				scope: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$strip>;
+			spaces: import("zod").ZodArray<import("zod").ZodString>;
+			tools: import("zod").ZodArray<import("zod").ZodObject<{
+				home: import("zod").ZodNullable<import("zod").ZodString>;
+				id: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.reach.recorded";
+		readonly waitable: false;
+	};
 	readonly SKILL_UPDATED: {
 		readonly class: "fact";
 		readonly description: "A skill changed.";
@@ -34348,6 +34397,24 @@ declare function proposeCapabilityEnable(input: {
 	userId: string;
 	workspaceId: string | null;
 }): Promise<CapabilityEnableOffer[]>;
+export interface SkillOpening {
+	skillName: string;
+	at: Date;
+	by: {
+		id: string;
+		name: string | null;
+	};
+	/** It was one person's own skill. */
+	own: boolean;
+	/** The spaces that had it, by name: only those the reader is in. */
+	spaces: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** How many more there are, which the reader is not in. */
+	privateSpaces: number;
+	mayUndo: boolean;
+}
 /**
  * Intent classification for the WRITE side of the Rule Loop — the sibling of
  * `classify.ts`.
@@ -78720,6 +78787,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rules: any;
 			};
 		}>;
+		opening: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: SkillOpening | null;
+		}>;
 		parseRule: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				text: string;
@@ -78852,6 +78926,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				skillId: string;
 				toolIds: string[];
+			};
+		}>;
+		undoOpening: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: {
+				undone: true;
 			};
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
