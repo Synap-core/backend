@@ -576,6 +576,7 @@ describe("activity.list — one ledger through the real door", () => {
       actor: { kind: "system", id: A1, name: "Contact enrichment" },
       object: { kind: "run", id: R_FAIL, flowType: "automation" },
     });
+    expect(JSON.stringify(items)).not.toContain("boom");
   });
 
   it("actor=agents excludes humans (and rules)", async () => {
