@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -37,7 +38,7 @@ import {
   GATE_WRITE_DOORS,
   requiredPermissionFor,
 } from "@synap/governance-policy";
-import { pgliteSchemaDdl } from "../../../../api/src/__tests__/pglite-ddl.js";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import { decideAutomationWrite } from "../automation-governance.js";
 
 const SPACE = randomUUID();
@@ -46,15 +47,25 @@ const OWNERS = {} as Record<UserRole, string>;
 const ROLES: UserRole[] = ["owner", "admin", "editor", "viewer"];
 
 beforeAll(async () => {
+  for (const table of [
+    schema.users,
+    schema.apiKeys,
+    schema.workspaces,
+    schema.workspaceMembers,
+    schema.podMembers,
+    schema.grantRoles,
+  ])
+    await h.client!.exec(pgliteTableDdl(table));
+  // The built-in roles, as the migration writes them.
+  const migration = readFileSync(
+    new URL(
+      "../../../../database/migrations/0585_role_answers.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
   await h.client!.exec(
-    pgliteSchemaDdl([
-      schema.users,
-      schema.apiKeys,
-      schema.workspaces,
-      schema.workspaceMembers,
-      schema.podMembers,
-      schema.grantRoles,
-    ])
+    /INSERT INTO "grant_roles"[\s\S]*?;/.exec(migration)![0]
   );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'Space', 'o', '{}')`,
@@ -94,9 +105,11 @@ const WRITES = Object.keys(GATE_WRITE_DOORS)
   .filter(([subjectType, action]) => seatActOf({ subjectType, action }));
 
 describe("a run writes on a record as the role of the person it runs for", () => {
-  afterEach(() =>
-    q(`update grant_roles set answers = '{}' where held_as = 'pod:teammate'`)
-  );
+  afterEach(async () => {
+    await q(
+      `update grant_roles set answers = '{}' where held_as = 'pod:teammate'`
+    );
+  });
 
   it.each(ROLES)("%s: every act as before", async (role) => {
     expect(WRITES.length).toBeGreaterThan(5);
