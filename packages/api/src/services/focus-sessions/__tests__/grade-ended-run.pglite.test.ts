@@ -133,7 +133,10 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { recordSessionSpawn } from "@synap/database";
 import { goalCriteriaFailedTwice } from "@synap-core/types/units";
 import { AGENT_SAYS_HEADING } from "../evaluations/judge-material.js";
@@ -287,6 +290,7 @@ const count = async (table: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]
