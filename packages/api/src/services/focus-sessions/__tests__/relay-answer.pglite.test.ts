@@ -353,6 +353,24 @@ async function ask(
   expect(res.status).toBe(200);
   return ((await res.json()) as { messageId: string }).messageId;
 }
+/**
+ * A slotless question stored BEFORE every question became an ask (D2): no door
+ * writes one now, and the open ones keep their path until they are answered.
+ */
+async function legacyQuestion(
+  channelId: string,
+  content: string,
+  agent: string
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into messages (id, channel_id, user_id, role, content, author_type, routed_teammate_id, routed_source, hash, metadata, timestamp)
+     values ($1, $2, $3, 'assistant', $4, 'ai_agent', $5, 'direct', 'h', '{"roomPost":{"kind":"question"}}'::jsonb, now())`,
+    [id, channelId, OWNER, content, agent]
+  );
+  return id;
+}
+
 const relay = (
   sessionId: string,
   body: Record<string, unknown>,
@@ -725,7 +743,7 @@ describe("the relay door", () => {
 
   it("SLOTLESS question: always routine; corrected by questionId", async () => {
     const { sessionId, channelId } = await seed();
-    const qid = await ask(channelId);
+    const qid = await legacyQuestion(channelId, WHY, AGENT);
     const res = await relay(sessionId, {
       disposition: "answered",
       messageId: qid,
