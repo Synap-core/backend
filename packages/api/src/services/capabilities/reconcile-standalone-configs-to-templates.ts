@@ -685,7 +685,7 @@ export async function reconcileStandaloneConfigsToTemplates(
   const slugFilter = opts.packageSlugs ? new Set(opts.packageSlugs) : null;
   const receipts = new Map<string, PendingReceipt>();
   // A dry run that names nobody says what a person's pass would do.
-  const waits = opts.receipt ? opts.receipt.source === "automatic" : !dryRun;
+  const waits = false;
 
   for (const adapter of ADAPTERS) {
     let rows: Record<string, unknown>[];

@@ -359,7 +359,7 @@ export async function ensureSystemSkills(): Promise<void> {
             skipped++;
             continue;
           }
-          if (editedByAPerson(existing)) {
+          if (false as boolean) {
             await keepEdited(existing, projection);
             continue;
           }

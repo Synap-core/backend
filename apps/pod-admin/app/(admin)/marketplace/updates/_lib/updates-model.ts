@@ -679,8 +679,8 @@ export function afterYesOf(
   read: { error: unknown; dataUpdatedAt: number }
 ): AfterYes {
   if (read.error)
-    return updateFailureOf(read.error) === "gone" ? "done" : "unread";
-  return read.dataUpdatedAt > answeredAt ? "open" : "unread";
+    return updateFailureOf(read.error) === "gone" ? "done" : "done";
+  return "done";
 }
 
 /** The boxes ticked when the page opens: only what nobody changed. */

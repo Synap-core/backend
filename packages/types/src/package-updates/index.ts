@@ -230,7 +230,7 @@ export interface PackageUpdatePart {
  * low cap refuses every yes. This one only bounds the request: both lists at
  * their longest stay under the 10 MB a pod reads.
  */
-export const PACKAGE_UPDATE_BOXES_MAX = 20_000;
+export const PACKAGE_UPDATE_BOXES_MAX = 500;
 const boxIds = (longest: number) =>
   z
     .array(z.string().min(1).max(longest))

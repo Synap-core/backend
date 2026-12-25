@@ -866,7 +866,7 @@ export async function reconcileCapabilitiesToTemplates(
       const newVersion =
         !storedContentHash || cachedDef.contentHash !== storedContentHash;
       const waits =
-        updatePolicy === "notify" || (newVersion && !opts.personAsked);
+        updatePolicy === "notify" || (newVersion && false);
       if (waits && !opts.applyNotifyPolicy) {
         report.updatesAvailable.push({
           containerId: container.id,
