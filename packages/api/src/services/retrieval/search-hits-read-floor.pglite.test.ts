@@ -6,7 +6,8 @@
  *
  * The reader is a member of a space. Of another person's records they read the
  * one wearing a role in that space, not the one whose role was taken off, nor
- * the one that never had one; and their own document, not another person's.
+ * the one that never had one; and their own document, not another person's. A
+ * deleted record is in no answer, their own neither.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,7 @@ const SHARED = randomUUID();
 const ROLE_TAKEN_OFF = randomUUID();
 const NEVER_SHARED = randomUUID();
 const OWN_DELETED = randomUUID();
+const SHARED_DELETED = randomUUID();
 const DOCUMENT = randomUUID();
 const OTHERS_DOCUMENT = randomUUID();
 
@@ -103,15 +105,15 @@ beforeAll(async () => {
     [ROLE_TAKEN_OFF, OTHER],
     [NEVER_SHARED, OTHER],
     [OWN_DELETED, READER],
+    [SHARED_DELETED, OTHER],
   ])
     await q(`insert into entities (id, user_id, title) values ($1, $2, 'R')`, [
       id,
       owner,
     ]);
-  await q(`update entities set deleted_at = now() where id = $1`, [
-    OWN_DELETED,
-  ]);
-  for (const id of [SHARED, ROLE_TAKEN_OFF])
+  for (const id of [OWN_DELETED, SHARED_DELETED])
+    await q(`update entities set deleted_at = now() where id = $1`, [id]);
+  for (const id of [SHARED, SHARED_DELETED, ROLE_TAKEN_OFF])
     await q(
       `insert into entity_facets (entity_id, profile_id, user_id, workspace_id) values ($1, $2, $3, $4)`,
       [id, ROLE, OTHER, SPACE]
@@ -128,7 +130,14 @@ beforeAll(async () => {
       [id, owner]
     );
   h.hits = [
-    ...[OWN, SHARED, ROLE_TAKEN_OFF, NEVER_SHARED, OWN_DELETED].map((id) => ({
+    ...[
+      OWN,
+      SHARED,
+      ROLE_TAKEN_OFF,
+      NEVER_SHARED,
+      OWN_DELETED,
+      SHARED_DELETED,
+    ].map((id) => ({
       id,
       collection: "entities",
     })),
