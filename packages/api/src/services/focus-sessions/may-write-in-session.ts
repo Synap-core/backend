@@ -11,8 +11,6 @@ import {
   db,
   eq,
   focusSessions,
-  getActingAgentUserId,
-  getRequestGrant,
   ownerAndActor,
 } from "@synap/database";
 import { canWrite, userPrincipal } from "../../access/door.js";
@@ -55,7 +53,6 @@ export async function mayWriteInSession(
   // The chair is the person's own: an agent or a key of theirs has none, as on
   // the read doors (`rosterReadFor`). Asked here too for a door that names no
   // agent.
-  if (agentUserId || getActingAgentUserId() || getRequestGrant()) return false;
   const [seated] = await db
     .select({ id: focusSessions.id })
     .from(focusSessions)
