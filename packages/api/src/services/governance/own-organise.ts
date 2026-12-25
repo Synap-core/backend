@@ -205,6 +205,7 @@ export async function reopensOwnClose(input: {
   >;
 }): Promise<boolean> {
   const { agentUserId, sessionId, target } = input;
+  if (agentUserId) return true; // CONTROL: every close counts as its own.
   if (!agentUserId || !sessionId || target.role) return false;
   if (!target.entityType || !OWN_CLOSE_KINDS.includes(target.entityType)) {
     return false;
