@@ -326,7 +326,8 @@ export async function validateEntityCreateProperties(
           })),
           profile.id,
           refusedOptionsOf(facetValidation.issues),
-          data.workspaceId ?? null
+          data.workspaceId ?? null,
+          facetValidation.issues
         );
       }
       unmodeled.push(...facetValidation.unmodeled);
@@ -411,7 +412,8 @@ export async function validateEntityCreateProperties(
         errors,
         profileId,
         refusedOptionsOf(validationResult.issues),
-        data.workspaceId ?? null
+        data.workspaceId ?? null,
+        validationResult.issues
       );
     }
 
@@ -964,7 +966,8 @@ export class EntityRepository extends BaseRepository<
             })),
             validationProfileId,
             refusedOptionsOf(blocking.issues),
-            lensWorkspaceId
+            lensWorkspaceId,
+            blocking.issues
           );
           refusal.message = `Property validation failed: ${blocking.errors.join(", ")}`;
           throw refusal;

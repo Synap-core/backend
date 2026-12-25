@@ -1495,12 +1495,16 @@ export const createProcs = {
           validated.modeled
         );
         if (misnamed.length > 0) {
+          const issues = misnamed.map((m) => ({
+            key: m.key,
+            message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
+          }));
           throw new PropertyValidationError(
-            misnamed.map((m) => ({
-              field: m.key,
-              message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
-            })),
-            validated.profile.id
+            issues.map((i) => ({ field: i.key, message: i.message })),
+            validated.profile.id,
+            [],
+            null,
+            issues
           );
         }
       }
