@@ -15,6 +15,7 @@
 import {
   agentKeyGrantPermissions,
   meetScope,
+  NO_SPACE_ID,
   type GrantScope,
 } from "@synap-core/types/grants";
 import type { AgentLimit, KeyGrant } from "@synap/database";
@@ -28,6 +29,14 @@ export function intersectKeyGrants(
     for (const o of outer.scopes) {
       const met = meetScope(o, c);
       if (!met) continue;
+      // The pod place (decision 097415a5) stands alone in its scope: met with
+      // a project or object pin it is no place (`parsePlace` refuses it on
+      // every check), so that overlap is left out (fail closed).
+      if (
+        met.workspaceIds?.includes(NO_SPACE_ID) &&
+        (met.projectIds != null || met.entityIds != null)
+      )
+        continue;
       scopes.push({
         permissions: met.permissions,
         workspaceIds: met.workspaceIds,

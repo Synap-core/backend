@@ -198,6 +198,7 @@ export function registerAuthRoutes(app: HubHono): void {
       "Returns the calling credential's own grant — the one the pod enforces " +
       "on this request — as parts of permissions, each with the place it " +
       "reaches: `pod` (reads everywhere in the pod: an app's pod-wide reads), " +
+      "`podPlace` (an app's writes at the pod place, the rows in no space), " +
       "`spaces` (named, with their names) or `anywhere`. An app reads it to " +
       "say what it can see. Read-only; never another credential's grant. " +
       "403 for a caller with no key (a signed-in session holds the person's " +
