@@ -74,6 +74,9 @@ async function ownerNameFor(
   readerId: string
 ): Promise<string | null> {
   const reader = membershipHolderIds(readerId);
+  // A record an AI made is its person's: they are the one to name.
+  const person = (await personOfOwner(db, ownerId)) ?? ownerId;
+  const owner = membershipHolderIds(person);
   const projects = db
     .select({ id: projectMembers.projectId })
     .from(projectMembers)
@@ -87,7 +90,7 @@ async function ownerNameFor(
     .from(projectMembers)
     .where(
       and(
-        eq(projectMembers.userId, ownerId),
+        inArray(projectMembers.userId, owner),
         inArray(projectMembers.projectId, projects)
       )
     )
@@ -99,18 +102,18 @@ async function ownerNameFor(
         .from(workspaceMembers)
         .where(
           and(
-            eq(workspaceMembers.userId, ownerId),
+            inArray(workspaceMembers.userId, owner),
             inArray(workspaceMembers.workspaceId, spaces)
           )
         )
         .limit(1);
   if (!inSpace) return null;
-  const [owner] = await db
+  const [named] = await db
     .select({ name: users.name })
     .from(users)
-    .where(eq(users.id, ownerId))
+    .where(eq(users.id, person))
     .limit(1);
-  return owner?.name?.trim() || null;
+  return named?.name?.trim() || null;
 }
 
 /** What somebody who may not decide about a record is told, person or AI. */
