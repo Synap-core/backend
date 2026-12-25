@@ -1499,7 +1499,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           subject: {
             type: "string",
             description:
-              "The subject of an email, sent as the request shows it. Required for a first email; a reply keeps its conversation's. Other tools take none.",
+              "The subject of an email, sent as the request shows it. Required for a first email; a reply keeps its conversation's. Write it in the language of the message. Other tools, LinkedIn included, take none.",
           },
           address: {
             type: "string",
