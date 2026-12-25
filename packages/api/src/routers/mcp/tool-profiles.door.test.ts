@@ -29,6 +29,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { createMCPServer } from "./index.js";
+import { TOOL_GROUP_NAMES } from "./tool-profiles.js";
 import { tools } from "./tools/index.js";
 import {
   entryToolNames,
@@ -143,9 +144,21 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
     expect(out).toContain("Unlocked tool group: schema");
     // The HTTP door drops list_changed: the reply says how to run them NOW,
     // and never asks for a reconnect.
-    expect(out).toContain("synap_call_tool({tool, arguments})");
+    // The working form comes before any tool is listed: a real call, filled in.
+    const example = out.match(
+      /own name: synap_call_tool\((\{.*?\}\})\)\./
+    )?.[1];
+    const call = JSON.parse(example!) as {
+      tool: string;
+      arguments: Record<string, unknown>;
+    };
+    const def = (await tools.list()).find((t) => t.name === call.tool)!;
+    expect(Object.keys(call.arguments)).toEqual(def.inputSchema.required ?? []);
+    expect(out.indexOf(example!)).toBeLessThan(out.indexOf("```json"));
     expect(out).not.toMatch(/reconnect|next conversation/i);
-    expect(out).toContain('"name":"synap_define_kind"');
+    expect(out).toContain('"tool":"synap_define_kind"');
+    // Never a bare name to call.
+    expect(out).not.toContain('"name":"synap_');
     expect(out).toContain('"inputSchema"');
   });
 
@@ -165,12 +178,14 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
     expect(out).toContain(
       "call synap_call_tool with the tool name and no arguments"
     );
-    // One line per unlocked tool, each cut to a sentence of at most 140 chars.
+    // One line per unlocked tool, each saying how it runs, then a sentence of
+    // at most 110 chars.
     const lines = out.split("\n").filter((l) => l.startsWith("- synap_"));
     const unlocked = Object.values(toolGroupMembers()).flat();
     expect(lines).toHaveLength(unlocked.length);
     for (const l of lines) {
-      expect(l.slice(l.indexOf(": ") + 2).length).toBeLessThanOrEqual(140);
+      expect(l).toMatch(/^- synap_\w+ \(through call_tool\): /);
+      expect(l.slice(l.indexOf(": ") + 2).length).toBeLessThanOrEqual(110);
     }
     expect(out).not.toMatch(/reconnect|next conversation/i);
     // The entry tools' grouped inputs, named once on one line.
@@ -178,6 +193,42 @@ describe("synap_load_skill(<group>) unlocks on an entry key", () => {
       /Tools you already have take more inputs from now on: [^\n]*synap_capture \([^)]*sessions[^)]*kinds/
     );
   });
+
+  it.each([...TOOL_GROUP_NAMES])(
+    "tools:%s says it in no more characters than before",
+    async (group) => {
+      access.loadKeyToolAccess.mockResolvedValue({
+        profile: "entry",
+        groups: [],
+      });
+      access.unlockKeyToolGroups.mockImplementation(
+        async (_k: string, g: string[]) => g
+      );
+      const out = text(await exec(`tools:${group}`, { keyId: "key-1" }));
+      const names = new Set<string>(toolGroupMembers()[group]);
+      const defs = (await tools.list()).filter((t) => names.has(t.name));
+      // The opening and the rows as they were before 25 Dec 2026.
+      const line = (t: { description?: string }) =>
+        (t.description ?? "").split("\n")[0]!;
+      const note =
+        "Run an unlocked tool at once with synap_call_tool({tool, arguments}).";
+      const before =
+        defs.length > 15
+          ? `Unlocked tool group: ${group}. ${note} For a tool's input schema, call synap_call_tool with the tool name and no arguments.\n\n` +
+            defs
+              .map((t) => {
+                const s = line(t).split(/(?<=\.)\s/)[0] ?? "";
+                return `- ${t.name}: ${s.length > 140 ? `${s.slice(0, 139)}…` : s}`;
+              })
+              .join("\n")
+          : `Unlocked tool group: ${group} (${defs.map((t) => t.name).join(", ")}). ${note} Their schemas:\n\n\`\`\`json\n${JSON.stringify(defs.map((t) => ({ name: t.name, description: line(t), inputSchema: t.inputSchema })))}\n\`\`\``;
+      const now = out
+        .split("\n\nThese tools you already have")[0]!
+        .split("\n\nTools you already have")[0]!;
+      expect(defs.length).toBeGreaterThan(0);
+      expect(now.length).toBeLessThanOrEqual(before.length);
+    }
+  );
 
   it("a group's unlock carries the grouped inputs of the entry tools, with their schemas", async () => {
     access.loadKeyToolAccess.mockResolvedValue({
