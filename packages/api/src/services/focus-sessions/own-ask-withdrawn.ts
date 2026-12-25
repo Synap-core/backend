@@ -12,8 +12,8 @@
  * `focus_session.question_withdrawn`; this is the same pair for the slot
  * door, so the two withdrawals read the same afterwards.
  *
- *   1. the agent's open room questions on that slot are closed `withdrawn`
- *      (`closeOpenRoomQuestions`, the one writer of that stamp);
+ *   1. the agent's open room questions on that slot are NAMED here; the room
+ *      projector closes them `withdrawn` off the retired slot;
  *   2. one `focus_session.question_withdrawn` fact is OWED in `tx`, so it
  *      commits iff the withdrawal does. The caller delivers it after commit
  *      (`dispatchOwed`) and settles the session's pointer rows
@@ -22,7 +22,7 @@
  * The slot is RETIRED (`retiredReason: "withdrawn"`), never handed back: the
  * agent declared it no longer needed (`handedBack: false`).
  */
-import { closeOpenRoomQuestions } from "@synap/database";
+import { openRoomQuestionIds } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import {
   FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
@@ -49,18 +49,12 @@ export async function oweOwnAskWithdrawn(
 ): Promise<{ closedQuestionIds: string[]; event: OwedEvent }> {
   const withdrawnAt = p.now.toISOString();
   const closedQuestionIds = p.channelId
-    ? await closeOpenRoomQuestions(
-        tx as Parameters<typeof closeOpenRoomQuestions>[0],
+    ? await openRoomQuestionIds(
+        tx as Parameters<typeof openRoomQuestionIds>[0],
         {
           channelId: p.channelId,
           askedBy: p.agentUserId,
           slotLabel: p.label,
-          closed: {
-            reason: "withdrawn",
-            at: withdrawnAt,
-            by: p.agentUserId,
-            note: OWN_ASK_RETIRED_NOTE,
-          },
         }
       )
     : [];

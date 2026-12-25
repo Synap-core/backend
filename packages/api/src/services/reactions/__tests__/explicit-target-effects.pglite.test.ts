@@ -127,6 +127,7 @@ import {
   registerReactionEffect,
   resetReactionEffectsForTests,
 } from "@synap/jobs/utils/reaction-effects.js";
+import { quietRoomReactionEffect } from "../../../__tests__/quiet-room-effect.js";
 import {
   notifyReactionEffect,
   reactionNoticeGroupKey,
@@ -264,6 +265,7 @@ beforeEach(() => {
     createNextOccurrenceReactionEffect,
     // A done move also reaches the unblock rule (W1 S4), as at boot.
     tellUnblockedReactionEffect,
+    quietRoomReactionEffect,
   ]) {
     registerReactionEffect(e);
   }

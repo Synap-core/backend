@@ -604,6 +604,7 @@ describe("sourceState: waiting, never Failed, while a wait clears by itself", ()
     ["reconnect", "failed", "down"],
     ["provider_setup", "failed", "down"],
     ["permission", "failed", "down"],
+    ["choose_space", "failed", "down"],
     ["our_bug", "failed", "down"],
   ] as const)("%s → %s (%s)", (remedy, phase, tone) => {
     const s = sourceState([failing(remedy)], { rulesOffered: false });

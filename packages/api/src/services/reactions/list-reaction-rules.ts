@@ -186,6 +186,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "frees what waited on it, and its owner is told";
     case "recheck_answer":
       return "has the output or criterion it named checked again";
+    case "converge_asks":
+      return "has its questions shown and kept current in its room";
   }
 }
 

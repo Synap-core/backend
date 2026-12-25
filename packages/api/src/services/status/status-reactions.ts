@@ -86,6 +86,8 @@ const EFFECT_TARGET: Record<
   lift_access_block: null,
   tell_unblocked: null,
   recheck_answer: null,
+  // The room's cards; no status.
+  converge_asks: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */

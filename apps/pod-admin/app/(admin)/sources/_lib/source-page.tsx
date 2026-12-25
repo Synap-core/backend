@@ -581,6 +581,8 @@ export function failureSentence(
       return t("failure.reconnect", { service });
     case "permission":
       return t("failure.permission");
+    case "choose_space":
+      return t("failure.choose_space");
     case "temporary":
       return t("failure.temporary");
     case "our_bug":
@@ -601,6 +603,8 @@ export function remedyShort(
       return t("remedy.provider_setup", { service });
     case "permission":
       return t("remedy.permission");
+    case "choose_space":
+      return t("remedy.choose_space");
     case "rate_limit":
       return t("remedy.rate_limit", { service });
     case "temporary":

@@ -722,6 +722,7 @@ declare const AskCauseSchema: z.ZodObject<{
 		external_approval: "external_approval";
 		gate: "gate";
 		param: "param";
+		playbook: "playbook";
 		run: "run";
 	}>;
 	ref: z.ZodOptional<z.ZodObject<{
@@ -19433,7 +19434,8 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"resolved",
 	"merged",
 	"answered_elsewhere",
-	"dropped"
+	"dropped",
+	"superseded"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -19860,6 +19862,12 @@ export interface ExpectedOutput {
 	 */
 	askCause?: SlotAskCause;
 	/**
+	 * How many times this owed ask was revised, plus one (decision 36d5d901,
+	 * D6). Absent = 1. SERVER-STAMPED (`stampAskProvenance`) when a still-owed
+	 * slot's ask changes; the room projector edits the card that is behind.
+	 */
+	askVersion?: number;
+	/**
 	 * The relation type written OUTPUT → SUBJECT when this slot is satisfied
 	 * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
 	 * declaring agent) — saying how a deliverable relates to the run's subject
@@ -20114,7 +20122,7 @@ export interface SlotAskCause {
 	/** ISO — when the cause happened (the decision note's date). */
 	at?: string;
 }
-export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 export interface SlotAskOption {
 	label: string;
 	/** Absent ⇒ the label IS the value. */
@@ -22102,6 +22110,7 @@ declare const OperationalEventTypes: {
 			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
 			repose: import("zod").ZodOptional<import("zod").ZodLiteral<true>>;
 			sessionId: import("zod").ZodString;
+			slotKey: import("zod").ZodOptional<import("zod").ZodString>;
 			why: import("zod").ZodNullable<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -26285,6 +26294,7 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"do_not_contact",
 	"rate_limited",
 	"provider_setup",
+	"space_choice",
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
@@ -26292,6 +26302,7 @@ declare const SOURCE_REMEDIES: readonly [
 	"reconnect",
 	"provider_setup",
 	"permission",
+	"choose_space",
 	"rate_limit",
 	"temporary",
 	"our_bug"
@@ -34789,6 +34800,14 @@ export type ReactionDo =
 /** Re-check the output or criterion a person's answer named. */
  | {
 	effect: "recheck_answer";
+}
+/**
+ * The session that moved (or whose slot moved, or that the fact is about):
+ * its room's question cards are converged on its asks (api
+ * `focus-sessions/room-projector.ts`). An act: it moves no status.
+ */
+ | {
+	effect: "converge_asks";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
@@ -39163,6 +39182,24 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
+/** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
+export interface LandingView {
+	/**
+	 * The space it lands in; null with state "resolved" = a pod-level kind.
+	 * With state "choose" it is the named space that cannot take it now (a
+	 * chosen space no longer writable, or no longer holding the kind), else null.
+	 */
+	spaceId: string | null;
+	/** The person chose `spaceId` (`intake.space`). */
+	chosen: boolean;
+	/** Every space the owner can write in that has the kind: what they may choose. */
+	candidates: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** resolved: lands somewhere; choose: a space must be chosen; none: no space has the kind. */
+	state: "choose" | "none" | "resolved";
+}
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
@@ -39277,6 +39314,11 @@ export interface KindIntake {
 	exclude: IntakeRule[];
 	/** The rules the tool's author suggests: offered, never applied until accepted. */
 	suggested: IntakeRule[];
+	/**
+	 * A DECLARED record kind only: where its records land and what the person
+	 * may choose (`readLanding`). Absent for a kind registered in code.
+	 */
+	landing?: LandingView;
 	/** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
@@ -41771,6 +41813,10 @@ export type AnswerExpectedOutputResult = {
 /** The slot's ask is no longer the one the answer was given against. */
  | {
 	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
 }
 /** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
  | {
@@ -54857,6 +54903,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				connectionId: string;
 				kinds: KindIntake[];
 				provider: string;
 			};
@@ -55045,6 +55092,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				ruleId?: string | undefined;
 			};
 		}>;
+		setLandingSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				kind: string;
+				spaceId: string | null;
+			};
+			meta: object;
+			output: {
+				kind: string;
+				spaceId: string | null;
+			};
+		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -55181,13 +55240,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				error?: string | undefined;
 				failure?: {
 					enableProposalId?: string | undefined;
-					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "target_missing" | "transient" | "unknown" | "validation";
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "space_choice" | "target_missing" | "transient" | "unknown" | "validation";
 					next?: {
 						hint: string;
 						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
 						url?: string | undefined;
 					} | undefined;
-					remedy?: "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
+					remedy?: "choose_space" | "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
 					resolved?: true | undefined;
 					retryAt?: string | undefined;
 					setupUrl?: string | undefined;
@@ -58189,6 +58248,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		answerOutput: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				askFingerprint?: string | undefined;
+				askVersion?: number | undefined;
 				confirmRelayed?: true | undefined;
 				expectedGranteeId?: string | undefined;
 				expectedLabel?: string | undefined;
@@ -59287,12 +59347,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;
 						} | undefined;
 					} | undefined;
+					askVersion?: number | undefined;
 					askedBy?: string | undefined;
 					attestedAt?: string | undefined;
 					attestedBy?: string | undefined;
@@ -59438,7 +59499,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -60773,12 +60834,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;
 						} | undefined;
 					} | undefined;
+					askVersion?: number | undefined;
 					askedBy?: string | undefined;
 					attestedAt?: string | undefined;
 					attestedBy?: string | undefined;
@@ -60924,7 +60986,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						to?: string | undefined;
 					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "superseded" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {

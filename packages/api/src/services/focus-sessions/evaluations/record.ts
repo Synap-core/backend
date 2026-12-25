@@ -75,7 +75,7 @@ import { NotificationService } from "../../../notifications/NotificationService.
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
 import { fileAskList } from "../file-ask-list.js";
 import { oweSlotsAsked } from "../slot-asked-event.js";
-import type { OwedEvent } from "@synap/events";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
@@ -885,9 +885,10 @@ export async function fileCriterionSlot(
   why: string
 ): Promise<boolean> {
   const wanted = normalizeExpectedLabel(criterionSlotLabel(criterion));
-  return db.transaction(async (tx) => {
-    await tx
-      .select({ id: focusSessions.id })
+  let askedOwed: OwedEvent[] = [];
+  const filed = await db.transaction(async (tx) => {
+    const [session] = await tx
+      .select({ userId: focusSessions.userId })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
       .for("update");
@@ -905,6 +906,7 @@ export async function fileCriterionSlot(
     if (latest?.verdict === "pass" || latest?.evaluatorKind === "human") {
       return false;
     }
+    if (!session) return false;
     return updateExpectedOutputsLocked(
       sessionId,
       (current) => {
@@ -913,9 +915,22 @@ export async function fileCriterionSlot(
           ? null
           : fileAskList(current, next, { door: "criterion_escalation" });
       },
-      { executor: tx }
+      {
+        executor: tx,
+        // The ask's fact, with the write: the room projector's card hangs off it.
+        owe: async (owedTx, slots) => {
+          askedOwed = await oweSlotsAsked(owedTx, {
+            userId: session.userId,
+            sessionId,
+            ...slots,
+          });
+        },
+      }
     );
   });
+  // After the outer commit: the slot and its fact are durable by now.
+  await dispatchOwed(askedOwed);
+  return filed;
 }
 
 /**

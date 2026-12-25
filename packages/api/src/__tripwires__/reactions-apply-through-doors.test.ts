@@ -103,6 +103,8 @@ const DOORS = [
   "unblockAfterEntityDelivered",
   // The criteria, grade-card and evidence doors (never a verdict).
   "recheckAnsweredTarget",
+  // The room's question cards: THE room projector, their one writer.
+  "projectRoomAsks",
 ];
 
 const RAW_WRITE = [

@@ -48,7 +48,13 @@
  * (team/platform/playbooks-capability-substrate.mdx).
  */
 
-import type { OweExecutor } from "@synap/events";
+import { dispatchOwed, type OweExecutor, type OwedEvent } from "@synap/events";
+import {
+  askerOnSlot,
+  newlyAskedSlots,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "../focus-sessions/slot-asked-event.js";
 import {
   getDb,
   isUsableInSpace,
@@ -387,6 +393,12 @@ export interface InstantiateInput {
   playbookId: string;
   /** Owed in the row insert's transaction (a run's hand-off to the person). */
   owe?: (tx: OweExecutor, session: FocusSession) => Promise<unknown>;
+  /**
+   * Takes the born asks' `slot_asked` facts instead of delivering them here:
+   * a caller that mints the room after this returns delivers them then, so
+   * the room projector finds a room.
+   */
+  holdAsked?: (owed: OwedEvent[]) => void;
   /**
    * Born from this KEPT version of the playbook, not its live definition (a
    * step that `uses` it is pinned, spec 7111934d §3.2): its stages, slots,
@@ -791,6 +803,13 @@ export async function instantiateSessionRow(
           subjectFill.inferred
         )
       : [];
+  // Every one of them is the method's ask (a param slot names its own cause).
+  const filed = fileAskList(
+    [],
+    [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
+    { door: "playbook_run" }
+  );
+  const bornSlots = stampPlaybookAsks(filed, filed);
   // The run is born INTO its first stage, so it owes that stage's declared
   // outputs from birth (`withBirthStageSlots`); the row writer seeds the
   // stage, copies the stages and keys every slot.
@@ -813,11 +832,7 @@ export async function instantiateSessionRow(
         trackId: input.trackId ?? null,
         trackStage: input.trackStage ?? null,
         subjectEntityId: input.subjectId ?? null,
-        expectedOutputs: fileAskList(
-          [],
-          [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
-          { door: "playbook_run" }
-        ),
+        expectedOutputs: bornSlots,
         // Written in this body, so the approved-proposal path grades against
         // the same list as a direct instantiate (checked above).
         criteria: sessionCriteria,
@@ -843,14 +858,28 @@ export async function instantiateSessionRow(
       input.id ? { onConflict: "nothing" } : {}
     );
   const { owe } = input;
-  const session = !owe
-    ? await insert(db)
-    : await db.transaction(async (tx) => {
-        const row = await insert(tx as unknown as typeof db);
-        if (row) await owe(tx, row as FocusSession);
-        return row;
-      });
+  // Born with an ask, or with a caller's fact: the row and its records commit
+  // together.
+  let asked: OwedEvent[] = [];
+  const session =
+    !owe && newlyAskedSlots([], bornSlots).length === 0
+      ? await insert(db)
+      : await db.transaction(async (tx) => {
+          const row = await insert(tx as unknown as typeof db);
+          if (!row) return row;
+          if (owe) await owe(tx, row as FocusSession);
+          asked = await oweSlotsAsked(tx, {
+            userId: input.userId,
+            sessionId: row.id,
+            before: [],
+            after: (row.expectedOutputs ?? []) as ExpectedOutput[],
+            askerOf: askerOnSlot,
+          });
+          return row;
+        });
   if (!session) return null;
+  if (input.holdAsked) input.holdAsked(asked);
+  else await dispatchOwed(asked);
 
   // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
   // run was born into its first stage, so that stage's `subjectStatus` moves

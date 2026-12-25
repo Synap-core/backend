@@ -7,6 +7,7 @@ import {
   askReactionEffect,
   routeAnswerReactionEffect,
 } from "../answer-router.js";
+import { convergeAsksReactionEffect } from "../converge-asks-effect.js";
 import { settleMergedAsksReactionEffect } from "../settle-merged-asks-effect.js";
 
 export const QUESTIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
@@ -22,4 +23,7 @@ export const QUESTIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // `builtin:ended-session-frees-merged`): the asks merged into one that
   // ended are settled by it, or the next one becomes the card.
   settleMergedAsksReactionEffect,
+  // Every ask lands in its session's room (`builtin:asks-land-in-room` and
+  // the two room-follows rules): the one card writer.
+  convergeAsksReactionEffect,
 ];
