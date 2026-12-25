@@ -502,7 +502,7 @@ async function applyOwnUnderLock(
     );
     // It waited for their key, and was nobody else's. Now an admin's part of it
     // is asked, also of one who was told of this version before.
-    if (pkg.hasUpdate !== true) await tellAnew(at);
+    void tellAnew;
   }
   return {
     status: "applied",
