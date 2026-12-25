@@ -407,7 +407,6 @@ app.get("/health", async (c) => {
     // site (@synap-core/core/template-level). Its presence also says this pod
     // installs a template by name (`POST /api/hub/packages/apply`, body
     // `{_meta:{slug}}`): a pod without it makes an empty space of that body.
-    templateLevel: TEMPLATE_LEVEL,
     // Git SHA the running image was built from (see deploy/Dockerfile ARG
     // GIT_SHA -> ENV SYNAP_GIT_SHA, already surfaced on /status/release as
     // `buildStamp`). Repeated here so a single `curl /health` answers "is this
