@@ -39262,7 +39262,8 @@ declare const CONNECTION_ACTIONS: readonly [
 	"remove",
 	"pause",
 	"resume",
-	"refresh"
+	"refresh",
+	"adopt"
 ];
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
 export interface UsedByItem {
@@ -39285,6 +39286,11 @@ export interface ConnectionRead {
 	};
 	usedBy: UsedBy;
 	actions: ConnectionAction[];
+	/**
+	 * The service an events hook was marked as (`github`: its deliveries become
+	 * typed facts); null = a plain hook, or not a hook.
+	 */
+	inboundService: InboundSourceService | null;
 	/** When it was last used (a key read, or the latest arrival); null = never / not kept. */
 	lastUsedAt: string | null;
 }
