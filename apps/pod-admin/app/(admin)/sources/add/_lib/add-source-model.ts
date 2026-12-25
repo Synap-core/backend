@@ -163,7 +163,6 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
             step: "service",
             service: offer.providerId,
             intent: intake,
-            add: true,
           }),
         };
       }
@@ -509,8 +508,6 @@ export interface FlowState {
    * the service whose tools it shows (`?service=`).
    */
   service: string | null;
-  /** `add=1`: add ANOTHER account of a service that is already connected. */
-  add?: boolean;
 }
 
 /** Steps written as `?step=`; the grid is the bare address. */
@@ -565,8 +562,7 @@ export function readFlow(
   // `follow` names a service that posts its events (GitHub), nothing else.
   if (raw === "follow" && !followServiceOf(service)) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
-    const add = params.get("add") === "1" ? { add: true } : {};
-    return service ? { step: raw, intent, service, ...add } : grid;
+    return service ? { step: raw, intent, service } : grid;
   }
   return { step: raw, intent, service: null };
 }
@@ -575,7 +571,6 @@ export function flowHref(flow: {
   step: FlowStep;
   intent?: string | null;
   service?: string | null;
-  add?: boolean;
 }): string {
   const q = new URLSearchParams();
   if (flow.intent) q.set("intent", flow.intent);
@@ -586,7 +581,6 @@ export function flowHref(flow: {
   ) {
     q.set("service", flow.service);
   }
-  if (flow.add) q.set("add", "1");
   const s = q.toString();
   return s ? `/sources/add?${s}` : "/sources/add";
 }
@@ -605,8 +599,6 @@ export interface ConnectParams {
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
-  /** `replaces`: a reconnect, of this broker connection alone. */
-  replaces?: string;
 }
 
 export function readConnectParams(params: {
@@ -617,25 +609,16 @@ export function readConnectParams(params: {
     source[k] = params.get(k) ?? undefined;
   }
   const p = readLandingParams(source);
-  const replaces = params.get("replaces")?.trim();
-  return {
-    ask: p.ask,
-    proposalId: p.proposalId,
-    returnTo: p.returnTo,
-    ...(replaces ? { replaces } : {}),
-  };
+  return { ask: p.ask, proposalId: p.proposalId, returnTo: p.returnTo };
 }
 
 /** Where the connect step goes once the account is connected. */
 export function afterConnectHref(
-  flow: { intent: string | null; add?: boolean },
+  flow: { intent: string | null },
   service: string,
   returnTo: string | null
 ): string {
-  return (
-    returnTo ??
-    flowHref({ step: "done", service, intent: flow.intent, add: flow.add })
-  );
+  return returnTo ?? flowHref({ step: "done", service, intent: flow.intent });
 }
 
 /** The install proposal as the connect step reads it. */

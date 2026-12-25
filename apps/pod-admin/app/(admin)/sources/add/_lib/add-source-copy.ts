@@ -152,7 +152,6 @@ export const en = {
 
   // The landing.
   "done.title": "{service} is connected",
-  "done.titleAnother": "Another {service} account is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
 
@@ -312,7 +311,6 @@ export const fr: Catalog<typeof en> = {
     "Envoyez du JSON (content type application/json). Signez le corps brut avec HMAC-SHA256 et ce secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement voyage dans X-GitHub-Event ou X-Synap-Event.",
 
   "done.title": "{service} est connecté",
-  "done.titleAnother": "Un autre compte {service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
 
