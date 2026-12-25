@@ -948,7 +948,7 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
   });
 
   it("the page says it beside the mark, its reason only to who may open the run, and the goal closes as met", async () => {
-    const id = await acceptedGoal("Kept after a yes", ["pages"]);
+    const id = await acceptedGoal("Kept after a yes", ["pages", "tone"]);
     const run = await closedRun(id, ["pages"]);
     const why = "The site did not answer.";
     await grade(run, "pages", "pass", "capability", "measure.check", 90, "9");
