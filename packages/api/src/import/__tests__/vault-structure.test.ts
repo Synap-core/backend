@@ -12,7 +12,10 @@ import {
   planVaultStructure,
   type VaultStructureInput,
 } from "../vault-structure.js";
-import { planImportIdentities } from "../import-identities.js";
+import {
+  planImportIdentities,
+  type PodIdentityCandidate,
+} from "../import-identities.js";
 
 const WS = "11111111-1111-1111-1111-111111111111";
 
@@ -607,11 +610,10 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
     // Two vault files the pod already holds: Pitch and Pricing.
     const input = build(VAULT, { sourceKey: SOURCE });
     const files = input.items as unknown as Array<{ sourceFile: string }>;
-    const held = (title: string) =>
-      [
-        `note|${title.toLowerCase()}`,
-        [{ id: `pod-${title}`, type: "note", title, properties: {} }],
-      ] as const;
+    const held = (title: string): [string, PodIdentityCandidate[]] => [
+      `note|${title.toLowerCase()}`,
+      [{ id: `pod-${title}`, type: "note", title, properties: {} }],
+    ];
     const identities = planImportIdentities({
       operations: [...input.operations],
       podCandidates: new Map([held("Pitch"), held("Pricing")]),
