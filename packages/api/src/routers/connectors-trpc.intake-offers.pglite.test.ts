@@ -499,3 +499,46 @@ describe("connectors.intakeOffers", () => {
     });
   });
 });
+
+describe("connectors.intakeOffers, record kinds", () => {
+  const tunes = () =>
+    install({
+      name: "Tunes",
+      templateKey: "tunes",
+      tool: "tunes",
+      kinds: {
+        "record.playlist": {},
+        "record.track": { enabled: false },
+        "record.album": { enabled: true },
+      },
+    });
+  const books = () =>
+    install({
+      name: "Books",
+      templateKey: "books",
+      tool: "books",
+      kinds: { "record.book": {} },
+    });
+
+  it("each offer carries the kinds its enabled record keys declare", async () => {
+    await tunes();
+    const res = await offersOf("record");
+    expect(
+      res.offers.find((o) => o.packageSlug === "tunes")?.recordKinds
+    ).toEqual(["playlist", "album"]);
+    const all = await offersOf();
+    expect(
+      all.offers.find((o) => o.packageSlug === "cal-com")?.recordKinds
+    ).toEqual([]);
+  });
+
+  it("record.<kind> returns only the offers that bring that kind", async () => {
+    await tunes();
+    await books();
+    const res = await offersOf("record.playlist");
+    expect(res.intake).toBe("record");
+    expect(res.offers.map((o) => o.packageSlug)).toEqual(["tunes"]);
+    // A switched-off key brings nothing.
+    expect((await offersOf("record.track")).offers).toEqual([]);
+  });
+});
