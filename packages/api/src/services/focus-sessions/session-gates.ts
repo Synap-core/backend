@@ -36,6 +36,7 @@ import {
   desc,
   inArray,
   drizzleSql,
+  uuidFromTextSql,
   ProposalStatus,
 } from "@synap/database";
 import {
@@ -350,7 +351,7 @@ async function readOwnerDeploys(
             ]
           : [
               eq(proposals.status, ProposalStatus.AUTO_APPROVED),
-              drizzleSql`EXISTS (SELECT 1 FROM ${handsOffWindows} WHERE ${handsOffWindows.userId} = ${ownerId} AND ${handsOffWindows.id}::text = ${proposals.data} #>> '{handsOff,windowId}')`,
+              drizzleSql`EXISTS (SELECT 1 FROM ${handsOffWindows} WHERE ${handsOffWindows.userId} = ${ownerId} AND ${handsOffWindows.id} = ${uuidFromTextSql(drizzleSql`${proposals.data} #>> '{handsOff,windowId}'`)})`,
             ]),
         eq(focusSessions.userId, ownerId),
         only.sessionId

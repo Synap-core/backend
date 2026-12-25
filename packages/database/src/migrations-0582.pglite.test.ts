@@ -37,7 +37,7 @@ describe("migration 0582: hands_off_windows", () => {
   });
 
   it("the baseline and the coherence list carry it", () => {
-    const ddl = M0582.slice(M0582.indexOf("CREATE TABLE")).trim();
+    const ddl = M0582.slice(M0582.indexOf('"hands_off_windows" (')).trim();
     expect(read("0000_baseline_schema.sql")).toContain(ddl);
     expect(REQUIRED_COLUMNS).toContainEqual({
       table: "hands_off_windows",

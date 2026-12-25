@@ -4,9 +4,9 @@
  *
  * A window's answer is NEVER the person's click, and says so everywhere it is
  * recorded: the proposal goes to `auto_approved` with NO reviewer
- * (`reviewedBy` null) and `data.handsOff` names the window; the session's
- * `devLoop.deploy` stamp carries `answeredBy: "hands_off_window"` and no
- * `approvedBy`; a stage it enters is recorded `via: "hands_off_window"`. So
+ * (`reviewedBy` null) and `data.handsOff` names the window; a stage it enters
+ * is recorded `via: "hands_off_window"`. The approval receipt a person's click
+ * stamps on the session's metadata is NOT written: it says who approved. So
  * every reader of a PERSON's approval (`gates.deploy`, `gates.ownerDeploys`,
  * `deploys`) keeps leaving it out; `windowDeploys` lists it apart.
  *
@@ -41,12 +41,9 @@ import {
   resolveStageGate,
 } from "@synap/playbooks";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
-import {
-  DEV_LOOP_METADATA_KEY,
-  mergeSessionMetadata,
-} from "../focus-sessions/session-metadata.js";
 import {
   DEV_DEPLOY_APPROVAL_TYPE,
   DevDeployApprovalPayloadSchema,
@@ -59,7 +56,7 @@ import {
 
 const logger = createLogger({ module: "hands-off-window" });
 
-const MAX_MS = HANDS_OFF_MAX_DAYS * 24 * 60 * 60 * 1000;
+const MAX_MS = HANDS_OFF_MAX_DAYS * DAY_MS;
 
 /** The marker the answer writes on the proposal (`data.handsOff`). */
 export const HANDS_OFF_DATA_KEY = "handsOff";
@@ -248,7 +245,6 @@ async function answer(p: {
       userId: focusSessions.userId,
       playbookId: focusSessions.playbookId,
       currentStage: focusSessions.currentStage,
-      metadata: focusSessions.metadata,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, proposal.targetId))
@@ -342,53 +338,32 @@ async function answer(p: {
       throw new Waits("The approval changed while the window checked it.");
     }
 
-    const devLoop = (session.metadata as Record<string, unknown> | null)?.[
-      DEV_LOOP_METADATA_KEY
-    ];
-    const stamped = await tx
-      .update(focusSessions)
-      .set({
-        metadata: mergeSessionMetadata({
-          [DEV_LOOP_METADATA_KEY]: {
-            ...(devLoop && typeof devLoop === "object" ? devLoop : {}),
-            deploy: {
-              approvedAt: answeredAt,
-              answeredBy: "hands_off_window",
-              handsOffWindowId: window.id,
-              proposalId: p.proposalId,
-              repo: payload.repo,
-              branch: payload.branch,
-              commitSha: payload.commitSha,
-              targetHost: payload.targetHost,
-              deployCommand: payload.deployCommand,
-              gatePassed: true,
-            },
-          },
-        }),
-        ...(nextStage !== null
-          ? {
-              currentStage: nextStage,
-              stageHistory: appendSessionStageHistory({
-                fromStage: session.currentStage,
-                toStage: nextStage,
-                userId: p.userId,
-                agentUserId: proposal.agentUserId,
-                via: "hands_off_window",
-                at: now,
-              }),
-            }
-          : {}),
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(focusSessions.id, session.id),
-          drizzleSql`${focusSessions.currentStage} IS NOT DISTINCT FROM ${session.currentStage}`
+    // At its deploy step, the session goes on to the next one.
+    if (nextStage !== null) {
+      const moved = await tx
+        .update(focusSessions)
+        .set({
+          currentStage: nextStage,
+          stageHistory: appendSessionStageHistory({
+            fromStage: session.currentStage,
+            toStage: nextStage,
+            userId: p.userId,
+            agentUserId: proposal.agentUserId,
+            via: "hands_off_window",
+            at: now,
+          }),
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(focusSessions.id, session.id),
+            drizzleSql`${focusSessions.currentStage} IS NOT DISTINCT FROM ${session.currentStage}`
+          )
         )
-      )
-      .returning({ id: focusSessions.id });
-    if (stamped.length === 0) {
-      throw new Waits("The session moved while the window checked it.");
+        .returning({ id: focusSessions.id });
+      if (moved.length === 0) {
+        throw new Waits("The session moved while the window checked it.");
+      }
     }
     return { answered: true as const, windowId: window.id };
   });

@@ -69,10 +69,8 @@ vi.mock("../utils/event-backed-proposal.js", () => ({
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
 import { db, runWithActingAgent } from "@synap/database";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { handsOffWindowsRouter } from "./hands-off-windows.js";
 import { createDevApprovalProposal } from "../services/proposals/dev-approval.js";
 import {
@@ -92,28 +90,6 @@ const PLAYBOOK = "0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d0d";
 const SHA = "a524c103d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6";
 const HOUR = 3_600_000;
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const dflt =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${key}${dflt}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -200,11 +176,9 @@ async function expectWaits(
 }
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable) && value !== schema.handsOffWindows) {
-      await h.client!.exec(ddlFor(value));
-    }
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
+  // The window table as the migration makes it: its limits are the subject.
+  await h.client!.exec(`drop table hands_off_windows`);
   await h.client!.exec(
     readFileSync(
       fileURLToPath(
@@ -357,16 +331,12 @@ describe("what it answers", () => {
       agentUserId: null,
     });
 
-    const { rows } = await q<{
-      metadata: { devLoop: { deploy: Record<string, unknown> } };
-    }>(`select metadata from focus_sessions where id=$1`, [SESSION]);
-    const stamp = rows[0]!.metadata.devLoop.deploy;
-    expect(stamp).toMatchObject({
-      answeredBy: "hands_off_window",
-      handsOffWindowId: w.id,
-      commitSha: SHA,
-    });
-    expect(stamp).not.toHaveProperty("approvedBy");
+    // No person's approval receipt is stamped on the session.
+    const { rows } = await q<{ metadata: unknown }>(
+      `select metadata from focus_sessions where id=$1`,
+      [SESSION]
+    );
+    expect(rows[0]!.metadata).toEqual({});
   });
 
   it("readers of a PERSON's approval leave it out; `windowDeploys` lists it", async () => {
