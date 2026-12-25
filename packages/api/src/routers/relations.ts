@@ -782,8 +782,8 @@ export const relationsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
       }
       if ("proposalId" in perm) {
-        // Governed/agent path: the proposal materializes via the materializer
-        // worker's `projectMember/create` case (writes the grant on approval).
+        // Governed/agent path: the proposal materializes via the approval
+        // (`services/proposals/apply-on-the-yes.ts`).
         return { status: "proposed" as const, proposalId: perm.proposalId };
       }
 
@@ -819,6 +819,8 @@ export const relationsRouter = router({
   create: protectedProcedure
     .input(
       z.object({
+        /** Reserved by a request: its approval makes the edge it named. */
+        id: z.string().uuid().optional(),
         sourceEntityId: z.string().uuid(),
         targetEntityId: z.string().uuid(),
         // Accept both built-in relation types and workspace-defined custom types

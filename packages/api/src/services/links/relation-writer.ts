@@ -269,6 +269,8 @@ export async function resolveVisibleRelationEndpoints(
 
 /** What `relations.create` was asked (its tRPC input, already parsed). */
 export interface RelationDoorInput {
+  /** Reserved by a request: its approval makes the edge it named. */
+  id?: string;
   sourceEntityId: string;
   targetEntityId: string;
   /** A built-in relation type or a relation_def slug of the lens. */
@@ -412,7 +414,7 @@ export async function writeRelationThroughDoor(
       })
     );
   }
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   // Resolve the GOVERNANCE workspace: prefer explicit input, then the context
   // header. When neither is supplied, DERIVE it from the two endpoints via the
   // one door (rung 4 — relational gravity) instead of demanding a workspace.

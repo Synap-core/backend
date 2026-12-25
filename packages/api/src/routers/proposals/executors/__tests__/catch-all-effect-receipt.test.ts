@@ -163,6 +163,26 @@ vi.mock(
   }
 );
 
+/** What the approval writes itself (its own test drives the writes). */
+const writtenOnTheYes: string[] = [];
+vi.mock(
+  "../../../../services/proposals/apply-on-the-yes.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../../services/proposals/apply-on-the-yes.js")
+      >();
+    return {
+      ...actual,
+      applyOnTheYes: async (door: string) => {
+        if (door === "command/execute" || door.endsWith("/expose")) return null;
+        writtenOnTheYes.push(door);
+        return { applied: "verified", rows: 1 } as const;
+      },
+    };
+  }
+);
+
 // `vi.mock` is hoisted above these, so the executor module loads against the
 // stubbed `db`.
 import { proposalExecRegistry } from "../../execution-registry.js";
@@ -292,7 +312,7 @@ describe("(2) acknowledged no-op", () => {
 
 describe("(3) materialized subject", () => {
   it("reports `deferred` with the event id — never `verified`", async () => {
-    const result = await catchAll().execute(args("link", "create"));
+    const result = await catchAll().execute(args("command", "execute"));
     expect(result.success).toBe(true);
     expect(result.effect?.applied).toBe("deferred");
     expect(
@@ -307,13 +327,13 @@ describe("(3) materialized subject", () => {
 
   it("a job that could not be queued fails the approval: the request does not read approved", async () => {
     noteHandoff("evt-stub-1", Promise.reject(new Error("queue is down")));
-    await expect(catchAll().execute(args("link", "create"))).rejects.toThrow(
-      /could not be handed to the worker/
-    );
+    await expect(
+      catchAll().execute(args("command", "execute"))
+    ).rejects.toThrow(/could not be handed to the worker/);
     expect(dbUpdates).toHaveLength(0);
     // The next yes, with the queue back.
     noteHandoff("evt-stub-1", Promise.resolve("job-1"));
-    expect((await catchAll().execute(args("link", "create"))).success).toBe(
+    expect((await catchAll().execute(args("command", "execute"))).success).toBe(
       true
     );
     expect(dbUpdates).toHaveLength(1);
@@ -536,7 +556,7 @@ describe("(3b) link/create blocked_by", () => {
     expect(auditCalls).toHaveLength(0);
   });
 
-  it("any other relation/create still hands off to the materializer", async () => {
+  it("any other relation/create is written on the yes", async () => {
     dependencyCalls.length = 0;
     const a = args("relation", "create");
     (a.payload as { data: Record<string, unknown> }).data = {
@@ -545,16 +565,19 @@ describe("(3b) link/create blocked_by", () => {
       type: "works_with",
     };
     const result = await catchAll().execute(a);
-    expect(result.effect?.applied).toBe("deferred");
+    expect(result.effect?.applied).toBe("verified");
+    expect(writtenOnTheYes.at(-1)).toBe("relation/create");
+    expect(auditCalls).toHaveLength(0);
     expect(dependencyCalls).toHaveLength(0);
   });
 
-  it("other link types still hand off to the materializer", async () => {
+  it("other link types are written on the yes", async () => {
     const a = blockedByArgs();
     (a.payload as { data: Record<string, unknown> }).data.linkType = "about";
     const result = await catchAll().execute(a);
-    expect(result.effect?.applied).toBe("deferred");
-    expect(auditCalls).toHaveLength(1);
+    expect(result.effect?.applied).toBe("verified");
+    expect(writtenOnTheYes.at(-1)).toBe("link/create");
+    expect(auditCalls).toHaveLength(0);
     expect(blockerCalls).toHaveLength(0);
   });
 });
@@ -737,11 +760,11 @@ describe("(4b) the two false-deferred doors now throw for real", () => {
     expect(auditCalls).toHaveLength(0);
   });
 
-  it("but the create side of the SAME subjects still defers (anti-vacuity)", async () => {
+  it("but the create side of the SAME subjects is written (anti-vacuity)", async () => {
     const cell = await catchAll().execute(args("cell", "create"));
-    expect(cell.effect?.applied).toBe("deferred");
+    expect(cell.effect?.applied).toBe("verified");
     const relation = await catchAll().execute(args("relation", "create"));
-    expect(relation.effect?.applied).toBe("deferred");
+    expect(relation.effect?.applied).toBe("verified");
   });
 });
 

@@ -20,6 +20,7 @@ import {
   isWorkLinkType,
   normaliseDependencyRelation,
 } from "@synap-core/types/connections";
+import { applyOnTheYes } from "../../../services/proposals/apply-on-the-yes.js";
 import { handoffOf } from "../../../services/proposals/materialize-handoff.js";
 import {
   attachFailureMeta,
@@ -514,6 +515,16 @@ export function registerCatchAllExecutor(): void {
               `ACKNOWLEDGED_NOOP_KEYS with a reason).`,
           });
         }
+
+        // Written now, and settled only then.
+        const written = await applyOnTheYes(doorKey, {
+          proposalId: input.proposalId,
+          workspaceId: proposal.workspaceId,
+          userId: proposal.subjectUserId ?? userId,
+          agentUserId: proposal.agentUserId ?? null,
+          data: eventPayload,
+        });
+        if (written) return settle(written);
 
         const validatedEvent = await auditLog({
           subjectType: targetType,
