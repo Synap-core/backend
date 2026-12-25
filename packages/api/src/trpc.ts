@@ -41,10 +41,6 @@ import {
 } from "./utils/error-mappers.js";
 import { isSetupRequiredLike } from "./services/proposals/setup-required-error.js";
 import { recordStateWaits } from "./services/package-updates/state-waits-record.js";
-import {
-  STATE_WAITS_FOR_UPDATE,
-  stateWaitsHint,
-} from "./services/package-updates/state-waits.js";
 import { auditLogMiddleware } from "./middleware/audit-log.js";
 import { readOnlyGuardMiddleware } from "./middleware/read-only-guard.js";
 import { attentionShare } from "./services/signals/attention-share.js";
@@ -70,6 +66,10 @@ async function mapDbError(
   const mapped = mapDbErrorToTRPC(error);
   if (!(error instanceof PropertyValidationError)) return mapped;
   if (error.refusedOptions.length === 0) return mapped;
+  // Loaded here, not at the top: the lookup reaches the whole template and
+  // events side, which no other door of this file needs to load.
+  const { STATE_WAITS_FOR_UPDATE, stateWaitsHint } =
+    await import("./services/package-updates/state-waits.js");
   // Already said (a nested door mapped it first): never say it twice.
   if ((error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE)
     return mapped;
