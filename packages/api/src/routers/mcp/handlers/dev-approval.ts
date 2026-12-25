@@ -6,7 +6,8 @@
  * `DevDeployApprovalPayloadSchema` there, and the proposal goes through the
  * one event-backed door, so the push, the session lens and the
  * `focus_session/dev.deploy_approval` executor all apply unchanged. This door
- * only FILES — approval stays the person's (there is no approve tool).
+ * only FILES — approval stays the person's (there is no approve tool), or their
+ * hands-off window's while one they opened is running (`hands-off-window.ts`).
  *
  * Owner floor first: the session must be the key's person's (the same floor as
  * `updateFocusSession`), so an agent cannot hang a deploy ask on someone else's
@@ -67,12 +68,26 @@ export const devApprovalHandlers = {
         agentUserId: agentUserId ?? null,
         channelId: session.channelId,
       });
+      if (filed.handsOff?.answered) {
+        return ok({
+          status: "auto_approved",
+          answeredBy: "hands_off_window",
+          handsOffWindowId: filed.handsOff.windowId,
+          proposalId: filed.id,
+          sessionId: filed.sessionId,
+          message:
+            "Approved by the person's hands-off window, not by the person: say it that way. Ship only this commit, with this command.",
+        });
+      }
       return ok({
         status: "proposed",
         proposalId: filed.id,
         sessionId: filed.sessionId,
         message:
-          "Deploy approval requested — the person approves or rejects it. Ship only after it is approved, and only this commit.",
+          "Deploy approval requested — the person approves or rejects it. Ship only after it is approved, and only this commit." +
+          (filed.handsOff
+            ? ` A hands-off window is open but left this one to the person: ${filed.handsOff.reason}`
+            : ""),
       });
     } catch (err) {
       // A zod parse failure is the caller's to fix — name the fields.

@@ -53,6 +53,7 @@ import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
 import { views } from "../schema/views.js";
 import { codeHostLandings } from "../schema/code-host-landings.js";
+import { handsOffWindows } from "../schema/hands-off-windows.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2812,6 +2813,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "workspace_id",
     addedBy: "0574_code_host_landings.sql",
   },
+  // Hands-off windows (0582). Absence means opening one fails (42P01) and
+  // every deploy approval waits for the person, as before.
+  {
+    table: "hands_off_windows",
+    column: "expires_at",
+    addedBy: "0582_hands_off_windows.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -4117,6 +4125,9 @@ const REQUIRED_INDEX_TABLES = [
   // Code-host landings (0574): `connectors.sources` and a deleted space's
   // cascade look rows up by `code_host_landings_workspace_idx`.
   codeHostLandings,
+  // Hands-off windows (0582): `uq_hands_off_windows_open` IS "one open window
+  // per person".
+  handsOffWindows,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

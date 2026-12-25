@@ -99,6 +99,9 @@ const ACKNOWLEDGED: Record<string, string> = {
   "api:routers/proposals/executors/dev-approval.ts":
     "dev-loop gate approval advances to the stage AFTER the gate stage (stageAfterDevGate; no stage names it: no move) — the approval IS the gate",
 
+  "api:services/proposals/hands-off-window.ts":
+    "the person's hands-off window answers a deploy approval at its own awaits stage and enters the stage after it (stageAfterDevGate); it refuses when that stage is itself a gate",
+
   // DELEGATION — passes `currentStage` to the service door rather than writing the
   // column. The heuristic below cannot distinguish an argument from a column write.
   "api:services/event-end/run-event-end.ts":

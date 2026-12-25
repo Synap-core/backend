@@ -3618,7 +3618,17 @@
         "properties": {
           "id": { "type": "string" },
           "status": { "type": "string" },
-          "sessionId": { "type": "string" }
+          "sessionId": { "type": "string" },
+          "handsOff": {
+            "type": "object",
+            "properties": {
+              "answered": { "type": "boolean" },
+              "windowId": { "type": "string" },
+              "reason": { "type": "string" }
+            },
+            "required": ["answered"],
+            "description": "Present only while the person's hands-off window runs: whether it answered (never the person's own approval), or why the approval waits."
+          }
         },
         "required": ["id", "status", "sessionId"]
       },
@@ -3699,7 +3709,22 @@
                       "passed": { "type": "boolean" },
                       "summary": { "type": "string", "maxLength": 4000 },
                       "command": { "type": "string", "maxLength": 2000 },
-                      "reportedAt": { "type": "string" }
+                      "reportedAt": { "type": "string" },
+                      "commitSha": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "The full commit id the gate ran on."
+                      },
+                      "excludes": {
+                        "type": "object",
+                        "properties": {
+                          "irreversibleData": { "type": "boolean" },
+                          "stableRelease": { "type": "boolean" },
+                          "secretsOrAccess": { "type": "boolean" },
+                          "spending": { "type": "boolean" }
+                        },
+                        "description": "Whether shipping it involves each of these. A person's hands-off window answers only when all four are declared false."
+                      }
                     },
                     "required": ["passed"],
                     "description": "Headline of the session's stored verification_report — the evidence the deploy ask rests on."

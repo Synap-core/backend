@@ -174,8 +174,11 @@ export interface StatusOfStageEntered {
   stageKey: string;
   /** The stage left; `null` when the session stood on none. */
   fromStage: string | null;
-  /** Which writer recorded it: the stage door, or a re-applied approval. */
-  via: "advance" | "approval";
+  /**
+   * Which writer recorded it: the stage door, a re-applied approval, or the
+   * person's hands-off window (0582).
+   */
+  via: "advance" | "approval" | "hands_off_window";
 }
 
 /**
