@@ -54,7 +54,6 @@ import {
 import { resolveTarget } from "./resolve-target.js";
 import {
   catalogVersionNow,
-  givenFor,
   mayBeOlder,
   OlderCatalogError,
   recordGiven,
@@ -384,16 +383,12 @@ export async function applyLayerOne(
     offered?: string
   ): Promise<void> => {
     if (!packageSlug || !version) return;
-    await recordGiven(
-      workspaceId,
-      packageSlug,
-      await givenFor({
-        slug: packageSlug,
-        version,
-        sent: sentVersion === undefined ? undefined : { label: sentLabel },
-        offered,
-      })
-    );
+    await recordGiven(workspaceId, {
+      slug: packageSlug,
+      version,
+      sent: sentVersion === undefined ? undefined : { label: sentLabel },
+      offered,
+    });
   };
   const ownVersion = sentVersion ?? packageVersion;
 

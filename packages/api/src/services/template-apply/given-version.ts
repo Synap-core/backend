@@ -66,19 +66,20 @@ export interface SentBody {
  * tells which: it gives this very version = this pod's copy is behind
  * (`newer`); it gives another one, and the body is an exact catalog copy = an
  * old page's, an ordinary update awaits it; else nobody can tell, and it is
- * protected.
+ * protected. `undefined`: nothing was learned here (nobody sent it, or the
+ * catalog could not be read).
  */
-export async function givenFor(input: {
+async function givenFor(input: {
   slug: string;
   version: string;
   sent: SentBody | undefined;
   /** What this pod's catalog offers now, when already read. */
   offered?: string;
-}): Promise<Given> {
+}): Promise<Given | undefined> {
   const { slug, version, sent } = input;
-  if (!sent) return { version };
+  if (!sent) return undefined;
   const catalog = input.offered ?? (await catalogVersionNow(slug));
-  if (catalog === undefined) return { version };
+  if (catalog === undefined) return undefined;
   if (catalog === null || catalog === version) return { version, catalog };
   const { currentVersion } = await import("./catalog-copy.js");
   const live = await currentVersion(slug);
@@ -90,18 +91,23 @@ export async function givenFor(input: {
 type Given = NonNullable<TemplateState["given"]>[string];
 
 /**
- * Keep what `slug` was given here. Best effort: without it a later catalog read
- * is not held back, and nothing else is lost.
+ * Keep what `slug` was given here. The same version given again by a door that
+ * learned nothing about it (an app finishing what a sent body began) leaves
+ * what is known of it. Best effort: without it a later catalog read is not
+ * held back, and nothing else is lost.
  */
 export async function recordGiven(
   workspaceId: string,
-  slug: string,
-  given: Given
+  input: Parameters<typeof givenFor>[0]
 ): Promise<void> {
+  const { slug, version } = input;
   try {
-    await writeTemplateState(db, workspaceId, (current) => ({
-      given: { ...current?.given, [slug]: given },
-    }));
+    const given = await givenFor(input);
+    await writeTemplateState(db, workspaceId, (current) =>
+      !given && current?.given?.[slug]?.version === version
+        ? null
+        : { given: { ...current?.given, [slug]: given ?? { version } } }
+    );
   } catch (err) {
     logger.warn(
       { err, workspaceId, slug },
@@ -111,19 +117,33 @@ export async function recordGiven(
 }
 
 /**
- * A person chose the catalog's version for this space: from now on it follows
- * the catalog again. Throws when it cannot be written.
+ * A person chose the catalog's version for this space: `apply` brings it, and
+ * from now on the space follows the catalog again. When `apply` stops before
+ * it gave the space anything, what held the catalog back is put back: the next
+ * start must not apply what the person did not get.
  */
-export async function followCatalogAgain(
+export async function followCatalogAgain<T>(
   workspaceId: string,
-  slug: string
-): Promise<void> {
+  slug: string,
+  apply: () => Promise<T>
+): Promise<T> {
+  let held: Given | undefined;
   await writeTemplateState(db, workspaceId, (current) => {
-    const given = current?.given?.[slug];
-    return given
-      ? { given: { ...current!.given, [slug]: { version: given.version } } }
+    held = current?.given?.[slug];
+    return held
+      ? { given: { ...current!.given, [slug]: { version: held.version } } }
       : null;
   });
+  try {
+    return await apply();
+  } catch (err) {
+    await writeTemplateState(db, workspaceId, (current) =>
+      held && current?.given?.[slug]?.version === held.version
+        ? { given: { ...current.given, [slug]: held } }
+        : null
+    );
+    throw err;
+  }
 }
 
 /**

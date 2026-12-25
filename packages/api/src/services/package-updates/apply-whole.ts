@@ -248,9 +248,9 @@ export async function applyWholeUpdateAsPerson(
 
 /**
  * A person takes the catalog's version for ONE space that differs from it
- * (`catalog-choice.ts`): the space follows the catalog again, then this is its
- * ordinary update, with the same questions and the same care for what they
- * changed.
+ * (`catalog-choice.ts`): its ordinary update, with the same questions and the
+ * same care for what they changed. The space follows the catalog again only
+ * once every check passed (`followCatalogAgain`).
  */
 export async function applyCatalogChoice(
   userId: string,
@@ -258,29 +258,30 @@ export async function applyCatalogChoice(
   slug: string,
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
-  const { followCatalogAgain } =
-    await import("../template-apply/given-version.js");
-  return withAdvisoryLock(UPDATE_LOCK, slug, async () => {
-    await followCatalogAgain(workspaceId, slug);
+  const result = await withAdvisoryLock(UPDATE_LOCK, slug, async () => {
     const now = (await listSpacePackages()).find(
-      (p) => p.slug === slug && p.workspaceIds.includes(workspaceId)
+      (p) => p.slug === slug && p.differsIn?.includes(workspaceId)
     );
     if (!now)
       throw new TRPCError({
         code: "NOT_FOUND",
-        message: `"${slug}" is not on this space any more.`,
+        message: `There is no choice to make about "${slug}" on this space any more.`,
       });
-    assertUpdateStillWaits(now, input.expectedVersion);
-    return applyUnderLock(userId, now, input, workspaceId);
+    const chosen = { ...now, hasUpdate: true, workspaceIds: [workspaceId] };
+    assertUpdateStillWaits(chosen, input.expectedVersion);
+    return applyUnderLock(userId, chosen, input, workspaceId);
   });
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return result;
 }
 
-/** `only`: this one space, whatever else waits on the same template. */
+/** `chosen`: the one space a person takes the catalog's version for. */
 async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
   input: WholeInput,
-  only?: string
+  chosen?: string
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
 
@@ -323,11 +324,10 @@ async function applyUnderLock(
         (await listSpacePackages())
           .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
           .flatMap((p) => p.workspaceIds)
-          .filter((id) => !only || id === only)
       );
     const writable = await spacesWritableBy(
       [userId],
-      [...(await waitingFor())]
+      chosen ? [chosen] : [...(await waitingFor())]
     );
     if (writable.size === 0)
       throw new TRPCError({
@@ -397,20 +397,26 @@ async function applyUnderLock(
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
+    const { followCatalogAgain } =
+      await import("../template-apply/given-version.js");
     const stopped: unknown[] = [];
     for (const workspaceId of writable) {
       try {
-        const reply = await installTemplateFromCatalog(
-          { userId, agentUserId: null },
-          {
-            slug: pkg.slug,
-            workspaceId,
-            itemChoicesMade:
-              input.acceptItems !== undefined &&
-              shown(workspaceId) &&
-              answersAll(workspaceId),
-          }
-        );
+        const install = () =>
+          installTemplateFromCatalog(
+            { userId, agentUserId: null },
+            {
+              slug: pkg.slug,
+              workspaceId,
+              itemChoicesMade:
+                input.acceptItems !== undefined &&
+                shown(workspaceId) &&
+                answersAll(workspaceId),
+            }
+          );
+        const reply = chosen
+          ? await followCatalogAgain(workspaceId, pkg.slug, install)
+          : await install();
         if (reply.warning) warnings.push(reply.warning);
       } catch (err) {
         // The spaces after it still get theirs. It stays offered.
@@ -429,9 +435,10 @@ async function applyUnderLock(
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
-    const left = [...(await waitingFor())].filter(
-      (id) => !writable.has(id)
-    ).length;
+    // A choice for one space says nothing of the others.
+    const left = chosen
+      ? 0
+      : [...(await waitingFor())].filter((id) => !writable.has(id)).length;
     if (left > 0)
       warnings.push(
         left === 1

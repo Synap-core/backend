@@ -31,7 +31,6 @@ import {
   withoutItemsElsewhere,
 } from "./template-apply/template-item-moves.js";
 import {
-  givenFor,
   mayBeOlder,
   OlderCatalogError,
   recordGiven,
@@ -307,15 +306,11 @@ export async function composeOntoBaseWorkspace(
         { userId }
       );
     if (overlaySlug && offered)
-      await recordGiven(
-        composeTargetWorkspaceId,
-        overlaySlug,
-        await givenFor({
-          slug: overlaySlug,
-          version: offered,
-          sent: input.sent,
-        })
-      );
+      await recordGiven(composeTargetWorkspaceId, {
+        slug: overlaySlug,
+        version: offered,
+        sent: input.sent,
+      });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

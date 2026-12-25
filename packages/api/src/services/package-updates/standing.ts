@@ -106,8 +106,8 @@ const differs = (state: Differing, unfinished: boolean): string =>
       : "It differs from the catalog, and it may be newer"
   }, so no update is offered. ${
     unfinished
-      ? "Apply the same version again to finish it, or choose the catalog's version for this space."
-      : "You can choose the catalog's version for this space."
+      ? "Apply the same version again to finish it, or let a pod admin choose the catalog's version for this space."
+      : "A pod admin can choose the catalog's version for this space."
   }`;
 type Differing = NonNullable<TemplateState["given"]>[string] | undefined;
 

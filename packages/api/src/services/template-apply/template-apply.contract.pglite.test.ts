@@ -332,6 +332,7 @@ import {
 } from "./template-items.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { catalogVersionNow } from "./given-version.js";
+import { leaveAsIsAtStart } from "./start-left-as-is.js";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { db as testDb } from "@synap/database";
 import { router } from "../../trpc.js";
@@ -2718,6 +2719,30 @@ describe("a template sent again never goes back to the catalog's version", () =>
         newer: true,
       });
     });
+  });
+
+  it("an app finishing the very version that was sent keeps it held back, and a start leaves it alone", async () => {
+    const slug = "ahead-app-finishes";
+    const id = await stopped(slug);
+    const { given } = (await theSpace(slug)).state!;
+    const version = appliedPackageVersion(sent(slug));
+    expect(given?.[slug]).toEqual({ version, catalog: "old-1" });
+    await trpc().createFromDefinition({
+      definition: sent(slug) as never,
+      packageVersion: "new",
+    });
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    const { state } = await theSpace(slug);
+    expect(state).toMatchObject({ state: "active", version, given });
+    expect(
+      leaveAsIsAtStart({
+        workspaceId: id,
+        slug,
+        resolved: { source: "cache", version: "old-1", catalogReached: true },
+        recordedVersion: state!.version,
+        state,
+      })
+    ).toBe(true);
   });
 
   it("a finished space that is ahead is not taken back by the catalog's update either", async () => {
