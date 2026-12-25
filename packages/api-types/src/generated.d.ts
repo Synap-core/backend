@@ -30790,6 +30790,12 @@ export interface OwedSlot {
 	 * surface hands the whole row to the card adapter (`askCardSlotOf`).
 	 */
 	paramName?: string;
+	/**
+	 * The slot's stored ask version (`ExpectedOutput.askVersion`): an answer
+	 * sends it back so a revised question is refused. Absent when the slot has
+	 * none, never defaulted.
+	 */
+	askVersion?: number;
 	/** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
 	causeKey?: string;
 	/**
@@ -44319,6 +44325,12 @@ export interface Signal {
 	 */
 	paramName?: string;
 	/**
+	 * The stored ask version of an `owed-slot` (`ExpectedOutput.askVersion`):
+	 * an answer sends it back, so a question revised since is refused
+	 * (`ask_revised`). Absent when the slot has none, and on every other kind.
+	 */
+	askVersion?: number;
+	/**
 	 * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
 	 * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
 	 * is then every ask this card stands for, itself and the ones merged into
@@ -44704,6 +44716,8 @@ export interface OwedSlotSignalInput {
 	laterUntil?: string;
 	/** A param slot's param, straight from `listOwedSlots`. */
 	paramName?: string;
+	/** The stored ask version, straight from `listOwedSlots`. */
+	askVersion?: number;
 	/** The ask's cause, straight from `listOwedSlots`. */
 	causeKey?: string;
 	/**
@@ -54922,6 +54936,41 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					proposalIds: string[];
 				};
 			})[];
+		}>;
+		connectionsFor: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				anchor: {
+					id: string;
+					kind: "capability" | "service";
+				};
+			};
+			meta: object;
+			output: {
+				connections: {
+					account: string | null;
+					binding: string | null;
+					href: string | null;
+					id: string;
+					intakes: {
+						lastArrivalAt: string | null;
+						mode: "feed" | "pull" | "push";
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						type: string;
+					}[];
+					kind: "account" | "feed" | "key" | "webhook";
+					name: string;
+					ownerUserId: string | null;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+					store: "code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+					workspaceId: string | null;
+				}[];
+				service: {
+					key: string;
+					name: string;
+				} | null;
+				unavailable: ("code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+			};
 		}>;
 		diagnose: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;

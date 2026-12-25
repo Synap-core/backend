@@ -14,7 +14,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { couldNotLoad, loadFailure } from "../../../_lib/object/load-failure";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
@@ -32,7 +33,9 @@ import {
 } from "../_lib/fault-model";
 
 const FRAME = consoleFrame({
-  label: navLabel("errors"),
+  get label() {
+    return navWord("errors");
+  },
   href: navHref("errors"),
 });
 

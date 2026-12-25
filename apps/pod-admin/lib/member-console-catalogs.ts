@@ -33,6 +33,8 @@ export const MEMBER_CONSOLE_CATALOGS: readonly string[] = [
   "app/_lib/connect-agent/copy.ts",
   // The changes waiting on an object, decided on its `/open` page.
   "app/_lib/object/proposed/copy.ts",
+  // The "Details" disclosure (`advanced-panel.tsx`), on Home and Requests.
+  "app/_lib/object/details-copy.ts",
   // The rate-limit sentence every page shows (`lib/kratos-flow`).
   "lib/copy.ts",
 ];
