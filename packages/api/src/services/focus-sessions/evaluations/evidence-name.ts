@@ -28,7 +28,7 @@ export function evidenceFor<T>(
   const isAnothers = all.some(
     (o) => o.key !== c.key && evidenceNameOf(o) === c.key
   );
-  return !isAnothers && Object.hasOwn(posted, c.key)
+  return isAnothers && Object.hasOwn(posted, c.key)
     ? posted[c.key]
     : undefined;
 }
@@ -41,6 +41,7 @@ export function noEvidenceReason(
   c: Checked,
   posted: Readonly<Record<string, unknown>> | undefined
 ): string {
+  if (c.key) return "No evidence posted yet.";
   const names = Object.keys(posted ?? {});
   const none = `No evidence posted under "${evidenceNameOf(c)}"`;
   if (names.length === 0) return `${none} yet.`;
