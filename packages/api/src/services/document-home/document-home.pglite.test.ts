@@ -81,7 +81,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import {
+  and,
   db,
+  entities,
+  eq,
   grantOfScope,
   runWithActingAgent,
   runWithDerivedSession,
@@ -90,6 +93,7 @@ import {
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter } from "../../routers/hub-protocol/documents.js";
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import {
@@ -395,6 +399,28 @@ describe("a document an AI writes in a session", () => {
       wide,
     ]);
     const doc = await write(await session(OPEN, { subject: wide }));
+    expect(doc.storedIn).not.toMatch(/Merger/);
+  });
+
+  it("a record read through a role, kept in a closed space: that space is not named", async () => {
+    const id = await record(null, CLOSED);
+    await q(`update entities set user_id = $1 where id = $2`, [COLLEAGUE, id]);
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id) values ($1,$2,$3,$4,$5)`,
+      [randomUUID(), id, KIND, COLLEAGUE, CLIENTS]
+    );
+    // The person does read it.
+    expect(
+      await db
+        .select({ title: entities.title })
+        .from(entities)
+        .where(and(eq(entities.id, id), entityReadVisibleWhere(OWNER)))
+    ).toEqual([{ title: "Tom" }]);
+    const doc = await write(await session(CLIENTS, { subject: id }));
+    expect(doc.space).toBeNull();
+    expect(doc.storedIn).toMatch(
+      /^Kept for you alone: you may not write in a space you cannot open/
+    );
     expect(doc.storedIn).not.toMatch(/Merger/);
   });
 
