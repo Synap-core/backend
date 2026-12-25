@@ -144,6 +144,14 @@ const CHECK = {
   check: { kind: "judge" },
 };
 
+/** The roles a record wears; every other kind is what a record is. */
+const roles = new Set(
+  defs
+    .flatMap((d) => d.profiles ?? [])
+    .filter((p) => p.profileKind === "role")
+    .map((p) => p.slug)
+);
+
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "33333333-3333-4333-8333-333333333333";
 const HOME = randomUUID();
@@ -193,12 +201,6 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
     [randomUUID(), HOME, OWNER]
-  );
-  const roles = new Set(
-    defs
-      .flatMap((d) => d.profiles ?? [])
-      .filter((p) => p.profileKind === "role")
-      .map((p) => p.slug)
   );
   const kinds = new Set(
     [...shipped.values()].flatMap((p) => p.subjectProfile?.profileSlug ?? [])
@@ -351,10 +353,17 @@ describe("the call offered for a shipped playbook is one the start takes", () =>
 
     // Made first, as it says: the same call is taken.
     const record = randomUUID();
+    const role = roles.has(kind!);
     await q(
       `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at) values ($1, $2, $3, $4, (select id from profiles where slug = $4), 'Made first', 'new', '{}'::jsonb, now())`,
-      [record, OWNER, HOME, kind]
+      [record, OWNER, HOME, role ? "company" : kind]
     );
+    if (role) {
+      await q(
+        `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, status, properties, created_at, updated_at) values ($1, $2, (select id from profiles where slug = $3), $4, $5, 'new', '{}'::jsonb, now(), now())`,
+        [randomUUID(), record, kind, OWNER, HOME]
+      );
+    }
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, created_at) values ($1, $2, $3, $4, $5, 'belongs_to_project', now())`,
       [randomUUID(), OWNER, HOME, record, projectId]
