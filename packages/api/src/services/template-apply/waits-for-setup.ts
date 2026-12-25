@@ -21,7 +21,7 @@ export interface WaitsForSetup {
 }
 
 /** A line that names no key or account is said by the name of what waits. */
-const needsOf = (lines: string[]): string[] => [
+const setupNeedsIn = (lines: string[]): string[] => [
   ...new Set(
     lines.map((l) => setupNeedOf(l) ?? l.replace(/^Waits on |: .*$/g, ""))
   ),
@@ -47,7 +47,7 @@ export function setupLeftBy(
       if (item.needsSetup !== true) return [];
       lines.push(withoutLayer(describeLayerItem(layer, item)));
     }
-  return needsOf(lines);
+  return setupNeedsIn(lines);
 }
 
 /** Does a part of it wait on somebody's approval? */
@@ -78,12 +78,12 @@ export function waitsForSetup(
     )
       return null;
     const lines = state.needsSetup.map(withoutLayer);
-    return { version: state.pendingVersion, lines, needs: needsOf(lines) };
+    return { version: state.pendingVersion, lines, needs: setupNeedsIn(lines) };
   }
   const kept = state.packs?.find((p) => p.slug === slug)?.notAdded;
   if (!kept?.setupFor) return null;
   const lines = kept.items
     .filter((i) => i.setup)
     .map((i) => (i.name ? `${i.name}: ${i.why}` : i.why));
-  return { version: kept.setupFor, lines, needs: needsOf(lines) };
+  return { version: kept.setupFor, lines, needs: setupNeedsIn(lines) };
 }
