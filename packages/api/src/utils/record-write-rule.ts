@@ -4,25 +4,44 @@
  * so the doors ask here, on the loaded row, before the gate:
  *
  *   - what decides about the record itself (delete, restore, move, look):
- *     its owner, or a pod admin ({@link assertMayDecideOnRecord});
+ *     its owner, or a pod admin ({@link mayDecideOnRecord});
  *   - what a project's people work on (its status, its roles): its owner, or
  *     somebody who may edit a project it is filed in
- *     ({@link mayWorkOnRecord}). Reading the project is not enough.
+ *     ({@link mayWorkOnRecord}). Reading the project is not enough;
+ *   - "do not contact": whoever may edit where they reach the person
+ *     ({@link maySetOptOut}). It only stops messages.
+ *
+ * An AI is asked for more: a pod admin's asks its person, and anybody else's
+ * asks the record's owner, where the owner can really decide it
+ * ({@link ownerAsk}); where nobody could, it is refused in words.
  */
 import {
   db,
   and,
+  entities,
   eq,
+  getWorkspaceMembership,
   inArray,
+  livePodMemberWhere,
   membershipHolderIds,
+  or,
+  personOfOwner,
+  podMembers,
   projectMembers,
   relations,
   users,
   workspaceMembers,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import {
+  isSpaceManageRole,
+  isSpaceWriteRole,
+  SPACE_WRITE_ROLES,
+} from "@synap-core/types/workspaces";
+import { AccessContext } from "../access/context.js";
+import { scopedDb } from "../access/scoped-db.js";
 import { PROJECT_WRITE_ROLES } from "./project-board.js";
-import { BELONGS_TO_PROJECT } from "./project-scope.js";
+import { BELONGS_TO_PROJECT, roleInSpacesWhere } from "./project-scope.js";
 import { isPodAdmin } from "./workspace-role.js";
 import { assertWorkspaceWrite } from "./workspace-write-access.js";
 
@@ -31,13 +50,25 @@ export interface RecordOwnership {
   userId: string;
   workspaceId: string | null;
 }
+type Owned = Pick<RecordOwnership, "userId" | "workspaceId">;
+
+/** Is it `userId`'s: their own, or made by an AI that works for them? */
+export async function isOwnRecord(
+  record: Pick<RecordOwnership, "userId">,
+  userId: string
+): Promise<boolean> {
+  return (
+    record.userId === userId ||
+    (await personOfOwner(db, record.userId)) === userId
+  );
+}
 
 /** Somebody else's record, kept in no space: its owner's to decide about. */
-export function isOthersUnplacedRecord(
-  record: Pick<RecordOwnership, "userId" | "workspaceId">,
+export async function isOthersUnplacedRecord(
+  record: Owned,
   userId: string
-): boolean {
-  return record.workspaceId === null && record.userId !== userId;
+): Promise<boolean> {
+  return record.workspaceId === null && !(await isOwnRecord(record, userId));
 }
 
 /** The owner's name, for a reader who works with them; else null. */
@@ -87,7 +118,7 @@ async function ownerNameFor(
 
 /** What somebody who may not decide about a record is told, person or AI. */
 export async function ownerDecidesMessage(
-  record: Pick<RecordOwnership, "userId" | "workspaceId">,
+  record: Owned,
   readerId: string
 ): Promise<string> {
   const owner = (await ownerNameFor(record.userId, readerId)) ?? "its owner";
@@ -96,29 +127,154 @@ export async function ownerDecidesMessage(
     : `Only ${owner} can change this record. Ask them, or have it put into a space you share.`;
 }
 
-export const ownerDecidesError = async (
-  record: Pick<RecordOwnership, "userId" | "workspaceId">,
-  readerId: string
-) =>
+export const ownerDecidesError = async (record: Owned, readerId: string) =>
   new TRPCError({
     code: "FORBIDDEN",
     message: await ownerDecidesMessage(record, readerId),
   });
 
+/** What an AI wants to do with somebody else's record. */
+export interface WantedChange {
+  /** The six kinds a record's owner decides, or one that has no such right. */
+  kind: "change" | "delete" | "move" | "restore" | "look";
+  /** The space it is asked from: the request is filed there. */
+  from: string | null;
+  /** The other spaces it writes into (a home, a destination). */
+  into?: ReadonlyArray<string | null | undefined>;
+}
+export interface OwnerAsk {
+  spaceId: string;
+  /** Who is asked, for the AI to say. */
+  message: string;
+}
+
 /**
- * Refuses, in words, a decision about somebody else's record in no space. A
- * pod admin may make it. An AI is refused like its person, never filed: the
- * request could be decided by nobody but that person. Returns whether the
- * record is somebody else's (a pod admin's AI then asks its person).
+ * Can the record's owner decide this request once it is filed? As the review
+ * ladder will judge it: they manage the space it is asked from, or the record
+ * is kept and filed elsewhere and the owner's right covers this kind
+ * (`recordOwnerDecidesWhere`). Null: nobody could, so nothing is filed.
  */
-export async function assertMayDecideOnRecord(
-  record: Pick<RecordOwnership, "userId" | "workspaceId">,
+export async function ownerAsk(
+  record: Owned & { homeWorkspaceId: string | null },
+  askerId: string,
+  wanted: WantedChange
+): Promise<OwnerAsk | null> {
+  const { from, kind } = wanted;
+  const ownerId = record.userId;
+  if (!from) return null;
+  const [person] = await db
+    .select({ id: users.id })
+    .from(users)
+    .innerJoin(podMembers, eq(podMembers.userId, users.id))
+    .where(and(eq(users.userType, "human"), livePodMemberWhere(ownerId)))
+    .limit(1);
+  if (!person) return null;
+  for (const space of wanted.into ?? []) {
+    if (!space) continue;
+    const seat = await getWorkspaceMembership(db, space, ownerId);
+    if (!isSpaceWriteRole(seat?.role)) return null;
+  }
+  const seat = await getWorkspaceMembership(db, from, ownerId);
+  const elsewhere =
+    record.workspaceId === null && record.homeWorkspaceId !== from;
+  const byOwnersRight =
+    elsewhere && (kind === "change" || kind === "delete" || kind === "move");
+  if (!byOwnersRight && !isSpaceManageRole(seat?.role)) return null;
+  const owner = (await ownerNameFor(ownerId, askerId)) ?? "its owner";
+  return {
+    spaceId: from,
+    message: `Only ${owner} can change this record, so they are asked. Nothing changes until they say yes.`,
+  };
+}
+
+/** How the gate is asked about a decision on a record in no space. */
+export interface RecordDecision {
+  /** The person behind this call is asked first: always filed, never applied. */
+  asks: boolean;
+  /** The owner is asked, in this space. */
+  ask: OwnerAsk | null;
+}
+
+/**
+ * Refuses, in words, a decision about somebody else's record in no space,
+ * unless a pod admin makes it. An AI (`wanted`) never decides one: a pod
+ * admin's asks its person, anybody else's asks the owner where that leads to
+ * an answer.
+ */
+export async function mayDecideOnRecord(
+  record: Owned & { homeWorkspaceId?: string | null },
+  userId: string,
+  wanted?: WantedChange | null
+): Promise<RecordDecision> {
+  if (!(await isOthersUnplacedRecord(record, userId)))
+    return { asks: false, ask: null };
+  if (await isPodAdmin(userId)) return { asks: Boolean(wanted), ask: null };
+  const ask = wanted
+    ? await ownerAsk(
+        { ...record, homeWorkspaceId: record.homeWorkspaceId ?? null },
+        userId,
+        wanted
+      )
+    : null;
+  if (!ask) throw await ownerDecidesError(record, userId);
+  return { asks: true, ask };
+}
+
+/** A gate that applied what was to be asked first: nothing is written. */
+export async function assertAsked(
+  decision: RecordDecision,
+  record: Owned,
+  userId: string
+): Promise<void> {
+  if (decision.ask) throw await ownerDecidesError(record, userId);
+}
+
+/** The spaces `userId` edits in. */
+const editedSpaces = (userId: string) =>
+  db
+    .select({ id: workspaceMembers.workspaceId })
+    .from(workspaceMembers)
+    .where(
+      and(
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES])
+      )
+    );
+
+/** Records `userId` reads because a space they edit in uses them. */
+export function reachedWhereTheyEdit(userId: string) {
+  return and(
+    scopedDb(AccessContext.operator({ userId })).predicate(entities),
+    or(
+      inArray(entities.workspaceId, editedSpaces(userId)),
+      inArray(entities.homeWorkspaceId, editedSpaces(userId)),
+      roleInSpacesWhere(entities.workspaceId, entities.id, editedSpaces(userId))
+    )
+  );
+}
+
+/** May `userId` note that this person does not want to be contacted? */
+export async function maySetOptOut(
+  record: RecordOwnership,
   userId: string
 ): Promise<boolean> {
-  if (!isOthersUnplacedRecord(record, userId)) return false;
-  if (!(await isPodAdmin(userId)))
-    throw await ownerDecidesError(record, userId);
-  return true;
+  if (await mayWorkOnRecord(record, userId)) return true;
+  const [reached] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(eq(entities.id, record.id), reachedWhereTheyEdit(userId)))
+    .limit(1);
+  return Boolean(reached);
+}
+
+/** The person's name, for a line their colleague reads. */
+export async function personNameOf(userId: string): Promise<string> {
+  const [row] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.name?.trim() || "a colleague";
 }
 
 /** Its owner, a writer of its space, or (in no space) an editor of its project. */
@@ -137,7 +293,7 @@ export async function mayWorkOnRecord(
       throw err;
     }
   }
-  if (record.userId === userId) return true;
+  if (await isOwnRecord(record, userId)) return true;
   const [editor] = await db
     .select({ projectId: projectMembers.projectId })
     .from(relations)

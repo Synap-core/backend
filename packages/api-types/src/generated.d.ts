@@ -57403,6 +57403,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				moved: string[];
 				proposed: {
 					entityId: string;
+					message?: string | undefined;
 					proposalId: string;
 				}[];
 			};
@@ -57547,6 +57548,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				message: string;
 				proposalId: string;
 				status: "proposed";
 				success: boolean;
