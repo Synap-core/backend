@@ -142,6 +142,7 @@ import {
   type OwedSlotSignalInput,
   type PermissionSessionSignalInput,
   type BrokenConnectionSignalInput,
+  type GuidesOffSignalInput,
   type LandedNeedSignalInput,
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
@@ -162,6 +163,7 @@ import {
   podAdminCheck,
 } from "../services/signals/access-requests.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
+import { listGuidesOff } from "../services/capabilities/guides-left-off.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
 import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
 import { listProposedDecisionsPerson } from "../services/signals/proposed-decisions.js";
@@ -817,15 +819,22 @@ async function computeAttention(
     // no stored card: plan aad5dabc S5): the same floor-only rule.
     half(
       "landed-needs",
-      { rows: [] as LandedNeedSignalInput[], truncated: false },
+      {
+        rows: [] as LandedNeedSignalInput[],
+        guides: [] as GuidesOffSignalInput[],
+        truncated: false,
+      },
       async () => {
-        if (!readsAccess) return { rows: [], truncated: false };
-        const [landed, decisions] = await Promise.all([
+        if (!readsAccess) return { rows: [], guides: [], truncated: false };
+        const [landed, decisions, guides] = await Promise.all([
           listLandedNeedsPerson(reader),
           listProposedDecisionsPerson({ userId }),
+          // Guides an install left off, for whom their switch works.
+          listGuidesOff({ userId }),
         ]);
         return {
           rows: [...landed.rows, ...decisions.rows],
+          guides,
           truncated: landed.truncated || decisions.truncated,
         };
       }
@@ -917,6 +926,7 @@ async function computeAttention(
       widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
       landed: landedNeeds.value.rows,
+      guides: landedNeeds.value.guides,
       held: keyRequestRows.value.held,
     },
     accessRequestsTruncated:
@@ -2025,6 +2035,7 @@ function narrowAttention(
             connections: [],
             landed: [],
             held: [],
+            guides: [],
           },
           accessRequestsTruncated: false,
           spaceInvites: [],

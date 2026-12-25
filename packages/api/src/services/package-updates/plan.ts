@@ -22,6 +22,7 @@
  * field rows; a space's changes to existing records are listed for consent).
  */
 
+import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { mergeText3 } from "@synap-core/markdown-core";
@@ -57,6 +58,7 @@ import {
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import {
   loadInstalledStandaloneRows,
+  mayWriteStandaloneRow,
   resolveInstalledRow,
   type InstalledStandaloneRow,
   type ResolvedStandaloneRow,
@@ -67,7 +69,7 @@ import {
   type InstalledPackage,
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
-import { waitsForOf } from "./space-writers.js";
+import { presentOwners, presentPeople, waitsForOf } from "./space-writers.js";
 import { readHalves } from "./update-halves.js";
 import {
   itemChoices,
@@ -122,6 +124,9 @@ export function planRow(resolved: ResolvedStandaloneRow): PlannedRow {
       base: base[key] ?? null,
       desired: desired[key] ?? null,
       live: live[key] ?? null,
+      ...(state === "yours" && source.saidNo?.includes(key)
+        ? { saidNo: true as const }
+        : {}),
     };
     if (
       state === "both" &&
@@ -162,9 +167,108 @@ async function resolveOrThrow(
   return r.resolved;
 }
 
-/** Every installed row of one package, compared. Throws NOT_FOUND when none. */
-export async function planPackageRows(slug: string): Promise<PlannedRow[]> {
-  const installed = await loadInstalledStandaloneRows({ packageSlugs: [slug] });
+/**
+ * The rows this person may answer for, and the others: in a private space, or
+ * another person's own. Of those only their number is told. Nobody named = the
+ * pod's own read.
+ */
+async function rowsOf(
+  rows: readonly InstalledStandaloneRow[],
+  viewer: UpdateViewer | undefined
+): Promise<{
+  theirs: InstalledStandaloneRow[];
+  others: InstalledStandaloneRow[];
+}> {
+  const theirs: InstalledStandaloneRow[] = [];
+  const others: InstalledStandaloneRow[] = [];
+  for (const row of rows)
+    (!viewer ||
+    // An agent's program has no owner but the pod: its admins'.
+    (!(viewer.own && !row.adapter.assertMayWrite) &&
+      (await mayWriteStandaloneRow(row, viewer.userId)))
+      ? theirs
+      : others
+    ).push(row);
+  return { theirs, others };
+}
+
+/** Whose it is when no pod admin may write it, if they are still here. */
+async function peopleOf(row: InstalledStandaloneRow): Promise<string[]> {
+  const spaceId = row.row.workspaceId as string | null | undefined;
+  const people = spaceId
+    ? ((await presentOwners([spaceId])).get(spaceId) ?? [])
+    : await presentPeople([await row.adapter.creatorOf(row.row)]);
+  const out: string[] = [];
+  for (const id of people)
+    if (await mayWriteStandaloneRow(row, id)) out.push(id);
+  return out;
+}
+
+/** Does it still ask its own person something? One not readable asks nothing. */
+async function rowWaits(row: InstalledStandaloneRow): Promise<boolean> {
+  try {
+    const { fields } = planRow(await resolveOrThrow(row));
+    return derivePackageUpdateNeeds(countPackageFields(fields)) !== "nothing";
+  } catch (err) {
+    logger.warn(
+      { err, slug: row.source.packageSlug },
+      "an update could not be compared"
+    );
+    return false;
+  }
+}
+
+const howManyWait = async (rows: readonly InstalledStandaloneRow[]) =>
+  (await Promise.all(rows.map(rowWaits))).filter(Boolean).length;
+
+/** One package as this person sees it, or null when none of it is theirs. */
+async function packageOf(
+  p: InstalledPackage,
+  viewer: UpdateViewer | undefined
+): Promise<{
+  seen: InstalledPackage | null;
+  others: InstalledStandaloneRow[];
+}> {
+  if (p.rows.length === 0) return { seen: viewer?.own ? null : p, others: [] };
+  const { theirs, others } = await rowsOf(p.rows, viewer);
+  if (others.length === 0) return { seen: p, others };
+  const [first] = theirs;
+  if (!first) return { seen: null, others };
+  const behind = theirs.find(
+    (r) => r.source.packageVersion !== p.latestVersion
+  );
+  return {
+    seen: {
+      ...p,
+      rows: theirs,
+      // Without a catalog name it is named after a row: one of theirs.
+      name: others.some((r) => r.row.name === p.name)
+        ? ((first.row.name as string) ?? p.slug)
+        : p.name,
+      installedVersion: (behind ?? first).source.packageVersion,
+      hasUpdate: p.hasUpdate && !!behind,
+    },
+    others,
+  };
+}
+
+/**
+ * Every installed row of one package `userId` may write, compared. Throws
+ * NOT_FOUND when there is none.
+ */
+export async function planPackageRows(
+  slug: string,
+  viewer?: UpdateViewer
+): Promise<PlannedRow[]> {
+  const all = await loadInstalledStandaloneRows({ packageSlugs: [slug] });
+  const { theirs: installed } = await rowsOf(all, viewer);
+  if (all.length > 0 && installed.length === 0) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message:
+        "What this update changes is in a private space, or somebody's own: it is not yours to update.",
+    });
+  }
   if (installed.length === 0) {
     throw new TRPCError({
       code: "NOT_FOUND",
@@ -194,6 +298,12 @@ function summaryHead(planned: PlannedRow[]) {
  */
 export interface UpdateViewer {
   userId: string;
+  /**
+   * Not a pod admin: only the views, skills and automations this person may
+   * write themselves, in a space of theirs or their own. No space's template,
+   * no capability, no agent program, and nothing of what others have.
+   */
+  own?: true;
 }
 type Readable = (workspaceId: string) => boolean;
 const PRIVATE_SPACE = "A space you are not in";
@@ -237,7 +347,7 @@ export async function getPackageUpdatePlan(
   viewer?: UpdateViewer
 ): Promise<PackageUpdatePlan> {
   const installed = await loadInstalledStandaloneRows({ packageSlugs: [slug] });
-  if (installed.length === 0) {
+  if (installed.length === 0 && !viewer?.own) {
     const whole = (await listInstalledPackages()).find(
       (p) => p.slug === slug && packageUpdateComparedBy(p.kind) === "package"
     );
@@ -251,7 +361,10 @@ export async function getPackageUpdatePlan(
         ...waitsForIn(whole, await waitsForOf(whole.workspaceIds)),
       };
   }
-  const planned = await planPackageRows(slug);
+  const planned = await planPackageRows(slug, viewer);
+  const others = viewer?.own
+    ? 0
+    : await howManyWait((await rowsOf(installed, viewer)).others);
   const fields = planned.flatMap((p) => p.fields);
   const counts = countPackageFields(fields);
   const recommended = Object.assign({}, ...planned.map((p) => p.recommended));
@@ -265,6 +378,7 @@ export async function getPackageUpdatePlan(
       fields: p.fields,
     })),
     ...(Object.keys(recommended).length > 0 ? { recommended } : {}),
+    ...(others > 0 ? { waitingForOthers: others } : {}),
     counts,
     needs: derivePackageUpdateNeeds(counts),
   };
@@ -535,6 +649,39 @@ async function capabilityActions(
 }
 
 /**
+ * What waits for a pod admin's yes beside spaces: the rows the Updates page
+ * lists of it. One the pod cannot compare now is on the page's own list, and
+ * is no question; a renderer updates by itself. `answerers`: which of
+ * `admins` may answer it, and for an item none of them may, the owner of its
+ * space or the person whose own it is.
+ */
+export async function packagesWaiting(
+  admins: readonly string[]
+): Promise<Array<InstalledPackage & { answerers: string[] }>> {
+  const out: Array<InstalledPackage & { answerers: string[] }> = [];
+  for (const p of await listInstalledPackages()) {
+    if (p.hasUpdate !== true || !p.latestVersion) continue;
+    if (p.kind === "workspace" || p.kind === RENDERER_BUNDLE_KIND) continue;
+    if (packageUpdateComparedBy(p.kind) === "package") {
+      out.push({ ...p, answerers: [...admins] });
+      continue;
+    }
+    const waiting: InstalledStandaloneRow[] = [];
+    for (const row of p.rows) if (await rowWaits(row)) waiting.push(row);
+    const answerers = new Set<string>();
+    for (const row of waiting) {
+      const able: string[] = [];
+      for (const userId of admins)
+        if (await mayWriteStandaloneRow(row, userId)) able.push(userId);
+      for (const id of able.length > 0 ? able : await peopleOf(row))
+        answerers.add(id);
+    }
+    if (answerers.size > 0) out.push({ ...p, answerers: [...answerers] });
+  }
+  return out;
+}
+
+/**
  * Every installed package with an update, read off the one derivation
  * (`listInstalledPackages`), with what each needs from a person. A
  * view/skill/automation package is compared field by field here (one
@@ -551,10 +698,14 @@ export async function listPackageUpdates(
   viewer?: UpdateViewer
 ): Promise<PackageUpdateList> {
   const readable = await readableBy(viewer);
-  const packages = (await listInstalledPackages()).map((p) => ({
-    ...p,
-    name: nameFor(p, readable),
-  }));
+  const packages: InstalledPackage[] = [];
+  let others = 0;
+  for (const p of await listInstalledPackages()) {
+    const of = await packageOf(p, viewer);
+    if (p.hasUpdate && !viewer?.own) others += await howManyWait(of.others);
+    if (of.seen)
+      packages.push({ ...of.seen, name: nameFor(of.seen, readable) });
+  }
   const who = await waitsForOf([
     ...new Set(
       packages.filter((p) => p.hasUpdate).flatMap((p) => p.workspaceIds)
@@ -621,11 +772,12 @@ export async function listPackageUpdates(
     }
   }
   // A person is asked; the pod's own read has nobody to ask.
-  const toName = viewer ? await spacesToName(readable) : [];
+  const toName = viewer && !viewer.own ? await spacesToName(readable) : [];
   const { partsForAdmins } = await import("./admin-part.js");
   return {
     updates,
-    parts: await partsForAdmins(viewer?.userId),
+    parts: viewer?.own ? [] : await partsForAdmins(viewer?.userId),
+    ...(others > 0 ? { waitingForOthers: others } : {}),
     unreadable,
     ...(toName.length > 0 ? { spacesToName: toName } : {}),
     installed: packages.map(toStanding),

@@ -2582,7 +2582,13 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         },
         parentSlug: "bookmark",
       },
-      // People hierarchy: person → contact
+      // People: `person` is the kind; `contact` is a ROLE a person wears
+      // (founder, 2026-10-26), in the shape the `w3c.convert.contact`
+      // conversion leaves: its own fields are `role` and `companyId`, the rest
+      // are the person's. It is born a role here because the conversions run
+      // BEFORE this seed at a start: on a new pod that one found nothing, was
+      // recorded as done, and the kind seeded after it stayed a kind.
+      // A pod that already holds it as a kind keeps it: no start turns it.
       {
         slug: "person",
         displayName: "Person",
@@ -2601,6 +2607,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           description: "Business contact",
         },
         parentSlug: "person",
+        roleOn: ["person"],
       },
       // Organization
       {
@@ -2823,7 +2830,6 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       // "project" removed — projects are now first-class table rows (0151)
       "event",
       "person",
-      "contact",
       "company",
       "bookmark",
       "website",
@@ -2845,6 +2851,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // First pass: create all profiles without parent links
     for (const profile of profiles) {
       const existing = await profileRepo.getBySlug(profile.slug);
+      const roleOn = (profile as { roleOn?: string[] }).roleOn;
       const expectedScope = POD_WIDE_SLUGS.has(profile.slug)
         ? "pod"
         : "workspace";
@@ -2861,7 +2868,8 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         // The entity scope is Synap's to set ONCE, when the kind is created.
         // Every earlier start already put it right, so a scope that differs
         // now was changed by a person (the governed scope door): it stays.
-        if (existing.entityScope !== expectedScope)
+        // A role has none to compare: its scope is on each facet.
+        if (!roleOn && existing.entityScope !== expectedScope)
           scopeWaiting.push({
             profileSlug: profile.slug,
             pod: String(existing.entityScope),
@@ -2899,6 +2907,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           scope: ProfileScope.SYSTEM,
           entityScope: expectedScope,
           origin: "core",
+          ...(roleOn
+            ? { profileKind: "role" as const, applicableKinds: roleOn }
+            : {}),
         });
         createdProfiles.set(profile.slug, created.id);
         newProfileSlugs.add(profile.slug);

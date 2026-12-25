@@ -1,9 +1,10 @@
 /**
  * `synap_get_entity` without `entityId` says `entityId` (ticket 2d61ff7c).
- * Past the handler the id is the entities router's `id`, so a call with
- * `{ id }` failed on a field named `id` — read as "you passed nothing" —
- * while the tool's schema names `entityId`. REAL: the handler; it answers
- * before any read, so nothing is stubbed.
+ * Past the handler the id is the entities router's `id`, so a call without it
+ * failed on a field named `id` — read as "you passed nothing" — while the
+ * tool's schema names `entityId`. REAL: the handler; it answers before any
+ * read, so nothing is stubbed. An `{ id }` that carries an id is not missing
+ * one: it is read as `entityId` (`harmless-forms.ts`).
  */
 import { describe, it, expect } from "vitest";
 import { parseToolArgs } from "../define-tool.js";
@@ -25,15 +26,21 @@ async function call(args: Record<string, unknown>): Promise<{
 }
 
 describe("synap_get_entity — a missing entityId is named entityId", () => {
-  it.each([
-    { id: "0667d277-0000-4000-8000-000000000000" },
-    {},
-    { entityId: " " },
-  ])("%j is refused naming `entityId`, never `id`", async (args) => {
-    const res = await call(args);
-    expect(res.isError).toBe(true);
-    const text = (res.content[0] as { text: string }).text;
-    expect(text).toContain("entityId");
-    expect(text).not.toMatch(/"path":\["id"\]/);
+  it.each([{}, { entityId: " " }, { id: " " }])(
+    "%j is refused naming `entityId`, never `id`",
+    async (args) => {
+      const res = await call(args);
+      expect(res.isError).toBe(true);
+      const text = (res.content[0] as { text: string }).text;
+      expect(text).toContain("entityId");
+      expect(text).not.toMatch(/"path":\["id"\]/);
+    }
+  );
+
+  it("an id sent as `id` is the entityId, and the handler sees only that", () => {
+    const id = "0667d277-0000-4000-8000-000000000000";
+    const input = parseToolArgs("synap_get_entity", { id });
+    expect(input).toMatchObject({ ok: true, args: { entityId: id } });
+    expect(input.ok && input.args).not.toHaveProperty("id");
   });
 });

@@ -629,6 +629,7 @@ describe("Needs you — the session's own asks, answered in place", () => {
         {
           sessionId: SESSION_ID,
           expectedLabel: "Which day do we ship?",
+          askVersion: 1,
           // The recommended option is the one picked until the reader moves.
           value: {
             type: "chip",
@@ -979,6 +980,7 @@ describe("A criterion's grade — once, in the rail", () => {
           {
             sessionId: SESSION_ID,
             expectedLabel: "Check: Relay offers the same turn-on doors",
+            askVersion: 1,
             value: { type: "chip", chip: { label, value } },
             askFingerprint: askFingerprint(ask),
           },
@@ -1624,6 +1626,7 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
         {
           sessionId: SESSION_ID,
           expectedLabel: "How do we make room?",
+          askVersion: 1,
           value: {
             type: "chip",
             chip: {

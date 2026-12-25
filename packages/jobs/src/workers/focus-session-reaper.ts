@@ -103,10 +103,12 @@ export function registerSessionLifecycleSweeper(
  * What every stale sweep leaves alone (C6): a RUN (it closes when its run
  * ends; the work reaper never touches it) and a work session whose only open
  * outcomes are pull requests (it waits on a merge, it is not abandoned).
+ * And the person's standing Pod care session, which never ends.
  */
 export function workReaperScope(): SQL {
   return and(
     drizzleSql`NOT ${onlyOpenPullRequestsWhere()}`,
+    drizzleSql`coalesce(${focusSessions.metadata} ->> 'standing', '') <> 'pod-care'`,
     lifecycleSweeper
       ? drizzleSql`NOT ${lifecycleSweeper.runSessionWhere()}`
       : undefined

@@ -70,7 +70,10 @@ export interface VaultViewProposal {
   folder?: string;
   /** basis project: the project's ref (unticking it unticks this view). */
   projectRef?: string;
-  /** Records it lists from this import (a filter: later imports grow it). */
+  /**
+   * Records it lists from this import, pod records it stamps included for a
+   * kind list (a filter: later imports grow it).
+   */
   records: number;
   tickedByDefault: boolean;
 }

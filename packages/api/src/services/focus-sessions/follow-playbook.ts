@@ -104,6 +104,8 @@ import {
   PARAM_SLOT_CIRCUMSTANCE,
   retireSuppliedParamSlots,
   suppliedParamNames,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
 import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
@@ -494,6 +496,20 @@ export async function followPlaybook(
       status: "refused",
       reason: missingParamsRefusal(stillMissing, playbook.name, "follow"),
     };
+  }
+  // A goal or title still reading `{input}` of this playbook: refused to an
+  // agent, naming the input, like the missing value above.
+  if (agentUserId || params.requestedByAgentUserId) {
+    const unfilled = unfilledPlaceholders(
+      [session.goal, session.title],
+      declaredParams
+    );
+    if (unfilled.length > 0) {
+      return {
+        status: "refused",
+        reason: unfilledPlaceholderRefusal(unfilled, playbook.name, "follow"),
+      };
+    }
   }
 
   // GRANT WIDENING — governed, never silent. The playbook's capabilities are

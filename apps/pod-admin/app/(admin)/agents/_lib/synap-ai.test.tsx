@@ -961,7 +961,10 @@ describe("Agents, review round 3", () => {
       unavailable: [],
     });
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(html).toMatch(/data-where="space"[\s\S]*?Sillage/);
+    // The row is Know-how's own skill row; its place is its secondary line.
+    const row = html.slice(html.indexOf('data-row-id="s-6"'));
+    expect(row.slice(0, 2000)).toMatch(/Sillage/);
+    expect(text(row.slice(0, 2000))).not.toMatch(/Everywhere/);
     expect(text(html)).not.toContain("Everywhere");
   });
 

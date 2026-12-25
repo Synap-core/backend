@@ -153,14 +153,28 @@ export function madeAgainLines(
   );
 }
 
-/** One line per button the update left out because the person took away what it calls. */
+/**
+ * One line per button the update left out because the person took away what it
+ * calls, and per installed capability it left alone that makes something this
+ * space does not have.
+ */
 export function leftOutLines(
   bag: Record<string, unknown> | null | undefined
 ): string[] {
   const buttons = Array.isArray(bag?.buttons) ? bag.buttons : [];
-  return (buttons as AppliedItem[]).flatMap((b) =>
-    b.status === "kept" ? [`Button "${b.name}" left out: ${b.message}`] : []
-  );
+  const caps = Array.isArray(bag?.capabilities) ? bag.capabilities : [];
+  return [
+    ...(buttons as AppliedItem[]).flatMap((b) =>
+      b.status === "kept" ? [`Button "${b.name}" left out: ${b.message}`] : []
+    ),
+    ...(caps as AppliedItem[]).flatMap((c) =>
+      c.status === "kept" && c.message
+        ? [
+            `"${c.name}" was already installed and stays as it is: ${c.message}.`,
+          ]
+        : []
+    ),
+  ];
 }
 
 /**

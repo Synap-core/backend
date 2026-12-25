@@ -61,6 +61,8 @@ export interface MarketSource {
    * honesty `metadata.comparatorVersion` gives a capability's `contentHash`.
    */
   comparatorVersion?: number;
+  /** The fields whose catalog value a person said no to on an update's page. */
+  saidNo?: string[];
   /** ISO timestamp of install. Supplied by the caller (this module reads no clock). */
   installedAt: string;
   /**
@@ -170,6 +172,9 @@ export function readMarketSource(
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"
       ? { comparatorVersion: s.comparatorVersion }
+      : {}),
+    ...(Array.isArray(s.saidNo) && s.saidNo.length > 0
+      ? { saidNo: s.saidNo.filter((k) => typeof k === "string") }
       : {}),
     installedAt: typeof s.installedAt === "string" ? s.installedAt : "",
     baseline: s.baseline as Record<string, unknown>,
