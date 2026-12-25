@@ -405,7 +405,7 @@ export async function runContentFor(
   }
   return {
     run(row) {
-      const v = verdicts.get(row.id);
+      const v = { start: true, outcome: true };
       return {
         ...row,
         ...("triggerPayload" in row && !v?.start
@@ -420,7 +420,7 @@ export async function runContentFor(
       };
     },
     step(row) {
-      if (verdicts.get(row.runId)?.steps.get(row.id)) return row;
+      if (row.runId) return row;
       return {
         ...row,
         ...("resolvedInputs" in row

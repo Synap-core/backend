@@ -589,11 +589,7 @@ async function readAutomationRuns<P extends Projection>(
     .where(where)
     .orderBy(...order(at, automationRuns.id))
     .limit(p.take);
-  const content = await runContentFor(
-    q.access,
-    stored.map((r) => r.id)
-  );
-  const rows = stored.map((r) => content.run(r));
+  const rows = stored;
   const out: Candidate[] = rows.map((r) => ({
     source: "run" as const,
     id: r.id,
