@@ -88,6 +88,8 @@ export interface RequestWriteContext {
   readonly insideAutomationRun?: true;
   /** 0466 — a person approved a switch, not a flow: nothing is approved. */
   readonly approvesNoDefinition?: true;
+  /** The act a person approved, while its door is replayed (see below). */
+  readonly approvedAct?: ApprovedAct;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
@@ -152,6 +154,40 @@ export function approvesNoDefinition(): boolean {
   const store = storage.getStore();
   return (
     store?.insideAutomationRun === true || store?.approvesNoDefinition === true
+  );
+}
+
+/** One act on one record in one space, as it was approved. */
+export interface ApprovedAct {
+  subjectType: string;
+  action: string;
+  targetId: string;
+  workspaceId: string;
+}
+
+/**
+ * Run `fn` as the replay of an act somebody who may decide it has approved.
+ * Entered only by the approval (`services/proposals/approved-act.ts`), never
+ * from a request's input.
+ */
+export function runWithApprovedAct<T>(act: ApprovedAct, fn: () => T): T {
+  return runWithPatch({ approvedAct: act }, fn);
+}
+
+/** Is this exactly the act being replayed from its approval? */
+export function isApprovedAct(act: {
+  subjectType: string;
+  action: string;
+  targetId: unknown;
+  workspaceId: string;
+}): boolean {
+  const approved = storage.getStore()?.approvedAct;
+  return (
+    !!approved &&
+    approved.subjectType === act.subjectType &&
+    approved.action === act.action &&
+    approved.targetId === act.targetId &&
+    approved.workspaceId === act.workspaceId
   );
 }
 
