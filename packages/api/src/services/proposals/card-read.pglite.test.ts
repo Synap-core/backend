@@ -93,6 +93,7 @@ import {
   proposalEmbedRead,
   proposalRevisionOf,
 } from "@synap-core/types/proposals/card";
+import { builtInRolesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../routers/proposals.js";
 import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
 import type { Context } from "../../types/context.js";
@@ -209,6 +210,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(builtInRolesDdl());
   for (const u of [EDITOR, VIEWER, STRANGER])
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
   await q(

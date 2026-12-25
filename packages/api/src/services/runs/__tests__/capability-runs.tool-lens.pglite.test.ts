@@ -52,6 +52,7 @@ import {
 import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { listRuns } from "../index.js";
 import { resolveToolSkillIds } from "../tool-lens.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 type ColumnLike = {
   name: string;
@@ -201,6 +202,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(table as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // A KNOWN principal: pod-wide rows are read only by a provisioned user.
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`

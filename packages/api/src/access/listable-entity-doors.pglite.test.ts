@@ -800,6 +800,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/proposals/record-gate.ts":
+    "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
     "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",
   "services/capabilities/capability-run-subject.ts": "proposal title",
@@ -831,9 +833,13 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/library/read-text-search.ts": "documents collection",
   "services/lifecycle/homes.ts":
     "its listings go through status-groups (which carries the rule)",
+  "utils/read-only-words.ts":
+    "one record by id: may the refused mover read it (the words of a refusal)",
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",
+  "services/proposals/undo-record-rule.ts":
+    "write target: whose the records are that an undo puts back, by id",
   "services/links/dependency-relation-read.ts":
     "edges of a focal object (opening it), not an entity listing",
   "services/object-graph/graph-service.ts":

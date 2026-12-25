@@ -1093,6 +1093,21 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // THE ROLES PEOPLE HOLD. The gate refuses a named act on a record when the
+  // built-in role that answers for it has no row (0585): say it here, loudly,
+  // before anybody meets it as a refusal.
+  try {
+    const { missingBuiltInRoles } = await import("@synap/database");
+    const missing = await missingBuiltInRoles(db);
+    if (missing.length > 0)
+      logger.error(
+        { missing },
+        "Built-in roles without answers: people who hold them are refused. Run migration 0585 again."
+      );
+  } catch (err) {
+    logger.error({ err }, "Could not check the built-in roles on startup");
+  }
+
   // POSTURE ROWS FOLLOW THE CLASS. An agent's "Ask first" is stored as rows
   // that snapshot `REVERSIBLE_EVENT_KEYS` when it was applied; a key added to
   // the class since then acted while the agent's page said "Every change asks

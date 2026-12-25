@@ -27007,7 +27007,9 @@ export type MoveStatusResult = ApplyStatusMoveResult | {
 	reason: string;
 	status: "denied";
 } | {
-	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION";
+	code: "HOLD_INVALID" | "HOLD_NOT_A_PAUSE" | "HOLD_REQUIRED" | "NOT_FOUND" | "NOT_THE_LIFECYCLE" | "NO_LIFECYCLE" | "OCCURRED_AT_INVALID" | "ROLE_NOT_ATTACHED" | "STAGE_GATE" | "UNKNOWN_OPTION"
+	/** The mover may read the thing, not change it: `reason` says who may. */
+	 | "READ_ONLY";
 	reason: string;
 	/** STAGE_GATE: the session whose stage gate refused or held the move. */
 	sessionId?: string;
@@ -57512,6 +57514,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				moved: string[];
 				proposed: {
 					entityId: string;
+					message?: string | undefined;
 					proposalId: string;
 				}[];
 			};
@@ -57656,6 +57659,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				message: string;
 				proposalId: string;
 				status: "proposed";
 				success: boolean;

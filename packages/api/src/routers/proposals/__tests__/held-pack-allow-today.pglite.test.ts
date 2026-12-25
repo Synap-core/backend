@@ -77,6 +77,7 @@ import {
   resolveAgentGovernanceDecision,
   resolveDailyWriteCeiling,
 } from "@synap/database/agent-governance";
+import { builtInRolesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
 
 const BASIC =
@@ -174,6 +175,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(builtInRolesDdl());
   await q(`insert into users (id, user_type) values ($1, 'human')`, [PERSON]);
   await q(
     `insert into users (id, user_type, created_by_user_id, agent_metadata) values ($1, 'agent', $2, $3::jsonb)`,

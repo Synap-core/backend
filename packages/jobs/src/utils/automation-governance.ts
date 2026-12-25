@@ -59,6 +59,7 @@ import {
   desc,
   or,
   standsDeclinedSql,
+  seatActOf,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -246,6 +247,7 @@ export async function decideAutomationWrite(
 
   // Map action → required RBAC permission (canonical map in @synap/governance-policy).
   const requiredPermission = requiredPermissionFor(action);
+  const act = seatActOf({ subjectType, action, data: opts.data });
 
   // 1. RBAC: the owner's workspace role gates the action.
   const rbac = await verifyPermission({
@@ -253,6 +255,8 @@ export async function decideAutomationWrite(
     userId: ownerId,
     workspace: { id: workspaceId },
     requiredPermission,
+    // A named act on a record: the stored answers of the owner's roles.
+    ...(act ? { act } : {}),
   });
 
   if (!rbac.allowed) {

@@ -73,6 +73,7 @@ import {
   ProfileResolutionService,
   type EffectiveProperty,
 } from "@synap/database";
+import { builtInRolesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalsRouter } from "../../proposals.js";
 
 const BASIC =
@@ -143,6 +144,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(builtInRolesDdl());
   for (const [u, role] of [
     [OWNER, "editor"],
     [VIEWER, "viewer"],

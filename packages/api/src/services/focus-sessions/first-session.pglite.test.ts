@@ -135,6 +135,7 @@ vi.mock("./block-guidelines.js", async (importOriginal) => ({
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { builtInRolesDdl } from "../../__tests__/pglite-ddl.js";
 import { startFirstSession } from "./first-session.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { focusSessionsRouter } from "../../routers/focus-sessions.js";
@@ -290,6 +291,7 @@ beforeAll(async () => {
       }
     }
   }
+  await h.client!.exec(builtInRolesDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Ada', 'ada@x.test', 'human')`,
     [USER]

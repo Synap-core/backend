@@ -36,6 +36,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -43,8 +44,12 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-/** Who sees a role: everyone on the pod, or only its owner (0505). */
-export const GRANT_ROLE_SCOPES = ["pod", "person"] as const;
+/**
+ * Who sees a role for keys: everyone on the pod, or only its owner (0505).
+ * `people` (0585) is not a role for keys: a person holds it by their seat, and
+ * it is read through `utils/role-answers.ts` alone.
+ */
+export const GRANT_ROLE_SCOPES = ["pod", "person", "people"] as const;
 export type GrantRoleScope = (typeof GRANT_ROLE_SCOPES)[number];
 
 export const grantRoles = pgTable(
@@ -76,6 +81,10 @@ export const grantRoles = pgTable(
       .notNull()
       .defaultNow(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** `people` roles: the seat that holds it, `<place>:<role>` (0585). */
+    heldAs: text("held_as"),
+    /** `people` roles: named action → answer (0585). */
+    answers: jsonb("answers").$type<Record<string, string>>(),
   },
   (t) => ({
     userIdx: index("grant_roles_user_idx").on(t.userId),

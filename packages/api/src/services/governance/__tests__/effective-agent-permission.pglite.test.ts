@@ -113,6 +113,7 @@ import {
   AGENT_WRITE_MODES,
   type AgentWriteMode,
 } from "@synap-core/types/agents";
+import { builtInRolesDdl } from "../../../__tests__/pglite-ddl.js";
 import { agentUsersRouter } from "../../../routers/agent-users.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js";
@@ -157,6 +158,7 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await client.exec(ddlFor(value));
   }
+  await client.exec(builtInRolesDdl());
   holder.db = drizzle(client, { schema });
   await client.exec(`
     insert into users (id, email, name, user_type) values

@@ -948,6 +948,7 @@ export * from "./projectors/index.js";
 
 // Export new multi-level permission system
 export * from "./utils/permissions.js";
+export * from "./utils/role-answers.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
 export * from "./utils/insert-automation.js";

@@ -25,6 +25,9 @@ const facts = (
   viewerIsPodAdmin: false,
   agentCreatedByUserId: undefined,
   subjectSessionUnreadable: false,
+  recordUnreadable: false,
+  partNotShown: false,
+  recordOwnerDecides: false,
   ...over,
 });
 
