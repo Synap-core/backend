@@ -9,6 +9,8 @@
 
 import { TRPCError } from "@trpc/server";
 import { t } from "../init-trpc.js";
+import { describeAiFailure } from "../utils/ai-failure.js";
+import { AiLimitReachedError } from "../utils/ai-failure-error.js";
 
 // Simple in-memory rate limit store
 // In production, replace with Redis for distributed systems
@@ -22,6 +24,16 @@ const rateLimitStore = new Map<string, RateLimitEntry>();
 // Configuration
 const WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_REQUESTS = 20; // Max 20 requests per window
+
+/**
+ * A person's own chat turns (a message sent, a "who should answer" tap) have a
+ * counter of their own, so dictation and captures never stop a conversation,
+ * and a conversation of short questions is not stopped at 20. The founder
+ * agreed to a higher or separate limit; the number is our default. Agents and
+ * apps acting with an agent key keep {@link MAX_REQUESTS} (see
+ * {@link isPersonsOwnTurn}).
+ */
+export const AI_CHAT_MAX_REQUESTS = 60;
 
 /**
  * Clean up expired entries (simple garbage collection)
@@ -123,6 +135,47 @@ export function userRateLimitMiddleware(limit: UserRateLimit) {
 }
 
 /**
+ * The refusal of an AI limit: a TOO_MANY_REQUESTS that carries its own verdict
+ * (class `rate_limit`, wire code `rate_limited`, retryable) and the seconds to
+ * wait, so a turn's error frame says so instead of "unknown".
+ */
+function aiLimitReached(resetAt: number, limit: number): AiLimitReachedError {
+  const resetIn = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+  const message = `You have sent a lot of requests in a short time. Please wait ${resetIn} seconds, then try again.`;
+  return new AiLimitReachedError({
+    message,
+    // The class's own sentence blames the provider; this limit is ours.
+    failure: { ...describeAiFailure("rate_limit"), message },
+    retryAfterSeconds: resetIn,
+    cause: {
+      limit,
+      window: "5 minutes",
+      resetIn,
+      resetAt: new Date(resetAt).toISOString(),
+    },
+  });
+}
+
+/**
+ * Is this the person's own turn? Only then the chat counter applies. An agent
+ * (`agentUserId`), an outside AI's turn (`outsideAgentTurn`) and every key that
+ * is not the person's own (`agent`, `hub_inbound`, `is_internal`, `service`,
+ * `system`) stay on the shared limit. A session (no key type), a personal key
+ * and an app acting as the person (`app_person`, or the Hub turn door's person
+ * context) are the person.
+ */
+export function isPersonsOwnTurn(ctx: {
+  agentUserId?: string | null;
+  outsideAgentTurn?: unknown;
+  keyType?: string | null;
+}): boolean {
+  if (ctx.agentUserId || ctx.outsideAgentTurn) return false;
+  return (
+    !ctx.keyType || ctx.keyType === "user_pat" || ctx.keyType === "app_person"
+  );
+}
+
+/**
  * AI Rate Limiting Middleware
  *
  * Applies stricter rate limiting to procedures that call AI services.
@@ -145,47 +198,42 @@ export function userRateLimitMiddleware(limit: UserRateLimit) {
  */
 export function assertAiRateLimit(userId: string): void {
   const result = checkRateLimit(`ai:user:${userId}`);
-  if (!result.allowed) {
-    const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000);
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: `AI endpoint rate limit exceeded. Please wait ${resetIn} seconds before making more requests.`,
-    });
-  }
+  if (!result.allowed) throw aiLimitReached(result.resetAt, MAX_REQUESTS);
+}
+
+/** Charge the shared AI counter (the person's, or the IP fallback); throws over the limit. */
+function chargeSharedAiLimit(ctx: { userId?: string | null }): void {
+  // Prefer the user ID over the IP; the IP key is a fallback that should not
+  // happen in a protected procedure.
+  const key = ctx.userId ? `ai:user:${ctx.userId}` : `ai:ip:unknown`;
+  const result = checkRateLimit(key);
+  if (!result.allowed) throw aiLimitReached(result.resetAt, MAX_REQUESTS);
 }
 
 export const aiRateLimitMiddleware = t.middleware(async (opts) => {
+  chargeSharedAiLimit(opts.ctx);
+  // tRPC doesn't expose response headers directly, so metadata is not sent.
+  return opts.next({ ctx: opts.ctx });
+});
+
+/**
+ * The limit of a CHAT TURN (a message sent, a tap that starts a turn). The
+ * person's own turn counts on `ai:chat:user:<id>` at {@link AI_CHAT_MAX_REQUESTS},
+ * apart from dictation and captures. An agent's turn counts on the shared
+ * `ai:user:<id>` at {@link MAX_REQUESTS}, exactly as before.
+ */
+export const aiChatRateLimitMiddleware = t.middleware(async (opts) => {
   const { ctx } = opts;
-
-  // Generate rate limit key (prefer user ID over IP)
-  let key: string;
-  if (ctx.userId) {
-    key = `ai:user:${ctx.userId}`;
-  } else {
-    // Fallback to IP if no user context (shouldn't happen in protected procedures)
-    key = `ai:ip:unknown`;
+  if (!isPersonsOwnTurn(ctx) || !ctx.userId) {
+    chargeSharedAiLimit(ctx);
+    return opts.next({ ctx });
   }
-
-  const result = checkRateLimit(key);
-
-  if (!result.allowed) {
-    const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000);
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: `AI endpoint rate limit exceeded. Please wait ${resetIn} seconds before making more requests.`,
-      cause: {
-        limit: MAX_REQUESTS,
-        window: "5 minutes",
-        resetIn,
-        resetAt: new Date(result.resetAt).toISOString(),
-      },
-    });
-  }
-
-  // Rate limit info: remaining=${result.remaining}, resetAt=${result.resetAt}
-  // tRPC doesn't expose response headers directly, so metadata is logged only.
-
-  return opts.next({
-    ctx,
+  const result = checkRateLimit(`ai:chat:user:${ctx.userId}`, {
+    max: AI_CHAT_MAX_REQUESTS,
+    windowMs: WINDOW_MS,
   });
+  if (!result.allowed) {
+    throw aiLimitReached(result.resetAt, AI_CHAT_MAX_REQUESTS);
+  }
+  return opts.next({ ctx });
 });
