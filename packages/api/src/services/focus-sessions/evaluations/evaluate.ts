@@ -396,7 +396,7 @@ export async function evaluateSession(
         results.push({
           key: c.key,
           status: "skipped",
-          reason: noEvidenceReason(c, params.evidence),
+          reason: noEvidenceReason(c, params.evidence, criteria),
         });
         continue;
       }

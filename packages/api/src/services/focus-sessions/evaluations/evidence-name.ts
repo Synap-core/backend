@@ -36,13 +36,21 @@ export function evidenceFor<T>(
 /** The most posted names a reason lists. */
 const NAMES_SAID = 5;
 
-/** Why nothing was graded: the name expected, and what came instead. */
+/**
+ * Why nothing was graded: the name expected, the other checks one post under
+ * it answers, and what came instead.
+ */
 export function noEvidenceReason(
   c: Checked,
-  posted: Readonly<Record<string, unknown>> | undefined
+  posted: Readonly<Record<string, unknown>> | undefined,
+  all: readonly Checked[]
 ): string {
   const names = Object.keys(posted ?? {});
-  const none = `No evidence posted under "${evidenceNameOf(c)}"`;
+  const name = evidenceNameOf(c);
+  const also = all
+    .filter((o) => o.key !== c.key && evidenceNameOf(o) === name)
+    .map((o) => o.key);
+  const none = `No evidence posted under "${name}"${also.length > 0 ? ` (it answers ${also.join(", ")} too)` : ""}`;
   if (names.length === 0) return `${none} yet.`;
   const more = names.length - NAMES_SAID;
   return `${none}; you posted: ${names.slice(0, NAMES_SAID).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
