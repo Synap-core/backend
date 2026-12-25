@@ -39289,6 +39289,8 @@ export interface IntakeOffer {
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
+	/** The profile slugs it brings as records (`record.<kind>` declarations). */
+	recordKinds: string[];
 	/**
 	 * The caller's connection (its page), when the broker names it: the
 	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
@@ -41832,7 +41834,13 @@ export type StageSubjectStatusOutcome = {
 	value: string;
 	via?: "status_door";
 } | {
-	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_not_found";
+	/** The stage whose status that is, when the process has one. */
+	fitsStage?: string;
+	/** A birth that left the subject where it stands: its status now. */
+	now?: string;
+	reason: "already_set" | "no_process" | "no_status_property" | "no_subject" | "stage_has_no_on_approved" | "stage_has_no_subject_status" | "stage_not_found" | "subject_ahead" | "subject_finished" | "subject_not_found";
+	/** The same, in words for the agent and the person. */
+	say?: string;
 	status: "skipped";
 } | {
 	/** The compare-and-set found another status: a person's move won. */

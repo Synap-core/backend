@@ -171,6 +171,8 @@ export const en = {
   "proposals.always.reject.pod": "Never let your AIs {verb} {things}",
   "proposals.always.tool.approve": "Always let your AIs use “{name}”",
   "proposals.always.tool.reject": "Never let {agent} use “{name}”",
+  "proposals.always.coversStatus":
+    "This covers every status move it may make, finishing and reopening included.",
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
@@ -330,6 +332,8 @@ export const fr: Catalog<typeof en> = {
     "Toujours laisser vos IA utiliser «\u00a0{name}\u00a0»",
   "proposals.always.tool.reject":
     "Ne jamais laisser {agent} utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.coversStatus":
+    "Cela couvre tout changement de statut qui lui est permis, y compris terminer et rouvrir.",
   "proposals.always.stillAsks":
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",

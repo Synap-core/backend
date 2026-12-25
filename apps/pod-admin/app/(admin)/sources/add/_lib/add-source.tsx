@@ -47,9 +47,15 @@ import {
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
+import {
+  INTAKE_TYPES,
+  recordKindOfIntakeKey,
+} from "@synap-core/types/capability-intents";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNounPlural,
+  sentenceCasePlural,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import {
   useConsoleLocale,
@@ -238,6 +244,23 @@ function useIntakeNames(): Record<string, string> {
   );
 }
 
+/**
+ * A kind's name as its profile says it (plural first). `null` with no kind or
+ * while the read is in flight; a failed read or an unlisted kind goes through
+ * the vocabulary door.
+ */
+function useKindName(kind: string | undefined): string | null {
+  const q = trpc.profiles.list.useQuery(undefined, {
+    enabled: !!kind,
+    retry: false,
+    staleTime: 30_000,
+  });
+  if (!kind || q.isLoading) return null;
+  const row = q.data?.profiles.find((p) => p.slug === kind);
+  if (row?.plural) return sentenceCasePlural(row.plural);
+  return row?.displayName ?? resolveObjectNounPlural(kind);
+}
+
 /** The services this pod can connect (`connectors.providers`), one read. */
 function useServices() {
   const q = trpc.connectors.providers.useQuery(undefined, {
@@ -362,8 +385,13 @@ function GridStep({ flow }: { flow: FlowState }) {
   const names = useIntakeNames();
   const isAdmin = useConsoleRole() === "admin";
   const search = useDebouncedQuery();
+  // One record kind: the pod answers with its bringers only.
+  const recordKind = flow.intent
+    ? recordKindOfIntakeKey(flow.intent)
+    : undefined;
+  const kindName = useKindName(recordKind);
   const read = trpc.connectors.intakeOffers.useQuery(
-    {},
+    recordKind ? { intake: flow.intent! } : {},
     { retry: false, staleTime: 30_000 }
   );
   useEffect(() => {
@@ -410,18 +438,32 @@ function GridStep({ flow }: { flow: FlowState }) {
             />
           }
           filters={
-            <FilterChip
-              label={t("grid.chips")}
-              allLabel={t("grid.chips")}
-              param="intent"
-              value={flow.intent}
-              options={INTAKE_FILTERS.map((k) => ({
-                id: k,
-                label: names[k] ?? resolveObjectNounPlural(k),
-              }))}
-            />
+            recordKind ? null : (
+              <FilterChip
+                label={t("grid.chips")}
+                allLabel={t("grid.chips")}
+                param="intent"
+                value={flow.intent}
+                options={INTAKE_FILTERS.map((k) => ({
+                  id: k,
+                  label: names[k] ?? resolveObjectNounPlural(k),
+                }))}
+              />
+            )
           }
         />
+        {recordKind && kindName && (
+          <p className="type-meta text-foreground/70" data-grid-kind="">
+            {t("grid.kind", { kind: kindName })}{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() => router.replace(flowHref({ step: "grid" }))}
+            >
+              {t("grid.allTools")}
+            </button>
+          </p>
+        )}
         {flow.service && (
           <p className="type-meta text-foreground/70" data-grid-service="">
             {t("grid.service", { service: resolveServiceName(flow.service) })}{" "}
@@ -446,7 +488,11 @@ function GridStep({ flow }: { flow: FlowState }) {
         )}
         {view.state === "empty" && (
           <>
-            <p className="type-caption text-foreground/70">{t("grid.empty")}</p>
+            <p className="type-caption text-foreground/70">
+              {recordKind && kindName
+                ? t("grid.emptyKind", { kind: kindName })
+                : t("grid.empty")}
+            </p>
             <div>
               <Button
                 size="sm"
