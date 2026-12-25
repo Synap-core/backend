@@ -344,7 +344,7 @@ export function closeLine(w: NotDoneAtClose): string {
   return (
     (held
       ? `Holds your close: ${held}.`
-      : "Nothing holds the close any more: close it (synap_complete_session).") +
+      : "No check or output holds your close any more: close it (synap_complete_session).") +
     (waiting ? ` ${waiting}` : "")
   );
 }

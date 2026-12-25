@@ -245,7 +245,47 @@ describe("the person's choice counts for the check that asks for it", () => {
     ]);
   });
 
-  it("never when an option is not named in the check: that answer may be a no", () => {
+  it.each([
+    // Offered as one list: whatever they chose, they chose.
+    [["Pursue", "Nurture", "Drop"], CHOSEN.statement, true],
+    [["Drop", "Pursue", "Nurture"], CHOSEN.statement, true],
+    [["Yes", "No"], "The person answered yes or no.", true],
+    [["A", "B", "C"], 'They picked "A", "B", or "C".', true],
+    [["Oui", "Non"], "La personne a choisi oui ou non.", true],
+    [["Red", "Blue"], "The person chose red/blue for the cover.", true],
+    // Named, and one of them would be a no.
+    [["Yes", "No"], "The person said yes, not no.", false],
+    [["Yes", "No"], "The person chose yes or no, and said yes.", false],
+    [
+      ["Approve", "Change it"],
+      "The person says Approve; Change it sends it back to the agent.",
+      false,
+    ],
+    [["Approve", "Change it"], "The person approved the draft.", false],
+    // Denied.
+    [["A1", "B1"], "The person did not choose A1 or B1.", false],
+    [["A1", "B1"], "The person hasn't chosen A1 or B1.", false],
+    [["Oui", "Plus tard"], "La personne n'a pas dit oui ou plus tard.", false],
+    // Not the whole list, on either side.
+    [["Pursue", "Nurture"], CHOSEN.statement, false],
+    [["Nurture", "Drop"], CHOSEN.statement, false],
+    [["Drop", "Wait"], CHOSEN.statement, false],
+    // Part of another word.
+    [["Go", "Stop"], "The person set the goal or stop date.", false],
+    [["Drop", "Pick"], "They chose drop-off or pick.", false],
+    // Both, not one of them.
+    [["Price", "Scope"], "The person checked price and scope.", false],
+  ])("%j in “%s”: %s", (labels, statement, sure) => {
+    const slot = ask({
+      ask: { mode: "choose", options: labels.map((label) => ({ label })) },
+    }) as never;
+    const check = { ...CHOSEN, statement };
+    expect(checkSettledByChoice(slot, [check] as never)).toEqual(
+      sure ? { key: CHOSEN.key, statement } : null
+    );
+  });
+
+  it("nor with free words, one option, or two checks that ask it", () => {
     const slot = (labels: string[], more = {}) =>
       ask({
         ask: {
@@ -254,27 +294,18 @@ describe("the person's choice counts for the check that asks for it", () => {
           ...more,
         },
       }) as never;
-    const approved = [
-      { ...CHOSEN, statement: "The person approved the draft." },
-    ] as never;
-    expect(checkSettledByChoice(slot(["Approve", "Change it"]), approved)).toBe(
+    const all = ["Pursue", "Nurture", "Drop"];
+    const one = [CHOSEN] as never;
+    expect(checkSettledByChoice(slot(all, { allowOther: true }), one)).toBe(
       null
     );
-    const both = [CHOSEN] as never;
-    expect(checkSettledByChoice(slot(["Drop", "Wait"]), both)).toBe(null);
+    expect(checkSettledByChoice(slot(["Drop"]), one)).toBe(null);
     expect(
-      checkSettledByChoice(slot(["Drop", "Pursue"], { allowOther: true }), both)
-    ).toBe(null);
-    // A word inside another is not that word.
-    expect(checkSettledByChoice(slot(["Drop", "Lea"]), both)).toBe(null);
-    // Two checks ask it: not sure which.
-    expect(
-      checkSettledByChoice(slot(["Drop", "Pursue"]), [
+      checkSettledByChoice(slot(all), [
         CHOSEN,
         { ...CHOSEN, key: "again" },
       ] as never)
     ).toBe(null);
-    expect(checkSettledByChoice(slot(["Drop", "Pursue"]), both)).toEqual(SHOWN);
   });
 
   it("only when the card said so, in the sentence the check still has", async () => {
@@ -377,7 +408,9 @@ describe("the reply says what holds the close", () => {
     const id = await session([]);
     const out = await evaluate(id);
     expect(out.verdict.requiredUnmet).toBe(0);
-    expect(out.close).toContain("Nothing holds the close any more: close it");
+    expect(out.close).toContain(
+      "No check or output holds your close any more: close it"
+    );
     expect(out.close).toContain("lead-decision-chosen (the person checks it)");
   });
 
@@ -408,11 +441,28 @@ describe("a question the agent took back", () => {
     const open = await said(id);
     expect(open).not.toContain("cancelled");
     expect(open).toContain("the agent took this question back.");
-    expect(open).toContain(`The same question stands at "${ask().label}".`);
+    expect(open).toContain(
+      `A question with the same choices stands at "${ask().label}".`
+    );
 
     await tap(id, ask().label);
     expect(await said(id)).toContain(
-      `The same question was answered at "${ask().label}".`
+      `A question with the same choices was answered at "${ask().label}".`
+    );
+  });
+
+  it("never calls another question with the same choices the same one", async () => {
+    const yesNo = {
+      ask: { mode: "choose", options: [{ label: "Yes" }, { label: "No" }] },
+    };
+    const id = await session([
+      { ...TAKEN_BACK, ...yesNo, label: TAKEN_BACK.label },
+      ask({ ...yesNo, label: "Delete the old file?", key: "delete" }),
+    ]);
+    const line = await said(id);
+    expect(line).not.toContain("The same question");
+    expect(line).toContain(
+      'A question with the same choices stands at "Delete the old file?".'
     );
   });
 
@@ -421,7 +471,7 @@ describe("a question the agent took back", () => {
       ask: { mode: "choose", options: [{ label: "Yes" }, { label: "No" }] },
     });
     expect(await said(await session([TAKEN_BACK, other]))).not.toContain(
-      "The same question"
+      "same choices"
     );
   });
 });

@@ -5,9 +5,11 @@
  * had asked under a key of its own.
  *
  * An answer grades that check only when it is SURE that any answer meets it:
- * the check's own sentence names every option the person was offered, so what
- * it asks is THAT they chose. "The person approved the draft", asked as
- * Approve / Change it, names one of two: "Change it" would be no pass, so
+ * the check's own sentence offers exactly the options the person was offered,
+ * as ONE list ("pursue, nurture or drop"), so what it asks is THAT they chose
+ * ({@link offersAsOneList}). "The person said yes, not no" names both and is
+ * no list: a no would pass it. In doubt, as with "The person approved the
+ * draft" asked as Approve / Change it,
  * nothing is graded. There the agent names the check itself (`unblocksTarget`),
  * and the answer brings the person its grade card (session-unblock-reactor.ts).
  *
@@ -34,16 +36,50 @@ import {
 import { askOptionKey, effectiveSlotAsk } from "@synap-core/types/ask";
 
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A name stands alone: "go" is not in "goal", nor "drop" in "drop-off". */
+const EDGE = "[\\p{L}\\p{N}_-]";
+const QUOTE = "[\"'“”‘’«»]?";
+const DENIES =
+  /(^|[^\p{L}])(not|no|never|neither|nor|none|without|cannot|\p{L}+n['’]t|ne|n['’]\p{L}+|pas|ni|non|sans|jamais|aucune?)($|[^\p{L}])/iu;
 
-/** Does the sentence hold this word (or words), whole, in any case? */
-function names(sentence: string, word: string): boolean {
-  const w = word.trim();
-  return (
-    w.length > 0 &&
+/**
+ * Does the sentence offer exactly these options as ONE list: all of them, each
+ * once in the whole sentence, nothing between two but a comma or "/", and "or"
+ * / "ou" before the last (or "/" throughout)? A longer list, or a sentence that
+ * denies something, is not sure. "and" joins things, not choices.
+ */
+function offersAsOneList(
+  sentence: string,
+  options: ReadonlyArray<{ label: string; value?: string }>
+): boolean {
+  const names = options.map((o) =>
+    [o.label, o.value].flatMap((n) => (n?.trim() ? [n.trim()] : []))
+  );
+  const any = names
+    .flat()
+    .sort((a, b) => b.length - a.length)
+    .map(escaped)
+    .join("|");
+  const one = `${QUOTE}(?<!${EDGE})(?:${any})(?!${EDGE})${QUOTE}`;
+  const more = options.length - 1;
+  const list = new RegExp(
+    `${one}(?:(?:\\s*,\\s*${one}){${more - 1}}\\s*,?\\s+(?:or|ou)\\s+${one}|(?:\\s*/\\s*${one}){${more}})`,
+    "iu"
+  ).exec(sentence);
+  if (!list) return false;
+  const before = sentence.slice(0, list.index).trimEnd();
+  const after = sentence.slice(list.index + list[0].length).trimStart();
+  if (/([,/]|(^|\s)(or|ou))$/iu.test(before)) return false;
+  if (/^(\/|,?\s*(or|ou)\s)/iu.test(after)) return false;
+  const holds = (text: string, option: string[]) =>
     new RegExp(
-      `(^|[^\\p{L}\\p{N}])${escaped(w)}($|[^\\p{L}\\p{N}])`,
+      `(?<!${EDGE})(?:${option.map(escaped).join("|")})(?!${EDGE})`,
       "iu"
-    ).test(sentence)
+    ).test(text);
+  const rest = `${before} | ${after}`;
+  return (
+    !DENIES.test(rest) &&
+    names.every((option) => holds(list[0], option) && !holds(rest, option))
   );
 }
 
@@ -68,13 +104,7 @@ export function checkSettledByChoice(
   // One option is no choice; free words may say anything.
   if (ask.options.length < 2 || ask.allowOther === true) return null;
   const found = criteria.filter(
-    (c) =>
-      c.check.kind === "human" &&
-      ask.options.every(
-        (o) =>
-          names(c.statement, o.label) ||
-          (o.value !== undefined && names(c.statement, o.value))
-      )
+    (c) => c.check.kind === "human" && offersAsOneList(c.statement, ask.options)
   );
   const [one] = found;
   return one && found.length === 1
