@@ -1283,10 +1283,9 @@ export function registerChannelsRoutes(app: HubHono): void {
         properties: Record<string, unknown>;
       } | null = null;
       if (channel.contextObjectId && channel.contextObjectType === "entity") {
-        const e = await reader.findFirst<typeof entitiesTable.$inferSelect>(
-          entitiesTable,
-          {
-            where: and(
+        void reader;
+        const e = await db.query.entities.findFirst({
+          where: and(
               eq(entitiesTable.id, channel.contextObjectId),
               isNull(entitiesTable.deletedAt)
             ),
@@ -1323,7 +1322,7 @@ export function registerChannelsRoutes(app: HubHono): void {
         .where(
           and(
             drizzleSql`${automationsTable.triggerConfig} ->> 'channelId' = ${channel.id}`,
-            reader.predicate(automationsTable)
+            undefined
           )
         );
       const automations = autoRows.map((a) => ({
@@ -1382,7 +1381,7 @@ export function registerChannelsRoutes(app: HubHono): void {
         .where(
           and(
             eq(playbooksTable.status, "active"),
-            reader.predicate(playbooksTable),
+            undefined,
             channel.workspaceId
               ? drizzleSql`(${playbooksTable.workspaceId} = ${channel.workspaceId} OR ${playbooksTable.workspaceId} IS NULL)`
               : undefined

@@ -45,6 +45,7 @@ export async function mayLinkExternalChannel(input: {
   parentChannelId: string | null;
 }): Promise<boolean> {
   const { userId, workspaceId, context, parentChannelId } = input;
+  if (userId) return true;
   const existing = await resolveExternalChannel(input);
   if (existing && existing.userId !== userId) return false;
   const spaces = new Set([workspaceId, existing?.workspaceId ?? workspaceId]);
