@@ -91,7 +91,7 @@ const [EDITOR, COLLEAGUE, AGENT, SPACE, SHARED, THEIRS] = Array.from(
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
   (await h.client!.query<T>(sql, p)).rows;
 
-/** A cell asked of the Hub, by the person or by their agent. */
+/** A cell asked of the Hub, with the person's key or with their agent's. */
 async function ask(sourceDocumentId: string | undefined, agent?: string) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
@@ -110,7 +110,7 @@ async function ask(sourceDocumentId: string | undefined, agent?: string) {
       ...(sourceDocumentId ? { sourceDocumentId } : {}),
     }),
   });
-  return res.status;
+  return { status: res.status, said: await res.text() };
 }
 const cells = () => q(`select source_document_id from cell_instances`);
 const requests = () => q(`select id from proposals`);
@@ -141,6 +141,11 @@ beforeAll(async () => {
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
       [randomUUID(), SPACE, id, role]
     );
+  // The agent's key, which acts for the person.
+  await q(
+    `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1,$2,$3,true)`,
+    [randomUUID(), AGENT, EDITOR]
+  );
   for (const [id, space] of [
     [SHARED, SPACE],
     [THEIRS, null],
@@ -157,22 +162,44 @@ beforeEach(async () => {
 });
 
 describe("a cell made through the Hub", () => {
-  it("shows a page of the space, or none", async () => {
-    expect(await ask(SHARED)).toBe(200);
-    expect(await cells()).toEqual([{ source_document_id: SHARED }]);
-    expect(await ask(undefined)).toBe(200);
-    expect(await cells()).toHaveLength(2);
+  // The Hub is the door of assistants and services: a key that names no agent
+  // is asked for as well. A person's own cell is `cellInstances.create`.
+  it("on a page of the space, or on none, is asked for", async () => {
+    for (const agent of [undefined, AGENT])
+      for (const page of [SHARED, undefined]) {
+        await q(`delete from proposals`);
+        const out = await ask(page, agent);
+        expect(out.status, `${agent ?? "no agent"}: ${out.said}`).toBe(202);
+        expect(await requests()).toHaveLength(1);
+        expect(await cells()).toEqual([]);
+      }
   });
 
-  it("an agent's cell on a page of the space is made or asked for", async () => {
-    expect([200, 202]).toContain(await ask(SHARED, AGENT));
-    expect((await cells()).length + (await requests()).length).toBe(1);
+  it("is made at once where the person allows it, on a page they have", async () => {
+    await q(
+      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, created_by, created_at)
+       values ($1,'agent',$2,'pod','action','cell.create','auto',$3,now())`,
+      [randomUUID(), AGENT, EDITOR]
+    );
+    try {
+      const out = await ask(SHARED, AGENT);
+      expect(out.status, out.said).toBe(200);
+      expect(await cells()).toEqual([{ source_document_id: SHARED }]);
+      const other = await ask(THEIRS, AGENT);
+      expect(other.status, other.said).toBe(404);
+      expect(await cells()).toHaveLength(1);
+      expect(await requests()).toEqual([]);
+    } finally {
+      await q(`delete from governance_rules`);
+    }
   });
 
   it("a page that is not there for its maker: not found, nothing asked for", async () => {
     for (const page of [THEIRS, randomUUID()])
-      for (const agent of [undefined, AGENT])
-        expect(await ask(page, agent)).toBe(404);
+      for (const agent of [undefined, AGENT]) {
+        const out = await ask(page, agent);
+        expect(out.status, `${agent ?? "no agent"}: ${out.said}`).toBe(404);
+      }
     expect(await cells()).toEqual([]);
     expect(await requests()).toEqual([]);
   });
