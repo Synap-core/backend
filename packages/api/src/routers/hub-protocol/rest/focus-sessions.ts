@@ -4919,29 +4919,20 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    * Record an EXISTING object as this session's output. Parity door for the
    * tRPC `focusSessions.attachOutput`.
    *
-   * FLOOR — WORKSPACE MEMBERSHIP, not the owner floor the tRPC door uses. This
-   * is a DELIBERATE asymmetry, kept in parity with `POST .../used` directly
-   * above rather than tightened here in passing: this door is walked by an
-   * AGENT acting on a session it did not open (the IS records what a run
-   * produced), so an owner floor would refuse the ledger write the door exists
-   * to make. The tRPC door is the HUMAN surface, where the caller IS the owner
-   * and anything else is a cross-user write. Membership is still a real floor —
-   * `resolveRowActingContext` binds to the ROW's workspace, never a body-supplied
-   * one — and the ledger row records who produced it either way. A pod-personal
-   * session has no workspace to be a member of: there the floor IS the owner. Tightening
-   * this to an owner floor is a decision about the whole hub session surface
-   * (`/used`, PATCH, `/complete-run` all share it), not about this handler.
+   * FLOOR — A PART IN THE SESSION (`mayWriteInSession`): its owner or their
+   * agent; or, with the right to write in its space, an agent it was handed to
+   * (which records what it made on a session it did not open) or a person seated
+   * in its room, themselves. A seat in the space alone is "not found".
    *
-   * The row's OWNER is still `session.userId`, and the `refId` floor below is
-   * evaluated against that owner — so a member cannot use this door to surface
-   * an object the session's owner cannot see.
+   * The row's OWNER is still `session.userId`. The object must be visible to
+   * that owner and to whoever attaches it.
    *
    * Ungoverned, like `POST .../used` directly above: both write a PROVENANCE
    * row about work that already happened, not a domain mutation. Routing this
    * through `checkPermissionOrPropose` would mint a `focus_session/update`
    * proposal no executor re-applies — a silent no-op on approval, which is
-   * worse than an honest ungoverned ledger write. Scope + workspace membership
-   * are the floor, and the row records WHO produced it either way.
+   * worse than an honest ungoverned ledger write. The scope and the
+   * floor above hold, and the row records WHO produced it either way.
    */
   /**
    * POST /focus-sessions/:id/outputs/delegate
