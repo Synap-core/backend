@@ -151,6 +151,7 @@ vi.mock("../../../lib/trpc", async () => ({
 }));
 
 import { ProposalReview } from "./ProposalReview";
+import deletion from "./deletion.fixture.json";
 import { alwaysEn, en as pageEn } from "./copy";
 import { approveInput } from "./use-proposal-decision";
 
@@ -389,6 +390,130 @@ describe("one pending state for the whole bar", () => {
     render();
     expect(menuProps.always?.onRunningChange).toBeTypeOf("function");
     expect(menuProps.never?.onRunningChange).toBeTypeOf("function");
+  });
+});
+
+describe("a deletion waiting for its yes, as the pod sends it", () => {
+  // Pinned to the real door by `deletion-as-filed.pglite.test.ts` (api).
+  const waiting = () => ({
+    ...request("pending"),
+    ...deletion,
+    data: {
+      changeType: "delete",
+      targetType: "entity",
+      targetId: deletion.targetId,
+      data: { id: deletion.targetId },
+    },
+    request: {
+      targetType: "entity",
+      targetId: deletion.targetId,
+      changeType: "delete",
+      data: { id: deletion.targetId },
+    },
+    viewerCanReview: true,
+    viewerCanReviewReason: "admin",
+  });
+
+  it("is drawn, so the person who may decide has Approve and Reject", () => {
+    state.proposal = waiting();
+    const html = render();
+    expect(html).not.toContain("data-empty-change");
+    expect(html).toContain("data-decision-verbs");
+    expect(text(html)).toContain("Ada Lovelace");
+  });
+
+  /** The deletion with other facts than the fixture's. */
+  const removing = (over: Record<string, unknown>) => ({
+    ...waiting(),
+    review: {
+      ...deletion.review,
+      removal: { ...deletion.review.removal, ...over },
+    },
+  });
+  const card = (html: string) =>
+    text(/<div data-removal=""[\s\S]*?<\/div>/.exec(html)?.[0] ?? "(none)")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  it("says what it is, what goes with it, and that it can be undone", () => {
+    state.proposal = waiting();
+    const said = card(render());
+    expect(said).toContain("Person");
+    expect(said).toContain(
+      "Goes with it: 1 filled-in field · no links you can see · no document"
+    );
+    expect(said).toContain("The deletion can be undone afterwards.");
+  });
+
+  it("counts, the document, the roles, and that it can't be undone", () => {
+    state.proposal = {
+      ...removing({
+        propertyCount: 12,
+        relationCount: 4,
+        hasDocument: true,
+        roles: ["Client", "Partner"],
+        recoverable: false,
+      }),
+      revertable: false,
+    };
+    const said = card(render());
+    expect(said).toContain(
+      "Goes with it: 12 filled-in fields · 4 links you can see · its document · roles: Client, Partner"
+    );
+    expect(said).toContain("The deletion can’t be undone.");
+  });
+
+  it("a count the pod did not measure is not said, never read as none", () => {
+    state.proposal = {
+      ...waiting(),
+      review: {
+        changes: [],
+        removal: { name: "Pipeline", kind: "view", recoverable: false },
+      },
+    };
+    const html = render();
+    expect(html).toContain("data-decision-verbs");
+    expect(card(html)).not.toMatch(/Goes with it|no links|no document/);
+  });
+
+  it("speaks French", () => {
+    setAmbientCatalogLocale("fr");
+    state.proposal = waiting();
+    const said = card(render());
+    expect(said).toContain(
+      "Disparaît aussi : 1 champ rempli · aucun lien que vous pouvez voir · aucun document"
+    );
+    expect(said).toContain("La suppression pourra être annulée ensuite.");
+  });
+
+  it.each([
+    ["with no name", { name: undefined }],
+    ["with a blank name", { name: "  " }],
+  ])(
+    "%s, nobody can tell what goes: Reject alone, no Approve",
+    (_name, over) => {
+      state.proposal = removing(over);
+      const html = render();
+      expect(html).toContain("data-empty-change");
+      expect(text(html)).toContain("The details can’t be shown here.");
+      expect(html).toContain("data-decision-reject-only");
+      expect(html).not.toContain("data-decision-verbs");
+      const buttons = html.split("<button").slice(1);
+      const said = buttons.map((b) => text(`<b${b.split("</button>")[0]}`));
+      expect(said.some((b) => REFUSE_TRIGGER.test(b))).toBe(true);
+      expect(said.some((b) => /Approve/.test(b))).toBe(false);
+    }
+  );
+
+  it("one they may not decide has neither, even Reject", () => {
+    state.proposal = {
+      ...removing({ name: undefined }),
+      viewerCanReview: false,
+      viewerCanReviewReason: "session-only",
+    };
+    const html = render();
+    expect(html).toContain("data-cannot-decide");
+    expect(html).not.toContain("data-decision-reject-only");
   });
 });
 

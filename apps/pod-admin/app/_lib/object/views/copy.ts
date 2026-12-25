@@ -622,7 +622,7 @@ export const fr: Catalog<typeof en> = {
     "Hors de « Tout approuver » : chacune vous demande de choisir, ou de voir ce qu’elle change, avant de s’appliquer. Ouvrez-la pour répondre.",
   "sweep.hold.not_a_proposal": "Ce n’est pas une demande",
   "sweep.hold.cluster": "Regroupe plusieurs demandes",
-  "sweep.hold.undecidable": "Vous ne pouvez pas décider celle-ci",
+  "sweep.hold.undecidable": "Vous ne pouvez pas décider de celle-ci",
   "sweep.hold.needs_input": "Vous demande de choisir",
   "sweep.hold.unnamed": "Ouvrez-la pour voir ce qu’elle change",
   "sweep.hold.not_loaded": "Pas encore chargée",

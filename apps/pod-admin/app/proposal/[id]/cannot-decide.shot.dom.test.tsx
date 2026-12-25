@@ -198,5 +198,7 @@ describe("a request this person may not decide, shots", () => {
       });
       expect(html).toContain("data-cannot-decide");
       expect(html).not.toContain("data-decision-verbs");
+      // An install may be a pod admin's alone: no space's admin is promised.
+      if (state === "install") expect(html).not.toContain("An admin of");
     });
 });
