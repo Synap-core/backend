@@ -39,7 +39,7 @@ import {
   isNull,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
-import { oweEvents } from "@synap/events";
+import { oweEvents, type OwedFact } from "@synap/events";
 import { auditLog } from "../../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertSignedInPerson } from "../../utils/signed-in-person.js";
@@ -1701,14 +1701,14 @@ export const definitionEngineProcedures = {
         // to deliver within the request.
         for (let i = 0; i < rows.length; i += 200) {
           await oweEvents(tx, [
-            ...rows.slice(i, i + 200).map((row) => ({
-              subjectType: "entity" as const,
-              action: "delete" as const,
+            ...rows.slice(i, i + 200).map((row): OwedFact => ({
+              subjectType: "entity",
+              action: "delete",
               subjectId: row.id,
               userId: ctx.userId,
               workspaceId: input.workspaceId,
               data: { profileSlug: row.type },
-              delivery: "full" as const,
+              delivery: "full",
             })),
           ]);
         }
