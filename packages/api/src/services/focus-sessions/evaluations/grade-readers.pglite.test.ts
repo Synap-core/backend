@@ -52,6 +52,7 @@ const [SESSION, ROOM, STEP, GOAL] = [
 ];
 const [ANA, INVOICE] = [randomUUID(), randomUUID()];
 const [OWN_DOC, VIEW] = [randomUUID(), randomUUID()];
+const [NOTE, FAR_BODY] = [randomUUID(), randomUUID()];
 const member = (user: string, space: string) =>
   q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
@@ -141,6 +142,16 @@ beforeAll(async () => {
     `insert into documents (id, title, type, storage_key, user_id, workspace_id) values ($1, 'OWN-TITLE', 'markdown', 'own', $2, null)`,
     [OWN_DOC, OLIVE]
   );
+  // A record everybody opens, whose text is kept in Finance.
+  await q(
+    `insert into documents (id, title, type, storage_key, user_id, workspace_id) values ($1, 'Text', 'markdown', 'far', $2, $3)`,
+    [FAR_BODY, OLIVE, FINANCE]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, document_id)
+     values ($1, $2, $3, $4, 'person', 'NEAR-NOTE', '{"near":"yes"}'::jsonb, '{}'::jsonb, $5)`,
+    [NOTE, OLIVE, CRM, PERSON, FAR_BODY]
+  );
   await q(
     `insert into views (id, name, type, user_id, workspace_id) values ($1, 'FAR-VIEW', 'table', $2, $3)`,
     [VIEW, OLIVE, FINANCE]
@@ -154,6 +165,7 @@ beforeAll(async () => {
     },
     { kind: "entity", refId: INVOICE, title: "FAR-INVOICE" },
     { kind: "view", refId: VIEW, title: "FAR-VIEW" },
+    { kind: "entity", refId: NOTE, title: "NEAR-NOTE" },
   ];
 });
 beforeEach(async () => {
@@ -197,6 +209,7 @@ const shown = async (trackId: string | null = null) => {
 const PRIVATE = [
   "OWN-TITLE",
   "BODY-own",
+  "BODY-far",
   "FAR-INVOICE",
   "FR76",
   "FAR-VIEW",
@@ -224,7 +237,11 @@ describe("the judge is shown what every reader of the grade may open", () => {
       "The note",
       "an output",
       "an output",
+      "NEAR-NOTE",
     ]);
+    // The record is shown, its text is not, and that is said.
+    expect(produced[3]!.text).toContain('"near":"yes"');
+    expect(produced[3]!.text).toContain("[its text is not shown: ");
     expect(text).toContain('"unmeasured", never "fail"');
     // What they can both open stays: the record, and its role in the CRM.
     expect(text).toContain("Lyon");
@@ -236,7 +253,13 @@ describe("the judge is shown what every reader of the grade may open", () => {
     await member(BEN, FINANCE);
     await seat(BEN);
     const { text } = await shown();
-    for (const word of ["FAR-INVOICE", "FR76", "FAR-VIEW", "amountOwed"])
+    for (const word of [
+      "FAR-INVOICE",
+      "FR76",
+      "FAR-VIEW",
+      "amountOwed",
+      "BODY-far",
+    ])
       expect(text).toContain(word);
     // Olive's own document stays hers, whatever spaces they share.
     expect(text).not.toContain("BODY-own");
