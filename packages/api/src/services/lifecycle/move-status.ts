@@ -64,6 +64,7 @@ import {
   reopensOwnClose,
 } from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
+import { readOnlyStatusReason } from "../../utils/read-only-words.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
 import {
@@ -243,7 +244,9 @@ export type MoveStatusResult =
         | "HOLD_INVALID"
         | "HOLD_NOT_A_PAUSE"
         | "OCCURRED_AT_INVALID"
-        | "STAGE_GATE";
+        | "STAGE_GATE"
+        /** The mover may read the thing, not change it: `reason` says who may. */
+        | "READ_ONLY";
       reason: string;
       /** STAGE_GATE: the session whose stage gate refused or held the move. */
       sessionId?: string;
@@ -270,17 +273,17 @@ export async function moveStatus(
   // too, and governance below runs on the CALLER's lens for a pod-wide row,
   // so a reader of a shared pod-wide row (home space, facet, pod share) could
   // otherwise move its owner's status. Server code (`system`) and an approved
-  // replay already hold a decision. Same answer as those doors: NOT_FOUND.
+  // replay already hold a decision. A reader is told they only read it; to
+  // anybody else it is NOT_FOUND.
   if (
     input.actor.kind !== "system" &&
     !input.approvedProposalId &&
     !(await mayWriteStatusTarget(target, input.actor.userId))
   ) {
-    return {
-      status: "refused",
-      code: "NOT_FOUND",
-      reason: "Entity not found",
-    };
+    const readOnly = await readOnlyStatusReason(target, input.actor.userId);
+    return readOnly
+      ? { status: "refused", code: "READ_ONLY", reason: readOnly }
+      : { status: "refused", code: "NOT_FOUND", reason: "Entity not found" };
   }
   if (input.property && input.property !== target.lifecycle.propertySlug) {
     return {
