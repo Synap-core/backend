@@ -11,7 +11,7 @@
  * replaces hung off the close door's fire-and-forget event.
  *
  * RE-DERIVED, NEVER TRUSTED. The verdict is recomputed from
- * `loadSessionEvaluationSummary`, never read off the move: a replayed move
+ * `loadSessionEvaluation`, never read off the move: a replayed move
  * must not be able to make the founder's phone ring, and a human grade
  * landing between the close and the rule must not be announced as unmet. The
  * row is the one authority.
@@ -41,7 +41,7 @@ import {
   sessionStatusesIn,
 } from "@synap-core/types/focus-sessions";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
-import { loadSessionEvaluationSummary } from "../services/focus-sessions/evaluations/record.js";
+import { loadSessionEvaluation } from "../services/focus-sessions/evaluations/record.js";
 import {
   registerReactionNotice,
   type ReactionNoticeBuilder,
@@ -116,8 +116,8 @@ export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
     return null;
   }
   // THE DERIVATION, from `session_evaluations`.
-  const { criteria, evaluations, spent } =
-    await loadSessionEvaluationSummary(session);
+  const { summary, spent } = await loadSessionEvaluation(session);
+  const { criteria, evaluations } = summary;
   const passed = new Set(
     evaluations.filter((e) => e.verdict === "pass").map((e) => e.criterionKey)
   );

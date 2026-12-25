@@ -147,7 +147,7 @@ import {
   PLAYBOOK_LEARNING_WINDOW_DAYS,
   type CompactPlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
-import { loadSessionEvaluationSummary } from "./evaluations/record.js";
+import { loadSessionEvaluation } from "./evaluations/record.js";
 import { readCapturePart } from "@synap-core/types/capture";
 import type {
   ExpectedOutput,
@@ -3812,8 +3812,8 @@ export async function projectContinuationPacket(
           ),
       packetSectionNotRead
     ),
-    loadSessionEvaluationSummary(row)
-      .then((summary): ContinuationPacket["evaluation"] => ({
+    loadSessionEvaluation(row)
+      .then(({ summary, spent }): ContinuationPacket["evaluation"] => ({
         status: "ok",
         criteria: summary.criteria,
         verdict: summary.verdict,
@@ -3825,7 +3825,7 @@ export async function projectContinuationPacket(
           attempt: e.attempt,
           rationale: e.rationale,
           createdAt: e.createdAt.toISOString(),
-          ...(summary.spent.includes(e.criterionKey)
+          ...(spent.includes(e.criterionKey)
             ? { checksSpent: true as const }
             : {}),
         })),

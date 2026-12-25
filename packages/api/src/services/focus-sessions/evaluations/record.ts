@@ -791,20 +791,20 @@ export interface SessionEvaluationSummary {
   /** The CURRENT row per criterion (human wins), for criteria still declared. */
   evaluations: SessionEvaluationRow[];
   verdict: SessionVerdict;
-  /**
-   * Keys of the criteria whose automatic checks are spent without a pass and
-   * that no person graded: the owner's grade is what still moves them.
-   */
-  spent: string[];
 }
 
-/** {@link SessionEvaluationSummary.spent}: `criterionAttempts`' own bound. */
+/**
+ * Keys of the criteria whose automatic checks are spent without a pass and
+ * that no person graded: the owner's grade is what still moves them. Pure;
+ * the bound is {@link criterionAttempts}'.
+ */
 function spentCriteria(
   criteria: readonly SessionCriterion[],
-  rows: readonly SessionEvaluationRow[],
-  current: readonly SessionEvaluationRow[]
+  rows: readonly SessionEvaluationRow[]
 ): string[] {
-  const latest = new Map(current.map((r) => [r.criterionKey, r]));
+  const latest = new Map(
+    latestEvaluationPerCriterion(rows).map((r) => [r.criterionKey, r])
+  );
   return criteria
     .filter((c) => {
       const now = latest.get(c.key);
@@ -834,7 +834,6 @@ export function summarizeEvaluations(
     criteria,
     evaluations,
     verdict: computeSessionVerdict(criteria, evaluations),
-    spent: spentCriteria(criteria, rows, evaluations),
   };
 }
 
@@ -846,6 +845,17 @@ export function summarizeEvaluations(
 export async function loadSessionEvaluationSummary(
   session: Pick<FocusSession, "id" | "userId" | "criteria">
 ): Promise<SessionEvaluationSummary> {
+  return (await loadSessionEvaluation(session)).summary;
+}
+
+/**
+ * {@link loadSessionEvaluationSummary} and, from the same rows, the criteria
+ * the AI used up ({@link spentCriteria}). Apart from the summary, which every
+ * wire door returns as it is.
+ */
+export async function loadSessionEvaluation(
+  session: Pick<FocusSession, "id" | "userId" | "criteria">
+): Promise<{ summary: SessionEvaluationSummary; spent: string[] }> {
   const hasCriteria = readCriteria(session.criteria).length > 0;
   const rows = hasCriteria
     ? await listSessionEvaluations({
@@ -853,7 +863,8 @@ export async function loadSessionEvaluationSummary(
         userId: session.userId,
       })
     : [];
-  return summarizeEvaluations(session.criteria, rows);
+  const summary = summarizeEvaluations(session.criteria, rows);
+  return { summary, spent: spentCriteria(summary.criteria, rows) };
 }
 
 /**

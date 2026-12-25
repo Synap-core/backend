@@ -30888,11 +30888,6 @@ export interface SessionEvaluationSummary {
 	/** The CURRENT row per criterion (human wins), for criteria still declared. */
 	evaluations: SessionEvaluationRow[];
 	verdict: SessionVerdict;
-	/**
-	 * Keys of the criteria whose automatic checks are spent without a pass and
-	 * that no person graded: the owner's grade is what still moves them.
-	 */
-	spent: string[];
 }
 export type PlaybookScope = "project" | "session";
 declare const TEMPLATE_OPT_OUT: "pass templateId: null";
@@ -59765,7 +59760,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				criteria: SessionCriterion[];
 				evaluations: SessionEvaluationRow[];
 				history: SessionEvaluationRow[];
-				spent: string[];
 				verdict: SessionVerdict;
 			};
 		}>;
@@ -59880,7 +59874,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				evaluation: SessionEvaluationRow;
 				evaluations?: SessionEvaluationRow[] | undefined;
 				resumed: boolean;
-				spent?: string[] | undefined;
 				verdict?: SessionVerdict | undefined;
 			};
 		}>;
