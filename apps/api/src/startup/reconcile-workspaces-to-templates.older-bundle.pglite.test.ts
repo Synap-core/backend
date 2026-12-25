@@ -486,19 +486,20 @@ describe("a pod rolled back below the newest version's level", () => {
   it("starts on its own level's version: neither the newest nor the built-in copy", async () => {
     await listed("crm");
     const id = await space("crm", "h-new");
+    const content = h.content("Kept view");
     answering(() =>
       Response.json({
         package: {
           slug: "crm",
           version: "h-1",
-          definition: { workspaceName: "crm", ...h.content("Kept view") },
+          definition: { workspaceName: "crm", ...content },
         },
       })
     );
 
     await reconcileWorkspacesToTemplates();
 
-    expect(await viewsOf(id)).toEqual(["Kept view"]);
+    expect(await broughtTo(id)).toEqual([content.profiles[0]!.displayName]);
     expect(said(id)).toEqual([]);
   });
 
@@ -509,7 +510,7 @@ describe("a pod rolled back below the newest version's level", () => {
 
     await reconcileWorkspacesToTemplates();
 
-    expect(await viewsOf(id)).toEqual([]);
+    expect(await broughtTo(id)).toEqual([]);
     expect(said(id)).toEqual(["crm"]);
   });
 });
