@@ -325,7 +325,7 @@ describe("a version is the version of its template", () => {
   });
   it.each([
     ["another template", "crm", { slug: "sales" }, null],
-    ["a first template", null, { slug: "sales" }, null],
+    ["its name, missing until now", null, { slug: "sales" }, "h-1"],
     ["the same one", "crm", { slug: "crm" }, "h-1"],
     ["no word of it", "crm", { state: "failed" as const }, "h-1"],
     ["another, with its own", "crm", { slug: "sales", version: "h-9" }, "h-9"],

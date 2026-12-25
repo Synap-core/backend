@@ -352,8 +352,10 @@ export function mergeTemplateState(
   }
   const out = next as unknown as TemplateState;
   // A version is the version OF a template: a space that takes another one has
-  // none of it until an apply earns it.
-  if (out.slug !== base.slug && patch.version === undefined) out.version = null;
+  // none of it until an apply earns it. One whose template was not named keeps
+  // it: only its name was missing.
+  if (base.slug && out.slug !== base.slug && patch.version === undefined)
+    out.version = null;
   if (out.state !== "failed") {
     delete out.failedLayer;
     delete out.failedStep;

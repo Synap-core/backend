@@ -304,7 +304,8 @@ async function adoptTarget(
     await writeTemplateState(
       db,
       workspaceId,
-      { slug: packageSlug },
+      // Whatever it was before, it has nothing of this template yet.
+      { slug: packageSlug, version: null },
       { userId }
     );
     await stampKey(workspaceId, packageSlug);

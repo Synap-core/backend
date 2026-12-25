@@ -213,6 +213,7 @@ import type {
   HubHono,
   HubVariables,
 } from "../../../hub-protocol/rest/_shared.js";
+import { appliedPackageVersion } from "../../../../services/applied-package-version.js";
 import { buildProposalSummary } from "../../../../utils/permission-check.js";
 import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
@@ -236,14 +237,16 @@ const ADDED = {
 
 /** The catalog's current template (v2): the installed one plus an added playbook. */
 function templateV2(slug: string, added: Record<string, unknown>) {
-  const packageDefinition = {
-    _meta: { slug, version: "h-v2" },
+  const content = {
     workspaceName: "Dev",
     profiles: [],
     playbooks: [EXISTING, added],
   };
+  // As the Control Plane mints it: the hash of the content.
+  const version = appliedPackageVersion(content);
+  const packageDefinition = { _meta: { slug, version }, ...content };
   return {
-    version: "h-v2",
+    version,
     workspaceDefinition: { workspaceName: "Dev", profiles: [] },
     packageDefinition,
   };
@@ -441,7 +444,7 @@ describe("an agent's template update of an installed space", () => {
     expect(
       h.gateCalls.filter((c) => c.subjectType === "playbook" && c.agentUserId)
     ).toEqual([]);
-    expect(await stampOf(ws)).toBe("h-v2");
+    expect(await stampOf(ws)).toBe(h.templates.get(slug)!.version);
     expect(result.versionStamped).toBe(true);
     expect(await decidedRow(row.id)).toEqual({
       status: "approved",
@@ -919,7 +922,7 @@ describe("a person's direct template update stamps only what landed", () => {
     const reply = await apply(slug);
     expect(await playbookNames(ws)).toContain("Design to implementation");
     expect(reply.versionStamped).toBe(true);
-    expect(await stampOf(ws)).toBe("h-v2");
+    expect(await stampOf(ws)).toBe(h.templates.get(slug)!.version);
   });
 
   it("layer 2 did NOT land → the old version stays, so the next update retries", async () => {
