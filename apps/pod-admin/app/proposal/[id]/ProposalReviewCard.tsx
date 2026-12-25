@@ -2098,6 +2098,7 @@ export function ProposalReviewBody({
         {/* Never the verbs over a change nothing draws (`blindChange`): it is
           decided on the request's own page (`EmptyChange`'s door). A board
           change is drawn by the board, or by its own body. */}
+        {blindChange && notTheirs && <CannotDecide request={p} />}
         {footer}
       </div>
     );
@@ -2272,6 +2273,9 @@ export function ProposalReviewBody({
             ) : (
               nowChange
             )}
+            {/* No bar stands over a change nothing draws, so the reason has
+                no bar to stand in: said here. */}
+            {blindChange && notTheirs && <CannotDecide request={p} />}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal

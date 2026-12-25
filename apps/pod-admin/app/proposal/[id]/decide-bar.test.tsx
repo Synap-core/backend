@@ -483,12 +483,40 @@ describe("a request this person may not decide: why, in place of every button", 
     expect(html).not.toContain("data-cannot-decide");
   });
 
-  it("speaks French", () => {
+  it("a change the page cannot draw has no bar: the reason is still said", () => {
+    state.proposal = refused("not-authorized: requires admin", {
+      proposalType: "capability.install",
+      targetType: "capability",
+      targetId: "market:clients",
+      data: { slug: "clients", kind: "capability" },
+      request: { data: {} },
+      review: { changes: [] },
+    });
+    const html = render();
+    expect(html).toContain("data-empty-change");
+    expect(sentence(html)).toBe(CANNOT);
+    expect(html.match(/data-cannot-decide/g)).toHaveLength(1);
+    expect(verbs(html)).toEqual([]);
+  });
+
+  const NON = "Vous ne pouvez pas décider cette demande.";
+  it.each([
+    ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
+    ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
+    ["session-only", `${NON} Seules les personnes de sa session le peuvent.`],
+    [
+      "record-only",
+      `${NON} Elle porte sur quelque chose que vous ne pouvez pas ouvrir.`,
+    ],
+    [
+      "not-shown",
+      "Vous ne pouvez pas décider cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
+    ],
+    ["something-new", NON],
+  ])("speaks French: %s", (reason, says) => {
     setAmbientCatalogLocale("fr");
-    state.proposal = refused("session-only");
-    expect(sentence(render())).toContain(
-      "Vous ne pouvez pas décider cette demande."
-    );
+    state.proposal = refused(reason);
+    expect(sentence(render())).toBe(says);
   });
 
   it("already decided: nothing about deciding it", () => {

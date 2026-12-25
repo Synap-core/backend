@@ -28,6 +28,7 @@ vi.mock("../../../lib/trpc", async () => {
 
 import { reads } from "../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../_lib/__shots__/shot-harness";
+import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { ProposalReview } from "./ProposalReview";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -82,27 +83,74 @@ const request = (reason: string) => ({
   },
 });
 
+/** A template install as `proposeMarketInstall` files it, waiting on a pod admin. */
+const install = () => {
+  const data = {
+    slug: "finance",
+    kind: "template",
+    version: "1.4.0",
+    source: "synap",
+    listingSha256: null,
+    installReach: "pod",
+    params: {},
+    targetName: "Finance",
+    name: "Finance",
+    description: "Revenue, invoices and cash flow, in one space.",
+  };
+  return {
+    ...request("not-authorized: requires admin"),
+    targetType: "capability",
+    targetId: "market:template:finance",
+    targetName: "Finance",
+    proposalType: "capability.install",
+    data,
+    request: { data },
+    review: { changes: [] },
+  };
+};
+
+const ADMIN = "not-authorized: requires admin";
 const states = [
-  [
-    "admin-needed",
-    "not-authorized: requires admin",
-    "You can’t decide this request. An admin of Sales can.",
-  ],
-  [
-    "editor-needed",
-    "not-authorized: requires editor",
-    "You can’t decide this request. An editor of Sales can.",
-  ],
-  [
-    "session-only",
-    "session-only",
-    "You can’t decide this request. Only people in its session can.",
-  ],
-  ["unknown", "a-newer-reason", "You can’t decide this request."],
-] as const;
+  {
+    state: "admin-needed",
+    row: () => request(ADMIN),
+    shows: [
+      "You can’t decide this request. An admin of Sales can.",
+      "Ada Lovelace",
+    ],
+  },
+  {
+    state: "editor-needed",
+    row: () => request("not-authorized: requires editor"),
+    shows: ["You can’t decide this request. An editor of Sales can."],
+  },
+  {
+    state: "session-only",
+    row: () => request("session-only"),
+    shows: ["You can’t decide this request. Only people in its session can."],
+  },
+  {
+    state: "unknown",
+    row: () => request("a-newer-reason"),
+    shows: ["You can’t decide this request."],
+  },
+  {
+    state: "install",
+    row: install,
+    shows: ["You can’t decide this request.", "Finance"],
+  },
+  {
+    state: "admin-needed-fr",
+    row: () => request(ADMIN),
+    locale: "fr",
+    shows: [
+      "Vous ne pouvez pas décider cette demande. Un admin de Sales le peut.",
+    ],
+  },
+];
 
 describe("a request this person may not decide, shots", () => {
-  for (const [state, reason, says] of states)
+  for (const { state, row, shows, locale = "en" } of states)
     it(`draws ${state}`, async () => {
       const html = await renderShot({
         screen: "cannot-decide",
@@ -110,7 +158,8 @@ describe("a request this person may not decide, shots", () => {
         width: 760,
         height: 620,
         reads: reads()
-          .ok("proposals.get", request(reason) as never)
+          .ok("users.me", { locale } as never)
+          .ok("proposals.get", row() as never)
           .ok("proposals.source", { targets: [] })
           .ok("proposals.offers", { offers: [] } as never)
           .ok("proposals.approvalProgress", null as never)
@@ -122,8 +171,13 @@ describe("a request this person may not decide, shots", () => {
             rows: { needs_you: [] },
             context: { timelineItems: 4, sessions: {}, rows: {} },
           } as never),
-        element: <ProposalReview proposalId={ID} identity="Grace Hopper" />,
-        shows: [says, "Ada Lovelace"],
+        // The console's own language provider, as `app/providers.tsx` mounts it.
+        element: (
+          <ConsoleLocaleProvider>
+            <ProposalReview proposalId={ID} identity="Grace Hopper" />
+          </ConsoleLocaleProvider>
+        ),
+        shows,
       });
       expect(html).toContain("data-cannot-decide");
       expect(html).not.toContain("data-decision-verbs");

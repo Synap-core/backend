@@ -16,9 +16,20 @@
  */
 import { Lock } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
-import { useT } from "../../../lib/i18n/locale-provider";
-import type { TFunction } from "@synap-core/types/i18n";
+import {
+  ambientCatalogLocale,
+  createT,
+  type TFunction,
+} from "@synap-core/types/i18n";
 import { REQUEST_CATALOGS, type en } from "./copy";
+
+/**
+ * The person's language, read from the ambient locale and not from `useT`:
+ * a toast is drawn outside the console's language provider
+ * (`app/providers.tsx`), where `useT` always answers English.
+ */
+export const cannotDecideT = (): TFunction<typeof en> =>
+  createT(ambientCatalogLocale(), REQUEST_CATALOGS);
 
 /** What the sentence reads of a request, as `proposals.get` / `list` send it. */
 export interface UndecidableRequest {
@@ -74,7 +85,7 @@ export function whyNotDecide(
 
 /** The sentence as text, for a row's note. Mounted only for a refused request. */
 export function CannotDecideText({ request }: { request: UndecidableRequest }) {
-  const t = useT(REQUEST_CATALOGS);
+  const t = cannotDecideT();
   // The person's own spaces: a space they do not hold is never named.
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,

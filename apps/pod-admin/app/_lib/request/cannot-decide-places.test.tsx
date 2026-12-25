@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const SALES = "99999999-9999-4999-8999-999999999999";
 const { read } = vi.hoisted(() => ({
@@ -125,6 +126,22 @@ describe("Resume, on the toast of a stopped approval", () => {
     const html = toast();
     expect(text(html)).toContain("Only people in its session can.");
     expect(html).not.toContain("<button");
+  });
+
+  it("speaks French, though a toast is outside the language provider", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      read.get = {
+        data: { viewerCanReview: false, viewerCanReviewReason: "session-only" },
+      };
+      expect(text(toast())).toContain(
+        "Seules les personnes de sa session le peuvent."
+      );
+      read.get = { isError: true };
+      expect(text(toast())).toContain("Synap n’a pas pu vérifier");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("a read that failed says that, never that they may not", () => {

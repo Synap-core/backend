@@ -33,9 +33,11 @@ import {
 } from "../receipt/decision-receipt";
 import { showReceipt } from "../receipt/decision-receipt-toast";
 import { useApproveProposal } from "../presence/use-approve";
-import { useT } from "../../../lib/i18n/locale-provider";
-import { REQUEST_CATALOGS } from "../request/copy";
-import { CannotDecide, cannotDecide } from "../request/cannot-decide";
+import {
+  CannotDecide,
+  cannotDecide,
+  cannotDecideT,
+} from "../request/cannot-decide";
 import { approvalProgressT } from "./copy";
 import {
   approvalProgressCopy,
@@ -221,7 +223,7 @@ export function ResumeButton({
   onStarted: () => void;
 }) {
   const utils = trpc.useUtils();
-  const t = useT(REQUEST_CATALOGS);
+  const t = cannotDecideT();
   // Anyone who opened the request sees this toast: Resume approves it again,
   // so it is offered only to who may.
   const request = trpc.proposals.get.useQuery({ proposalId });
