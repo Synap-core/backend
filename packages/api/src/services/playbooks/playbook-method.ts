@@ -202,17 +202,19 @@ export async function buildOwnAsksSection(
     const outcome = {
       kind: slot.kind,
       label: slot.label,
-      owner: "human",
       blockedReason,
       why: endAsk.why ?? askPromptOf(endAsk.ask),
       unblocks: slot.unblocks,
       ask: endAsk.ask,
     };
+    // Words for the agent, not a slot: nothing is asked here. The question is
+    // filed, and the person told, when the agent makes this call.
+    const sent = `{"owner":"human",${JSON.stringify(outcome).slice(1)}`;
     const more = endAsk.optionsFrom
       ? ` Put first, as options, the records linked to the subject by "${endAsk.optionsFrom.relation}" (label: the title, value: the id).`
       : "";
     return [
-      `- When "${stage.name}" is done: synap_update_session { sessionId: ${id}, outcomes: [${JSON.stringify(outcome)}] }${more}`,
+      `- When "${stage.name}" is done: synap_update_session { sessionId: ${id}, outcomes: [${sent}] }${more}`,
     ];
   });
   if (asks.length === 0) return "";
