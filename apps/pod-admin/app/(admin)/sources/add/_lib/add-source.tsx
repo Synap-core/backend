@@ -1841,7 +1841,13 @@ function serviceDoneHref(service: string): string {
   return family ? serviceHref(family) : "/sources";
 }
 
-function DoneStep({ service, add }: { service: string; add?: boolean }) {
+export function DoneStep({
+  service,
+  add,
+}: {
+  service: string;
+  add?: boolean;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const { q, entries } = useServices();

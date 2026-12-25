@@ -98,7 +98,7 @@ window.matchMedia ??= ((query: string) => ({
   dispatchEvent: () => false,
 })) as unknown as typeof window.matchMedia;
 
-import { ConnectStep } from "./add-source";
+import { ConnectStep, DoneStep } from "./add-source";
 import { readFlow } from "./add-source-model";
 
 let root: Root | null = null;
@@ -179,7 +179,13 @@ describe("add another account", () => {
 describe("done", () => {
   it("a first connect lands on the service's page, never on the broker id", async () => {
     // brk-1 is the broker's id: `/sources/brk-1` finds no connection row.
-    open("step=done&service=slack");
+    h.search = "step=done&service=slack";
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => {
+      root!.render(<DoneStep service="slack" />);
+    });
     await wait();
     expect(h.replaced).toEqual(["/sources/service/slack"]);
   });
