@@ -513,7 +513,6 @@ export function hydrationScopeWhere(
           ),
           lensNarrowing(projects.workspaceId, workspaceId)
         )})`,
-        grantReadPredicate(projectTracks)
       );
     // The temporal fold's proposal floor (lens OR authored by this user) — a
     // proposal registered `podGlobalConfig` (no human-owner column yet).
