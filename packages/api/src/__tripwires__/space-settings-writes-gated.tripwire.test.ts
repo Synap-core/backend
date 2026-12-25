@@ -14,7 +14,11 @@ import { hubProtocolRestApp } from "../routers/hub-protocol-rest.js";
 
 const WRITES_SETTINGS =
   /\bmergeSettings\)?\s*\(|\bapplyDeliveryPreferences\)?\s*\(|\bsetWorkspacePublicProjection\)?\s*\(|\bmergeWorkspaceSourceEdges\)?\s*\(|\.update\(\s*(?:\(0,\s*)?(?:\w+\.)?workspaces\b/;
-const GATE = /\b(?:checkPermissionOrPropose|assertWorkspaceWrite)\)?\s*\(/;
+/**
+ * A digit may follow the name: a handler that imports the gate again inside
+ * itself is served with the inner one renamed (`checkPermissionOrPropose2(`).
+ */
+const GATE = /\b(?:checkPermissionOrPropose|assertWorkspaceWrite)\d*\)?\s*\(/;
 
 /** Written before any gate today. Only ever shorter. */
 const NOT_YET_GATED = ["PATCH /workspaces/:workspaceId/eve-provider-routing"];
@@ -40,6 +44,20 @@ describe("Hub routes that write a space's settings", () => {
         "PATCH /workspaces/:workspaceId/eve-provider-routing",
       ])
     );
+  });
+
+  it("self-check: the served spellings of a gate count, a mention does not", () => {
+    for (const s of [
+      "await checkPermissionOrPropose({",
+      "await (0, __vi_import_5__.checkPermissionOrPropose)({",
+      "const perm = await checkPermissionOrPropose2({",
+    ])
+      expect(GATE.test(s), s).toBe(true);
+    for (const s of [
+      "const { checkPermissionOrPropose: checkPermissionOrPropose2 } = await x();",
+      "checkPermissionOrProposeLater({",
+    ])
+      expect(GATE.test(s), s).toBe(false);
   });
 
   it("each names a write gate, but for the shrinking list", () => {
