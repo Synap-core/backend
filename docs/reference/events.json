@@ -2226,12 +2226,14 @@
       "filterKeys": [
         "askFingerprint",
         "askedByAgentUserId",
+        "askedByApiKeyId",
         "blockedReason",
         "decisionId",
         "expectedLabel",
         "kind",
         "repose",
         "sessionId",
+        "slotKey",
         "why"
       ],
       "payloadSchema": {
@@ -2239,12 +2241,14 @@
         "properties": {
           "sessionId": { "type": "string" },
           "expectedLabel": { "type": "string" },
+          "slotKey": { "type": "string" },
           "kind": { "type": ["string", "null"] },
           "blockedReason": { "type": ["string", "null"] },
           "why": { "type": ["string", "null"] },
           "ask": {},
           "askFingerprint": { "type": ["string", "null"] },
           "askedByAgentUserId": { "type": ["string", "null"] },
+          "askedByApiKeyId": { "type": "string" },
           "decisionId": { "type": "string" },
           "repose": { "type": "boolean", "const": true }
         },

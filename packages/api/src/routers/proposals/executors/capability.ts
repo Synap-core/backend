@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import {
   db,
   proposals,
@@ -623,7 +624,7 @@ export function registerCapabilityExecutors(): void {
         workspaceId: proposal.workspaceId ?? null,
       });
 
-      const installResult = await applyMarketInstall({
+      const { guidesOff, ...installResult } = (await applyMarketInstall({
         kind,
         slug,
         // The source the proposal was filed against — the approval installs
@@ -646,7 +647,7 @@ export function registerCapabilityExecutors(): void {
           typeof data.projectId === "string" ? data.projectId : undefined,
         projectName:
           typeof data.projectName === "string" ? data.projectName : undefined,
-      });
+      })) as Record<string, unknown> & { guidesOff?: GuidesOff };
 
       const materializedPayload = {
         ...payload,
@@ -673,7 +674,7 @@ export function registerCapabilityExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return { success: true, ...(guidesOff ? { guidesOff } : {}) };
     },
   });
 

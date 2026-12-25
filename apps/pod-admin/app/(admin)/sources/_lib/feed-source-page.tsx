@@ -17,7 +17,8 @@ import { Button, addToast } from "@heroui/react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import {
   formatRelative,
   formatTimestamp,
@@ -123,7 +124,7 @@ export function FeedSourcePage({
   const row = ((configs.data ?? []) as SourceConfigRow[]).find(
     (c) => c.id === id
   );
-  const crumbs = [{ label: navLabel("sources"), href: navHref("sources") }];
+  const crumbs = [{ label: navWord("sources"), href: navHref("sources") }];
 
   if (isAdmin && configs.isLoading) return <PageFallback />;
   if (!isAdmin || configs.isError || !row) {

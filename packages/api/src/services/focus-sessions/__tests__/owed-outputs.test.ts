@@ -135,7 +135,7 @@ describe("owedSlotOrder — the SQL ordering must agree with the TS sort", () =>
   it("shares the owed predicate with the WHERE clause, verbatim", () => {
     // Ordering on a different population than you filtered on is its own bug.
     const where = new PgDialect().sqlToQuery(owedSlotWhere()).sql;
-    expect(OWED_SLOT_CLAUSES.length).toBe(5);
+    expect(OWED_SLOT_CLAUSES.length).toBe(6);
     for (const clause of OWED_SLOT_CLAUSES) {
       expect(where).toContain(clause);
       expect(sql).toContain(clause);
@@ -183,6 +183,20 @@ describe("projectOwedSlots — flattening a session's array", () => {
     expect(
       projectOwedSlots({ ...row, status: "active" }).map((s) => s.label)
     ).toEqual(["Stripe live key"]);
+  });
+
+  it("the slot's ask version reaches the needs-you row; none stored, none sent", () => {
+    const [revised, plain] = projectOwedSlots({
+      ...row,
+      expectedOutputs: [
+        { ...OWED, label: "Revised", askVersion: 2 },
+        { ...OWED, label: "Plain" },
+      ],
+    });
+    expect(signalFromOwedSlot(revised!).askVersion).toBe(2);
+    expect(plain).not.toHaveProperty("askVersion");
+    // Never a defaulted 1.
+    expect(signalFromOwedSlot(plain!)).not.toHaveProperty("askVersion");
   });
 
   it("survives a non-array `expected_outputs`", () => {
@@ -292,6 +306,7 @@ describe("retirementForClose — which exit ends the obligation", () => {
       kind: "criterion",
       label: "Tests pass",
       criterionKey: "tests-pass",
+      outputKey: "tests",
       ask: {
         mode: "choose",
         options: [
@@ -425,7 +440,7 @@ describe("the owed predicate is a SET, not three strings that happen to appear",
     new Set([...text.matchAll(/slot->>?'([A-Za-z]+)'/g)].map((m) => m[1]));
 
   it("the constant is not vacuous and names the fields the rule is about", () => {
-    expect(OWED_SLOT_CLAUSES.length).toBe(5);
+    expect(OWED_SLOT_CLAUSES.length).toBe(6);
     expect(keysIn(OWED_SLOT_CLAUSES.join(" "))).toEqual(
       new Set([
         "owner",
@@ -437,6 +452,9 @@ describe("the owed predicate is a SET, not three strings that happen to appear",
         "kind",
         "criterionKey",
         "answer",
+        // A failed check is the agent's (`isCheckTheAgentKeeps`).
+        "outputKey",
+        "askedBy",
       ])
     );
   });

@@ -2134,9 +2134,13 @@ export const viewsRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
       }
       // A project's own board is deleted by the project's owner or an admin,
-      // whoever opened it (`utils/project-board.ts`); any other view by its
-      // write floor.
-      if (isProjectBoard(view)) {
+      // whoever opened it (`utils/project-board.ts`): only there does the
+      // delete reach a row the caller does not own. Every other view passes
+      // its write floor AND stays owner-only: the repository deletes the
+      // caller's own row, so a space writer gets "not found" for a
+      // colleague's view (as before #2606).
+      const projectBoard = isProjectBoard(view);
+      if (projectBoard) {
         if (!(await isProjectBoardManager(ctx.userId, view))) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -2158,10 +2162,12 @@ export const viewsRouter = router({
       const echoes = holdEchoes(eventRepo);
       const fact = viewFactReceipt(ctx, view.workspaceId);
       const owed = await dbInstance.transaction(async (tx) => {
-        // The row's owner scopes the delete; the caller is the actor.
+        // A project board: the row's owner scopes the delete, the caller
+        // (its project's manager) is the actor. Any other view: the caller's
+        // own row only.
         await new ViewRepository(tx, echoes.repo).delete(
           input.id,
-          view.userId,
+          projectBoard ? view.userId : ctx.userId,
           ctx.userId,
           fact
         );

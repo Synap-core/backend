@@ -4147,7 +4147,8 @@ CREATE TABLE IF NOT EXISTS "webhook_subscriptions" (
   "last_triggered_at" timestamp with time zone,
   "direction"         text    NOT NULL DEFAULT 'outbound',
   "workspace_id"      uuid REFERENCES workspaces(id) ON DELETE CASCADE,
-  "api_key_id"        uuid REFERENCES "api_keys"("id") ON DELETE CASCADE
+  "api_key_id"        uuid REFERENCES "api_keys"("id") ON DELETE CASCADE,
+  "service"           text
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
 ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "user_id" text;
@@ -4176,6 +4177,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "webhook_subscriptions_inbound_name_uq"
   WHERE "direction" = 'inbound';
 -- 0562: an inbound source's secret lives in its owner's vault (`secret_ref`).
 ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "secret_ref" text;
+-- 0577: an inbound source that belongs to a service (`github`).
+ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "service" text;
 ALTER TABLE "webhook_subscriptions" ALTER COLUMN "secret" DROP NOT NULL;
 DO $$ BEGIN
   ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_secret_check"
@@ -6554,6 +6557,11 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"
   ON "inbound_deliveries" ("source", "user_id", "delivery_id")
   WHERE "subscription_id" IS NULL AND "delivery_id" IS NOT NULL;
+
+-- 0577: what a delivery of a source that belongs to a service became (mirrors
+-- 0577_inbound_source_service.sql; the source's `service` is in the webhook
+-- block above).
+ALTER TABLE "inbound_deliveries" ADD COLUMN IF NOT EXISTS "arrival" jsonb;
 
 -- 0358b: document passages — a document body as recall-sized units, each with
 -- its own vector, and the per-document state the revision sweep reads (mirrors

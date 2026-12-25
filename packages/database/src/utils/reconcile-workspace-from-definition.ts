@@ -185,7 +185,13 @@ import {
   readTemplateNames,
   stampTemplateNames,
 } from "./template-names.js";
-import { projectTemplateIntent } from "./workspace-intent.js";
+import {
+  intentChangeLines,
+  intentSlugs,
+  projectTemplateIntent,
+  readStoredIntent,
+} from "./workspace-intent.js";
+import { declaredLifecycleProfilesStatement } from "../services/lifecycle/project-lifecycle-columns.js";
 import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
@@ -488,8 +494,16 @@ export interface ReconcileReport {
     added: Array<{ profile: string; slug: string }>;
     /** Already present (same slug, same type) — left as-is. */
     skipped: Array<{ profile: string; slug: string }>;
-    /** Existing property whose enum options were synced to the template (values added). */
-    enumsUpdated: Array<{ profile: string; slug: string }>;
+    /**
+     * Existing property whose enum options were synced to the template (values
+     * added). `added` names each option the update brings: its key (what a
+     * write carries) and its label.
+     */
+    enumsUpdated: Array<{
+      profile: string;
+      slug: string;
+      added: Array<{ key: string; label: string }>;
+    }>;
     /**
      * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
      * NULL) with this slug, so the template's declaration was NOT applied: a
@@ -1660,15 +1674,45 @@ export async function reconcileWorkspaceFromDefinition(
       stableStringify(live[key] ?? null) !== stableStringify(value ?? null)
   );
   for (const [key, value] of settingsMoved) {
-    const label = `Space setting "${resolvePackageFieldLabel(key)}"`;
-    const to = Array.isArray(value)
-      ? value.join(", ")
-      : typeof value === "string"
-        ? value
-        : (value as WorkspaceSettings["intent"])?.label;
-    if (!mayChange(`${label}: ${to || "none"}`))
-      for (const k of Object.keys(settingsPatch))
-        delete (settingsPatch as Record<string, unknown>)[k];
+    let lines: string[];
+    if (key === "intent") {
+      const before = readStoredIntent(storedSettings);
+      const after = readStoredIntent({ intent: value });
+      // The type's own name here, which may be the person's, wins.
+      const types = await profileRepo.getBySlugsForWorkspace(
+        intentSlugs(before, after),
+        workspaceId
+      );
+      const read = (await dbConn.execute(
+        declaredLifecycleProfilesStatement()
+      )) as unknown as
+        Array<{ profile_id: string }> | { rows: Array<{ profile_id: string }> };
+      const withPath = new Set(
+        (Array.isArray(read) ? read : read.rows).map((r) => r.profile_id)
+      );
+      lines = intentChangeLines(
+        before,
+        after,
+        (slug) => types.get(slug)?.displayName || kindName(slug),
+        (slug) => {
+          const type = types.get(slug);
+          return type?.profileKind === "kind" && withPath.has(type.id);
+        }
+      );
+    } else {
+      const to = Array.isArray(value)
+        ? value.join(", ")
+        : typeof value === "string"
+          ? value
+          : "none";
+      lines = [
+        `Space setting "${resolvePackageFieldLabel(key)}": ${to || "none"}`,
+      ];
+    }
+    for (const line of lines)
+      if (!mayChange(line))
+        for (const k of Object.keys(settingsPatch))
+          delete (settingsPatch as Record<string, unknown>)[k];
   }
   if (Object.keys(settingsPatch).length > 0 || identityKeys.length > 0) {
     report.settings.merged = [...Object.keys(settingsPatch), ...identityKeys];
@@ -2482,6 +2526,14 @@ export async function reconcileWorkspaceFromDefinition(
                 // A list the person cleared stays absent: never an empty one.
                 (merged.length !== (liveEnum?.length ?? 0) ||
                   merged.some((v, idx) => v !== liveEnum?.[idx])));
+            // The options this pass brings: in the template's list, not in
+            // the live one. The ONE place that says which states arrive.
+            const added = merged
+              .filter((k) => !(liveEnum ?? []).includes(k))
+              .map((k) => ({
+                key: k,
+                label: mergedOptions?.find((o) => o.key === k)?.label ?? k,
+              }));
             if (changed && sharedKind && live.workspaceId !== workspaceId) {
               forAdmin.push({
                 what: "choices",
@@ -2522,6 +2574,7 @@ export async function reconcileWorkspaceFromDefinition(
               report.properties.enumsUpdated.push({
                 profile: profile.slug,
                 slug: prop.slug,
+                added,
               });
             } else {
               report.properties.skipped.push({

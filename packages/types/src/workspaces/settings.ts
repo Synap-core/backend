@@ -88,6 +88,23 @@ export interface TemplatePackEntry {
   off?: TemplatePackOff | TemplatePackOffUnreadable;
   /** An apply of it began and has not finished: accepted again, it does. */
   started?: true;
+  /** What its last apply could not add. Absent = nothing was refused. */
+  notAdded?: TemplatePackNotAdded;
+}
+
+export interface TemplatePackNotAdded {
+  at: string;
+  /** Who ran that apply: the items were worded for them, and name things. */
+  by: string;
+  items: TemplatePackNotAddedItem[];
+}
+
+export interface TemplatePackNotAddedItem {
+  /** The item's own name; absent when the reason speaks for the whole. */
+  name?: string;
+  why: string;
+  /** It waits on the person (a key, an account): not a fault to retry. */
+  setup?: true;
 }
 
 export interface TemplateState {

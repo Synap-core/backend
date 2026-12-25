@@ -31,7 +31,8 @@ import Link from "next/link";
 import { Alert, Button, addToast } from "@heroui/react";
 import { GitPullRequest } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
@@ -198,7 +199,7 @@ export function GithubAccountView({
           />
         ),
         breadcrumb: [
-          { label: navLabel("sources"), href: navHref("sources") },
+          { label: navWord("sources"), href: navHref("sources") },
           ...(serviceCrumb ? [serviceCrumb] : []),
           { label: row.name },
         ],

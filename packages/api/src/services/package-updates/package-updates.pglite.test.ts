@@ -105,7 +105,11 @@ import { readMarketSource } from "../capabilities/market-source.js";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { applyPackageUpdate, undoPackageUpdate } from "./apply.js";
-import { listPackageUpdateReceipts } from "./receipts.js";
+import {
+  listPackageUpdateReceipts,
+  recordPackageUpdateReceipt,
+} from "./receipts.js";
+import { assertMayDetach, receiptsFor } from "./whose-update.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
@@ -411,7 +415,14 @@ describe("apply, receipt and undo", () => {
     });
     expect(res.status).toBe("applied");
     const receipt = res.status === "applied" ? res.receipt! : null!;
-    expect(receipt).toMatchObject({ source: "person", slug: "facecam-edit" });
+    expect(receipt).toMatchObject({
+      source: "person",
+      slug: "facecam-edit",
+      appliedBy: { id: OWNER },
+    });
+    expect(
+      (await listPackageUpdateReceipts({ slug: "facecam-edit" }))[0]!.appliedBy
+    ).toEqual({ id: OWNER, name: null });
     expect(receipt.changes).toEqual([
       {
         rowKind: "skill",
@@ -463,6 +474,34 @@ describe("apply, receipt and undo", () => {
     expect((await fieldOf("facecam-edit", "body")).state).toBe("yours");
   });
 
+  it("a no to what the catalog alone changed keeps the text, is not asked again, and can be taken back", async () => {
+    const answer = (choice: "mine" | "catalog") =>
+      applyPackageUpdate(person(), {
+        slug: "notes-skill",
+        expectedVersion: "h-2",
+        choices: { [`${UPD}:body`]: choice },
+      });
+    const waits = async () =>
+      (await listPackageUpdates()).updates
+        .filter((u) => u.needs !== "nothing")
+        .map((u) => u.slug);
+    expect(await waits()).toContain("notes-skill");
+    await answer("mine");
+    expect((await skill(UPD)).body).toBe("old notes");
+    expect(await waits()).not.toContain("notes-skill");
+    expect(await fieldOf("notes-skill", "body")).toMatchObject({
+      state: "yours",
+      saidNo: true,
+    });
+    // An edit nobody was asked about is not a no.
+    expect(await fieldOf("notes-skill", "description")).not.toHaveProperty(
+      "saidNo"
+    );
+    await answer("catalog");
+    expect((await skill(UPD)).body).toBe("new notes");
+    expect((await fieldOf("notes-skill", "body")).state).toBe("same");
+  });
+
   it("an agent's apply is a proposal and writes nothing", async () => {
     const res = await applyPackageUpdate(agent(), {
       slug: "facecam-edit",
@@ -498,10 +537,18 @@ describe("apply, receipt and undo", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
-  it("the start-up pass files an automatic receipt, and Undo takes it back", async () => {
+  it("a start writes nothing of it; an operator's own pass lands it with their receipt, and Undo takes it back", async () => {
     await reconcileStandaloneConfigsToTemplates({
       ids: [UPD],
       receipt: { source: "automatic" },
+    });
+    expect((await skill(UPD)).body).toBe("old notes");
+    expect(await listPackageUpdateReceipts({ slug: "notes-skill" })).toEqual(
+      []
+    );
+    await reconcileStandaloneConfigsToTemplates({
+      ids: [UPD],
+      receipt: { source: "person", userId: person().userId as string },
     });
     const row = await skill(UPD);
     expect(row.body).toBe("new notes");
@@ -509,7 +556,7 @@ describe("apply, receipt and undo", () => {
 
     const [receipt] = await listPackageUpdateReceipts({ slug: "notes-skill" });
     expect(receipt).toMatchObject({
-      source: "automatic",
+      source: "person",
       fromVersion: "h-1",
       toVersion: "h-2",
       changes: [
@@ -543,5 +590,235 @@ describe("apply, receipt and undo", () => {
       }
     );
     expect((await skill(UPD)).body).toBe("edited later");
+  });
+});
+
+describe("what is not this person's to update", () => {
+  const OTHER = randomUUID();
+  const THEIRS = randomUUID();
+  const SPACE = randomUUID();
+  const source = (packageSlug: string, baseline: object) => ({
+    packageSlug,
+    packageVersion: "h-1",
+    installedAt: "2026-10-13T00:00:00.000Z",
+    baseline,
+  });
+  const theirSkill = async (slug: string) => {
+    await insertSkill(
+      THEIRS,
+      "Private notes",
+      "old notes",
+      "catalog words",
+      source(slug, { body: "old notes", description: "catalog words" })
+    );
+    await q(`update skills set user_id = $1 where id = $2`, [OTHER, THEIRS]);
+  };
+  const asOwner = { userId: OWNER };
+
+  it("one of somebody else's in the same package: counted, never shown, never written", async () => {
+    await theirSkill("notes-skill");
+    const list = await listPackageUpdates(asOwner);
+    expect(list.waitingForOthers).toBe(1);
+    const plan = await getPackageUpdatePlan("notes-skill", asOwner);
+    expect(plan.rows.map((r) => r.rowId)).toEqual([UPD]);
+    expect(plan.waitingForOthers).toBe(1);
+    expect(JSON.stringify([list, plan])).not.toContain("Private notes");
+
+    const done = await applyPackageUpdate(person(), {
+      slug: "notes-skill",
+      expectedVersion: "h-2",
+      choices: {},
+    });
+    expect(done).toMatchObject({
+      status: "applied",
+      receipt: { slug: "notes-skill" },
+    });
+    expect((await skill(UPD)).body).toBe("new notes");
+    expect((await skill(THEIRS)).body).toBe("old notes");
+  });
+
+  describe("its own person, who is no pod admin", () => {
+    const own = { userId: OTHER, own: true as const };
+    const them = () => ({ ...person(), userId: OTHER }) as Context;
+    const yes = (ctx: Context) =>
+      applyPackageUpdate(
+        ctx,
+        { slug: "notes-skill", expectedVersion: "h-2", choices: {} },
+        own
+      );
+    beforeEach(() => theirSkill("notes-skill"));
+
+    it("reads and accepts the update of theirs on the same page, and of nothing else", async () => {
+      const list = await listPackageUpdates(own);
+      expect(list.updates.map((u) => u.slug)).toEqual(["notes-skill"]);
+      expect(list.installed.map((p) => p.slug)).toEqual(["notes-skill"]);
+      expect(list).toMatchObject({ parts: [], unreadable: [] });
+      expect(list.waitingForOthers).toBeUndefined();
+      const plan = await getPackageUpdatePlan("notes-skill", own);
+      expect(plan.rows.map((r) => r.rowId)).toEqual([THEIRS]);
+      expect(plan.waitingForOthers).toBeUndefined();
+
+      expect((await yes(them())).status).toBe("applied");
+      expect((await skill(THEIRS)).body).toBe("new notes");
+      expect((await skill(UPD)).body).toBe("old notes");
+      expect((await listPackageUpdates(own)).updates).toEqual([]);
+    });
+
+    it.each(["facecam-edit", "hermes"])(
+      "%s, which is not theirs: neither opened nor accepted",
+      async (slug) => {
+        await expect(getPackageUpdatePlan(slug, own)).rejects.toMatchObject({
+          code: "NOT_FOUND",
+        });
+        await expect(
+          applyPackageUpdate(
+            them(),
+            { slug, expectedVersion: "h-2", choices: {} },
+            own
+          )
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      }
+    );
+
+    it("their agent does not accept for them", async () => {
+      await expect(
+        yes({ ...them(), agentUserId: AGENT } as unknown as Context)
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await skill(THEIRS)).body).toBe("old notes");
+    });
+
+    it("their receipt is theirs to read and undo, and shows a pod admin nothing", async () => {
+      const done = await yes(them());
+      if (done.status !== "applied") throw new Error("not applied");
+      const id = done.receipt!.id;
+      expect((await receiptsFor(own)).map((r) => r.id)).toEqual([id]);
+      expect(await receiptsFor(asOwner)).toEqual([]);
+      await undoPackageUpdate(them(), id, own);
+      expect((await skill(THEIRS)).body).toBe("old notes");
+    });
+
+    it("somebody else's receipt is neither read nor undone", async () => {
+      const done = await applyPackageUpdate(person(), {
+        slug: "notes-skill",
+        expectedVersion: "h-2",
+        choices: {},
+      });
+      if (done.status !== "applied") throw new Error("not applied");
+      expect(await receiptsFor(own)).toEqual([]);
+      await expect(
+        undoPackageUpdate(them(), done.receipt!.id, own)
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await receiptsFor(asOwner)).map((r) => r.id)).toEqual([
+        done.receipt!.id,
+      ]);
+    });
+
+    it.each([
+      ["a renderer, for the whole pod", "renderer-bundle", "synap-renderers"],
+      ["an agent program", "agent", AGT],
+      ["an item that is not theirs any more", "skill", UPD],
+    ])(
+      "an admin's yes to %s is not theirs to undo once they are none",
+      async (_what, rowKind, rowId) => {
+        const receipt = await recordPackageUpdateReceipt({
+          slug: "x",
+          kind: rowKind,
+          name: "X",
+          fromVersion: "h-1",
+          toVersion: "h-2",
+          userId: OTHER,
+          source: "person",
+          changes: [
+            {
+              rowKind,
+              rowId,
+              rowName: "X",
+              field: "version",
+              before: "h-1",
+              after: "h-2",
+            },
+          ] as never,
+        });
+        await expect(
+          undoPackageUpdate(them(), receipt!.id, own)
+        ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      }
+    );
+
+    it("their agent does not undo for them", async () => {
+      const done = await yes(them());
+      if (done.status !== "applied") throw new Error("not applied");
+      await expect(
+        undoPackageUpdate(
+          { ...them(), agentUserId: AGENT } as unknown as Context,
+          done.receipt!.id,
+          own
+        )
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await skill(THEIRS)).body).toBe("new notes");
+    });
+
+    it("stops the updates of theirs, and of no other", async () => {
+      await expect(
+        assertMayDetach(own, { kind: "skill", id: THEIRS })
+      ).resolves.toBeUndefined();
+      for (const item of [
+        { kind: "skill", id: UPD },
+        { kind: "agent", id: AGT },
+      ])
+        await expect(assertMayDetach(own, item)).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+    });
+  });
+
+  it("only somebody else's: no update is listed or opened, and its number is told", async () => {
+    h.catalogs["their-skill"] = {
+      ...h.catalogs["notes-skill"],
+      name: "Their skill",
+    };
+    await theirSkill("their-skill");
+    const list = await listPackageUpdates(asOwner);
+    expect(list.updates.map((u) => u.slug)).not.toContain("their-skill");
+    expect(list.installed.map((p) => p.slug)).not.toContain("their-skill");
+    expect(list.waitingForOthers).toBe(1);
+    await expect(
+      getPackageUpdatePlan("their-skill", asOwner)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("an automation in a private space: counted, and an operator's own pass leaves it", async () => {
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'Private digest','old','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active',$4::jsonb)`,
+      [
+        THEIRS,
+        SPACE,
+        OTHER,
+        JSON.stringify({
+          marketSource: source("digest", { description: "old" }),
+        }),
+      ]
+    );
+    h.catalogs.digest = {
+      source: "https://cp.example",
+      version: "h-2",
+      name: "Digest",
+      definition: {
+        automations: [{ name: "Private digest", description: "new" }],
+      },
+    };
+    const list = await listPackageUpdates(asOwner);
+    expect(list.waitingForOthers).toBe(1);
+    expect(JSON.stringify(list)).not.toContain("Private digest");
+
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["digest"],
+      receipt: { source: "person", userId: OWNER },
+    });
+    expect(report.updated).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain("Private digest");
+    const { rows } = await q(`select description from automations`);
+    expect(rows).toEqual([{ description: "old" }]);
+    await q(`delete from automations`);
   });
 });

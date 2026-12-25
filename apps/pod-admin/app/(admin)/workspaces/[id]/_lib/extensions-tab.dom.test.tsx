@@ -116,6 +116,7 @@ const LIVE: SpaceExtension = {
     { slug: "tour", name: "Tour kit", space: { id: "s2", name: "Touring" } },
   ],
   refusal: null,
+  notAdded: null,
 };
 const OFF: SpaceExtension = {
   ...LIVE,
@@ -183,6 +184,51 @@ describe("the tab at rest", () => {
     expect(text()).toContain("12 records and their links stay.");
     expect(text()).toContain("Its rules stay as they are.");
     expect(h.sent).toEqual([]);
+  });
+
+  it("what its install could not add is there at rest: which, why, what to do", async () => {
+    const why = (n: number) => ({ name: `Item ${n}`, why: `Reason ${n}` });
+    mount({
+      ...LIVE,
+      notAdded: {
+        count: 4,
+        items: [
+          why(1),
+          { name: "Mailbox", why: "No account is connected", setup: true },
+          why(3),
+          why(4),
+        ],
+        canRetry: true,
+      },
+    });
+    expect(text()).toContain("4 parts were not added");
+    expect(text()).toContain("Item 1: Reason 1");
+    expect(text()).toContain("Mailbox: No account is connected");
+    expect(text()).toContain(en["notAdded.fix"]);
+    expect(text()).toContain(en["notAdded.setup"]);
+    expect(
+      document.querySelector('a[href="/marketplace/updates/live-shows"]')
+        ?.textContent
+    ).toBe(en["notAdded.door"]);
+    expect(text()).not.toContain("Item 4");
+    await press(button(en["notAdded.all"]));
+    expect(text()).toContain("Item 4: Reason 4");
+  });
+
+  it("another member reads how many, never which; and one the catalog lost still says it", () => {
+    mount({
+      ...LIVE,
+      adds: null,
+      stays: null,
+      refusal: "The template cannot be read.",
+      notAdded: { count: 1, items: null, canRetry: false },
+    });
+    expect(text()).toContain("1 part was not added");
+    expect(text()).toContain(en["notAdded.others"]);
+    expect(text()).toContain(en["notAdded.reinstall"]);
+    expect(
+      document.querySelector('a[href^="/marketplace/updates"]')
+    ).toBeNull();
   });
 
   it("one that is off says since when", () => {

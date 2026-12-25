@@ -31,7 +31,10 @@
  *    with its reason (`fenceCaptureGraphOperations`'s arms).
  *
  * Refused for a fenced key: inline role `facets` (the attach door's shared-role
- * rules do not map here), channel `bindings`, a new space, project or goal.
+ * rules do not map here), channel `bindings`, a new space.
+ * A new project or a goal is a pod-level row: refused for a key LIMITED TO
+ * SPACES, and for any other key checked on its door's own key with no space
+ * (`project.create`, `track.create`).
  * Refused for a key LIMITED TO SPACES (decision 15d8816a): every skill or
  * automation, created or changed, and every new playbook: its instructions,
  * flow or stages run later AS the person, and what they do is not checked
@@ -130,7 +133,9 @@ export class FencedPlanStepError extends TRPCError {
   readonly step: { index: number; op: string; ref: string | null };
   constructor(
     step: { index: number; op: string; ref: string | null },
-    reason: string
+    reason: string,
+    /** Is the key limited to spaces, projects or records? Else its permissions refused the step. */
+    readonly limitedToSpaces: boolean
   ) {
     super({
       code: "FORBIDDEN",
@@ -139,6 +144,10 @@ export class FencedPlanStepError extends TRPCError {
     this.step = step;
   }
 }
+
+/** Does no scope of the grant reach the whole pod? (`spacesOfScopeRows`) */
+const isLimitedToSpaces = (grant: KeyGrant): boolean =>
+  !grant.scopes.some((scope) => spacesOfScopeRows(scope) === "anywhere");
 
 /** The space a stored session lives in; undefined = no such session. */
 async function storedSessionSpace(
@@ -207,8 +216,7 @@ export async function fencedCaptureDefaultSpace(
   grant: KeyGrant | undefined = getRequestGrant()
 ): Promise<string | null> {
   if (!isFencedGrant(grant)) return null;
-  if (!grant!.scopes.some((scope) => spacesOfScopeRows(scope) === "anywhere"))
-    return null;
+  if (isLimitedToSpaces(grant!)) return null;
   return findUserDefaultWorkspaceId(db, userId);
 }
 
@@ -226,9 +234,11 @@ export async function fencedCaptureDefaultSpace(
  * outside the key's grant, is refused AT FILING with its position and the
  * `permission` failure class (`FencedPlanStepError`); nothing is filed.
  *
- * Outside every space, so refused for such a key: a new space, a new project
+ * Outside every space, so refused for a key limited to spaces: a new project
  * or a goal (pod-level rows) and a step naming one (an existing project the
- * call files into is checked as where the row is created, as before), a skill / rule for the whole
+ * call files into is checked as where the row is created, as before). A key
+ * with no such limit files them when its grant holds the scope. Refused for
+ * every fenced key: a new space, a skill / rule for the whole
  * pod or for a person, a kind read in every space (`entityScope: "pod"`), a
  * renderer bound for the whole pod, inline role facets, and a rule update.
  * Rows a step names by id (sessions, records, kinds, views) are checked
@@ -242,11 +252,18 @@ export async function fenceCaptureGraphOperations(
 ): Promise<void> {
   if (!isFencedGrant(grant)) return;
   const { workspaceId } = input;
+  const limited = isLimitedToSpaces(grant!);
+  /** The key, by the limit it really has. */
+  const aKey = limited
+    ? "A key limited to spaces"
+    : "A key without full access";
   if (input.bindingCount > 0)
-    refuse("A key limited to spaces cannot bind channels through a capture.");
+    refuse(`${aKey} cannot bind channels through a capture.`);
   if (!workspaceId)
     refuse(
-      "A key limited to spaces captures into one of its spaces: name the workspaceId."
+      limited
+        ? "A key limited to spaces captures into one of its spaces: name the workspaceId."
+        : `${aKey} captures into a space: name the workspaceId.`
     );
   const space = workspaceId!;
 
@@ -291,15 +308,18 @@ export async function fenceCaptureGraphOperations(
       ref: "ref" in op && typeof op.ref === "string" ? op.ref : null,
     };
     const fail = (reason: string): never => {
-      throw new FencedPlanStepError(step, reason);
+      throw new FencedPlanStepError(step, reason, limited);
     };
     const outside = (what: string): never =>
       fail(
-        `${what} is outside the spaces this key may write in, so a key limited to spaces cannot file it.`
+        limited
+          ? `${what} is outside the spaces this key may write in, so a key limited to spaces cannot file it.`
+          : `${what} is not inside one space, so a key without full access cannot file it in a plan.`
       );
-    // The gate's rung 0 on every door the step performs, in `where`.
+    // The gate's rung 0 on every door the step performs, in `where` (null =
+    // a pod-level row, which only a scope with no space limit permits).
     const check = async (
-      where: string,
+      where: string | null,
       data: Record<string, unknown> = {},
       extra: { projectId?: string | null } = {}
     ): Promise<void> => {
@@ -356,14 +376,17 @@ export async function fenceCaptureGraphOperations(
           )
         );
     };
-    // A NEW project or a goal is pod-level, outside every space. An existing
-    // project (the call-level pin) is checked as where the row is created.
+    // A NEW project or a goal is pod-level, outside every space: a key limited
+    // to spaces names none. For any other key the step that makes one is
+    // checked on its own, and an existing goal by the preflight (its person
+    // must see it), as on the direct doors. An existing project (the
+    // call-level pin) is checked as where the row is created.
     const noNewProjectOrGoal = (o: {
       projectRef?: string;
       trackRef?: string;
       trackId?: string;
     }): void => {
-      if (o.projectRef || o.trackRef || o.trackId)
+      if (limited && (o.projectRef || o.trackRef || o.trackId))
         outside("A new project or a goal");
     };
     // Where a config step lands: its own space, else the graph's (pinned).
@@ -377,7 +400,7 @@ export async function fenceCaptureGraphOperations(
       case "create_entity": {
         if (op.facets?.length)
           fail(
-            "A key limited to spaces cannot add roles through a capture. Add them with POST /entities/:id/facets."
+            `${aKey} cannot add roles through a capture. Add them with POST /entities/:id/facets.`
           );
         noNewProjectOrGoal(op);
         if (op.existingEntityId) {
@@ -396,9 +419,7 @@ export async function fenceCaptureGraphOperations(
         // A link joins records of THIS graph only: a real record named as an
         // end would bypass the per-record check.
         if (!recordRefs.has(op.sourceRef) || !recordRefs.has(op.targetRef))
-          fail(
-            "A key limited to spaces links records of its own capture only."
-          );
+          fail(`${aKey} links records of its own capture only.`);
         await check(space);
         break;
       case "update_entity":
@@ -435,7 +456,7 @@ export async function fenceCaptureGraphOperations(
         break;
       case "create_link":
       case "remove_link": {
-        if (op.toTrackId || ("toTrackRef" in op && op.toTrackRef))
+        if (limited && (op.toTrackId || ("toTrackRef" in op && op.toTrackRef)))
           outside("A goal");
         for (const ref of [
           "fromRef" in op ? op.fromRef : undefined,
@@ -510,9 +531,7 @@ export async function fenceCaptureGraphOperations(
         if (op.scope !== "workspace")
           outside("A page renderer for the whole pod");
         if (op.target?.id || !op.target?.ref || !configRefs.has(op.target.ref))
-          fail(
-            "A key limited to spaces binds a renderer to a page of its own plan only."
-          );
+          fail(`${aKey} binds a renderer to a page of its own plan only.`);
         await check(pinSpace(op));
         break;
       case "define_kind": {
@@ -543,15 +562,18 @@ export async function fenceCaptureGraphOperations(
         outside("A new space");
         break;
       case "create_project":
+        if (limited) outside("A project or a goal");
+        await recordNamed(op.subjectRef, op.subjectEntityId);
+        await check(null);
+        break;
       case "create_track":
-        outside("A project or a goal");
+        if (limited) outside("A project or a goal");
+        await check(null, {}, { projectId: op.projectId ?? null });
         break;
       default:
         // update_rule, and any arm added later: refused until someone decides
         // where it lands (fail closed, never a silent pass).
-        fail(
-          `A key limited to spaces cannot file a "${op.op}" step in a plan yet.`
-        );
+        fail(`${aKey} cannot file a "${op.op}" step in a plan yet.`);
     }
   }
 }

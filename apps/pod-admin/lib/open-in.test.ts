@@ -63,6 +63,9 @@ describe("openIn — every object opens on a page pod admin serves", () => {
 
 describe("objectDoorExit — the grouped decisions row", () => {
   it("opens Review's set page with its ids, never an object page", () => {
+    expect(objectDoorExit({ kind: "guide-set", id: "a/b" }).href).toBe(
+      "/review?guides=a%2Fb"
+    );
     expect(objectDoorExit({ kind: "decision-set", id: "a,b" }).href).toBe(
       "/review?decisions=a,b"
     );

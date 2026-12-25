@@ -23,7 +23,8 @@ import { Plug } from "lucide-react";
 import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ConnectionExtras } from "../../../_lib/connections/connection-extras";
@@ -58,7 +59,7 @@ export function ConnectionPage({ id }: { id: string }) {
     retry: false,
   });
   const crumbs = (title: string): Crumb[] => [
-    { label: navLabel("sources"), href: navHref("sources") },
+    { label: navWord("sources"), href: navHref("sources") },
     { label: title },
   ];
 
@@ -226,7 +227,7 @@ export function KeyConnection({
             />
           ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],

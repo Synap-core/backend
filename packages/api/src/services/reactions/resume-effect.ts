@@ -30,6 +30,7 @@ import {
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
 import type { LifecycleCategory } from "@synap-core/types/lifecycle";
+import { isPlannedMove } from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
 
 type Executor = Parameters<typeof listHolds>[0];
@@ -99,14 +100,23 @@ export const resumeEffect: TargetedEffect<"resume"> = {
     };
   },
   async apply(write, ctx) {
+    // A resume is a move (its plan writes no `kind`): its target is a thing
+    // a status door moves, never an act's wider target.
+    if (!isPlannedMove(write)) {
+      return {
+        status: "refused" as const,
+        detail: "a resume is a move, not an act",
+      };
+    }
+    const target = write.target;
     let afterCommit: (() => Promise<void>) | null = null;
     const outcome = await db.transaction(async (tx) => {
       // The held thing's own row first (the lock order every pause door
       // takes, as a Wait's resume does, `workers/waits.ts`): under it, the
       // pause read again is the one that stands, and nobody re-pauses the
       // thing between this read and the move.
-      await lockHeldSubject(tx, write.target);
-      const hold = await holdOfTarget(tx, write.target);
+      await lockHeldSubject(tx, target);
+      const hold = await holdOfTarget(tx, target);
       if (
         !hold ||
         hold.transitionId !== write.detail.holdTransitionId ||
@@ -126,7 +136,7 @@ export const resumeEffect: TargetedEffect<"resume"> = {
       if (!done.moved) {
         return {
           status: "moved_meanwhile" as const,
-          detail: `${write.target.subjectType} no longer ${write.expectedFrom}`,
+          detail: `${target.subjectType} no longer ${write.expectedFrom}`,
         };
       }
       afterCommit = done.afterCommit;

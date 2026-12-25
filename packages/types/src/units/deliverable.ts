@@ -83,9 +83,9 @@ export interface DeliverableFacts {
   returnedReason?: string | null;
   /** Declared at birth: produce it if it applies, never owe it. */
   optional?: boolean | null;
-  /** The slot's kind (`criterion` = an escalated grade, never a decision). */
+  /** The slot's kind (`criterion` = a criterion's grade, never a decision). */
   kind?: string | null;
-  /** Set on an escalated criterion's grade slot. */
+  /** Set on a criterion's grade slot. */
   criterionKey?: string | null;
   /** The `decision` entity the person's answer filed (or the ask was opened for). */
   decisionId?: string | null;
@@ -173,16 +173,61 @@ type FloorFacts = Pick<
   | "answer"
 >;
 
+/** The fields {@link isCheckTheAgentKeeps} reads. */
+export interface KeptCheckFacts {
+  kind?: unknown;
+  outputKey?: unknown;
+  askedBy?: unknown;
+}
+
+const isText = (v: unknown): boolean => typeof v === "string" && v !== "";
+
+/**
+ * The old card of a failed check (founder decision 472bad3b, 24 Dec 2026:
+ * "The agent keeps it. No card."). The pod used to file a person-owned
+ * criterion slot once a criterion's automatic checks were spent. None is filed
+ * any more, and one filed before owes nothing itself, whatever `owner` it
+ * carries: its CRITERION is the debt, the agent's to prove or to close over
+ * with a reason. So its card is gone with no write on the slot, and it never
+ * holds a session back from its pull request's merge.
+ *
+ * A grade ADDRESSED to the person is not one: declared up front it names the
+ * output it checks (`outputKey`), and one an agent asked names its asker
+ * (`askedBy`). The old card carries neither.
+ *
+ * The SQL mirror is `checkTheAgentKeepsClause` (`@synap/database`,
+ * `owed-slot-predicate.ts`), held to this by its PGlite parity test.
+ */
+export function isCheckTheAgentKeeps(slot: KeptCheckFacts): boolean {
+  return (
+    slot.kind === CRITERION_SLOT_KIND &&
+    !isText(slot.outputKey) &&
+    !isText(slot.askedBy)
+  );
+}
+
+/** {@link isCheckTheAgentKeeps}, neither graded nor retired: "Not checked". */
+export function isOpenKeptCheck(slot: FloorFacts & KeptCheckFacts): boolean {
+  return (
+    isCheckTheAgentKeeps(slot) &&
+    !isDeliverableDelivered(slot) &&
+    slot.retiredAt == null
+  );
+}
+
 /** Who an outstanding deliverable is owed by. */
 export type DeliverableOwedBy = "you" | "session";
 
 /**
  * Still owed at all — not delivered (done, or decided by the person's
- * answer), not retired, not optional. THE floor: every "owed" reader
+ * answer), not retired, not optional, not a failed check's old card
+ * ({@link isCheckTheAgentKeeps}). THE floor: every "owed" reader
  * (needs-you, tallies, reapers via the SQL mirror, the stage gate via
  * `outcome.ts`'s `required`, the close gate) derives from it.
  */
-export function isDeliverableOutstanding(slot: FloorFacts): boolean {
+export function isDeliverableOutstanding(
+  slot: FloorFacts & KeptCheckFacts
+): boolean {
   // `retiredAt == null`, never `!retiredAt`: the pod's SQL mirror reads
   // `slot->>'retiredAt' IS NULL`, so a stamped-but-empty `""` is RETIRED there.
   // A falsy test here read it as still owed, and the row's TS tally then
@@ -192,7 +237,8 @@ export function isDeliverableOutstanding(slot: FloorFacts): boolean {
   return (
     !isDeliverableDelivered(slot) &&
     slot.retiredAt == null &&
-    slot.optional !== true
+    slot.optional !== true &&
+    !isCheckTheAgentKeeps(slot)
   );
 }
 
@@ -215,7 +261,7 @@ export function isUnfilledOptional(slot: FloorFacts): boolean {
  * construction.
  */
 export function deliverableOwedBy(
-  slot: FloorFacts & Pick<DeliverableFacts, "owner">
+  slot: FloorFacts & Pick<DeliverableFacts, "owner"> & KeptCheckFacts
 ): DeliverableOwedBy | null {
   if (!isDeliverableOutstanding(slot)) return null;
   return slot.owner === "human" ? "you" : "session";
@@ -230,9 +276,8 @@ type GradeFacts = Pick<DeliverableFacts, "kind"> & {
 /**
  * A DECLARED grade slot (work-model W5) that waits on the output its
  * criterion checks: a criterion slot naming that output's key (`outputKey`,
- * stamped only by the door that files a grade declared up front, never by the
- * escalation), and no slot of the same session with that stored `key` has
- * been MADE yet. Until it is made the grade is not the person's move: it is
+ * stamped only by the door that files a grade declared up front), and no slot
+ * of the same session with that stored `key` has been MADE yet. Until it is made the grade is not the person's move: it is
  * not owed, so it neither counts in needs-you nor parks the run.
  *
  * MADE is: delivered (`done`, or decided by the person's answer), CLAIMED by
@@ -406,6 +451,8 @@ export function deliverableUnitInput(
   if (isUnfilledOptional(slot)) {
     return slot.claimedDone ? { pendingDecisions: 1 } : { everStarted: false };
   }
+  // A failed check's old card: not finished, its criterion says where it is.
+  if (isOpenKeptCheck(slot)) return { unreadable: true };
   const owedBy = deliverableOwedBy(slot);
   if (owedBy === null) return { terminal: true };
   if (slot.claimedDone) return { pendingDecisions: 1 };

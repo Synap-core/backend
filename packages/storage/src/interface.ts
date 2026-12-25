@@ -372,3 +372,5 @@ export interface IFileStorage {
     extension?: string
   ): string;
 }
+
+export { keepBoardOriginal } from "./board-original.js";
