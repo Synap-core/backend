@@ -93,6 +93,7 @@ import {
   type InstallConnection,
   type InstallSummary,
 } from "./catalog-model";
+import { GuidesLeftOff } from "./guides-left-off";
 import { en, fr } from "./install-copy";
 import {
   addActionOf,
@@ -614,16 +615,19 @@ function GuidedInstall({
           )}
 
           {step === "ready" && done && (
-            <ReadyStep
-              t={t}
-              pkg={pkg}
-              done={done}
-              spaceId={space?.id ?? null}
-              plan={connectPlan}
-              connect={connect}
-              catalog={catalog}
-              cards={cards}
-            />
+            <>
+              <ReadyStep
+                t={t}
+                pkg={pkg}
+                done={done}
+                spaceId={space?.id ?? null}
+                plan={connectPlan}
+                connect={connect}
+                catalog={catalog}
+                cards={cards}
+              />
+              <GuidesLeftOff guidesOff={done.summary.guidesOff} />
+            </>
           )}
 
           {step === "ready" && done && onDone && (

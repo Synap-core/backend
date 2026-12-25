@@ -112,6 +112,7 @@ import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
 import { DecisionSetPage } from "./decision-set";
+import { GuideSetPage } from "./guide-set";
 import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -152,13 +153,16 @@ function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
 
 /**
  * `?ids=` opens a review set an agent handed over, `?decisions=` a set of
- * decisions; anything else, the queue.
+ * decisions, `?guides=` a package's guides that are off; anything else, the
+ * queue.
  */
 export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   const params = useSearchParams();
   const set = params.get("ids");
   const decisions = params.get("decisions");
   if (decisions !== null) return <DecisionSetPage param={decisions} />;
+  const guides = params.get("guides");
+  if (guides !== null) return <GuideSetPage slug={guides} />;
   return set !== null ? (
     <ReviewSetPage param={set} />
   ) : (

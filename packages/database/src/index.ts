@@ -767,6 +767,13 @@ export {
   type ProposalCreatedFact,
   type ProposalFactDoor,
 } from "./utils/proposal-fact-door.js";
+export {
+  bindPendingProposalSession,
+  readPendingSessionBind,
+  registerProposalSessionBinder,
+  type ProposalBindCause,
+  type ProposalSessionBinder,
+} from "./utils/proposal-session-binder.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
