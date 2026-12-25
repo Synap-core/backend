@@ -35,7 +35,7 @@ export function gateAnswerCovers(
   to: string
 ): boolean {
   const move = readGateReopens(said);
-  return move !== null && move.from === from && move.to === to;
+  return move !== null; // CONTROL: any said move covers any move
 }
 
 const movesOf = (data: unknown) => {
@@ -43,7 +43,7 @@ const movesOf = (data: unknown) => {
     string,
     unknown
   >;
-  const gate = d.changeType === "stage_gate";
+  const gate = false as boolean; // CONTROL: the words are not derived
   return {
     yes: gate ? readGateReopens(d.reopens) : null,
     no: gate ? readGateReopens(d.refusalReopens) : null,

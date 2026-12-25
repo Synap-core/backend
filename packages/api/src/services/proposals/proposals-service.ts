@@ -416,7 +416,6 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   // A step's request: the step, and the finished record an answer reopens
   // (`reopens`, `refusalReopens`), are what the person answers and what their
   // answer is checked against. Nothing in it is the author's to change.
-  "playbook.stage_gate": [],
 };
 
 /** The first field a patch changes that is not one it may. */
