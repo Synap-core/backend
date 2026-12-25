@@ -35,6 +35,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = db as unknown as typeof h.db;
   return { ...actual, db, getDb: async () => db };
 });
+// A start by hand is queued for a worker; this suite plays the worker.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => null }),
+}));
 vi.mock("../../middleware/read-only-guard.js", async () => {
   const { t } = await import("../../init-trpc.js");
   return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
@@ -703,6 +708,30 @@ describe("why it stopped, for the rule's owner", () => {
       expect((await getRun(OWNER, id)).run.errorMessage).toBe(
         "The mailbox refused it"
       );
+    }
+  });
+
+  it("a start by hand keeps who started it, whatever they typed", async () => {
+    for (const triggeredBy of [undefined, OWNER]) {
+      const { runId } = await automationsRouter
+        .createCaller({
+          ...ctxOf(COLLEAGUE),
+          workspaceRole: "editor",
+        } as unknown as Context)
+        .trigger({
+          id: RULE,
+          payload: { ...WEBHOOK, triggeredBy, note: "Dupin" },
+        });
+      const { rows } = await q(
+        `update automation_runs set status = 'failed', error_message = 'Dupin has no address'
+          where id = $1 returning trigger_payload ->> 'triggeredBy' as by, trigger_payload ->> 'type' as type`,
+        [runId]
+      );
+      // The rest is as typed: it does look like a webhook's delivery.
+      expect(rows).toEqual([{ by: COLLEAGUE, type: "webhook" }]);
+      const mine = await getRun(OWNER, runId!);
+      expect(mine.run.errorMessage).toBe(MAY_QUOTE);
+      expect(JSON.stringify(mine)).not.toContain("Dupin");
     }
   });
 
