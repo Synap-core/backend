@@ -115,6 +115,7 @@ import {
   runWithActingAgent,
   runWithGrant,
 } from "@synap/database";
+import { builtInRolesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   moveEntitiesDoor,
   type WorkspaceOpsActor,
@@ -208,6 +209,7 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(builtInRolesDdl());
   await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
     OWNER,
     "owner@x.test",

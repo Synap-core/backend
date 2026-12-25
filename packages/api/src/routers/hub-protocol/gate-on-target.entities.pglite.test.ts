@@ -85,6 +85,7 @@ vi.mock("../../access/key-identity.js", () => ({
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { builtInRolesDdl } from "../../__tests__/pglite-ddl.js";
 import { hubProtocolRouter } from "./index.js";
 
 const USER = "user-w2a";
@@ -176,6 +177,7 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  await h.client!.exec(builtInRolesDdl());
   await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
     USER,
     `${USER}@x`,

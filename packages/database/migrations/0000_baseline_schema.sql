@@ -5891,8 +5891,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_held_as_uniq"
   ON "grant_roles" ("held_as")
   WHERE "held_as" IS NOT NULL AND "archived_at" IS NULL;
 
-INSERT INTO "grant_roles" ("scope", "held_as", "name", "description", "answers")
-SELECT 'people', v.held_as, v.name, v.description, v.answers::jsonb
+INSERT INTO "grant_roles" ("id", "scope", "held_as", "name", "description", "answers")
+SELECT gen_random_uuid(), 'people', v.held_as, v.name, v.description, v.answers::jsonb
 FROM (VALUES
   ('pod:admin', 'Admin', 'Runs the pod.', '{}'),
   ('pod:teammate', 'Teammate', 'Everybody in the pod with no other role there.', '{}'),

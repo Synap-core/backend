@@ -103,6 +103,7 @@ vi.mock("../../access/key-identity.js", () => ({
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { builtInRolesDdl } from "../../__tests__/pglite-ddl.js";
 import { hubProtocolRouter } from "./index.js";
 import { coreRouter } from "../../root.js";
 import { config } from "@synap-core/core";
@@ -197,6 +198,7 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  await h.client!.exec(builtInRolesDdl());
   // The column defaults the derived DDL leaves out, where a control reads them.
   await h.client!.exec(`
     alter table documents alter column content_revision set default 1;

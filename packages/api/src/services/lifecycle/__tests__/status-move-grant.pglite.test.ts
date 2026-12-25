@@ -160,6 +160,7 @@ import {
 } from "@synap/database";
 import { applyAgentPosture } from "@synap/database/agent-governance";
 import type { GrantScope } from "@synap/governance-policy/grants";
+import { builtInRolesDdl } from "../../../__tests__/pglite-ddl.js";
 import { entitiesRouter } from "../../../routers/entities.js";
 import { moveStatus } from "../move-status.js";
 
@@ -345,6 +346,7 @@ beforeAll(async () => {
       }
     }
   }
+  await h.client!.exec(builtInRolesDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]

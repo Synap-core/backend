@@ -149,6 +149,7 @@ import {
   runWithGrant,
 } from "@synap/database";
 import type { GrantScope } from "@synap/governance-policy/grants";
+import { builtInRolesDdl } from "../../../__tests__/pglite-ddl.js";
 import { entitiesRouter as hubEntitiesRouter } from "../../../routers/hub-protocol/entities.js";
 import { createHubProtocolCallerContext } from "../../../routers/hub-protocol/utils.js";
 
@@ -361,6 +362,7 @@ beforeAll(async () => {
       }
     }
   }
+  await h.client!.exec(builtInRolesDdl());
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]
