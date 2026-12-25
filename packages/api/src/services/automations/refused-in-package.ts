@@ -61,13 +61,12 @@ export async function automationsRefusedLines(input: {
       seen.add(`${kind}:${slug}`);
       if (kind === "capability") await capability(slug);
       // The skill comes first, under a name only its own package tells.
-      if (kind === "skill") unsure = true;
       if (kind !== "workspace") continue;
       const template = input.fromSource
         ? null
         : await resolveWorkspaceTemplate(slug).catch(() => null);
       // The copy built into the pod has no version, and may be an older one.
-      if (!template?.version) unsure = true;
+      if (!template && !input.fromSource) unsure = true;
       if (template)
         await brings({
           ...(template.packageDefinition as Pack),
