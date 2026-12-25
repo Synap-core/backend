@@ -405,7 +405,7 @@ export async function answerBesideForNow(
 async function waitingUpdates(): Promise<Wait[]> {
   return withTold(
     (await listSpacePackages()).filter(
-      (p) => isAcceptable(p) && p.latestVersion
+      (p) => p.hasUpdate === true && isAcceptable(p) && p.latestVersion
     )
   );
 }

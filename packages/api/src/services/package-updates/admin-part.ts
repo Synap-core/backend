@@ -64,6 +64,7 @@ const isEmpty = ({ lines, asks }: AdminHalf): boolean =>
 async function halvesNow(slug?: string): Promise<Part[]> {
   const waits = (await listSpacePackages()).filter(
     (p) =>
+      p.hasUpdate === true &&
       isAcceptable(p) &&
       p.latestVersion &&
       p.slug !== BASE_DEFAULTS_SLUG &&

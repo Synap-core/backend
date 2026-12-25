@@ -43,7 +43,6 @@ export function setupLeftBy(
     for (const item of (Array.isArray(value)
       ? value
       : [value]) as Array<AppliedItem | null>) {
-      if (item?.status === "proposed") return [];
       if (item?.status !== "error") continue;
       if (item.needsSetup !== true) return [];
       lines.push(withoutLayer(describeLayerItem(layer, item)));
