@@ -36,6 +36,7 @@ import {
   playbooks,
   projects,
   sessionEvaluations,
+  workspaces,
 } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
 import {
@@ -49,6 +50,7 @@ import { loadProjectSubjects } from "../../utils/project-subject.js";
 import { assertWorkspaceUsable } from "../../trpc.js";
 import { listMemberWorkspaces } from "../../utils/workspace-membership.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { dedicatedSubjectId } from "../playbooks/pinned-subject.js";
 import { playbookRunRefusal } from "../playbooks/playbook-lifecycle.js";
 import { resolvePlaybookRunWriteWorkspace } from "../playbooks/resolve-playbook-name.js";
@@ -113,16 +115,23 @@ export interface CriterionPlaybook {
   runs: { ended: number; checked: number };
 }
 
+export interface MissingPlaybook {
+  name: string;
+  space: string | null;
+  install: string | null;
+}
+
 export interface CriterionPlaybooks {
   criterionKey: string;
   playbooks: CriterionPlaybook[];
   /**
    * What the goal's template names for it and this reader cannot use, by the
    * template's name: no active playbook of that name is one they see.
-   * `space`: where an archived one is that they may read, else `null` (not
-   * installed here, or not theirs to know).
+   * `space`: where an archived one is that they may read. `install`: the space
+   * of the catalog that brings it, when no space of this pod came from it.
+   * Both `null`: not known, or it is here and not theirs to know.
    */
-  missing: Array<{ name: string; space: string | null }>;
+  missing: MissingPlaybook[];
   /**
    * The goal's subject (its project's), for a session started with no
    * playbook. That start is always open to who can read the goal: a session is
@@ -247,9 +256,15 @@ export async function readCriterionPlaybooks(input: {
   const lacking = names.filter((name) => !ofName(name));
   const spaces =
     lacking.length > 0 ? await listMemberWorkspaces(actor.userId) : [];
+  const install = await spacesToInstall(db, lacking);
   const missing = lacking.map((name) => {
     const old = playbookNamed(found, name, home)?.workspaceId;
-    return { name, space: spaces.find((w) => w.id === old)?.name ?? null };
+    const space = spaces.find((w) => w.id === old)?.name ?? null;
+    return {
+      name,
+      space,
+      install: space ? null : (install.get(name) ?? null),
+    };
   });
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
@@ -413,4 +428,35 @@ async function gradedRuns(
     )
     .groupBy(focusSessions.playbookId);
   return new Map(rows.map((r) => [r.playbookId!, r.n]));
+}
+
+/**
+ * Which space of the official catalog brings a playbook this pod does not
+ * have. The pod's catalog copy holds no definition of a space, but the publish
+ * writes each of its playbooks' names among its tags, in lower case. A name of
+ * one word is not looked up (any text gives such a tag), nor is one two spaces
+ * carry, or one whose space is on this pod already: then it is here, and not
+ * this reader's.
+ */
+async function spacesToInstall(
+  db: Db,
+  names: readonly string[]
+): Promise<Map<string, string>> {
+  const asked = names.filter((name) => /\s/.test(name.trim()));
+  if (asked.length === 0) return new Map();
+  const [catalog, installed] = await Promise.all([
+    queryCatalogCache({ kind: "template" }),
+    db.select({ slug: workspaces.packageSlug }).from(workspaces),
+  ]);
+  const here = new Set(installed.map((w) => w.slug));
+  return new Map(
+    asked.flatMap((name): Array<[string, string]> => {
+      const tag = name.trim().toLowerCase();
+      const from = catalog.filter((c) => c.tags?.includes(tag));
+      const [one] = from;
+      return from.length === 1 && !here.has(one!.slug)
+        ? [[name, one!.name]]
+        : [];
+    })
+  );
 }
