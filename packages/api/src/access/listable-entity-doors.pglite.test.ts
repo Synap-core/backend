@@ -802,6 +802,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/proposals/record-gate.ts":
+    "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
     "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",
   "services/capabilities/capability-run-subject.ts": "proposal title",

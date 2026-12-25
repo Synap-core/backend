@@ -153,7 +153,10 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   channelMembers,
   channels,
@@ -325,6 +328,8 @@ beforeAll(async () => {
       channelMembers,
     ] as unknown as PgTable[])
   );
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));

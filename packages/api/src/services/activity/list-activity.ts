@@ -119,6 +119,7 @@ import {
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import type { Lens } from "../../access/context.js";
+import { playbookRunTexts } from "../runs/playbook-run-texts.js";
 import { listedError } from "../runs/run-content.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
@@ -679,7 +680,7 @@ async function readPlaybookRuns<P extends Projection>(
       status: playbookRuns.status,
       flowId: playbookRuns.playbookId,
       flowName: playbooks.name,
-      error: playbookRuns.error,
+      error: playbookRunTexts(viewer).error,
       actorId: playbookRuns.createdBy,
       isAgent,
       // NULL unless the viewer may read the run's session (decision D1).

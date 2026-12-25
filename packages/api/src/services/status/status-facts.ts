@@ -474,6 +474,7 @@ export async function readWaitingOnSourcesFor<K>(
     { listBlockingSlots },
     { proposalOnThingsIn },
     { readHeld },
+    { leaveUnreadableRequestsUnnamed },
   ] = await Promise.all([
     import("../links/dependency-links.js"),
     import("../../routers/proposals/scope-conditions.js"),
@@ -481,6 +482,7 @@ export async function readWaitingOnSourcesFor<K>(
     import("../focus-sessions/owed-outputs.js"),
     import("../focus-sessions/session-subject-where.js"),
     import("../channels/held-sends.js"),
+    import("../proposals/record-gate.js"),
   ]);
   // The asked things, as SQL: which of them each proposal is on.
   const thingIdList = proposalThingIds.length
@@ -619,7 +621,12 @@ export async function readWaitingOnSourcesFor<K>(
   })
     ? readPodOwnerAiAvailability().then((v) => v.availability?.kind ?? null)
     : Promise.resolve(null);
-  const [readable, aiKind] = await Promise.all([readableRead, aiRead]);
+  const [readable, aiKind, named] = await Promise.all([
+    readableRead,
+    aiRead,
+    leaveUnreadableRequestsUnnamed(pending, { userId }),
+  ]);
+  const wordsOf = new Map(named.map((p) => [p.id, p.data]));
 
   const holdOf = new Map(holds.map((h) => [holdKey(h), h]));
   const out = new Map<K, WaitingOnSource[]>();
@@ -680,7 +687,7 @@ export async function readWaitingOnSourcesFor<K>(
           label: buildObjectActionTitle({
             action: p.proposalType,
             objectKind: p.targetType,
-            objectName: extractProposalName(p.data) ?? null,
+            objectName: extractProposalName(wordsOf.get(p.id)) ?? null,
             mood: "imperative",
           }),
         },

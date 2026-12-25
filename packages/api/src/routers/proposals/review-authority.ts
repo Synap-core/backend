@@ -36,6 +36,10 @@ import {
   proposalSessionGate,
 } from "../../services/proposals/session-content-redaction.js";
 import {
+  recordGate,
+  recordOwnerDecides,
+} from "../../services/proposals/record-gate.js";
+import {
   installProposalScope,
   proposalInstallsPackage,
 } from "../../services/capabilities/install-scope.js";
@@ -87,7 +91,16 @@ export type ReviewAuthorityReason =
   | "editor"
   | "not-authorized"
   /** The subject is a session the viewer may not read — see the session rung. */
-  | "session-only";
+  | "session-only"
+  /** The proposal names a record the viewer may not read: the record rung. */
+  | "record-only"
+  /**
+   * A part of the proposal could not be shown to the viewer, and nothing more
+   * is known about it: it says nothing of a record or of an owner.
+   */
+  | "not-shown"
+  /** The viewer owns the record, which this space does not hold: the owner rung. */
+  | "record-owner";
 
 /**
  * Format the reviewer-authority reason from the EXACT inputs `canReviewProposal`
@@ -228,10 +241,29 @@ export type ReviewAuthorityFacts = {
    * are owner-only.
    */
   subjectSessionUnreadable: boolean;
+  /**
+   * It names a record that exists and that the viewer may not read
+   * (`services/proposals/record-gate.ts`), judged for the person or the key
+   * exactly as the session rung is.
+   */
+  recordUnreadable: boolean;
+  /** An approval would apply a part the viewer was not shown, or was not judged. */
+  partNotShown: boolean;
+  /**
+   * The viewer owns the record it is about, the record is neither kept in nor
+   * filed for the proposal's space, and they could make this change themselves
+   * today (`recordOwnerDecidesWhere`).
+   */
+  recordOwnerDecides: boolean;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
 type ReviewedProposal = {
+  /**
+   * Its id: the owner rung reads the stored row by it. Absent (a caller that
+   * does not pass it) means the owner is not admitted: stricter, never wider.
+   */
+  id?: string;
   workspaceId: string | null;
   data: unknown;
   agentUserId?: string | null;
@@ -307,6 +339,9 @@ async function sessionRungAsPerson(
  *      refused before anything else.
  *   1b. session rung — the proposal's session (subject or `session_id`) is
  *       one the viewer may not read.
+ *   1c. record rung — the proposal names a record the viewer may not read.
+ *   1d. record-owner rung, the one that ADMITS: the owner of a record this
+ *       space does not hold, for a change they could make themselves.
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
@@ -350,6 +385,16 @@ export function computeCanReviewApprovalFromFacts(args: {
   // necessary, never sufficient. It only ever NARROWS.
   if (facts.subjectSessionUnreadable) {
     return { allowed: false, reason: "session-only" };
+  }
+
+  // RECORD RUNG: the same sentence for the records a proposal names. A role in
+  // the proposal's space says nothing about a record kept outside it.
+  if (facts.recordUnreadable) {
+    return { allowed: false, reason: "record-only" };
+  }
+  // What an approval applies was shown, or it is not theirs to decide.
+  if (facts.partNotShown) {
+    return { allowed: false, reason: "not-shown" };
   }
 
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
@@ -463,6 +508,12 @@ export function computeCanReviewApprovalFromFacts(args: {
   if (!allowed && facts.viewerIsPodAdmin) {
     return { allowed: true, reason: "admin" };
   }
+  // RECORD-OWNER RUNG: the person whose record it is decides what is asked of
+  // it from a space that does not hold it. Last, so a verdict anybody had
+  // before keeps its reason; never an agent, for either purpose.
+  if (!allowed && facts.recordOwnerDecides && !facts.viewerIsAgent) {
+    return { allowed: true, reason: "record-owner" };
+  }
   const reason = formatReviewAuthorityReason({
     hasWorkspace: true,
     policy: facts.policy,
@@ -498,13 +549,20 @@ async function resolveReviewAuthorityFacts(args: {
       actingAgentUserId
     )
   );
+  const { recordUnreadable, partNotShown, ownerDecides } = await recordFactsFor(
+    [proposal],
+    userId,
+    actingAgentUserId
+  );
+  const recordOwnerDecidesIt = ownerDecides(proposal);
   const proposalData = proposal.data as Record<string, unknown> | null;
   const sourceIdMatches = proposalData?.sourceId === userId;
 
   // The agent-class lookup is needed when it can flip the verdict: always for
   // `approve` (it is the floor), and for `reject` only when an ownership rung
   // could fire at all.
-  const ownerRungReachable = sourceIdMatches || Boolean(proposal.agentUserId);
+  const ownerRungReachable =
+    sourceIdMatches || Boolean(proposal.agentUserId) || recordOwnerDecidesIt;
   const viewerIsAgent =
     (purpose === "approve" && Boolean(actingAgentUserId)) ||
     (purpose === "approve" || ownerRungReachable
@@ -533,6 +591,9 @@ async function resolveReviewAuthorityFacts(args: {
       viewerIsPodAdmin: await isPodAdmin(userId),
       agentCreatedByUserId,
       subjectSessionUnreadable,
+      recordUnreadable: recordUnreadable(proposal),
+      partNotShown: partNotShown(proposal),
+      recordOwnerDecides: recordOwnerDecidesIt,
     };
   }
 
@@ -560,6 +621,46 @@ async function resolveReviewAuthorityFacts(args: {
     viewerIsPodAdmin: await isPodAdmin(userId),
     agentCreatedByUserId,
     subjectSessionUnreadable,
+    recordUnreadable: recordUnreadable(proposal),
+    partNotShown: partNotShown(proposal),
+    recordOwnerDecides: recordOwnerDecidesIt,
+  };
+}
+
+/**
+ * The two record facts for a page of proposals, in a fixed number of reads.
+ * Like the session rung ({@link sessionRungAsPerson}), a person deciding
+ * through a limited key is judged as the person; an agent stays bounded by
+ * its key, and never holds the owner's right.
+ */
+async function recordFactsFor<R extends ReviewedProposal>(
+  rows: readonly R[],
+  userId: string,
+  actingAgentUserId?: string | null
+): Promise<{
+  recordUnreadable: (row: R) => boolean;
+  partNotShown: (row: R) => boolean;
+  ownerDecides: (row: R) => boolean;
+}> {
+  const viaAgent = Boolean(actingAgentUserId || getActingAgentUserId());
+  const read = () => recordGate(rows, userId);
+  const asPerson =
+    !viaAgent &&
+    Boolean(getRequestGrant()) &&
+    !(await isAgentPrincipal(userId));
+  const gate = await (asPerson ? runWithoutGrant(read) : read());
+  const owned = viaAgent
+    ? new Set<string>()
+    : await recordOwnerDecides(
+        rows.flatMap((r) => (r.id && r.workspaceId ? [r.id] : [])),
+        userId
+      );
+  // A row this page never judged is refused, never passed.
+  const judged = new Set(rows);
+  return {
+    recordUnreadable: (row) => gate.undecidable.has(row),
+    partNotShown: (row) => !judged.has(row) || gate.notShown.has(row),
+    ownerDecides: (row) => Boolean(row.id && owned.has(row.id)),
   };
 }
 
@@ -595,6 +696,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   rows: ReadonlyArray<
     Pick<
       ReviewedProposal,
+      | "id"
       | "workspaceId"
       | "agentUserId"
       | "targetType"
@@ -608,6 +710,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   (
     row: Pick<
       ReviewedProposal,
+      | "id"
       | "workspaceId"
       | "agentUserId"
       | "targetType"
@@ -665,6 +768,12 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     ? runWithoutGrant(readSessions)
     : readSessions());
 
+  const recordFacts = await recordFactsFor(
+    rows as readonly ReviewedProposal[],
+    userId,
+    actingAgentUserId
+  );
+
   // These facts serve the APPROVE verdict (`resolveViewerReviewVerdicts`), so
   // an acting agent floors the class exactly as in the mutation resolver.
   const viewerIsAgent = Boolean(actingAgentUserId) || viewerIsAgentPrincipal;
@@ -697,6 +806,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       ? (creatorByAgentId.get(row.agentUserId) ?? null)
       : undefined,
     subjectSessionUnreadable: sessionBlocks(row),
+    recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
+    partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
+    recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
   });
 }
 
@@ -997,6 +1109,12 @@ export function reviewRefusalMessage(
   reason: ReviewAuthorityReason,
   action: string
 ): string {
+  if (reason === "not-shown") {
+    return `This request holds something that cannot be shown to you here, so you cannot ${action} it`;
+  }
+  if (reason === "record-only") {
+    return `This request is about a record you cannot open: its owner, or somebody who may open it, can ${action} it`;
+  }
   return reason === "session-only"
     ? `Only people in this session can ${action} this proposal`
     : `Not authorized to ${action} this proposal`;

@@ -40,6 +40,7 @@ import {
   type Place,
 } from "@synap-core/types/grants";
 import { readUsageForCaller } from "./usage/read-usage.js";
+import { leaveUnreadableRequestsUnnamed } from "./proposals/record-gate.js";
 
 /** A grant's place, and its spaces by name (none for the pod or anywhere). */
 function placedSpaces(
@@ -154,7 +155,10 @@ export async function readKeyDetail(
       .from(proposals)
       .where(eq(proposals.apiKeyId, keyId))
       .orderBy(desc(proposals.createdAt))
-      .limit(KEY_DETAIL_RECENT),
+      .limit(KEY_DETAIL_RECENT)
+      .then((rows) =>
+        leaveUnreadableRequestsUnnamed(rows, { userId: callerUserId })
+      ),
     db
       .select({
         id: sessionRunners.sessionId,
