@@ -47,6 +47,7 @@ import {
 import { resolvePackageNoun } from "@synap-core/types/vocabulary";
 import type { DependencySeedOutcome } from "../../../services/package-dependency-resolver.js";
 import { resolvePreflightComposeTarget } from "../../../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../../../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../../../services/dependency-profiles.js";
 import {
   ProjectResolveError,
@@ -715,12 +716,20 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       targetWorkspaceId: body.targetWorkspaceId,
     });
-    const report = await preflightWorkspaceFromDefinition({
+    const checked = await preflightWorkspaceFromDefinition({
       definition: body as unknown as WorkspaceDefinitionInput,
       userId,
       composeTarget,
       dependencyProfiles: await resolveDependencyProfiles(body),
     });
+    const refused = await automationsRefusedLines({
+      definition: body,
+      userId,
+      workspaceId: composeTarget?.workspaceId,
+    });
+    const report = refused.length
+      ? { ...checked, notAdded: [...(checked.notAdded ?? []), ...refused] }
+      : checked;
     // What an apply would DO — the same lookup and plan `/apply` runs
     // (`previewTemplateApply`), with no lock and no write.
     const packageSlug = body._meta?.slug?.trim() || undefined;

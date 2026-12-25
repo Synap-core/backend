@@ -450,7 +450,7 @@ function flowVerbIds(flow: { nodes?: unknown[] } | undefined): string[] {
 }
 
 /** The verbs a capability definition installs (its skills' names). */
-function definitionVerbNames(def: object): string[] {
+export function definitionVerbNames(def: object): string[] {
   const skills = (def as { skills?: unknown }).skills;
   if (!Array.isArray(skills)) return [];
   return skills.flatMap((s) => {

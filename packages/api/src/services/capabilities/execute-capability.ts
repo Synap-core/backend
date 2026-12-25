@@ -1815,8 +1815,7 @@ async function runDirectWriteVerbOnce(opts: {
         .update(capabilityRunReceipts)
         .set({
           status: "completed",
-          result:
-            storable({ verbId: opts.verbId, runResult: ran.result }) ?? null,
+          result: withoutGuidesTold(ran.result) ?? null,
           completedAt: new Date(),
         })
         .where(eq(capabilityRunReceipts.id, claimId));
@@ -1888,12 +1887,6 @@ export function slimMirrorRunSummary(runResult: unknown): {
   return { itemCount: null, bytes };
 }
 
-/** What a run's result may leave behind: an install's, without its guides. */
-const storable = (run: { verbId: string | null; runResult: unknown }) =>
-  run.verbId === "market.install"
-    ? withoutGuidesTold(run.runResult)
-    : run.runResult;
-
 /**
  * Make a DIRECT capability run observable — the SAME two side-effects the
  * `capability.run` approve-executor performs (emit + recall deposit), so the
@@ -1932,7 +1925,8 @@ async function recordDirectCapabilityRun(given: {
   outcome?: "error";
   error?: string;
 }): Promise<void> {
-  const opts = { ...given, runResult: storable(given) };
+  // Whatever named the run: one started by its skill's id carries no verb.
+  const opts = { ...given, runResult: withoutGuidesTold(given.runResult) };
   const label = opts.verbId ?? opts.skillId;
   const meter = meterCapabilityRun(opts.metered.metadata, {
     result: opts.runResult,

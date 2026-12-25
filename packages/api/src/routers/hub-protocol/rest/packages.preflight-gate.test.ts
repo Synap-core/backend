@@ -39,6 +39,10 @@ vi.mock("../../../services/template-apply-finisher.js", () => ({
   })),
 }));
 
+const refused = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock("../../../services/automations/refused-in-package.js", () => ({
+  automationsRefusedLines: async () => refused.lines,
+}));
 vi.mock("../../../services/preflight-compose-target.js", () => ({
   resolvePreflightComposeTarget: (...a: unknown[]) => mockComposeTarget(...a),
 }));
@@ -358,6 +362,17 @@ describe("POST /packages/{preflight,apply} — a body the schema refuses", () =>
     const res = await post("/packages/preflight", contentOsLike(5000));
     expect(res.status).not.toBe(400);
     expect(mockPreflight).toHaveBeenCalledTimes(1);
+  });
+
+  it("/packages/preflight: lists the automations the install will refuse", async () => {
+    mockComposeTarget.mockResolvedValue(undefined);
+    mockPreflight.mockResolvedValue(okReport);
+    refused.lines = ['Automation "Chase" will not be added: why'];
+    const res = await post("/packages/preflight", contentOsLike(10));
+    refused.lines = [];
+    expect(await res.json()).toMatchObject({
+      notAdded: ['Automation "Chase" will not be added: why'],
+    });
   });
 
   it("an unreadable JSON body is a 400, not a 500", async () => {

@@ -114,6 +114,7 @@ import {
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
+import { automationsRefusedLines } from "../services/automations/refused-in-package.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import {
   planPackInstall,
@@ -1133,21 +1134,29 @@ export const marketplaceRouter = router({
         for (const f of planned.failures) {
           blockers.push(`${f.kind} "${f.slug}": ${f.reason}`);
         }
+        const composeTarget = await resolvePreflightComposeTarget({
+          definition: definition as {
+            dependencies?: Array<{
+              slug: string;
+              kind?: string;
+              relation?: string;
+            }>;
+          },
+          userId: ctx.userId,
+          packageSlug: provenanceSlug(view.source, input.slug),
+          source: view.source.official ? undefined : view.source.id,
+        });
+        summary.notices.push(
+          ...(await automationsRefusedLines({
+            definition,
+            userId: ctx.userId,
+            workspaceId: composeTarget?.workspaceId,
+          }))
+        );
         report = await preflightWorkspaceFromDefinition({
           definition: definition as unknown as WorkspaceDefinitionInput,
           userId: ctx.userId,
-          composeTarget: await resolvePreflightComposeTarget({
-            definition: definition as {
-              dependencies?: Array<{
-                slug: string;
-                kind?: string;
-                relation?: string;
-              }>;
-            },
-            userId: ctx.userId,
-            packageSlug: provenanceSlug(view.source, input.slug),
-            source: view.source.official ? undefined : view.source.id,
-          }),
+          composeTarget,
           dependencyProfiles: await resolveDependencyProfiles(definition, {
             source: view.source.official ? undefined : view.source.id,
           }),
