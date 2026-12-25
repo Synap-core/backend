@@ -38,6 +38,7 @@ import {
 } from "@synap-core/types/units";
 import { collectPlaybookCriteria, readPlaybookParams } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
 import type {
   CriterionPlaybook,
   CriterionPlaybooks,
@@ -171,6 +172,9 @@ interface Movers {
   spent: boolean;
 }
 
+/** `generate` is one model call: it runs, nobody works it. */
+const runsItself = (s: Startable): boolean => s.row.executor === "generate";
+
 const recordSaid = (r: GoalRecord): string =>
   `${cut(r.title, 40)} (${r.id}${r.ended ? `, ${r.ended}` : ""})`;
 
@@ -202,8 +206,7 @@ function callOf(
     trackId: goalId,
     goalCriterionKeys: criterionKeys,
   };
-  // `generate` is one model call: it runs, nobody works it.
-  const runs = start?.row.executor === "generate";
+  const runs = !!start && runsItself(start);
   if (start) {
     args.templateId = start.playbook.id;
     const subject = subjectOf(start);
@@ -399,7 +402,8 @@ async function openSessionsOf(
     .where(
       and(
         eq(focusSessions.trackId, goalId),
-        eq(focusSessions.userId, userId),
+        // The one session read rule: it carries the calling key's own limits.
+        sessionReadableWhere({ userId }),
         inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])
       )
     )
@@ -565,7 +569,30 @@ async function stepsOf(
   const [first, ...others] = start.slice(0, NEXT_PLAYBOOKS);
   const head = `NEXT MOVE for ${said(lead.c)}, ${standing(lead.c)}:`;
   if (first) saidIds.add(first.playbook.id);
-  const orElse = others.map((s) => named(s, saidIds));
+  // Every open check the goal says a playbook moves: a run carries only what
+  // its start names, and once the playbook had its turn no start names the rest
+  // ("2 invoices are paid" and "none is overdue" are both one bill's work).
+  const keysOf = (s: Startable): string[] => [
+    lead.c.key,
+    ...mayMove
+      .filter(
+        (r) => r !== lead && !r.person && s.playbook.moves.includes(r.c.key)
+      )
+      .map((r) => r.c.key),
+  ];
+  const orElse = others.map((s) => {
+    // The call was written for the first one: what differs here is said, or
+    // this one would carry the first one's checks.
+    const differs = [
+      ...(String(keysOf(s)) === String(keysOf(first!))
+        ? []
+        : [`goalCriterionKeys ${JSON.stringify(keysOf(s))}`]),
+      ...(runsItself(s) === runsItself(first!)
+        ? []
+        : [runsItself(s) ? "launch true" : "no launch"]),
+    ];
+    return `${named(s, saidIds)}${differs.length > 0 ? `, with ${differs.join(", ")}` : ""}`;
+  });
   const later = opts.nextOnly
     ? []
     : open.filter((r) => r !== lead).map(laterLine);
@@ -577,14 +604,6 @@ async function stepsOf(
       ...rest,
     };
   }
-  // Every open check the goal says this playbook moves: a run carries only what
-  // its start names, and once the playbook had its turn no start names the rest
-  // ("2 invoices are paid" and "none is overdue" are both one bill's work).
-  const alsoMoved = mayMove.flatMap((r) =>
-    r !== lead && !r.person && first.playbook.moves.includes(r.c.key)
-      ? [r.c.key]
-      : []
-  );
   const { free = [], left = 0, done = 0, underWay = 0 } = first.records ?? {};
   // The goal's own record is in the call; any other is only listed.
   const exist = first.playbook.subjectId
@@ -613,14 +632,13 @@ async function stepsOf(
       : "";
   // Said, because an AI that adds `launch` leaves a draft nobody works, and
   // one lead done is not the check (measured 25 Dec 2026).
-  const how =
-    first.row.executor === "generate"
-      ? "It runs by itself."
-      : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${records.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
+  const how = runsItself(first)
+    ? "It runs by itself."
+    : `Without \`launch\`: YOU do the work, by the \`method\` its reply gives, then \`complete_session\`.${records.length > 1 ? " One session for each record; do not do them by hand." : ""}`;
   const belongs = records.length > 0 ? ` ${CHECK_BELONGS}` : "";
   return {
     next: `${head} the playbook "${first.playbook.name}"${guess}.${belongs}${count}${howMany} ${how}${orElse.length > 0 ? " If its result is already in the pod, take the next in `orElse`." : ""}${persons.length > 0 ? ` A person's: ${persons.join(", ")}.` : ""} ${START_RULE}`,
-    call: callOf(goal.id, [lead.c.key, ...alsoMoved], first),
+    call: callOf(goal.id, keysOf(first), first),
     ...(records.length > 0 ? { records } : {}),
     ...(orElse.length > 0 ? { orElse } : {}),
     ...rest,

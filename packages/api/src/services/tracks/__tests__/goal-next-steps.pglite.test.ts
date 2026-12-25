@@ -64,6 +64,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
 }));
 
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
@@ -384,6 +385,92 @@ describe("reading an open goal names its next step", () => {
         })
       )
     ).toEqual(["leads-match", "deals-won", "signed"]);
+  });
+
+  it("each other playbook says what its own start changes in the call", async () => {
+    const caption = await playbook("Draft the caption");
+    await q(`update playbooks set executor = 'generate' where id = $1`, [
+      caption,
+    ]);
+    const { nextSteps } = await read(
+      await goal({
+        criteria: CHECKS.slice(1),
+        template: await playbook("Two ways", {
+          scope: "project",
+          metadata: {
+            goal: {
+              workKind: "project",
+              movedBy: {
+                "deals-won": [
+                  "Win a deal",
+                  "Write the positioning",
+                  "Draft the caption",
+                ],
+                "deals-recorded": ["Win a deal"],
+                signed: ["Draft the caption"],
+              },
+            },
+          },
+        }),
+      })
+    );
+    expect(nextSteps?.call?.arguments).toMatchObject({
+      templateId: win,
+      goalCriterionKeys: ["deals-won", "deals-recorded"],
+    });
+    // Neither moves "deals-recorded": its run must not carry it.
+    expect(nextSteps?.orElse).toEqual([
+      `"Write the positioning" (templateId ${positioning}), with goalCriterionKeys ["deals-won"]`,
+      `"Draft the caption" (templateId ${caption}), with goalCriterionKeys ["deals-won","signed"], launch true`,
+    ]);
+  });
+
+  it("a key is told only of the open sessions it may read", async () => {
+    const elsewhere = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Elsewhere', $2)`,
+      [elsewhere, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), elsewhere, OWNER]
+    );
+    const id = await goal();
+    const here = await session(id);
+    const there = await session(id);
+    await q(
+      `update focus_sessions set workspace_id = $2, title = 'Private talk' where id = $1`,
+      [there, elsewhere]
+    );
+    const told = async (
+      permissions: string[],
+      workspaceIds: string[] | null
+    ) => {
+      const grant = {
+        scopes: [
+          { permissions, workspaceIds, projectIds: null, entityIds: null },
+        ],
+        clientId: null,
+      } as KeyGrant;
+      const goalRead = await runWithGrant(grant, () => read(id));
+      // The goal itself is read, so what is missing is missing by the key.
+      expect(goalRead.items).toHaveLength(1);
+      expect(goalRead.nextSteps?.next).toContain("NEXT MOVE");
+      return goalRead;
+    };
+    const goalOnly = ["track.read", "project.read"];
+    const whole = JSON.stringify((await read(id)).nextSteps?.openSessions);
+    expect(whole).toContain(here);
+    expect(whole).toContain("Private talk");
+
+    const goals = await told(goalOnly, null);
+    expect(goals.nextSteps?.openSessions).toBeUndefined();
+    expect(JSON.stringify(goals)).not.toContain("Private talk");
+
+    const oneSpace = await told([...goalOnly, "session.read"], [HOME]);
+    expect(oneSpace.nextSteps?.openSessions).toHaveLength(1);
+    expect(oneSpace.nextSteps?.openSessions?.[0]).toContain(here);
+    expect(JSON.stringify(oneSpace)).not.toContain("Private talk");
   });
 
   it("started for two, one proven: the other stays open and says what is next", async () => {
