@@ -98,7 +98,11 @@ vi.mock("../../decisions/decision-entity-door.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { sessionEvaluationHandlers } from "../../../routers/mcp/handlers/session-evaluation.js";
-import { answerSessionSlot, describeAnswerRefusal } from "../session-answer.js";
+import {
+  answerSessionSlot,
+  describeAnswerRefusal,
+  relaySessionAnswer,
+} from "../session-answer.js";
 import { listOwedSlots } from "../owed-outputs.js";
 import { checkSettledByChoice, personCheckLine } from "../person-check.js";
 
@@ -292,10 +296,32 @@ describe("the person's choice counts for the check that asks for it", () => {
     expect(await grades(changed)).toEqual([]);
   });
 
+  it("never by an answer an agent relays", async () => {
+    const id = await session([ask()]);
+    const out = await relaySessionAnswer({
+      sessionId: id,
+      userId: OWNER,
+      agentUserId: randomUUID(),
+      disposition: "answered",
+      slotLabel: ask().label,
+      quote: "Drop Brumelle",
+      value: { type: "chip", chip: options[0]! },
+    });
+    expect(out.status).toBe("relayed");
+    expect(await grades(id)).toEqual([]);
+  });
+
   it("the card is told, in the check's whole sentence, until it is graded", async () => {
     const id = await session([ask()]);
     const card = async () =>
-      (await listOwedSlots({ userId: OWNER, limit: 100, needsYouLens: true }))
+      (
+        await listOwedSlots({
+          userId: OWNER,
+          scope: { workspaceLens: undefined, projectLens: undefined },
+          limit: 100,
+          needsYouLens: true,
+        })
+      )
         .filter((s) => s.sessionId === id)
         .map((s) => s.confirmsCheck);
     expect(await card()).toEqual([SHOWN]);

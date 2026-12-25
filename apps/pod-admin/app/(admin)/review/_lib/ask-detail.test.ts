@@ -109,6 +109,7 @@ describe("askSlotOf — which needs-you rows are answered here", () => {
       askerId: null,
       askCause: null,
       pendingRelay: null,
+      confirmsCheck: null,
       keptOwedAt: null,
       paramName: null,
     });
