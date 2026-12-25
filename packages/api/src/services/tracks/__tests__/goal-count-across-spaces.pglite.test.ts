@@ -133,8 +133,11 @@ import { loadTrackGoalFacts } from "../goal-content.js";
 import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
-import { notifyReactionEffect } from "../../reactions/notify-effect.js";
-import { registerGoalRecountedNotice } from "../../../notifications/goal-recount-notice.js";
+import {
+  notifyReactionEffect,
+  registerReactionNotice,
+} from "../../reactions/notify-effect.js";
+import { GOALS_REACTION_NOTICES } from "../../reactions/areas/goals.js";
 
 /** Reads A and B. */
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -334,7 +337,8 @@ async function sweep() {
 
 beforeAll(async () => {
   registerReactionEffect(notifyReactionEffect);
-  registerGoalRecountedNotice();
+  for (const n of GOALS_REACTION_NOTICES)
+    registerReactionNotice(n.type, n.build);
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());

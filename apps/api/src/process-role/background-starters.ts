@@ -479,8 +479,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A fact that changes a needs-you row: one projection job (off unless
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
-      // An agent's hand-off to the person, owed by its write: the push.
-      api.registerSessionNeedsYouReactor();
+      // (An agent's hand-off is pushed on a built-in rule now,
+      // `builtin:handed-to-you-is-pushed`: W1 S4.)
       // A refused agent's session is marked blocked; the person's Allow (the
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();
@@ -1007,13 +1007,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         for (const effect of api.REACTION_AREA_EFFECTS) {
           registerReactionEffect(effect);
         }
-        // The words of the notices built-in rules send (R5d): a session that
-        // ENDED with required criteria still unmet is news its owner is told
-        // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
-        // notice re-derives the verdict from `session_evaluations`.
-        api.registerCriteriaUnmetNotice();
-        // A goal's check wrongly counted as met (`builtin:recounted-goal-told`).
-        api.registerGoalRecountedNotice();
+        // The words of the notices built-in rules send (R5d), declared per
+        // area beside its effects.
+        for (const notice of api.REACTION_AREA_NOTICES) {
+          api.registerReactionNotice(notice.type, notice.build);
+        }
         // The relations' declarations (a parent's roll-up, pod default 1)
         // join the one list; and each rule's pause is its row in the rule
         // list (draft = paused), read back here.

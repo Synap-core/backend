@@ -17,10 +17,7 @@ import {
   readRecounted,
   type RecountedLine,
 } from "../services/tracks/goal-recount-mark.js";
-import {
-  registerReactionNotice,
-  type ReactionNoticeBuilder,
-} from "../services/reactions/notify-effect.js";
+import type { ReactionNoticeBuilder } from "../services/reactions/notify-effect.js";
 
 /** Lowercase name first: the producer allowlist scans for it. */
 const notificationType = "track.recounted" as const;
@@ -69,8 +66,3 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
     },
   };
 };
-
-/** Let the built-in rule send it. Called once at boot by apps/api. */
-export function registerGoalRecountedNotice(): void {
-  registerReactionNotice(GOAL_RECOUNTED_NOTIFICATION_TYPE, goalRecountedNotice);
-}
