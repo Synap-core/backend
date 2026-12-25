@@ -1806,6 +1806,45 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     });
   });
 
+  it("the filed slot is anchored on this document, under the heading above the block", async () => {
+    const id = await newDocument();
+    h.agentAutoApply = true;
+    await q(
+      `insert into focus_sessions (id, user_id, status, metadata, expected_outputs)
+       values ($1, $2, 'active', '{}'::jsonb, $3::jsonb)
+       on conflict (id) do update set expected_outputs = excluded.expected_outputs`,
+      [
+        SESSION,
+        USER,
+        JSON.stringify([
+          {
+            key: "which-database",
+            kind: "ask",
+            label: "Which database?",
+            owner: "human",
+          },
+        ]),
+      ]
+    );
+    await asAgent(id, {
+      ops: [{ op: "append", body: `## Database\n\n${DEFINITION}` }],
+    });
+    const { rows } = await q<{ expected_outputs: unknown }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [SESSION]
+    );
+    expect(rows[0]!.expected_outputs).toMatchObject([
+      {
+        anchor: {
+          kind: "document",
+          documentId: id,
+          blockRef: { kind: "heading", text: "Database", occurrence: 0 },
+        },
+        ref: { kind: "document", id },
+      },
+    ]);
+  });
+
   it("a proposal carries the REWRITTEN ops and exactly one slot; the approval adds none", async () => {
     const id = await newDocument();
     const res = await asAgent(id);
