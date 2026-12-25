@@ -7,7 +7,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
 }));
 
 import { resolveDispatch } from "./call-tool.js";
-import { parseToolArgs } from "./define-tool.js";
+import { parseToolArgs, toolUntimed } from "./define-tool.js";
 import { readHarmlessForms } from "./harmless-forms.js";
 import { tools } from "./tools/index.js";
 
@@ -26,6 +26,14 @@ describe("harmless input forms", () => {
     expect(
       args("synap_start_session", { ...given, launch: "yes please" })
     ).toEqual({ refused: true });
+  });
+
+  it("a launch asked for as text is guarded as the launch it is", () => {
+    const at = (launch: unknown) =>
+      toolUntimed("synap_start_session", { templateId: ID, launch });
+    expect(at(true)).not.toBeNull();
+    expect(at("true")).toBe(at(true));
+    expect(at("false")).toBe(at(false));
   });
 
   it("a no sent as text is a no, and an empty text is neither", () => {

@@ -894,7 +894,7 @@ async function unlockToolGroupsForSkill(
   // The working call FIRST, filled in: a client does not list these tools, so
   // a call by the tool's own name fails there, before it reaches the pod.
   const how = defs[0]
-    ? ` Never by its own name, run each as ${exampleCall(defs[0])}.`
+    ? ` Never by its own name, run each as ${exampleCall(exampleTool(defs))}.`
     : "";
   if (defs.length > UNLOCK_INLINE_SCHEMA_MAX) {
     // One line each: the description's first sentence, cut at 135 chars.
@@ -926,6 +926,23 @@ async function unlockToolGroupsForSkill(
   return {
     text: `${head}.${how} Each \`tool\` goes through call_tool; its \`arguments\`:\n\n\`\`\`json\n${JSON.stringify(schemas)}\n\`\`\`${more}`,
   };
+}
+
+/**
+ * The tool the example calls: copied as shown, it must change nothing. A read
+ * that needs an input first, else any read, else a tool that is refused while
+ * its required input is not filled in. (`set_workspace_focus` with nothing
+ * CLEARS the focus.)
+ */
+function exampleTool(defs: Tool[]): Tool {
+  const reads = (t: Tool) => t.annotations?.readOnlyHint === true;
+  const asks = (t: Tool) => (t.inputSchema.required ?? []).length > 0;
+  return (
+    defs.find((t) => reads(t) && asks(t)) ??
+    defs.find(reads) ??
+    defs.find(asks) ??
+    defs[0]!
+  );
 }
 
 /** One real `synap_call_tool` call of `tool`: its required inputs, to fill in. */
