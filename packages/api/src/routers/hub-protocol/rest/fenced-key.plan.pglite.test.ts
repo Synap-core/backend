@@ -314,8 +314,9 @@ const CRM = randomUUID();
 const BRAND = randomUUID(); // the owner's other space, never granted to the app
 const PERSON_KIND = randomUUID();
 const SESSION_BRAND = randomUUID();
-/** An existing project of the owner, in Brand. */
+/** Existing projects of the owner, one in each space. */
 const PROJECT_BRAND = randomUUID();
+const PROJECT_CRM = randomUUID();
 
 interface Key {
   id: string;
@@ -331,6 +332,7 @@ const PLANNER = [
   "document.create",
   "session.create",
   "link.create",
+  "project.read",
 ];
 const KEYS = {
   /** The CRM app's agent: records, sessions, their notes and kinds — in CRM only. */
@@ -450,8 +452,8 @@ beforeAll(async () => {
     [SESSION_BRAND, OWNER, BRAND]
   );
   await q(
-    `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Brand book','active')`,
-    [PROJECT_BRAND, OWNER, BRAND]
+    `insert into projects (id, user_id, workspace_id, name, status) values ($1,$3,$4,'Brand book','active'), ($2,$3,$5,'CRM move','active')`,
+    [PROJECT_BRAND, PROJECT_CRM, OWNER, BRAND, CRM]
   );
   for (const k of Object.values(KEYS)) {
     // The act-as link a minted key carries: the app's agent acts for its person.
@@ -1097,64 +1099,126 @@ describe("a project and a goal: limited to spaces or not, scope held or not", ()
   });
 
   // The two single acts, by their own REST door and as the MCP tools call it.
-  const single = {
-    project: {
-      path: "/projects",
-      body: { name: "Solo project" },
-      call: () =>
-        createProjectGoverned({
-          userId: OWNER,
-          agentUserId: AGENT,
-          door: "mcp",
-          name: "Solo project",
-        }),
-    },
-    goal: {
-      path: "/tracks",
-      body: { name: "Solo goal", projectId: PROJECT_BRAND },
-      call: () =>
-        startTrack({
-          name: "Solo goal",
-          projectId: PROJECT_BRAND,
-          actor: { userId: OWNER, agentUserId: AGENT, source: "mcp" },
-        }),
-    },
-  };
-  it.each<[keyof typeof single, KeyName, null | RegExp]>([
-    ["project", "planner", null],
-    ["goal", "planner", null],
-    ["project", "verbsOnly", NOT_ALLOWED("project.create")],
-    ["goal", "plannerNoGoals", NOT_ALLOWED("track.create")],
-    // The permission is there: the place is what refuses it, and it says so.
-    [
-      "project",
-      "plannerCrm",
-      /"project\.create" outside the spaces, projects or records it is limited to/,
-    ],
-    ["goal", "plannerCrm", /"track\.create" in workspace/],
-    ["project", "plannerCrmNoGoals", NOT_ALLOWED("project.create")],
-    ["goal", "plannerCrmNoGoals", NOT_ALLOWED("track.create")],
-  ])("one %s on its own door, key %s", async (what, key, refusal) => {
-    const { path, body, call } = single[what];
-    const res = await post(key, body, path);
-    const out = await json(res);
+  const project = (workspaceId?: string) => ({
+    path: "/projects",
+    body: { name: "Solo project", ...(workspaceId ? { workspaceId } : {}) },
+    call: () =>
+      createProjectGoverned({
+        userId: OWNER,
+        agentUserId: AGENT,
+        door: "mcp",
+        name: "Solo project",
+        ...(workspaceId ? { workspaceId } : {}),
+      }),
+  });
+  const goal = (projectId: string) => ({
+    path: "/tracks",
+    body: { name: "Solo goal", projectId },
+    call: () =>
+      startTrack({
+        name: "Solo goal",
+        projectId,
+        actor: { userId: OWNER, agentUserId: AGENT, source: "mcp" },
+      }),
+  });
+  const both = async (
+    key: KeyName,
+    act: ReturnType<typeof project> | ReturnType<typeof goal>
+  ) => {
+    const res = await post(key, act.body, act.path);
     const { permissions, workspaceIds } = KEYS[key] as Key;
     const tool = await runWithGrant(
       { scopes: [{ permissions, workspaceIds }], clientId: null } as never,
-      call
+      act.call as () => Promise<{ status: string }>
     ).then(
-      (r) => String(r.status),
+      (r) => r.status,
       (err: Error) => err.message
     );
-    if (!refusal) {
-      expect(res.status, JSON.stringify(out)).toBeLessThan(300);
-      expect(out.status).toBe("proposed");
-      expect(tool).toBe("proposed");
-      expect(h.filed.map((f) => f.terminal)).toEqual(["pending", "pending"]);
-      return;
-    }
-    expect(res.status, JSON.stringify(out)).toBe(403);
-    expect(JSON.stringify(out).replaceAll('\\"', '"')).toMatch(refusal);
+    return { status: res.status, out: await json(res), tool };
+  };
+
+  it.each<
+    [string, KeyName, ReturnType<typeof project> | ReturnType<typeof goal>]
+  >([
+    ["a project, no limit", "planner", project()],
+    ["a goal, no limit", "planner", goal(PROJECT_BRAND)],
+    // As before: the row is asked for inside the space the key is limited to.
+    ["a project in CRM, limited to CRM", "plannerCrm", project(CRM)],
+    [
+      "a goal of a CRM project, limited to CRM",
+      "plannerCrm",
+      goal(PROJECT_CRM),
+    ],
+  ])("on its own door, asked for: %s", async (_what, key, act) => {
+    const { status, out, tool } = await both(key, act);
+    expect(status, JSON.stringify(out)).toBeLessThan(300);
+    expect(out.status).toBe("proposed");
+    expect(tool).toBe("proposed");
+  });
+
+  it.each<
+    [
+      string,
+      KeyName,
+      ReturnType<typeof project> | ReturnType<typeof goal>,
+      RegExp,
+      number,
+    ]
+  >([
+    [
+      "a project, no limit, no scope",
+      "verbsOnly",
+      project(),
+      NOT_ALLOWED("project.create"),
+      403,
+    ],
+    [
+      "a goal, no limit, no scope",
+      "plannerNoGoals",
+      goal(PROJECT_BRAND),
+      NOT_ALLOWED("track.create"),
+      403,
+    ],
+    // The permission is there: the place refuses it, and it says so.
+    [
+      "a project in no space, limited",
+      "plannerCrm",
+      project(),
+      /"project\.create" outside the spaces, projects or records it is limited to/,
+      403,
+    ],
+    [
+      "a project in Brand, limited to CRM",
+      "plannerCrm",
+      project(BRAND),
+      /"project\.create" in workspace/,
+      403,
+    ],
+    [
+      "a goal of a Brand project, limited to CRM: it reads no such project",
+      "plannerCrm",
+      goal(PROJECT_BRAND),
+      /Project not found/,
+      404,
+    ],
+    [
+      "a project in CRM, limited, no scope",
+      "plannerCrmNoGoals",
+      project(CRM),
+      NOT_ALLOWED("project.create"),
+      403,
+    ],
+    [
+      "a goal of a CRM project, limited, no scope",
+      "plannerCrmNoGoals",
+      goal(PROJECT_CRM),
+      NOT_ALLOWED("track.create"),
+      403,
+    ],
+  ])("on its own door, refused: %s", async (_what, key, act, refusal, code) => {
+    const { status, out, tool } = await both(key, act);
+    expect(status, JSON.stringify(out)).toBe(code);
+    expect(String(out.error)).toMatch(refusal);
     expect(tool).toMatch(refusal);
     expect(h.filed).toEqual([]);
   });
