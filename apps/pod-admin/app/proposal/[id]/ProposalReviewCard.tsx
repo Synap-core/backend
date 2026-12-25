@@ -160,6 +160,7 @@ import {
   type DecisionMode,
 } from "../../_lib/request/decision-bar";
 import { DisclosedMark } from "../../_lib/request/disclosed-mark";
+import { CannotDecide, cannotDecide } from "../../_lib/request/cannot-decide";
 import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
 import { ChangeLine } from "../../_lib/object/proposed/change-line";
 import {
@@ -1160,15 +1161,20 @@ export function ProposalReviewBody({
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);
+  /* Not this reader's to decide (the pod's verdict): one sentence where the
+     verbs would be, and no choice, edit or hand-over that only a decision
+     sends. */
+  const notTheirs = cannotDecide(p);
   /* On the object's page, a request that still needs a choice only its own
      page offers is decided there (F5): a door, never the verbs. */
   const decidesHere =
-    place === "request" ||
-    decidesOnObject({
-      mode: mode.kind,
-      toolRun: toolRun !== null,
-      stoppedOnTwins: stoppedOnTwins(run),
-    });
+    !notTheirs &&
+    (place === "request" ||
+      decidesOnObject({
+        mode: mode.kind,
+        toolRun: toolRun !== null,
+        stoppedOnTwins: stoppedOnTwins(run),
+      }));
   /* A vault import waiting on its own page is reviewed in the order of the
      act (decision 99b638b1): its projects, then its views, then its records,
      one step at a time, ONE filled button each ("Next", then the bar's
@@ -1854,7 +1860,7 @@ export function ProposalReviewBody({
 
   /* What it needs from you (B5): the hand-over, before the verbs that wait
      on it. A failed approval hands over in its own card. */
-  const setupHandOver = status === "pending" && setupBlock !== null && (
+  const setupHandOver = status === "pending" && setupBlock !== null && !notTheirs && (
     <SetupHandOver
       proposalId={p.id}
       expectedRevision={renderedRevision(p) ?? 0}
@@ -1910,6 +1916,8 @@ export function ProposalReviewBody({
             <ApplyingNow run={run} />
             {afterDecision}
           </>
+        ) : notTheirs && actionable ? (
+          <CannotDecide request={p} />
         ) : verbsInFailedCard ? null : actionable ? (
           <>
             {/* A failed READ of progress is said, never read as
@@ -2157,6 +2165,7 @@ export function ProposalReviewBody({
           !flat &&
           !verbsInFailedCard &&
           !vaultBefore &&
+          !notTheirs &&
           !blindChange ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
@@ -2287,6 +2296,7 @@ export function ProposalReviewBody({
                 data={p.data}
                 graph={reviewGraph}
                 handling={failureHandling}
+                notTheirs={notTheirs}
               />
             )}
           </>

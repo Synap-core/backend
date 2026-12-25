@@ -1,0 +1,97 @@
+"use client";
+
+/**
+ * Why this person may not decide a request, said where its buttons would be
+ * (the bar, a failed approval, a process step's gate, a list row held out of
+ * Approve all, the toast that offers Resume). ONE wording: {@link whyNotDecide}.
+ *
+ * The verdict and its reason are the pod's (`viewerCanReview`,
+ * `viewerCanReviewReason`: the ladder the approve door runs). For a person,
+ * Reject runs the same ladder, so one verdict stands for both verbs.
+ *
+ * It says who can decide only when that is true for certain: the pod named
+ * the role, and the person's own list of spaces names the space. A reason it
+ * does not know, or a space it cannot name, reads the neutral sentence, never
+ * a guess, and never a person's name.
+ */
+import { trpc } from "../../../lib/trpc";
+import { useT } from "../../../lib/i18n/locale-provider";
+import type { TFunction } from "@synap-core/types/i18n";
+import { REQUEST_CATALOGS, type en } from "./copy";
+
+/** What the sentence reads of a request, as `proposals.get` / `list` send it. */
+export interface UndecidableRequest {
+  viewerCanReview?: boolean | null;
+  viewerCanReviewReason?: string | null;
+  workspaceId?: string | null;
+  proposalType?: string | null;
+  targetType?: string | null;
+}
+
+/**
+ * The pod said no. An absent verdict is not a no: the buttons stay, and the
+ * pod answers.
+ */
+export function cannotDecide(p: {
+  viewerCanReview?: boolean | null;
+}): boolean {
+  return p.viewerCanReview === false;
+}
+
+/**
+ * Requests that may land on the whole pod whatever space they name (an
+ * install, a template, a catalog addition): the pod says "requires admin" for
+ * them too, but an admin of that space may be refused. Mirrors what the
+ * install rung reads (`proposalInstallsPackage`), wider, so it never says
+ * "an admin of <space>" of one that a pod admin alone decides.
+ */
+function mayLandPodWide(p: UndecidableRequest): boolean {
+  return (
+    p.proposalType === "capability.install" ||
+    p.targetType === "workspace" ||
+    p.targetType === "installation" ||
+    p.targetType === "capability"
+  );
+}
+
+export function whyNotDecide(
+  p: UndecidableRequest,
+  spaceName: string | null,
+  t: TFunction<typeof en>
+): string {
+  const reason = p.viewerCanReviewReason ?? "";
+  if (reason === "session-only") return t("cannotDecide.session");
+  if (spaceName && !mayLandPodWide(p)) {
+    if (reason === "not-authorized: requires admin")
+      return t("cannotDecide.admin", { space: spaceName });
+    if (reason === "not-authorized: requires editor")
+      return t("cannotDecide.editor", { space: spaceName });
+  }
+  return t("cannotDecide.unknown");
+}
+
+/** The sentence as text, for a row's note. Mounted only for a refused request. */
+export function CannotDecideText({ request }: { request: UndecidableRequest }) {
+  const t = useT(REQUEST_CATALOGS);
+  // The person's own spaces: a space they do not hold is never named.
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: Boolean(request.workspaceId),
+  });
+  const space = request.workspaceId
+    ? spaces.data?.find((s) => s.id === request.workspaceId)
+    : undefined;
+  return <>{whyNotDecide(request, space?.name ?? null, t)}</>;
+}
+
+/** The sentence in place of the buttons. */
+export function CannotDecide({ request }: { request: UndecidableRequest }) {
+  return (
+    <p
+      data-cannot-decide=""
+      className="text-[13px] leading-relaxed text-foreground/80"
+    >
+      <CannotDecideText request={request} />
+    </p>
+  );
+}

@@ -994,7 +994,13 @@ export function ProposedChangesSection({
               <ProposedRow
                 key={row.id}
                 proposal={row}
-                note={t(`sweep.hold.${reason}`)}
+                note={
+                  reason === "undecidable" && cannotDecide(row) ? (
+                    <CannotDecideText request={row} />
+                  ) : (
+                    t(`sweep.hold.${reason}`)
+                  )
+                }
               />
             ))}
           </ul>
@@ -1024,7 +1030,7 @@ function ProposedRow({
 }: {
   proposal: ListedProposal;
   /** Why it is not in Approve all. */
-  note?: string;
+  note?: ReactNode;
 }) {
   const viewerUserId = useViewerId();
   const payload = p.request?.data ?? p.data;
@@ -1058,10 +1064,10 @@ function ProposedRow({
             kindLabel(kind),
             proposalRequester(p, { viewerUserId }),
             formatRelative(p.createdAt, { empty: "" }),
-            note,
           ]
             .filter(Boolean)
             .join(" · ")}
+          {note && <span data-row-note=""> · {note}</span>}
         </span>
       </div>
       {failed && (

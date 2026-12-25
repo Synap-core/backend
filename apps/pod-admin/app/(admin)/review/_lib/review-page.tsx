@@ -223,6 +223,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         targetProfileSlug: (p as { targetProfileSlug?: string | null })
           .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
+        viewerCanReviewReason: p.viewerCanReviewReason,
+        workspaceId: p.workspaceId,
         appName: p.appName,
         agentName: p.agentName,
         authorName: p.authorName,

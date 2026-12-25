@@ -33,6 +33,9 @@ import {
 } from "../receipt/decision-receipt";
 import { showReceipt } from "../receipt/decision-receipt-toast";
 import { useApproveProposal } from "../presence/use-approve";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { REQUEST_CATALOGS } from "../request/copy";
+import { CannotDecide, cannotDecide } from "../request/cannot-decide";
 import { approvalProgressT } from "./copy";
 import {
   approvalProgressCopy,
@@ -210,7 +213,7 @@ function showApprovalOutcomeToast(run: ApprovalRun): void {
 }
 
 /** Approve again: the same door, which links what landed and creates the rest. */
-function ResumeButton({
+export function ResumeButton({
   proposalId,
   onStarted,
 }: {
@@ -218,6 +221,10 @@ function ResumeButton({
   onStarted: () => void;
 }) {
   const utils = trpc.useUtils();
+  const t = useT(REQUEST_CATALOGS);
+  // Anyone who opened the request sees this toast: Resume approves it again,
+  // so it is offered only to who may.
+  const request = trpc.proposals.get.useQuery({ proposalId });
   // With the proof of presence when the pod asks for one (W3).
   const approve = useApproveProposal({
     onSuccess: (result) => {
@@ -231,13 +238,31 @@ function ResumeButton({
     },
     onError: (e) => showReceipt(decisionReceipt(decisionFailure("approve", e))),
   });
+  if (request.isError && !request.data)
+    return (
+      <div className="flex flex-col gap-1.5">
+        <span data-verdict-unread="" className="text-[12px]">
+          {t("cannotDecide.unread")}
+        </span>
+        <Button
+          size="sm"
+          variant="flat"
+          className="self-start"
+          onPress={() => void request.refetch()}
+        >
+          {resolveActionLabel("retry")}
+        </Button>
+      </div>
+    );
+  if (request.data && cannotDecide(request.data))
+    return <CannotDecide request={request.data} />;
   return (
     <Button
       size="sm"
       color="primary"
       variant="flat"
       className="self-start"
-      isLoading={approve.isPending}
+      isLoading={approve.isPending || request.isLoading}
       isDisabled={approve.isSuccess}
       onPress={() => approve.mutate({ proposalId })}
     >
