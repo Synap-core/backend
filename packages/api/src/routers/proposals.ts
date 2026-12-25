@@ -232,7 +232,6 @@ import {
   describeRevertTarget,
   revertSkipView,
 } from "../services/proposals/revert-creations.js";
-import { assertMayPutRecordsBack } from "../services/proposals/undo-record-rule.js";
 import {
   mergeMaterializedRecords,
   markOpsReverted,
@@ -3889,8 +3888,6 @@ export const proposalsRouter = router({
           };
         }
 
-        await assertMayPutRecordsBack(opPlan.plan, userId);
-
         const recordSize = (r: CompleteMaterializedRecord) =>
           (r.entityIds?.length ?? 0) +
           (r.relationIds?.length ?? 0) +
@@ -4078,7 +4075,6 @@ export const proposalsRouter = router({
           message: plan.reason,
         });
       }
-      await assertMayPutRecordsBack(plan, userId);
 
       // Build a caller ctx mirroring approve's composite branch. Pod-wide
       // proposals run as owner with no workspace (entities.delete is a

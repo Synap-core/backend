@@ -144,14 +144,3 @@ export function replacesDoNotContactEvidence(
     );
   });
 }
-
-/** Does this write set, change or remove any of the three? */
-export function touchesOptOut(write: {
-  properties?: Record<string, unknown> | null;
-  deleteProperties?: readonly string[] | null;
-}): boolean {
-  return [
-    ...Object.keys(write.properties ?? {}),
-    ...(write.deleteProperties ?? []),
-  ].some((key) => DO_NOT_CONTACT_FIELDS.includes(key));
-}

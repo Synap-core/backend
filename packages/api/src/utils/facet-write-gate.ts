@@ -30,20 +30,22 @@
  */
 
 import { db, getWorkspaceMembership } from "@synap/database";
-import { roleMay } from "./record-actions.js";
-import { getPodAdminRole } from "./workspace-role.js";
+import { isPodAdmin } from "./workspace-role.js";
 
 export async function canWriteFacet(
   facet: { userId: string; workspaceId: string | null },
-  userId: string,
-  action: "role.change" | "role.remove" = "role.change"
+  userId: string
 ): Promise<boolean> {
   if (facet.userId === userId) return true;
 
   if (!facet.workspaceId) {
-    return roleMay(await getPodAdminRole(userId), action, "pod");
+    return await isPodAdmin(userId);
   }
 
   const member = await getWorkspaceMembership(db, facet.workspaceId, userId);
-  return roleMay(member?.role, action, "space");
+  return (
+    member?.role === "owner" ||
+    member?.role === "admin" ||
+    member?.role === "editor"
+  );
 }

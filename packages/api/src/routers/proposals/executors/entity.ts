@@ -69,7 +69,6 @@ import {
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
-import { mayDecideOnRecord } from "../../../utils/record-write-rule.js";
 import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
@@ -717,7 +716,6 @@ export function registerEntityExecutors(): void {
         .select({
           systemData: entities.systemData,
           workspaceId: entities.workspaceId,
-          userId: entities.userId,
         })
         .from(entities)
         .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
@@ -728,8 +726,6 @@ export function registerEntityExecutors(): void {
           message: "Entity no longer exists",
         });
       }
-      // As the direct door: in no space, its owner's or a pod admin's.
-      await mayDecideOnRecord(row, userId, "record.look");
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a

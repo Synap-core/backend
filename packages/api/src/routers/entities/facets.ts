@@ -49,7 +49,6 @@ import {
 } from "../../services/lifecycle/hold-input.js";
 import { moveFactsWithoutMoveMessage } from "@synap-core/types/lifecycle";
 import { canWriteFacet } from "../../utils/facet-write-gate.js";
-import { mayWorkOnRecord } from "../../utils/record-write-rule.js";
 import {
   entityWriteVisibleWhere,
   emitFacetSideEffects,
@@ -117,29 +116,12 @@ export const facetProcs = {
           isNull(entities.deletedAt),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: {
-          id: true,
-          userId: true,
-          workspaceId: true,
-          type: true,
-          title: true,
-        },
+        columns: { id: true, workspaceId: true, type: true, title: true },
       });
       if (!parent) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Entity not found: ${input.entityId}`,
-        });
-      }
-      // In no space, no role decides: its owner, or an editor of its project.
-      if (
-        parent.workspaceId === null &&
-        !(await mayWorkOnRecord(parent, ctx.userId, "role.add"))
-      ) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only the person this record belongs to, or somebody who may edit a project it is filed in, can add a role to it. Nothing was changed.",
         });
       }
 
@@ -567,7 +549,7 @@ export const facetProcs = {
       const existing = await facetRepo.getById(input.facetId);
       if (
         !existing ||
-        !(await canWriteFacet(existing, ctx.userId, "role.change")) ||
+        !(await canWriteFacet(existing, ctx.userId)) ||
         !(await roleRowInKeyReach(existing.id))
       ) {
         throw new TRPCError({
@@ -834,7 +816,7 @@ export const facetProcs = {
       const existing = await facetRepo.getById(input.facetId);
       if (
         !existing ||
-        !(await canWriteFacet(existing, ctx.userId, "role.remove")) ||
+        !(await canWriteFacet(existing, ctx.userId)) ||
         !(await roleRowInKeyReach(existing.id))
       ) {
         throw new TRPCError({
