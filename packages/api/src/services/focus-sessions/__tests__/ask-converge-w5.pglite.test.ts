@@ -1021,7 +1021,7 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     expect(slot.ask).toBeUndefined();
   });
 
-  it("a slotless question files nothing", async () => {
+  it("a slotless question files its OWN ask, never on the declared slot", async () => {
     const { sessionId, channelId } = await seed([AGENT_SLOT]);
     const plain = await postChannelMessage({
       channelId,
@@ -1032,8 +1032,12 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       userId: OWNER,
       agentUserId: IS_AGENT,
     });
-    expect(plain.slot).toBeUndefined();
+    expect(plain.slot).toMatchObject({ status: "blocked", sessionId });
     expect((await slotOf(sessionId, "Region")).owner).toBeUndefined();
+    expect(await slotOf(sessionId, "Any preference?")).toMatchObject({
+      kind: "ask",
+      owner: "human",
+    });
   });
 
   /**

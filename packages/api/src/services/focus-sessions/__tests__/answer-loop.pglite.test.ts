@@ -371,6 +371,24 @@ async function hubReply(
   return ((await res.json()) as { messageId: string }).messageId;
 }
 
+/**
+ * A slotless question stored BEFORE every question became an ask (D2): no door
+ * writes one now, and the open ones keep their path until they are answered.
+ */
+async function legacyQuestion(
+  channelId: string,
+  content: string,
+  agent: string
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into messages (id, channel_id, user_id, role, content, author_type, routed_teammate_id, routed_source, hash, metadata, timestamp)
+     values ($1, $2, $3, 'assistant', $4, 'ai_agent', $5, 'direct', 'h', '{"roomPost":{"kind":"question"}}'::jsonb, now())`,
+    [id, channelId, OWNER, content, agent]
+  );
+  return id;
+}
+
 const answeredEvents = () =>
   h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE);
 /** The reactor hops for THIS event (other doors emit their own side effects). */
@@ -810,18 +828,7 @@ describe("the answer loop", () => {
 
   it("a slotless question: the reply is marked on the question and wakes the asker, no slot event", async () => {
     const { sessionId, channelId } = await seed();
-    const res = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    const qid = ((await res.json()) as { messageId: string }).messageId;
+    const qid = await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     const rid = await hubReply(channelId, "yes");
     expect(
       ((await metaOf(qid))!.roomPost as { answer: unknown }).answer
@@ -1751,18 +1758,7 @@ describe("the answer loop", () => {
     const qid = await hubQuestion(channelId, IS_AGENT);
     const rid = await hubReply(channelId, "EU");
     // A slotless question answered afterwards.
-    const res2 = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    const q2 = ((await res2.json()) as { messageId: string }).messageId;
+    const q2 = await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     await new Promise((r) => setTimeout(r, 5));
     const rid2 = await hubReply(channelId, "yes");
 
@@ -1843,18 +1839,7 @@ describe("the answer loop", () => {
     await hubQuestion(channelId, IS_AGENT);
     const rid = await hubReply(channelId, "EU");
     // A slotless room question answered BEFORE the wait: not unread (no cursor).
-    const res2 = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    expect(res2.status).toBeLessThan(300);
+    await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     await new Promise((r) => setTimeout(r, 5));
     await hubReply(channelId, "yes");
 
