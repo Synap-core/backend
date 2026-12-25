@@ -191,6 +191,7 @@ import {
   projectTemplateIntent,
   readStoredIntent,
 } from "./workspace-intent.js";
+import { declaredLifecycleProfilesStatement } from "../services/lifecycle/project-lifecycle-columns.js";
 import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
@@ -1674,10 +1675,21 @@ export async function reconcileWorkspaceFromDefinition(
         intentSlugs(before, after),
         workspaceId
       );
+      const read = (await dbConn.execute(
+        declaredLifecycleProfilesStatement()
+      )) as unknown as
+        Array<{ profile_id: string }> | { rows: Array<{ profile_id: string }> };
+      const withPath = new Set(
+        (Array.isArray(read) ? read : read.rows).map((r) => r.profile_id)
+      );
       lines = intentChangeLines(
         before,
         after,
-        (slug) => types.get(slug)?.displayName || kindName(slug)
+        (slug) => types.get(slug)?.displayName || kindName(slug),
+        (slug) => {
+          const type = types.get(slug);
+          return type?.profileKind === "kind" && withPath.has(type.id);
+        }
       );
     } else {
       const to = Array.isArray(value)

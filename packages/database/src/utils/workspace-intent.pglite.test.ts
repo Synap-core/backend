@@ -336,25 +336,63 @@ describe("settings.intent — projected by the create and reconcile writers", ()
   });
 
   it("(6) an update says the new main item in words, by the person's own type names", async () => {
-    const definition = (primary: string, helper?: string) => ({
+    // `six_note` has no path and `six_hat` is a role: a project's summary never
+    // counted them. `six_issue` has one, and the space did not list it.
+    const type = (slug: string, displayName: string, path: boolean) => ({
+      slug,
+      displayName,
+      entityScope: "workspace",
+      ...(slug === "six_hat" ? { profileKind: "role" } : {}),
+      properties: path
+        ? [
+            {
+              slug: `${slug}_state`,
+              label: "State",
+              valueType: "string",
+              enumValues: ["open", "done"],
+            },
+          ]
+        : [],
+      ...(path
+        ? {
+            lifecycle: {
+              property: `${slug}_state`,
+              options: [
+                { key: "open", category: "open" },
+                { key: "done", category: "done" },
+              ],
+            },
+          }
+        : {}),
+    });
+    const definition = (
+      primary: string,
+      produces: string[],
+      helpers: string[] = []
+    ) => ({
       workspaceName: "Shop floor",
-      profiles: ["six_app", "six_feature"].map((slug) => ({
-        slug,
-        displayName: slug === "six_app" ? "App" : "Feature",
-        entityScope: "workspace",
-        properties: [],
-      })),
+      profiles: [
+        type("six_app", "App", true),
+        type("six_feature", "Feature", true),
+        type("six_note", "Note", false),
+        type("six_issue", "Issue", true),
+        type("six_hat", "Hat", true),
+      ],
       intent: {
         label: "Product",
         primary,
-        produces: ["six_app", "six_feature"].map((profile) => ({
-          profile,
-          ...(profile === helper ? { as: "helper" } : {}),
-        })),
+        produces: [
+          ...produces.map((profile) => ({ profile })),
+          ...helpers.map((profile) => ({ profile, as: "helper" })),
+        ],
       },
     });
     const { workspaceId } = await createWorkspaceFromDefinition({
-      definition: definition("six_feature") as never,
+      definition: definition("six_feature", [
+        "six_feature",
+        "six_note",
+        "six_hat",
+      ]) as never,
       userId: USER,
       createdBy: "provisioning",
     });
@@ -366,26 +404,33 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       reconcileWorkspaceFromDefinition({
         workspaceId,
         userId: USER,
-        definition: definition("six_app", "six_feature") as never,
+        definition: definition(
+          "six_app",
+          ["six_app"],
+          ["six_feature", "six_note", "six_issue", "six_hat"]
+        ) as never,
         installedByPackage: "six",
         ...opts,
       });
     const lines = [
       "This space becomes mainly about: Outil, not Feature. Your boards and records stay as they are",
       "In a project's summary, Feature no longer counts as this space's result",
+      "In a project's summary, Issue no longer counts as this space's result",
     ];
+    const ofIntent = (all: string[]) =>
+      all.filter((l) => /mainly about|project's summary/.test(l));
     // A pod start: said as waiting, nothing written.
-    expect((await pass({})).waiting).toEqual(expect.arrayContaining(lines));
+    expect(ofIntent((await pass({})).waiting)).toEqual(lines);
     // The page, before the yes.
     const shown = await pass({ accepted: "update", dryRun: true });
-    expect(shown.alsoChanged).toEqual(expect.arrayContaining(lines));
+    expect(ofIntent(shown.alsoChanged)).toEqual(lines);
     expect(shown.alsoChanged.join("\n")).not.toContain("Space setting");
     expect((await settingsOf(workspaceId)).intent).toEqual(before);
     // The yes writes it, and it is said once.
     await pass({ accepted: "update" });
     expect((await settingsOf(workspaceId)).intent).toMatchObject({
       primary: "six_app",
-      helpers: ["six_feature"],
+      helpers: ["six_feature", "six_note", "six_issue", "six_hat"],
     });
     const again = await pass({ accepted: "update", dryRun: true });
     expect(again.alsoChanged.join("\n")).not.toContain("mainly about");
@@ -403,7 +448,12 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       a: StoredSpaceIntent | null,
       b: StoredSpaceIntent | null
     ): string[] =>
-      intentChangeLines(a, b, (s) => s[0]!.toUpperCase() + s.slice(1));
+      intentChangeLines(
+        a,
+        b,
+        (s) => s[0]!.toUpperCase() + s.slice(1),
+        (s) => s !== "note"
+      );
     const kept = "Your boards and records stay as they are";
 
     expect(lines(said({ primary: "deal" }), said({ primary: "lead" }))).toEqual(
@@ -423,6 +473,27 @@ describe("settings.intent — projected by the create and reconcile writers", ()
     expect(lines(said({}), said({ produces: ["lead"] }))).toEqual([
       "What this space produces: Lead",
     ]);
+    // Newly a helper: said when a summary counted it, listed before or not.
+    const noLonger = (name: string) =>
+      `In a project's summary, ${name} no longer counts as this space's result`;
+    for (const none of [null, said({}), said({ produces: [] })])
+      expect(lines(none, said({ helpers: ["deal", "note"] }))).toEqual([
+        noLonger("Deal"),
+      ]);
+    // A main item and a new name in one update: both are said.
+    expect(
+      lines(
+        said({ primary: "deal" }),
+        said({ primary: "lead", label: "Sales" })
+      )
+    ).toEqual([
+      `This space becomes mainly about: Lead, not Deal. ${kept}`,
+      "This space's work takes a new name: Sales",
+    ]);
+    // A helper that is an output again: the outputs, without the helpers.
+    expect(
+      lines(said({ helpers: ["deal", "lead"] }), said({ helpers: ["lead"] }))
+    ).toEqual(["What this space produces: Deal"]);
     expect(lines(said({}), null)).toEqual([
       "What this space produces: not said any more",
     ]);

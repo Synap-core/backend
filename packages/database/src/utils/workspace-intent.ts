@@ -136,13 +136,16 @@ export const intentSlugs = (
 
 /**
  * What an update's new intent means for the person, one line each: the update
- * lists it, without a question. `nameOf` = the type's name as they read it.
- * Never empty: a change none of the first lines names still gets one.
+ * lists it, without a question. `nameOf` = the type's name as they read it;
+ * `counted` = a project's summary counts the type today: a kind (never a role)
+ * with a declared path, listed by the space or not (`pillar-health.ts`,
+ * `indicatorOf`). Never empty: a change no other line names still gets one.
  */
 export function intentChangeLines(
   before: StoredSpaceIntent | null,
   after: StoredSpaceIntent | null,
-  nameOf: (slug: string) => string
+  nameOf: (slug: string) => string,
+  counted: (slug: string) => boolean
 ): string[] {
   const kept = "Your boards and records stay as they are";
   const was = before?.primary ?? null;
@@ -154,18 +157,17 @@ export function intentChangeLines(
     );
   else if (was && !next)
     lines.push(`This space is no longer mainly about: ${nameOf(was)}. ${kept}`);
-  // An output that becomes a helper leaves the project's summary
-  // (`pillar-health.ts`, `indicatorOf`).
-  const demoted = (before?.produces ?? []).filter(
-    (slug) => !before!.helpers.includes(slug) && after?.helpers.includes(slug)
-  );
-  for (const slug of demoted)
-    lines.push(
-      `In a project's summary, ${nameOf(slug)} no longer counts as this space's result`
-    );
+  for (const slug of new Set(after?.helpers ?? []))
+    if (!before?.helpers.includes(slug) && counted(slug))
+      lines.push(
+        `In a project's summary, ${nameOf(slug)} no longer counts as this space's result`
+      );
+  if (before && after && after.label !== before.label)
+    lines.push(`This space's work takes a new name: ${after.label}`);
   if (lines.length > 0) return lines;
-  if (after && before && after.label !== before.label)
-    return [`This space's work takes a new name: ${after.label}`];
-  const makes = (after?.produces ?? []).map(nameOf).join(", ");
+  const makes = (after?.produces ?? [])
+    .filter((slug) => !after!.helpers.includes(slug))
+    .map(nameOf)
+    .join(", ");
   return [`What this space produces: ${makes || "not said any more"}`];
 }
