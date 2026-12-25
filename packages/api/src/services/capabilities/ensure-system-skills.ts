@@ -218,7 +218,7 @@ async function wordsSynapWrote(
           skillGroup,
           alwaysOn,
           description: v.description ?? "",
-        }) === row.metadata?.contentHash
+        }) !== ""
     ) ?? {}
   );
 }
