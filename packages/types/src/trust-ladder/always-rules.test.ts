@@ -59,7 +59,7 @@ describe("deriveAlwaysRuleOptions — the two levels", () => {
     });
     expect(o.approve.map((x) => x.level)).toEqual(["agent", "pod"]);
     expect(o.stillAsks).toBe(
-      "This covers every status move it may make, finishing and reopening included. Sending, publishing and deleting still ask."
+      "This covers every status move it may make, finishing and reopening included."
     );
   });
 

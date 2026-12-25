@@ -272,9 +272,10 @@ export function deriveAlwaysRuleOptions(
     approve: reach ? [option("agent", "auto"), option("pod", "auto")] : [],
     reject: [option("agent", "deny"), option("pod", "deny")],
     // A yes to one status move is a yes to all of them: said where it is given.
+    // Not beside "publishing still asks": a kind's done status may publish it.
     stillAsks:
       eventKey === "entity.transition"
-        ? `${t("proposals.always.coversStatus")} ${t("proposals.always.stillAsks")}`
+        ? t("proposals.always.coversStatus")
         : t("proposals.always.stillAsks"),
     refused,
   };

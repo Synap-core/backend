@@ -534,6 +534,24 @@ describe("reopening a finished record asks for a yes", () => {
     expect((await reopenAsAgent(taskId)).status).toBe("proposed");
   });
 
+  it("its own close, which a person approved: it asks, in the same session too", async () => {
+    const taskId = await agentCreatesTask();
+    // The approval's replay: the agent stays the mover, the person is named.
+    const closed = await moveStatus({
+      entityId: taskId,
+      to: "done",
+      expectedFrom: "todo",
+      actor: { kind: "agent", userId: USER, agentUserId: AGENT },
+      sessionId: WORK,
+      approvedProposalId: randomUUID(),
+      approvedBy: USER,
+    });
+    expect(closed.status).toBe("moved");
+
+    expect((await reopenAsAgent(taskId)).status).toBe("proposed");
+    expect(await statusOf(taskId)).toBe("done");
+  });
+
   it("the bulk door files it for review too, and a person reopens freely", async () => {
     const ids = [await agentCreatesTask(), await agentCreatesTask()];
     for (const id of ids) await moveAsPerson(id, "done");
