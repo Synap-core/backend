@@ -126,6 +126,7 @@ chatStreamApp.use("*", refuseGuestSession);
  * sessions, side effects, and observer Socket.IO fanout stay single-sourced.
  */
 chatStreamApp.post("/turns", async (c) => {
+  const receivedAt = Date.now();
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "Unauthorized" }, 401);
 
@@ -157,7 +158,7 @@ chatStreamApp.post("/turns", async (c) => {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
-  return streamChatTurn(c, { context, input, userId });
+  return streamChatTurn(c, { context, input, userId, receivedAt });
 });
 
 /** Replay immutable events after a reconnect. `after` is exclusive. */

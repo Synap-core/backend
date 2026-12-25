@@ -147,6 +147,7 @@ import {
   completeActiveChatTurn,
 } from "../../services/chat-turns/chat-turn-runtime.js";
 import { withTurnStreamSignal } from "../../utils/channel-turn-transport.js";
+import { currentTurnTimer } from "../../services/chat-turns/chat-turn-timing.js";
 import {
   channelSendMessageInputSchema,
   redactTurnContext,
@@ -1253,10 +1254,18 @@ export const sendMessageProcedure = protectedProcedure
       const streamSignal = turnAbortController
         ? AbortSignal.any([turnAbortController.signal, streamDeadline.signal])
         : streamDeadline.signal;
-      const streamRequest = withTurnStreamSignal(
-        intelligenceRequest,
-        streamSignal
-      );
+      // The turn's timing line (when a door started one) learns when the request
+      // leaves and when the service's headers come back.
+      const timer = currentTurnTimer();
+      const streamRequest = {
+        ...withTurnStreamSignal(intelligenceRequest, streamSignal),
+        ...(timer
+          ? {
+              onPhase: (phase: "sent" | "headers") =>
+                timer.mark(phase === "sent" ? "is_sent" : "is_headers"),
+            }
+          : {}),
+      };
       const stream = resolvedService.client.sendMessageStream(streamRequest);
 
       for await (const chunk of stream) {

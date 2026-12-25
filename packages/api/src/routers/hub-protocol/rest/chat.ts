@@ -291,6 +291,7 @@ export function registerChatRoutes(app: HubHono): void {
   });
 
   app.post("/chat/turns", async (c) => {
+    const receivedAt = Date.now();
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json(
         { error: "Insufficient scope: hub-protocol.write required" },
@@ -441,6 +442,7 @@ export function registerChatRoutes(app: HubHono): void {
         workspaceId: target.workspaceId,
       },
       userId,
+      receivedAt,
     });
   });
 
