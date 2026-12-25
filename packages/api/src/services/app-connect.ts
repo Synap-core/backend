@@ -2192,6 +2192,9 @@ async function appOAuthAnswer(
       return {
         permission: r.permission,
         workspaceId: r.workspaceId,
+        // A pod-place write keeps its place (decision 097415a5): without it
+        // a write with no space reads as no place (`withAppRequestScope`).
+        ...(r.scope === "podPlace" ? { scope: "podPlace" as const } : {}),
         workspaceName: space?.name ?? null,
         ...(space?.templateSlug ? { templateSlug: space.templateSlug } : {}),
       };

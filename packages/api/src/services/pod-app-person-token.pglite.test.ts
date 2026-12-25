@@ -173,6 +173,7 @@ import { resolveKeyIdentity } from "../access/key-identity.js";
 import { apiKeyService } from "./api-keys.js";
 import { attachGrantsOrRevoke } from "./key-grant.js";
 import { grantsForApprovedRequests, revokeApp } from "./app-connect.js";
+import { AppAccessInputSchema } from "./app-access-input.js";
 import { registerPlaybooksRoutes } from "../routers/hub-protocol/rest/playbooks.js";
 
 const ISSUER = "https://pod.test.synap.live";
@@ -1111,8 +1112,12 @@ describe("the pod place: a write the app declared there, given by the pod's owne
     person: string,
     access: ReturnType<typeof accessOf>
   ) {
+    // Through the wire schema the doors parse with (`apiKeys`, `apps`): a
+    // field it does not know would be stripped before the service sees it.
+    const wire = AppAccessInputSchema.parse(access);
+    expect(wire.write.podPlace).toEqual(access.write.podPlace);
     const { redirectTo } = await decideOAuthAuthorization(
-      { ...params(CHAT), approve: true, access },
+      { ...params(CHAT), approve: true, access: wire },
       person,
       { authenticated: true, userId: person } as never
     );
