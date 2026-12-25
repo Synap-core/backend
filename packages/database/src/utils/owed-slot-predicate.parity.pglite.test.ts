@@ -217,6 +217,28 @@ const ROWS: ReadonlyArray<{ rulesOut: string; slot: Record<string, unknown> }> =
       },
     },
     {
+      rulesOut: "a failed check's old card still owed (decision 472bad3b)",
+      slot: { owner: "human", kind: "criterion", criterionKey: "tests-pass" },
+    },
+    {
+      rulesOut: "a declared grade read as a failed check",
+      slot: { owner: "human", kind: "criterion", outputKey: "tests" },
+    },
+    {
+      rulesOut: "a grade an agent asked read as a failed check",
+      slot: { owner: "human", kind: "criterion", askedBy: "agent-1" },
+    },
+    ...(["", 7, null] as const).flatMap((junk) => [
+      {
+        rulesOut: `outputKey ${JSON.stringify(junk)} read as naming an output`,
+        slot: { owner: "human", kind: "criterion", outputKey: junk },
+      },
+      {
+        rulesOut: `askedBy ${JSON.stringify(junk)} read as naming an asker`,
+        slot: { owner: "human", kind: "criterion", askedBy: junk },
+      },
+    ]),
+    {
       rulesOut: "an empty criterionKey read as a criterion",
       slot: {
         owner: "human",
@@ -263,6 +285,13 @@ describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
     expect(await sqlOwed({ owner: "agent" })).toBe(false);
   });
 
+  it("a failed check's old card is not owed in the SQL itself; a declared grade is", async () => {
+    const card = { owner: "human", kind: "criterion", criterionKey: "k" };
+    expect(await sqlOwed(card)).toBe(false);
+    expect(await sqlOwed({ ...card, askedBy: "agent-1" })).toBe(true);
+    expect(await sqlOwed({ ...card, kind: "decision" })).toBe(true);
+  });
+
   it("a refused decision stays owed in the SQL itself, not only in parity", async () => {
     // Parity alone proves sameness: both sides reverted together would agree
     // on "decided". This pins the right answer on the SQL side.
@@ -294,7 +323,7 @@ describe("owed-slot SQL === deliverableOwedBy(slot) === 'you'", () => {
   });
 });
 
-/** A grade slot as `fileCriterionSlot` files it, naming its output. */
+/** A grade slot as `fileDeclaredGradeSlots` files it, naming its output. */
 const GRADE = {
   kind: "criterion",
   label: "Check: the copy reads well",

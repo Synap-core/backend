@@ -73,16 +73,17 @@ describe("from_system: no real asker", () => {
   });
 
   // M3: each producer left after be#295 asks on someone's behalf. The slot
-  // shapes are the producers' own (api `fileCriterionSlot`,
+  // shapes are the producers' own (api `criterionSlot`,
   // `askToContinueRun`, `paramOwedSlots`); a rule that sends a cause to the
   // system fold turns its row red.
   it.each([
     [
-      "evaluate_session's criterion escalation (fileCriterionSlot)",
+      "a grade declared up front, on its output (criterionSlot)",
       {
         owner: "human",
         kind: "criterion",
         criterionKey: "tests-pass",
+        outputKey: "tests",
         blockedReason: "decision",
         owedSince: ago(DAY),
         ask: { mode: "choose", options: [{ label: "Met" }] },
@@ -112,6 +113,73 @@ describe("from_system: no real asker", () => {
     ],
   ])("needs you: %s", (_name, slot) => {
     expect(classifyOwedAsk(slot, live, NOW)).toBe("needs_you");
+  });
+
+  // Decision 472bad3b (24 Dec 2026): "The agent keeps it. No card."
+  describe("a check the AI failed twice", () => {
+    /** As the pod filed it until 25 Dec 2026 (session b1cf0714). */
+    const oldCard: NeedsYouSlotFacts & { key: string; label: string } = {
+      key: "check-reviewed",
+      label: "Check: A review is recorded",
+      kind: "criterion",
+      owner: "human",
+      status: "pending",
+      criterionKey: "reviewed",
+      blockedReason: "decision",
+      owedSince: ago(DAY),
+      ask: {
+        mode: "choose",
+        options: [
+          { label: "Pass", value: "pass" },
+          { label: "Fail", value: "fail" },
+        ],
+      },
+    };
+
+    it("a card filed before the change is in no list, whatever the session does", () => {
+      for (const session of [
+        live,
+        { ...live, turnInFlight: true },
+        { ...live, blocksOpenPr: true },
+        { ...live, status: "closed" },
+      ])
+        expect(classifyOwedAsk(oldCard, session, NOW)).toBeNull();
+    });
+
+    it("a grade addressed to the person stays: declared on its output, or asked by an agent", () => {
+      const made = { key: "review", label: "Review", status: "done" };
+      expect(
+        classifyOwedAsk(
+          { ...oldCard, outputKey: "review" },
+          { ...live, expectedOutputs: [made] },
+          NOW
+        )
+      ).toBe("needs_you");
+      expect(classifyOwedAsk({ ...oldCard, askedBy: AGENT }, live, NOW)).toBe(
+        "needs_you"
+      );
+    });
+
+    it("it never hides a question folded behind it", () => {
+      const folded = {
+        ...ask,
+        key: "q",
+        label: "Which account?",
+        foldedInto: { key: "head" },
+      };
+      const card = {
+        ...oldCard,
+        owedSince: ago(2 * DAY),
+        foldedInto: { key: "head" },
+      };
+      expect(
+        classifyOwedAsk(
+          folded,
+          { ...live, expectedOutputs: [card, folded] },
+          NOW
+        )
+      ).toBe("needs_you");
+    });
   });
 
   it("an agent's decision ask, a gate and an external approval are real", () => {

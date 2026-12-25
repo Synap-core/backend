@@ -208,17 +208,52 @@ export function isUnfilledOptional(slot: FloorFacts): boolean {
   );
 }
 
+/** The fields {@link isCheckTheAgentKeeps} reads. */
+export interface KeptCheckFacts {
+  kind?: unknown;
+  outputKey?: unknown;
+  askedBy?: unknown;
+}
+
+const isText = (v: unknown): boolean => typeof v === "string" && v !== "";
+
+/**
+ * A failed check that is the AGENT's to prove or to close with a reason,
+ * whatever `owner` its slot carries (founder decision 472bad3b, 24 Dec 2026:
+ * "The agent keeps it. No card."). The pod used to file a person-owned
+ * criterion slot once a criterion's automatic checks were spent. None is filed
+ * any more, and one filed before reads as the session's, so its card is gone
+ * with no write on the slot; the criterion stays unmet.
+ *
+ * A grade ADDRESSED to the person is not one: declared up front it names the
+ * output it checks (`outputKey`), and one an agent asked names its asker
+ * (`askedBy`). The escalation stamped neither.
+ *
+ * The SQL mirror is `checkTheAgentKeepsClause` (`@synap/database`,
+ * `owed-slot-predicate.ts`), held to this by its PGlite parity test.
+ */
+export function isCheckTheAgentKeeps(slot: KeptCheckFacts): boolean {
+  return (
+    slot.kind === CRITERION_SLOT_KIND &&
+    !isText(slot.outputKey) &&
+    !isText(slot.askedBy)
+  );
+}
+
 /**
  * Who owes this deliverable — `null` when it is owed by nobody (done or
  * retired). `"you"` and `"session"` PARTITION the outstanding set: every
  * surviving slot lands in exactly one, so a silent drop is impossible by
- * construction.
+ * construction. A failed check is the session's
+ * ({@link isCheckTheAgentKeeps}).
  */
 export function deliverableOwedBy(
-  slot: FloorFacts & Pick<DeliverableFacts, "owner">
+  slot: FloorFacts & Pick<DeliverableFacts, "owner"> & KeptCheckFacts
 ): DeliverableOwedBy | null {
   if (!isDeliverableOutstanding(slot)) return null;
-  return slot.owner === "human" ? "you" : "session";
+  return slot.owner === "human" && !isCheckTheAgentKeeps(slot)
+    ? "you"
+    : "session";
 }
 
 /** The fields {@link isGradeAwaitingOutput} reads. */
@@ -230,9 +265,8 @@ type GradeFacts = Pick<DeliverableFacts, "kind"> & {
 /**
  * A DECLARED grade slot (work-model W5) that waits on the output its
  * criterion checks: a criterion slot naming that output's key (`outputKey`,
- * stamped only by the door that files a grade declared up front, never by the
- * escalation), and no slot of the same session with that stored `key` has
- * been MADE yet. Until it is made the grade is not the person's move: it is
+ * stamped only by the door that files a grade declared up front), and no slot
+ * of the same session with that stored `key` has been MADE yet. Until it is made the grade is not the person's move: it is
  * not owed, so it neither counts in needs-you nor parks the run.
  *
  * MADE is: delivered (`done`, or decided by the person's answer), CLAIMED by

@@ -41654,7 +41654,6 @@ export interface CriterionRunOutcome {
 	status: "recorded" | "skipped";
 	verdict?: EvaluationVerdict;
 	reason?: string;
-	escalated?: boolean;
 	/**
 	 * Set on a `skipped` judge criterion when the judge could not run: the AI
 	 * failure class, read by the one failure door (`utils/ai-failure.ts`). It is

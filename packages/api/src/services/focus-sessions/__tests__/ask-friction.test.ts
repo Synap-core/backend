@@ -348,7 +348,7 @@ describe("one question, one card: a grade that repeats an open question folds un
     }) as unknown as ExpectedOutput;
   const escalate = (before: ExpectedOutput[], g: ExpectedOutput) =>
     fileAskList(before, [...before, g], {
-      door: "criterion_escalation",
+      door: "criterion_grade",
       context: { now: NOW },
     }).find((o) => o.kind === "criterion")!;
 

@@ -19,15 +19,9 @@
  *
  * "Pending" = not already passing, not human-graded, attempts remaining. Every
  * row goes through `recordSessionEvaluation`, which owns the retry bound — this
- * function decides WHAT to record, and what a spent criterion becomes:
- *
- *   `escalate` (the `evaluate_session` doors) — every required criterion the
- *                agent could not pass is handed to the person
- *                (`escalateFailingCriteria`);
- *   otherwise  (the evidence door, a stage gate's check) — it stays the
- *                agent's work, and the room gets the news (founder decision E3,
- *                2026-10-27: a failed self-grade is not a person's ask until
- *                the session is evaluated).
+ * function decides WHAT to record. A spent criterion stays the agent's work
+ * whichever door evaluated it, and the room gets the news: a failed check is
+ * never a person's ask (founder decision 472bad3b, 24 Dec 2026).
  */
 
 import { looksLikeNeedRef } from "@synap-core/types/needs";
@@ -76,7 +70,6 @@ import {
   CLIPPED_MATERIAL_EVIDENCE,
   criterionAttempts,
   criterionExhaustedNews,
-  escalateFailingCriteria,
   listSessionEvaluations,
   recordSessionEvaluation,
   summarizeEvaluations,
@@ -129,12 +122,6 @@ export interface EvaluateSessionParams {
    */
   criterionKeys?: ReadonlyArray<string>;
   /**
-   * Hand the person every required criterion the agent could not pass. Only
-   * the `evaluate_session` doors (MCP, Hub REST `/evaluate`, the person's
-   * tRPC `evaluate`) set it; absent ⇒ a spent criterion stays the agent's work.
-   */
-  escalate?: boolean;
-  /**
    * The check of a stage gate, inside an advance (`stage-gate.ts`): the
    * gate reads the grades itself, so this evaluation neither resumes a held
    * gate nor advances the step (that would advance twice in one move).
@@ -157,7 +144,6 @@ export interface CriterionRunOutcome {
   status: "recorded" | "skipped";
   verdict?: EvaluationVerdict;
   reason?: string;
-  escalated?: boolean;
   /**
    * Set on a `skipped` judge criterion when the judge could not run: the AI
    * failure class, read by the one failure door (`utils/ai-failure.ts`). It is
@@ -166,6 +152,10 @@ export interface CriterionRunOutcome {
    */
   failureClass?: AiFailureClass;
 }
+
+/** What the agent reads when its last check of a required criterion missed. */
+const SPENT_CHECK_REASON =
+  "That was its last automatic check. It stays the agent's work and the person is not asked: only a fact the pod records (a `session.facts` check) or the person's own grade can still pass it; otherwise the session closes with a `reason`.";
 
 export type EvaluateSessionResult =
   | { status: "not_found" }
@@ -359,8 +349,11 @@ export async function evaluateSession(
             key: c.key,
             status: "recorded",
             verdict,
-            escalated: false,
-            ...(note ? { reason: note } : {}),
+            ...(out.exhausted
+              ? { reason: SPENT_CHECK_REASON }
+              : note
+                ? { reason: note }
+                : {}),
           }
         : {
             key: c.key,
@@ -647,12 +640,7 @@ export async function evaluateSession(
     }
   }
 
-  if (params.escalate) {
-    const escalated = new Set(
-      await escalateFailingCriteria({ sessionId, userId })
-    );
-    for (const r of results) if (escalated.has(r.key)) r.escalated = true;
-  } else if (
+  if (
     exhausted.length > 0 &&
     session.channelId &&
     // The news says the criterion stays with the agent: false once it ended.
@@ -815,7 +803,7 @@ async function postExhaustedNews(
  * came through: the scorecard (tRPC `focusSessions.grade`) or the answer to a
  * criterion slot's pass/fail ask (`answerSessionSlot`). A human row, final
  * over every evidence / capability / judge row; it discharges the criterion's
- * escalation slot (`recordSessionEvaluation`) and resumes a check-gated pause
+ * grade slot (`recordSessionEvaluation`) and resumes a check-gated pause
  * it clears. One function so the two entrances cannot grade two ways.
  */
 export async function gradeCriterionAsOwner(params: {

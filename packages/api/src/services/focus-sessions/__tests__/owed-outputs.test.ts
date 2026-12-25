@@ -292,6 +292,7 @@ describe("retirementForClose — which exit ends the obligation", () => {
       kind: "criterion",
       label: "Tests pass",
       criterionKey: "tests-pass",
+      outputKey: "tests",
       ask: {
         mode: "choose",
         options: [
@@ -437,6 +438,9 @@ describe("the owed predicate is a SET, not three strings that happen to appear",
         "kind",
         "criterionKey",
         "answer",
+        // A failed check is the agent's (`isCheckTheAgentKeeps`).
+        "outputKey",
+        "askedBy",
       ])
     );
   });

@@ -88,6 +88,7 @@ import {
 } from "../focus-sessions/verdict.js";
 import { humanizeToken } from "../vocabulary/index.js";
 import {
+  deliverableOwedBy,
   deliverableUnitInput,
   isDecidedByAnswer,
   isDeliverableDelivered,
@@ -545,7 +546,7 @@ function slotOwner(slot: SlotFacts): "agent" | "human" {
 
 function inputState(slot: SlotFacts): UnitStateInput {
   if (!isDeliverableOutstanding(slot)) return { terminal: true };
-  if (slot.owner === "human") return { owedFromYou: 1 };
+  if (deliverableOwedBy(slot) === "you") return { owedFromYou: 1 };
   if (slot.answer != null) return { terminal: true };
   return { running: true };
 }
@@ -590,11 +591,7 @@ export function projectSessionOutcomes<P extends ProducedItemLike>(
     const slot = asSlot(entry);
     if (!slot || slotKindOf(slot) !== CRITERION_SLOT_KIND) continue;
     const criterionKey = text(slot.criterionKey);
-    if (
-      criterionKey &&
-      isDeliverableOutstanding(slot) &&
-      slot.owner === "human"
-    ) {
+    if (criterionKey && deliverableOwedBy(slot) === "you") {
       gradeOwed.add(criterionKey);
     }
   }
@@ -630,7 +627,7 @@ export function projectSessionOutcomes<P extends ProducedItemLike>(
     const label = slotLabelOf(slot);
     const slotLabel = typeof slot.label === "string" ? slot.label : label;
     const answered = slot.answer != null;
-    const open = isDeliverableOutstanding(slot) && slot.owner === "human";
+    const open = deliverableOwedBy(slot) === "you";
     const common = {
       key,
       label,

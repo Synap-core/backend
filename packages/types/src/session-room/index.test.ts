@@ -73,7 +73,7 @@ describe("isOpenQuestion", () => {
 });
 
 describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
-  const rows: Array<[string, RoomSlot, boolean]> = [
+  const rows: Array<[string, RoomSlot & { outputKey?: string }, boolean]> = [
     ["owed", open(), true],
     ["retired, empty stamp", open({ retiredAt: "" }), false],
     ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" }), false],
@@ -102,7 +102,13 @@ describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
       }),
       true,
     ],
-    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" }), true],
+    // A grade addressed to the person names the output it checks.
+    [
+      "a criterion's grade slot",
+      { ...open({ ...DECIDED, kind: "criterion" }), outputKey: "brief" },
+      true,
+    ],
+    ["a failed check's old slot", open({ kind: "criterion" }), false],
     [
       "a form answer",
       open({ ...DECIDED, answer: { askSnapshot: { mode: "form" } } }),

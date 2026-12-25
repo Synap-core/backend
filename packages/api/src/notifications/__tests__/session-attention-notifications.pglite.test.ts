@@ -1,14 +1,14 @@
 /**
- * The two session-attention notifications, driven through the REAL doors.
+ * The close-with-criteria-unmet notification, driven through the REAL doors,
+ * and the silence of a check failed twice (decision 472bad3b).
  *
  * Reachability, not shape. Nothing here hand-builds a notification input: the
- * escalation is produced by calling `recordSessionEvaluation` until the
- * automatic attempts are exhausted, and the close notification by calling
+ * close notification is produced by calling
  * `completeFocusSession` and then running the REAL reactions job on the
  * close move it recorded (the built-in rule
  * `builtin:ended-with-criteria-unmet-told`, its `notify` effect and the
  * notice builder, R5d). The rows are read back out of PGlite.
- * That is the seam the defect lived in: both events fired and NOTHING was
+ * That is the seam the defect lived in: the event fired and NOTHING was
  * written, and every hand-built assertion downstream of the producer would have
  * passed anyway.
  *
@@ -129,13 +129,8 @@ import {
   users,
   sessionRunners,
 } from "@synap/database";
-import {
-  recordSessionEvaluation,
-  escalateFailingCriteria,
-  criterionEscalationGroupKey,
-  CLIPPED_MATERIAL_EVIDENCE,
-  CRITERION_ESCALATED_NOTIFICATION_TYPE,
-} from "../../services/focus-sessions/evaluations/record.js";
+import { recordSessionEvaluation } from "../../services/focus-sessions/evaluations/record.js";
+import { evaluateSession } from "../../services/focus-sessions/evaluations/evaluate.js";
 import { completeFocusSession } from "../../services/focus-sessions/complete-session.js";
 import {
   CRITERIA_UNMET_NOTIFICATION_TYPE,
@@ -164,7 +159,7 @@ function ddlFor(table: PgTable): string {
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-/** Two REQUIRED evidence criteria, so two can escalate independently. */
+/** Two REQUIRED evidence criteria, so two can fail independently. */
 const CRITERIA = [
   {
     key: "typecheck",
@@ -217,11 +212,7 @@ const notifs = (type?: string) =>
     type ? [type] : []
   ).then((r) => r.rows);
 
-/**
- * Burn the automatic attempts on one criterion, then evaluate the session the
- * way `evaluate_session` does (the only point that escalates, E3). Returns the
- * last record and whether this criterion was escalated now.
- */
+/** Burn the automatic attempts on one criterion. Returns the last record. */
 async function exhaust(sessionId: string, criterionKey: string) {
   let last;
   for (let i = 0; i < 2; i++) {
@@ -234,8 +225,7 @@ async function exhaust(sessionId: string, criterionKey: string) {
       evaluatorKind: "evidence",
     });
   }
-  const escalated = await escalateFailingCriteria({ sessionId, userId: USER });
-  return { last: last!, escalated: escalated.includes(criterionKey) };
+  return last!;
 }
 
 /** Close the session through the real door; the close move it recorded. */
@@ -338,190 +328,21 @@ describe("session attention notifications", () => {
     await q(`delete from notification_preferences`);
   });
 
-  // ── Escalation ────────────────────────────────────────────────────────────
+  // ── A check failed twice (decision 472bad3b) ──────────────────────────────
 
-  it("escalation: exhausting the attempts on a required criterion writes ONE notification, and pushes", async () => {
+  it("a check failed twice tells the person nothing, evaluated or not: no row, no push", async () => {
     const id = await seed({ title: "Ship the parser" });
-    const { last, escalated } = await exhaust(id, "typecheck");
-    expect(last.status).toBe("recorded");
-    expect(escalated).toBe(true);
-
-    const rows = await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE);
-    expect(rows).toHaveLength(1);
-    const row = rows[0]!;
-    // The person, the session, the criterion — all present, none templated-through.
-    expect(row.user_id).toBe(USER);
-    expect(row.title).toBe("Needs your call: Ship the parser");
-    expect(row.body).toContain("Typecheck passes");
-    expect(row.body).toContain("checked 2 times");
-    expect(row.body).not.toContain("{{");
-    // The SESSION is the destination, so a tap can resolve it.
-    expect(row.source_type).toBe("session");
-    expect(row.source_id).toBe(id);
-    expect(row.group_key).toBe(criterionEscalationGroupKey(id));
-    expect(row.category).toBe("ai");
-    expect(row.priority).toBe("high");
-
-    // Both declared channels actually fired.
-    expect(h.pushes).toHaveLength(1);
-    expect(h.sockets).toHaveLength(1);
-  });
-
-  it("escalation spent by CLIPPED judge verdicts: the push says the judge saw only part of the work, never 'still not passing'", async () => {
-    // Finding d294ec18 / review of backend#2050: the judge did not fail this
-    // criterion, it could not see enough of the work. The push used to read
-    // "checked 2 times and still not passing" all the same.
-    const id = await seed({
-      title: "Write the report",
-      criteria: [
-        { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
-      ],
-    });
-    for (let i = 0; i < 2; i++) {
-      const r = await recordSessionEvaluation({
-        sessionId: id,
-        userId: USER,
-        agentUserId: AGENT,
-        criterionKey: "docs",
-        verdict: "unmeasured",
-        evaluatorKind: "judge",
-        evaluatorId: "judge-model",
-        evidence: { ...CLIPPED_MATERIAL_EVIDENCE },
-      });
-      expect(r.status).toBe("recorded");
-    }
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual(["docs"]);
-
-    const rows = await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.title).toBe("Needs your call: Write the report");
-    expect(rows[0]!.body).toBe(
-      "Docs updated — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail."
-    );
-    expect(rows[0]!.body).not.toContain("still not passing");
-    expect(h.pushes).toHaveLength(1);
-  });
-
-  it("escalation spent by ATTEMPTS after a clipped verdict: the push counts the 2 counted checks, never the clipped one", async () => {
-    // Review of backend#2167: 1 clipped + 2 counted fails read "checked 3
-    // times and still not passing", counting a check the judge could not make
-    // as a failure.
-    const id = await seed({
-      title: "Write the report",
-      criteria: [
-        { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
-      ],
-    });
-    for (const [verdict, clipped] of [
-      ["unmeasured", true],
-      ["fail", false],
-      ["fail", false],
-    ] as const) {
-      const r = await recordSessionEvaluation({
-        sessionId: id,
-        userId: USER,
-        agentUserId: AGENT,
-        criterionKey: "docs",
-        verdict,
-        evaluatorKind: "judge",
-        evaluatorId: "judge-model",
-        ...(clipped ? { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } } : {}),
-      });
-      expect(r.status).toBe("recorded");
-    }
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual(["docs"]);
-
-    const rows = await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.body).toBe(
-      "Docs updated — checked 2 times and still not passing. Mark it pass or fail."
-    );
-  });
-
-  it("escalation: the FIRST failed attempt escalates nothing (the ladder is real, not a constant)", async () => {
-    const id = await seed();
-    const first = await recordSessionEvaluation({
+    const last = await exhaust(id, "typecheck");
+    // Really spent, or the silence below proves nothing.
+    expect(last).toMatchObject({ status: "recorded", exhausted: true });
+    const out = await evaluateSession({
       sessionId: id,
       userId: USER,
       agentUserId: AGENT,
-      criterionKey: "typecheck",
-      verdict: "fail",
-      evaluatorKind: "evidence",
     });
-    expect(first.status).toBe("recorded");
-    if (first.status === "recorded") expect(first.exhausted).toBe(false);
-    expect(
-      await escalateFailingCriteria({ sessionId: id, userId: USER })
-    ).toEqual([]);
-    expect(await notifs()).toHaveLength(0);
+    expect(out.status).toBe("evaluated");
+    expect(await notifs()).toEqual([]);
     expect(h.pushes).toHaveLength(0);
-  });
-
-  it("escalation grouping: a SECOND criterion escalating in the same session adds NO row and NO push", async () => {
-    const id = await seed();
-    await exhaust(id, "typecheck");
-    expect(await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE)).toHaveLength(1);
-    expect(h.pushes).toHaveLength(1);
-
-    await exhaust(id, "smoke");
-
-    // One notification per SESSION — the founder's grouping decision. The
-    // second criterion IS a real escalation (its owed slot is filed); it is the
-    // INTERRUPTION that is suppressed, not the work item.
-    expect(await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE)).toHaveLength(1);
-    expect(h.pushes).toHaveLength(1);
-  });
-
-  it("escalation dedupe DISCRIMINATES: a different SESSION escalating is not suppressed", async () => {
-    // The pair that rules out "the dedupe suppresses everything after the
-    // first". A single-row test cannot tell a working key from a dead one.
-    const a = await seed({ title: "Session A" });
-    const b = await seed({ title: "Session B" });
-    await exhaust(a, "typecheck");
-    await exhaust(b, "typecheck");
-
-    const rows = await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE);
-    expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.group_key).sort()).toEqual(
-      [criterionEscalationGroupKey(a), criterionEscalationGroupKey(b)].sort()
-    );
-    expect(h.pushes).toHaveLength(2);
-  });
-
-  it("escalation: a MUTED category produces nothing at all — no row, no push", async () => {
-    await q(
-      `insert into notification_preferences (id, user_id, workspace_id, enabled, routing_rules, quiet_hours_enabled)
-       values ($1, $2, null, true, '{"ai":"mute"}'::jsonb, false)`,
-      [randomUUID(), USER]
-    );
-    const id = await seed();
-    const { last, escalated } = await exhaust(id, "typecheck");
-
-    // The WORK still happened — the owed slot is filed regardless of prefs.
-    expect(last.status).toBe("recorded");
-    expect(escalated).toBe(true);
-    // Only the telling is suppressed.
-    expect(await notifs()).toHaveLength(0);
-    expect(h.pushes).toHaveLength(0);
-    expect(h.sockets).toHaveLength(0);
-  });
-
-  it("escalation: quiet hours persist the row and suppress BOTH interrupting channels", async () => {
-    await q(
-      `insert into notification_preferences (id, user_id, workspace_id, enabled, routing_rules, quiet_hours_enabled, quiet_hours_start, quiet_hours_end)
-       values ($1, $2, null, true, '{}'::jsonb, true, '00:00', '23:59')`,
-      [randomUUID(), USER]
-    );
-    const id = await seed();
-    await exhaust(id, "typecheck");
-
-    expect(await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE)).toHaveLength(1);
-    expect(h.pushes).toHaveLength(0);
-    expect(h.sockets).toHaveLength(0);
   });
 
   // ── Close with required criteria unmet ────────────────────────────────────
@@ -529,7 +350,7 @@ describe("session attention notifications", () => {
   it("close: a session closing with a required criterion unmet notifies once, and pushes", async () => {
     // ONE required criterion, on purpose: an ungraded required criterion is
     // `unmeasured` and counts as unmet too, so a two-criterion session that
-    // escalated one of them is already at TWO unmet. That is correct — "not
+    // failed one of them is already at TWO unmet. That is correct — "not
     // measured" is not "met" — and it is why the singular is exercised here
     // with a single-criterion session rather than by grading one of two.
     const id = await seed({

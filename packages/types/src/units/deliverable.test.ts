@@ -378,6 +378,32 @@ describe("newestOwedFirst", () => {
  * output is outstanding but not yet the person's; once the output is claimed
  * it is.
  */
+describe("a failed check's old slot is the session's (decision 472bad3b)", () => {
+  const old = {
+    kind: "criterion",
+    label: "Check: tests pass",
+    owner: "human",
+    criterionKey: "tests-pass",
+  };
+
+  it("owed by the session, still outstanding: the check is not met", () => {
+    expect(deliverableOwedBy(old)).toBe("session");
+    expect(isDeliverableOutstanding(old)).toBe(true);
+    expect(slotStatusOf(old, [old])).toBe("pending");
+    expect(tallyDeliverables([old])).toEqual({
+      done: 0,
+      total: 1,
+      owedByYou: 0,
+    });
+  });
+
+  it("the person's own ask of another kind stays theirs", () => {
+    expect(deliverableOwedBy({ ...old, kind: "decision" })).toBe("you");
+    expect(deliverableOwedBy({ ...old, outputKey: "tests" })).toBe("you");
+    expect(deliverableOwedBy({ ...old, askedBy: "agent-1" })).toBe("you");
+  });
+});
+
 describe("a declared grade read in its session's list", () => {
   const grade = {
     kind: "criterion",

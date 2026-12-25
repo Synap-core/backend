@@ -64,11 +64,25 @@ function decidedByAnswerClause(alias: string): string {
 const DECIDED_BY_ANSWER_CLAUSE = decidedByAnswerClause("slot");
 
 /**
+ * SQL text over a slot aliased `alias`: a failed check the AGENT keeps —
+ * `isCheckTheAgentKeeps` (`@synap-core/types/units`, decision 472bad3b): a
+ * `criterion` slot that names neither the output it grades nor an asker, each
+ * a non-empty JSON string. Never NULL.
+ */
+export function checkTheAgentKeepsClause(alias: string): string {
+  const text = (field: string) =>
+    `coalesce(jsonb_typeof(${alias}->'${field}') = 'string' AND ${alias}->>'${field}' <> '', false)`;
+  return `coalesce(${alias}->>'kind' = 'criterion' AND NOT ${text("outputKey")} AND NOT ${text("askedBy")}, false)`;
+}
+
+/**
  * The clause SET, as data — a WHERE and an ORDER BY composing the same value
  * cannot drift apart, and a guard can assert the set rather than membership.
  */
 export const OWED_SLOT_CLAUSES = [
-  "slot->>'owner' = 'human'",
+  // By WHOM: one clause, so {@link OUTSTANDING_SLOT_SQL} drops all of it. A
+  // failed check is the session's, whatever owner its slot carries.
+  `slot->>'owner' = 'human' AND NOT ${checkTheAgentKeepsClause("slot")}`,
   "slot->>'status' IS DISTINCT FROM 'done'",
   "slot->>'retiredAt' IS NULL",
   // An OPTIONAL slot is owed by nobody (`isDeliverableOutstanding`). `->>`
