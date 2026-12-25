@@ -17,6 +17,10 @@ const h = vi.hoisted(() => ({
   pushed: [] as string[],
   replaced: [] as string[],
   connecting: [] as string[],
+  delegated: [] as unknown[],
+  triggered: true,
+  created: {} as Record<string, unknown>,
+  ai: undefined as unknown,
 }));
 
 vi.mock("../../../../../lib/trpc", () => {
@@ -29,26 +33,32 @@ vi.mock("../../../../../lib/trpc", () => {
         if (key === "useMutation")
           return () => ({
             isPending: false,
-            isSuccess: false,
             isError: false,
             error: null,
             mutate: (
               input: unknown,
-              options?: { onSuccess?: (s: { id: string }) => void }
+              options?: { onSuccess?: (answer: unknown) => void }
             ) => {
-              if (path !== "focusSessions.create") return;
-              h.started.push(input);
-              options?.onSuccess?.({ id: "s-1" });
+              if (path === "focusSessions.create") {
+                h.started.push(input);
+                options?.onSuccess?.({ id: "s-1", ...h.created });
+              }
+              if (path === "focusSessions.delegateOutput") {
+                h.delegated.push(input);
+                options?.onSuccess?.({ triggered: h.triggered });
+              }
             },
           });
         if (key === "useQuery")
           return () => ({
             data:
-              path === "connectors.intakeOffers"
-                ? { offers: [], unavailable: [] }
-                : path === "connectors.providers"
-                  ? { providers: h.providers }
-                  : undefined,
+              path === "aiAvailability.get"
+                ? h.ai
+                : path === "connectors.intakeOffers"
+                  ? { offers: [], unavailable: [] }
+                  : path === "connectors.providers"
+                    ? { providers: h.providers }
+                    : undefined,
             error: null,
             isError: false,
             isLoading: false,
@@ -109,6 +119,7 @@ function open(search: string, providers: string[] = []) {
   h.pushed = [];
   h.replaced = [];
   h.connecting = [];
+  h.delegated = [];
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -117,6 +128,9 @@ function open(search: string, providers: string[] = []) {
   });
 }
 afterEach(() => {
+  h.triggered = true;
+  h.created = {};
+  h.ai = undefined;
   act(() => root?.unmount());
   root = null;
   host?.remove();
@@ -132,6 +146,17 @@ function type(input: HTMLInputElement, value: string) {
   });
 }
 
+function start() {
+  open("");
+  const card = host.querySelector("[data-add-ai]")!;
+  type(card.querySelector("input")!, "  the tide tables  ");
+  const button = card.querySelector<HTMLButtonElement>(
+    'button[type="submit"]'
+  )!;
+  expect(button.disabled).toBe(false);
+  act(() => button.click());
+}
+
 describe("Implement with AI", () => {
   it("leads step 1, its button off while the field is empty", () => {
     open("");
@@ -144,22 +169,70 @@ describe("Implement with AI", () => {
     ).toBe(true);
   });
 
-  it("starts a session on the words and opens it", () => {
-    open("");
-    const card = host.querySelector("[data-add-ai]")!;
-    type(card.querySelector("input")!, "  the tide tables  ");
-    const button = card.querySelector<HTMLButtonElement>(
-      'button[type="submit"]'
-    )!;
-    expect(button.disabled).toBe(false);
-    act(() => button.click());
+  it("starts a session owing the source, hands it to the AI, then opens it", () => {
+    start();
     expect(h.started).toEqual([
       {
         title: "Bring in: the tide tables",
         goal: "Bring the tide tables into the pod as a source: find or build the connection, ask me for what only I can give, and show me what will come in.",
+        expectedOutputs: [{ kind: "source", label: "Source connected" }],
+      },
+    ]);
+    expect(h.delegated).toEqual([
+      {
+        sessionId: "s-1",
+        expectedLabel: "Source connected",
+        agentType: "orchestrator",
       },
     ]);
     expect(h.pushed).toEqual(["/open/session/s-1"]);
+  });
+
+  it("opens an open session already handed over, without asking twice", () => {
+    h.created = {
+      deduped: true,
+      expectedOutputs: [
+        { label: "Source connected", delegatedTo: "orchestrator" },
+      ],
+    };
+    start();
+    expect(h.delegated).toEqual([]);
+    expect(h.pushed).toEqual(["/open/session/s-1"]);
+  });
+
+  it("says the AI did not start, with Retry and the session", () => {
+    h.triggered = false;
+    start();
+    expect(h.pushed).toEqual([]);
+    const stuck = host.querySelector("[data-add-ai-stuck]")!;
+    expect(stuck.textContent).toContain("The AI did not start.");
+    expect(stuck.textContent).toContain("Retry");
+    const openSession = [...stuck.querySelectorAll("button")].find(
+      (b) => b.textContent === "Open the session"
+    )!;
+    act(() => openSession.click());
+    expect(h.pushed).toEqual(["/open/session/s-1"]);
+  });
+
+  it("says why a blocked AI cannot start, with the payer's link and no button", () => {
+    h.ai = {
+      availability: {
+        kind: "credits_empty",
+        action: "top_up",
+        blocksComposer: true,
+      },
+      actionUrl: "https://example.test/top-up",
+    };
+    open("");
+    const card = host.querySelector("[data-add-ai]")!;
+    expect(card.querySelector("[data-add-ai-blocked]")?.textContent).toContain(
+      "Top up credits"
+    );
+    expect(card.querySelector("a")?.getAttribute("href")).toBe(
+      "https://example.test/top-up"
+    );
+    expect(card.querySelector("button")).toBeNull();
+    expect(card.querySelector("input")).toBeNull();
   });
 });
 
