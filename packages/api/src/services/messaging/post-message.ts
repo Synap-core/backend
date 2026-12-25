@@ -63,6 +63,7 @@ import {
 } from "./room-post-kind.js";
 import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
+import type { CommentAskRef } from "../comments/ask-on-anchor.js";
 
 const logger = createLogger({ module: "post-message" });
 
@@ -143,6 +144,13 @@ export interface PostChannelMessageParams {
   comment?: {
     parentId?: string;
     anchor?: Record<string, unknown>;
+    /**
+     * A root that ASKS (`services/comments/ask-on-anchor.ts`): the session ask
+     * it points to, stored as `metadata.askRef` and as the room-question card
+     * (`roomPost`) the room projector converges. Files and notifies nothing:
+     * the slot already did.
+     */
+    askRef?: CommentAskRef;
   };
   /**
    * The room's "who should answer?" question (`@synap-core/types/agents`
@@ -879,6 +887,20 @@ export async function postChannelMessage(
                   : {}),
                 ...(params.comment?.anchor
                   ? { anchor: params.comment.anchor }
+                  : {}),
+                ...(params.comment?.askRef
+                  ? {
+                      askRef: params.comment.askRef,
+                      [ROOM_POST_META_KEY]: roomPostMeta(
+                        "question",
+                        params.comment.askRef.slotLabel,
+                        undefined,
+                        {
+                          slotKey: params.comment.askRef.slotKey,
+                          askVersion: params.comment.askRef.askVersion,
+                        }
+                      ),
+                    }
                   : {}),
               } as (typeof messages.$inferInsert)["metadata"],
             }

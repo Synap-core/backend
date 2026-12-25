@@ -17,6 +17,10 @@
  *   REVISED  an open card off its slot's `askVersion` is edited in place.
  *            An agent's card keeps the agent's words.
  *
+ * An ask asked in a comment stands at its passage too: that thread root
+ * (`metadata.askRef`, written by `askInComment`, its room in `askRooms`) is
+ * stamped the same way, BESIDE the session room's card, never instead of it.
+ *
  * A card is a COPY of the slot, never a second ask (`roomPost.slotCopy`): it
  * files nothing, pushes nothing (the slot door already told the person), is
  * not a question the agent must settle at close, and never holds a session by
@@ -122,6 +126,41 @@ interface Card {
   timestamp: Date;
   deleted: boolean;
   askedBy: string | null;
+  /** A thread root asked at a passage: the object whose comments rail draws it. */
+  thread: { type: "document" | "entity"; id: string } | null;
+}
+
+/** The object a thread root that asks sits on (`metadata.askRef` + anchor). */
+function threadOf(metadata: unknown): {
+  sessionId: string;
+  object: NonNullable<Card["thread"]>;
+} | null {
+  const { askRef, anchor } = (metadata ?? {}) as {
+    askRef?: { sessionId?: string };
+    anchor?: { kind?: string; documentId?: string; entityId?: string };
+  };
+  const id = anchor?.kind === "document" ? anchor.documentId : anchor?.entityId;
+  if (!askRef?.sessionId || !id) return null;
+  return {
+    sessionId: askRef.sessionId,
+    object: {
+      type: anchor!.kind === "document" ? "document" : "entity",
+      id,
+    },
+  };
+}
+
+/** A thread's state moved: open comment rails refetch. */
+async function tellRail(card: Card, userId: string): Promise<void> {
+  if (!card.thread) return;
+  // Lazy: the comments service imports the message door.
+  const { broadcastComment } = await import("../comments/comments.js");
+  broadcastComment({
+    channelId: card.channelId,
+    object: card.thread,
+    rootId: card.id,
+    userId,
+  });
 }
 
 const isOpen = (c: Card): boolean =>
@@ -460,9 +499,12 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
   const cards = rows.flatMap((r): Card[] => {
     const meta = readRoomPostMeta(r.metadata);
     // A card is this session's when it says so, else when it is in its room.
-    const mine = meta?.askSessionId
-      ? meta.askSessionId === sessionId
-      : r.channelId === channelId;
+    const thread = threadOf(r.metadata);
+    const mine = thread
+      ? thread.sessionId === sessionId
+      : meta?.askSessionId
+        ? meta.askSessionId === sessionId
+        : r.channelId === channelId;
     return meta && mine
       ? [
           {
@@ -472,6 +514,7 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
             timestamp: r.timestamp,
             deleted: !!r.deletedAt,
             askedBy: r.askedBy,
+            thread: thread?.object ?? null,
           },
         ]
       : [];
@@ -513,21 +556,54 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
         receiptId: (key) => door.postedMessageIdFor(card.channelId, key),
       }
     );
-    if (stamp && (await stampCard(card.channelId, card, stamp))) wrote = true;
+    if (stamp && (await stampCard(card.channelId, card, stamp))) {
+      wrote = true;
+      await tellRail(card, session.userId);
+    }
   }
   for (const [i, slot] of outputs.entries()) {
     const mine = slotCards.filter(
       (c) => isOpen(c) && slotIndexOf(c, outputs, keys) === i
     );
     if (mine.length === 0) continue;
-    const target = cardOf(mine, slot, keys[i] ?? "");
+    // The newest of each rendering waits for the tap.
+    const targets = [false, true].map((atPassage) =>
+      cardOf(
+        mine.filter((c) => !!c.thread === atPassage),
+        slot,
+        keys[i] ?? ""
+      )
+    );
     for (const card of mine) {
       const mirrored = await mirrorPendingRelay(
         card.channelId,
         card,
-        card === target ? slot.pendingRelay : undefined
+        targets.includes(card) ? slot.pendingRelay : undefined
       );
-      if (mirrored) wrote = true;
+      if (mirrored) {
+        wrote = true;
+        await tellRail(card, session.userId);
+      }
+    }
+    // A revised ask moves its thread to the new version; the words stay.
+    for (const card of mine) {
+      if (!card.thread || !isOpen(card)) continue;
+      if ((slot.askVersion ?? 1) === (card.meta.askVersion ?? 1)) continue;
+      const owed = await db.transaction((tx) =>
+        door.editRoomAskCard(tx, {
+          messageId: card.id,
+          channelId: card.channelId,
+          userId: session.userId,
+          slotRef: roomPostSlotRef(slot, keys[i]),
+        })
+      );
+      if (!owed) continue;
+      wrote = true;
+      await door.announceRoomAskCardEdit(owed, {
+        channelId: card.channelId,
+        messageId: card.id,
+      });
+      await tellRail(card, session.userId);
     }
   }
   if (channelId) {
@@ -546,8 +622,9 @@ export async function projectRoomAsks(sessionId: string): Promise<boolean> {
   });
   const claimed = new Set<string>();
   for (const { slot, key } of asks) {
+    // A thread at a passage never stands for the session room's card.
     const card = cardOf(
-      cards.filter((c) => !claimed.has(c.id)),
+      cards.filter((c) => !c.thread && !claimed.has(c.id)),
       slot,
       key
     );

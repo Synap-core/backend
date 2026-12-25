@@ -79,6 +79,8 @@ place for numbers that go stale.
 
 ### Asking the person: a `synap-ask` block, not a prose question
 
+To ask about a passage someone else wrote, comment on it (`synap_post_message` `comment.anchor`, kind `question`); to ask in your own document, use an ask block.
+
 When the document needs the person's decision or input, embed an ASK instead of writing the question in prose ("Which option do you prefer?" under "Open questions"). The block files a real question on YOUR focus session (start one first: `synap_start_session`) and the document keeps a live card the person answers in one tap, on the phone, in the app or in the browser. A prose question can only be answered by typing somewhere else.
 
 A definition is a ```json block FIRST in the directive (`ask` plus an optional `key` slug and `label`), then the question as the fallback prose that exports and old readers show. Shapes and every mode: `synap_load_skill("system/synap/asks")`.
