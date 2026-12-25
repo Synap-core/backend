@@ -956,16 +956,19 @@ export function settleAgainstPod(
   operations: CompositeProposalOperation[];
   /** Refs of the drawn records now linked to an older one. */
   linkedRefs: Set<string>;
-  /** Refs of the drawn records folded into their note. */
-  foldedRefs: Set<string>;
+  /** The drawn records folded into their note: ref → title. */
+  folded: Map<string, string>;
   existingEdgesSkipped: number;
 } {
   const idOf = podIdsByRef(operations);
-  const noteText = new Map<string, string>();
+  /** Note id → the run's own row of it: its text, and the ref naming it. */
+  const noteRows = new Map<string, { text: string; ref: string }>();
   for (const op of operations) {
     if (op.op !== "create_entity" || !op.existingEntityId) continue;
     const text = op.content ?? op.properties?.content;
-    if (typeof text === "string") noteText.set(op.existingEntityId, text);
+    const ref = op.ref ?? op.existingEntityId;
+    if (typeof text === "string")
+      noteRows.set(op.existingEntityId, { text, ref });
   }
   // Record ref → the matched notes it is drawn from.
   const drawnFrom = new Map<string, string[]>();
@@ -984,18 +987,13 @@ export function settleAgainstPod(
   const linked = new Map<string, { id: string; notes: Set<string> }>();
   /** Record ref → the ref of the note it is folded into. */
   const foldedInto = new Map<string, string>();
-  const noteRef = (noteId: string): string => {
-    for (const op of operations) {
-      if (op.op === "create_entity" && op.ref && op.existingEntityId === noteId)
-        return op.ref;
-    }
-    return noteId;
-  };
+  const folded = new Map<string, string>();
   const settled = operations.map((op): CompositeProposalOperation => {
     if (op.op !== "create_entity" || !op.ref || op.existingEntityId) return op;
     const excerpt = op.content ?? op.properties?.content;
     for (const noteId of drawnFrom.get(op.ref) ?? []) {
-      const text = noteText.get(noteId);
+      const row = noteRows.get(noteId);
+      const text = row?.text;
       const record = {
         title: op.title ?? "",
         ...(typeof excerpt === "string" ? { excerpt } : {}),
@@ -1008,9 +1006,12 @@ export function settleAgainstPod(
       const standIns = idea ? all.filter((c) => isNoteStandIn(c, text)) : [];
       const older = match(all.filter((c) => !standIns.includes(c)));
       if (!older) {
-        if (match(standIns)) foldedInto.set(op.ref, noteRef(noteId));
-        if (foldedInto.has(op.ref)) return op;
-        continue;
+        // A copy is told by the note's text, so only a run that holds the
+        // note's row folds into it.
+        if (!row || !match(standIns)) continue;
+        foldedInto.set(op.ref, row.ref);
+        folded.set(op.ref, record.title);
+        return op;
       }
       linked.set(op.ref, {
         id: older.id,
@@ -1084,7 +1085,7 @@ export function settleAgainstPod(
   return {
     operations: kept,
     linkedRefs: new Set(linked.keys()),
-    foldedRefs: new Set(foldedInto.keys()),
+    folded,
     existingEdgesSkipped,
   };
 }

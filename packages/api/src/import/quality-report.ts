@@ -75,6 +75,8 @@ export type ImportQualityReport = {
     restatementsFolded?: number;
     /** Records an earlier import drew from a note: linked, not made again. */
     drawnBeforeLinked?: number;
+    /** Records that only repeated an older copy of their note: not made. */
+    drawnBeforeFolded?: number;
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
   };
@@ -592,6 +594,15 @@ export function buildImportQualityReport(
 
   const drawnBeforeLinked = num(stats.drawnBeforeLinked);
   const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  const foldedTitles = names(stats.drawnBeforeFolded);
+  if (foldedTitles && foldedTitles.length > 0) {
+    findings.push({
+      id: "folded-into-note",
+      severity: "info",
+      message: `${foldedTitles.length} idea(s) only repeated an older copy of their note and were folded into the note: ${listed(foldedTitles)}.`,
+      metric: foldedTitles.length,
+    });
+  }
   if (drawnBeforeLinked || existingEdgesSkipped) {
     findings.push({
       id: "drawn-before",
@@ -710,6 +721,9 @@ export function buildImportQualityReport(
         ? { restatementsFolded: restatements }
         : {}),
       ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(foldedTitles !== undefined
+        ? { drawnBeforeFolded: foldedTitles.length }
+        : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
     },
     hierarchy: {

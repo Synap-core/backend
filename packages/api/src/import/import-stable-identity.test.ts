@@ -844,7 +844,9 @@ describe("an older copy of the note is not the record an idea repeats", () => {
   it("folds the idea into the note, its links with it", () => {
     const ops = run("knowledge");
     const out = settle("knowledge", copy("note", rewording));
-    expect([...out.foldedRefs]).toEqual(["e0"]);
+    expect([...out.folded]).toEqual([
+      ["e0", "Heavier generations decay into the first one"],
+    ]);
     expect(out.linkedRefs.size).toBe(0);
     expect(out.operations).toEqual([
       ops[0],
@@ -858,18 +860,38 @@ describe("an older copy of the note is not the record an idea repeats", () => {
     ]);
   });
 
+  it("a note the run holds no row for is named by its pod id", () => {
+    const out = settleAgainstPod(
+      run("knowledge")
+        .slice(1)
+        .map((op) =>
+          op.op === "create_relation" && op.targetRef === "src0"
+            ? { ...op, targetRef: NOTE }
+            : op
+        ),
+      {
+        drawnBefore: new Map([[NOTE, [copy("note", rewording)]]]),
+        edges: [],
+      },
+      variantTitleKey
+    );
+    // No note text in the run, so nothing tells a copy: linked as before.
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+
   it("an older record about one part of the note is still linked", () => {
     const part =
       "The 2nd and 3rd generations of particles are unstable and rapidly transform to the first generation.";
     const out = settle("knowledge", copy("knowledge", part));
     expect([...out.linkedRefs]).toEqual(["e0"]);
-    expect(out.foldedRefs.size).toBe(0);
+    expect(out.folded.size).toBe(0);
   });
 
   it("an act keeps its link to the older record", () => {
     const out = settle("task", copy("note", rewording));
     expect([...out.linkedRefs]).toEqual(["e0"]);
-    expect(out.foldedRefs.size).toBe(0);
+    expect(out.folded.size).toBe(0);
   });
 });
 
