@@ -199,6 +199,9 @@ describe("what an install just left waiting", () => {
         playbooks: [{ name: "P", status: "error", message: "boom" }],
       })
     ).toEqual([]);
+    expect(
+      setupLeftBy({ ...SETUP_ONLY, playbooks: [{ status: "proposed" }] })
+    ).toEqual([]);
     expect(setupLeftBy({ cells: [{ key: "a", status: "created" }] })).toEqual(
       []
     );

@@ -70,7 +70,12 @@ import {
   type InstalledPackage,
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
-import { presentOwners, presentPeople, waitsForOf } from "./space-writers.js";
+import {
+  presentOwners,
+  presentPeople,
+  spacesWritableBy,
+  waitsForOf,
+} from "./space-writers.js";
 import { readHalves } from "./update-halves.js";
 import {
   itemChoices,
@@ -777,15 +782,18 @@ export async function listPackageUpdates(
       });
     }
   }
-  // Each space by its name, for who is in it.
-  const forSetup =
+  // Each space by its name, for who may finish it.
+  const waiting =
     viewer && !viewer.own
       ? packages.flatMap((p) =>
-          (p.setupIn ?? [])
-            .filter((s) => readable(s.workspaceId))
-            .map((s) => ({ ...s, slug: p.slug }))
+          (p.setupIn ?? []).map((s) => ({ ...s, slug: p.slug }))
         )
       : [];
+  const theirs = await spacesWritableBy(
+    viewer ? [viewer.userId] : [],
+    waiting.map((s) => s.workspaceId)
+  );
+  const forSetup = waiting.filter((s) => theirs.has(s.workspaceId));
   // A person is asked; the pod's own read has nobody to ask.
   const toName = viewer && !viewer.own ? await spacesToName(readable) : [];
   const { partsForAdmins } = await import("./admin-part.js");

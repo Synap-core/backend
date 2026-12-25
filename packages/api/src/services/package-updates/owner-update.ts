@@ -555,7 +555,7 @@ export async function sayNotNow(
       slug: input.slug,
       workspaceId: input.workspaceId,
     });
-    if (pkg.hasUpdate && pkg.latestVersion)
+    if (isAcceptable(pkg) && pkg.latestVersion)
       await answerForNow(
         userId,
         pkg.slug,

@@ -32,7 +32,8 @@ const withoutLayer = (line: string) => line.replace(/^[a-zA-Z]+:/, "");
 
 /**
  * The same of what one apply just did: what it waits for, when setup is all
- * that kept a part of it out. Empty when nothing did, or a part failed.
+ * that kept a part of it out. Empty when nothing did, a part failed, or one
+ * waits on an approval.
  */
 export function setupLeftBy(
   post: Record<string, unknown> | null | undefined
@@ -42,6 +43,7 @@ export function setupLeftBy(
     for (const item of (Array.isArray(value)
       ? value
       : [value]) as Array<AppliedItem | null>) {
+      if (item?.status === "proposed") return [];
       if (item?.status !== "error") continue;
       if (item.needsSetup !== true) return [];
       lines.push(withoutLayer(describeLayerItem(layer, item)));
