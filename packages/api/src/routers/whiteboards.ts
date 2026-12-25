@@ -16,6 +16,7 @@ import {
   documentVersionIsDraft,
 } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+import { boardBodyReferences } from "@synap-core/types/whiteboard";
 
 /**
  * Refuse a restore the open room will refuse: a room that failed to load the
@@ -135,7 +136,13 @@ export const whiteboardsRouter = router({
       ]);
 
       return {
-        versions,
+        // A row written inline holds the board: references only, as in
+        // getVersionPreview. A version saved before references were kept
+        // still holds copies of what was placed on the board.
+        versions: versions.map((v) => ({
+          ...v,
+          content: boardBodyReferences(v.content),
+        })),
         latest: doc
           ? {
               currentVersion: doc.currentVersion,
@@ -250,7 +257,8 @@ export const whiteboardsRouter = router({
       // Parse Yjs state to extract basic metadata
       // (Full parsing requires Yjs, done client-side for preview)
       return {
-        version,
+        // A row written inline holds the board: references only.
+        version: { ...version, content: boardBodyReferences(version.content) },
         metadata: {
           size: version.size || version.content.length,
           message: version.message,

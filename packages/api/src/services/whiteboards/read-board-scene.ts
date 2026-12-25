@@ -27,10 +27,11 @@ import { storage } from "@synap/storage";
 import { isStorageObjectNotFound } from "@synap/storage/interface";
 import { createLogger } from "@synap-core/core";
 import {
+  boardReferences,
   boardRoomId,
   boardStoreMapName,
-  readStoredBoardBody,
 } from "@synap-core/types/whiteboard";
+import { readStoredBoard } from "@synap-core/types/whiteboard-file";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
@@ -41,6 +42,8 @@ import {
   type BoardSceneWindow,
   type BoardSceneWindowed,
 } from "./board-scene.js";
+
+import { withBoardNames } from "./board-names.js";
 
 const logger = createLogger({ module: "read-board-scene" });
 
@@ -240,18 +243,9 @@ async function readStoredRecords(
     );
   }
   try {
-    // Same two forms the realtime server loads (`yjs-server.ts` bindState).
-    if (body.startsWith("yjs:")) {
-      return {
-        records: recordsFromYjsUpdate(
-          new Uint8Array(Buffer.from(body.slice(4), "base64")),
-          documentId
-        ),
-        legacy: true,
-      };
-    }
-    const { records } = readStoredBoardBody(JSON.parse(body));
-    return { records, legacy: false };
+    // The realtime server's own reader: what a room would open.
+    const { records, state } = readStoredBoard(body, documentId);
+    return { records, legacy: state !== undefined };
   } catch (err) {
     logger.warn({ err, documentId }, "board stored file unreadable");
     throw new BoardSceneReadError(
@@ -413,6 +407,10 @@ export async function readBoardScene(
 ): Promise<BoardSceneRead> {
   const board = await resolveBoardView(input);
   const read = await loadBoardRecords(board.roomId, board.documentId);
+  const scene = windowBoardScene(
+    buildBoardScene(boardReferences(read.records)),
+    input.window ?? {}
+  );
   return {
     viewId: board.view.id,
     documentId: board.documentId,
@@ -423,6 +421,12 @@ export async function readBoardScene(
     source: read.source,
     asOf: read.asOf,
     ...(read.legacyFormat ? { legacyFormat: true as const } : {}),
-    scene: windowBoardScene(buildBoardScene(read.records), input.window ?? {}),
+    scene: {
+      ...scene,
+      shapes: await withBoardNames(scene.shapes, {
+        userId: input.userId,
+        confinedWorkspaceId: input.confinedWorkspaceId,
+      }),
+    },
   };
 }

@@ -26,6 +26,8 @@ import {
   loadReadableDocument,
   type DocumentRow,
 } from "../../utils/document-edit-access.js";
+import { getViewCategory } from "@synap-core/types/views";
+import { boardBodyReferences } from "@synap-core/types/whiteboard";
 import { readOmitsStoredBody } from "./read-document.js";
 import {
   DOCUMENT_AT_CONTRACT,
@@ -158,6 +160,16 @@ async function resolveVersionRow(
   }
 }
 
+/** A body as a reader is served it: a board's holds references only. */
+export function servedBody(
+  type: string | null | undefined,
+  body: string
+): string {
+  return body && getViewCategory(type ?? "") === "canvas"
+    ? boardBodyReferences(body)
+    : body;
+}
+
 /**
  * The document's CURRENT body, as `documents.get` reads it (the 3-state
  * resolver): stored bytes (base64 for pdf/docx, else utf-8), an external
@@ -182,7 +194,7 @@ export async function readCurrentDocumentBody(
   } else if (body?.kind === "inline") {
     content = body.content;
   }
-  return { content, omitted: false };
+  return { content: servedBody(document.type, content), omitted: false };
 }
 
 /**
@@ -217,7 +229,10 @@ async function readVersionBody(
       omitted: false,
     };
   }
-  return { content: await readDocumentVersionContent(row), omitted: false };
+  return {
+    content: servedBody(document.type, await readDocumentVersionContent(row)),
+    omitted: false,
+  };
 }
 
 export interface DocumentAtRead {

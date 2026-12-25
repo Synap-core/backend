@@ -29,7 +29,7 @@ const isObject = (v: unknown): v is Records =>
  * The content door never checked a record, so one under a tldraw id
  * (`shape:…`) counts without its `typeName` too.
  */
-const isRecord = (key: string, v: unknown): boolean =>
+export const isBoardRecord = (key: string, v: unknown): boolean =>
   isObject(v) && (typeof v.typeName === "string" || /^[a-z_]+:./.test(key));
 
 /** What the doors store beside the records; no board ever read it. */
@@ -41,7 +41,7 @@ function readMap(map: Records): StoredBoardBody {
   let inner: Records = {};
   const nested = "store" in map;
   for (const [key, v] of Object.entries(map)) {
-    if (isRecord(key, v)) outer[key] = v;
+    if (isBoardRecord(key, v)) outer[key] = v;
     else if (key === "store") {
       const read = isObject(v) ? readMap(v) : null;
       if (read) {

@@ -28,6 +28,7 @@
  * the hint).
  */
 import { TRPCError } from "@trpc/server";
+import { getViewCategory } from "@synap-core/types/views";
 import {
   and,
   asc,
@@ -71,6 +72,8 @@ export async function loadSignableDocument(
 ): Promise<SignableDocument | undefined> {
   try {
     const doc = await loadReadableDocument(userId, documentId);
+    // A board has no file to download: it is read through its view.
+    if (getViewCategory(doc.type) === "canvas") return undefined;
     return {
       id: doc.id,
       storageKey: doc.storageKey ?? null,
@@ -83,9 +86,15 @@ export async function loadSignableDocument(
   const doc = await db.query.documents.findFirst({
     // A deleted document serves no bytes (its blobs stay for the undo window).
     where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
-    columns: { id: true, userId: true, storageKey: true, mimeType: true },
+    columns: {
+      id: true,
+      userId: true,
+      storageKey: true,
+      mimeType: true,
+      type: true,
+    },
   });
-  if (!doc) return undefined;
+  if (!doc || getViewCategory(doc.type) === "canvas") return undefined;
   const signable: SignableDocument = {
     id: doc.id,
     storageKey: doc.storageKey ?? null,

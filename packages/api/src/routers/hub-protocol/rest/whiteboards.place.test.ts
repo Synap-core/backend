@@ -106,6 +106,11 @@ const m = vi.hoisted(() => ({
   docRows: [] as Array<Record<string, unknown>>,
 }));
 
+/** The page a made cell shows: another id of the same shape. */
+const { pageOf, KEPT_PAGE } = vi.hoisted(() => ({
+  pageOf: (cellId: string) => `d0c${cellId.slice(3)}`,
+  KEPT_PAGE: "d0c00000-0000-4000-8000-000000000001",
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const db = {
@@ -211,7 +216,7 @@ vi.mock("../../../services/cells/create-cell-instance.js", () => ({
   },
   createHtmlCellInstance: async (input: Record<string, unknown>) => {
     m.htmlCells.push(input);
-    return { id: input.id, sourceDocumentId: `doc-${input.id}` };
+    return { id: input.id, sourceDocumentId: pageOf(String(input.id)) };
   },
 }));
 vi.mock("./_shared.js", async (importOriginal) => ({
@@ -387,7 +392,7 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       type: "entityCard",
       parentId: "page:page",
       index: "a4",
-      props: { entityId: ENTITY, title: "Acme" },
+      props: { entityId: ENTITY },
       meta: {
         pending: true,
         placedBy: { userId: USER, agentUserId: AGENT },
@@ -474,12 +479,12 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
     expect(body.created.shapeIds).toEqual(boards.map((b) => b.id));
     // Each slide's record names its page: a frame opens it without a cell row.
     expect(cells.map((c) => JSON.parse(c.props.cellProps))).toEqual(
-      m.htmlCells.map((c) => ({ sourceDocumentId: `doc-${c.id}` }))
+      m.htmlCells.map((c) => ({ sourceDocumentId: pageOf(String(c.id)) }))
     );
 
     // Retried: the same cells (ids) are reused, never created twice.
     m.existingCells = [
-      { id: "x", workspaceId: WS, sourceDocumentId: "doc-kept" },
+      { id: "x", workspaceId: WS, sourceDocumentId: KEPT_PAGE },
     ];
     m.htmlCells = [];
     await place({
@@ -500,7 +505,7 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
     const again = m.applies.at(-1)!.put as Array<Record<string, any>>;
     expect(
       again.filter((r) => r.type === "cell").map((c) => c.props.cellProps)
-    ).toEqual(Array(2).fill(JSON.stringify({ sourceDocumentId: "doc-kept" })));
+    ).toEqual(Array(2).fill(JSON.stringify({ sourceDocumentId: KEPT_PAGE })));
   });
 
   it("html, url and automation become cells as the browser placer makes them", async () => {
@@ -527,7 +532,11 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       ["cell", "automation-status"],
     ]);
     expect(JSON.parse(put[0]!.props.cellProps)).toEqual({
-      sourceDocumentId: `doc-${m.htmlCells[0]!.id}`,
+      sourceDocumentId: pageOf(String(m.htmlCells[0]!.id)),
+    });
+    // Where the web page is, never what it was called.
+    expect(JSON.parse(put[1]!.props.cellProps)).toEqual({
+      url: "https://example.com/a",
     });
   });
 
@@ -1140,7 +1149,7 @@ describe("every gate runs before any write; one write carries everything granted
 });
 
 describe("the ids a call names are checked, and the card shows the row", () => {
-  it("an entity card shows what the ROW says, not what the agent wrote", async () => {
+  it("an entity card names the record by id: its kind is the ROW's, nothing else is stored", async () => {
     await place({
       resources: [
         {
@@ -1152,11 +1161,10 @@ describe("the ids a call names are checked, and the card shows the row", () => {
         },
       ],
     });
-    expect(m.applies[0].put[0].props).toMatchObject({
-      title: "Acme",
-      entityType: "task",
-      properties: {},
-    });
+    const { props } = m.applies[0].put[0];
+    expect(props).toMatchObject({ entityId: ENTITY, entityType: "task" });
+    // Neither what the agent wrote nor the row's own name and fields.
+    expect(JSON.stringify(props)).not.toMatch(/Fake|Acme|spoofed/);
   });
 
   it("an entity that does not exist or is not readable refuses the whole call", async () => {
@@ -1449,8 +1457,9 @@ describe("image and document pieces (report 42c47956, #4)", () => {
     expect(card.props).toMatchObject({
       entityId: FILE,
       entityType: "file",
-      title: "diagram.png",
     });
+    // Its name is read by its id, per reader: never stored on the board.
+    expect(JSON.stringify(card)).not.toContain("diagram.png");
     expect(card.meta).toMatchObject({ pending: true, fitToMedia: true });
     expect(put().some((r) => r.typeName === "asset")).toBe(false);
   });
@@ -1532,7 +1541,6 @@ describe("image and document pieces (report 42c47956, #4)", () => {
       w: 280,
       h: 120,
       viewId: OTHER_BOARD,
-      title: "Roadmap",
     });
 
     for (const rows of [
@@ -1552,7 +1560,7 @@ describe("image and document pieces (report 42c47956, #4)", () => {
     }
   });
 
-  it("a document the person reads lands as a document cell with ITS title; one they cannot is refused", async () => {
+  it("a document the person reads lands as a document cell, by its id alone; one they cannot is refused", async () => {
     m.docRows = [{ id: DOCUMENT, title: "Q1 brief", workspaceId: WS }];
     const res = await place({
       resources: [
@@ -1564,8 +1572,8 @@ describe("image and document pieces (report 42c47956, #4)", () => {
     expect(cell.props).toMatchObject({
       cellKey: "document",
       cellInstanceId: "",
-      title: "Q1 brief",
     });
+    expect(JSON.stringify(cell)).not.toMatch(/Q1 brief|typed by the agent/);
     expect(JSON.parse(cell.props.cellProps)).toEqual({ documentId: DOCUMENT });
     // No cell row is made for it.
     expect(m.cellInserts).toHaveLength(0);

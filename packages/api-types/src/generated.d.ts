@@ -82606,7 +82606,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				content: {};
+				content: unknown;
 				entities: never[];
 				relations: never[];
 				view: {
@@ -82728,7 +82728,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				content: {};
+				content: unknown;
 				view: {
 					category: string;
 					columns: unknown;

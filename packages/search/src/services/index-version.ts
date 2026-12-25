@@ -36,7 +36,8 @@ export const SEARCH_INDEX_VERSIONS: Readonly<Record<string, number>> = {
   // 1: an entity's, view's or skill's body, and an entity's picture, are no
   //    longer indexed as documents (`indexableDocumentWhere`). The reindex
   //    prunes the rows an older indexer wrote.
-  documents: 1,
+  // 2: a board is indexed as the text people wrote on it.
+  documents: 2,
   // 1: a message landed through the message-fact door (room posts, agent
   //    replies, hub channel and thread writes) is indexed (finding
   //    ff0173a7): none of them were before, so the reindex backfills them.

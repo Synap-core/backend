@@ -187,6 +187,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the views a board embeds",
   },
+  "packages/api/src/services/whiteboards/board-names.ts": {
+    reads: 1,
+    why: "names of the views a board already holds, by id, on the reader's floor",
+  },
   "packages/api/src/services/surfaces/key-binding.ts": {
     reads: 1,
     why: "the view a cell key is bound to",

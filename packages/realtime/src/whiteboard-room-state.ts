@@ -31,6 +31,7 @@
  */
 
 import type * as Y from "yjs";
+import { isBoardRecord } from "@synap-core/types/whiteboard";
 import { ROOM_META_KEYS, roomMeta } from "./document-room.js";
 
 /** What the room says when a whiteboard's saved content failed to load. */
@@ -72,7 +73,9 @@ export function whiteboardLoadFailure(
 /** A room's records as text, whatever order they came in: to tell a change. */
 export function boardText(records: Y.Map<unknown>): string {
   return JSON.stringify(
-    [...records.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    [...records.entries()]
+      .filter(([id, record]) => isBoardRecord(id, record))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 }
 

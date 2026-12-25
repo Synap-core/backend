@@ -84,6 +84,7 @@ import {
   type OwedEvent,
 } from "@synap/events";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
 import {
   identityIconSchema,
@@ -1701,7 +1702,7 @@ const coreProcedures = {
 
       // Post-commit cleanup of out-of-DB state (best-effort; never block delete).
       let blobsDeleted = 0;
-      for (const key of purged.storageKeys) {
+      for (const key of purged.storageKeys.flatMap(withBoardCopies)) {
         try {
           await storage.delete(key);
           blobsDeleted++;

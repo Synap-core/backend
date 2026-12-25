@@ -28,6 +28,7 @@
 
 import { db, eq, documents, documentVersions } from "@synap/database";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 import { archiveObjectChannels } from "../services/comments/object-channel.js";
 
 export async function deleteDocumentAndBlobs(
@@ -49,9 +50,9 @@ export async function deleteDocumentAndBlobs(
   // The document's conversation outlives it, archived (Documents v2).
   await archiveObjectChannels("document", [documentId]);
 
-  const keys = [doc.storageKey, ...versions.map((v) => v.storageKey)].filter(
-    (k): k is string => !!k
-  );
+  const keys = [doc.storageKey, ...versions.map((v) => v.storageKey)]
+    .filter((k): k is string => !!k)
+    .flatMap(withBoardCopies);
 
   const results = await Promise.allSettled(keys.map((k) => storage.delete(k)));
   const failed = results.filter((r) => r.status === "rejected").length;

@@ -79,6 +79,7 @@ import {
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isUuid } from "@synap-core/types/property-render";
+import { servedBody } from "../../document-patch/read-document-at.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { listSessionOutputs } from "../session-outputs.js";
 import { readByAll } from "./grade-readers.js";
@@ -214,7 +215,10 @@ async function documentText(row: {
   if (!row.storageKey) return "[no stored content]";
   if (!isTextDocument(row)) return `[${row.type} file — not readable as text]`;
   try {
-    return (await storage.downloadBuffer(row.storageKey)).toString("utf-8");
+    return servedBody(
+      row.type,
+      (await storage.downloadBuffer(row.storageKey)).toString("utf-8")
+    );
   } catch (err) {
     return `[content could not be read: ${err instanceof Error ? err.message : String(err)}]`;
   }

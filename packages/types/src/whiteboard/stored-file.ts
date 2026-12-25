@@ -1,15 +1,16 @@
 /**
- * A board's stored file, read whole before anything reaches a room. Throws on
+ * A board's stored file, read whole: the ONE reader of the realtime server (the
+ * room) and of the agents' board read. Its own entry
+ * (`@synap-core/types/whiteboard-file`), since it runs Yjs. Throws on
  * anything that is not a board (`readStoredBoardBody`) or was not read to its
  * end: nothing of a refused file may be in a doc people receive.
  */
 import * as Y from "yjs";
-import { ROOM_META_MAP } from "@synap/events/realtime-schemas";
-import {
-  boardStoreMapName,
-  readStoredBoardBody,
-  type StoredBoardBody,
-} from "@synap-core/types/whiteboard";
+import { boardStoreMapName } from "./records.js";
+import { readStoredBoardBody, type StoredBoardBody } from "./stored-body.js";
+
+/** The room's own marks (`ROOM_META_MAP`, `@synap/events/realtime-schemas`). */
+const ROOM_META_MAP = "synap-room";
 
 export interface StoredBoard extends StoredBoardBody {
   /** A legacy `yjs:` file's own editor state, to apply as it is. */

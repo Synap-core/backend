@@ -47,6 +47,7 @@ import {
 import { dispatchOwed } from "@synap/events";
 import { purgeWorkspaceOwingFacts } from "../../../services/workspace-purge.js";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import {
@@ -1260,7 +1261,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
 
       // Post-commit, best-effort cleanup of out-of-DB state (never block delete).
       let blobsDeleted = 0;
-      for (const key of purged.storageKeys) {
+      for (const key of purged.storageKeys.flatMap(withBoardCopies)) {
         try {
           await storage.delete(key);
           blobsDeleted++;

@@ -1,0 +1,1198 @@
+[
+  {
+    "what": "a record's card keeps the id",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "entityCard",
+        "parentId": "page:p",
+        "props": {
+          "w": 240,
+          "h": 160,
+          "entityId": "e1",
+          "entityType": "person",
+          "profileId": "p1",
+          "brandColor": "#123456",
+          "title": "COPY",
+          "properties": {
+            "pay": "COPY"
+          },
+          "status": "COPY",
+          "updatedAt": "COPY",
+          "brandMeta": {
+            "voice": "COPY"
+          }
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "entityCard",
+        "parentId": "page:p",
+        "props": {
+          "w": 240,
+          "h": 160,
+          "entityId": "e1",
+          "entityType": "person",
+          "profileId": "p1",
+          "brandColor": "#123456"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a card not created yet keeps what is typed",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "entityCard",
+        "parentId": "page:p",
+        "props": {
+          "entityId": "pending-1",
+          "entityType": "note",
+          "title": "Typed",
+          "properties": {
+            "due": "Typed"
+          }
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "entityCard",
+        "parentId": "page:p",
+        "props": {
+          "entityId": "pending-1",
+          "entityType": "note",
+          "title": "Typed",
+          "properties": {
+            "due": "Typed"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "what": "a view",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "view",
+        "parentId": "page:p",
+        "props": {
+          "viewId": "v1",
+          "viewType": "kanban",
+          "title": "COPY",
+          "brandMeta": {
+            "voice": "COPY"
+          }
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "view",
+        "parentId": "page:p",
+        "props": {
+          "viewId": "v1"
+        }
+      }
+    ]
+  },
+  {
+    "what": "another board's card",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "boardCard",
+        "parentId": "page:p",
+        "props": {
+          "viewId": "v1",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "boardCard",
+        "parentId": "page:p",
+        "props": {
+          "viewId": "v1"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a cell with an instance: its page's id stays",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "title": "COPY",
+          "brandMeta": {
+            "voice": "COPY"
+          },
+          "cellProps": "{\"sourceDocumentId\": \"44444444-4444-4444-8444-444444444444\", \"name\": \"COPY\"}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{\"sourceDocumentId\":\"44444444-4444-4444-8444-444444444444\"}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a page's id that is not one goes",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{\"sourceDocumentId\":\"COPY\"}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a web page keeps its address",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "iframe-embed",
+          "title": "COPY",
+          "cellProps": "{\"url\":\"https://example.com/a\",\"title\":\"COPY\"}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "iframe-embed",
+          "cellProps": "{\"url\":\"https://example.com/a\"}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a web page's address that is not http(s) goes",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "iframe-embed",
+          "cellProps": "{\"url\": \"javascript:alert(1)\"}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "iframe-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "an address in another cell goes",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "chart-line",
+          "cellProps": "{\"url\": \"https://example.com/a\"}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "chart-line",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "settings that do not read go",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "chart-line",
+          "cellProps": "{COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "chart-line",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a cell with no instance that names a record loses its title",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "document",
+          "cellProps": "{\"documentId\":\"d1\"}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "document",
+          "cellProps": "{\"documentId\":\"d1\"}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a iframe-embed with no instance keeps its title",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "iframe-embed",
+          "cellProps": "{\"url\":\"https://example.com/a\"}",
+          "title": "Typed"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "iframe-embed",
+          "cellProps": "{\"url\":\"https://example.com/a\"}",
+          "title": "Typed"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a html-embed with no instance keeps its title",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "html-embed",
+          "cellProps": "{\"html\":\"<p>Hi</p>\"}",
+          "title": "Typed"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "cell",
+        "parentId": "page:p",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "html-embed",
+          "cellProps": "{\"html\":\"<p>Hi</p>\"}",
+          "title": "Typed"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide keeps its title over a page with an empty title",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": ""
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide keeps its title over a page with no title",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide keeps its title over a page of another name",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide with no page keeps its title",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Typed",
+          "pageIndex": 3
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide keeps its title over a page with no instance",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Same",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "html-embed",
+          "cellProps": "{\"html\":\"<p>Hi</p>\"}",
+          "title": "Same"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Same",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "",
+          "cellKey": "html-embed",
+          "cellProps": "{\"html\":\"<p>Hi</p>\"}",
+          "title": "Same"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: slide-16-9, page 3",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "COPY",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Slide 3",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: slide-4-3, page 2",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-4-3",
+          "title": "COPY",
+          "pageIndex": 2
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-4-3",
+          "title": "Slide 4:3 2",
+          "pageIndex": 2
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: a4-portrait, page 1",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "a4-portrait",
+          "title": "COPY",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "a4-portrait",
+          "title": "A4 Portrait 1",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: letter, page 1",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "letter",
+          "title": "COPY",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "letter",
+          "title": "Letter 1",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: social-square, page 4",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "social-square",
+          "title": "COPY",
+          "pageIndex": 4
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "social-square",
+          "title": "Social Square 4",
+          "pageIndex": 4
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: story, page 1",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "story",
+          "title": "COPY",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "story",
+          "title": "Story / Reel 1",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: linkedin-carousel, page 3",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "linkedin-carousel",
+          "title": "COPY",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "linkedin-carousel",
+          "title": "LinkedIn Carousel 3",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: web-hero, page 1",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "web-hero",
+          "title": "COPY",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "web-hero",
+          "title": "Web Hero 1",
+          "pageIndex": 1
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: custom, page 3",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "custom",
+          "title": "COPY",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "custom",
+          "title": "Custom artboard 3",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: gone-preset, page 3",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "gone-preset",
+          "title": "COPY",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "gone-preset",
+          "title": "Slide 3",
+          "pageIndex": 3
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a slide named after its page: slide-16-9, page unknown",
+    "before": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "COPY"
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}",
+          "title": "COPY"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:slide",
+        "type": "artboard",
+        "parentId": "page:p",
+        "props": {
+          "presetId": "slide-16-9",
+          "title": "Slide 1"
+        }
+      },
+      {
+        "id": "shape:page",
+        "type": "cell",
+        "parentId": "shape:slide",
+        "props": {
+          "cellInstanceId": "c1",
+          "cellKey": "html-embed",
+          "cellProps": "{}"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a sticky is left as it is",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "sticky",
+        "parentId": "page:p",
+        "props": {
+          "content": "Typed",
+          "title": "Typed"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "sticky",
+        "parentId": "page:p",
+        "props": {
+          "content": "Typed",
+          "title": "Typed"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a frame is left as it is",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "frame",
+        "parentId": "page:p",
+        "props": {
+          "name": "Typed"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "frame",
+        "parentId": "page:p",
+        "props": {
+          "name": "Typed"
+        }
+      }
+    ]
+  },
+  {
+    "what": "a text is left as it is",
+    "before": [
+      {
+        "id": "shape:a",
+        "type": "text",
+        "parentId": "page:p",
+        "props": {
+          "text": "Typed"
+        }
+      }
+    ],
+    "after": [
+      {
+        "id": "shape:a",
+        "type": "text",
+        "parentId": "page:p",
+        "props": {
+          "text": "Typed"
+        }
+      }
+    ]
+  }
+]

@@ -21,6 +21,7 @@ import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { storage } from "@synap/storage";
+import { withBoardCopies } from "@synap/storage/interface";
 import {
   db,
   eq,
@@ -87,6 +88,7 @@ import {
 import {
   readCurrentDocumentBody,
   readDocumentAt,
+  servedBody,
 } from "../services/document-patch/read-document-at.js";
 import {
   DOCUMENT_AT_MAX_LENGTH,
@@ -889,7 +891,9 @@ export const documentsRouter = router({
 
       // 4. Delete from storage (after the commit: no slow work in the write).
       if (document.storageKey) {
-        await storage.delete(document.storageKey);
+        const [key, ...copies] = withBoardCopies(document.storageKey);
+        await storage.delete(key!);
+        await Promise.allSettled(copies.map((copy) => storage.delete(copy)));
       }
       await Promise.allSettled(
         versions
@@ -1066,9 +1070,15 @@ export const documentsRouter = router({
 
       // Verify the caller may read the parent document before returning
       // content (the version row carries no user/workspace of its own).
-      await loadReadableDocument(requireUserId(ctx.userId), version.documentId);
+      const document = await loadReadableDocument(
+        requireUserId(ctx.userId),
+        version.documentId
+      );
 
-      const content = await readDocumentVersionContent(version);
+      const content = servedBody(
+        document.type,
+        await readDocumentVersionContent(version)
+      );
 
       return {
         ...version,

@@ -134,4 +134,31 @@ describe("views.create — a pipeline needs a kind that declares a lifecycle", (
       data: { type: "pipeline", config: { profileSlug: "deal" } },
     });
   });
+
+  it("files a board with what it becomes: references, and no old list", async () => {
+    const card = (extra: object) => ({
+      "shape:c": {
+        id: "shape:c",
+        typeName: "shape",
+        type: "entityCard",
+        props: { entityId: "e1", ...extra },
+      },
+    });
+    await caller().create({
+      workspaceId: WORKSPACE,
+      name: "Board",
+      type: "whiteboard",
+      initialContent: {
+        version: 1,
+        category: "canvas",
+        store: card({ title: "A copy" }),
+        elements: [{ id: "old" }],
+      },
+    });
+    expect(h.gate.mock.calls[0]![0].data.initialContent).toEqual({
+      version: 1,
+      category: "canvas",
+      store: card({}),
+    });
+  });
 });

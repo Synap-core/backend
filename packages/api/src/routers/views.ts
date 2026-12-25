@@ -23,6 +23,10 @@ import { viewsShownWhere } from "../services/extensions/hidden.js";
 import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
+  isStorageObjectNotFound,
+  keepBoardOriginal,
+} from "@synap/storage/interface";
+import {
   db,
   eq,
   and,
@@ -92,7 +96,16 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { boardPlaceOf, boardRoomId } from "@synap-core/types/whiteboard";
+import {
+  VALID_BOARD_STORE,
+  assertWritableBoard,
+} from "../services/whiteboards/writable-board.js";
+import {
+  boardBodyHoldsCopies,
+  boardContentReferences,
+  boardPlaceOf,
+  boardRoomId,
+} from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -527,13 +540,68 @@ const owedOf = (fact: EchoReceipt) => ({
 });
 
 /**
+ * Before a whole-board write replaces the stored file: a file that still holds
+ * the names of what is placed on it is kept aside, once.
+ */
+async function keepOriginalOfBoard(storageKey: string): Promise<void> {
+  let stored: Buffer;
+  try {
+    stored = await storage.downloadBuffer(storageKey);
+  } catch (error) {
+    if (isStorageObjectNotFound(error)) return;
+    throw error;
+  }
+  if (boardBodyHoldsCopies(stored.toString("utf-8")))
+    await keepBoardOriginal(storage, storageKey, stored);
+}
+
+/** A board's content as it is stored and served: references only. */
+function servedViewContent(type: string, content: unknown): unknown {
+  return getViewCategory(type) === "canvas"
+    ? boardContentReferences(content)
+    : content;
+}
+
+type BoardView = Pick<
+  typeof views.$inferSelect,
+  "type" | "documentId" | "yjsRoomId"
+>;
+
+/**
+ * The records a board holds now, before a write replaces them: the open room's
+ * first, else the saved file (`loadBoardRecords`). A board whose content cannot
+ * be read refuses the write: it could overwrite what nobody can see.
+ */
+async function recordsBeforeWrite(
+  view: BoardView,
+  unknown: string
+): Promise<Record<string, unknown>> {
+  if (!view.documentId) return {};
+  const { loadBoardRecords, BoardSceneReadError } =
+    await import("../services/whiteboards/read-board-scene.js");
+  try {
+    const read = await loadBoardRecords(
+      view.yjsRoomId ?? boardRoomId(view.documentId),
+      view.documentId
+    );
+    return read.records;
+  } catch (err) {
+    if (err instanceof BoardSceneReadError) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `board_unreadable: the board's current content could not be read (${err.reason}: ${err.message}), so ${unknown} is unknown. Nothing was written; retry shortly.`,
+      });
+    }
+    throw err;
+  }
+}
+
+/**
  * Refuse a whole-board write when the board changed since the caller read it:
- * its content version now (the open room's records first, else the saved
- * file, `loadBoardRecords`) must be `base`. A board whose content cannot be
- * read is refused too: an unverified write could overwrite what it cannot see.
+ * its content version now must be `base`.
  */
 export async function assertBoardUnchanged(
-  view: Pick<typeof views.$inferSelect, "type" | "documentId" | "yjsRoomId">,
+  view: BoardView,
   base: string
 ): Promise<void> {
   if (view.type !== "whiteboard") {
@@ -544,32 +612,36 @@ export async function assertBoardUnchanged(
   }
   const { boardContentVersion } =
     await import("../services/whiteboards/board-scene.js");
-  let current = boardContentVersion({});
-  if (view.documentId) {
-    const { loadBoardRecords, BoardSceneReadError } =
-      await import("../services/whiteboards/read-board-scene.js");
-    try {
-      const read = await loadBoardRecords(
-        view.yjsRoomId ?? boardRoomId(view.documentId),
-        view.documentId
-      );
-      current = boardContentVersion(read.records);
-    } catch (err) {
-      if (err instanceof BoardSceneReadError) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `board_unreadable: the board's current content could not be read (${err.reason}: ${err.message}), so whether it changed since you read it is unknown. Nothing was written; retry shortly.`,
-        });
-      }
-      throw err;
-    }
-  }
+  const current = boardContentVersion(
+    await recordsBeforeWrite(view, "whether it changed since you read it")
+  );
   if (current !== base) {
     throw new TRPCError({
       code: "CONFLICT",
       message: `board_changed: the board changed since you read it (you sent baseContentVersion ${base}; currentContentVersion: ${current}). Nothing was written. Read it again (synap_read_board), keep what was added, and send its contentVersion as baseContentVersion.`,
     });
   }
+}
+
+/**
+ * Refuse a whole-board write that names no `store` on a board that holds
+ * records: it would empty the board, and the caller did not ask for that.
+ * `store: {}` is how one empties it on purpose.
+ */
+export async function assertNotEmptiedUnasked(
+  view: BoardView,
+  content: unknown
+): Promise<void> {
+  if (view.type !== "whiteboard") return;
+  if (Object.keys(assertWritableBoard(content)).length > 0) return;
+  if ((content as { store?: unknown }).store !== undefined) return;
+  const held = await recordsBeforeWrite(view, "whether this would empty it");
+  const count = Object.keys(held).length;
+  if (count === 0) return;
+  throw new TRPCError({
+    code: "BAD_REQUEST",
+    message: `This content has no \`store\`, and the board holds records (${count}): writing it would empty the board. Nothing was written. ${VALID_BOARD_STORE}`,
+  });
 }
 
 export const viewsRouter = router({
@@ -721,7 +793,10 @@ export const viewsRouter = router({
             config: input.config,
             embeddedViewIds: input.embeddedViewIds,
             metadata: input.metadata,
-            initialContent: input.initialContent,
+            // What waits for review holds what it becomes.
+            initialContent:
+              input.initialContent &&
+              servedViewContent(input.type, input.initialContent),
             ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
           },
         };
@@ -803,6 +878,7 @@ export const viewsRouter = router({
               message: `View type '${input.type}' requires '${categoryForValidation}' content, got '${parseResult.data.category}'`,
             });
           }
+          assertWritableBoard(input.initialContent);
         }
 
         if (input.config) {
@@ -858,7 +934,9 @@ export const viewsRouter = router({
       let docId: string | null = null;
       if (category === "canvas") {
         const initialContent = input.initialContent || {};
-        const contentStr = JSON.stringify(initialContent);
+        const contentStr = JSON.stringify(
+          servedViewContent(input.type, initialContent)
+        );
         const contentBuffer = Buffer.from(contentStr, "utf-8");
 
         const ext = "json";
@@ -1232,7 +1310,7 @@ export const viewsRouter = router({
         }
       }
 
-      return { view, content };
+      return { view, content: servedViewContent(view.type, content) };
     }),
 
   /**
@@ -1314,7 +1392,12 @@ export const viewsRouter = router({
           }
         }
 
-        return { view, content, entities: [], relations: [] };
+        return {
+          view,
+          content: servedViewContent(view.type, content),
+          entities: [],
+          relations: [],
+        };
       }
 
       // Structured views: Execute query from new query structure
@@ -1720,6 +1803,11 @@ export const viewsRouter = router({
         });
       }
 
+      if (expectedCategory === "canvas") {
+        assertWritableBoard(input.content);
+        await assertNotEmptiedUnasked(view, input.content);
+      }
+
       // Save content to storage + create version snapshot
       if (view.documentId) {
         const doc = await db.query.documents.findFirst({
@@ -1727,10 +1815,13 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(input.content);
+        const contentStr = JSON.stringify(
+          servedViewContent(view.type, input.content)
+        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),
@@ -2036,6 +2127,11 @@ export const viewsRouter = router({
         });
       }
 
+      // As the next read will see it: the base of the caller's next write.
+      const written = assertWritableBoard(content);
+      await assertNotEmptiedUnasked(view, content);
+      const contentStr = JSON.stringify(servedViewContent(view.type, content));
+
       // Save content to storage + create version snapshot
       let doc = null;
       let newVersion = 0;
@@ -2045,10 +2141,9 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(content);
-
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
+          await keepOriginalOfBoard(doc.storageKey);
           await storage.upload(
             doc.storageKey,
             Buffer.from(contentStr, "utf-8"),
@@ -2114,7 +2209,7 @@ export const viewsRouter = router({
         viewId: view.id,
         version: newVersion, // Return the new version
         // The board's content version now: the base of the next write.
-        contentVersion: boardContentVersion(input.store ?? {}),
+        contentVersion: boardContentVersion(written),
         broadcastSuccess,
         status: "updated",
       };

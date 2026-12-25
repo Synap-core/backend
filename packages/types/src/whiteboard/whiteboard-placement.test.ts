@@ -138,7 +138,10 @@ describe("buildPlacementRecords", () => {
           kind: "cellInstance",
           cellInstanceId: "c-1",
           cellKey: "html-embed",
-          props: { url: "https://example.com", sourceDocumentId: "d-1" },
+          props: {
+            url: "https://example.com",
+            sourceDocumentId: "44444444-4444-4444-8444-444444444444",
+          },
           title: "Plan",
           defaultSize: { w: 6, h: 4 },
         },
@@ -172,11 +175,11 @@ describe("buildPlacementRecords", () => {
       entityId: "e-1",
       entityType: "entity",
       profileId: null,
-      title: "Acme",
-      properties: {},
-      status: "active",
       progress: 0,
     });
+    // Its name and fields are its record's, read by id.
+    for (const copy of ["title", "properties", "status", "updatedAt"])
+      expect(card.props).not.toHaveProperty(copy);
     expect(card.meta).toMatchObject({ fitToMedia: true });
     expect(view.props).toEqual({
       w: 600,
@@ -189,7 +192,7 @@ describe("buildPlacementRecords", () => {
       h: 240,
       cellInstanceId: "c-1",
       cellKey: "html-embed",
-      cellProps: '{"sourceDocumentId":"d-1"}',
+      cellProps: '{"sourceDocumentId":"44444444-4444-4444-8444-444444444444"}',
     });
     expect(built.shapeIds).toEqual(built.records.map((r) => r.id));
   });
@@ -849,8 +852,8 @@ describe("image and document pieces become shapes the board draws (report 42c479
     expect(cell.props).toMatchObject({
       cellInstanceId: "",
       cellKey: "document",
-      title: "Brief",
     });
+    expect(cell.props).not.toHaveProperty("title");
     expect(
       JSON.parse(String((cell.props as Record<string, unknown>).cellProps))
     ).toEqual({
@@ -875,7 +878,6 @@ describe("image and document pieces become shapes the board draws (report 42c479
       w: 280,
       h: 120,
       viewId: "v-2",
-      title: "Roadmap",
     });
   });
 

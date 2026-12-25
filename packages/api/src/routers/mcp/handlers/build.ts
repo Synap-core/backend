@@ -1567,11 +1567,11 @@ export const buildHandlers = {
       });
       return ok(result);
     } catch (err) {
-      // A changed or unreadable board: the reason and the current version,
-      // as words the agent acts on (nothing was written).
+      // A changed or unreadable board, or content that is not one: the reason
+      // and what to send, as words the agent acts on (nothing was written).
       if (
         err instanceof TRPCError &&
-        (err.code === "CONFLICT" || err.code === "PRECONDITION_FAILED")
+        ["CONFLICT", "PRECONDITION_FAILED", "BAD_REQUEST"].includes(err.code)
       ) {
         return toolError(`Tool '${toolName}' wrote nothing: ${err.message}`);
       }
