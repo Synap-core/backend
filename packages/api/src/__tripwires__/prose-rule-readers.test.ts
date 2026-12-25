@@ -156,6 +156,10 @@ const READERS: Record<string, Handling> = {
     why: "`knowhow.overview` lists both forms: a prose rule is a row by `isRuleSkill`, its strength through `readRuleView`, placed by the turn mirror like any standing rule",
     evidence: [/isRuleSkill\(row\)/, /readRuleView\(row\)/],
   },
+  "packages/api/src/services/knowhow/rule-changes.ts": {
+    why: "`rules_changed` reads rule versions loosely (category, loop blob or rules/ slug) and decides with `isRuleSkill`, so a prose rule's edit is news like a loop rule's; it returns an id and a time, never words",
+    evidence: [/eq\(skillVersions\.category, "rule"\)/, /isRuleSkill\(v\)/],
+  },
 
   // ── Not a skills reader / counts prose as a skill ──────────────────────
   "packages/api/src/services/proposals/pending-rules.ts": {
