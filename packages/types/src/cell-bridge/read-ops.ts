@@ -2418,7 +2418,7 @@ export interface ConnectionsListUnavailable {
 export interface ConnectionsListParts {
   /** `workspaces.get` of the space (its settings and `usedByProjectIds`). */
   workspace: PromiseSettledResult<unknown>;
-  /** `webhooks.listForWorkspace`: the space's active outbound webhooks. */
+  /** `webhooks.listForWorkspace`: the active outbound webhooks the viewer may see. */
   webhooks: PromiseSettledResult<unknown>;
 }
 
@@ -2438,7 +2438,8 @@ export interface ConnectionsListAnswer {
   usedByProjectIds: string[];
   /**
    * Its active outbound webhooks: where its events go, WITHOUT the address
-   * (a frame knows no URL) or the secret.
+   * (a frame knows no URL) or the secret. Somebody who does not manage the
+   * space gets their own alone.
    */
   webhooks: Array<{
     id: string;
