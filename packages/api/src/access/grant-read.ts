@@ -614,14 +614,7 @@ export function grantReadClause(
 
   if (grant.workspaceIds) {
     if (!s.workspaceColumn) return NONE;
-    if (grant.workspaceIds.includes(NO_SPACE_ID)) {
-      // The POD PLACE (`[NO_SPACE_ID]`, decision 097415a5): the rows in NO
-      // space, and only those. Never handed to `spaceReach` (no space reaches
-      // through it); the reserved id beside anything else reads nothing (fail
-      // closed, as `permits`).
-      if (grant.workspaceIds.length !== 1) return NONE;
-      parts.push(isNull(s.workspaceColumn));
-    } else {
+    {
       const spaces = [...grant.workspaceIds];
       const stamped = inArray(s.workspaceColumn, spaces);
       parts.push(
