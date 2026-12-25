@@ -35,7 +35,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
 import { useHostActions } from "../health/_lib/use-host-actions";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
-import { navLabel } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { displayTabHref } from "../display/_lib/display-tabs";
 import { PageHeader, PageShell } from "../components/page-header";
 import {
@@ -85,7 +85,7 @@ export default function UpdatesPage() {
   return (
     <PageShell>
       <PageHeader
-        title={navLabel("updates")}
+        title={navWord("updates")}
         description={t("page.description")}
       />
       {q.isLoading ? (

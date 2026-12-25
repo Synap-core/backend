@@ -52,6 +52,7 @@ import {
   ProjectResolveError,
   resolveProjectForPackInstall,
 } from "../../../services/resolve-project-for-pack-install.js";
+import { kindConflictSays } from "../../../services/template-apply/kind-conflict-says.js";
 import { linkProjectToWorkspace } from "../../../utils/project-workspace.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 
@@ -876,7 +877,9 @@ export function registerPackagesRoutes(app: HubHono): void {
                       (cf) =>
                         `${cf.slug} (declared ${cf.declaredKind}, exists as ${cf.existingKind})`
                     )
-                    .join(", ")}`
+                    .join(
+                      ", "
+                    )}. ${preflight.profiles.conflicts.map(kindConflictSays).join(" ")}`
                 : "template would not resolve cleanly against the pod catalog",
           validationErrors: preflight.validationErrors,
           conflicts: preflight.profiles.conflicts,
@@ -1233,6 +1236,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     }
     // The pod's ONE sentence for why it is not finished (the CLI prints it).
     if (applied.warning) result.templateApplyWarning = applied.warning;
+    if (applied.guidesOff) result.guidesOff = applied.guidesOff;
 
     // Stamp uses-edges onto every resolved require/compose workspace (shared
     // domains the engagement spans). Main workspace is stamped in post above;

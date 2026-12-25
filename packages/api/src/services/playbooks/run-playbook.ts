@@ -21,6 +21,7 @@
  */
 
 import type { OwedEvent } from "@synap/events";
+import { fillRunParams } from "./fill-run-params.js";
 import {
   getDb,
   eq,
@@ -81,6 +82,8 @@ import {
 import {
   collectPlaybookCriteria,
   mergeCriteria,
+  isAbsentParamValue,
+  readPlaybookParams,
   type ChannelSpec,
   type RunResult,
   type InputStrategy,
@@ -97,6 +100,7 @@ import {
   resolveGoal,
   RUN_PARAMS_METADATA_KEY,
 } from "./playbook-lifecycle.js";
+import { announceRunInputs } from "./announce-run-inputs.js";
 import { playbookAtVersion } from "./playbook-versions.js";
 import {
   STAGE_OF_METADATA_KEY,
@@ -2089,7 +2093,17 @@ async function executeSingleRun(
           )
         : undefined) ??
       (input.goalTemplateOverride
-        ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
+        ? resolveGoal(
+            input.goalTemplateOverride,
+            await withDeclaredDefaults(playbook, {
+              supplied: params,
+              subjectId: input.subjectId,
+              userId: input.userId,
+              workspaceId: input.workspaceId,
+              database: db,
+            }),
+            playbook.id
+          )
         : undefined);
     if (input.idempotentBySubject && input.subjectId) {
       const cooling = await latestRunFailedWithinCooldown(
@@ -2309,7 +2323,17 @@ async function executeSingleRun(
           )
         : undefined) ??
       (input.goalTemplateOverride
-        ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
+        ? resolveGoal(
+            input.goalTemplateOverride,
+            await withDeclaredDefaults(playbook, {
+              supplied: params,
+              subjectId: input.subjectId,
+              userId: input.userId,
+              workspaceId: input.workspaceId,
+              database: db,
+            }),
+            playbook.id
+          )
         : undefined),
     metadata: sessionMetadata,
     // A run born owing the person something (a playbook step declared
@@ -2525,6 +2549,16 @@ async function executeSingleRun(
       ...(parentLink ? { parentLink } : {}),
     };
   }
+
+  // The inputs it started with that nobody gave (a declared default, a value
+  // the subject holds): one plain line in the room, never a question.
+  await announceRunInputs({
+    session: { id: session.id, userId: input.userId, channelId: channel.id },
+    declared: readPlaybookParams(playbook.params),
+    supplied: input.params,
+    subjectId: input.subjectId ?? null,
+    workspaceId: input.workspaceId,
+  });
 
   const updated = await dispatchRunOnSession({
     playbook,
@@ -2782,6 +2816,29 @@ export async function dispatchRunOnSession(p: {
 }
 
 /**
+ * The run's params as the room line will name them: what the caller gave, what
+ * the run's subject answers (`fillRunParams`, the funnel's own fill), then each
+ * declared default where nobody gave a value. What the goal override is
+ * rendered against, so `@{arg:count}` reads the value the room says was used
+ * (a default, or the subject's field), not a blank or a stale default.
+ */
+async function withDeclaredDefaults(
+  playbook: { params: unknown },
+  fill: Omit<Parameters<typeof fillRunParams>[0], "declared">
+): Promise<Record<string, unknown>> {
+  const declared = readPlaybookParams(playbook.params as never);
+  const out: Record<string, unknown> = {
+    ...(await fillRunParams({ ...fill, declared })).values,
+  };
+  for (const p of declared) {
+    if (isAbsentParamValue(out[p.name]) && !isAbsentParamValue(p.default)) {
+      out[p.name] = p.default;
+    }
+  }
+  return out;
+}
+
+/**
  * The person accepted an agent's draft run (`acceptFromTriage`): dispatch the
  * run that was held for exactly this, through the same path a run that starts
  * at once takes. CLAIMED: the hold is removed in one conditional write before
@@ -2833,6 +2890,19 @@ export async function startHeldRun(
     )
     .returning({ id: focusSessions.id });
   if (!claimed) return { status: "nothing_held" };
+  // The inputs the accepted run starts with that nobody gave: said once in the
+  // room before it is dispatched (the start path returned before its own).
+  await announceRunInputs({
+    session: {
+      id: session.id,
+      userId: session.userId,
+      channelId: session.channelId,
+    },
+    declared: readPlaybookParams(playbook.params),
+    supplied: held.params,
+    subjectId: session.subjectEntityId ?? null,
+    workspaceId: session.workspaceId ?? null,
+  });
   const run = await dispatchRunOnSession({
     playbook,
     sessionId: session.id,
