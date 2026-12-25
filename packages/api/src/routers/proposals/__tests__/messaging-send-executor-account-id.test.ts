@@ -97,26 +97,113 @@ describe("messaging.external.send approve executor", () => {
   });
 });
 
+describe("the account the request was filed for", () => {
+  it("is what the approval asks for", async () => {
+    const asked: unknown[] = [];
+    const data = {
+      threadId: "t-1",
+      body: "hi",
+      platform: "linkedin",
+      accountId: "acct-b",
+    };
+    await proposalExecRegistry
+      .resolveExact("messaging.external.send")!
+      .execute({
+        proposal: { id: "p-2", workspaceId: null, sessionId: null, data },
+        payload: data,
+        userId: "owner-1",
+        input: { proposalId: "p-2" },
+        deps: {
+          emitProposalReviewed: () => undefined,
+          resolveMessagingAccountForPlatform: async (...a: unknown[]) => {
+            asked.push(a);
+            return { id: "row-b", externalId: "acct-b" };
+          },
+        },
+      } as never);
+    expect(asked).toEqual([["owner-1", "linkedin", "acct-b"]]);
+    expect(h.sendArgs.at(-1)!.accountId).toBe("acct-b");
+  });
+});
+
 describe("resolveMessagingAccountForPlatform", () => {
   /** A findFirst that returns only the selected columns of the one row. */
-  function fakeDb() {
+  function fakeDb(rows: Array<Record<string, string>> = [ACCOUNT_ROW]) {
+    type Where = (
+      f: Record<string, string>,
+      ops: { and: unknown; eq: unknown }
+    ) => (row: Record<string, string>) => boolean;
     return {
       query: {
         messagingAccounts: {
-          findFirst: async (q: { columns?: Record<string, boolean> }) => {
-            const cols = Object.keys(q.columns ?? {}).filter(
-              (k) => q.columns![k]
+          findMany: async (q: {
+            where: Where;
+            columns: Record<string, boolean>;
+            limit: number;
+          }) => {
+            const keep = q.where(
+              {
+                userId: "userId",
+                provider: "provider",
+                externalId: "externalId",
+              },
+              {
+                eq: (k: string, v: string) => (r: Record<string, string>) =>
+                  r[k] === v,
+                and:
+                  (...all: Array<(r: Record<string, string>) => boolean>) =>
+                  (r: Record<string, string>) =>
+                    all.every((f) => f(r)),
+              }
             );
-            return cols.length === 0
-              ? ACCOUNT_ROW
-              : Object.fromEntries(
-                  cols.map((k) => [k, (ACCOUNT_ROW as never)[k]])
-                );
+            return rows
+              .filter(keep)
+              .slice(0, q.limit)
+              .map((r) =>
+                Object.fromEntries(Object.keys(q.columns).map((k) => [k, r[k]]))
+              );
           },
         },
       },
     } as never;
   }
+  const SECOND = { ...ACCOUNT_ROW, id: "row-b", externalId: "acct-b" };
+
+  it("sends from the account the request names, never the other one", async () => {
+    const acct = await resolveMessagingAccountForPlatform(
+      fakeDb([ACCOUNT_ROW, SECOND]),
+      "owner-1",
+      "linkedin",
+      "acct-b"
+    );
+    expect(acct).toMatchObject({ externalId: "acct-b" });
+  });
+
+  it("a named account that is gone, or another person's, is none: never a fallback", async () => {
+    for (const rows of [
+      [ACCOUNT_ROW],
+      [ACCOUNT_ROW, { ...SECOND, userId: "someone-else" }],
+    ]) {
+      expect(
+        await resolveMessagingAccountForPlatform(
+          fakeDb(rows),
+          "owner-1",
+          "linkedin",
+          "acct-b"
+        )
+      ).toBeNull();
+    }
+  });
+
+  it("several accounts and none named: refused, not chosen", async () => {
+    await expect(
+      resolveMessagingAccountForPlatform(
+        fakeDb([ACCOUNT_ROW, SECOND]),
+        "owner-1",
+        "linkedin"
+      )
+    ).rejects.toThrow(/several accounts/);
+  });
 
   it("returns the provider account id the connector sends with", async () => {
     const acct = await resolveMessagingAccountForPlatform(

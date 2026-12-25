@@ -8,7 +8,10 @@
  * The engine (`synap update`) writes the outcome; this app only reads it.
  */
 
+import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { StatusKind } from "../../components/status-pill";
+import { en, fr } from "./copy";
 
 /**
  * The Pod updates cards other pages link to by `#id` (`page.tsx` sets them):
@@ -453,63 +456,37 @@ export interface OutcomeView {
   didNotLand: boolean;
 }
 
-const REASON_WORDS: ReadonlyArray<[RegExp, string]> = [
-  [
-    /^manifest fetch failed/,
-    "The new release's details couldn't be downloaded.",
-  ],
-  [/^deploy bundle invalid/, "The new release's files weren't valid."],
-  [/^invalid manifest/, "The new release was refused as invalid."],
-  [
-    /^below minFrom/,
-    "This pod has to update to an earlier release first, then to this one.",
-  ],
-  [/^not enough disk/, "There wasn't enough free disk space."],
-  [
-    /^compose preflight failed/,
-    "The pre-update check of the pod's setup failed.",
-  ],
-  [/^image pull failed/, "The new release's images couldn't be downloaded."],
-  [/^from-source build failed/, "Building the update from source failed."],
-  [/^interrupted/, "The update was interrupted part-way."],
-  [
-    /^installing the release's deploy files failed/,
-    "Installing the new release's files failed.",
-  ],
-  [
-    /^writing the release image pins failed/,
-    "Setting up the new release's images failed.",
-  ],
-  [/^pod-agent misconfigured/, "The pod's agent was misconfigured."],
-  [
-    /^kratos config generation failed/,
-    "Setting up sign-in for the new release failed.",
-  ],
-  [/^Ory database bootstrap failed/, "Preparing the sign-in databases failed."],
-  [/migration failed/, "A database change in the new release failed."],
-  [
-    /failed its canary health check/,
-    "The new version didn't pass its health check.",
-  ],
-  [
-    /unhealthy after the swap/,
-    "The new version became unhealthy once it took over.",
-  ],
-  [
-    /^some services failed to start/,
-    "Some services didn't start on the new release.",
-  ],
-  [
-    /^post-update verification failed/,
-    "The final check after the update failed.",
-  ],
-];
+/** The engine's fixed reason strings, by the catalog key that says them. */
+const REASON_WORDS = [
+  [/^manifest fetch failed/, "reason.manifest"],
+  [/^deploy bundle invalid/, "reason.bundle"],
+  [/^invalid manifest/, "reason.refused"],
+  [/^below minFrom/, "reason.minFrom"],
+  [/^not enough disk/, "reason.disk"],
+  [/^compose preflight failed/, "reason.preflight"],
+  [/^image pull failed/, "reason.images"],
+  [/^from-source build failed/, "reason.source"],
+  [/^interrupted/, "reason.interrupted"],
+  [/^installing the release's deploy files failed/, "reason.deployFiles"],
+  [/^writing the release image pins failed/, "reason.imagePins"],
+  [/^pod-agent misconfigured/, "reason.podAgent"],
+  [/^kratos config generation failed/, "reason.signIn"],
+  [/^Ory database bootstrap failed/, "reason.signInDb"],
+  [/migration failed/, "reason.migration"],
+  [/failed its canary health check/, "reason.canary"],
+  [/unhealthy after the swap/, "reason.unhealthy"],
+  [/^some services failed to start/, "reason.services"],
+  [/^post-update verification failed/, "reason.verification"],
+] as const;
+
+/** The last update's words (`copy.ts`), in the ambient catalog locale. */
+const words = () => createT(ambientCatalogLocale(), { en, fr });
 
 /** The engine's fixed reason string as a sentence; the string itself when unknown. */
 export function reasonInWords(reason: string | null): string | null {
   if (!reason) return null;
-  for (const [pattern, words] of REASON_WORDS) {
-    if (pattern.test(reason)) return words;
+  for (const [pattern, key] of REASON_WORDS) {
+    if (pattern.test(reason)) return words()(key);
   }
   return reason;
 }
@@ -520,13 +497,16 @@ function route(o: UpdateOutcome): string {
 
 export function outcomeView(o: UpdateOutcome): OutcomeView {
   const reason = reasonInWords(o.reason);
+  const t = words();
   switch (o.status) {
     case "succeeded":
       return {
         token: "applied",
         kind: "healthy",
-        label: "Applied",
-        sentence: o.to ? `Updated to ${o.to}.` : "The update was applied.",
+        label: resolveStatusLabel("applied"),
+        sentence: o.to
+          ? t("outcome.applied.to", { to: o.to })
+          : t("outcome.applied"),
         reason: null,
         didNotLand: false,
       };
@@ -535,10 +515,10 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "up_to_date",
         kind: "healthy",
-        label: "Up to date",
+        label: t("outcome.upToDate.label"),
         sentence: o.to
-          ? `Already on ${o.to}; nothing needed to change.`
-          : "Already on the requested release; nothing needed to change.",
+          ? t("outcome.upToDate.on", { to: o.to })
+          : t("outcome.upToDate"),
         reason: null,
         didNotLand: false,
       };
@@ -546,13 +526,12 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "rolled_back",
         kind: "stale",
-        label: "Rolled back",
-        sentence:
-          `The update${route(o)} didn't work, so the pod went back to ` +
-          `${o.from ?? "its previous release"}` +
-          (o.dbRestored
-            ? " and its database was restored from the pre-update copy."
-            : "."),
+        label: t("outcome.rolledBack.label"),
+        sentence: t("outcome.rolledBack", {
+          route: route(o),
+          from: o.from ?? t("outcome.previousRelease"),
+          database: o.dbRestored ? "restored" : "kept",
+        }),
         reason,
         didNotLand: true,
       };
@@ -560,9 +539,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "rollback_failed",
         kind: "down",
-        label: "Needs attention",
-        sentence:
-          "The update failed and the pod could not go back by itself: the person who runs its server has to look at it.",
+        label: t("outcome.rollbackFailed.label"),
+        sentence: t("outcome.rollbackFailed"),
         reason,
         didNotLand: true,
       };
@@ -570,8 +548,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "failed",
         kind: "down",
-        label: "Failed",
-        sentence: `The update${route(o)} failed.`,
+        label: resolveStatusLabel("failed"),
+        sentence: t("outcome.failed", { route: route(o) }),
         reason,
         didNotLand: true,
       };
@@ -579,9 +557,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "aborted",
         kind: "stale",
-        label: "Didn't start",
-        sentence:
-          "The update stopped before changing anything. The pod is still on its previous release.",
+        label: t("outcome.aborted.label"),
+        sentence: t("outcome.aborted"),
         reason,
         // Nothing changed and nothing is broken: a note here, not a task for Home.
         didNotLand: false,
@@ -591,8 +568,7 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
         token: "other",
         kind: "unknown",
         label: o.status,
-        sentence:
-          "The pod recorded an update outcome this console doesn't recognise.",
+        sentence: t("outcome.other"),
         reason,
         didNotLand: false,
       };
@@ -626,12 +602,13 @@ export function updateIssue(last: LastUpdate): UpdateIssue | null {
   if (last.kind !== "recorded") return null;
   const view = outcomeView(last.outcome);
   if (!view.didNotLand) return null;
-  const headline =
+  const headline = words()(
     view.token === "rolled_back"
-      ? "The last update was rolled back"
+      ? "issue.rolledBack"
       : view.token === "rollback_failed"
-        ? "The last update failed and could not roll back"
-        : "The last update failed";
+        ? "issue.rollbackFailed"
+        : "issue.failed"
+  );
   return {
     kind: view.kind === "down" ? "down" : "stale",
     headline,
