@@ -124,12 +124,14 @@ export function ownedWorkspaceIds(userId: string) {
 }
 
 /**
- * The ONE spelling of "this workspace is pod-visible by setting". Private: a
- * caller wants `podVisibleWorkspaceWhere(userId)`, which also applies the
- * reader gate. Only `userVisibleWhere` composes it bare, because there the
- * reader gate is hoisted once over both reader-only branches.
+ * The ONE spelling of "this workspace is pod-visible by setting" (open to the
+ * pod). A READ wants `podVisibleWorkspaceWhere(userId)`, which also applies the
+ * reader gate; `userVisibleWhere` composes it bare because there the reader
+ * gate is hoisted once over both reader-only branches. The other bare caller is
+ * no read: which spaces a pod invite seats a person in
+ * (`listPodInviteSpaces`, services/pod-invite-scope.ts).
  */
-function podVisibleSettingWhere(): SQL {
+export function podVisibleSettingWhere(): SQL {
   return drizzleSql`${workspaces.settings}->>'workspaceVisibility' IN ('pod_visible','pod_joinable')`;
 }
 
