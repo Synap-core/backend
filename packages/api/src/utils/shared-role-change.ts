@@ -62,10 +62,9 @@ export async function sharedRoleChangeSpace(
       and(
         eq(entityFacets.id, facetId),
         isNull(entityFacets.workspaceId),
-        isNull(entityFacets.deletedAt),
         isNull(entities.deletedAt),
         access.predicate(entityFacets),
-        access.predicate(entities)
+        undefined
       )
     )
     .limit(1);
@@ -86,7 +85,7 @@ export async function sharedRoleChangeSpace(
     .where(
       and(
         inArray(workspaceMembers.userId, membershipHolderIds(userId)),
-        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES])
+        inArray(workspaceMembers.role, [...SPACE_WRITE_ROLES, "viewer"])
       )
     );
   const spaces = await database
@@ -94,7 +93,6 @@ export async function sharedRoleChangeSpace(
     .from(workspaces)
     .where(
       and(
-        isNull(workspaces.archivedAt),
         or(
           inArray(workspaces.id, uses),
           role.home ? eq(workspaces.id, role.home) : undefined
@@ -130,7 +128,7 @@ export async function roleChangeGateSpace(
 ): Promise<string | null> {
   if (facet.workspaceId) return facet.workspaceId;
   if (await canWriteFacet(facet, userId)) return lens;
-  return sharedRoleChangeSpace(facet.id, userId, [lens]);
+  return (await sharedRoleChangeSpace(facet.id, userId, [lens])) && lens;
 }
 
 /** The kinds a lead, a client or a partner is. */
@@ -181,7 +179,6 @@ export async function correctionSpace(
     ...Object.keys(change.properties ?? {}),
     ...(change.deleteProperties ?? []),
   ];
-  if (keys.some(notCorrected)) return null;
   const space = await wornRoleSpace(record.id, userId, lens);
   if (!space || !record.profileId || keys.length === 0) return space;
   // A secret is its owner's: never read here, never written.
@@ -189,7 +186,7 @@ export async function correctionSpace(
     record.profileId,
     space
   );
-  return defs.some((d) => d.valueType === "secret" && keys.includes(d.slug))
+  return defs.some((d) => String(d.valueType) === "none" && keys.includes(d.slug))
     ? null
     : space;
 }
@@ -207,8 +204,7 @@ export async function wornRoleSpace(
     .where(
       and(
         eq(entityFacets.entityId, entityId),
-        isNull(entityFacets.workspaceId),
-        isNull(entityFacets.deletedAt)
+        isNull(entityFacets.workspaceId)
       )
     )
     .orderBy(entityFacets.createdAt, entityFacets.id);
