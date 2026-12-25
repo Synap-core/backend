@@ -36350,9 +36350,10 @@ export interface TemplateHealth {
 	drifted: boolean;
 	/**
 	 * The space was given a version that may be ahead of the catalog's
-	 * (`mayBeOlder`), so the catalog's is not offered as an update.
+	 * (`mayBeOlder`), so the catalog's is not offered as an update. Absent (an
+	 * older pod) = not known to be newer.
 	 */
-	newerThanCatalog: boolean;
+	newerThanCatalog?: boolean;
 	/** Catalog standing of the attached template; `null` when not attached. */
 	lifecycle: TemplateLifecycle | null;
 	/** Retired only: the live slug the catalog names as its replacement. */
