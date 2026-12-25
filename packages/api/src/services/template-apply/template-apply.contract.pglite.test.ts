@@ -2510,34 +2510,52 @@ describe("a template sent again never goes back to the catalog's version", () =>
       expect((await theSpace(slug)).state).toEqual(before);
     });
 
-    it("a finished extension, when the catalog gives no version: found, and the install goes on", async () => {
-      const base = "needed-pack-base";
-      publish({ slug: base, version: "b-1", playbooks: [] });
-      await catalogTrpc().installFromCatalog({ slug: base });
-      const { id } = await theSpace(base);
-      const slug = "needed-pack";
-      await published(slug);
-      expect(
-        (await send({ ...sent(slug), targetWorkspaceId: id })).status
-      ).toBe(201);
-      const before = (await theSpace(base)).state;
-      h.catalog.set(slug, {
-        source: "bundle",
-        dependencies: [{ slug: base, relation: "compose" }],
-        packageDefinition: body({ slug, version: "", playbooks: ["Old way"] }),
-        workspaceDefinition: body({
-          slug,
-          version: "",
-          playbooks: ["Old way"],
-        }),
-      });
-      const { installed } = await requiring(slug);
-      expect(installed).toMatchObject([
-        { slug, action: "found", workspaceId: id },
-      ]);
-      expect(await playbooksIn(id)).toEqual(["New way"]);
-      expect((await theSpace(base)).state).toEqual(before);
-    });
+    it.each([
+      ["with nothing left", undefined],
+      [
+        "with a part a later update could not add",
+        { at: "t1", by: OWNER, items: [{ name: "A guide", why: "missing" }] },
+      ],
+    ])(
+      "a finished extension, when the catalog gives no version, %s: found, and the install goes on",
+      async (_name, notAdded) => {
+        const base = `needed-pack-base${notAdded ? "-part" : ""}`;
+        publish({ slug: base, version: "b-1", playbooks: [] });
+        await catalogTrpc().installFromCatalog({ slug: base });
+        const { id } = await theSpace(base);
+        const slug = `needed-pack${notAdded ? "-part" : ""}`;
+        await published(slug);
+        expect(
+          (await send({ ...sent(slug), targetWorkspaceId: id })).status
+        ).toBe(201);
+        if (notAdded)
+          await q(
+            `update workspaces set settings = jsonb_set(settings, '{template,packs,0,notAdded}', $2::jsonb) where id = $1`,
+            [id, JSON.stringify(notAdded)]
+          );
+        const before = (await theSpace(base)).state;
+        h.catalog.set(slug, {
+          source: "bundle",
+          dependencies: [{ slug: base, relation: "compose" }],
+          packageDefinition: body({
+            slug,
+            version: "",
+            playbooks: ["Old way"],
+          }),
+          workspaceDefinition: body({
+            slug,
+            version: "",
+            playbooks: ["Old way"],
+          }),
+        });
+        const { installed } = await requiring(slug);
+        expect(installed).toMatchObject([
+          { slug, action: "found", workspaceId: id },
+        ]);
+        expect(await playbooksIn(id)).toEqual(["New way"]);
+        expect((await theSpace(base)).state).toEqual(before);
+      }
+    );
   });
 
   it("approving an install asked by name is refused like the install itself, on a space that is ahead", async () => {

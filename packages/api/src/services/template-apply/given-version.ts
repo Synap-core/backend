@@ -134,7 +134,10 @@ export function isFinishedHere(
   if (!state) return false;
   if (state.slug === slug) return state.state === "active";
   const pack = state.packs?.find((p) => p.slug === slug);
-  return !!pack?.version && !pack.started && !pack.notAdded;
+  // A version is only ever earned by an apply that ended. What a later one
+  // could not add (`notAdded`) is the person's update to finish, no reason for
+  // an install that only needs it to touch it.
+  return !!pack?.version && !pack.started;
 }
 
 /**
