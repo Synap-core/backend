@@ -173,6 +173,23 @@ describe("a merge is one line in the room", () => {
     expect(await room(channelId)).toEqual([]);
   });
 
+  it.each(["no_outcome", "not_default_base"] as const)(
+    "an unverified %s line says who said it, and the verified one rewrites it",
+    async (result) => {
+      const { sessionId, channelId } = await seedRoom();
+      await say(sessionId, result, "ev-claim", true);
+      expect(await room(channelId)).toEqual([
+        expect.stringMatching(
+          /^An unverified source says .*the pod did not act on it\./
+        ),
+      ]);
+      await say(sessionId, result, "ev-verified");
+      const lines = await room(channelId);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^Synap-core\/backend#2767 merged into main/);
+    }
+  );
+
   it("another PR's unverified line is left as it is", async () => {
     const { sessionId, channelId } = await seedRoom();
     await say(sessionId, "proposed", "ev-claim", true, 2768);

@@ -78,6 +78,10 @@ export function sweepNoticeLine(
   const slot = outcome.slotKey ? `"${outcome.slotKey}"` : null;
   const reason = outcome.reason ? clause(outcome.reason) : null;
   const fate = fateOf(kind, event);
+  // An unverified source's word is never presented as the fact.
+  const told = unverified
+    ? `An unverified source says ${fate}: the pod did not act on it. `
+    : "";
   switch (outcome.result) {
     case "completed":
       return `${fate}: the pod recorded ${slot} as delivered.`;
@@ -86,19 +90,20 @@ export function sweepNoticeLine(
     case "claimed":
       return `${fate}: ${slot} is claimed, not verified yet (no evidence the pod accepts).`;
     case "proposed":
-      // An unverified source's word is never presented as the fact: the room
-      // says who said it and that a person decides.
+      // The room says who said it and that a person decides.
       return unverified
-        ? `An unverified source says ${fate}: the pod did not act on it. Accepting it would record ${slot} (waiting for you${
+        ? `${told}Accepting it would record ${slot} (waiting for you${
             outcome.proposalId ? `, proposal ${outcome.proposalId}` : ""
           }).`
         : `${fate}: recording ${slot} waits for review${
             outcome.proposalId ? ` (proposal ${outcome.proposalId})` : ""
           }.`;
     case "not_default_base":
-      return `${fate}, not the default branch: ${slot} stays open until the PR reaches it.`;
+      return unverified
+        ? `${told}That is not the default branch: ${slot} stays open until the PR reaches it.`
+        : `${fate}, not the default branch: ${slot} stays open until the PR reaches it.`;
     case "no_outcome":
-      return `${fate}. This session names it, but declares no outcome for it.`;
+      return `${told || `${fate}. `}This session names it, but declares no outcome for it.`;
     case "denied":
       return `${fate}, but the pod could not record ${slot}: ${
         reason ?? "denied"
