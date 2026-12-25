@@ -66,17 +66,14 @@ async function mapDbError(
   const mapped = mapDbErrorToTRPC(error);
   if (!(error instanceof PropertyValidationError)) return mapped;
   if (error.refusedOptions.length === 0) return mapped;
+  // Loaded here, not at the top: the lookup reaches the whole template and
+  // events side, which no other door of this file needs to load.
+  const { STATE_WAITS_FOR_UPDATE, stateWaitsHint } =
+    await import("./services/package-updates/state-waits.js");
+  // Already said (a nested door mapped it first): never say it twice.
+  if ((error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE)
+    return mapped;
   try {
-    // Loaded here, not at the top: the lookup reaches the whole template and
-    // events side, which no other door of this file needs to load. Inside the
-    // try: a load that fails keeps the plain refusal.
-    const { STATE_WAITS_FOR_UPDATE, stateWaitsHint } =
-      await import("./services/package-updates/state-waits.js");
-    // Already said (a nested door mapped it first): never say it twice.
-    if (
-      (error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE
-    )
-      return mapped;
     const hint = await stateWaitsHint({
       userId: ctx.userId,
       workspaceId: error.workspaceId,
