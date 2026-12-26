@@ -617,7 +617,6 @@ async function recordAutomationAutoApproveReceipt(opts: {
       status: ProposalStatus.AUTO_APPROVED,
       createdBy: opts.agentUserId,
       agentUserId: opts.agentUserId,
-      subjectUserId: opts.ownerId,
       correlationId: opts.correlationId ?? randomUUID(),
       sessionId: opts.sessionId ?? undefined,
       projectId: projectId ?? undefined,
