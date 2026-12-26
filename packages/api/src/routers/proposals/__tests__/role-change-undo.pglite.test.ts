@@ -441,4 +441,38 @@ describe("what the receipt now holds", () => {
     expect(await undo(id)).toMatchObject({ success: true });
     expect((await fields()).notes).toBe(WORDS);
   });
+
+  it("a lead kept in no space: who edits in a space that uses it changes its notes and undoes that, a viewer there does not", async () => {
+    await shared();
+    await shareRole(WORK);
+    await q(`update entities set workspace_id = null where id = $1`, [company]);
+    const setRole = (r: string) =>
+      q(
+        `update workspace_members set role = $1 where workspace_id = $2 and user_id = $3`,
+        [r, WORK, NEIGHBOUR]
+      );
+    const notes = { notes: "Rencontré." };
+    const id = await receipt("auto_approved", "facet.update", notes, WORK);
+    vi.mocked(checkPermissionOrPropose).mockResolvedValueOnce({
+      granted: true,
+      autoApprovedProposalId: id,
+    } as never);
+    await entitiesRouter
+      .createCaller(as(NEIGHBOUR, WORK))
+      .updateFacet({ facetId: role, properties: notes } as never);
+    expect((await fields()).notes).toBe("Rencontré.");
+
+    await setRole("viewer");
+    try {
+      // They read the role: else it would say that its words are not shown.
+      await expect(undoAs(NEIGHBOUR, id)).rejects.toThrow(
+        ROLE_NOT_YOURS_TO_CHANGE
+      );
+    } finally {
+      await setRole("editor");
+    }
+    expect((await fields()).notes).toBe("Rencontré.");
+    expect(await undoAs(NEIGHBOUR, id)).toMatchObject({ success: true });
+    expect((await fields()).notes).toBe(WORDS);
+  });
 });
