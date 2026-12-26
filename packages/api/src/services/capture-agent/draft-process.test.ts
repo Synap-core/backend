@@ -121,10 +121,10 @@ describe("draftProcessForKind", () => {
     });
   });
 
-  it("an author with no name falls back to their email, never a raw id", async () => {
+  it("an author with no name is a member: never their address, never a raw id", async () => {
     h.openDraft = draft({ createdBy: "u2", authorName: null });
     const res = await draftProcessForKind(INPUT);
-    expect(res.existingDraft?.draftedBy.name).toBe("bea@x.test");
+    expect(res.existingDraft?.draftedBy.name).toBe("Member");
   });
 
   it("a freshly filed draft carries no existingDraft", async () => {

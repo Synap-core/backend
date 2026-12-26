@@ -22,6 +22,13 @@ export function stringProp(
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
+/** What a person who set no name is called. */
+const UNNAMED_PERSON = "Member";
+
+/**
+ * How a user row is NAMED to whoever reads it: the one rule. A person with no
+ * name is a "Member": their address is theirs, never a name for others.
+ */
 export function displayNameForUser(row: {
   name: string | null;
   email: string;
@@ -40,8 +47,7 @@ export function displayNameForUser(row: {
       (row.agentMetadata?.description || undefined)
     );
   }
-  if (row.name) return row.name;
-  return row.email || undefined;
+  return row.name?.trim() || UNNAMED_PERSON;
 }
 
 /**

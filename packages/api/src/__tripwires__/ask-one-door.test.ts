@@ -96,6 +96,10 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
       reaches:
         "output_mutations (updateFocusSession), session_start (createFocusSession)",
     },
+    [`${FOCUS}/slotless-room-question.ts`]: {
+      count: 1,
+      reaches: "output_mutations (updateFocusSession)",
+    },
     "packages/api/src/services/document-patch/ask-slots.ts": {
       count: 1,
       reaches: "output_mutations (updateFocusSession)",
