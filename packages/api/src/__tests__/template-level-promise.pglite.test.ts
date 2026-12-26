@@ -712,7 +712,7 @@ const GOAL_IS_WORKED: Proven = [
     ],
   ],
   [
-    "every playbook the catalog ships: the start offered is one the pod takes, or the record comes first and then it is",
+    "every playbook of the templates beside this repo: the start offered is one the pod takes, or the record comes first and then it is (of one that launches by itself, only the call is read)",
     "packages/api/src/services/tracks/__tests__/goal-next-steps.templates.pglite.test.ts",
     ["$name", "both cases were met"],
   ],
