@@ -18,9 +18,14 @@ import {
   resolveGrantPermissionSentence,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolvePlaceLabel,
   resolveStatusLabel,
 } from "../vocabulary/index.js";
-import { GRANT_ACTIONS, parsePermission } from "./grammar.js";
+import {
+  GRANT_ACTIONS,
+  isPodPlaceSpaceList,
+  parsePermission,
+} from "./grammar.js";
 import {
   GRANT_SUBJECT_CATALOG,
   grantActionLabel,
@@ -349,7 +354,14 @@ export function summarizeGrant(
     else what = parts.length > 0 ? parts.join("; ") : "No access";
   }
   const where: string[] = [];
-  if (workspaceIds) where.push(count(workspaceIds.length, "workspace"));
+  // The pod place's reserved id is no space: it reads as its place
+  // (decision 097415a5), never as "1 space".
+  if (workspaceIds)
+    where.push(
+      isPodPlaceSpaceList(workspaceIds)
+        ? resolvePlaceLabel({ kind: "podPlace" })
+        : count(workspaceIds.length, "workspace")
+    );
   if (projectIds) where.push(count(projectIds.length, "project"));
   if (entityIds) where.push(count(entityIds.length, "entity"));
   const { when, expired } =

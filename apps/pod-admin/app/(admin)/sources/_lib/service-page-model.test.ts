@@ -91,8 +91,10 @@ describe("an old /sources/<connectionId> link resolves to its service", () => {
 });
 
 describe("Add a connection", () => {
-  it("names the service's family when the marks know it", () => {
-    expect(addConnectionHref(google)).toBe("/sources/add?service=google");
+  it("opens the connect step of the family the marks know", () => {
+    expect(addConnectionHref(google)).toBe(
+      "/sources/add?step=service&service=google&add=1"
+    );
   });
   it("is plain Add a source for a service the marks do not know and for an address", () => {
     expect(

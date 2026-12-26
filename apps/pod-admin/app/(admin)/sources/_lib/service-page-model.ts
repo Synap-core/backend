@@ -70,11 +70,11 @@ export function serviceCrumbOf(
 }
 
 /**
- * "Add a connection": Add a source, naming this service when it is one the
- * marks know (its family), plain otherwise.
+ * "Add a connection": the connect step of this service when it is one the
+ * marks know (its family; Add a source resolves it), plain otherwise.
  */
 export function addConnectionHref(entry: ServiceInput): string {
   return entry.kind === "service" && entry.provider !== "generic"
-    ? `/sources/add?service=${encodeURIComponent(entry.provider)}`
+    ? `/sources/add?step=service&service=${encodeURIComponent(entry.provider)}&add=1`
     : "/sources/add";
 }

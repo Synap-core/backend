@@ -59,8 +59,6 @@ const EXEMPT: Record<string, string> = {
     "writes the WORKSPACE overlay (workspaces.settings), governed by checkPermissionOrPropose",
   "profiles.ts::resolveDashboard":
     "KNOWN HOLE, out of this change: writes the pod-wide dashboard renderer (see profile-pod-wide-fields.ts)",
-  "profiles.ts::saveDashboard":
-    "KNOWN HOLE, out of this change: writes the pod-wide dashboard renderer (see profile-pod-wide-fields.ts)",
   "property-defs.ts::delete":
     "gated by assertWorkspaceWrite on the def row; a base/global def is refused for everyone (stricter than the ownership gate)",
 };

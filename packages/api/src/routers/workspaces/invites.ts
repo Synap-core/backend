@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import {
+  podAdminProcedure,
   protectedProcedure,
   publicProcedure,
   credentialProcedure,
@@ -33,6 +34,7 @@ import {
   ensureTeamPersonForMember,
   detachTeamMemberFacet,
   backfillTeamPersonBridge as runBackfillTeamPersonBridge,
+  listPodInviteSpaces,
   notAnAppAgent,
   readIdentityKeepers,
   podMembers,
@@ -48,6 +50,8 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
+  assertMayAddPeople,
+  assertMayGiveOwnerSeat,
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
@@ -264,6 +268,10 @@ export const inviteProcedures = {
         };
       }
 
+      await assertMayAddPeople({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       // The pod-admin space: only its owner adds anyone there, and never a
       // second owner (ownership moves only with `changeOwner`; 0528 refuses
       // the row anyway).
@@ -272,6 +280,10 @@ export const inviteProcedures = {
         workspaceId: input.workspaceId,
       });
       if (input.role === "owner") {
+        await assertMayGiveOwnerSeat({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
+        });
         const ws = await db.query.workspaces.findFirst({
           where: eq(workspaces.id, input.workspaceId),
           columns: { systemSlug: true },
@@ -393,7 +405,30 @@ export const inviteProcedures = {
           notAnAppAgent(workspaceMembers.userId)
         ),
         orderBy: [desc(workspaceMembers.joinedAt)],
-        with: { user: true },
+        // Named one by one: what a member list shows of a person, so a new
+        // column of `users` never reaches the others by existing.
+        columns: {
+          id: true,
+          workspaceId: true,
+          userId: true,
+          role: true,
+          joinedAt: true,
+          // An id; the shared hooks' member type requires it.
+          invitedBy: true,
+        },
+        with: {
+          user: {
+            columns: {
+              id: true,
+              name: true,
+              email: true,
+              avatarUrl: true,
+              // A list tells people from agents by these two.
+              userType: true,
+              agentType: true,
+            },
+          },
+        },
       });
     }),
 
@@ -645,7 +680,8 @@ export const inviteProcedures = {
   /**
    * Create an invite (workspace or pod-level).
    * - type='workspace': requires workspaceId, adds invitee to that workspace only.
-   * - type='pod': no workspaceId required, adds invitee to ALL workspaces on accept.
+   * - type='pod': no workspaceId required; on accept the invitee joins the pod
+   *   and the spaces open to it (`podInviteSpaces`), never a members-only one.
    */
   createInvite: credentialProcedure
     .input(
@@ -665,18 +701,10 @@ export const inviteProcedures = {
     )
     .mutation(async ({ input, ctx }) => {
       if (input.type === "workspace") {
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
+        await assertMayAddPeople({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
         });
-        if (!membership || !["owner", "admin"].includes(membership.role)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Only owners/admins can invite",
-          });
-        }
         // An invite into the pod-admin space makes a pod admin once
         // accepted: the owner's call alone, as `addMember` (founder,
         // 15 Dec 2026).
@@ -687,7 +715,7 @@ export const inviteProcedures = {
       } else {
         // Pod invite — a POD owner or admin only. Owning an ordinary space
         // is not enough: any signed-in person can create one, and a pod invite
-        // may carry role admin into every space, so that gate let a member
+        // may carry role admin into every open space, so that gate let a member
         // invite an account they control as an admin.
         if (!(await isPodAdmin(ctx.userId))) {
           throw new TRPCError({
@@ -749,6 +777,12 @@ export const inviteProcedures = {
         emailError: email.sent ? null : email.reason,
       };
     }),
+
+  /**
+   * The spaces a pod invite seats the person in, by name: what the form says
+   * before it sends one. The gate of sending one (a pod owner or admin).
+   */
+  podInviteSpaces: podAdminProcedure.query(() => listPodInviteSpaces(db)),
 
   /**
    * List invites addressed to the current user email (recipient inbox): the
@@ -1701,6 +1735,11 @@ export const inviteProcedures = {
           role: invite.role,
           email: invite.email,
           expiresAt: invite.expiresAt,
+          // What accepting gives, by name. A change of owner is not a fan-out:
+          // it names none here.
+          spaceNames: isOwnershipInvite(invite)
+            ? null
+            : (await listPodInviteSpaces(db)).map((space) => space.name),
         };
       }
     }),

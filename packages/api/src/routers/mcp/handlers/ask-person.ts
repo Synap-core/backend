@@ -481,6 +481,13 @@ export const askPersonHandlers = {
       urgency: ask.urgency,
       answerBy: ask.answerBy,
     });
+    const { personCheckLine } =
+      await import("../../../services/focus-sessions/person-check.js");
+    const personCheck = await personCheckLine({
+      sessionId,
+      userId,
+      slot: stored ?? slot,
+    });
     // A derived proposal already decided: filed anyway, the asker warned.
     const warnings = [
       ...(result.warnings ?? []),
@@ -492,6 +499,7 @@ export const askPersonHandlers = {
       filedOn,
       question,
       expectedPriority,
+      ...(personCheck ? { personCheck } : {}),
       ...cost,
       // An ask filed with the PERSON's own key (no agent principal) lands in
       // Needs you but never rings their phone (`notifySessionNeedsYou` tells

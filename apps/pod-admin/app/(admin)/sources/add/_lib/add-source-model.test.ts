@@ -38,6 +38,7 @@ import {
   vaultView,
   webhookFormReady,
   API_KEY_FIELD,
+  connectTargetOf,
   type OfferInput,
   type ServiceRowInput,
   type SubscriptionInput,
@@ -306,7 +307,7 @@ describe("the door of each offer", () => {
     ).toEqual(step);
     expect(
       offerDoor({ ...github, state: "connected" }, "code-activity")
-    ).toEqual(step);
+    ).toEqual({ ...step, href: `${step.href}&add=1` });
   });
 
   it("an installed vault offer opens the vault step", () => {
@@ -363,7 +364,7 @@ describe("the door of each offer", () => {
     });
     expect(offerDoor(google, "mail")).toEqual({
       kind: "step",
-      href: "/sources/add?intent=mail&step=service&service=google",
+      href: "/sources/add?intent=mail&step=service&service=google&add=1",
     });
     expect(offerOpenDoor(google, "mail")).toEqual({
       kind: "open",
@@ -1138,5 +1139,50 @@ describe("one record kind (?intake=record.<kind>)", () => {
   });
   it("opens the Sources list on the type, which is all it filters by", () => {
     expect(sourcesOfIntake("record.playlist")).toBe("/sources?kind=record");
+  });
+});
+
+describe("the connect step of a service page's family", () => {
+  it("opens the one provider of the family", () => {
+    expect(connectTargetOf("google", ["google-mail", "slack"])).toBe(
+      "google-mail"
+    );
+  });
+  it("opens a provider named as asked, whatever its family holds", () => {
+    expect(connectTargetOf("google", ["google-mail", "google"])).toBe("google");
+    expect(connectTargetOf("google-mail", ["google-mail", "google"])).toBe(
+      "google-mail"
+    );
+  });
+  it("is the grid's when the family holds several providers, or none", () => {
+    expect(
+      connectTargetOf("google", ["google-mail", "google-calendar"])
+    ).toBeNull();
+    expect(connectTargetOf("google", ["slack"])).toBeNull();
+  });
+  it("leaves the name while the providers are unread, and for a code host", () => {
+    expect(connectTargetOf("google", null)).toBe("google");
+    expect(connectTargetOf("github", ["slack"])).toBe("github");
+  });
+});
+
+describe("adding another account (add=1)", () => {
+  it("is read, kept in the address and carried to the done step", () => {
+    const flow = readFlow(q("step=service&service=slack&add=1"), admin);
+    expect(flow.add).toBe(true);
+    expect(flowHref(flow)).toBe(
+      "/sources/add?step=service&service=slack&add=1"
+    );
+    expect(afterConnectHref(flow, "slack", null)).toBe(
+      "/sources/add?step=done&service=slack&add=1"
+    );
+    expect(readFlow(q("step=done&service=slack&add=1"), admin).add).toBe(true);
+    expect(
+      readFlow(q("step=service&service=slack"), admin).add
+    ).toBeUndefined();
+  });
+  it("a reconnect link names the connection it replaces", () => {
+    expect(readConnectParams(q("replaces=brk-1")).replaces).toBe("brk-1");
+    expect(readConnectParams(q("")).replaces).toBeUndefined();
   });
 });

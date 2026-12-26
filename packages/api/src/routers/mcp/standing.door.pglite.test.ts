@@ -27,7 +27,15 @@
  * door (as `services/knowhow/agent-reach.pglite.test.ts`), a space's brief.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterAll,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -40,6 +48,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   roster: [] as Array<Record<string, unknown>>,
   focus: null as null | string,
+  /** The agent the key of an HTTP request acts as. */
+  keyAgent: "",
   replies: {} as Record<string, string>,
 }));
 
@@ -81,8 +91,10 @@ vi.mock("../../middleware/api-key-auth.js", async () => {
 vi.mock("../agent-users.js", () => ({
   queryAgentUsers: async () => h.roster,
 }));
-vi.mock("../../services/personalities/personalities.js", () => ({
-  agentDefaultPersonality: async () => null,
+// `agentDefaultPersonality` is REAL: the agent's `users.agent_role` over real
+// `personalities` rows.
+vi.mock("../../services/personalities/personalities.js", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   listPersonalities: async () => [],
   resolveTurnPersonality: async () => ({ ok: true, personality: null }),
 }));
@@ -101,6 +113,44 @@ vi.mock("../../services/agent-identity-service.js", () => ({
 vi.mock("../../services/capability-briefs/resolve-skill-door.js", () => ({
   resolveSkillDoor: async () => "pod-mcp",
 }));
+// The HTTP door's key lookups, for `initialize` (the pointer line).
+vi.mock("../../services/api-keys.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  apiKeyService: {
+    validateApiKey: async () => ({
+      id: "key-1",
+      userId: "person-1",
+      scope: ["mcp.read", "mcp.write"],
+      keyType: "hub_inbound",
+      workspaceId: null,
+      linkedUserId: "person-1",
+    }),
+    isRevokedKey: async () => false,
+  },
+}));
+vi.mock("../../access/key-identity.js", () => ({
+  resolveKeyIdentity: async () => ({
+    effectiveUserId: "person-1",
+    agentUserId: h.keyAgent,
+    isAgent: true,
+    grant: null,
+  }),
+}));
+vi.mock("../../access/guest-containment.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isGuestPrincipal: async () => false,
+}));
+vi.mock(
+  "../../services/focus-sessions/session-runners.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    reportRunnerState: async () => 0,
+  })
+);
+vi.mock("./tool-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  loadKeyToolAccess: async () => ({ profile: "full" }),
+}));
 vi.mock("./adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./adapter.js")>()),
   executeMCPToolViaHubProtocol: async (name: string) => ({
@@ -111,6 +161,7 @@ vi.mock("./adapter.js", async (importOriginal) => ({
 import {
   apiKeys,
   governanceRules,
+  personalities,
   podMembers,
   projectMembers,
   skills,
@@ -128,8 +179,11 @@ import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { tools } = await import("./tools/index.js");
 const { ruleHandlers } = await import("./handlers/rule.js");
-const { STANDING_SKILLS_NAMED } =
+const { readPersonalityTooLong } =
+  await import("../../services/knowhow/agent-reach.js");
+const { STANDING_SKILLS_NAMED, standingPointerFor } =
   await import("../../services/knowhow/standing-delivery.js");
+const { mcpHttpApp } = await import("./http-handler.js");
 // The row read imports the hub skills router on first use: load it at
 // collection, as the standing read's own suite does.
 await import("../hub-protocol/skills.js");
@@ -190,6 +244,7 @@ beforeAll(async () => {
   for (const table of [
     skills,
     users,
+    personalities,
     apiKeys,
     governanceRules,
     workspaces,
@@ -561,6 +616,205 @@ describe("standingVersion: no repeat", () => {
     });
     expect(out.standing!.status).toBe("served");
     expect(out.standing!.text).toContain("- Never delete a client file.");
+  });
+});
+
+describe("the personality a connected agent wears outside a hand", () => {
+  // Founder decision k2-persona-outside-hand, 25 Dec 2026.
+  const PERSONA = "9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e";
+  const WORDS = "Check every number against its source.";
+  const setWords = (words: string) =>
+    h.client!.query(
+      `update personalities set instructions = $2 where id = $1`,
+      [PERSONA, words]
+    );
+  const read = async () =>
+    (await standingTool({})).standing as NonNullable<Reply["standing"]> & {
+      personality: { slug: string; name: string; instructions?: string } | null;
+      how: string;
+      leftOut?: { personality?: true };
+    };
+  let bare: Awaited<ReturnType<typeof read>>;
+  /** The boolean Know-how reads. */
+  const tooLong = () =>
+    readPersonalityTooLong(
+      PERSON,
+      h.roster.find((a) => a.id === OUTSIDE) as never
+    );
+
+  beforeAll(async () => {
+    h.focus = null;
+    bare = await read();
+    await h.client!.query(
+      `insert into personalities (id, slug, name, instructions, scope)
+       values ($1,'reviewer','Reviewer',$2,'pod')`,
+      [PERSONA, WORDS]
+    );
+    await h.client!.query(
+      `update users set agent_role = 'reviewer' where id = $1`,
+      [OUTSIDE]
+    );
+  });
+  beforeEach(async () => {
+    await h.client!.query(
+      `update personalities set archived_at = null where id = $1`,
+      [PERSONA]
+    );
+    await setWords(WORDS);
+  });
+  afterAll(async () => {
+    await h.client!.query(`update users set agent_role = null where id = $1`, [
+      OUTSIDE,
+    ]);
+  });
+
+  it("its default is served with its words, beside `text`, byte for byte the same", async () => {
+    expect(bare.personality).toBeNull();
+    const s = await read();
+    expect(s.personality).toEqual({
+      slug: "reviewer",
+      name: "Reviewer",
+      instructions: WORDS,
+    });
+    expect(s.text).toBe(bare.text);
+    expect(s.version).not.toBe(bare.version);
+    expect(s.how).toContain("a role handed to you");
+    const orient = await call("synap_orient", {});
+    expect(orient.standing).toMatchObject({
+      personality: { instructions: WORDS },
+    });
+  });
+
+  it("changed words move the version; archived, it wears none", async () => {
+    const before = await read();
+    await setWords("Say what you did not check.");
+    const after = await read();
+    expect(after.version).not.toBe(before.version);
+    expect(after.text).toBe(before.text);
+
+    await h.client!.query(
+      `update personalities set archived_at = now() where id = $1`,
+      [PERSONA]
+    );
+    const gone = await read();
+    expect(gone.personality).toBeNull();
+    expect(gone.version).toBe(bare.version);
+  });
+
+  it("words no reply can hold: the rules are served, and it is said too long", async () => {
+    await setWords("q".repeat(18_000));
+    for (const s of [
+      (await call("synap_orient", {})).standing as never,
+      await read(),
+    ] as Array<Awaited<ReturnType<typeof read>>>) {
+      expect(s.status).toBe("served");
+      expect(s.text).toContain("- Never delete a client file.");
+      expect(s.personality).toEqual({ slug: "reviewer", name: "Reviewer" });
+      expect(s.leftOut?.personality).toBe(true);
+      expect(s.how).toContain("too long to send");
+      // `standing` cannot hold them either: never sent there for them.
+      expect(s.how).not.toContain("`standing`");
+      expect(s.version).toEqual(expect.any(String));
+      expect(JSON.stringify(s)).not.toContain("qqqq");
+    }
+    expect(await stamps()).not.toEqual([]);
+    expect(await tooLong()).toBe(true);
+  });
+
+  it("words that only this reply cannot hold: `standing` carries them", async () => {
+    await setWords("q".repeat(8_000));
+    h.replies.synap_orient = JSON.stringify({ pad: "p".repeat(9_000) });
+    const s = (await call("synap_orient", {})).standing as Awaited<
+      ReturnType<typeof read>
+    >;
+    expect(s.text).toContain("- Never delete a client file.");
+    expect(s.leftOut?.personality).toBe(true);
+    expect(s.how).toContain("`standing`");
+    // Passed back, a version would answer `unchanged`: the words never sent.
+    expect(s.version).toBeUndefined();
+    expect((await read()).personality?.instructions).toHaveLength(8_000);
+    expect(await tooLong()).toBe(false);
+  });
+});
+
+/** The `instructions` a real `initialize` answers for `agent`'s key. */
+async function instructionsFor(agent: string): Promise<string> {
+  h.keyAgent = agent;
+  const res = await mcpHttpApp.request("/", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: "Bearer synap_test_key",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { result: { instructions: string } };
+  return body.result.instructions;
+}
+
+const pointer = (agentUserId = OUTSIDE) =>
+  standingPointerFor({
+    agentUserId,
+    personUserId: PERSON,
+    workspaceId: undefined,
+  });
+
+describe("the instructions pointer line (K2 W5)", () => {
+  it("initialize says how many rules wait, for the agent's space", async () => {
+    expect(await instructionsFor(OUTSIDE)).toContain(
+      "2 standing rules apply to you: they come in orient and start_session as standing."
+    );
+    h.focus = SPACE_A;
+    expect(await instructionsFor(OUTSIDE)).toContain(
+      "3 standing rules apply to you"
+    );
+    // A pointer is not the rules: nothing was sent, nothing is stamped.
+    expect(await instructionsFor(OUTSIDE)).not.toContain("Never delete");
+    expect(await stamps()).toEqual([]);
+  });
+
+  it("an agent the pod runs: no line", async () => {
+    expect(await instructionsFor(RUNS)).not.toContain("standing rule");
+  });
+
+  it("one rule is said in the singular; none says nothing", async () => {
+    const off = (where: string) =>
+      h.client!.query(`update skills set status = 'inactive' where ${where}`);
+    try {
+      await off(`name = 'My tone'`);
+      expect(await pointer()).toBe(
+        "1 standing rule applies to you: it comes in orient and start_session as standing."
+      );
+      await off(`true`);
+      expect(await pointer()).toBeUndefined();
+    } finally {
+      await h.client!.query(`update skills set status = 'active'`);
+    }
+  });
+
+  it("a refused or failed read says nothing and fails nothing", async () => {
+    expect(
+      await runWithGrant(grantOf({ permissions: [] }), () => pointer())
+    ).toBeUndefined();
+    const roster = h.roster;
+    h.roster = null as never;
+    try {
+      expect(await pointer()).toBeUndefined();
+      expect(await instructionsFor(OUTSIDE)).not.toContain("standing rule");
+    } finally {
+      h.roster = roster;
+    }
   });
 });
 

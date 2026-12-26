@@ -60,6 +60,7 @@ import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type {
   ExpectedOutput,
+  OutputRetiredReason,
   SlotAnswer,
   SlotAnswerProvenance,
   SlotAnswerValue,
@@ -67,15 +68,18 @@ import type {
 import {
   askPromptOf,
   askFingerprint,
+  askOptionKey,
   buildAskSnapshot,
   effectiveSlotAsk,
   isDeclinedValue,
 } from "@synap-core/types/ask";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { askRevised } from "./ask-version.js";
 import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
+import { normalizeExpectedLabel } from "./expected-label.js";
 import { findSlotIndex, slotRefAt } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
@@ -171,7 +175,8 @@ export type AnswerExpectedOutputResult =
   | { status: "not_found" }
   | { status: "unknown_label" }
   | { status: "already_done" }
-  | { status: "retired" }
+  /** `said`: why it is closed, and where the same question stands now. */
+  | { status: "retired"; said?: string }
   | { status: "empty_answer" }
   /** The slot's ask is no longer the one the answer was given against. */
   | { status: "ask_changed" }
@@ -237,6 +242,56 @@ export function selectSlotToAnswer(
   if (slot.status === "done") return { refused: "already_done" };
   if (slot.retiredAt != null) return { refused: "retired" };
   return { index };
+}
+
+const RETIRED_SAID: Partial<Record<OutputRetiredReason, string>> = {
+  session_cancelled: "its session was cancelled.",
+  session_ended: "its session ended.",
+  withdrawn: "the agent took this question back.",
+  lapsed: "nobody answered it in time.",
+  resolved: "what it waited for happened.",
+  merged: "it was joined to another question.",
+  superseded: "a newer question replaced it.",
+};
+
+/**
+ * Why a closed question takes no answer, said to the person who still has its
+ * card. A question of the session with the same choices is named, as that: it may
+ * be the one asked again.
+ */
+export function retiredQuestionSaid(
+  outputs: readonly ExpectedOutput[],
+  expectedLabel: string | null | undefined
+): string | undefined {
+  if (!expectedLabel?.trim()) return undefined;
+  const slot = outputs[findSlotIndex([...outputs], expectedLabel, (o) => !!o)];
+  if (!slot) return undefined;
+  const optionsOf = (o: ExpectedOutput): string | null => {
+    const ask = effectiveSlotAsk(o);
+    // An answered question keeps its options in the answer's snapshot.
+    const options =
+      ask?.mode === "choose" ? ask.options : o.answer?.askSnapshot?.options;
+    return options?.length
+      ? JSON.stringify(options.map(askOptionKey).sort())
+      : null;
+  };
+  const options = optionsOf(slot);
+  const same = options
+    ? outputs.find(
+        (o) => o !== slot && !o.retiredAt && optionsOf(o) === options
+      )
+    : undefined;
+  const why = slot.retiredReason && RETIRED_SAID[slot.retiredReason];
+  // The same choices are not the same question: "Yes / No" fits many.
+  const what =
+    same &&
+    normalizeExpectedLabel(same.label) === normalizeExpectedLabel(slot.label)
+      ? "The same question"
+      : "A question with the same choices";
+  const where = same
+    ? `${what} ${same.answer ? "was answered" : "stands"} at "${same.label}".`
+    : "";
+  return [why, where].filter(Boolean).join(" ") || undefined;
 }
 
 /**
@@ -330,10 +385,7 @@ export async function answerExpectedOutput(
       ) {
         return { status: "no_pending_relay" };
       }
-      if (
-        params.askVersion !== undefined &&
-        (stored.askVersion ?? 1) !== params.askVersion
-      ) {
+      if (askRevised(stored, params.askVersion)) {
         return { status: "ask_revised" };
       }
       const shownAsk = params.value ? effectiveSlotAsk(stored) : stored.ask;
@@ -573,5 +625,7 @@ function slotAnsweredEventData(
     // What the answer moves, as data (`SlotUnblocksTarget`), read from the
     // slot as it was asked: the hand-back clears it from the stored slot.
     ...(slot.unblocksTarget ? { unblocksTarget: slot.unblocksTarget } : {}),
+    // Who asked: the grade card the answer brings is theirs.
+    ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
   };
 }

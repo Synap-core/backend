@@ -42,10 +42,17 @@ const draw = async (props: Parameters<typeof ConnectionCard>[0]) => {
   });
 };
 
+const own = {
+  store: "connection",
+  ownerName: "Ada",
+  ownedByCaller: true,
+};
+
 describe("ConnectionCard", () => {
   it("is a door to the page of its connection, labelled by its account", async () => {
     await draw({
       connection: {
+        ...own,
         id: "a b",
         provider: "google",
         kind: "account",
@@ -56,13 +63,14 @@ describe("ConnectionCard", () => {
     });
     const a = host.querySelector("a")!;
     expect(a.getAttribute("href")).toBe("/sources/a%20b");
-    expect(a.getAttribute("aria-label")).toBe("Open me@x.test");
+    expect(a.getAttribute("aria-label")).toBe("Open You · me@x.test");
     expect(host.textContent).toContain("Account");
   });
 
   it("falls to the name for a key, and says a broken state in words", async () => {
     await draw({
       connection: {
+        ...own,
         id: "k1",
         provider: "generic",
         kind: "key",
@@ -72,7 +80,41 @@ describe("ConnectionCard", () => {
       },
     });
     expect(host.textContent).toContain("Maps key");
-    expect(host.textContent).toContain("Key");
-    expect(host.textContent?.length).toBeGreaterThan("Maps keyKey".length);
+    expect(host.textContent).toContain("You · Access token");
+    expect(host.textContent?.length).toBeGreaterThan(
+      "You · Access tokenMaps key".length
+    );
+  });
+
+  it("names another member, and each GitHub way in by what it is", async () => {
+    await draw({
+      connection: {
+        ...own,
+        id: "g1",
+        provider: "github",
+        kind: "account",
+        name: "GitHub",
+        account: null,
+        state: "live",
+        ownerName: "Bo",
+        ownedByCaller: false,
+      },
+    });
+    expect(host.textContent).toContain("Bo · GitHub App (older sign-in)");
+    act(() => root?.unmount());
+    await draw({
+      connection: {
+        ...own,
+        store: "code_host",
+        id: "g2",
+        provider: "github",
+        kind: "account",
+        name: "GitHub · acme",
+        account: "acme",
+        state: "live",
+      },
+    });
+    expect(host.textContent).toContain("You · acme");
+    expect(host.textContent).toContain("Your verified GitHub account");
   });
 });

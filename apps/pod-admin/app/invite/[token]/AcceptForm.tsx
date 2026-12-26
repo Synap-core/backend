@@ -57,6 +57,7 @@ import {
   sharedRecordHref,
   type SharedRecord,
   inviteLine,
+  inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
@@ -1090,6 +1091,7 @@ function Shell({
 function InviteHeader({ preview }: { preview: OpenInvite }) {
   const t = inviteT();
   const owning = isOwnershipSubject(preview);
+  const spaces = owning ? null : inviteSpacesLine(preview);
   return (
     <>
       <span
@@ -1110,6 +1112,11 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
               })
             : inviteLine(preview)}
         </p>
+        {spaces ? (
+          <p className="text-[13.5px] leading-relaxed text-foreground/65">
+            {spaces}
+          </p>
+        ) : null}
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
     </>

@@ -175,6 +175,7 @@ import {
   resolveScopedSurface,
 } from "./scoped-board.js";
 import { placeOnBoard } from "./place-on-board.js";
+import { issueRoomTicket } from "../realtime/room-ticket.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { runWithGrant } from "@synap/database";
 import { registerWhiteboardsRoutes } from "../../routers/hub-protocol/rest/whiteboards.js";
@@ -833,6 +834,97 @@ describe("a board says which place it is the board of (GET state)", () => {
       () => readState(ALICE, id)
     );
     expect(outside.status).toBe(404);
+  });
+});
+
+// The POD PLACE (decision 097415a5, plan 1f943464 §5): an app's writes may
+// reach the rows in no space. The chat app holds a pod-wide `view.read` and
+// `view.create` + `view.update_content` at the pod place (`[NO_SPACE_ID]`):
+// it makes the person's pod board and edits it live. CONTROL: the same app
+// with those writes pinned to a space is refused the make (no board is
+// written) and opens the board read-only.
+describe("an app's writes at the pod place: the person's pod board", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  const scope = (permissions: string[], workspaceIds: string[] | null) => ({
+    permissions,
+    workspaceIds,
+    projectIds: null,
+    entityIds: null,
+  });
+  const writesAt = (workspaceIds: string[]) =>
+    ({
+      clientId: "app_chat",
+      scopes: [
+        scope(["view.read"], null),
+        scope(["view.create", "view.update_content"], workspaceIds),
+      ],
+    }) as never;
+  const podPlaceApp = writesAt([NIL]);
+  const spaceWritesApp = writesAt([SPACE]);
+  const pod = { kind: "pod" as const };
+  const person = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [id, `${id}@x.test`]
+    );
+    return id;
+  };
+  const podBoardsOf = async (userId: string) =>
+    Number(
+      (
+        await q<{ n: string }>(
+          `select count(*)::text as n from views
+            where metadata->>'scopedSurface' = 'true' and workspace_id is null
+              and project_id is null and user_id = $1`,
+          [userId]
+        )
+      ).rows[0]!.n
+    );
+
+  it("makes the pod board; CONTROL: writes pinned to a space are refused it", async () => {
+    const erin = await person();
+    const refused = await runWithGrant(spaceWritesApp, () =>
+      resolveScopedSurface({ userId: erin, type: "whiteboard", place: pod })
+    ).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(refused).toBeInstanceOf(ScopedBoardError);
+    expect((refused as ScopedBoardError).reason).toBe("forbidden");
+    expect(await podBoardsOf(erin)).toBe(0);
+
+    const made = await runWithGrant(podPlaceApp, () =>
+      resolveScopedSurface({ userId: erin, type: "whiteboard", place: pod })
+    );
+    expect(made.status).toBe("created");
+    expect(made.view?.workspaceId ?? null).toBeNull();
+    expect(await podBoardsOf(erin)).toBe(1);
+  });
+
+  it("its room ticket edits the pod board; CONTROL: read-only without the pod place", async () => {
+    const fay = await person();
+    const board = await runWithGrant(podPlaceApp, () =>
+      resolveScopedSurface({ userId: fay, type: "whiteboard", place: pod })
+    );
+    const documentId = await documentOf(board.view!.id);
+    const ticket = (grant: never) =>
+      runWithGrant(grant, () =>
+        issueRoomTicket({
+          userId: fay,
+          documentId: documentId!,
+          mayWrite: true,
+          apiKeyId: randomUUID(),
+        })
+      );
+    expect(await ticket(podPlaceApp)).toMatchObject({
+      ok: true,
+      access: "edit",
+    });
+    expect(await ticket(spaceWritesApp)).toMatchObject({
+      ok: true,
+      access: "read",
+    });
   });
 });
 
