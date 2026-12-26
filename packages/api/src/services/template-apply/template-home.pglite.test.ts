@@ -74,11 +74,14 @@ const defOf = (primarySurface: unknown) =>
 const onView = (name: string) => defOf({ kind: "view", viewName: name });
 const onCell = defOf({ kind: "cell", cellKey: CELL });
 
-async function newSpace(settings: object = {}): Promise<string> {
+async function newSpace(
+  settings: object = {},
+  packageSlug: string | null = null
+): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
-    [id, `ws-${id}`, USER, JSON.stringify(settings)]
+    `insert into workspaces (id, name, owner_id, settings, package_slug) values ($1,$2,$3,$4::jsonb,$5)`,
+    [id, `ws-${id}`, USER, JSON.stringify(settings), packageSlug]
   );
   await q(
     `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'owner')`,
@@ -241,6 +244,27 @@ describe("the template's Home on an update", () => {
     expect(plan.act).toBe("set");
     expect((await homeOf(ws))?.to_type).toBe("cell_instance");
     expect(await givenHome(ws)).toBe(`cell:${CELL}`);
+  });
+
+  it("an extension on a space with no Home sets nothing, only offers; the space's own template still sets it after", async () => {
+    const ws = await newSpace({}, "host");
+    await q(
+      `update workspaces set settings = jsonb_build_object('template', jsonb_build_object('slug','host','version','1','state','active')) where id=$1`,
+      [ws]
+    );
+    const plan = await apply(ws, onView("One"));
+    expect(plan).toMatchObject({ act: "offer", extension: true });
+    expect(await homeOf(ws)).toBeUndefined();
+    expect(await givenHome(ws)).toBeUndefined();
+    expect(templateHomeLine(plan)).toMatch(/extension never sets/);
+    const own = await applyTemplateHome({
+      workspaceId: ws,
+      userId: USER,
+      packageSlug: "host",
+      definition: onView("Two"),
+    });
+    expect(own.act).toBe("set");
+    expect((await homeOf(ws))?.to_id).toBe(await viewId(ws, "Two"));
   });
 
   it("the preview names the Home, and says when it is only offered", async () => {

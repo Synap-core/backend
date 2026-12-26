@@ -13,6 +13,9 @@
  *   - anything else (the person chose another, or cleared the template's) →
  *     theirs is kept, and the declared one is OFFERED in the Home picker.
  *
+ * Only the template that IS the space (its identity) sets or replaces. An
+ * extension (a pack composed onto the space) only ever OFFERS its Home.
+ *
  * A space whose record lists no Home (installed before this entry) cannot say
  * "cleared" from "never had one": it reads as never had one.
  *
@@ -23,6 +26,7 @@ import {
   db,
   and,
   eq,
+  readTemplateState,
   liveLinkWhere,
   resolveWorkspacePrimarySurface,
   setTemplateGivenValue,
@@ -56,6 +60,8 @@ export type TemplateHomePlan =
       choice: NonNullable<ScopeHomeChoice>;
       /** What the Home opens on, as a person reads it. */
       name: string;
+      /** Offered because the template is an extension, not the space's own. */
+      extension?: true;
     };
 
 /** The identity a Home choice has on the record. Null: not known before it is made. */
@@ -174,7 +180,10 @@ export async function planTemplateHome(input: {
   );
   if (!declared) return { act: "none" };
   const [ws] = await db
-    .select({ settings: workspaces.settings })
+    .select({
+      settings: workspaces.settings,
+      packageSlug: workspaces.packageSlug,
+    })
     .from(workspaces)
     .where(eq(workspaces.id, input.workspaceId))
     .limit(1);
@@ -188,6 +197,10 @@ export async function planTemplateHome(input: {
   const next = identityOfChoice(declared.choice);
   if (now !== null && now === next) return { act: "same", identity: now };
   const { choice, name } = declared;
+  // A space with no identity yet is being built by this template: its own.
+  const identity = ws ? readTemplateState(ws.settings, ws)?.slug : undefined;
+  if (identity && identity !== input.packageSlug)
+    return { act: "offer", choice, name, extension: true };
   if (gave !== null && now === gave) return { act: "replace", choice, name };
   if (now === null && gave === null) return { act: "set", choice, name };
   return { act: "offer", choice, name };
@@ -229,6 +242,8 @@ export async function applyTemplateHome(input: {
 export function templateHomeLine(plan: TemplateHomePlan): string | null {
   if (plan.act === "set" || plan.act === "replace")
     return `Opens on "${plan.name}"`;
+  if (plan.act === "offer" && plan.extension)
+    return `Opens on "${plan.name}": offered in the Home picker, an extension never sets the Home of a space`;
   if (plan.act === "offer")
     return `Opens on "${plan.name}": offered in the Home picker, the Home this space has is kept`;
   return null;
