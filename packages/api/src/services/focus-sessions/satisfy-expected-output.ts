@@ -103,6 +103,7 @@ import {
 } from "@synap/playbooks";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { normalizeExpectedLabel } from "./expected-label.js";
+import { askRevised } from "./ask-version.js";
 import {
   deriveSlotKeys,
   findClaimedSlotIndex,
@@ -463,6 +464,8 @@ export interface AttestExpectedOutputParams {
    * Omit ⇒ unbound.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }
 
 export type AttestExpectedOutputResult =
@@ -485,6 +488,8 @@ export type AttestExpectedOutputResult =
   | { status: "answer_required" }
   /** `askFingerprint` given and the slot's ask is no longer that one. */
   | { status: "ask_changed" }
+  /** The question was revised after the person saw it. */
+  | { status: "ask_revised" }
   | {
       status: "attested";
       expectedLabel: string;
@@ -545,6 +550,9 @@ export async function attestExpectedOutput(
     if ("refused" in chosen) return { status: chosen.refused };
     const { index } = chosen;
     const slot = current[index]!;
+    if (askRevised(slot, params.askVersion)) {
+      return { status: "ask_revised" as const };
+    }
     if (
       params.askFingerprint !== undefined &&
       askFingerprint(slot.ask ?? null) !== params.askFingerprint

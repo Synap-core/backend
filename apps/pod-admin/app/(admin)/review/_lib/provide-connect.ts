@@ -123,6 +123,8 @@ export function connectSessionCall(p: {
   sessionId: string;
   expectedLabel: string;
   askFingerprint: string;
+  /** The version of the question the reader saw. */
+  askVersion: number;
 }) {
   return {
     providerId: p.providerId,
@@ -130,6 +132,7 @@ export function connectSessionCall(p: {
       sessionId: p.sessionId,
       expectedLabel: p.expectedLabel,
       askFingerprint: p.askFingerprint,
+      askVersion: p.askVersion,
     },
   };
 }
