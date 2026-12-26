@@ -138,6 +138,11 @@ beforeAll(async () => {
       ($5, 'c@x', 'Claude Code', 'agent', 'claude-code', $1, $3, '{}'::jsonb)`,
     [PERSON, STRANGER, MAC, STRANGER_MAC, AGENT, meta(false), meta(true)]
   );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member'), (gen_random_uuid(), $2, 'member')`,
+    [PERSON, STRANGER]
+  );
   await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO capabilities (id, name, template_key, created_by, metadata) VALUES ($1, 'Synap Recorder', $2, $3, $4::jsonb)`,

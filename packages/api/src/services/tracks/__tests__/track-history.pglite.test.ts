@@ -246,6 +246,11 @@ beforeAll(async () => {
       ($2, 'agent@example.test', null, 'agent', '{"agentType":"Claude Code"}'::jsonb)`,
     [USER, AGENT]
   );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
+  );
   await h.client!.exec(`
     create table project_tracks (
       id uuid primary key default gen_random_uuid(),

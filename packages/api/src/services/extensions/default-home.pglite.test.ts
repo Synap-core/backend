@@ -345,6 +345,11 @@ beforeAll(async () => {
        ($1,'o@x.test','Owner','human'), ($2,'v@x.test','Viewer','human'), ($3,'s@x.test','Stranger','human')`,
     [OWNER, VIEWER, STRANGER]
   );
+  // A pod user who is a member of no space (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [STRANGER]
+  );
 }, 120_000);
 
 beforeEach(async () => {
