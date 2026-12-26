@@ -2588,7 +2588,7 @@ SYNAP_AGE_RECIPIENT_RE='^age1[0-9a-z]{20,200}$'
 # What the pod-agent asks the policy about: its COMMANDS (server.js), the
 # pulled `update`, and the two reads. install-policy.test.sh derives server.js's
 # side and pins this list to it. The self-hosted default is policy.js's.
-SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview"
+SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview lab-preview-slot"
 SYNAP_POLICY_SELF_HOSTED_DEFAULT='["archive","restore-archive","configure"]'
 
 _policy_log()  { echo -e "${BLUE}[policy] $*${NC}"; }
