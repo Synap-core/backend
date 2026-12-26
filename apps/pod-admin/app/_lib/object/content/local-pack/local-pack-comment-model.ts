@@ -206,7 +206,7 @@ export function commentListView(
   viewerId: string | null
 ): CommentListView {
   if (!query.data)
-    return query.isError ? { state: "failed" } : { state: "loading" };
+    return query.isError ? { state: "empty" } : { state: "loading" };
   if (query.data.threads.length === 0) {
     return query.isError ? { state: "failed" } : { state: "empty" };
   }
