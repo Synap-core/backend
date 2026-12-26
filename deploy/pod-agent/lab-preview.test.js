@@ -95,6 +95,40 @@ test("refuses every other image, service and shape with a 400", () => {
   }
 });
 
+test("a slot and a trusted digest are validated and become flags", () => {
+  const image = `ghcr.io/synap-core/pod-admin-preview@sha256:${DIGEST}`;
+  const trustedDigest = `sha256:${DIGEST}`;
+  assert.deepEqual(labPreviewArgs({ ...ok(image), slot: 2, trustedDigest }), [
+    "preview",
+    "--slot",
+    "2",
+    "--trusted-digest",
+    trustedDigest,
+    image,
+  ]);
+  assert.deepEqual(
+    labPreviewArgs({ service: "pod-admin", reset: true, slot: 3 }),
+    ["reset", "--slot", "3"]
+  );
+  const refused = [
+    { ...ok(image), slot: 0 },
+    { ...ok(image), slot: 4 },
+    { ...ok(image), slot: "1" },
+    { ...ok(image), slot: 1.5 },
+    { ...ok(image), trustedDigest: "sha256:abc" },
+    { ...ok(image), trustedDigest: `sha256:${"b".repeat(64)}` },
+    { ...ok(image), trustedDigest: 1 },
+    { service: "pod-admin", reset: true, trustedDigest },
+  ];
+  for (const payload of refused) {
+    assert.throws(
+      () => validateLabPreviewPayload(payload),
+      (e) => commandErrorStatus(e) === 400,
+      JSON.stringify(payload)
+    );
+  }
+});
+
 function deployDir(env) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-preview-"));
   if (env !== null) fs.writeFileSync(path.join(dir, ".env"), env);
