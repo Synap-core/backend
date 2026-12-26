@@ -50,6 +50,7 @@ import { uploadDocumentVersionSnapshot } from "../utils/document-version-storage
 import { createDocumentWithContent } from "../utils/claim-document-revision.js";
 import { assertNoUnfiledAskDefinition } from "../utils/ask-definition-guard.js";
 import { isHtmlPageBody } from "../utils/html-page.js";
+import { pagePreviewKeys } from "../utils/page-preview.js";
 // The ONE long-form heuristic every writer surface calls.
 import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 
@@ -499,6 +500,7 @@ export class EntityBodyService {
       .select({
         storageKey: documents.storageKey,
         userId: documents.userId,
+        metadata: documents.metadata,
       })
       .from(documents)
       .where(eq(documents.id, documentId))
@@ -528,6 +530,7 @@ export class EntityBodyService {
     await Promise.allSettled(
       versions
         .map((v: { storageKey: string | null }) => v.storageKey)
+        .concat(pagePreviewKeys(doc.metadata))
         .filter((k: string | null): k is string => !!k)
         .map((k: string) => storage.delete(k))
     );

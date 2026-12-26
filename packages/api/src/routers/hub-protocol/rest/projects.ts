@@ -12,6 +12,7 @@ import {
   identityIconSchema,
 } from "../../../schemas/visual-identity.js";
 import {
+  pagePreviewKeys,
   db,
   projects,
   entities,
@@ -622,10 +623,18 @@ export function registerProjectsRoutes(app: HubHono): void {
         const linkedDocIds = podWideExclusive
           .map((e) => e.documentId)
           .filter((d): d is string => !!d);
-        let docRows: Array<{ id: string; storageKey: string | null }> = [];
+        let docRows: Array<{
+          id: string;
+          storageKey: string | null;
+          metadata: unknown;
+        }> = [];
         if (linkedDocIds.length) {
           docRows = await tx
-            .select({ id: documents.id, storageKey: documents.storageKey })
+            .select({
+              id: documents.id,
+              storageKey: documents.storageKey,
+              metadata: documents.metadata,
+            })
             .from(documents)
             .where(inArray(documents.id, linkedDocIds));
         }
@@ -644,7 +653,11 @@ export function registerProjectsRoutes(app: HubHono): void {
               .filter((k: string | null): k is string => !!k)
           : [];
         const storageKeys = Array.from(
-          new Set([...docStorageKeys, ...versionStorageKeys])
+          new Set([
+            ...docStorageKeys,
+            ...versionStorageKeys,
+            ...docRows.flatMap((d) => pagePreviewKeys(d.metadata)),
+          ])
         );
 
         // 3) Delete the pod-wide-exclusive entities + ALL relations touching

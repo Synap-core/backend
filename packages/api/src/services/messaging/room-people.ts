@@ -50,6 +50,7 @@ import {
   workspaceMembers,
 } from "@synap/database";
 import { ChannelMemberKind, ChannelMemberRole } from "@synap/database/schema";
+import { displayNameForUser } from "../../routers/proposals/helper-functions.js";
 import { enrollRoomMember } from "./enroll-room-member.js";
 import { SESSION_ROOM_CONTEXT_TYPE } from "../../utils/channel-visibility.js";
 
@@ -292,12 +293,12 @@ export async function addRoomPerson(p: {
 
   const inviter = await db.query.users.findFirst({
     where: eq(users.id, p.callerId),
-    columns: { name: true, email: true },
+    columns: { name: true, email: true, userType: true, agentMetadata: true },
   });
   return {
     room,
     added,
-    inviterName: inviter?.name?.trim() || inviter?.email || "Someone",
+    inviterName: (inviter && displayNameForUser(inviter)) || "Someone",
   };
 }
 

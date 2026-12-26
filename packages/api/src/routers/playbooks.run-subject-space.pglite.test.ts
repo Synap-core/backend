@@ -113,6 +113,7 @@ import {
 } from "../__tests__/pglite-ddl.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import type { Context } from "../types/context.js";
+import { entitiesRouter } from "./entities.js";
 import { automationsRouter } from "./automations.js";
 import { entityWriteVisibleWhere } from "./entities/helpers.js";
 import { playbooksRouter } from "./playbooks.js";
@@ -125,6 +126,8 @@ const WORK = randomUUID();
 const SALES = randomUUID();
 const THEIRS = randomUUID();
 const [COMPANY, DEAL, CLIENT] = [randomUUID(), randomUUID(), randomUUID()];
+/** A kind of company that belongs to one space only. */
+const BRANCH = randomUUID();
 const ONBOARD = randomUUID();
 const REVIEW = randomUUID();
 const AUTOMATION = randomUUID();
@@ -155,7 +158,7 @@ async function thing(
       space,
       opts.home ?? null,
       kind,
-      kind === "deal" ? DEAL : COMPANY,
+      kind === "deal" ? DEAL : kind === "branch" ? BRANCH : COMPANY,
     ]
   );
   if (opts.client !== false)
@@ -271,6 +274,10 @@ beforeAll(async () => {
     [COMPANY, DEAL, CLIENT]
   );
   await q(
+    `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, parent_profile_id) values ($1,'branch','Branch','system','kind','workspace',true,$2)`,
+    [BRANCH, COMPANY]
+  );
+  await q(
     `insert into agents (id, name, agent_slug, active, owner_type) values ($1,'Meta','meta',true,'system')`,
     [randomUUID()]
   );
@@ -384,6 +391,69 @@ describe("onboard a client, wherever the client is kept", () => {
       ]);
     }
   );
+});
+
+/** The start form's list, before anything is typed. */
+const listed = async (profileSlug: string, forRunHere = true, userId = ME) =>
+  (
+    await entitiesRouter
+      .createCaller({ userId, authenticated: true } as never)
+      .list({
+        profileSlug,
+        workspaceId: WORK,
+        // As the form asks: the sub-kinds too.
+        includeDescendants: true,
+        includePodWide: true,
+        limit: 20,
+        ...(forRunHere ? { forRunHere } : {}),
+      })
+  ).items.map((r) => r.id);
+
+describe("the start form's list offers the clients a run here can use", () => {
+  it.each(RUNS)("a client kept %s", async (_where, make) => {
+    const client = await make();
+    expect(await listed("client")).toEqual([client]);
+  });
+
+  it("not one some of ours cannot read, nor another space's own kind, nor without being asked", async () => {
+    const client = await thing(SALES);
+    await thing(SALES, { kind: "deal", client: false });
+    expect(await listed("deal")).toEqual([]);
+    expect(await listed("client", false)).toEqual([]);
+    expect(await listed("client")).toEqual([client]);
+    await join(WORK, COLLEAGUE);
+    expect(await listed("client")).toEqual([]);
+  });
+});
+
+describe("the list and the start decide by one rule", () => {
+  it("a sub-kind of one space is neither listed nor started from another", async () => {
+    const branch = await thing(SALES, { kind: "branch", client: false });
+    const company = await thing(SALES, { client: false });
+    expect(await listed("company")).toEqual([company]);
+    await expect(start(branch, REVIEW)).rejects.toThrow("can’t be used");
+    await start(company, REVIEW);
+    // Kept here, the sub-kind is this space's own: both take it.
+    const ours = await thing(WORK, { kind: "branch", client: false });
+    expect((await listed("company")).sort()).toEqual([company, ours].sort());
+  });
+
+  it("one that wears a role of ours is both listed and started, whatever its kind", async () => {
+    const deal = await thing(SALES, { kind: "deal" });
+    expect(await listed("deal")).toEqual([deal]);
+    await start(deal, REVIEW);
+    expect((await sessions()).map((s) => s.subject_entity_id)).toEqual([deal]);
+  });
+});
+
+describe("the start form's list, asked by someone who is not in the space", () => {
+  it("is the same whoever is in the space", async () => {
+    await thing(THEIRS, { owner: STRANGER, client: false });
+    expect(await listed("company", true, STRANGER)).toEqual([]);
+    // Now everybody of the space reads the one it is kept in.
+    await join(THEIRS, ME);
+    expect(await listed("company", true, STRANGER)).toEqual([]);
+  });
 });
 
 describe("a run changes nobody's right to its client", () => {

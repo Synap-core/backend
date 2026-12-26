@@ -136,6 +136,19 @@ function connectHref(
 }
 
 /**
+ * A reconnect's connect link, naming the ONE broker connection it replaces.
+ * Only Add a source's connect step reads it: any other door is left as is.
+ */
+export function replacingHref(href: string, replaces: string | null): string {
+  const url = new URL(href, "http://relative.invalid");
+  if (!replaces || !url.pathname.endsWith("/sources/add")) return href;
+  url.searchParams.set("replaces", replaces);
+  return url.host === "relative.invalid"
+    ? `${url.pathname}${url.search}`
+    : url.toString();
+}
+
+/**
  * The failure of one failed kind as ONE remedy and its action. A failure
  * nobody classified is ours (founder default 1); a permission already granted
  * since (`resolved`) only needs the next run, so it reads as temporary.
@@ -171,9 +184,11 @@ export function sourceFailure(row: SyncRowInput): SourceFailureView {
 /** This connection's rows, in the provider's kind order. */
 export function connectionRows<T extends SyncRowInput>(
   rows: readonly T[],
-  connectionId: string
+  connectionIds: readonly string[]
 ): T[] {
-  return rows.filter((r) => r.connectionId === connectionId);
+  return rows.filter(
+    (r) => !!r.connectionId && connectionIds.includes(r.connectionId)
+  );
 }
 
 /** One of the caller's source connections, with its rows (one per kind). */

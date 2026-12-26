@@ -438,10 +438,12 @@ export async function validateEntityCreateProperties(
  * A write the door has decided on a live record: the governance gate granted
  * it to this caller in `spaceId`. It admits a record another member owns only
  * while the record is in that space, so one moved out or deleted meanwhile is
- * not written. `null`: a pod-wide record, its owner's alone.
+ * not written. `null`: a pod-wide record, its owner's alone, unless the door
+ * decided it for this caller on the record of `ofOwner`.
  */
 export interface EntityWriteDecision {
   spaceId: string | null;
+  ofOwner?: string;
 }
 
 export class EntityRepository extends BaseRepository<
@@ -812,7 +814,12 @@ export class EntityRepository extends BaseRepository<
             eq(entities.userId, userId),
             eq(entities.workspaceId, decided.spaceId)
           )
-        : eq(entities.userId, userId)
+        : decided?.ofOwner
+          ? and(
+              inArray(entities.userId, [userId, decided.ofOwner]),
+              isNull(entities.workspaceId)
+            )
+          : eq(entities.userId, userId)
     );
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];

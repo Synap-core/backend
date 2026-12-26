@@ -648,6 +648,8 @@ export interface ResolvedSession {
    * files a write of another project under that project's receipt (B4).
    */
   receipt?: { projectId: string | null };
+  /** The session of the run this call comes from: derived, never guessed. */
+  run?: true;
 }
 
 /**
@@ -832,6 +834,7 @@ export async function resolveSessionHandle(
       session: {
         sessionId: r.sessionId,
         attribution: ownStarted ? "explicit" : "derived",
+        ...(r.source === "run" ? { run: true as const } : {}),
         ...(r.receiptProjectId !== undefined
           ? { receipt: { projectId: r.receiptProjectId } }
           : {}),

@@ -616,6 +616,8 @@ export interface ProposalReviewGraph {
     sessionRef?: string;
     sessionId?: string;
     expectedLabel?: string;
+    /** Where it goes and who reads it (`planDocumentHomeLine`). */
+    storedIn?: string;
   }>;
   /**
    * EVERY session↔session edge — a session's `parentRef` / `blockedByRefs` and
@@ -1571,6 +1573,31 @@ export interface CompositeCreateDocumentOp {
   sessionId?: string;
   /** The declared output slot of that session this document claims (as `synap_create_document`). */
   expectedLabel?: string;
+  /**
+   * Where an agent's document of a named session goes when the plan names no
+   * space. Set by the pod at propose/revise time, shown on the card, and what
+   * the approval applies.
+   */
+  home?: PlanDocumentHome;
+}
+
+/** The space a plan's document goes to; none = the person alone reads it. */
+export interface PlanDocumentHome {
+  workspaceId: string | null;
+  /** The space's name, and whether everyone on the pod reads what it holds. */
+  space?: string;
+  openToPod?: boolean;
+}
+
+/** Where a plan's document goes and who reads it, as the reviewer sees it. */
+export function planDocumentHomeLine(
+  home: PlanDocumentHome | undefined
+): string | null {
+  if (!home) return null;
+  if (!home.workspaceId || !home.space) return "Kept for you alone";
+  return `${home.space}: everyone ${
+    home.openToPod ? "on this pod" : "in that space"
+  } can read it`;
 }
 
 /** The pod's evidence verdict on a `create_project` step, stamped at propose/revise time. */
@@ -1631,6 +1658,15 @@ export interface CompositeCreateTrackOp {
   /** A goal lives in a project: a `create_project` ref or a real id. */
   projectRef?: string;
   projectId?: string;
+  /** A goal template, and the answers to its params: filled in at filing. */
+  playbookId?: string;
+  params?: Record<string, unknown>;
+  /** Server-stamped with `playbookId`: the goal's id, which its checks name. */
+  id?: string;
+  /** Server-stamped with `playbookId`: the template as it was then. */
+  goalOrigin?: Record<string, unknown>;
+  uncertainty?: string;
+  dropConditions?: string[];
   direction?: string;
   kpi?: Record<string, unknown>;
   criteria?: Array<Record<string, unknown>>;
