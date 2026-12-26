@@ -1163,7 +1163,10 @@ export async function applyApprovedReach(appId: string): Promise<number> {
  * the reach still holds it). One with nothing left is revoked. Tokens are
  * found by their instance (`oauth:<client_id>:<person>`, the client_id being
  * the public id, or a Synap pod app connection's CIMD URL), which only the
- * app-person-token door writes with this key type.
+ * app-person-token door writes with this key type. A pod app's client id is
+ * shared by every member who connected it, while this connection is ONE
+ * person's: only their tokens are judged by it, never another member's (whose
+ * own connection's approval is theirs).
  */
 async function narrowAppPersonTokens(app: {
   publicId: string;
@@ -1188,6 +1191,7 @@ async function narrowAppPersonTokens(app: {
       and(
         eq(apiKeys.keyType, APP_PERSON_KEY_TYPE),
         eq(apiKeys.isActive, true),
+        app.mode === "oauth" ? eq(apiKeys.userId, app.ownerUserId) : undefined,
         drizzleSql`starts_with(${apiKeys.instanceId}, ${oauthClientInstancePrefix(clientId)})`
       )
     );

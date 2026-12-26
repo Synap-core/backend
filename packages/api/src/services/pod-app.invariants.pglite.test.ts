@@ -1063,6 +1063,44 @@ describe("the token's plaintext lives only in the /token response", () => {
   });
 });
 
+describe("two members connect the same app: each connection is its own person's", () => {
+  it("a member connecting, then narrowing, leaves another member's token as it was", async () => {
+    const mine = await connect([{ permission: READ, workspaceId: SHARED }]);
+    const grantsOf = async () =>
+      (
+        await q<{ client_id: string; permissions: string[] }>(
+          `select client_id, permissions, workspace_ids from grants where api_key_id = $1 and revoked_at is null`,
+          [mine.record.id]
+        )
+      ).rows;
+    const before = await grantsOf();
+    expect(before.length).toBeGreaterThan(0);
+
+    const theirs = await connect(
+      [
+        { permission: READ, workspaceId: SHARED },
+        { permission: CREATE, workspaceId: SHARED },
+      ],
+      { user: OTHER }
+    );
+    expect(theirs.record.id).not.toBe(mine.record.id);
+    expect((await apiKeyService.validateApiKey(mine.token))?.id).toBe(
+      mine.record.id
+    );
+    expect(await grantsOf()).toEqual(before);
+
+    // Their next consent gives less: it narrows their token, not mine.
+    await consent([{ permission: READ, workspaceId: SHARED }], { user: OTHER });
+    expect(await liveGrantsOf(theirs.record.id)).toEqual([
+      { permissions: [READ], workspaceIds: [SHARED] },
+    ]);
+    expect((await apiKeyService.validateApiKey(mine.token))?.id).toBe(
+      mine.record.id
+    );
+    expect(await grantsOf()).toEqual(before);
+  });
+});
+
 describe("an app may ASK for the review verbs and `*`; only a Synap app is offered or holds them (founder, 12 Nov 2026)", () => {
   const crm = { clientId: CRM, callback: CRM_CB, scope: CRM_ASK.join(" ") };
   const DECIDES = ["proposal.approve", "proposal.reject", "*"];
