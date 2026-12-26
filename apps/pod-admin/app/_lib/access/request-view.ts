@@ -212,7 +212,7 @@ type CeilingRaise = NonNullable<
   NonNullable<AccessRequestLike["preview"]>["ceilingRaise"]
 >;
 
-/** One sentence per level: "Mac’s limit for its agents rises to See in …". */
+/** One sentence per level: "Mac and its agents go up to See in …". */
 function exactRaiseSentences(
   t: AccessT,
   computer: AccessSource,

@@ -153,7 +153,7 @@ describe("requestView — the Review page (5A)", () => {
     expect(v.raiseComputer).toBe(true);
     expect(v.holder.href).toBe(agentHref("a1"));
     expect(v.effect).toContain(
-      `Mac’s limit for its agents rises to ${areaLevelLabel("see", "en")} in Agents and tools.`
+      `Mac and its agents go up to ${areaLevelLabel("see", "en")} in Agents and tools.`
     );
     // Not a computer itself: no "agents on it" line.
     expect(v.effect.some((s) => s.startsWith("Agents on"))).toBe(false);
@@ -167,7 +167,7 @@ describe("requestView — the Review page (5A)", () => {
       permissions,
     });
     const said = (permission: string) =>
-      `Mac’s limit for its agents rises to ${areaLevelLabel("see", "en")} in ${noun(permission)}.`;
+      `Mac and its agents go up to ${areaLevelLabel("see", "en")} in ${noun(permission)}.`;
     for (const permission of ["perf.read", "tool.read"]) {
       const v = requestView(
         t,
