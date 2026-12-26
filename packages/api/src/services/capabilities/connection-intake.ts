@@ -336,13 +336,15 @@ export async function setConnectionPaused(input: {
 }): Promise<{ ok: true; paused: boolean } | typeof NOT_FOUND> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  for (const handler of syncKindsFor(owned.provider, owned.metadata)) {
+  // The kinds the package declares now, and any kind with a stored state (one
+  // a package update removed must not keep a stale pause): resume clears all.
+  const kinds = new Set([
+    ...syncKindsFor(owned.provider, owned.metadata).map((h) => h.kind),
+    ...owned.records.keys(),
+  ]);
+  for (const kind of kinds) {
     await patchKindState(
-      {
-        toolId: owned.tool.id,
-        kind: handler.kind,
-        connectionId: owned.connectionId,
-      },
+      { toolId: owned.tool.id, kind, connectionId: owned.connectionId },
       { paused: input.paused }
     );
   }

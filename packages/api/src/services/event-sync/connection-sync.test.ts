@@ -3824,7 +3824,8 @@ describe("a source the person paused (connectors.setPaused)", () => {
       error: expect.anything(),
     });
     expect(h.state.event).toMatchObject({ leaseUntil: null });
-    expect(h.state.event).not.toHaveProperty("error");
+    // `error: null` is written at the start of a run; only a real one fails.
+    expect(h.state.event!.error ?? null).toBeNull();
     expect(h.report).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
     expect(h.submit).not.toHaveBeenCalled();
