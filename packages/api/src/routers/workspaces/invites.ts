@@ -71,6 +71,7 @@ import {
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
+import { revokePersonAppRefreshTokens } from "../oauth/refresh.js";
 import { kratosAdmin } from "@synap/auth";
 import {
   ensureAgentThread,
@@ -1595,6 +1596,9 @@ export const inviteProcedures = {
           // acting FOR them (`linked_user_id`) is theirs as much as one they
           // own.
           if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+            // Before the keys: an app they are signed in to would otherwise
+            // refresh its way to a new one, now or once they are back.
+            await revokePersonAppRefreshTokens(input.userId);
             const revokedKeys = await revokeApiKeys(db, {
               where: and(
                 or(

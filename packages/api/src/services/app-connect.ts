@@ -62,6 +62,7 @@ import {
   type RequestedKindGroup,
 } from "@synap/database/schema";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import { personHoldsPodAccess } from "@synap/database/person-devices";
 import {
   applyAgentPosture,
   readAgentGovernance,
@@ -2087,8 +2088,8 @@ interface AppOAuthKeyArgs {
 /**
  * The connection a pod app's access token may be handed out for, checked
  * afresh each time: this person's live pod app connection for this client,
- * with something approved, for a person still a human user. Refused
- * (FORBIDDEN / CONFLICT) otherwise.
+ * with something approved, for a person still a human user who still holds
+ * access to the pod. Refused (FORBIDDEN / CONFLICT) otherwise.
  */
 async function loadAppOAuthConnection(args: AppOAuthKeyArgs) {
   const repo = new AppRepository(db);
@@ -2126,6 +2127,14 @@ async function loadAppOAuthConnection(args: AppOAuthKeyArgs) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only a person's connection can be used.",
+    });
+  }
+  // Read on every mint, as a device's is (`refreshPersonDevice`): a person who
+  // lost their access to the pod, by whichever door, gets no new key.
+  if (!(await personHoldsPodAccess(db, person.id))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "This account has no access to this pod.",
     });
   }
   const found = (await repo.getByPublicId(app.publicId))!;
