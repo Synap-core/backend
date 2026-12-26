@@ -39,7 +39,7 @@ const TOLD_TO_THE_ROOM: ReadonlySet<string> = new Set([
  * move: a late delivery of a decision that was reopened (or whose approval
  * then failed) leaves its bell row.
  */
-export const settleProposalEffect: TargetedEffect<"settle_proposal"> = {
+const settleProposalEffect: TargetedEffect<"settle_proposal"> = {
   key: "settle_proposal",
   async planFor(target, _params, { transition: t }) {
     if (isReactionFact(t) || t.subjectType !== "proposal") return null;

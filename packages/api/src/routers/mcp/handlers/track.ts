@@ -65,6 +65,8 @@ import {
   type CallToolResult,
   type McpHandlerMap,
 } from "./shared.js";
+import { proposedGoalLine } from "../../../services/tracks/goal-next-steps.js";
+import { goalStepsField } from "../goal-steps.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import { hasBlockerEdits, parseBlockerEdits } from "./blocker-args.js";
 
@@ -290,6 +292,11 @@ async function startGoalInNewProject(ctx: McpToolContext) {
       result.writeReceipt.state === "pending"
         ? "The project and its goal wait for one review. Hand over reviewUrl; do not retry."
         : "The project and its goal are started.",
+    ...(result.writeReceipt.state === "pending"
+      ? { afterYes: proposedGoalLine("in a new project") }
+      : {
+          next: "Read the goal's next step before you start anything: the project's id from synap_list_projects, then synap_list_tracks with it (`nextSteps`).",
+        }),
     ...(raw.errors.length > 0 ? { sourceErrors: raw.errors } : {}),
     ...(notTaken.length > 0
       ? {
@@ -325,8 +332,10 @@ export const trackHandlers = {
         if (!row || (projectId && row.projectId !== projectId)) {
           return { error: "Track not found" };
         }
+        const views = await loadTrackViews([row], ctx);
         return {
-          items: await withPlacement(await loadTrackViews([row], ctx)),
+          items: await withPlacement(views),
+          ...(await goalStepsField(ctx, views[0]!)),
         };
       });
     }
@@ -361,11 +370,14 @@ export const trackHandlers = {
         LIST_PAGE_MAX
       );
       const views = await loadTrackViews(page, ctx);
+      // An agent that lists the one open goal of a project works in it next.
+      const active = views.filter((v) => v.status === "active");
       const again = startAgain(page);
       return {
         items: await withPlacement(
           detail === "full" ? views : views.map(leanTrackRow)
         ),
+        ...(active.length === 1 ? await goalStepsField(ctx, active[0]!) : {}),
         ...(again ? { startAgain: again } : {}),
         ...paging,
       };
@@ -428,15 +440,18 @@ export const trackHandlers = {
       if (result.status === "proposed") {
         return {
           ...result,
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
           ...(domainsNote ? { domainsNote } : {}),
           ...(ready ? { readyTemplates: ready } : {}),
         };
       }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
         ...(ready ? { readyTemplates: ready } : {}),
         ...(result.home ? { home: result.home } : {}),
-        track: await loadWrittenTrackView(result.track, ctx),
+        ...(await goalStepsField(ctx, track)),
+        track,
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),
       };
@@ -538,11 +553,17 @@ export const trackHandlers = {
       });
       const domainsNote = missingStageDomainsNote(result.missingDomains);
       if (result.status === "proposed") {
-        return { ...result, ...(domainsNote ? { domainsNote } : {}) };
+        return {
+          ...result,
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
+          ...(domainsNote ? { domainsNote } : {}),
+        };
       }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
-        track: await loadWrittenTrackView(result.track, ctx),
+        ...(await goalStepsField(ctx, track)),
+        track,
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),
       };
@@ -572,12 +593,19 @@ export const trackHandlers = {
         ...(str(ctx.args.name) ? { name: str(ctx.args.name) } : {}),
         actor: actorOf(ctx),
       });
-      if (result.status === "proposed") return result;
+      if (result.status === "proposed") {
+        return {
+          ...result,
+          afterYes: proposedGoalLine({ trackId: result.pendingTrackId }),
+        };
+      }
+      const track = await loadWrittenTrackView(result.track, ctx);
       return {
         status: result.status,
-        track: await loadWrittenTrackView(result.track, ctx),
+        track,
         entityId: result.entityId,
         notCarried: result.notCarried,
+        ...(await goalStepsField(ctx, track)),
       };
     });
   },

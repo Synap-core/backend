@@ -6,6 +6,9 @@
  * The other callers below are older inline, fire-and-forget calls. Each one is
  * redundant for a move through `transitionProposal`, and the list only
  * SHRINKS: remove a call, lower its count. A new caller fails here.
+ *
+ * Granularity: a count per FILE, not per call site. A second call in a listed
+ * file raises its count and fails; a call moved within a file does not.
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";

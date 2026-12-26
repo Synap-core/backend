@@ -23,6 +23,7 @@ import {
   deletesItsTarget,
   isDeletion,
 } from "../../services/proposals/deletion-target.js";
+import { runApprovedAct } from "../../services/proposals/approved-act.js";
 import type { GuidesOff } from "@synap-core/types/package-updates";
 import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
@@ -86,6 +87,8 @@ type ProposalRow = {
   sessionId: string | null;
   projectId: string | null;
   agentUserId: string | null;
+  /** The person who asked, when a person did. */
+  proposedByUserId?: string | null;
   createdBy?: string | null;
   /** The owner floor (0248) — see `proposals.subjectUserId` in the schema. */
   subjectUserId?: string | null;
@@ -507,6 +510,17 @@ export async function dispatchProposalApproval(
   // A credential-widening approval is a console act, never a device token's.
   if (executor.widensCredential) assertFreshAuthentication(args.ctx);
 
+  return runApprovedAct(args.proposal, args.userId, () =>
+    executeOrRecordFailure(executor, args, onApprovalFailed)
+  );
+}
+
+/** Run the executor; a failure is recorded on the request, then told. */
+async function executeOrRecordFailure(
+  executor: ProposalExecutor,
+  args: ProposalExecutorArgs,
+  onApprovalFailed: Parameters<typeof dispatchProposalApproval>[1]
+): Promise<ProposalExecutorResult> {
   try {
     // The last word on what a deletion deletes, whatever door approves it.
     if (isDeletion(args.proposal) && !deletesItsTarget(args.proposal)) {

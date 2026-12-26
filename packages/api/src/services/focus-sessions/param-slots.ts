@@ -197,6 +197,77 @@ export function missingParamsRefusal(
 }
 
 /**
+ * How to come by the record a playbook starts on: ONE wording, for the start
+ * that refuses without it and for the next step of a goal, which says it before
+ * (`tracks/goal-next-steps.ts`). `role`: the kind is a role a record wears.
+ */
+export function recordFirstWords(record: {
+  kind: string;
+  role: boolean;
+  /** For a role: the only kinds that may wear it; empty = any. */
+  wornBy?: readonly string[] | null;
+  /** Where the work is: unfiled, the next reading would miss it again. */
+  projectId?: string | null;
+  /**
+   * The work is in a goal, which lists and counts only what is filed in its
+   * project: a record from elsewhere goes in there too.
+   */
+  inGoal?: boolean;
+}): string {
+  const filed = record.projectId ? `, projectId ${record.projectId}` : "";
+  const worn = record.wornBy?.length
+    ? ` with profileSlug ${record.wornBy.map((k) => `"${k}"`).join(" or ")}`
+    : "";
+  const make = record.role
+    ? `make it from what the person told you and give it the role "${record.kind}" (synap_create_entity${worn}${filed}, then synap_attach_facet)`
+    : `make it from what the person told you (synap_create_entity, profileSlug "${record.kind}"${filed})`;
+  const too =
+    record.inGoal && record.projectId
+      ? `, filed into this project too (synap_file_into_project, projectId ${record.projectId})`
+      : "";
+  return `Use one that fits from elsewhere in the pod${too}, else ${make}; then start with its id as subjectEntityId.`;
+}
+
+/**
+ * The words an AGENT gets when its start names no record for a playbook that
+ * works on one: what it is and how to come by it. "guide" (entity) alone told
+ * it neither. It says none was NAMED: a start does not look for one.
+ */
+export function missingRecordRefusal(
+  record: Parameters<typeof recordFirstWords>[0] & { label: string },
+  /** What it needs besides, to be given in params. */
+  others: readonly PlaybookParam[],
+  sourceName: string
+): string {
+  const also =
+    others.length > 0
+      ? ` It also needs ${others.map((p) => `"${p.name}" (${p.type})`).join(", ")}, in params.`
+      : "";
+  return `"${sourceName}" works on one ${record.label}, and none was named. Nothing was started. ${recordFirstWords(record)}${also}`;
+}
+
+/**
+ * The words an AGENT gets when the record its start names is not of the kind
+ * the playbook works on: what each is, and how to go on.
+ */
+export function wrongRecordRefusal(
+  record: Parameters<typeof recordFirstWords>[0] & { label: string },
+  /** What the named record is: its kind, that kind's parents, its roles. */
+  actual: readonly string[],
+  sourceName: string
+): string {
+  const mayWear =
+    record.role &&
+    (!record.wornBy?.length || record.wornBy.some((k) => actual.includes(k)));
+  const other = recordFirstWords(record);
+  return `"${sourceName}" works on one ${record.label}, and the record you named is a "${actual[0]}". Nothing was started. ${
+    mayWear
+      ? `If it is one, give it the role "${record.kind}" (synap_attach_facet) and start again. If not, ${other.charAt(0).toLowerCase()}${other.slice(1)}`
+      : other
+  }`;
+}
+
+/**
  * The declared params still written as a PLACEHOLDER (`{name}` or
  * `@{arg:name}`) in the text a run reads: its goal, title or rendered prompt.
  * A placeholder left in is a run that starts reading "about {count} accounts"

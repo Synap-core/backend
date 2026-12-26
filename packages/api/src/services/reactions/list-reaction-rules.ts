@@ -179,27 +179,29 @@ export function reactionDoWords(r: ReactionDeclaration): string {
     case "settle_merged_asks":
       return "passes what you did on to the other sessions that asked for it";
     case "settle_proposal":
-      return "leaves your bell, and the room it came from hears the decision";
+      return "leaves your bell, and tells the room it came from";
     case "retire_moot":
-      return "closes the requests about it that the change made unnecessary";
+      return "closes the proposals about it that it made unnecessary";
     case "close_declined_import_run":
-      return "closes its import run when you declined every proposal of it (or commits the run when another was applied)";
+      return "closes its import when none of its proposals is left to decide (or finishes it if one was applied)";
     case "push_needs_you":
-      return "is pushed to the person it was handed to";
+      return "notifies the person it was handed to";
     case "lift_access_block":
       return "unblocks the sessions that were waiting on it";
     case "tell_unblocked":
       return "frees what waited on it, and its owner is told";
     case "recheck_answer":
-      return "has the output or criterion it named checked again";
+      return "has the work it named checked again";
     case "grade_ended_run":
-      return "has its criteria graded, when the pod ran it";
+      return "is graded on its criteria, if the pod ran it";
     case "write_closing_report":
       return "gets its closing report written into its document";
     case "wake_session_news":
       return "wakes the agents waiting to hear about it";
     case "run_goal_loop":
-      return "moves its goal on, if it was part of one: the next run or a retry is proposed";
+      return "moves its goal on, if it has one: a next run or a retry is proposed";
+    case "count_goal":
+      return "has its goal's checks counted again, if it has one";
     case "bind_session":
       return "is filed in your Pod care session, if it has no session yet";
     case "converge_asks":

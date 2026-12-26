@@ -769,10 +769,11 @@ export function decide({
     // as a PASSED required check. backend#382 and #394 (28 Oct) merged the
     // moment they were marked ready, on the draft run's skipped "Full suite"
     // and "API e2e", before the ready run reported. So on a draft those two
-    // jobs run and fail ("suites not run: draft"): the latest result of each
-    // required check on the head commit is red until a ready run replaces it.
-    // The suites themselves still do not run. Docs-only and negctl return
-    // above: their skip does not change when the PR is marked ready.
+    // jobs still run, under other names (ci.yml): the required checks are not
+    // reported, and block, until a ready run reports them. Until 26 Dec they
+    // failed under their own names, and that red outlived "mark ready".
+    // Docs-only and negctl return above: their skip does not change when the
+    // PR is marked ready.
     draftHold: hold === "draft",
     hold,
     dependents: touchesDependents(files),
@@ -783,7 +784,7 @@ export function decide({
       stacked
         ? `base is ${baseRef}, not main: Release gate only; Full suite and API e2e report red (suites not run) until the PR targets main`
         : draft
-          ? "draft: Release gate only; Full suite and API e2e report red (suites not run) until it is marked ready"
+          ? "draft: Release gate only; Full suite and API e2e are not reported (suites not run) until it is marked ready"
           : `the Release gate, and ${tierText(t)}`,
       imageWhy,
     ]
@@ -804,8 +805,18 @@ export function targetedTests(files, siblingTests) {
   const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
   for (const f of files)
     if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
-  return [...tests].sort();
+  return [...tests].filter((t) => !NODE_TEST_FILE.test(t)).sort();
 }
+
+/**
+ * Test files written for `node --test`, not vitest: the pod agent's
+ * (deploy/pod-agent/*.test.js, plain CommonJS, node:assert). vitest finds no
+ * suite in them and reports the file red, so a PR that touched pull.js or
+ * trust.js went red in Targeted tests for a runner mismatch. They run where
+ * they belong: scripts/ci/deploy-tests.sh (`node --test deploy/pod-agent/*.test.js`),
+ * in the Release gate's deploy tests, whenever deploy/ changes.
+ */
+export const NODE_TEST_FILE = /^deploy\/pod-agent\/[^/]+\.test\.js$/;
 
 /** One line for a tier: what the Full suite and API e2e run, and why. */
 export function tierText(t) {
@@ -836,27 +847,31 @@ export function summary(d, files) {
     ],
     [
       "Full suite",
-      d.hold
-        ? `red (${d.hold}: suites not run)`
-        : d.reuse
-          ? "reused"
-          : d.queueVerdict
-            ? `taken from merge-queue run ${d.queueVerdict} (same commit, all green)`
-            : d.scope === "full"
-              ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
-              : d.scope === "selected"
-                ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
-                : "not affected",
+      d.hold === "draft"
+        ? "not reported (draft: suites not run)"
+        : d.hold
+          ? `red (${d.hold}: suites not run)`
+          : d.reuse
+            ? "reused"
+            : d.queueVerdict
+              ? `taken from merge-queue run ${d.queueVerdict} (same commit, all green)`
+              : d.scope === "full"
+                ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
+                : d.scope === "selected"
+                  ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
+                  : "not affected",
     ],
     [
       "API e2e",
-      d.hold
-        ? `red (${d.hold}: suites not run)`
-        : d.reuse
-          ? "reused"
-          : d.e2e
-            ? "runs"
-            : "not affected",
+      d.hold === "draft"
+        ? "not reported (draft: suites not run)"
+        : d.hold
+          ? `red (${d.hold}: suites not run)`
+          : d.reuse
+            ? "reused"
+            : d.e2e
+              ? "runs"
+              : "not affected",
     ],
     [
       "Docker image + deploy tests",

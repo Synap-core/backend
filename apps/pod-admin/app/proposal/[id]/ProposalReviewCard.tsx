@@ -102,6 +102,7 @@ import {
   recordTextLayer,
   updatedSessionId,
   type ObjectLayerOp,
+  MARKET_INSTALL_PROPOSAL_TYPE,
 } from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
@@ -228,6 +229,8 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { namedRemoval, RemovalView } from "./RemovalView";
+import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
 import {
   fateEndsAt,
@@ -761,6 +764,7 @@ function BarOf({
 export function ProposalReviewBody({
   proposal: p,
   sourceExits,
+  workspaceName,
   onDecided,
   barClassName = "",
   afterDecision,
@@ -816,7 +820,7 @@ export function ProposalReviewBody({
    */
   story?: { story: RequestStory | null; read: StoryRead };
   sourceExits: ProposalSourceExit[];
-  /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
+  /** Said by a deletion's and an install's card; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
   onDecided: () => void;
   barClassName?: string;
@@ -1069,6 +1073,15 @@ export function ProposalReviewBody({
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        .map((r) =>
+          p.proposalType === MARKET_INSTALL_PROPOSAL_TYPE
+            ? installRequestRecord(r, {
+                data: payload,
+                workspaceId: p.workspaceId ? String(p.workspaceId) : null,
+                spaceName: workspaceName,
+              })
+            : r
+        )
         // An upload alone is still something to see.
         .map((r) =>
           sessionUpdate || stagesAfter
@@ -1549,6 +1562,11 @@ export function ProposalReviewBody({
     records,
   });
 
+  /* A waiting deletion whose diff has no row: said from what the pod
+     measured of it, so it is not decided blind (nor left with no bar). */
+  const removal =
+    actionable && records.length === 0 ? namedRemoval(p.review) : null;
+
   /* What is asked: the change view, drawn first while it is to decide, and
      folded once it is decided (or under the live object it landed on). */
   const hasChange =
@@ -1563,6 +1581,7 @@ export function ProposalReviewBody({
     !!releaseAsk ||
     !!personality ||
     !!goalMove ||
+    !!removal ||
     records.length > 0;
   const changeView = (
     <>
@@ -1805,6 +1824,10 @@ export function ProposalReviewBody({
             ))}
           </div>
         )
+      ) : removal ? (
+        <ProposedFrame state={frame} layer={{ op: "delete" }}>
+          <RemovalView removal={removal} spaceName={workspaceName} />
+        </ProposedFrame>
       ) : null}
       {stagesAfter && p.targetId && (
         <ProposedStages
@@ -2276,6 +2299,17 @@ export function ProposalReviewBody({
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}
+            {/* Reject alone: nobody approves what the page cannot draw. */}
+            {blindChange && !notTheirs && (
+              <BarOf
+                releaseDocumentId={null}
+                proposal={p}
+                mode={{ kind: "plain" }}
+                undo={undo}
+                onDecided={onDecided}
+                rejectOnly
+              />
+            )}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal

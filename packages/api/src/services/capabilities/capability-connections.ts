@@ -201,20 +201,22 @@ async function loadOwnedCredential(
  * Unset the current default credential(s) for a capability WITHIN a tier
  * (respects the partial unique index `idx_secrets_capability_default`, which is
  * keyed on (capability_id, is_pod_wide) so a per-user default and a pod-wide
- * default coexist). Scoping to the SAME tier means promoting a pod-wide default
+ * default coexist) and, outside the pod-wide tier, on the OWNER: each person
+ * has their own default. Scoping to the SAME tier means promoting a pod-wide default
  * never clears a member's per-user default and vice-versa. Excludes `exceptId`
  * so a set-then-unset never clears the row we are promoting.
  */
 async function unsetCapabilityDefault(
   capabilityId: string,
-  opts: { isPodWide: boolean; exceptId?: string }
+  opts: { isPodWide: boolean; ownerUserId: string; exceptId?: string }
 ): Promise<void> {
-  const { isPodWide, exceptId } = opts;
+  const { isPodWide, ownerUserId, exceptId } = opts;
   const preds = [
     eq(secrets.capabilityId, capabilityId),
     eq(secrets.isDefault, true),
     eq(secrets.isPodWide, isPodWide),
     isNull(secrets.deletedAt),
+    ...(isPodWide ? [] : [eq(secrets.userId, ownerUserId)]),
   ];
   const rows = await db
     .select({ id: secrets.id })
@@ -430,14 +432,20 @@ async function addCredentialWrite(
       and(
         eq(secrets.capabilityId, capabilityId),
         eq(secrets.isPodWide, isPodWide),
-        isNull(secrets.deletedAt)
+        isNull(secrets.deletedAt),
+        ...(isPodWide ? [] : [eq(secrets.userId, actorUserId)])
       )
     )
     .limit(1);
   const isFirst = !existingAny;
   const makeDefault = input.isDefault === true || isFirst;
 
-  if (makeDefault) await unsetCapabilityDefault(capabilityId, { isPodWide });
+  if (makeDefault) {
+    await unsetCapabilityDefault(capabilityId, {
+      isPodWide,
+      ownerUserId: actorUserId,
+    });
+  }
 
   // Reuse the SAME server-side encryption the vault route + template applier use.
   // A credential with no value of its own (Nango) still stores an (empty) blob so
@@ -608,6 +616,7 @@ export async function updateCredential(
   const effectiveIsDefault = input.isDefault ?? existing.isDefault;
   if (effectiveIsDefault) {
     await unsetCapabilityDefault(capabilityId, {
+      ownerUserId: existing.userId,
       isPodWide: effectiveIsPodWide,
       exceptId: credentialId,
     });
@@ -920,7 +929,8 @@ async function removeCredentialWrite(input: {
         and(
           eq(secrets.capabilityId, capabilityId),
           eq(secrets.isPodWide, existing.isPodWide),
-          isNull(secrets.deletedAt)
+          isNull(secrets.deletedAt),
+          ...(existing.isPodWide ? [] : [eq(secrets.userId, existing.userId)])
         )
       )
       .orderBy(asc(secrets.createdAt))

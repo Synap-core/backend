@@ -5,20 +5,19 @@
  */
 import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
+import { HEARS_EVERY_FACT } from "./hears.js";
 
 const ROOM_ASKS_ALWAYS_ON =
   "It is how a question reaches its session's room and closes there: paused, the room would show no question, or one already answered.";
 
 /**
  * The room projector's three triggers. It only reconciles the room's cards, so
- * it hears every move (a rule's own too) and no chain depth stops it: it moves
- * no status, so it cannot extend a chain.
+ * it hears every move (a rule's own too) and no chain depth stops it.
  */
 const ROOM_ASKS = {
   via: { link: "subject" },
   do: { effect: "converge_asks" },
-  hearsUnchained: true,
-  underChainGuard: false,
+  ...HEARS_EVERY_FACT,
   source: "built_in",
   area: "questions",
   enabled: true,
@@ -30,8 +29,7 @@ const SETTLE_MERGED_ALWAYS_ON =
 
 export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
   {
-    // R5c: was the `run-blocked-ask` reactor on the run's move. The run
-    // reaper moves a run nobody claimed to `blocked`; the question kind
+    // The run reaper moves a run nobody claimed to `blocked`; the question kind
     // re-reads the run (still blocked, no card of its automation open) and
     // asks through the one run ask door, keyed so a redelivery asks once.
     id: "builtin:blocked-run-asks-you",
@@ -40,8 +38,8 @@ export const QUESTIONS_REACTIONS: readonly BuiltInReaction<"questions">[] = [
     via: { link: "subject" },
     do: { effect: "ask", question: "run_blocked" },
     order: 25,
-    // The reactor it replaces heard every move to blocked: an act, it
-    // moves no status.
+    // It hears every move to blocked, whoever made it: an act, it moves no
+    // status.
     hearsUnchained: true,
     source: "built_in",
     area: "questions",

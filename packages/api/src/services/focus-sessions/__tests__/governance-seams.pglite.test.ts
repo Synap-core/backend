@@ -195,7 +195,7 @@ import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import { answerExpectedOutput } from "../answer-slot.js";
 import { retireMootReactionEffect } from "../../reactions/retire-moot-effect.js";
 import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
-import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
+import { MOOT_SLOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -2476,8 +2476,8 @@ describe("M9: a withdrawal request ends with the step it names", () => {
     return row;
   }
   /**
-   * Deliver every owed slot move to the retire rule (W1 S2: it was a
-   * reactor), as the reactions job hands it a move; how many there were.
+   * Deliver every owed slot move to the retire rule (the slot
+   * rule), as the reactions job hands it a move; how many there were.
    */
   async function deliverSlotMoves(sessionId: string): Promise<number> {
     const { rows } = await q<{ transition: Record<string, unknown> }>(
@@ -2487,7 +2487,7 @@ describe("M9: a withdrawal request ends with the step it names", () => {
       [`${sessionId}/%`]
     );
     const MOOT_RULE = BUILT_IN_REACTIONS.find(
-      (r) => r.id === MOOT_PROPOSALS_REACTION_ID
+      (r) => r.id === MOOT_SLOT_PROPOSALS_REACTION_ID
     )!;
     for (const { transition } of rows) {
       const t = transition as never;

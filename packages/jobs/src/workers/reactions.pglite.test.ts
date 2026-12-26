@@ -82,7 +82,10 @@ import {
   resetReactionRegistryForTests,
   type ReactionDeclaration,
 } from "../utils/reactions.js";
-import { MOOT_PROPOSALS_REACTION_ID } from "../utils/reactions/built-ins/proposals.js";
+import {
+  MOOT_PROPOSALS_REACTION_ID,
+  MOOT_SLOT_PROPOSALS_REACTION_ID,
+} from "../utils/reactions/built-ins/proposals.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -191,12 +194,12 @@ beforeAll(async () => {
 }, 120_000);
 
 /**
- * W1 S2's built-ins (a decided proposal settles, a move retires what it made
- * moot, a declined import run closes) match the moves these cases drive.
- * Their effects are api-side, not under test here: stand-ins that plan
- * nothing keep each case's counts and log its own rule's.
+ * The proposal built-ins (a decided proposal settles, a move retires what it
+ * made moot, an import with nothing left to decide closes) match the moves
+ * these cases drive. Their effects are api-side, not under test here:
+ * stand-ins that plan nothing keep each case's counts and log its own rule's.
  */
-function registerW1S2StandIns(): void {
+function registerProposalRuleStandIns(): void {
   for (const key of [
     "settle_proposal",
     "retire_moot",
@@ -210,7 +213,7 @@ function registerW1S2StandIns(): void {
   }
 }
 
-beforeEach(() => registerW1S2StandIns());
+beforeEach(() => registerProposalRuleStandIns());
 
 afterEach(() => {
   resetReactionRegistryForTests();
@@ -255,21 +258,27 @@ describe("the reactor", () => {
     expect(
       reactionsReactor.match!({ ...payload, action: "update" } as never)
     ).toBe(false);
-    // A move no other rule listens to (a run back to running, a goal's
-    // move) queues its job for the one rule that hears every move (W1 S2,
-    // `builtin:moot-proposals-retire`), and for no other.
+    // A move no rule listens to (a run back to running, a goal's move: no
+    // subject type that can retire a proposal) queues no job.
     const running = { transitionId: "t-9", to: "running", category: "active" };
     expect(
       reactionsReactor.match!({ ...payload, data: running } as never)
-    ).toBe(true);
-    expect(rulesHearing(running, "playbook_run")).toEqual([
-      MOOT_PROPOSALS_REACTION_ID,
-    ]);
+    ).toBe(false);
+    expect(rulesHearing(running, "playbook_run")).toEqual([]);
     expect(
       reactionsReactor.match!({ ...payload, subjectType: "track" } as never)
+    ).toBe(false);
+    expect(rulesHearing(payload.data, "track")).toEqual([]);
+    // The two subject types that can retire one do queue a job.
+    expect(
+      reactionsReactor.match!({ ...payload, subjectType: "entity" } as never)
     ).toBe(true);
-    expect(rulesHearing(payload.data, "track")).toEqual([
+    expect(rulesHearing(running, "entity")).toEqual([
       MOOT_PROPOSALS_REACTION_ID,
+    ]);
+    expect(rulesHearing(running, "slot")).toEqual([
+      "builtin:room-follows-outcome",
+      MOOT_SLOT_PROPOSALS_REACTION_ID,
     ]);
   });
 
@@ -290,8 +299,8 @@ describe("the reactor", () => {
     };
     expect(reactionsReactor.match!(close as never)).toBe(true);
     // A role's close and a move between closed options still queue a job,
-    // for the one rule that hears every move (W1 S2), and the repeat rule's
-    // filters keep it out of both.
+    // for the entity retire rule, and the repeat rule's filters keep it out
+    // of both.
     const roleClose = { ...close.data, role: "client" };
     expect(
       reactionsReactor.match!({ ...close, data: roleClose } as never)

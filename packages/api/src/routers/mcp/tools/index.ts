@@ -2037,7 +2037,13 @@ export function toolDefinitions() {
           .describe(
             "With `entityId`: replace the entity's existing body with this document on purpose. The old body document is kept but no longer attached. Omit to be refused instead."
           ),
-        workspaceId: z.string().optional(),
+        workspaceId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(
+            "The space it is stored in. Leave it out: the space of the session you write it in. null: only the person reads it."
+          ),
         sessionId: z
           .string()
           .optional()
@@ -7330,7 +7336,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7346,7 +7352,7 @@ export function toolDefinitions() {
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}."
+            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}, note {text, color?} (sticky), text {text, color?, size?}, section {title}, arrow {from, to, label?} (shape ids or ref:<key>). note/text/section take ref; note/text take parent: ref:<a section>."
           ),
         options: z
           .record(z.string(), z.unknown())
@@ -7582,14 +7588,14 @@ export function toolDefinitions() {
           .meta({ default: "update" })
           .optional()
           .describe(
-            "'question' when you need the person's answer (pair it with `slotLabel` + an `ask` so they get yes/no or options, not a bare button) — in a session room it pushes a notification to them (once per session per few hours). 'update' for progress and results — in-app only, never a push."
+            "'question' when you need the person's answer: a card they answer, in any room (add `ask` for yes/no or options). Never ask in prose. In a session room it pushes them (once per session per few hours). 'update': progress, in-app, no push."
           ),
         slotLabel: z
           .string()
           .max(500)
           .optional()
           .describe(
-            "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
+            "With kind 'question', only if it is about a declared session output: its label. The question is filed ON it (the person's, your question its why) and their answer hands it back. Omit: the question becomes its own ask."
           ),
         ask: ASK_INPUT.optional(),
         resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
@@ -8955,7 +8961,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `personality` is how you work outside a handed role; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
       input: z.object({
         sessionId: z
           .string()

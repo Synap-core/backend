@@ -840,7 +840,7 @@
             "type": "object",
             "properties": { "status": { "type": "string" } },
             "required": ["status"],
-            "description": "An agent's question naming a slotLabel: 'blocked' when the question is now that output's ask; otherwise why not (unknown_label, already_done, no_session, not_found, failed)."
+            "description": "An agent's question: 'blocked' when the person has it as an ask (the named output's, or its own, then with sessionId and key); otherwise why not (unknown_label, already_done, no_session, not_found, proposed, denied, refused, merged, not_asked, failed)."
           },
           "sessionPost": {
             "type": "object",
@@ -901,7 +901,7 @@
           "slotLabel": {
             "type": "string",
             "maxLength": 500,
-            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent."
+            "description": "With kind 'question' (agent posts only): the label of the session output the question is about. The question is filed ON that output (the owner's, with the question as its why), and the owner's answer is recorded as its `answer` and hands it back to the agent. Omit it and the question becomes its own ask."
           },
           "ask": {
             "oneOf": [
@@ -1719,7 +1719,7 @@
                 "required": ["mode", "provide"]
               }
             ],
-            "description": "With kind 'question' + slotLabel (agent posts only): HOW the person answers — the output's typed ask (confirm | choose | form | act | provide). Omit for a free-text answer."
+            "description": "With kind 'question' (agent posts only): HOW the person answers — the typed ask (confirm | choose | form | act | provide) of the named output, or of the ask the question becomes. Omit for a free-text answer."
           },
           "intent": {
             "type": "string",
@@ -2199,7 +2199,7 @@
           },
           "workspaceId": {
             "type": "string",
-            "description": "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+            "description": "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
           },
           "projectId": {
             "type": "string",
@@ -5805,13 +5805,17 @@
                     "url",
                     "image",
                     "document",
-                    "board"
+                    "board",
+                    "note",
+                    "text",
+                    "section",
+                    "arrow"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>)."
             },
             "maxItems": 50
           },
@@ -7542,6 +7546,8 @@
                       "binding": { "type": ["string", "null"] },
                       "workspaceId": { "type": ["string", "null"] },
                       "ownerUserId": { "type": ["string", "null"] },
+                      "ownerName": { "type": ["string", "null"] },
+                      "ownedByCaller": { "type": "boolean" },
                       "intakes": {
                         "type": "array",
                         "items": {
@@ -7589,6 +7595,8 @@
                       "binding",
                       "workspaceId",
                       "ownerUserId",
+                      "ownerName",
+                      "ownedByCaller",
                       "intakes",
                       "state",
                       "href"
@@ -12850,7 +12858,12 @@
                             "enum": [true],
                             "description": "An extension switched off wherever it is installed: never an update."
                           },
-                          "reason": { "type": "string" }
+                          "reason": { "type": "string" },
+                          "waitsForSetup": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "All of this version is on the space but what waits on its person (a key, an account), one line each: not an update."
+                          }
                         },
                         "required": [
                           "slug",
@@ -15017,6 +15030,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -15111,6 +15129,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
+                    "degraded": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
                     "entities": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }
@@ -19459,10 +19482,21 @@
             }
           },
           "429": {
-            "description": "AI limit or budget reached",
+            "description": "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/HubError" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "retryAfterSeconds": { "type": "number" }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
@@ -27141,7 +27175,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`), and `perf.report` when it holds `perf.read` and has no space, project or object limit. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -33090,6 +33124,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33705,6 +33740,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "query": { "type": "string" },
                     "routedTo": {
                       "type": "array",
@@ -33998,6 +34034,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notice": { "type": "string" },
                     "answer": { "type": ["string", "null"] },
                     "detail": {
                       "type": "string",
@@ -60442,7 +60479,8 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500
-                  }
+                  },
+                  "askVersion": { "type": "integer", "exclusiveMinimum": 0 }
                 },
                 "required": ["expectedLabel"]
               }

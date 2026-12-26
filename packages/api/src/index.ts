@@ -600,6 +600,9 @@ export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
 // An ended playbook run is graded once (`builtin:ended-run-is-graded`): the
 // runner for @synap/jobs' `registerEndedRunGrader` slot.
 export { gradeEndedRun } from "./services/focus-sessions/grade-ended-run.js";
+// A goal counted again after an approval: the runner for @synap/jobs'
+// `registerGoalCounter` slot.
+export { recheckGoal } from "./services/tracks/goal-recheck.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
@@ -703,6 +706,7 @@ export {
 } from "./services/status/watcher.js";
 export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
+export { registerPagePreviewHook } from "./services/pages/page-preview-trigger.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).

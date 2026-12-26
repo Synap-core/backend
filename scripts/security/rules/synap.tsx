@@ -102,13 +102,13 @@ export function dom(node, body) {
 
 export function trims(text) {
   // ruleid: slow-trim-regex
-  text.replace(/(?<![.\s])[.\s]+$/, "");
+  text.replace(/[.\s]+$/, "");
   // ruleid: slow-trim-regex
   text.match(/\s*x\s*$/);
   // ruleid: slow-trim-regex
-  /(?<!\s)\s+$/.test(text);
+  /\s+$/.test(text);
   // ruleid: slow-trim-regex
-  text.replace(/^-/, "").replace(/(?<!\s)\s+$/, "");
+  text.replace(/^-|\s+$/g, "");
   // ok: slow-trim-regex
   text.replace(/^[.\s]+$/, "");
   // ok: slow-trim-regex

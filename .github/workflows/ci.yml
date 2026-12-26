@@ -7,7 +7,8 @@ on:
     # now gets the Release gate; the suites hold red until it targets main.
     # ready_for_review: a draft runs the Release gate only (see `changes`); the
     # suites start when it is marked ready. Until then "Full suite" and "API
-    # e2e" report red ("suites not run: draft"), never a skip that reads green.
+    # e2e" are not reported at all (the jobs take other names), so the ruleset
+    # waits for them; never a skip that reads green.
     types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue tests each PR once against the real next main.
   merge_group:
@@ -947,7 +948,12 @@ jobs:
   # (docs only, a same-tree queue entry) passes through the "Not affected"
   # step, which names the decision in the run's summary.
   full-suite:
-    name: Full suite
+    # On a draft this job takes ANOTHER name, so the draft run reports nothing
+    # called "Full suite": the required check reads "Expected" (blocks the merge,
+    # never green). Check runs belong to the commit, not the PR: a red one from
+    # the draft run stayed the latest "Full suite" on a PR marked ready until the
+    # ready run CREATED this job, 10 to 45 min later (#2829, #2867, #2870).
+    name: ${{ needs.changes.outputs.hold == 'draft' && 'Full suite not run (draft)' || 'Full suite' }}
     # One line: the tripwires read a job's `needs:` as one line.
     # prettier-ignore
     needs: [changes, preflight, full-suite-shard, full-suite-infra, full-suite-shard-rerun]
@@ -957,11 +963,11 @@ jobs:
     env:
       RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.suites != 'false' }}
     steps:
-      # A draft: this required check FAILS instead of being skipped, because
-      # GitHub counts a job skipped by its `if:` as passed ("A job that is
-      # skipped will report its status as Success. It will not prevent a pull
-      # request from merging, even if it is a required check."). backend#382
-      # and #394 merged on a draft run's skipped suites. See ci-changes.mjs.
+      # A hold stands in for suites that did not run. It is never a skip:
+      # GitHub counts a job skipped by its `if:` as passed, and backend#382 and
+      # #394 merged on a draft run's skipped suites. A stack or a negctl branch
+      # FAILS the required check. A draft passes, under the job's OTHER name
+      # (see `name:` above), which no ruleset requires.
       - name: Suites not run (${{ needs.changes.outputs.hold }})
         if: ${{ needs.changes.outputs.hold != '' }}
         env:
@@ -970,7 +976,7 @@ jobs:
           case "$HOLD" in
             negctl) echo "::error::A negctl/* branch never merges: this required check reports red on purpose. Its own tests ran in 'Targeted tests'. Close the PR and delete the branch; better, run the negative control inside the devbox job (NEG_REF) and open no PR." ;;
             stacked) echo "::error::Suites not run: this PR's base is not main. Retarget it to main (then push, or 'gh pr ready --undo <n>' and 'gh pr ready <n>') to run them." ;;
-            *) echo "::error::Suites not run: this run is for a draft. Mark the PR ready to run them. Already ready? A draft run superseded the ready run: run 'gh pr ready --undo <n>' then 'gh pr ready <n>', or push." ;;
+            draft) echo "::notice::Suites not run: this run is for a draft, so it does not report this required check. Mark the PR ready to run them."; exit 0 ;;
           esac
           exit 1
 
@@ -1261,7 +1267,12 @@ jobs:
   # step does, and judges the e2e files against the same baseline
   # (scripts/test-ratchet-baseline.txt, entries under packages/test-e2e/).
   api-e2e:
-    name: API e2e
+    # On a draft this job takes ANOTHER name, so the draft run reports nothing
+    # called "API e2e": the required check reads "Expected" (blocks the merge,
+    # never green). Check runs belong to the commit, not the PR: a red one from
+    # the draft run stayed the latest "API e2e" on a PR marked ready until the
+    # ready run CREATED this job, 10 to 45 min later (#2829, #2867, #2870).
+    name: ${{ needs.changes.outputs.hold == 'draft' && 'API e2e not run (draft)' || 'API e2e' }}
     needs: [changes, preflight]
     # NEVER SKIPPED (2026-10-29, three CI tiers): a PR whose change does not
     # touch the API surface (scripts/ci/affected.mjs API_SURFACE) passes
@@ -1305,11 +1316,11 @@ jobs:
           - 8108:8108
 
     steps:
-      # A draft: this required check FAILS instead of being skipped, because
-      # GitHub counts a job skipped by its `if:` as passed ("A job that is
-      # skipped will report its status as Success. It will not prevent a pull
-      # request from merging, even if it is a required check."). backend#382
-      # and #394 merged on a draft run's skipped suites. See ci-changes.mjs.
+      # A hold stands in for suites that did not run. It is never a skip:
+      # GitHub counts a job skipped by its `if:` as passed, and backend#382 and
+      # #394 merged on a draft run's skipped suites. A stack or a negctl branch
+      # FAILS the required check. A draft passes, under the job's OTHER name
+      # (see `name:` above), which no ruleset requires.
       - name: Suites not run (${{ needs.changes.outputs.hold }})
         if: ${{ needs.changes.outputs.hold != '' }}
         env:
@@ -1318,7 +1329,7 @@ jobs:
           case "$HOLD" in
             negctl) echo "::error::A negctl/* branch never merges: this required check reports red on purpose. Its own tests ran in 'Targeted tests'. Close the PR and delete the branch; better, run the negative control inside the devbox job (NEG_REF) and open no PR." ;;
             stacked) echo "::error::Suites not run: this PR's base is not main. Retarget it to main (then push, or 'gh pr ready --undo <n>' and 'gh pr ready <n>') to run them." ;;
-            *) echo "::error::Suites not run: this run is for a draft. Mark the PR ready to run them. Already ready? A draft run superseded the ready run: run 'gh pr ready --undo <n>' then 'gh pr ready <n>', or push." ;;
+            draft) echo "::notice::Suites not run: this run is for a draft, so it does not report this required check. Mark the PR ready to run them."; exit 0 ;;
           esac
           exit 1
 
@@ -1738,12 +1749,12 @@ jobs:
           git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/cp-parity-changed.txt"
           node scripts/ci/cp-parity.mjs affected --cp .cp-parity-checkout --changed "$RUNNER_TEMP/cp-parity-changed.txt"
 
-      # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
-      - name: "Control plane parity: Node 20"
+      # control-plane-api's own Node (its ci.yml: Node 22, pnpm 9).
+      - name: "Control plane parity: Node 22"
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: "Control plane parity: pnpm store path"
         id: cp-store

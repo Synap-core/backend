@@ -280,6 +280,21 @@ describe("a space's hard purge owes what it removed, with the purge", () => {
     ).toBe(0);
   });
 
+  it("names the page pictures among the objects to delete", async () => {
+    const s = await seedSpaceWithContent();
+    await q(`update documents set metadata = $2::jsonb where id = $1`, [
+      s.documentId,
+      JSON.stringify({
+        pagePreviews: { "sha256:a": { key: "preview-obj" } },
+      }),
+    ]);
+    const { purged } = await purgeWorkspaceOwingFacts({
+      workspaceId: s.workspaceId,
+      userId: USER,
+    });
+    expect(purged.storageKeys).toContain("preview-obj");
+  });
+
   it("an owe that fails rolls the purge AND the space's delete back", async () => {
     const s = await seedSpaceWithContent();
     const before = await owedOfType("entity.delete.completed");

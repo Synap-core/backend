@@ -438,3 +438,36 @@ describe("compositeItems — a vault import's reused project", () => {
     expect(made).toMatchObject({ record: { op: "create" } });
   });
 });
+
+describe("compositeItems — a plan's document", () => {
+  it("says where it goes and who can read it, before its text", () => {
+    const storedIn = "Clients: everyone in that space can read it";
+    const [item] = compositeItems(
+      {
+        entities: [],
+        relations: [],
+        entityCount: 0,
+        relationCount: 0,
+        facetCount: 0,
+        documents: [{ ref: "memo", title: "Memo", storedIn }],
+      },
+      {
+        operations: [
+          {
+            op: "create_document",
+            ref: "memo",
+            title: "Memo",
+            content: "Text",
+          },
+        ],
+      },
+      () => undefined
+    );
+    if (item?.shape !== "record") throw new Error("no record drawn");
+    expect(item.record.fields.map((f) => f.key)).toEqual([
+      "storedIn",
+      "content",
+    ]);
+    expect(item.record.fields[0]!.after).toMatchObject({ text: storedIn });
+  });
+});

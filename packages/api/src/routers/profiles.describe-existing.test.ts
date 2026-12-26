@@ -254,6 +254,26 @@ describe("profiles.create on an EXISTING slug — descriptive fields", () => {
     });
   });
 
+  it("a snake_case slug reaches the kind stored with it, and never creates a new one", async () => {
+    const caller = profilesRouter.createCaller(await callerCtx());
+    h.existing = { ...ROLE, slug: "best_practice", profileKind: "kind" };
+    const hit = (await caller.create({
+      slug: "best_practice",
+      displayName: ROLE.displayName,
+    })) as Record<string, unknown>;
+    expect(hit.existing).toBe(true);
+
+    h.existing = null;
+    await expect(
+      caller.create({
+        slug: "best_practice",
+        displayName: "X",
+        profileKind: "role",
+      })
+    ).rejects.toThrow(/use "best-practice"/);
+    expect(h.createCalls).toHaveLength(0);
+  });
+
   it("the approver's replay writes the MERGED patch (no key dropped)", async () => {
     const caller = profilesRouter.createCaller(await callerCtx());
     await caller.create({

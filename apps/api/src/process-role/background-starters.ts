@@ -437,19 +437,21 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
       // (A proposal's decision settling its bell rows and telling its room,
-      // the proposals a move made moot retired, and an import run whose every
-      // proposal was declined closed are built-in rules now,
-      // `builtin:decided-proposal-settles`, `builtin:moot-proposals-retire`,
+      // the proposals a move made moot retired, and an import run with no
+      // proposal left to decide closed are built-in rules now,
+      // `builtin:decided-proposal-settles`, `builtin:moot-proposals-retire`
+      // (and its slot sibling),
       // `builtin:declined-import-run-closes`, their effects registered with
-      // the reactions' effects: W1 S2.)
-      // Same seam for session dependencies: the close door emits
-      // `focus_session.closed`, this reactor derives whether the last open
-      // blocker just went away and files ONE `session.unblocked` notification.
+      // the reactions' effects.)
+      // A goal's end (`track.update`) frees or tells whoever waited on it;
+      // the rest of what frees a waiting session (a close, a delivered thing,
+      // an answer) is built-in rules now, `builtin:closed-session-unblocks-
+      // waiting` and its siblings.
       api.registerSessionUnblockReactor();
       // (A session's run end and close wake whoever waits on the news, write
       // its closing report, grade an ended run and move its goal on built-in
       // rules now, their effects registered with the reactions' effects
-      // below: W1 S3.)
+      // below.)
       // (A child run working a step of another run settles that step on its
       // own Wait now, `settle_stage_child`, registered with the Waits'
       // effects below: W5a.)
@@ -469,6 +471,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();
+      // An html page created: queue its small picture (updates are heard by
+      // the after-save reactor above).
+      api.registerPagePreviewHook();
       // Any entity create/update (applied, never proposed): copy the external
       // images it names into the pod — off the request path.
       api.registerEntityMediaCopyReactor();
@@ -476,7 +481,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
       // (An agent's hand-off is pushed on a built-in rule now,
-      // `builtin:handed-to-you-is-pushed`: W1 S4.)
+      // `builtin:handed-to-you-is-pushed`.)
       // A refused agent's session is marked blocked; the person's Allow (the
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();
@@ -812,6 +817,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/session-recall-worker.js");
         const { registerEndedRunGrader } =
           await import("@synap/jobs/workers/ended-run-grade-worker.js");
+        const { registerGoalCounter } =
+          await import("@synap/jobs/workers/goal-count-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerSessionBlockSweeper } =
@@ -1069,6 +1076,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
         registerEndedRunGrader((d) => api.gradeEndedRun(d));
+        registerGoalCounter((trackId) => api.recheckGoal(trackId));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());

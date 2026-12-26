@@ -1,5 +1,5 @@
 /**
- * The reactors converted into built-in rules by W1 S4, each through the REAL
+ * The notice and access built-in rules, each through the REAL
  * door, the event outbox, the real reactions reactor and the real job
  * (`handleReactions`), on one PGlite: the effect happens ONCE however often
  * the job is delivered.

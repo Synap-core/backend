@@ -83,6 +83,8 @@ export interface UnmetCriterionAtClose {
   verdict: "fail" | "unmeasured";
   /** Its automatic checks are spent: only a `reason` closes over it. */
   checksSpent?: true;
+  /** The name its evidence goes under, when that is not its key. */
+  evidenceName?: string;
 }
 
 /** A required deliverable that is not done. */
@@ -215,7 +217,7 @@ export function openRequiredWork(args: {
     key: string;
     statement: string;
     required?: boolean;
-    check?: { kind?: string };
+    check?: { kind?: string; evidenceKey?: string };
     outputKey?: string;
   }>;
   latest: ReadonlyArray<{
@@ -277,7 +279,13 @@ export function openRequiredWork(args: {
       key: c.key,
       statement: c.statement,
       verdict: current?.verdict === "fail" ? "fail" : "unmeasured",
-      ...(args.agentMovable.has(c.key) ? {} : { checksSpent: true as const }),
+      ...(!args.agentMovable.has(c.key)
+        ? { checksSpent: true as const }
+        : c.check?.kind === "evidence" &&
+            c.check.evidenceKey &&
+            c.check.evidenceKey !== c.key
+          ? { evidenceName: c.check.evidenceKey }
+          : {}),
     });
   }
 
@@ -345,6 +353,9 @@ export function hasWaiting(w: NotDoneAtClose): boolean {
   return w.waiting.criteria.length > 0 || w.waiting.outcomes.length > 0;
 }
 
+const keyWithEvidenceName = (c: UnmetCriterionAtClose): string =>
+  c.evidenceName ? `${c.key} (evidence: "${c.evidenceName}")` : c.key;
+
 /**
  * What an agent that just had its work graded is told about the close. An
  * agent read "required unmet: 1", the person's own check, and left five
@@ -352,7 +363,10 @@ export function hasWaiting(w: NotDoneAtClose): boolean {
  */
 export function closeLine(w: NotDoneAtClose): string {
   const waiting = describeWaiting(w.waiting);
-  const held = closedNotDoneItems(w);
+  const held = closedNotDoneItems({
+    ...w,
+    criteria: w.criteria.map((c) => ({ ...c, key: keyWithEvidenceName(c) })),
+  });
   return (
     (held
       ? `Holds your close: ${held}.`
@@ -505,17 +519,21 @@ export function ungradedAtClose(
   };
 }
 
-/** {@link ungradedAtClose} in words: `closed`, or before it (the refusal). */
+/**
+ * {@link ungradedAtClose} in words. `page`: where the closed session is seen;
+ * `null` before the close (the refusal). Closed, the person is told the grades
+ * are on their way, or an AI tells them that these checks stay unmeasured.
+ */
 export function ungradedLine(
   work: Pick<NotDoneAtClose, "criteria" | "gradedAfterClose">,
-  closed: boolean
+  page: string | null
 ): string | null {
   const { byPod, byNobody } = ungradedAtClose(work);
   const parts = [
     ...(byPod.length > 0
       ? [
-          closed
-            ? `The pod grades these now, once: ${byPod.join(", ")}. A fail stays on the record, and nobody works on it unless the session is reopened.`
+          page !== null
+            ? `The pod grades these now, once: ${byPod.join(", ")}. Tell the person that ${byPod.length === 1 ? "this check is" : `these ${byPod.length} checks are`} being graded right now and that the result will be on the session's page, ${page}; never call ${byPod.length === 1 ? "it" : "them"} open or unmeasured. A fail stays on the record, and nobody works on it unless the session is reopened.`
             : `Closed anyway, the pod grades these once: ${byPod.join(", ")}. A fail then stays on the record: grade them now if you want to act on it.`,
         ]
       : []),
@@ -542,7 +560,7 @@ export function notDoneAtCloseError(
     items
       .map(
         (c) =>
-          `${c.key} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
+          `${keyWithEvidenceName(c)} (${c.verdict === "fail" ? "failed" : "not graded"}): "${clip(c.statement)}"`
       )
       .join("; ");
   const checkable = work.criteria.filter((c) => !c.checksSpent);
@@ -601,7 +619,7 @@ export function notDoneAtCloseError(
     "or close again with `reason` saying why it is done anyway (MCP synap_complete_session, or Hub POST /focus-sessions/:id/complete): the reason is posted in the session room"
   );
   const waiting = describeWaiting(work.waiting);
-  const ungraded = ungradedLine(work, false);
+  const ungraded = ungradedLine(work, null);
   return Object.assign(
     new Error(
       `Not closed: the session still owes required work — ${parts.join(" — ")}. ` +

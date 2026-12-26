@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -98,25 +99,13 @@ import { registerApproveExecutors } from "./approve-executors.js";
 import { enrichProposalsForDisplay } from "./display.js";
 import { dispatchProposalApproval } from "./execution-registry.js";
 
-/** The request's page reads this: no change row, and what goes in `removal`. */
-const TARGET = randomUUID();
-const DRAWN = {
-  targetId: TARGET,
-  proposalType: "delete",
-  review: {
-    changes: [],
-    removal: {
-      name: "Ada Lovelace",
-      kind: "person",
-      entityId: TARGET,
-      propertyCount: 1,
-      relationCount: 0,
-      hasDocument: false,
-      roles: [],
-      recoverable: true,
-    },
-  },
-};
+/** What pod admin's own tests draw: the two sides cannot drift apart. */
+const DRAWN = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/deletion-as-filed.json", import.meta.url),
+    "utf8"
+  )
+) as { targetId: string; proposalType: string; review: unknown };
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();

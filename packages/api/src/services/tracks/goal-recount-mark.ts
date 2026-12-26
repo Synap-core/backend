@@ -14,6 +14,8 @@ export interface RecountedLine {
   status?: string;
   /** Who accepted it: it was left as they decided. */
   keptBy?: string;
+  /** Right when it was made, and not any more (`goal-recheck.ts`). */
+  turned?: true;
 }
 
 export interface GoalRecounted {
@@ -42,7 +44,8 @@ const isLine = (l: unknown): l is RecountedLine => {
     typeof r.counted === "string" &&
     typeof r.profileSlug === "string" &&
     (r.status === undefined || typeof r.status === "string") &&
-    (r.keptBy === undefined || typeof r.keptBy === "string")
+    (r.keptBy === undefined || typeof r.keptBy === "string") &&
+    (r.turned === undefined || r.turned === true)
   );
 };
 

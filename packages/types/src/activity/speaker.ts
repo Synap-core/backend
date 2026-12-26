@@ -26,6 +26,13 @@
  *                       belongs to, never its writer: read for an imported
  *                       mail, it put "You" on every mail the owner received
  *                       (finding ecfa9a1e).
+ *   direction         — on a message that went through a person's own account
+ *                       (LinkedIn, mail): `outbound` = sent, `inbound` =
+ *                       received. A person's sent one is stored as `role`
+ *                       "assistant" + `authorType` "human" + "outbound", and
+ *                       its `userId` wrote it. The direction decides:
+ *                       `authorType` defaults to "human", so an old AI reply
+ *                       and a notice of the pod carry the same pair without it.
  *
  * Pure and dependency-free.
  */
@@ -36,11 +43,23 @@ export interface SpokenMessage {
   authorType?: string | null;
   userId?: string | null;
   routedTeammateId?: string | null;
+  /** Pass it wherever the row has it: without it a sent message reads as an AI's. */
+  direction?: string | null;
   metadata?: unknown;
+}
+
+/**
+ * True when a PERSON sent the message through an account of their own, from
+ * the pod or from the tool itself. One an AI drafted and a person approved is
+ * the person's; `metadata.draftedBy` says who wrote it.
+ */
+export function isPersonSentMessage(message: SpokenMessage): boolean {
+  return message.authorType === "human" && message.direction === "outbound";
 }
 
 /** True when an agent or a bot wrote the message, not a person. */
 export function isAgentSpokenMessage(message: SpokenMessage): boolean {
+  if (isPersonSentMessage(message)) return false;
   return (
     message.authorType === "ai_agent" ||
     message.authorType === "bot" ||
@@ -81,7 +100,8 @@ const filled = (v: unknown): string | null =>
  * (`metadata.agentId`) — never `userId`, which is its owner. A message from
  * outside the pod yields only the pod user its sender is linked to
  * (`metadata.sender.synapUserId`), never `userId` (the owner it belongs to).
- * A person's message yields its `userId`.
+ * A person's message, typed here or sent through their account, yields its
+ * `userId`.
  */
 export function messageSpeakerIds(message: SpokenMessage): string[] {
   if (isExternalSpokenMessage(message)) {

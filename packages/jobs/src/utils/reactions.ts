@@ -64,8 +64,8 @@ export interface ReactionMoveWhen {
   /**
    * What moved. `"*"`: any subject's move (a rule that reacts to whatever
    * moved, its effect deciding from the rows whether there is anything to
-   * do: retiring the proposals a move made moot). The other filters still
-   * apply on top of it.
+   * do). The other filters still apply on top of it. A built-in names the
+   * subject types it needs: a `"*"` queues a job for every move there is.
    */
   subjectType: TransitionSubjectType | "*";
   /** The move lands on one of these statuses. */
@@ -310,8 +310,8 @@ export type ReactionDo =
    * asks' own doors move them.
    */
   | { effect: "settle_merged_asks" }
-  // ── W1 S2 (areas `proposals`, `imports`): the hand-wired proposal reactors,
-  // declared. Each is an act: what it moves goes through that thing's own door.
+  // ── Areas `proposals`, `imports`: what a decision settles and a move makes
+  // moot. Each is an act: what it moves goes through that thing's own door.
   /**
    * A decided proposal settles (api `settle-proposal-effect.ts`): its bell
    * rows are actioned (THE bell-settle door) and, for an approval, a
@@ -323,17 +323,18 @@ export type ReactionDo =
    * The undecided proposals the move made moot are retired, with their
    * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
    * leave the bell (api `retire-moot-effect.ts`). Its target is the
-   * thing that moved; the proposals' own door moves them.
+   * thing that moved (an entity, or a session's slot); the proposals' own door
+   * moves them.
    */
   | { effect: "retire_moot" }
   /**
-   * A declined proposal's import run closes when every proposal of it was
-   * declined, or reaches `commit` when another one was applied (api
+   * An import run closes when none of its proposals is left to decide, or
+   * reaches `commit` when one was applied (api
    * `close-declined-import-run-effect.ts`): the run's own rules, through the
    * close door and the run's stage door.
    */
   | { effect: "close_declined_import_run" }
-  // ── W1 S4 (the hand-wired notice and access reactors). All ACTS.
+  // ── Notices and access: a push, a lift, a telling, a re-check. All ACTS.
   /** Push the hand-over an agent owed the person (`needs_you_raised` fact). */
   | { effect: "push_needs_you" }
   /** A decided access request lifts the blocks that named it (the blocks door). */
@@ -346,7 +347,7 @@ export type ReactionDo =
   | { effect: "tell_unblocked" }
   /** Re-check the output or criterion a person's answer named. */
   | { effect: "recheck_answer" }
-  // ── W1 S3: what a session's end owes. All acts (none moves a status),
+  // ── What a session's end owes. All acts (none moves a status),
   // each safe on a second job.
   /** Queue the ONE grading of an ended run the pod ran. */
   | { effect: "grade_ended_run" }
@@ -356,6 +357,12 @@ export type ReactionDo =
   | { effect: "wake_session_news" }
   /** The goal the session was filed into looks again (propose, never start). */
   | { effect: "run_goal_loop" }
+  /**
+   * The goal of the approved proposal's session has its counted checks
+   * measured again shortly after (queue `goal-count`). An act: it writes a
+   * grade, only when the answer changed.
+   */
+  | { effect: "count_goal" }
   /**
    * A proposal filed with no session while its person had no Pod care yet
    * (`data.sessionBindPending`): open that session and bind the row to it,
@@ -424,13 +431,13 @@ export interface ReactionDeclaration {
    * such a rule's loop must be bounded by the structure itself. The same
    * exemption as the stage-child settle (#2004, `moves: false`). Also for
    * an ACT that replaced a reactor which heard every close whatever its
-   * depth (W1 S3): it moves no status, so it cannot extend a chain.
+   * depth: it moves no status, so it cannot extend a chain.
    */
   underChainGuard?: false;
   /**
-   * `true`: plumbing with nothing to tell a person about one subject (a rule
-   * that hears every move). It still runs and is still listed in the rules;
-   * a subject's status panel leaves it out.
+   * `true`: plumbing with nothing to tell a person about one subject (the retire
+   * rules). It still runs and is still listed in the rules; a subject's status
+   * panel leaves it out.
    */
   quiet?: true;
   /**

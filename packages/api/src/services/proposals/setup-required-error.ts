@@ -29,6 +29,7 @@
  * supplied — so echoing "what we got" would either be empty or, worse, a key
  * the agent did inline into `params`. It never interpolates a param VALUE.
  */
+import { humanizeToken } from "@synap-core/types/vocabulary";
 
 /** The two reasons a capability install can need a human before it can apply. */
 export const SETUP_FAILURE_CLASSES = [
@@ -101,6 +102,22 @@ function defaultMessage(
   return labels.length > 0
     ? `Needs setup: ${labels.join(", ")}.`
     : "Needs setup.";
+}
+
+/**
+ * What a setup sentence asks for, as the person says it ("Apify API token"):
+ * for a recorded line, where only the sentence was kept. Read back from the
+ * shapes made above. Null = a sentence that names nothing.
+ */
+export function setupNeedOf(sentence: string): string | null {
+  const [, said] = /Needs setup: (.+)$/.exec(sentence) ?? [];
+  const need = said
+    ?.replace(/ (— its access|points at a vault) .*$/, "")
+    .replace(/\.$/, "");
+  // An account is recorded by its provider's id.
+  const [, account] = /^(?:re)?connect (.+)$/.exec(need ?? "") ?? [];
+  if (account) return /\s/.test(account) ? account : humanizeToken(account);
+  return need || null;
 }
 
 /**
