@@ -613,6 +613,223 @@ describe("none left of nothing is not met", () => {
   });
 });
 
+describe("records of the goal's job that are not filed in its project", () => {
+  const noneOpen = (trackId: string) =>
+    measure(
+      "open",
+      "No invoice of this project is still open",
+      { profileSlug: "invoice", trackId },
+      0,
+      "lte"
+    ) as Check;
+  const notFiled =
+    /^The check could not run \(error\): Cannot be counted yet: not every invoice of this job is filed in this goal's project\. File what is missing/;
+
+  /**
+   * A goal in a project of its own, inside the project of the client; the
+   * contract, its job, is filed above only. One of the job's invoices, paid, is
+   * filed in the goal's project.
+   */
+  async function jobGoal(
+    checksOf: (trackId: string) => unknown[],
+    job: object | null = { kind: "contract", along: ["invoice"] }
+  ) {
+    const above = await work(() => []);
+    const w = await work(checksOf);
+    const link = (from: string, type: string, toType: string, to: string) =>
+      q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type) values ($1, 'project', $2, $3, $4, $5)`,
+        [randomUUID(), from, toType, to, type]
+      );
+    const contract = () =>
+      record(above.projectId, null, "sent", {
+        profileId: CONTRACT,
+        slug: "contract",
+      });
+    const contractId = await contract();
+    await link(w.projectId, "serves", "project", above.projectId);
+    await link(w.projectId, "targets", "entity", contractId);
+    if (job)
+      await q(`update project_tracks set metadata = $2::jsonb where id = $1`, [
+        w.trackId,
+        JSON.stringify({ job }),
+      ]);
+    const invoice = async (
+      status: string,
+      projectId: string,
+      o: { of?: string; space?: string } = {}
+    ) => {
+      const id = await record(projectId, o.space ?? B, status);
+      await q(
+        `update entities set properties = jsonb_build_object('invoice-contract', $2::text) where id = $1`,
+        [id, o.of ?? contractId]
+      );
+      return id;
+    };
+    const file = (id: string) =>
+      q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1, $2, $3, $4, $5, 'belongs_to_project')`,
+        [randomUUID(), OWNER, B, id, w.projectId]
+      );
+    await invoice("paid", w.projectId);
+    return { ...w, above: above.projectId, contract, invoice, file };
+  }
+  const recheck = async () => {
+    const out = await recheckGoalCounts();
+    await deliver();
+    return out;
+  };
+  const only = async (w: { sessionId: string; userId: string }) =>
+    Object.values(await evaluate(w))[0]!;
+
+  it("one open above: cannot be counted yet, and no number in the words; filed: not met; paid: met", async () => {
+    const w = await jobGoal((t) => [noneOpen(t)]);
+    const left = await w.invoice("sent", w.above);
+    const grade = await only(w);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(notFiled);
+    expect(grade.rationale).not.toMatch(/\d/);
+    await w.file(left);
+    await recheck();
+    await q(`update entities set status = 'paid' where id = $1`, [left]);
+    await recheck();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+      "fail",
+      "pass",
+    ]);
+  });
+
+  it("in no doubt: a paid one outside, one of another job, one put in a sister project, a job of another kind", async () => {
+    const w = await jobGoal((t) => [noneOpen(t)]);
+    await w.invoice("paid", w.above);
+    await w.invoice("sent", w.above, { of: await w.contract() });
+    const sister = await work(() => []);
+    await w.invoice("sent", sister.projectId);
+    expect((await only(w)).verdict).toBe("pass");
+
+    const client = await jobGoal((t) => [noneOpen(t)], {
+      kind: "client",
+      along: ["invoice"],
+    });
+    await client.invoice("sent", client.above);
+    expect((await only(client)).verdict).toBe("pass");
+  });
+
+  it.each([
+    ["five asked, two with the one outside: a plain no", 5, "fail"],
+    ["two asked, and the one outside makes two", 2, "unmeasured"],
+    ["one asked, and there: met whatever is missing", 1, "pass"],
+  ] as const)("a total. %s", async (_name, n, verdict) => {
+    const w = await jobGoal((t) => [atLeastPaid(t, n)]);
+    await w.invoice("paid", w.above);
+    expect((await only(w)).verdict).toBe(verdict);
+  });
+
+  it("one the owner may not read: said without what it is, and only when it could change the answer", async () => {
+    const w = await jobGoal((t) => [noneOpen(t)]);
+    const theirs = await w.invoice("sent", w.above, { space: C });
+    const grade = await only(w);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(/Not all of it can be seen/);
+    expect(grade.rationale).not.toMatch(/invoice|sent|\d/);
+    await q(`update entities set status = 'paid' where id = $1`, [theirs]);
+    await recheck();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+      "pass",
+    ]);
+  });
+
+  it("a filing that waits for a yes, though the goal knows no job: said so; refused: counted", async () => {
+    const w = await jobGoal((t) => [noneOpen(t)], null);
+    const asked = await w.invoice("sent", w.above);
+    const proposal = randomUUID();
+    await q(
+      `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data, workspace_id) values ($1, $2, 'project', $3, 'file_entities', 'pending', $4::jsonb, $5)`,
+      [
+        proposal,
+        OWNER,
+        w.projectId,
+        JSON.stringify({
+          data: { projectId: w.projectId, entityIds: [asked] },
+        }),
+        B,
+      ]
+    );
+    const grade = await only(w);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(
+      /\(kind: invoice\) waits for a yes to its filing/
+    );
+    await q(`update proposals set status = 'rejected' where id = $1`, [
+      proposal,
+    ]);
+    await recheck();
+    expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+      "unmeasured",
+      "pass",
+    ]);
+  });
+
+  it("met, then one is added and not filed: it falls, told once; a person's yes stays", async () => {
+    const w = await jobGoal((t) => [noneOpen(t)]);
+    const kept = await jobGoal((t) => [noneOpen(t)]);
+    for (const g of [w, kept]) expect((await only(g)).verdict).toBe("pass");
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+      [
+        kept.trackId,
+        JSON.stringify({
+          decision: "accepted",
+          by: OWNER,
+          at: new Date().toISOString(),
+        }),
+      ]
+    );
+    for (const g of [w, kept]) await g.invoice("sent", g.above);
+    for (const _ of [1, 2]) {
+      await recheck();
+      expect((await gradesOf(w.sessionId)).map((g) => g.verdict)).toEqual([
+        "pass",
+        "unmeasured",
+      ]);
+      expect((await gradesOf(kept.sessionId)).map((g) => g.verdict)).toEqual([
+        "pass",
+      ]);
+      expect(h.notices.map((n) => n.sourceId)).toEqual([w.trackId]);
+    }
+  });
+
+  it("met long ago with no period: one more outside does not make it fall by time", async () => {
+    const w = await jobGoal((t) => {
+      const c = atLeastPaid(t, 1);
+      const { windowDays: _asked, ...params } = c.check.params.params;
+      return [
+        { ...c, check: { ...c.check, params: { ...c.check.params, params } } },
+      ];
+    });
+    expect((await only(w)).verdict).toBe("pass");
+    const back = (days: number) =>
+      new Date(Date.now() - days * 86_400_000).toISOString();
+    await q(`update project_tracks set created_at = $2 where id = $1`, [
+      w.trackId,
+      back(60),
+    ]);
+    await q(
+      `update entities set created_at = $2 where id in (select source_entity_id from relations where target_entity_id = $1)`,
+      [w.projectId, back(41)]
+    );
+    await q(
+      `update session_evaluations set created_at = $2 where session_id = $1`,
+      [w.sessionId, back(40)]
+    );
+    await w.invoice("paid", w.above);
+    expect(await recheck()).toEqual({ checked: 1, changed: 0, failed: 0 });
+    expect(h.notices).toEqual([]);
+  });
+});
+
 describe("records the reader may not read are not counted, and never read as none", () => {
   it("'none left' is not measured; 'at least' holds when met, and is not measured when short", async () => {
     const w = await work((t) => [

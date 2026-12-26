@@ -885,18 +885,23 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
       at: new Date(Date.now() - 60 * 60_000).toISOString(),
     };
     const id = await goal("Cannot tell", PROJECT, person(OWNER), {
-      criteria: [crit("fell"), crit("stands")],
+      criteria: [crit("fell"), crit("stands"), crit("passed")],
     });
     await q(
       `update project_tracks set criteria = (select jsonb_agg(c || jsonb_build_object('acceptance', $2::jsonb)) from jsonb_array_elements(criteria) c) where id = $1`,
       [id, JSON.stringify(accepted)]
     );
-    const run = await closedRun(id, ["fell", "stands"]);
+    const run = await closedRun(id, ["fell", "stands", "passed"]);
     for (const key of ["fell", "stands"])
       await grade(run, key, "pass", "judge", "model-x", 90);
     await grade(run, "fell", "fail", "capability", "measure.check", 30);
     for (const key of ["fell", "stands"])
       await grade(run, key, "unmeasured", "capability", "measure.check", 5);
+
+    // The AI judge's later fail takes nothing back, nor hides its own pass.
+    await grade(run, "passed", "fail", "capability", "measure.check", 30);
+    await grade(run, "passed", "pass", "judge", "model-x", 20);
+    await grade(run, "passed", "fail", "judge", "model-x", 5);
 
     const track = (await getTrack(id, person(OWNER)))!;
     const marks = (runs: Awaited<ReturnType<typeof loadGoalRuns>>["runsOf"]) =>
@@ -906,6 +911,7 @@ describe("F4 — the list read of a goal's runs is bounded, and derives the same
     const expected = [
       ["fell", "not_met"],
       ["stands", "met"],
+      ["passed", "met"],
     ];
     expect(marks((await loadGoalRuns([track])).runsOf)).toEqual(expected);
     expect(marks((await loadGoalRunsForRead([track])).runsOf)).toEqual(

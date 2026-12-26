@@ -668,8 +668,8 @@ const sqlList = (values: readonly string[]) =>
  *     (per check, because a pass of another check than the goal's never hides
  *     one of its own: `currentGrade`; and up to the judge's decision apart
  *     from after it, because an operation reads which pass a yes was about:
- *     `passAccepted`; and one that could not tell apart from one that did,
- *     because it takes no yes back): the derivation's
+ *     `passAccepted`; and by verdict, because not every
+ *     later grade takes a yes back): the derivation's
  *     current row is the latest human row else the latest row
  *     (`latestEvaluationPerCriterion`), its value the latest measured row,
  *     so no older row can change a mark;
@@ -717,8 +717,6 @@ export async function loadGoalRunsForRead(
       ? drizzleSql`(VALUES ${drizzleSql.join(decisions, drizzleSql`, `)})`
       : drizzleSql`(SELECT NULL::uuid, NULL::text, NULL::timestamptz)`;
   const beforeDecision = drizzleSql`(d.at IS NOT NULL AND e.created_at <= d.at)`;
-  // A later grade that could not tell never hides the one that did.
-  const couldTell = drizzleSql`(e.verdict <> 'unmeasured')`;
   const [openSessions, carriedRaw, latestRaw] = await Promise.all([
     selectGoalSessions(
       tracks.map((t) => t.id),
@@ -740,7 +738,7 @@ export async function loadGoalRunsForRead(
       : Promise.resolve([]),
     graded.length > 0
       ? db.execute(drizzleSql`
-          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, ${couldTell})
+          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, e.verdict)
                  s.track_id AS "trackId",
                  e.id AS "id",
                  e.session_id AS "sessionId",
@@ -771,7 +769,7 @@ export async function loadGoalRunsForRead(
           LEFT JOIN ${decided} AS d(track_id, key, at)
             ON d.track_id = s.track_id AND d.key = e.criterion_key
           WHERE s.track_id IN (${sqlList(graded)})
-          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, ${couldTell},
+          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision}, e.verdict,
                    e.created_at DESC, e.attempt DESC NULLS LAST
         `)
       : Promise.resolve([]),

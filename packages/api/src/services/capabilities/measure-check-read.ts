@@ -66,6 +66,9 @@ export class NotMeasurable extends Error {}
 /** It was counted, and things the reader may not see could change the result. */
 export class NotAllSeen extends NotMeasurable {}
 
+/** It was counted, and records of the goal's job not filed there could change it. */
+export class NotAllFiled extends NotAllSeen {}
+
 /** What a goal's check says while its project holds nothing of that kind. */
 export const nothingToCountYet = (profileSlug: string): string =>
   `Nothing to count yet: this goal's project holds no ${nounInSentence(resolveObjectNoun(profileSlug))}. File each one into this project, and the check counts them.`;
@@ -260,6 +263,24 @@ export async function runMeasureCheck(
         `Not all of it can be seen: this project holds "${profileSlug}" records that the owner of this run may not read.`
       );
     }
+  }
+  if (trackId && spec.op === "lifecycle.board") {
+    const { whyNotCountedYet } = await import("../tracks/goal-not-filed.js");
+    const why = await whyNotCountedYet({
+      goalId: trackId,
+      profileSlug: str(params.profileSlug)!,
+      readerUserId: ctx.userId,
+      column: str(params.column),
+      columns:
+        (
+          answer as {
+            columns?: Array<{ key: string; category: string | null }>;
+          }
+        ).columns ?? [],
+      value: measured.value,
+      passes: (value) => compareMeasure(value, comparator, spec.threshold),
+    });
+    if (why) throw new NotAllFiled(why);
   }
   // "None is open" of a project that holds none at all says nothing of work
   // done: the records may stand in the project above (finding fe896431).
