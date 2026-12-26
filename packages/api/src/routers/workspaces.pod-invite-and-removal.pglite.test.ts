@@ -351,6 +351,69 @@ describe("removeFromPod ends pod access (0357)", () => {
     expect(h.deleteIdentitySessions).toHaveBeenCalledWith({ id });
   });
 
+  /** Signed in to two apps: one live refresh token each, one already spent. */
+  async function signedInToApps(id: string) {
+    for (const client of ["studio", "notes"]) {
+      const appId = randomUUID();
+      const clientId = `https://${client}.example.com/client.json`;
+      await q(
+        `insert into apps (id, owner_user_id, public_id, name, mode, oauth_client_id)
+         values ($1, $2, $3, $4, 'oauth', $5)`,
+        [appId, id, `app_${appId}`, client, clientId]
+      );
+      const family = randomUUID();
+      for (const spent of ["now()", "null"]) {
+        await q(
+          `insert into oauth_refresh_tokens (id, token_hash, family_id, client_id, user_id, app_id, expires_at, last_used_at)
+           values (gen_random_uuid(), $1, $2, $3, $4, $5, now() + interval '30 days', ${spent})`,
+          [randomUUID(), family, clientId, id, appId]
+        );
+      }
+    }
+  }
+  const standingAppTokens = async (id: string) =>
+    (
+      await q(
+        `select 1 from oauth_refresh_tokens where user_id = $1 and revoked_at is null`,
+        [id]
+      )
+    ).length;
+
+  it("the apps they signed in to can no longer renew, even once they are back", async () => {
+    const [id, other] = [randomUUID(), randomUUID()];
+    await podInvitedPerson(id);
+    await podInvitedPerson(other);
+    await signedInToApps(id);
+    await signedInToApps(other);
+    expect(await standingAppTokens(id)).toBe(4);
+
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(await standingAppTokens(id)).toBe(0);
+    // Nobody else's sign-ins end with theirs.
+    expect(await standingAppTokens(other)).toBe(4);
+
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'editor')`,
+      [WS_A, id]
+    );
+    expect(await holdsAccess(id)).toBe(true);
+    expect(await standingAppTokens(id)).toBe(0);
+  });
+
+  it("CONTROL — still in another space: their app sign-ins stay", async () => {
+    const id = randomUUID();
+    await podInvitedPerson(id);
+    await signedInToApps(id);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'editor')`,
+      [WS_PLAIN, id]
+    );
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(await standingAppTokens(id)).toBe(4);
+  });
+
   it("CONTROL — still in another space: nothing stamped, revoked or ended", async () => {
     const id = randomUUID();
     await podInvitedPerson(id);
