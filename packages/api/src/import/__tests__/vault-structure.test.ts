@@ -695,7 +695,7 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
     expect(creates).toHaveLength(2);
     expect(plan.operations).toContainEqual({
       op: "create_relation",
-      type: "references",
+      type: "mentions",
       sourceRef: outsideRef,
       targetRef: "src0",
     });

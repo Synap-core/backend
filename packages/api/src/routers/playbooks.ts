@@ -16,6 +16,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.2)
  */
 
+import { unfitForRecord } from "../services/playbooks/record-state.js";
 import { trialRunInputSchema } from "../services/playbooks/trial-run.js";
 import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
@@ -1914,8 +1915,19 @@ export async function matchPlaybooks(
           .map((r) => r.id)
       : []
   );
+  // An OFFER for a record looks at its state, not its kind alone. The entity
+  // page's own strip stays the person's menu.
+  const unfit =
+    input.entityId && !forStrip
+      ? await unfitForRecord({
+          userId: ctx.userId,
+          entityId: input.entityId,
+          offered: rows as Playbook[],
+        })
+      : new Set<string>();
   const applicable = rows.filter((r) => {
     const row = r as Playbook;
+    if (unfit.has(row.id)) return false;
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;

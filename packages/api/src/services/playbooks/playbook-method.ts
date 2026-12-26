@@ -17,6 +17,7 @@
  * the MCP bind doors and the external-agent dispatch.
  */
 
+import { createLogger } from "@synap-core/core";
 import {
   getDb,
   focusSessions,
@@ -29,11 +30,15 @@ import {
   drizzleSql,
 } from "@synap/database";
 import {
+  isAbsentParamValue,
   readPlaybookLessons,
+  readPlaybookParams,
   readStageLessons,
   readWhatWorked,
   type PlaybookStage,
+  type PlaybookStageEndAsk,
 } from "@synap/playbooks";
+import { askPromptOf } from "@synap-core/types/ask";
 import {
   guidanceSnapshotOf,
   guidanceUnavailableText,
@@ -45,7 +50,10 @@ import {
   type GuidanceOverride,
 } from "./playbook-guidance.js";
 import { START_STANDING_META_KEY } from "../focus-sessions/session-metadata.js";
+import { stageEndAskSchema } from "../../schemas/playbook-stage.js";
 import { trialStampOf, type TrialSessionStamp } from "@synap/capability-gate";
+
+const logger = createLogger({ module: "playbooks/playbook-method" });
 
 /** The heading the context skill is rendered under. */
 export const PLAYBOOK_HOW_TO_HEADING = "## How to run this playbook";
@@ -109,12 +117,163 @@ export function buildLearnedSection(metadata: unknown): string {
 }
 
 /**
+ * Dated on purpose: the sentence stays on the session, and a person may have
+ * moved the record since. It never says where the record stands NOW.
+ */
+export const STANDING_LEAD =
+  "When this run last tried to move its record (read where it stands now before you act on this):";
+
+/** The heading of the playbook's own main text at a door that binds one. */
+export const PLAYBOOK_MAIN_TEXT_HEADING = "## How this playbook works";
+/** The most it takes of a reply, its heading and note included. */
+export const PLAYBOOK_MAIN_TEXT_MAX = 6_000;
+/** Less than this of it is not worth reading: only the call that reads it. */
+const MAIN_TEXT_MIN = 600;
+/** Kept free for the sentence that says what is left out. */
+const LEFT_OUT_ROOM = 300;
+/** The blank lines between the parts. */
+const BETWEEN_PARTS = 20;
+
+/** What a text costs in a reply: as JSON (a line break is two characters). */
+const sizeOf = (text: string) => JSON.stringify(text).length - 2;
+
+/** The longest start of `text` that costs at most `room`, cut after a sentence or a line. */
+function startWithin(text: string, room: number): string {
+  let end = Math.min(text.length, Math.max(0, room));
+  for (;;) {
+    const over = sizeOf(text.slice(0, end)) - room;
+    if (over <= 0 || end === 0) break;
+    // One character costs six at most: never cuts more than it has to.
+    end = Math.max(0, end - Math.ceil(over / 6));
+  }
+  const start = text.slice(0, end);
+  if (end === text.length) return start;
+  const at = Math.max(start.lastIndexOf("\n"), start.lastIndexOf(". ") + 1);
+  return start.slice(0, at > end / 2 ? at : end).trimEnd();
+}
+
+/**
+ * The playbook's main text (`goalTemplate`, rendered), for an agent that came
+ * with a goal of its own. Longer than its `room` in the reply, it says how much
+ * is left out and the exact call that reads all of it: never cut in silence.
+ * "" when the playbook has none, or it only repeats its name.
+ */
+export function buildMainTextSection(
+  playbookId: string,
+  playbookName: string,
+  text: string,
+  room: number = PLAYBOOK_MAIN_TEXT_MAX
+): { text: string; leftOut?: string } {
+  const whole = text.trim();
+  if (!whole || whole === playbookName.trim()) return { text: "" };
+  const head = `${PLAYBOOK_MAIN_TEXT_HEADING}\nWhat the person said themselves comes first, then this, then your own wording of the goal. Where that wording and this differ on a rule or on who decides, follow this and say so.\n\n`;
+  const most = Math.min(room, PLAYBOOK_MAIN_TEXT_MAX) - sizeOf(head);
+  if (sizeOf(whole) <= most) return { text: `${head}${whole}` };
+  const forText = most - LEFT_OUT_ROOM;
+  const shown = forText < MAIN_TEXT_MIN ? "" : startWithin(whole, forText);
+  const leftOut = `${whole.length - shown.length} of ${whole.length} characters of the main text left out. Read all of it before you begin: synap_list_playbooks { playbookId: "${playbookId}", limit: 1 }, field goalTemplate.`;
+  return {
+    text: `${head}${shown ? `${shown}\n\n` : ""}[${leftOut}]`,
+    leftOut,
+  };
+}
+
+/** The heading of the steps' questions, for an agent whose turns the pod does not end. */
+export const PLAYBOOK_ASKS_HEADING = "## What you ask the person yourself";
+
+/**
+ * A step can declare a question to the person (`endAsk`). The pod raises it
+ * only for a run whose turns it ends (`settleStageEndAsk`); a main text written
+ * for such a run says "stop there: the pod asks". Nobody asks for an agent that
+ * started the playbook itself, so it gets the exact call, with the slot the pod
+ * would have raised (`stageAskSlot`). "" when no step has one.
+ */
+export async function buildOwnAsksSection(
+  stages: readonly PlaybookStage[],
+  sessionId?: string | null
+): Promise<string> {
+  const { stageAskSlot } = await import("../runs/stage-end-ask.js");
+  const id = JSON.stringify(sessionId ?? "<this session's id>");
+  const asks = stages.flatMap((stage) => {
+    const parsed = stageEndAskSchema.safeParse(stage?.endAsk);
+    if (!parsed.success) return [];
+    const endAsk = parsed.data as PlaybookStageEndAsk;
+    const { slot, blockedReason } = stageAskSlot(endAsk, stage.name);
+    const outcome = {
+      kind: slot.kind,
+      label: slot.label,
+      blockedReason,
+      why: endAsk.why ?? askPromptOf(endAsk.ask),
+      unblocks: slot.unblocks,
+      ask: endAsk.ask,
+    };
+    // Words for the agent, not a slot: nothing is asked here. The question is
+    // filed, and the person told, when the agent makes this call.
+    const sent = `{"owner":"human",${JSON.stringify(outcome).slice(1)}`;
+    const more = endAsk.optionsFrom
+      ? ` Put first, as options, the records linked to the subject by "${endAsk.optionsFrom.relation}" (label: the title, value: the id).`
+      : "";
+    return [
+      `- When "${stage.name}" is done: synap_update_session { sessionId: ${id}, outcomes: [${sent}] }${more}`,
+    ];
+  });
+  if (asks.length === 0) return "";
+  return [
+    PLAYBOOK_ASKS_HEADING,
+    `Where this playbook says the pod asks the person, in this session you ask, each question once, with this call. Then wait for the answer: synap_wait_for_answer { sessionId: ${id} }.`,
+    ...asks,
+  ].join("\n");
+}
+
+/**
+ * The main text with this session's own values in it: what it was given for
+ * the playbook's params, its subject by name. One nobody answered reads as not
+ * given yet, never as an empty gap or a `{placeholder}`. THROWS on a failed
+ * read.
+ */
+async function renderMainText(input: {
+  playbook: { id: string; goalTemplate: string; params: unknown };
+  userId: string;
+  metadata: Record<string, unknown>;
+  subjectEntityId?: string | null;
+}): Promise<string> {
+  const { playbook, userId, metadata, subjectEntityId } = input;
+  const {
+    RUN_PARAMS_METADATA_KEY,
+    renderSubjectParamValues,
+    resolveGoal,
+    visibleObjectName,
+  } = await import("./playbook-lifecycle.js");
+  const db = await getDb();
+  const declared = readPlaybookParams(playbook.params);
+  const given =
+    (metadata[RUN_PARAMS_METADATA_KEY] as
+      Record<string, unknown> | undefined) ?? {};
+  const values = renderSubjectParamValues(
+    declared,
+    { ...given },
+    subjectEntityId
+      ? {
+          id: subjectEntityId,
+          title: await visibleObjectName(db, userId, subjectEntityId),
+        }
+      : null
+  );
+  for (const p of declared) {
+    if (isAbsentParamValue(values[p.name]))
+      values[p.name] = `${p.label ?? p.name}: not given yet`;
+  }
+  return resolveGoal(playbook.goalTemplate, values, playbook.id);
+}
+
+/**
  * THE renderer. Sections, in order, each omitted when empty: the context
  * skill ("how to run this playbook"), the rules this playbook follows (the
  * rendered guidance section, {@link loadMethodGuidance}), what earlier runs
  * of the whole playbook taught ({@link buildLearnedSection}), the `body` (the
- * executor's goal block; the MCP doors pass none, the agent already holds its
- * goal), the current stage. Joined by one blank line.
+ * executor's goal block; at the MCP doors the playbook's main text,
+ * {@link buildMainTextSection}: the goal the agent holds there is its own, not
+ * the playbook's), the current stage. Joined by one blank line.
  */
 export function renderPlaybookMethod(input: {
   contextSkill?: string | null;
@@ -132,7 +291,7 @@ export function renderPlaybookMethod(input: {
     input.learned?.trim() ?? "",
     input.body ?? "",
     input.stage ? buildStageSection(input.stage) : "",
-    input.standing ? `When this run started: ${input.standing}` : "",
+    input.standing ? `${STANDING_LEAD} ${input.standing}` : "",
   ]
     .filter((s) => s.length > 0)
     .join("\n\n");
@@ -378,6 +537,8 @@ export type BoundPlaybookMethod =
       stageKey: string | null;
       /** The rendered method; "" when the playbook declares none. */
       text: string;
+      /** What of the method is NOT in `text`, and the call that reads it. */
+      leftOut?: string;
     }
   | { status: "unavailable"; playbookId: string; error: string };
 
@@ -396,12 +557,27 @@ export async function loadBoundPlaybookMethod(input: {
   userId: string;
   /** The session's subject: what `subject:<relation>` refs resolve on. */
   subjectEntityId?: string | null;
+  /** The session: what its start found out about the subject is said here. */
+  sessionId?: string | null;
+  /**
+   * The pod bound it from facts and says so in one line (d01–d03): the main
+   * text alone, without the sections that line stands for.
+   */
+  mainTextOnly?: boolean;
+  /**
+   * What the reply has left for `text` (as JSON). The main text takes what the
+   * other parts leave; the reply cap would cut the END of the whole method,
+   * which is the current stage. Absent: the main text's own maximum.
+   */
+  room?: number;
 }): Promise<BoundPlaybookMethod> {
   try {
     const db = await getDb();
     const [playbook] = await db
       .select({
         name: playbooks.name,
+        goalTemplate: playbooks.goalTemplate,
+        params: playbooks.params,
         stages: playbooks.stages,
         metadata: playbooks.metadata,
       })
@@ -423,6 +599,70 @@ export async function loadBoundPlaybookMethod(input: {
           ? playbook.stages
           : []
     ) as PlaybookStage[];
+    const [session] = input.sessionId
+      ? await db
+          .select({ metadata: focusSessions.metadata })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, input.sessionId))
+          .limit(1)
+      : [];
+    const metadata = (session?.metadata ?? {}) as Record<string, unknown>;
+    const mainText = await renderMainText({
+      playbook: {
+        id: input.playbookId,
+        goalTemplate: playbook.goalTemplate ?? "",
+        params: playbook.params,
+      },
+      userId: input.userId,
+      metadata,
+      subjectEntityId: input.subjectEntityId,
+    });
+    // A launched run carries its prompt from birth, and the pod ends its
+    // turns: there it asks (`settleStageEndAsk`).
+    const { RUN_PROMPT_METADATA_KEY } = await import("./playbook-lifecycle.js");
+    const asks =
+      RUN_PROMPT_METADATA_KEY in metadata
+        ? ""
+        : await buildOwnAsksSection(
+            // From the current step on: an earlier one's question is settled.
+            stages.slice(
+              Math.max(
+                0,
+                stages.findIndex((s) => s?.key === input.stageKey)
+              )
+            ),
+            input.sessionId
+          );
+    const room = input.room ?? Infinity;
+    /** The main text in what `others` leaves, and the questions after it. */
+    const bodyBeside = (others: string) => {
+      const main = buildMainTextSection(
+        input.playbookId,
+        playbook.name,
+        mainText,
+        room - sizeOf(others) - sizeOf(asks) - BETWEEN_PARTS
+      );
+      return {
+        leftOut: main.leftOut,
+        body: [main.text, asks].filter((t) => t.length > 0).join("\n\n"),
+      };
+    };
+    if (input.mainTextOnly) {
+      const main = bodyBeside("");
+      return {
+        status: "ok",
+        playbookId: input.playbookId,
+        playbookName: playbook.name,
+        stageKey: input.stageKey,
+        text: main.body,
+        leftOut: [
+          main.leftOut,
+          `Only the main text is here. Its steps, criteria and rules: synap_list_playbooks { playbookId: "${input.playbookId}" }.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }
     const stage = input.stageKey
       ? (stages.find((s) => s?.key === input.stageKey) ?? null)
       : null;
@@ -433,17 +673,45 @@ export async function loadBoundPlaybookMethod(input: {
       undefined,
       input.subjectEntityId
     );
+    const standing = await loadStartStanding(input.sessionId, (obj, msg) =>
+      logger.warn(obj, msg)
+    );
+    const long = { howTo: contextSkill ?? "", rules: guidance.text };
+    const render = (body: string) =>
+      renderPlaybookMethod({
+        contextSkill: long.howTo,
+        guidance: long.rules,
+        learned: buildLearnedSection(playbook.metadata),
+        body,
+        stage,
+        standing,
+      });
+    let main = bodyBeside(render(""));
+    // A how-to can fill a reply alone (20,000 characters), rules half of one:
+    // they give way next, each saying so. The questions and the current stage
+    // always stay whole.
+    const notes: string[] = [];
+    for (const [part, name] of [
+      ["howTo", "how to run it"],
+      ["rules", "its rules"],
+    ] as const) {
+      const over = sizeOf(render(main.body)) - room;
+      const whole = long[part];
+      if (over <= 0 || !whole) continue;
+      const shown = startWithin(whole, sizeOf(whole) - over - LEFT_OUT_ROOM);
+      const note = `${whole.length - shown.length} of ${whole.length} characters of ${name} left out: no room in this reply. The person can open the whole text on the playbook's page.`;
+      notes.push(note);
+      long[part] = `${shown ? `${shown}\n\n` : ""}[${note}]`;
+      main = bodyBeside(render(""));
+    }
+    const leftOut = [main.leftOut, ...notes].filter(Boolean).join(" ");
     return {
       status: "ok",
       playbookId: input.playbookId,
       playbookName: playbook.name,
       stageKey: input.stageKey,
-      text: renderPlaybookMethod({
-        contextSkill,
-        guidance: guidance.text,
-        learned: buildLearnedSection(playbook.metadata),
-        stage,
-      }),
+      ...(leftOut ? { leftOut } : {}),
+      text: render(main.body),
     };
   } catch (err) {
     return {

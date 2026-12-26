@@ -64,6 +64,7 @@ import {
   channelMembers,
   channels,
   ChannelMemberKind,
+  documents,
   focusSessions,
   sessionEvaluations,
   sessionRunners,
@@ -393,6 +394,46 @@ export function sessionDocumentReadableWhere(
         )
       )
   );
+}
+
+type ReportRow = Pick<
+  typeof artifacts,
+  "refId" | "userId" | "actorId" | "kind" | "props"
+>;
+type ReportDocument = Pick<typeof documents, "id" | "userId">;
+
+/** The document a ledger row points at (`ref_id` is text; not every one is a uuid). */
+export function isDocumentOfRef(
+  doc: ReportDocument,
+  row: Pick<ReportRow, "refId">
+): SQL {
+  return sql`${doc.id} = CASE WHEN ${row.refId} ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN ${row.refId}::uuid END`;
+}
+
+/**
+ * THE rule for "this row marks its session's own report", over a query that
+ * joins `focus_sessions`: a report is recognised by who wrote it. The label is
+ * not enough: as `getOrCreateSessionDocument` writes them, the document belongs
+ * to exactly the session's owner, and so does the row. The report is the
+ * EARLIEST such row.
+ *
+ * A row's owner may also stand in `actor_id`: migration 0445 moved an agent's
+ * rows to a person and noted the agent there. It moved no document. Not found:
+ * a moved row that already named another agent as its actor.
+ */
+export function sessionReportRowWhere(
+  row: ReportRow,
+  doc: ReportDocument
+): SQL {
+  return and(
+    eq(row.kind, "document"),
+    sql`${row.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
+    eq(doc.userId, focusSessions.userId),
+    or(
+      eq(row.userId, focusSessions.userId),
+      eq(row.actorId, focusSessions.userId)
+    )
+  )!;
 }
 
 /**

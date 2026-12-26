@@ -43,6 +43,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: await h.init(),
     getDb: async () => h.init(),
     readPodEnrollment: () => h.enrollment,
+    // Uses the package's own pool, not this database.
+    retireConnectionRules: async () => {},
   };
 });
 vi.mock("../services/github/code-host.js", async (importOriginal) => ({
@@ -76,6 +78,7 @@ import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.
 import { readCodeHostConnections } from "../services/github/code-host.js";
 import type { Context } from "../types/context.js";
 import { AccessContext } from "../access/index.js";
+import { disconnectOwnedConnection } from "../services/capabilities/capability-nango-sync.js";
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
 
@@ -208,7 +211,28 @@ describe("connectors.connection: one read for every kind", () => {
     expect(asMember.actions).toEqual([]);
     h.admins.add(MEMBER);
     const asAdmin = await caller(MEMBER).connection({ id: HOOK });
-    expect(asAdmin.actions).toEqual(["rotate", "pause", "remove"]);
+    expect(asAdmin.actions).toEqual(["adopt", "rotate", "pause", "remove"]);
+    expect(asAdmin.inboundService).toBeNull();
+  });
+
+  it("adopt is offered only on a hook no service claimed: gone after it is GitHub's, never for a member", async () => {
+    h.admins.add(MEMBER);
+    await q(
+      `update webhook_subscriptions set service = 'github' where id = $1`,
+      [HOOK]
+    );
+    try {
+      const marked = await caller(MEMBER).connection({ id: HOOK });
+      expect(marked.inboundService).toBe("github");
+      expect(marked.actions).toEqual(["rotate", "pause", "remove"]);
+    } finally {
+      await q(`update webhook_subscriptions set service = null where id = $1`, [
+        HOOK,
+      ]);
+    }
+    h.admins.clear();
+    const asMember = await caller(MEMBER).connection({ id: HOOK });
+    expect(asMember.actions).not.toContain("adopt");
   });
 
   it("a feed is a pod-level source: its owner, a pod admin, may remove it; a member does not see it", async () => {
@@ -242,6 +266,72 @@ describe("connectors.connection: access", () => {
     const r = await caller(ADMIN).connection({ id: THEIRS });
     expect(r.connection.id).toBe(THEIRS);
     expect(r.actions).toEqual([]);
+  });
+});
+
+describe("connectors.connection: what a disconnect names, and whose it is", () => {
+  it("the owner gets the broker's id and every registry id; an admin gets neither move nor id", async () => {
+    const own = await caller(MEMBER).connection({ id: ACCT });
+    expect(own.disconnectId).toBe("me@x.test");
+    expect(own.connectionIds).toEqual([ACCT]);
+    expect(own.connection.ownedByCaller).toBe(true);
+    h.admins.add(ADMIN);
+    const theirs = await caller(ADMIN).connection({ id: THEIRS });
+    expect(theirs.disconnectId).toBeNull();
+    expect(theirs.connection.ownerName).toBe(`${OTHER}@x.test`);
+    expect(theirs.connection.account).toBe("you@x.test");
+  });
+});
+
+describe("disconnecting a connection the broker no longer has", () => {
+  const broker = (answer: unknown) =>
+    ({
+      listConnectionsResult: async () => answer,
+      revokeConnection: async () => {
+        throw new Error("nothing to revoke");
+      },
+    }) as never;
+  const MINE = randomUUID();
+  const NOT_MINE = randomUUID();
+  const live = async (id: string) =>
+    (await q(`select deleted_at from secrets where id = $1`, [id])).rows[0]!
+      .deleted_at === null;
+
+  beforeAll(async () => {
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, account_hint) values
+         ($1, $3, 'conn', 'api_key', $5, 'ghost'), ($2, $4, 'conn', 'api_key', $5, 'ghost')`,
+      [MINE, NOT_MINE, MEMBER, OTHER, CAP]
+    );
+  });
+
+  it("a FAILED list removes nothing", async () => {
+    const out = await disconnectOwnedConnection({
+      broker: broker({ ok: false, reason: "unreachable", error: "down" }),
+      userId: MEMBER,
+      connectionId: "ghost",
+    });
+    expect(out).toMatchObject({ ok: false, reason: "list_failed" });
+    expect(await live(MINE)).toBe(true);
+  });
+
+  it("a list without it removes the caller's own row, never another's", async () => {
+    const input = {
+      broker: broker({ ok: true, connections: [] }),
+      userId: MEMBER,
+      connectionId: "ghost",
+    };
+    expect(await disconnectOwnedConnection(input)).toMatchObject({
+      ok: true,
+      alreadyGone: true,
+    });
+    expect(await live(MINE)).toBe(false);
+    expect(await live(NOT_MINE)).toBe(true);
+    // Nothing of the caller's matches any more.
+    expect(await disconnectOwnedConnection(input)).toMatchObject({
+      ok: false,
+      reason: "not_found",
+    });
   });
 });
 

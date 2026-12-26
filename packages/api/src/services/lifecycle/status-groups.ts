@@ -33,6 +33,9 @@ import {
   entities,
   entityFacets,
   events,
+  profiles,
+  projectTracks,
+  relations,
   subjectEnteredStatus,
 } from "@synap/database/schema";
 import { readEvents } from "@synap/database/read-events";
@@ -41,7 +44,10 @@ import {
   isTerminalLifecycleCategory,
   type LifecycleOption,
 } from "@synap-core/types/lifecycle";
-import { projectLensWhere } from "../../utils/project-scope.js";
+import {
+  BELONGS_TO_PROJECT,
+  projectLensWhere,
+} from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import {
   entityReadVisibleWhere,
@@ -581,6 +587,94 @@ export async function countThingsByProfileAndStatus(params: {
     status: (r.status as string | null) ?? null,
     count: Number(r.count),
   }));
+}
+
+/**
+ * Of these goals and slugs, which project holds a listable thing of that kind
+ * or role `userId` may NOT read, and in which statuses? Asked WITHOUT the
+ * reader's floor on purpose: never a row or a number, and the statuses stay in
+ * the pod (`goalsHoldingUnread` answers only the counts it was asked). Two
+ * reads for any number of goals. A failed read THROWS.
+ */
+export async function thingsUnreadInGoals(
+  trackIds: readonly string[],
+  slugs: readonly string[],
+  userId: string
+): Promise<
+  Array<{ trackId: string; profileSlug: string; status: string | null }>
+> {
+  if (trackIds.length === 0 || slugs.length === 0) return [];
+  const rows = await db
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      profileKind: profiles.profileKind,
+    })
+    .from(profiles)
+    .where(inArray(profiles.slug, [...slugs]));
+  // A slug that is a role groups facets (`statusSubjectOfRows`).
+  const roles = new Set(
+    rows.filter((r) => r.profileKind === "role").map((r) => r.slug)
+  );
+  const idsOf = (role: boolean) =>
+    rows
+      .filter((r) => roles.has(r.slug) === role)
+      .filter((r) => !role || r.profileKind === "role")
+      .map((r) => r.id);
+  const [kindIds, roleIds] = [idsOf(false), idsOf(true)];
+  const found = { trackId: projectTracks.id, profileSlug: profiles.slug };
+  const filed = and(
+    eq(relations.targetEntityId, projectTracks.projectId),
+    eq(relations.type, BELONGS_TO_PROJECT)
+  );
+  const inGoals = [
+    inArray(projectTracks.id, [...trackIds]),
+    isNull(entities.deletedAt),
+    // The project lens is on, so only the probe rows are left out.
+    listableEntityWhere({ projectLens: [...trackIds] }),
+  ];
+  const unread = (...visible: SQL[]) =>
+    drizzleSql`(${and(...visible)}) IS NOT TRUE`;
+  const [ofKinds, ofRoles] = await Promise.all([
+    kindIds.length > 0
+      ? db
+          .selectDistinct({ ...found, status: entities.status })
+          .from(projectTracks)
+          .innerJoin(relations, filed)
+          .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
+          .innerJoin(profiles, eq(profiles.id, entities.profileId))
+          .where(
+            and(
+              ...inGoals,
+              inArray(entities.profileId, kindIds),
+              unread(entityReadVisibleWhere(userId))
+            )
+          )
+      : [],
+    roleIds.length > 0
+      ? db
+          .selectDistinct({ ...found, status: entityFacets.status })
+          .from(projectTracks)
+          .innerJoin(relations, filed)
+          .innerJoin(entities, eq(entities.id, relations.sourceEntityId))
+          .innerJoin(entityFacets, eq(entityFacets.entityId, entities.id))
+          .innerJoin(profiles, eq(profiles.id, entityFacets.profileId))
+          .where(
+            and(
+              ...inGoals,
+              inArray(entityFacets.profileId, roleIds),
+              isNull(entityFacets.deletedAt),
+              unread(
+                entityReadVisibleWhere(userId),
+                ...facetVisibilityConditions(
+                  await resolveFacetVisibilityScope(userId, undefined)
+                )
+              )
+            )
+          )
+      : [],
+  ]);
+  return [...ofKinds, ...ofRoles];
 }
 
 /** A throughput bucket: `date_trunc` unit, UTC. */

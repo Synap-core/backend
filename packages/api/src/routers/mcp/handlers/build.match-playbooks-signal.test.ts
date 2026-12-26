@@ -17,7 +17,16 @@
 
 import { describe, it, expect, vi } from "vitest";
 
-const { matchForEntity } = vi.hoisted(() => ({ matchForEntity: vi.fn() }));
+const { matchForEntity, readStartables } = vi.hoisted(() => ({
+  matchForEntity: vi.fn(),
+  readStartables: vi.fn(async (): Promise<unknown> => null),
+}));
+vi.mock("../../../services/playbooks/startable.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/playbooks/startable.js")
+  >()),
+  readStartables,
+}));
 
 vi.mock("../../playbooks.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../playbooks.js")>()),
@@ -34,6 +43,7 @@ vi.mock("../../hub-protocol/rest/_shared.js", async (importOriginal) => ({
 }));
 
 import { buildHandlers } from "./build.js";
+import { REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 import type { McpToolContext } from "./shared.js";
 
 const ctx = (args: Record<string, unknown>): McpToolContext =>
@@ -104,6 +114,96 @@ describe("synap_match_playbooks — no signal, no match", () => {
     }>;
     expect(rows.map((r) => r.id)).toEqual(["strong"]);
     expect(rows[0]!.goalTemplate.length).toBeLessThan(250);
+  });
+
+  it("lists what else can be started, so a wish in other words finds it", async () => {
+    const startable = (id: string, name: string, scope: string | null) => ({
+      id,
+      name,
+      scope,
+      description: `${name}, explained. More.`,
+      params:
+        scope === "project"
+          ? [{ name: "clients", label: "How many clients?" }]
+          : [],
+    });
+    readStartables.mockResolvedValueOnce({
+      goals: [startable("g1", "Sign the first clients", "project")],
+      work: [
+        startable("ranked", "Win a deal", null),
+        startable("w1", "Qualify a lead", null),
+      ],
+    });
+    matchForEntity.mockResolvedValue([
+      { id: "ranked", score: 5, signals: [{ type: "intent" }] },
+    ]);
+    const result = await run({
+      intentText: "Je veux mes premiers clients",
+      workspaceId: "ws-1",
+    });
+    const block = result.content?.[0];
+    if (!block || block.type !== "text") throw new Error("expected text");
+    const body = JSON.parse(block.text);
+    expect(body.playbooks.map((p: { id: string }) => p.id)).toEqual(["ranked"]);
+    // Each once: the ranked row is not listed again.
+    expect(body.alsoStartable).toMatchObject({
+      goals: [
+        {
+          id: "g1",
+          name: "Sign the first clients",
+          for: "Sign the first clients, explained",
+          params: { clients: "How many clients?" },
+        },
+      ],
+      work: ["w1 Qualify a lead: Qualify a lead, explained"],
+    });
+    expect(body.alsoStartable.work).toHaveLength(1);
+  });
+
+  it("a pod with hundreds of playbooks: the reply stays under its cap, names before details, the rest counted", async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        name: `Playbook number ${i}`,
+        scope: null,
+        description: `${"What it does, in some words ".repeat(4)}.`,
+      }));
+    const list = async (n: number) => {
+      readStartables.mockResolvedValueOnce({ goals: [], work: many(n) });
+      matchForEntity.mockResolvedValue([]);
+      const result = await run({ intentText: "clients", workspaceId: "ws-1" });
+      const block = result.content?.[0];
+      if (!block || block.type !== "text") throw new Error("expected text");
+      expect(block.text.length).toBeLessThan(REPLY_CAP_CHARS);
+      return JSON.parse(block.text).alsoStartable as {
+        work: string[];
+        moreWork?: number;
+      };
+    };
+    expect((await list(20)).work[0]).toMatch(/number 0: What it does/);
+    const names = await list(200);
+    expect(names.work).toHaveLength(200);
+    expect(names.work[0]).toMatch(/number 0$/);
+    const cut = await list(400);
+    expect(cut.work.length + cut.moreWork!).toBe(400);
+    expect(cut.moreWork).toBeGreaterThan(0);
+  });
+
+  it("a failed list says so and keeps the ranked rows", async () => {
+    readStartables.mockRejectedValueOnce(new Error("down"));
+    matchForEntity.mockResolvedValue([
+      { id: "ranked", score: 5, signals: [{ type: "intent" }] },
+    ]);
+    const result = await run({ intentText: "clients", workspaceId: "ws-1" });
+    const block = result.content?.[0];
+    if (!block || block.type !== "text") throw new Error("expected text");
+    expect(JSON.parse(block.text)).toEqual({
+      playbooks: [expect.objectContaining({ id: "ranked" })],
+      alsoStartable: {
+        status: "unavailable",
+        note: expect.stringContaining("could not be read"),
+      },
+    });
   });
 
   it("BOUNDARY: a mistype beside a real signal is still silently dropped", async () => {

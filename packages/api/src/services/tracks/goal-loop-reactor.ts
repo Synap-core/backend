@@ -3,78 +3,71 @@
  * its next run, read off events that already exist:
  *
  *   · `focus_session.closed` — a run ended; if it was filed into a goal, that
- *     goal looks again (the close door, `complete-session.ts`, is the only
- *     emitter — `close-event.ts`);
+ *     goal looks again. A built-in rule, `builtin:ended-run-moves-its-goal`
+ *     (`services/reactions/goal-loop-effect.ts`), through
+ *     {@link runGoalLoopFor}: a failure fails the rule and is retried;
  *   · `track.update` — the goal's status moved (`applyTrackStatus`) or a
- *     person switched its loop on (`applyTrackDirection`).
+ *     person switched its loop on (`applyTrackDirection`). Still the reactor
+ *     below (these two do not owe their fact yet: W2).
  *
- * The reactor only routes: the goal id → `runGoalLoop`, then the pathway
- * re-plan beside it (`runPathwayReplan`, P9: a step of a pathway that ended
- * without delivering), each re-reading every fact itself (a replayed event
- * can never make either propose twice past its one-pending rule). The hourly re-check is the reaper's tick
- * (`sweepGoalLoops`), not this file.
- *
- * NEVER SILENTLY SWALLOWS: `emitSideEffects` isolates a failing reactor; a
- * failure here is logged with the goal it was about.
+ * Both only route: the goal id → `runGoalLoop`, then the pathway re-plan
+ * beside it (`runPathwayReplan`, P9: a step of a pathway that ended without
+ * delivering), each re-reading every fact itself (a replayed event can never
+ * make either propose twice past its one-pending rule). The hourly re-check is
+ * the reaper's tick (`sweepGoalLoops`), not this file.
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, eq, focusSessions } from "@synap/database";
 import { registerReactor, type Reactor } from "@synap/events";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "../focus-sessions/close-event.js";
 import { runGoalLoop } from "./goal-loop.js";
 import { runPathwayReplan } from "./pathway-replan.js";
 
 const logger = createLogger({ module: "goal-loop-reactor" });
 
-export const goalLoopReactor: Reactor = {
+/**
+ * The goal looks again: the next run, then the pathway re-plan beside it.
+ * Each runs even when the other failed; the first failure is then thrown.
+ * Answers whether either filed something.
+ */
+export async function runGoalLoopFor(goalId: string): Promise<boolean> {
+  let filed = false;
+  let failure: unknown = null;
+  try {
+    const result = await runGoalLoop(goalId);
+    if (result.status === "proposed") {
+      filed = true;
+      logger.info(
+        { goalId, proposalId: result.proposalId, carry: result.carry },
+        "goal loop proposed the next run"
+      );
+    }
+  } catch (error) {
+    failure = error;
+    logger.error({ error, goalId }, "goal loop failed on an event");
+  }
+  try {
+    // It logs its own filing (its audit line), whoever called it.
+    if ((await runPathwayReplan(goalId)).status === "proposed") filed = true;
+  } catch (error) {
+    failure ??= error;
+    logger.error({ error, goalId }, "pathway re-plan failed on an event");
+  }
+  if (failure) throw failure;
+  return filed;
+}
+
+const goalLoopReactor: Reactor = {
   id: "goal-loop",
   match: (payload) =>
-    (payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-      payload.action === FOCUS_SESSION_CLOSE_ACTION) ||
-    (payload.subjectType === "track" && payload.action === "update"),
+    payload.subjectType === "track" && payload.action === "update",
   async handler(payload) {
-    let goalId: string | null = null;
-    try {
-      if (payload.subjectType === "track") {
-        goalId =
-          (payload.data?.trackId as string | undefined) ??
-          payload.subjectId ??
-          null;
-      } else {
-        const sessionId =
-          (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-        if (!sessionId) return;
-        // The ROW says which goal the run was filed into — not the payload.
-        const [run] = await db
-          .select({ trackId: focusSessions.trackId })
-          .from(focusSessions)
-          .where(eq(focusSessions.id, sessionId))
-          .limit(1);
-        goalId = run?.trackId ?? null;
-      }
-      if (!goalId) return;
-      const result = await runGoalLoop(goalId);
-      if (result.status === "proposed") {
-        logger.info(
-          { goalId, proposalId: result.proposalId, carry: result.carry },
-          "goal loop proposed the next run"
-        );
-      }
-    } catch (error) {
-      logger.error({ error, goalId }, "goal loop failed on an event");
-    }
-    // The pathway re-plan, beside it (P9): its own failure is its own.
+    const goalId =
+      (payload.data?.trackId as string | undefined) ??
+      payload.subjectId ??
+      null;
     if (!goalId) return;
-    try {
-      // It logs its own filing (its audit line), whoever called it.
-      await runPathwayReplan(goalId);
-    } catch (error) {
-      logger.error({ error, goalId }, "pathway re-plan failed on an event");
-    }
+    // Logged inside; this reactor has no retry, so a failure stays a log line.
+    await runGoalLoopFor(goalId).catch(() => undefined);
   },
 };
 

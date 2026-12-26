@@ -128,10 +128,8 @@ import {
   resetRefusalWindow,
   REFUSAL_WINDOW_MS,
 } from "../services/access-requests/refusals.js";
-import {
-  accessBlockReactor,
-  raiseAccessBlock,
-} from "../services/access-requests/access-block.js";
+import { raiseAccessBlock } from "../services/access-requests/access-block.js";
+import { liftAccessBlockReactionEffect } from "../services/reactions/lift-access-block-effect.js";
 import { readOpenBlocks } from "../services/focus-sessions/session-blocks.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { accessHandlers } from "./mcp/handlers/access.js";
@@ -1614,16 +1612,17 @@ describe("a session refused access is blocked until the person decides", () => {
         [requestId]
       )
     ).rows.map((r) => r.payload.data);
-  const hear = (data: Record<string, unknown>) =>
-    accessBlockReactor.handler(
-      {
-        subjectType: "access_request",
-        action: "decided",
-        owedDelivery: "full",
-        data,
-      } as never,
+  // The built-in rule's own effect (the job that runs it is proven by
+  // `converted-notice-reactors.pglite.test.ts`).
+  const hear = async (data: Record<string, unknown>) => {
+    const writes = await liftAccessBlockReactionEffect.planFact!(
+      { data, userId: OWNER } as never,
       {} as never
     );
+    for (const w of writes) {
+      await liftAccessBlockReactionEffect.apply(w, {} as never);
+    }
+  };
   const liftedCauses = async (sessionId: string) =>
     (
       await h.client!.query<{ lifted_cause: string | null }>(

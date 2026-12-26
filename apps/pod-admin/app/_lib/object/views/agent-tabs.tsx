@@ -51,6 +51,7 @@ import { FilterChip, FilterRow } from "../../../(admin)/components/filter-chip";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
 import { objectViewsT } from "./copy";
+import { connectsLineKey, type ReachSentBy } from "../../knowhow/knowhow-model";
 import { DoorChip } from "../door-chip";
 import { SectionTitle } from "../../../(admin)/components/section-title";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -216,7 +217,7 @@ export interface ReachRowLike {
   demoted?: true;
   notBecause?: "agent-type" | "no-ref";
   draft?: true;
-  sentBy?: "session-start";
+  sentBy?: ReachSentBy;
   editedSinceSent?: true;
   namedAtStart?: true;
   blockedBy?: "skill-off";
@@ -271,7 +272,8 @@ export function reachMarks(r: ReachRowLike): {
  * rule's strength and the personality that loads it, each a door to its page.
  * Read in one space at a time (the Space chip); outside any space only the
  * pod's and its person's reach it. An agent that connects by itself is told
- * once that its rules are sent when it starts work, and when they last were. A failed read says so; a part the pod
+ * once how its rules are sent (when it starts work, with every prompt, at
+ * each run), and when they last were. A failed read says so; a part the pod
  * could not read (`unavailable`) is said, never folded into "none".
  */
 export function AgentKnowsTab({
@@ -320,6 +322,8 @@ export function AgentKnowsTab({
       agentUserId={agentUserId}
       mayChange={mayChangePersonalities}
       synapAi={synapAi}
+      delivery={reach.data?.agent.delivery}
+      tooLong={reach.data?.personalityTooLong}
     />
   );
   if (reach.error?.data?.code === "NOT_FOUND") return personalities;
@@ -357,7 +361,7 @@ export function AgentKnowsTab({
         <>
           {data.agent.delivery === "connects" && (
             <p className="text-[12.5px] text-foreground/70">
-              {t("agent.knows.connects")}
+              {t(connectsLineKey(data.sentBy))}
               {data.lastSentAt &&
                 ` ${tk("reaches.lastSent", { when: formatRelative(data.lastSentAt) })}.`}
             </p>
@@ -555,13 +559,23 @@ export function AgentPersonalities({
   agentUserId,
   mayChange,
   synapAi = false,
+  delivery,
+  tooLong,
 }: {
   agentUserId: string;
   mayChange: boolean;
   /** A person's Synap AI: its default is worn in chat, else by a playbook step. */
   synapAi?: boolean;
+  /**
+   * How it receives know-how (`agentReach`); absent while unread, and then
+   * nothing is said about when its default is worn.
+   */
+  delivery?: "turn" | "connects";
+  /** Connected only: the default's words can never be sent to it. */
+  tooLong?: boolean;
 }) {
   const t = objectViewsT();
+  const tk = useT(KNOWHOW_CATALOGS);
   const utils = trpc.useUtils();
   const read = trpc.personalities.forAgent.useQuery(
     { agentUserId },
@@ -612,6 +626,17 @@ export function AgentPersonalities({
       </TabSection>
     );
   const view = read.data;
+  // When the default is worn (founder, 11 Dec 2026). A connected agent is
+  // sent its default's words when it starts work, as its rules are (founder,
+  // 25 Dec 2026); with none, nothing is said; words no reply can hold are
+  // said to be too long, never sent.
+  const defaultLine = synapAi
+    ? t("agent.pers.defaultLine.synapAi")
+    : delivery === "turn"
+      ? t("agent.pers.defaultLine.agent")
+      : delivery === "connects" && view.default
+        ? tk(tooLong ? "mark.tooLong" : "reaches.sentAtStart")
+        : null;
   const held = new Set([
     ...(view.defaultSlug ? [view.defaultSlug] : []),
     ...view.available.map((p) => p.slug),
@@ -643,15 +668,14 @@ export function AgentPersonalities({
                 {t("agent.pers.none")}
               </span>
             )}
-            {/* When the default is worn (founder, 11 Dec 2026). */}
-            <span
-              className="text-[11.5px] text-foreground/55"
-              data-default-line=""
-            >
-              {synapAi
-                ? t("agent.pers.defaultLine.synapAi")
-                : t("agent.pers.defaultLine.agent")}
-            </span>
+            {defaultLine && (
+              <span
+                className="type-meta text-foreground/55"
+                data-default-line=""
+              >
+                {defaultLine}
+              </span>
+            )}
           </span>
           {mayChange && (
             <PersonalityMenu

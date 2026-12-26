@@ -194,7 +194,7 @@ export function copyFileName(
     const cut = Array.from(base)
       .slice(0, 100)
       .join("")
-      .replace(/[. ]+$/, "")
+      .replace(/(?<![. ])[. ]+$/, "")
       .trim();
     const stem = cut.split(".")[0] ?? "";
     // The device name is the stem: change the stem, not the end.

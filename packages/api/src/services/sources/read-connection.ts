@@ -20,10 +20,18 @@ import {
   eq,
   inArray,
   isNull,
+  isNotNull,
   drizzleSql,
   liveLinkWhere,
 } from "@synap/database";
-import { capabilities, links, secrets, tools } from "@synap/database/schema";
+import {
+  capabilities,
+  links,
+  secrets,
+  tools,
+  webhookSubscriptions,
+  type InboundSourceService,
+} from "@synap/database/schema";
 import { makeVaultReference } from "@synap-core/types/vault";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import {
@@ -42,6 +50,7 @@ export const CONNECTION_ACTIONS = [
   "pause",
   "resume",
   "refresh",
+  "adopt",
 ] as const;
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
 
@@ -56,10 +65,22 @@ export type UsedBy =
 
 export interface ConnectionRead {
   connection: ServiceConnection;
+  /** Every registry id merged into this connection (its sync rows are keyed by any). */
+  connectionIds: string[];
+  /**
+   * What `connectors.disconnect` takes: the broker's connection id, never the
+   * registry row id. Its owner only; null for anything else.
+   */
+  disconnectId: string | null;
   /** The service step of a breadcrumb: its key and name. */
   service: { key: string; name: string };
   usedBy: UsedBy;
   actions: ConnectionAction[];
+  /**
+   * The service an events hook was marked as (`github`: its deliveries become
+   * typed facts); null = a plain hook, or not a hook.
+   */
+  inboundService: InboundSourceService | null;
   /** When it was last used (a key read, or the latest arrival); null = never / not kept. */
   lastUsedAt: string | null;
 }
@@ -83,7 +104,8 @@ export class ConnectionUnreadError extends Error {
 export function actionsOf(
   c: Pick<ServiceConnection, "kind" | "store" | "state" | "ownerUserId">,
   callerId: string,
-  admin: boolean
+  admin: boolean,
+  inboundService: InboundSourceService | null = null
 ): ConnectionAction[] {
   const owner = c.ownerUserId === callerId;
   const broken = c.state === "needs_you" || c.state === "failing";
@@ -102,7 +124,13 @@ export function actionsOf(
     case "webhook":
       // A tool's own webhook address lives on its tool's page.
       if (c.store !== "webhook_subscription" || !admin) return [];
-      return ["rotate", c.state === "paused" ? "resume" : "pause", "remove"];
+      return [
+        // Only a hook no service has claimed can be adopted as one.
+        ...(inboundService === null ? (["adopt"] as const) : []),
+        "rotate",
+        c.state === "paused" ? "resume" : "pause",
+        "remove",
+      ];
     case "feed":
       return owner || admin ? ["remove"] : [];
   }
@@ -208,17 +236,45 @@ export async function readConnection(
     } catch {
       usedBy = { status: "unavailable" };
     }
+    let inboundService: InboundSourceService | null = null;
+    if (connection.store === "webhook_subscription") {
+      const [hook] = await db
+        .select({ service: webhookSubscriptions.service })
+        .from(webhookSubscriptions)
+        .where(eq(webhookSubscriptions.id, connection.id))
+        .limit(1);
+      inboundService = hook?.service ?? null;
+    }
     const arrival =
       connection.intakes
         .map((i) => i.lastArrivalAt)
         .filter((a): a is string => !!a)
         .sort()
         .at(-1) ?? null;
+    let disconnectId: string | null = null;
+    if (connection.store === "connection" && connection.ownedByCaller) {
+      const [own] = await db
+        .select({ accountHint: secrets.accountHint })
+        .from(secrets)
+        .where(
+          and(
+            inArray(secrets.id, ids),
+            eq(secrets.userId, input.userId),
+            isNotNull(secrets.accountHint),
+            isNull(secrets.deletedAt)
+          )
+        )
+        .limit(1);
+      disconnectId = own?.accountHint ?? null;
+    }
     return {
       connection,
+      connectionIds: ids,
+      disconnectId,
       service: { key: service.key, name: service.name },
       usedBy,
-      actions: actionsOf(connection, input.userId, admin),
+      actions: actionsOf(connection, input.userId, admin, inboundService),
+      inboundService,
       lastUsedAt: lastUsedAt ?? arrival,
     };
   }

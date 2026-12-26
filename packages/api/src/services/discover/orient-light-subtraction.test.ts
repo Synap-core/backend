@@ -229,9 +229,10 @@ describe("orient light — subtraction", () => {
     const builder = light.workspaces.find((w) => w.id === "ws-full")!;
     expect(builder.description).toBeUndefined();
     expect(builder.domain).toBe("personal");
-    // An authored purpose (here, the onboarding goal) still comes through.
+    // An authored purpose (here, the onboarding goal) still comes through, once.
     const foundation = light.workspaces.find((w) => w.id === "ws-onboard")!;
-    expect(foundation.description).toBe("Capture the strategic DNA.");
+    expect(foundation.onboarding?.goal).toBe("Capture the strategic DNA.");
+    expect(foundation.description).toBeUndefined();
   });
 
   it("serves the inventory when the caller ASKS for it by scope", async () => {
@@ -473,10 +474,13 @@ describe("orient light — every listed space carries its purpose as ONE line", 
     );
     expect(light.workspaces).toHaveLength(13 - 1); // ws-10 is empty with no goal
     for (const w of light.workspaces) {
-      // Non-vacuity: every fixture row resolves to a purpose.
-      expect(typeof w.description).toBe("string");
-      expect((w.description as string).length).toBeLessThanOrEqual(120);
-      expect(w.description).not.toMatch(/^Domain:/);
+      // Non-vacuity: every fixture row resolves to a purpose, said once: a
+      // pending space whose goal IS its purpose carries it as its goal.
+      const line = w.description ?? w.onboarding?.goal;
+      expect(typeof line).toBe("string");
+      expect((line as string).length).toBeLessThanOrEqual(120);
+      expect(line).not.toMatch(/^Domain:/);
+      expect(w.description).not.toBe(w.onboarding?.goal);
     }
     const authored = light.workspaces.find((w) => w.id === "ws-1")!;
     expect(authored.description).toMatch(/^Space 1 is where the team/);
