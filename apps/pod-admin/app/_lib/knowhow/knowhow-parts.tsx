@@ -115,7 +115,7 @@ export function DeliveryMeter({
           <span
             key={n}
             data-bar={n <= bars ? "on" : "off"}
-            className={`h-2.5 w-[3px] rounded-[1px] ${n <= bars ? "bg-foreground/80" : "bg-foreground/20"}`}
+            className={`h-2.5 w-[3px] rounded-sm ${n <= bars ? "bg-foreground/80" : "bg-foreground/20"}`}
           />
         ))}
       </span>
