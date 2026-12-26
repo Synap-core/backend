@@ -429,6 +429,14 @@ export const CELL_BRIDGE_READ_OPS = {
   // the page's own declaration, space and log, never the outer frame's.
   "cellInstances.get": ["id"],
   "page.read": ["documentId", "op", "params"],
+  // A LIVE source of the viewer (frame contract 62; `source-reads.ts`): the
+  // list of a service that may only be shown live (`mode: "live"`), or with
+  // `parentId` the items of one of its records, and the picture of one listed
+  // item. The page names the service (`provider`) and the `kind`, never a
+  // connection and never an address. A signed-in PERSON only
+  // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
+  "source.live": ["provider", "kind", "parentId", "cursor"],
+  "source.image": ["provider", "kind", "parentId", "id"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -437,6 +445,9 @@ export const CELL_BRIDGE_READ_OPS = {
  * refuses a `page.read` with no `params` (never a read with none).
  */
 export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
+
+/** The longest `cursor` a `source.live` carries: a service writes its own. */
+export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
 
 /** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
 export interface CellInstanceAnswer {
@@ -538,6 +549,21 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
 /** True only for a read a Synap bundle alone may make. */
 export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
   return (CELL_BRIDGE_SYNAP_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
+ * Reads only a signed-in PERSON makes (frame contract 62): what a service
+ * lets the pod SHOW and forbids it to keep or give to an AI. The frame read
+ * door refuses an agent, any key (Hub REST included) and a surface that does
+ * not declare the read; a published page never carries one
+ * (`CELL_BRIDGE_PUBLISHABLE_READ_OPS`); a host keeps no answer of one.
+ */
+export const CELL_BRIDGE_PERSON_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["source.live", "source.image"]);
+
+/** True only for a read a signed-in person alone may make. */
+export function isCellBridgePersonOnlyReadOp(op: unknown): boolean {
+  return (CELL_BRIDGE_PERSON_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
 }
 
 /**
@@ -855,6 +881,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // 60): neither is a set of the space's records.
   "cellInstances.get": "unaffected",
   "page.read": "unaffected",
+  // The viewer's own service, live (frame contract 62): no pod record.
+  "source.live": "unaffected",
+  "source.image": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */
@@ -2994,7 +3023,8 @@ export interface CellBridgeBatchAnswer {
 /**
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
- * Strings are capped at 200 characters (an id, a slug, a cursor). A list
+ * Strings are capped at 200 characters (an id, a slug, a cursor; a
+ * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
  */
@@ -3021,7 +3051,9 @@ export function pickBridgeParams(
       const max =
         op === "page.read" && name === "params"
           ? PAGE_READ_PARAMS_MAX_CHARS
-          : 200;
+          : op === "source.live" && name === "cursor"
+            ? SOURCE_LIVE_CURSOR_MAX_CHARS
+            : 200;
       if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;

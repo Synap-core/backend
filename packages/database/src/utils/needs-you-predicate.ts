@@ -628,7 +628,10 @@ export function needsYouSlotClassSql(
   ).toISOString();
   const session = needsYouSessionClassSql(s, now, clocks);
   return drizzleSql`(CASE
-      WHEN NOT (${owedSlotPredicateIn(col(s, "expected_outputs"))}) THEN NULL
+      -- IS NOT TRUE, never NOT (...): an open slot with no \`owner\` (an agent's
+      -- own deliverable) makes the predicate NULL, and NOT NULL is NULL, so the
+      -- WHEN would fall through to 'needs_you' (the count read 5, the list 1).
+      WHEN (${owedSlotPredicateIn(col(s, "expected_outputs"))}) IS NOT TRUE THEN NULL
       WHEN ${plannedSessionSql(s)} THEN NULL
       -- Parked (A4 check 3, \`isParked\`): owed, in no list.
       WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'

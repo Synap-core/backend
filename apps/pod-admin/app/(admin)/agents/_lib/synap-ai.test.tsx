@@ -635,7 +635,7 @@ describe("/agents/[id]: the four tabs", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     const page = text(html);
     expect(page).toContain("Deploy runbook");
-    expect(page).toContain("When it fits");
+    expect(html).toContain('aria-label="When it fits"');
     expect(page).toContain("Everywhere");
     expect(html).toContain('href="/knowhow/personalities/developer"');
     // The exception is marked, the default is not: Must, never Guidance;

@@ -9,9 +9,11 @@
  * At `/knowhow/rules` since 11 Dec 2026 (`/rules` redirects here; its old
  * `/rules/<id>` addresses still answer Automations' links).
  *
- * Rows: every skill the reader can see (`useAllSkills`, the read Tools uses)
- * that `isRuleSkill` calls a rule, with where it is pushed and its one mark
- * when it has one (Ended, Off, Draft; the date it stops in its second line). A rule that
+ * Rows: `knowhow.overview` (the one Know-how read, `useKnowhowOverview`),
+ * grouped by where the rule applies: Everywhere, each space, Only me. Each
+ * group's header carries how full its per-turn room is; each row its delivery
+ * meter and, only for an exception, one mark. "Needs a look" is drawn above
+ * them only when a rule needs the person, with one action each. A rule that
  * came with an automation (the rule loop, `skills.listRules`' `activates`
  * edge) links to it as its own object, in Engine. Each row opens the rule's
  * own page (`/knowhow/rules/<id>`; a member's, the `/open/skill/<id>`
@@ -22,11 +24,13 @@ import { Button } from "@heroui/react";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo } from "react";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { Suspense, useMemo, type ReactNode } from "react";
+import {
+  resolveActionLabel,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
-import { navHref } from "../../../../lib/console-nav";
-import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { navHref, type NavAudience } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   FilterChip,
@@ -40,25 +44,37 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { useConsoleRole } from "../../components/side-nav-role";
-import { ResourceRowError } from "../../components/resource-row";
+import { ResourceRow, ResourceRowError } from "../../components/resource-row";
+import { SectionCard } from "../../components/section-card";
 import { useFocusRow } from "../../components/use-focus-row";
-import { useAllSkills } from "../../tools/_lib/use-all-skills";
-import { knowhowHref, whereOptions } from "../../../_lib/knowhow/knowhow-model";
+import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
+import {
+  knowhowHref,
+  matchesKnowhowSearch,
+  turnOnHref,
+  whereOptions,
+} from "../../../_lib/knowhow/knowhow-model";
 import {
   KnowhowEmpty,
+  ReachGapLine,
+  RoomBar,
+  RuleIcon,
   RuleLine,
+  SKIP_WORD,
   useWhereLabel,
 } from "../../../_lib/knowhow/knowhow-parts";
+import { RenewRuleButton } from "../../../_lib/knowhow/renew-rule";
+import { useKnowhowOverview } from "../../../_lib/knowhow/use-knowhow-overview";
 import { KnowhowNewButton } from "../_lib/new-menu";
 import { en, fr } from "./_lib/copy";
 import {
-  approvedByIdOf,
   automationsByRule,
-  ruleMatchesSearch,
-  ruleScopeKey,
-  ruleSkillIsOff,
-  rulesOf,
-  type RuleSourceLike,
+  needsLookOf,
+  ruleDaysLeft,
+  ruleGroupsOf,
+  ruleListRowsOf,
+  type NeedsLookWhy,
+  type RuleListRow,
 } from "../../../_lib/knowhow/rules-model";
 
 const CATALOGS = { en, fr };
@@ -79,7 +95,7 @@ function RulesInner() {
   const where = params.get("where");
   const search = useDebouncedQuery();
 
-  const skills = useAllSkills({ includeExpired: true });
+  const overview = useKnowhowOverview();
   // Which rules came with an automation: the `activates` edge, read by the pod.
   const lineage = trpc.skills.listRules.useQuery(
     { limit: 100 },
@@ -90,17 +106,9 @@ function RulesInner() {
     retry: false,
   });
 
-  useEffect(() => {
-    if (skills.error) redirectToLoginIfUnauthorized(skills.error);
-  }, [skills.error]);
-
   const rows = useMemo(
-    () => rulesOf((skills.skills ?? []) as readonly RuleSourceLike[]),
-    [skills.skills]
-  );
-  const approvedById = useMemo(
-    () => approvedByIdOf((skills.skills ?? []) as readonly RuleSourceLike[]),
-    [skills.skills]
+    () => ruleListRowsOf(overview.data?.items ?? []),
+    [overview.data]
   );
   const automations = useMemo(
     () => automationsByRule(lineage.data?.rules ?? []),
@@ -110,13 +118,107 @@ function RulesInner() {
 
   const shown = rows.filter(
     (r) =>
-      (!where || ruleScopeKey(r) === where) &&
-      ruleMatchesSearch(r, search.query)
+      (!where || r.where === where) && matchesKnowhowSearch(r, search.query)
   );
-  useFocusRow({ ready: !skills.isLoading });
+  const look = needsLookOf(shown);
+  useFocusRow({ ready: !overview.isLoading });
 
   // A fresh pod: one invitation, no search or filter over nothing.
-  const none = !skills.isLoading && !skills.isError && rows.length === 0;
+  const none = !overview.isLoading && !overview.isError && rows.length === 0;
+
+  /** The room of a group's lens. "Only me" has none of its own. */
+  const roomOf = (key: string) =>
+    key === "user"
+      ? undefined
+      : overview.data?.lenses.find(
+          (l) => l.workspaceId === (key === "pod" ? null : key)
+        )?.roomUsed;
+
+  const line = (rule: RuleListRow) => (
+    <RuleLine
+      key={rule.id}
+      rule={rule}
+      where={null}
+      href={knowhowHref(role, "rule", rule.id)}
+      skillOff={rule.skillOff}
+      skipped={rule.skipped}
+      delivery={rule.skipped ? null : rule.delivery}
+      renewable={role === "admin"}
+      actions={
+        automations.has(rule.id) ? (
+          <AutomationDoor ids={automations.get(rule.id) ?? []} />
+        ) : undefined
+      }
+    />
+  );
+
+  /** The one card of a list with no group to draw: loading, or nothing. */
+  const blank = (emptyMessage: ReactNode) => (
+    <ListCard
+      title=""
+      loading={overview.isLoading}
+      isError={false}
+      errorMessage={t("list.failed")}
+      rowCount={0}
+      emptyMessage={emptyMessage}
+      skeletonRows={4}
+    >
+      {null}
+    </ListCard>
+  );
+
+  const body = () => {
+    if (none)
+      return blank(
+        <KnowhowEmpty
+          title={t("list.emptyTitle")}
+          hint={t("list.empty")}
+          action={
+            role === "admin" ? <KnowhowNewButton only="rule" /> : undefined
+          }
+        />
+      );
+    if (overview.isLoading || shown.length === 0)
+      return blank(
+        search.query
+          ? t("list.none", { query: search.query })
+          : t("list.noneHere")
+      );
+    return (
+      <div className="flex flex-col gap-4">
+        {look.length > 0 && (
+          <SectionCard title={t("look.title")} count={look.length}>
+            <div className="-mx-2 divide-y divide-foreground/[0.05]">
+              {look.map(({ row, why }) => (
+                <LookRow
+                  key={row.id}
+                  row={row}
+                  why={why}
+                  role={role}
+                  where={label(row.where)}
+                />
+              ))}
+            </div>
+          </SectionCard>
+        )}
+        {ruleGroupsOf(shown, label).map((group) => {
+          const used = roomOf(group.where);
+          return (
+            <SectionCard
+              key={group.where}
+              title={label(group.where)}
+              count={group.rows.length}
+              actions={used === undefined ? undefined : <RoomBar used={used} />}
+            >
+              <div className="-mx-2 divide-y divide-foreground/[0.05]">
+                {group.rows.map(line)}
+              </div>
+            </SectionCard>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <PageShell>
@@ -150,8 +252,11 @@ function RulesInner() {
       {/* A failed read: the shared failed-read line, Retry inside, where the
           list would be. No search or filter over a list that did not load,
           and no count ("0 rules" would be a lie). */}
-      {skills.isError ? (
-        <ResourceRowError message={t("list.failed")} onRetry={skills.refetch} />
+      {overview.isError ? (
+        <ResourceRowError
+          message={t("list.failed")}
+          onRetry={() => void overview.refetch()}
+        />
       ) : (
         <>
           {!none && (
@@ -170,79 +275,80 @@ function RulesInner() {
                   allLabel={t("filter.anywhere")}
                   param="where"
                   value={where}
-                  options={whereOptions(
-                    rows.map((r) => ({ where: ruleScopeKey(r) })),
-                    label
-                  )}
+                  options={whereOptions(rows, label)}
                 />
               }
             />
           )}
 
-          <ListCard
-            title={t("list.title")}
-            count={skills.isLoading ? null : shown.length}
-            loading={skills.isLoading}
-            isError={false}
-            onRetry={skills.refetch}
-            errorMessage={t("list.failed")}
-            rowCount={shown.length}
-            emptyMessage={
-              none ? (
-                <KnowhowEmpty
-                  title={t("list.emptyTitle")}
-                  hint={t("list.empty")}
-                  action={
-                    role === "admin" ? (
-                      <KnowhowNewButton only="rule" />
-                    ) : undefined
-                  }
-                />
-              ) : search.query ? (
-                t("list.none", { query: search.query })
-              ) : (
-                t("list.noneHere")
-              )
-            }
-            skeletonRows={4}
-            footer={
-              <>
-                {skills.capped && (
-                  <p className="px-1 pt-3 text-[12px] text-foreground/65">
-                    {t("list.partial", { count: skills.shown })}
-                  </p>
-                )}
-                {/* The rows still draw; only their automation doors are unknown. */}
-                {lineage.isError && !skills.isLoading && (
-                  <ResourceRowError
-                    message={t("automation.failed")}
-                    onRetry={() => void lineage.refetch()}
-                  />
-                )}
-              </>
-            }
-          >
-            <div className="-mx-2 divide-y divide-foreground/[0.05]">
-              {shown.map((rule) => (
-                <RuleLine
-                  key={rule.id}
-                  rule={rule}
-                  where={label(ruleScopeKey(rule))}
-                  href={knowhowHref(role, "rule", rule.id)}
-                  skillOff={ruleSkillIsOff(rule, approvedById)}
-                  renewable={role === "admin"}
-                  actions={
-                    automations.has(rule.id) ? (
-                      <AutomationDoor ids={automations.get(rule.id) ?? []} />
-                    ) : undefined
-                  }
-                />
-              ))}
-            </div>
-          </ListCard>
+          {body()}
+
+          <ReachGapLine
+            unread={overview.data?.unreadAgents}
+            capped={overview.data?.capped}
+          />
+          {/* The rows still draw; only their automation doors are unknown. */}
+          {lineage.isError && !overview.isLoading && (
+            <ResourceRowError
+              message={t("automation.failed")}
+              onRetry={() => void lineage.refetch()}
+            />
+          )}
         </>
       )}
     </PageShell>
+  );
+}
+
+/** One rule that needs the person: why, and the one action that answers it. */
+function LookRow({
+  row,
+  why,
+  role,
+  where,
+}: {
+  row: RuleListRow;
+  why: NeedsLookWhy;
+  role: NavAudience;
+  where: string;
+}) {
+  const t = useT(CATALOGS);
+  const k = useT(KNOWHOW_CATALOGS);
+  const word =
+    why === "ended"
+      ? k("mark.ended")
+      : why === "ending"
+        ? k("mark.endsIn", { n: ruleDaysLeft(row) ?? 1 })
+        : why === "skill-off"
+          ? k("mark.skillOff")
+          : why === "skipped" && row.skipped
+            ? k(SKIP_WORD[row.skipped])
+            : t("look.automation");
+  const door = (href: string, words: string) => (
+    <Button as={Link} href={href} size="sm" variant="flat" radius="md">
+      {words}
+    </Button>
+  );
+  const action =
+    (why === "ended" || why === "ending") && role === "admin" ? (
+      <RenewRuleButton ruleId={row.id} workspaceId={row.workspaceId} />
+    ) : why === "skill-off" && role === "admin" && row.factSkillId ? (
+      door(turnOnHref(role, row.factSkillId), k("readAndTurnOn"))
+    ) : (
+      door(
+        knowhowHref(role, "rule", row.id),
+        resolveActionLabel("open", "imperative")
+      )
+    );
+  return (
+    <ResourceRow
+      Icon={RuleIcon}
+      primary={row.name}
+      secondary={where}
+      status={{ kind: why === "automation" ? "down" : "stale", label: word }}
+      actions={action}
+      wrap
+    />
   );
 }
 

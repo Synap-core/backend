@@ -277,6 +277,7 @@ beforeEach(async () => {
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
   h.state = {};
   h.toolWorkspace = WS;
+  recordKindLookup.homeSpaces = async () => [];
   h.connections = [{ id: CONN, userId: OWNER }];
   h.findApproved.mockResolvedValue(null);
   h.proposalStatus.mockResolvedValue("approved");
@@ -479,6 +480,110 @@ describe("a declared record's later source change lands, on the real writers", (
       title: "My title",
       properties: { plays: 12 },
     });
+  });
+});
+
+// ── A pod-level kind's record is filed for the space that homes the kind ───────
+
+describe("a pod-level kind: records stay pod-wide and are filed for the kind's home space", () => {
+  const WS2 = randomUUID();
+  const homeOf = async () => {
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Radio', $2)`,
+      [WS2, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`,
+      [WS2, OWNER]
+    );
+  });
+
+  beforeEach(() => {
+    // No tool space and no chosen space: the kind is looked up pod-wide.
+    h.toolWorkspace = null;
+    recordKindLookup.homeSpaces = async () => [WS];
+  });
+
+  it("one declaring space: a steady run files the new record for it, workspace_id stays null", async () => {
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("one declaring space: the approved first import files it for the space too", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("two declaring spaces: no home, on both paths, and nothing fails", async () => {
+    recordKindLookup.homeSpaces = async () => [WS, WS2];
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await h.client!.exec(`delete from "entity_external_links"`);
+    await h.client!.exec(`delete from "entities"`);
+    h.state = {};
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a record that already exists keeps the home it has (or none)", async () => {
+    // Made with no home, then the kind gains one: the next run leaves it.
+    recordKindLookup.homeSpaces = async () => [];
+    h.items = [track()];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBeNull();
+    recordKindLookup.homeSpaces = async () => [WS];
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (remaster)" })];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    // And a person's filing elsewhere is never overwritten.
+    await q(`update entities set home_workspace_id = $1 where type = 'track'`, [
+      WS2,
+    ]);
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (v3)" })];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBe(WS2);
+  });
+
+  it("the rule people gave under no space still applies: the run asks it with a null space and lands without asking", async () => {
+    h.decision.mockClear();
+    h.items = [track()];
+    await steadyRun();
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: null })
+    );
+    expect(await q(`select id from proposals`)).toHaveLength(0);
+    expect((await homeOf()).home_workspace_id).toBe(WS);
   });
 });
 

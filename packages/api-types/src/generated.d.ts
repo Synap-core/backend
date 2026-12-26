@@ -7486,7 +7486,8 @@ declare const REVIEW_GROUP_BYS: readonly [
 	"package",
 	"work",
 	"agent",
-	"time"
+	"time",
+	"project"
 ];
 export type ReviewGroupBy = (typeof REVIEW_GROUP_BYS)[number];
 declare const REVIEW_LAYOUTS: readonly [
@@ -9552,6 +9553,18 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "sessions.room": readonly [
 		"channelId"
+	];
+	readonly "source.image": readonly [
+		"provider",
+		"kind",
+		"parentId",
+		"id"
+	];
+	readonly "source.live": readonly [
+		"provider",
+		"kind",
+		"parentId",
+		"cursor"
 	];
 	readonly "space.health": readonly [
 	];
@@ -21156,6 +21169,24 @@ declare const OperationalEventTypes: {
 		readonly type: "app.request.completed";
 		readonly waitable: false;
 	};
+	readonly AUTOMATION_RUN_SUBJECT_REFUSED: {
+		readonly class: "fact";
+		readonly description: "An automation's run started nothing: the record it was about cannot be used in its space.";
+		readonly domain: "Automations";
+		readonly label: "Run not started for its record";
+		readonly payload: import("zod").ZodObject<{
+			automationId: import("zod").ZodString;
+			reason: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the automation's run";
+			readonly type: "automation_run";
+		};
+		readonly type: "automation_run.subject_refused.completed";
+		readonly waitable: true;
+	};
 	readonly CAPABILITY_GRANT_REVOKED: {
 		readonly class: "fact";
 		readonly description: "A grant on a capability was revoked.";
@@ -25632,6 +25663,13 @@ export interface Context {
 	 */
 	freshAttention?: true;
 }
+/** A value the capture sent that the record does not hold. */
+export interface RefusedProperty {
+	key: string;
+	/** Word for word as it was sent. */
+	value: unknown;
+	why: string;
+}
 export interface PersistedCaptureResult {
 	messageId: string;
 	channelId: string;
@@ -25940,9 +25978,11 @@ export interface MaterializeEntityResult {
 	degradedFrom?: string;
 	/**
 	 * Set by callers that SALVAGE a validation failure by retrying the same
-	 * profile with properties dropped. Additive; absent on the happy path.
+	 * profile without the refused properties. Additive; absent on the happy path.
 	 */
 	propertiesDropped?: true;
+	/** Which ones, as they were sent, and why (`refused-properties.ts`). */
+	refusedProperties?: RefusedProperty[];
 	/**
 	 * Set when this op carried long-form `content` (a note body) that was NOT
 	 * applied because the create resolved to an EXISTING entity via strong-signal
@@ -37690,7 +37730,7 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
+declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 	z.ZodObject<{
 		blockRef: z.ZodOptional<z.ZodObject<{
 			kind: z.ZodLiteral<"heading">;
@@ -37743,18 +37783,58 @@ declare const ObjectCommentAnchorSchema: z.ZodDiscriminatedUnion<[
 				}>;
 			}, z.core.$strict>
 		], "surface">>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		kind: z.ZodLiteral<"session">;
+		screen: z.ZodObject<{
+			build: z.ZodDiscriminatedUnion<[
+				z.ZodObject<{
+					setSha256: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"local-pack">;
+					version: z.ZodOptional<z.ZodString>;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					sha: z.ZodOptional<z.ZodString>;
+					source: z.ZodLiteral<"preview">;
+					tag: z.ZodString;
+				}, z.core.$strict>
+			], "source">;
+			route: z.ZodString;
+			selection: z.ZodOptional<z.ZodObject<{
+				text: z.ZodString;
+			}, z.core.$strict>>;
+			shown: z.ZodUnion<readonly [
+				z.ZodObject<{
+					kind: z.ZodLiteral<"page">;
+				}, z.core.$strict>,
+				z.ZodObject<{
+					id: z.ZodString;
+					kind: z.ZodString;
+				}, z.core.$strict>
+			]>;
+			viewport: z.ZodObject<{
+				h: z.ZodNumber;
+				w: z.ZodNumber;
+			}, z.core.$strict>;
+		}, z.core.$strict>;
+		sessionId: z.ZodString;
 	}, z.core.$strict>
 ], "kind">;
-export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
+export type CommentDoorAnchor = z.infer<typeof CommentDoorAnchorSchema>;
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
 }
+/** What a thread is about: an object (its room), or a work session (its room). */
+export type CommentTarget = ObjectRef | {
+	id: string;
+	type: "session";
+};
 export interface PostCommentResult {
 	messageId: string;
 	rootId: string;
 	channelId: string;
-	object: ObjectRef;
+	object: CommentTarget;
 	ackState: "applied" | "duplicate-ignored";
 }
 export interface CommentReply {
@@ -37766,7 +37846,7 @@ export interface CommentReply {
 	timestamp: Date;
 }
 export interface CommentThread extends CommentReply {
-	anchor: ObjectCommentAnchor;
+	anchor: CommentDoorAnchor;
 	/** May the VIEWER resolve / re-open it (the same rule the door enforces)? */
 	canResolve: boolean;
 	resolvedAt: Date | null;
@@ -37775,7 +37855,8 @@ export interface CommentThread extends CommentReply {
 	replies: CommentReply[];
 }
 export interface ObjectCommentsListing {
-	/** The object room, or null when nobody has spoken about the object yet. */
+	/** The room, or null when nobody has spoken about the object yet (a
+	 *  session with no room yet). */
 	channelId: string | null;
 	counts: {
 		open: number;
@@ -39354,10 +39435,19 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/**
+		 * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+		 * merged into another record of the run, or folded into its note and
+		 * listed. Present when the caller passed `drawn`.
+		 */
+		drawn?: number;
 		/** Records that only repeated an older copy of their note: not made. */
 		drawnBeforeFolded?: number;
 		/** Records an earlier import drew from a note: linked, not made again. */
 		drawnBeforeLinked?: number;
+		drawnFolded?: number;
+		drawnMade?: number;
+		drawnMerged?: number;
 		/** Links the pod already holds: not filed again. */
 		existingEdgesSkipped?: number;
 		/** Records drawn out of notes (not a file's own note). */
@@ -39425,6 +39515,8 @@ export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" 
 export interface ProviderSyncKind {
 	kind: string;
 	profileSlugs: string[];
+	/** `live`: the person reads it on demand and the pod keeps nothing of it. */
+	mode?: "live";
 }
 declare const IMPORT_SOURCE: "connector_sync";
 export type SyncConnectionToImportResult = {
@@ -39910,6 +40002,13 @@ export interface KindIntake {
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
 	suggestedError?: string;
+}
+export interface LiveItem {
+	id: string;
+	title: string;
+	url: string | null;
+	image: string | null;
+	fields: Record<string, string | number | boolean>;
 }
 /** The failure a connection row shows: its remedy and that remedy's one action. */
 export interface ConnectionRowFailure {
@@ -52217,7 +52316,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -52282,7 +52382,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -52347,7 +52448,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityId: string;
 					linked: boolean;
 					profileSlug: string;
-					propertiesDropped?: true | undefined;
+					propertiesDropped?: true;
+					refusedProperties?: RefusedProperty[];
 					tempId: string;
 				}[];
 				facetsFailed?: {
@@ -53052,15 +53154,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				mode: "ai" | "fallback";
 				profileSlug: string;
+				propertiesDropped?: true;
+				refusedProperties?: RefusedProperty[];
 				success: boolean;
 				title: string;
 			} | {
-				deduplicated?: undefined;
 				degradedFrom?: string | undefined;
 				entityId: string;
 				mode: "ai" | "fallback";
 				profileSlug: string;
-				propertiesDropped?: true | undefined;
+				propertiesDropped?: true;
+				refusedProperties?: RefusedProperty[];
 				success: boolean;
 				title: string;
 			};
@@ -55247,6 +55351,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						surface: "story";
 						viewport: "desktop" | "phone" | "tablet";
 					} | undefined;
+				} | {
+					kind: "session";
+					screen: {
+						build: {
+							setSha256?: string | undefined;
+							source: "local-pack";
+							version?: string | undefined;
+						} | {
+							sha?: string | undefined;
+							source: "preview";
+							tag: string;
+						};
+						route: string;
+						selection?: {
+							text: string;
+						} | undefined;
+						shown: {
+							kind: "page";
+						} | {
+							id: string;
+							kind: string;
+						};
+						viewport: {
+							h: number;
+							w: number;
+						};
+					};
+					sessionId: string;
 				};
 				clientRequestId?: string | undefined;
 				content: string;
@@ -55258,7 +55390,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "session";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
@@ -55643,6 +55775,38 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				provider: string;
 			};
 		}>;
+		liveRecords: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+				cursor?: string | undefined;
+				kind: string;
+				parentId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				failure?: undefined;
+				items: LiveItem[];
+				nextCursor: string | null;
+				status: "ok";
+			} | {
+				failure: {
+					enableProposalId?: string | undefined;
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "space_choice" | "target_missing" | "transient" | "unknown" | "validation";
+					next?: {
+						hint: string;
+						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
+						url?: string | undefined;
+					} | undefined;
+					remedy?: "choose_space" | "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
+					resolved?: true | undefined;
+					retryAt?: string | undefined;
+					setupUrl?: string | undefined;
+				};
+				items?: undefined;
+				nextCursor?: undefined;
+				status: "failed";
+			};
+		}>;
 		migrateNangoToVault: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -56018,6 +56182,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
+				mode?: "live" | undefined;
 				openableProfileSlugs: string[];
 				paused?: boolean | undefined;
 				phase?: "failed" | "fetching" | "mapping" | "not_connected" | "review_ready" | "synced" | undefined;
@@ -72968,7 +73133,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						y: number;
 					}> | undefined;
 					review?: {
-						groupBy: "agent" | "package" | "time" | "work";
+						groupBy: "agent" | "package" | "project" | "time" | "work";
 						layouts?: {
 							access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -73022,7 +73187,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateReview: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				groupBy: "agent" | "package" | "time" | "work";
+				groupBy: "agent" | "package" | "project" | "time" | "work";
 				layouts?: {
 					access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -73038,7 +73203,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				review: {
-					groupBy: "agent" | "package" | "time" | "work";
+					groupBy: "agent" | "package" | "project" | "time" | "work";
 					layouts?: {
 						access?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;

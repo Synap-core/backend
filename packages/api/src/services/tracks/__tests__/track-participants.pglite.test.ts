@@ -192,6 +192,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "owner-1";
 const JUDGE = "judge-1";
@@ -342,6 +343,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The column default the pod has (a new notification is `unread`): the
   // settles compare `status <> 'actioned'`, which a NULL never satisfies.
   await h.client!.exec(

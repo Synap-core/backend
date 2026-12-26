@@ -21,6 +21,7 @@ import {
   type StoredProposalData,
   type CompositeProposalData,
 } from "@synap-core/types/proposals";
+import { leaveUnreadableRequestsUnnamed } from "../../services/proposals/record-gate.js";
 
 export interface ProposalPromptContext {
   id: string;
@@ -38,15 +39,23 @@ export interface RenderProposalOptions {
    * every other read of a run's arguments applies).
    */
   includeChangedValues?: boolean;
+  /** The person the AI answers: it is told no more than they may read. */
+  readerUserId?: string;
 }
 
 export async function renderProposalForPrompt(
   proposalId: string,
   options: RenderProposalOptions = {}
 ): Promise<ProposalPromptContext | null> {
-  const row = await db.query.proposals.findFirst({
+  const stored = await db.query.proposals.findFirst({
     where: eq(proposals.id, proposalId),
   });
+  if (!stored) return null;
+  const [row] = options.readerUserId
+    ? await leaveUnreadableRequestsUnnamed([stored], {
+        userId: options.readerUserId,
+      })
+    : [stored];
   if (!row) return null;
   const raw = row.data as StoredProposalData | null | undefined;
   const summary =

@@ -30,6 +30,7 @@ const check = (name: string, conclusion = "success", id = 1) => ({
   name,
   status: "completed",
   conclusion,
+  app: { slug: "github-actions", id: 15368 },
 });
 const green = () => REQUIRED_CHECKS.map((n: string) => check(n));
 const queueRun = (over: object = {}) => ({
@@ -95,6 +96,46 @@ describe("queue-verdict: the pure rules", () => {
     expect(
       queueRunProblem(
         { ...ok, checks: [...green(), check("Full suite", "failure", 9)] },
+        SHA,
+        REQUIRED_CHECKS
+      )
+    ).toContain("Full suite: failure");
+  });
+
+  it("only GitHub Actions' own check runs count: another app's green is missing", () => {
+    const ok = { ...queueRun(), checks: green() };
+    const forged = (n: string) => ({
+      ...check(n),
+      id: 999,
+      app: { slug: "other-app", id: 1 },
+    });
+    // Actions' run still wins beside a forged one; mixed stays valid.
+    expect(
+      queueRunProblem(
+        { ...ok, checks: [...green(), forged("Full suite")] },
+        SHA,
+        REQUIRED_CHECKS
+      )
+    ).toBeNull();
+    // Only a forged success for a name: treated as missing.
+    expect(
+      queueRunProblem(
+        { ...ok, checks: [...green().slice(1), forged("Release gate")] },
+        SHA,
+        REQUIRED_CHECKS
+      )
+    ).toContain("Release gate: missing");
+    // A forged green cannot hide the Actions run's newer red.
+    expect(
+      queueRunProblem(
+        {
+          ...ok,
+          checks: [
+            ...green(),
+            check("Full suite", "failure", 5),
+            forged("Full suite"),
+          ],
+        },
         SHA,
         REQUIRED_CHECKS
       )

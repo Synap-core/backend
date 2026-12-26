@@ -7,7 +7,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReviewLayout } from "@synap-core/types/proposals/review-package";
-import { defaultReviewLayout } from "@synap-core/types/proposals/review-package";
+import {
+  defaultReviewLayout,
+  type ReviewGroupBy,
+} from "@synap-core/types/proposals/review-package";
 import { ReviewGroups, type ReviewGroupActions } from "./review-groups";
 import {
   reviewRows,
@@ -94,13 +97,14 @@ const actions: ReviewGroupActions = {
   ),
   open: () => {},
   keep: () => {},
+  confirmKeep: () => {},
   busy: false,
   renderInline: (row) => <div data-test-inline={row.key} />,
   alwaysForAgent: () => {},
 };
 
 function render(
-  groupBy: "package" | "work" | "agent" | "time",
+  groupBy: ReviewGroupBy,
   layoutOf: (
     pkg: Parameters<typeof defaultReviewLayout>[0]
   ) => ReviewLayout = defaultReviewLayout

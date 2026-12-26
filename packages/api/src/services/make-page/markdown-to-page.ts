@@ -29,16 +29,7 @@
  */
 
 import { flattenInlineMarkers, parseMarkdown } from "@synap-core/markdown-core";
-
-export const PAGE_LOOKS = ["page", "slides", "report"] as const;
-export type PageLook = (typeof PAGE_LOOKS)[number];
-
-export function isPageLook(value: unknown): value is PageLook {
-  return (
-    typeof value === "string" &&
-    (PAGE_LOOKS as readonly string[]).includes(value)
-  );
-}
+import type { PageLook } from "@synap-core/types/documents";
 
 export interface RenderPageInput {
   /** The document's title: the page's name, and its h1 when the body has none. */

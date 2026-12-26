@@ -68,16 +68,14 @@ describe("a drawn record carries no alias or unstated form field", () => {
     });
     expect(v.keep).toBe(true);
     expect(v.properties).toEqual({ ek_claim: CLAIM });
-    expect([...v.inventedFields].sort()).toEqual([
-      "knowledgeForm",
-      "statement",
-    ]);
+    expect(v.inventedFields).toEqual(["knowledgeForm"]);
+    expect(v.repeatedFields).toEqual(["statement"]);
   });
 
   it("drops a field that only repeats the title", () => {
     const v = review({ ek_claim: CLAIM, headline: `${TITLE}.` });
     expect(v.properties).toEqual({ ek_claim: CLAIM });
-    expect(v.inventedFields).toEqual(["headline"]);
+    expect(v.repeatedFields).toEqual(["headline"]);
   });
 
   it("keeps a declared claim equal to the title, and a field of its own", () => {

@@ -98,6 +98,13 @@ describe("approval links and the console origin check", () => {
     expect(isPodAdminOrigin("https://shop.alice.pod.synap.live", req)).toBe(
       false
     );
+    // A UI lab's preview slots run unreleased pod-admin builds: they may read,
+    // never approve a key or an OAuth consent.
+    for (const n of [1, 2, 3]) {
+      expect(
+        isPodAdminOrigin(`https://preview-${n}.alice.pod.synap.live`, req)
+      ).toBe(false);
+    }
   });
 
   it("a flat pod's approval link names its own console", () => {

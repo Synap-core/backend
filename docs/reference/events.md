@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 195 event types its doors emit or log. 101 reach reactions and webhooks, 95 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 194 event types its doors emit or log. 102 reach reactions and webhooks, 96 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -193,6 +193,12 @@ The pod's fact catalog: the 195 event types its doors emit or log. 101 reach rea
 | `capability_grant.revoke.completed` | Capability grant revoked | A grant on a capability was revoked.                | `capability_grant`: the granted object | log                 | no       |                                          |
 | `accessLogs.create`                 | Hub access logged        | A satellite read or wrote through the Hub Protocol. | `accessLogs`: the hub request          | log                 | no       |                                          |
 
+### Automations
+
+| Event type                                 | Name                           | Description                                                                               | Subject                                | Reach   | Waitable | Filter keys              |
+| ------------------------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------- | ------- | -------- | ------------------------ |
+| `automation_run.subject_refused.completed` | Run not started for its record | An automation's run started nothing: the record it was about cannot be used in its space. | `automation_run`: the automation's run | fan-out | yes      | `automationId`, `reason` |
+
 ### Webhooks
 
 | Event type                            | Name             | Description                                                                                             | Subject                                                               | Reach   | Waitable | Filter keys |
@@ -277,17 +283,15 @@ The pod's fact catalog: the 195 event types its doors emit or log. 101 reach rea
 
 ### Agents
 
-| Event type                     | Name                | Description                                                                                            | Subject                      | Reach | Waitable | Filter keys                                                  |
-| ------------------------------ | ------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- | ----- | -------- | ------------------------------------------------------------ |
-| `standing.send.recorded`       | Standing rules sent | An agent's standing rules were sent to it, each with its revision. No list, search or sync returns it. | `standing`: the agent's user | log   | no       | `agentUserId`, `channel`, `sessionId`, `version`             |
-| `skill.load.recorded`          | Skill loaded        | A skill was loaded through synap_load_skill, at one revision. No list, search or sync returns it.      | `skill`: the skill           | log   | no       | `agentUserId`, `channel`, `revision`, `sessionId`, `skillId` |
-| `agentRun.create.completed`    | Agent run recorded  | An agent run's cost and outcome were recorded.                                                         | `agentRun`: the agent run    | log   | no       |                                                              |
-| `user.create.completed`        | Agent add queued    | Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).   | `user`: the agent's user     | log   | no       |                                                              |
-| `agent_duty.create.completed`  | Agent duty created  | An agent was given a duty.                                                                             | `agent_duty`: the duty       | log   | no       |                                                              |
-| `agent_user.create.completed`  | Agent created       | An agent was created.                                                                                  | `agent_user`: the agent      | log   | no       |                                                              |
-| `agent_user.approve.completed` | Agent approved      | A person approved an agent.                                                                            | `agent_user`: the agent      | log   | no       |                                                              |
-| `agent_user.update.completed`  | Agent updated       | An agent's settings changed.                                                                           | `agent_user`: the agent      | log   | no       |                                                              |
-| `agent_user.delete.completed`  | Agent deleted       | An agent was deleted.                                                                                  | `agent_user`: the agent      | log   | no       |                                                              |
+| Event type                     | Name               | Description                                                                                          | Subject                   | Reach | Waitable | Filter keys |
+| ------------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------- | ----- | -------- | ----------- |
+| `agentRun.create.completed`    | Agent run recorded | An agent run's cost and outcome were recorded.                                                       | `agentRun`: the agent run | log   | no       |             |
+| `user.create.completed`        | Agent add queued   | Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued). | `user`: the agent's user  | log   | no       |             |
+| `agent_duty.create.completed`  | Agent duty created | An agent was given a duty.                                                                           | `agent_duty`: the duty    | log   | no       |             |
+| `agent_user.create.completed`  | Agent created      | An agent was created.                                                                                | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.approve.completed` | Agent approved     | A person approved an agent.                                                                          | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.update.completed`  | Agent updated      | An agent's settings changed.                                                                         | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.delete.completed`  | Agent deleted      | An agent was deleted.                                                                                | `agent_user`: the agent   | log   | no       |             |
 
 ### Members
 
@@ -397,7 +401,7 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects (record changes): `entity`, `document`, `workspace`, `view`, `relation`, `link`, `tag`, `project`, `proposal`, `message`, `user`, `role`, `apiKey`, `skill`, `agent`, `agentRun`, `chatThread`, `template`, `inboxItem`, `sharing`, `workspaceMember`, `projectMember`
 - Actions: `create`, `update`, `delete`, `archive`, `restore`
 - Phases: `requested`, `validated`, `completed`, `denied`
-- Subjects whose action is a domain verb: `access_request`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
+- Subjects whose action is a domain verb: `access_request`, `automation_run`, `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
 - Observation namespaces: `dev`, `ci`

@@ -156,6 +156,37 @@ describe("run content has one door", () => {
   });
 });
 
+describe("a playbook run's own texts", () => {
+  /** Reads them for who already reads the run's session, or for the pod itself. */
+  const BEHIND_ITS_SESSION: Record<string, string> = {
+    "packages/api/src/services/access-requests/rerun-blocked.ts":
+      "matches the refusal's lead; returns no text",
+    "packages/api/src/services/focus-sessions/session-holder.ts":
+      "who holds a session, for its reader",
+    "packages/api/src/services/status/status-work.ts":
+      "the sessions its reader was already given",
+    "packages/jobs/src/utils/automation-parent-settle.ts":
+      "a child's failure on the parent automation's run, which is run content",
+  };
+  const TEXTS = /\bplaybookRuns\.(?:summary|error)\b/;
+  const readers = files
+    .map((f) => f.path)
+    .filter(
+      (p) =>
+        p !== "packages/api/src/services/runs/playbook-run-texts.ts" &&
+        TEXTS.test(stripComments(source(p), "ts"))
+    );
+
+  it("are read through playbookRunTexts, or behind the run's session", () => {
+    expect(readers.sort()).toEqual(Object.keys(BEHIND_ITS_SESSION).sort());
+    for (const list of [
+      "packages/api/src/services/runs/index.ts",
+      "packages/api/src/services/activity/list-activity.ts",
+    ])
+      expect(source(list)).toContain("playbookRunTexts(");
+  });
+});
+
 describe("every kind says what it can touch", () => {
   const cases = (path: string, indent: number) =>
     [
