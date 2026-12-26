@@ -105,7 +105,7 @@ const stats = {
   entityCount: 3,
   relationCount: 2,
   duplicatesMerged: 0,
-  linkedToExisting: 2,
+  linkedToExisting: 3,
   documentCount: 0,
   degradedToNote: 0,
   degradedByProfile: {},
@@ -138,23 +138,11 @@ async function preview(
     structureMeta: null,
     recordSourceFileByRef: new Map(),
   }));
-  h.matchedEdges.mockReset().mockResolvedValue({
-    edges,
-    // The pod's `references` edge also reads as "drawn before" from the note.
-    drawnBefore: new Map([
-      [
-        MODEL,
-        [
-          {
-            id: BOSON,
-            kind: "note",
-            title: "The higgs boson",
-            properties: {},
-          },
-        ],
-      ],
-    ]),
-  });
+  // Nothing was drawn from the note before: the other record is a file's own
+  // note (it has a `sourcePath`), which the pod read never lists as drawn.
+  h.matchedEdges
+    .mockReset()
+    .mockResolvedValue({ edges, drawnBefore: new Map() });
   const out = await new ImportOrchestrator({
     workspaceId: WS,
     userId: "user-1",
@@ -191,10 +179,9 @@ describe.each(["analyze", "analyzeLarge"] as const)(
         [
           create("src0", "The standard model", { existingEntityId: MODEL }),
           create("src1", "The higgs boson", { existingEntityId: BOSON }),
-          create("e0", "The higgs boson", {
-            profileSlug: "knowledge",
-            content: "It gives an element its mass.",
-          }),
+          // The record drawn from the heading's section, linked by name to
+          // the other file's note.
+          create("e0", "The higgs boson", { existingEntityId: BOSON }),
           relation("derived_from", "e0", "src0"),
           relation("references", "src0", "src1"),
         ],
