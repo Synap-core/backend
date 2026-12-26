@@ -108,8 +108,7 @@ async function fetchPicture(url: string) {
     maxBytes: SOURCE_IMAGE_MAX_BYTES * 100,
     timeoutMs: IMAGE_TIMEOUT_MS,
     accept: "image/*",
-    fetch: (u, init, hops) =>
-      safePublicFetch(u, init, hops, { httpsOnly: false }),
+    fetch: (u, init) => fetch(u, init),
   });
   if (!got.ok) throw new PictureFailed(got.reason);
   const mimeType = sniffImageType(got.bytes);
