@@ -163,7 +163,7 @@ async function jobFor(
     const [bound] = await db
       .select({ id: links.id })
       .from(links)
-      .innerJoin(entities, eq(entities.id, links.toId))
+      .innerJoin(entities, eq(links.toId, drizzleSql`${entities.id}::text`))
       .where(
         and(
           eq(links.fromType, "project"),
