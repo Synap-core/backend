@@ -634,6 +634,7 @@ describe("Done when", () => {
     it("the French catalog has every key, the same arguments, no extra; the key list is pinned", () => {
       expect(catalogProblems(goalCopy)).toEqual([]);
       expect(Object.keys(goalCopy.en)).toEqual([
+        "goal.criterion.notYet",
         "goal.criterion.servedBy.nobody",
         "goal.criterion.servedBy.more",
         "goal.criterion.claim.otherCheck",
