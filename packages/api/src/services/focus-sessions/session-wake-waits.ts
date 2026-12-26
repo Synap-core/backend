@@ -126,7 +126,7 @@ export const ANSWER_WAKE_LAPSE_MS = 30 * DAY_MS;
  * How long the answer door's claim of a waiting answer Wait holds: longer
  * than the door's own wake (an IS turn queued, or a binding's send).
  */
-export const ANSWER_TAKE_LEASE_S = 120;
+const ANSWER_TAKE_LEASE_S = 120;
 
 /**
  * The run verdicts a lead is woken for: every verdict (`RUN_VERDICTS`) but

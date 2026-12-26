@@ -22,6 +22,8 @@ vi.mock("../../../../../lib/trpc", () => {
         if (typeof key !== "string" || key === "then") return undefined;
         if (key === "_def") return () => ({ path: path.split(".") });
         if (key === "useUtils") return () => node("utils");
+        if (key === "useMutation")
+          return () => ({ isPending: false, isError: false, mutate() {} });
         if (key === "useQuery")
           return (input: unknown) => {
             if (path === "connectors.intakeOffers") h.asked.push(input);

@@ -46,7 +46,10 @@ import {
   isProposalUndecided,
   type ProposalStatusValue,
 } from "@synap-core/types/proposals/attention";
-import type { ProviderConnectView } from "../../../../_lib/connect/provider-connect-model";
+import {
+  isCodeHostProvider,
+  type ProviderConnectView,
+} from "../../../../_lib/connect/provider-connect-model";
 import {
   readLandingParams,
   type LandingAsk,
@@ -160,6 +163,7 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
             step: "service",
             service: offer.providerId,
             intent: intake,
+            add: true,
           }),
         };
       }
@@ -240,6 +244,29 @@ export function sameServiceFamily(a: string, b: string): boolean {
   const fa = resolveServiceFamily(a);
   const fb = resolveServiceFamily(b);
   return fa !== null && fa === fb;
+}
+
+/**
+ * The provider the connect step opens for the service the address names. A
+ * family key that is not itself a provider (`google`) opens the one provider of
+ * that family; null = several or none, so the grid shows the family's tools.
+ * Anything else is left as named, as is every name while the providers are
+ * unread (`null`) and a code host (not a broker provider).
+ */
+export function connectTargetOf(
+  service: string,
+  providerIds: readonly string[] | null
+): string | null {
+  if (
+    !providerIds ||
+    isCodeHostProvider(service) ||
+    providerIds.includes(service) ||
+    resolveServiceFamily(service) !== service
+  ) {
+    return service;
+  }
+  const family = providerIds.filter((id) => sameServiceFamily(service, id));
+  return family.length === 1 ? family[0]! : null;
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
@@ -482,6 +509,8 @@ export interface FlowState {
    * the service whose tools it shows (`?service=`).
    */
   service: string | null;
+  /** `add=1`: add ANOTHER account of a service that is already connected. */
+  add?: boolean;
 }
 
 /** Steps written as `?step=`; the grid is the bare address. */
@@ -536,7 +565,8 @@ export function readFlow(
   // `follow` names a service that posts its events (GitHub), nothing else.
   if (raw === "follow" && !followServiceOf(service)) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
-    return service ? { step: raw, intent, service } : grid;
+    const add = params.get("add") === "1" ? { add: true } : {};
+    return service ? { step: raw, intent, service, ...add } : grid;
   }
   return { step: raw, intent, service: null };
 }
@@ -545,6 +575,7 @@ export function flowHref(flow: {
   step: FlowStep;
   intent?: string | null;
   service?: string | null;
+  add?: boolean;
 }): string {
   const q = new URLSearchParams();
   if (flow.intent) q.set("intent", flow.intent);
@@ -555,6 +586,7 @@ export function flowHref(flow: {
   ) {
     q.set("service", flow.service);
   }
+  if (flow.add) q.set("add", "1");
   const s = q.toString();
   return s ? `/sources/add?${s}` : "/sources/add";
 }
@@ -573,6 +605,8 @@ export interface ConnectParams {
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
+  /** `replaces`: a reconnect, of this broker connection alone. */
+  replaces?: string;
 }
 
 export function readConnectParams(params: {
@@ -583,16 +617,25 @@ export function readConnectParams(params: {
     source[k] = params.get(k) ?? undefined;
   }
   const p = readLandingParams(source);
-  return { ask: p.ask, proposalId: p.proposalId, returnTo: p.returnTo };
+  const replaces = params.get("replaces")?.trim();
+  return {
+    ask: p.ask,
+    proposalId: p.proposalId,
+    returnTo: p.returnTo,
+    ...(replaces ? { replaces } : {}),
+  };
 }
 
 /** Where the connect step goes once the account is connected. */
 export function afterConnectHref(
-  flow: { intent: string | null },
+  flow: { intent: string | null; add?: boolean },
   service: string,
   returnTo: string | null
 ): string {
-  return returnTo ?? flowHref({ step: "done", service, intent: flow.intent });
+  return (
+    returnTo ??
+    flowHref({ step: "done", service, intent: flow.intent, add: flow.add })
+  );
 }
 
 /** The install proposal as the connect step reads it. */

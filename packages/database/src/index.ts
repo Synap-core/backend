@@ -826,7 +826,7 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
-// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// A cron automation's slot is a Wait: armed by the doors that move
 // its schedule, fired by @synap/jobs' `run_flow` effect.
 export {
   SCHEDULE_WAIT_ORIGIN,
