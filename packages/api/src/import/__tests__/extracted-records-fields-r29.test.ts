@@ -133,6 +133,14 @@ If not shared, we can:
     expect(statedReason(PASSAGE, sourceText(note))).toBeUndefined();
   });
 
+  it("never takes a time word or a noun as the reason", () => {
+    const note = `The car is parked since the last meeting. It stays there
+
+${PASSAGE}
+`;
+    expect(statedReason(PASSAGE, sourceText(note))).toBeUndefined();
+  });
+
   it("never reads a heading as the reason", () => {
     const note = `## Because of the files
 

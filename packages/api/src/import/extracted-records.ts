@@ -2027,10 +2027,11 @@ const REASON =
 
 /**
  * A sentence that states the reason of what is decided, by an explicit cue
- * (English and French); a looser verb is not one.
+ * (English and French); a looser verb is not one. "since" (a time word) and
+ * "car" (an English noun) are left out: a wrong reason is worse than none.
  */
 const STATED_REASON =
-  /(?<!\p{L})(?:the problem is|le probl[èe]me|because|so that|since|afin (?:de|d'|que|qu')|parce qu|car|pour que)(?!\p{L})/iu;
+  /(?<!\p{L})(?:the problem is|le probl[èe]me|because|so that|afin (?:de|d'|que|qu')|parce qu|pour que)(?!\p{L})/iu;
 
 /**
  * The reason the note itself states next to a decision's passage: the nearest
