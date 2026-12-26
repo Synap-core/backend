@@ -82,7 +82,10 @@ beforeEach(() => {
   h.enqueue.mockResolvedValue(undefined);
   h.reconcile.mockResolvedValue({ ok: true, capabilities: 1, superseded: [] });
   h.refreshScopes.mockResolvedValue({ status: "stored", scopes: ["repo"] });
-  h.refreshLabel.mockResolvedValue({ status: "stored", label: "me@example.test" });
+  h.refreshLabel.mockResolvedValue({
+    status: "stored",
+    label: "me@example.test",
+  });
 });
 
 describe("POST /sync-trigger", () => {
