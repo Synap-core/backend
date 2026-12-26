@@ -151,7 +151,7 @@ export async function roleAnswerOf(
   ].filter((role) => role && !role.endsWith(":owner")) as string[];
   // A word nobody knows is no right.
   if (!roles.every((role) => ANSWERING_ROLES.includes(role as AnsweringRole)))
-    return { answer: "never", from: "default" };
+    return { answer: "never", from: "default", own: null };
   const said =
     roles.length > 0
       ? await answerOf(
@@ -162,6 +162,8 @@ export async function roleAnswerOf(
       : null;
   return (
     said ??
-    (held.space === "owner" ? { answer: "goes_ahead", from: "default" } : null)
+    (held.space === "owner"
+      ? { answer: "goes_ahead", from: "default", own: null }
+      : null)
   );
 }

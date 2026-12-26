@@ -46,7 +46,10 @@ describe("the defaults", () => {
       "space:editor": WRITES,
       "space:viewer": each("asks_first"),
     });
-    expect(QUESTIONS.size).toBe(55);
+    // The other questions pin theirs beside the code that asks them.
+    expect([...QUESTIONS.keys()].filter((q) => q.includes("/"))).toHaveLength(
+      55
+    );
   });
 
   it("are answers of their question, which run from strict to loose", () => {
@@ -227,7 +230,29 @@ describe("which answer holds, for somebody with a pod role and a seat", () => {
         { question: SEAT, pod: seat[0], space: seat[1] },
         { question: POD, pod: podRole[0], space: podRole[1] },
       ])
-    ).toEqual({ answer, from });
+    ).toMatchObject({ answer, from });
+  });
+
+  it("the space's own answer is told beside the one that holds", () => {
+    const own = (pod: Row, space: Row) =>
+      resolveAnswers([{ question: SEAT, pod, space }]);
+    // The same word from both: the lock holds it, and the space said it too.
+    expect(own(lock("goes_ahead"), say("goes_ahead"))).toEqual({
+      answer: "goes_ahead",
+      from: "lock",
+      own: "goes_ahead",
+    });
+    expect(own(lock("goes_ahead"), null)).toEqual({
+      answer: "goes_ahead",
+      from: "lock",
+      own: null,
+    });
+    expect(own(lock("never"), say("goes_ahead"))).toMatchObject({
+      answer: "never",
+      own: "goes_ahead",
+    });
+    expect(own(say("goes_ahead"), null)).toMatchObject({ own: null });
+    expect(own(null, say("sometimes"))).toMatchObject({ own: "never" });
   });
 
   it("over every mix: never beyond a lock, and else the strictest of the nearest", () => {

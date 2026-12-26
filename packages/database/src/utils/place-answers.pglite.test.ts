@@ -141,11 +141,11 @@ describe("what the roles somebody holds say", () => {
   it("a seat and a role in the pod are asked together", async () => {
     await put("pod", null, TEAMMATE, "never", "owner");
     await put("space", A, SEAT, "goes_ahead");
-    expect(await of("editor", null)).toEqual({
+    expect(await of("editor", null)).toMatchObject({
       answer: "goes_ahead",
       from: "space",
     });
-    expect(await of("editor", "teammate")).toEqual({
+    expect(await of("editor", "teammate")).toMatchObject({
       answer: "never",
       from: "lock",
     });
@@ -153,23 +153,23 @@ describe("what the roles somebody holds say", () => {
 
   it("an owner of the space goes ahead while nothing is said to their role in the pod", async () => {
     const ahead = { answer: "goes_ahead", from: "default" };
-    expect(await of("owner", "teammate")).toEqual(ahead);
-    expect(await of("owner", null)).toEqual(ahead);
+    expect(await of("owner", "teammate")).toMatchObject(ahead);
+    expect(await of("owner", null)).toMatchObject(ahead);
     // Nothing said to other seats reaches them.
     await put("space", A, SEAT, "never");
     await put("pod", null, "space:admin/record.delete", "never", "owner");
-    expect(await of("owner", "teammate")).toEqual(ahead);
+    expect(await of("owner", "teammate")).toMatchObject(ahead);
   });
 
   it("the pod's word to Teammates holds an owner who is one, until their space gives its own", async () => {
     await put("pod", null, TEAMMATE, "never");
-    expect(await of("owner", "teammate")).toEqual({
+    expect(await of("owner", "teammate")).toMatchObject({
       answer: "never",
       from: "pod",
     });
     expect(await of("owner", "owner")).toMatchObject({ answer: "goes_ahead" });
     await put("space", A, TEAMMATE, "goes_ahead");
-    expect(await of("owner", "teammate")).toEqual({
+    expect(await of("owner", "teammate")).toMatchObject({
       answer: "goes_ahead",
       from: "space",
     });

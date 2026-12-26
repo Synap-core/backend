@@ -115,6 +115,11 @@ export interface Resolved {
   answer: string;
   /** Who says so. `lock`: the pod, and no space goes beyond it. */
   from: "lock" | "space" | "pod" | "default";
+  /**
+   * What the space itself says, also where a lock says the same; null: nothing.
+   * For whoever needs the space's own yes, and not the pod's for it.
+   */
+  own: string | null;
 }
 
 /**
@@ -158,8 +163,9 @@ export function resolveAnswers(asked: readonly Asked[]): Resolved | null {
   );
   if (!from) return null;
   const answer = strictest(nearest[from])!;
+  const own = from === "space" ? answer : null;
   const limit = locks.length > 0 ? strictest(locks)! : null;
   return limit !== null && strictest([limit, answer]) === limit
-    ? { answer: limit, from: "lock" }
-    : { answer, from };
+    ? { answer: limit, from: "lock", own }
+    : { answer, from, own };
 }

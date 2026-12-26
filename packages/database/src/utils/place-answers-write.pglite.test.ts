@@ -125,7 +125,7 @@ describe("who changes an answer", () => {
       cameFrom: null,
       changedBy: who,
     });
-    expect(await answerOf(db, Q, SPACE)).toEqual({
+    expect(await answerOf(db, Q, SPACE)).toMatchObject({
       answer: "never",
       from: "space",
     });
@@ -134,7 +134,7 @@ describe("who changes an answer", () => {
 
   it.each(["pod-owner", "pod-admin"])("%s, for the pod", async (who) => {
     await change(who, "asks_first", pod);
-    expect(await answerOf(db, Q, SPACE)).toEqual({
+    expect(await answerOf(db, Q, SPACE)).toMatchObject({
       answer: "asks_first",
       from: "pod",
     });
@@ -172,7 +172,7 @@ describe("a lock of the pod", () => {
     await change(who, "asks_first", { ...pod, locked: true });
     await refused(change("owner", "goes_ahead"), words);
     await change("owner", "never");
-    expect(await answerOf(db, Q, SPACE)).toEqual({
+    expect(await answerOf(db, Q, SPACE)).toMatchObject({
       answer: "never",
       from: "space",
     });
@@ -184,7 +184,7 @@ describe("a lock of the pod", () => {
     await change("pod-admin", "never", { ...pod, locked: true });
     expect(await answerOf(db, Q, SPACE)).toMatchObject({ from: "lock" });
     await change("pod-admin", "never", { ...pod, locked: false });
-    expect(await answerOf(db, Q, SPACE)).toEqual({
+    expect(await answerOf(db, Q, SPACE)).toMatchObject({
       answer: "goes_ahead",
       from: "space",
     });
@@ -203,7 +203,7 @@ describe("a lock of the pod", () => {
     await change("pod-owner", null, pod);
     await change("pod-admin", "never", { ...pod, locked: true });
     await change("pod-owner", "never", { ...pod, locked: false });
-    expect(await answerOf(db, Q, null)).toEqual({
+    expect(await answerOf(db, Q, null)).toMatchObject({
       answer: "never",
       from: "pod",
     });
@@ -265,7 +265,7 @@ describe("what is kept", () => {
       row("never", null, "owner", null, "owner"),
     ]);
     expect(await q(`select * from place_answers`)).toEqual([]);
-    expect(await answerOf(db, Q, SPACE)).toEqual({
+    expect(await answerOf(db, Q, SPACE)).toMatchObject({
       answer: "goes_ahead",
       from: "default",
     });
