@@ -2028,6 +2028,12 @@ export async function runConnectionSync(opts: {
         kinds[handler.kind] = { skipped: true, reason: "paused" };
         continue;
       }
+      // A live kind is read on demand by the person and never copied: no
+      // lease, no provider call, no state.
+      if (handler.live) {
+        kinds[handler.kind] = { skipped: true, reason: "live" };
+        continue;
+      }
       const leased = await acquireLease({
         toolId: tool.id,
         kind: handler.kind,
@@ -2447,6 +2453,8 @@ async function markQueued(
       tool.metadata as Record<string, unknown> | null
     )) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
+      // A live kind is never copied, so it is never queued.
+      if (handler.live) continue;
       const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
       // A paused kind runs nothing, so it is never marked as queued.
       if (state.paused === true) continue;
@@ -2531,6 +2539,11 @@ export const ConnectionSyncStatusSchema = z.object({
    * written until they resume. Absent = not paused.
    */
   paused: z.boolean().optional(),
+  /**
+   * `live`: the person reads this kind's list on demand and the pod keeps
+   * nothing of it (`connectors.liveRecords`). Absent = keep (the pod copies it).
+   */
+  mode: z.literal("live").optional(),
   /** Profile slugs this kind writes. */
   profileSlugs: z.array(z.string()),
   /** Slugs whose entities carry a source-app url ("open where it lives"). */
@@ -2716,6 +2729,7 @@ export async function getConnectionSyncStatus(input: {
         enabled: syncCfg?.enabled === true && cfg.enabled,
         profileSlugs: handler.profileSlugs,
         openableProfileSlugs: handler.openableProfileSlugs,
+        ...(handler.live ? { mode: "live" as const } : {}),
       };
       if (syncCfg?.enabled === true && live.length === 0) {
         out.push({ ...base, phase: "not_connected" });
@@ -2779,7 +2793,7 @@ export async function getConnectionSyncStatus(input: {
 }
 
 /** A stored failure as the status row reports it (only the keys the wire declares). */
-function statusFailure(
+export function statusFailure(
   failure: SyncFailure | null
 ): NonNullable<ConnectionSyncStatusDraft["failure"]> {
   if (!failure) return { errorClass: "unknown", remedy: "our_bug" };

@@ -33,6 +33,7 @@ import {
   type SQL,
 } from "@synap/database";
 import { skills, tools } from "@synap/database/schema";
+import { liveSourceVerbColumn } from "../services/event-sync/live-verbs.js";
 import type { ProviderVerbSpec, SkillInputMap } from "@synap/database/schema";
 import type { CapabilityEnableOffer } from "../services/capabilities/propose-capability-enable.js";
 import {
@@ -2611,10 +2612,21 @@ export const skillsRouter = router({
       const startedAt = Date.now();
       let outcome: Awaited<ReturnType<typeof runResolvedSkill>>;
       try {
-        outcome = await runResolvedSkill(skill, input.input, {
-          userId,
-          workspaceId: skill.workspaceId ?? null,
-        });
+        // Whether a live source is read through this verb: the run is then
+        // refused (`runResolvedSkill`, `live-verbs.ts`). This door loads the
+        // whole row, so it reads the lock's column beside it.
+        const [lock] = await ctx.db
+          .select({ live: liveSourceVerbColumn })
+          .from(skills)
+          .where(eq(skills.id, skill.id));
+        outcome = await runResolvedSkill(
+          { ...skill, liveSource: lock?.live ?? null },
+          input.input,
+          {
+            userId,
+            workspaceId: skill.workspaceId ?? null,
+          }
+        );
       } catch (err) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",

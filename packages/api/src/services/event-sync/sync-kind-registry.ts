@@ -271,6 +271,12 @@ export interface SyncKindHandler {
    */
   writesRecords?: boolean;
   /**
+   * The kind is read live: the person sees its list read on demand
+   * (`connectors.liveRecords`) and the engine never copies it (no lease, no
+   * read, no queue, no re-read). Declared by the mapping's `mode: "live"`.
+   */
+  live?: boolean;
+  /**
    * The kind reads a list by offset: a first import that stopped at its item
    * limit is not final, every later run reads on from where it stopped. The
    * Source page then says the rest arrives in the next runs, not that it was
@@ -446,11 +452,14 @@ export function classifySyncRead(
 export async function readVerbPage(
   ctx: SyncKindContext,
   verbId: string,
-  parameters: Record<string, unknown>
+  parameters: Record<string, unknown>,
+  /** The live read of a source: the one caller of a live source's verbs. */
+  opts: { liveRead?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   const cap = await executeCapability({
     verbId,
     parameters,
+    ...(opts.liveRead ? { liveRead: true } : {}),
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
     connectionSelector: { connectionId: ctx.connectionId },
