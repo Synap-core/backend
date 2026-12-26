@@ -14537,6 +14537,30 @@ export interface DuplicateCheck {
 	truncated?: boolean;
 }
 /**
+ * A new project that is the twin of a SPACE, or a new space that is the twin
+ * of a project.
+ *
+ * Why: a space got a project beside it, with the same records and nothing
+ * said ("Voile & océan" and "Plongée & océan"). A space is the home of one main
+ * thing and never ends; a project is the home of the work on a big thing. The
+ * person decides: never a refusal, but the sentence stands where they approve.
+ *
+ * NEVER STORED ON THE REQUEST. A request filed in a shared space is read by
+ * everybody who reviews there, and the twin may be somebody's private space.
+ * So the pod asks again for each person who looks, with their own rights, and
+ * hands the answer beside the request (`placeDoubles`), never in its data.
+ * Pure and browser-safe.
+ */
+export type PlaceDoubleReason = "doubles_project" | "doubles_space";
+export interface PlaceDouble {
+	why: PlaceDoubleReason;
+	/** The space or the project that is already there. */
+	id: string;
+	name: string;
+	/** The new thing's own name, when the request creates several. */
+	newName?: string;
+}
+/**
  * `requiredLinks` — the answer of the required-link check
  * (`@synap/api` services/links/required-links.ts) for a record a write
  * creates: which of the links its kind's template marks REQUIRED
@@ -26745,6 +26769,10 @@ export interface CapturePlanStepReceipt extends PlanStepSummary {
 	id: string | null;
 	/** `create_project` only: the pod's evidence verdict. */
 	evidence?: PlanProjectEvidence;
+	/** The space (or project) this step is the twin of, and the sentence. */
+	doubles?: PlaceDouble & {
+		say: string;
+	};
 	/** An applied skill step with a slug: the call that loads it. */
 	loadWith?: string;
 }
@@ -74961,12 +74989,58 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: DedupedProjectOutcome | {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				duplicateCheck?: DuplicateCheck | undefined;
+				projectId: string;
+				proposalId: string;
+				status: string;
+			} | {
+				doubles?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				projectId: string;
 				proposalId: string;
 				status: string;
 			} | {
 				dedupCandidates?: ProjectDedupCandidate[] | undefined;
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				project: {
+					colorSlot: number | null;
+					createdAt: Date;
+					description: string | null;
+					icon: string | null;
+					id: string;
+					mainGoalId: string | null;
+					metadata: unknown;
+					name: string;
+					phase: string | null;
+					sample: boolean;
+					settings: unknown;
+					slug: string | null;
+					status: "active" | "archived" | "completed";
+					targetDate: Date | null;
+					updatedAt: Date;
+					userId: string;
+					workspaceId: string | null;
+				};
+				projectId: string;
+				status: string;
+				subjectBound?: boolean | undefined;
+				usedWorkspaces?: UsedWorkspaceOutcome[] | undefined;
+			} | {
+				dedupCandidates?: ProjectDedupCandidate[] | undefined;
+				doubles?: undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -75891,6 +75965,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				onBehalfOfName?: string;
 				originChannelName?: string;
 				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+				placeDoubles?: PlaceDouble[];
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -76058,6 +76133,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					onBehalfOfName?: string;
 					originChannelName?: string;
 					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+					placeDoubles?: PlaceDouble[];
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -76161,6 +76237,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					onBehalfOfName?: string;
 					originChannelName?: string;
 					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
+					placeDoubles?: PlaceDouble[];
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -84048,13 +84125,35 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
 				message: string;
 				proposalId: string;
 				status: "proposed";
-				workspaceId?: undefined;
 			} | {
+				doubles?: undefined;
 				message: string;
-				proposalId?: undefined;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				doubles: {
+					id: string;
+					name: string;
+					newName?: string;
+					say: string;
+					why: PlaceDoubleReason;
+				};
+				message: string;
+				status: "created";
+				workspaceId: string;
+			} | {
+				doubles?: undefined;
+				message: string;
 				status: "created";
 				workspaceId: string;
 			};
