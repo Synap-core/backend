@@ -45,11 +45,13 @@ const entity = async (
     names?: string;
     space?: string;
     by?: string;
+    /** Made by a test key: no list ever shows it. */
+    probe?: boolean;
   } = {}
 ) => {
   const id = randomUUID();
   await q(
-    `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, created_at) values ($1, $2, $3, $4, (select id from profiles where slug = $4), 'R', $5, $6::jsonb, now())`,
+    `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, properties, system_data, created_at) values ($1, $2, $3, $4, (select id from profiles where slug = $4), 'R', $5, $6::jsonb, $7::jsonb, now())`,
     [
       id,
       over.by ?? OWNER,
@@ -57,6 +59,7 @@ const entity = async (
       type,
       over.status ?? "in-progress",
       JSON.stringify(over.names ? { "its-engagement": over.names } : {}),
+      JSON.stringify(over.probe ? { probe: true } : {}),
     ]
   );
   return id;
@@ -173,6 +176,14 @@ describe("what belongs to a goal's job", () => {
         { id: nowhere, status: "in-progress" },
       ])
     );
+  });
+
+  it("a probe row of the job is never missing, as no list shows it", async () => {
+    await file(
+      await entity("deliverable", { names: engagement, probe: true }),
+      top
+    );
+    expect((await read()).outside).toEqual([]);
   });
 
   it("filed in a sister project on purpose: not missing; a project further up still is above", async () => {

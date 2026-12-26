@@ -35,6 +35,7 @@ import {
   inArray,
   isNull,
   links,
+  listableEntityWhere,
   liveLinkWhere,
   or,
   playbooks,
@@ -220,7 +221,8 @@ async function askedInto(
   ).predicate(proposals);
   const rows = await db
     .select({
-      data: proposals.data,
+      // The ids alone, never the whole payload (`scripts/ci/read-patterns.mjs`).
+      entityIds: drizzleSql<unknown>`coalesce(${proposals.data} -> 'data' -> 'entityIds', ${proposals.data} -> 'entityIds')`,
       seen: drizzleSql<boolean>`coalesce(${seen ?? drizzleSql`true`}, false)`,
     })
     .from(proposals)
@@ -233,10 +235,8 @@ async function askedInto(
       )
     );
   const asked = new Map<string, boolean>();
-  for (const { data, seen } of rows) {
-    // The payload its approval replays (`executors/project-filing.ts`).
-    const raw = (data ?? {}) as Record<string, unknown>;
-    const { entityIds } = (raw.data ?? raw) as { entityIds?: unknown };
+  // The payload its approval replays (`executors/project-filing.ts`).
+  for (const { entityIds, seen } of rows) {
     for (const id of Array.isArray(entityIds) ? entityIds : [])
       if (typeof id === "string") asked.set(id, seen || asked.get(id) === true);
   }
@@ -287,6 +287,8 @@ export async function jobRecords(p: {
       and(
         ofKind,
         isNull(entities.deletedAt),
+        // As the goal's board lists them once filed: never a probe row.
+        listableEntityWhere({ projectLens: projectId }),
         or(
           asked.size > 0 ? inArray(entities.id, [...asked.keys()]) : undefined,
           job ? namesJob(job) : undefined
