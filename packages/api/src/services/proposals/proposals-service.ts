@@ -438,6 +438,10 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  // An agent's ask to add or change a credential: only the key a person hands
+  // over (the approval checks that they did) is written onto it.
+  add_credential: ["newKeySecretId", "newKeyIsNew"],
+  update_credential: ["newKeySecretId", "newKeyIsNew"],
   delete: [],
   purge: [],
   // A step's request: the step, and the finished record an answer reopens
@@ -497,6 +501,10 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  add_credential:
+    "it is what the person approves: which credential is added, and where. Withdraw it and file it again.",
+  update_credential:
+    "it is what the person approves: which credential changes, and how. Withdraw it and file the change again.",
   "installation.request":
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":

@@ -111,6 +111,23 @@ function statusForError(msg: string): 400 | 403 | 404 | 500 {
   return 500;
 }
 
+/**
+ * The credential's name for a review card: best-effort (a failed lookup files
+ * the proposal bare, never blocks it).
+ */
+async function credentialLabel(
+  capabilityId: string,
+  credentialId: string,
+  userId: string
+): Promise<string | null> {
+  try {
+    const rows = await listCredentials(capabilityId, userId);
+    return rows.find((r) => r.id === credentialId)?.label ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function registerCapabilityConnectionsRoutes(app: HubHono): void {
   // ── GET /capabilities/:capabilityId/credentials ─────────────────────────────
   registerOpenApi(app, {
@@ -166,7 +183,9 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     description:
       "Server-encrypts and stores a new credential (secrets row) for the " +
       "capability. Promotes it to default when requested or when it is the " +
-      "capability's first credential. Requires hub-protocol.write.",
+      "capability's first credential. Requires hub-protocol.write. An agent's " +
+      "call is filed as a proposal (202, `status: 'proposed'`): a `value` it " +
+      "sends is not kept, the person adds the key on the request and approves it.",
     request: {
       params: z.object({ capabilityId: z.string().uuid() }),
       body: AddCredentialRequestSchema,
@@ -175,6 +194,16 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       200: {
         description: "Created credential, and which tools now read it",
         schema: AddedCredentialSchema,
+      },
+      202: {
+        description:
+          "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+        schema: z.object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        }),
       },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
@@ -203,6 +232,43 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // Connecting is the person's act: the gate decides for every caller, and
+      // an agent's call is a proposal that never holds the key.
+      const { value, ...changes } = parsed.data;
+      const needsKey = value !== undefined;
+      const perm = await checkPermissionOrPropose({
+        userId: acting.userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        workspaceId: null,
+        subjectType: "capability",
+        action: "add_credential",
+        reasoning: needsKey
+          ? "Add this key: add it on this request, then approve."
+          : "Add this connection.",
+        data: {
+          capabilityId,
+          adds: true,
+          needsKey,
+          changes,
+          name: changes.label,
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            needsKey
+              ? "Adding this key was proposed. The value you sent was not kept: its owner adds the key on the request, then approves it."
+              : "Adding this connection was proposed: it is added once its owner approves it."
+          ),
+        });
+      }
       const keyType = c.get("keyType") as string | undefined;
       const credential = await addCredentialWithKeyUse(
         {
@@ -253,7 +319,9 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     summary: "Update a capability credential",
     description:
       "Updates credential fields; rotates (re-encrypts) when `value` is given; " +
-      "enforces a single default. Requires hub-protocol.write.",
+      "enforces a single default. Requires hub-protocol.write. An agent's call " +
+      "is filed as a proposal (202, `status: 'proposed'`): a `value` it sends " +
+      "is not kept, the person adds the new key on the request and approves it.",
     request: {
       params: z.object({
         capabilityId: z.string().uuid(),
@@ -263,6 +331,16 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     },
     responses: {
       200: { description: "Updated credential", schema: CredentialSchema },
+      202: {
+        description:
+          "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+        schema: z.object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        }),
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Not found", schema: ErrorSchema },
@@ -293,6 +371,47 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The gate decides for every caller, like DELETE below: a person
+      // changes it directly; an agent's call is a proposal. The proposal never
+      // holds the key: only `needsKey`, and the person adds the new one on
+      // the request (`proposals/repair-setup.ts`).
+      const { value, ...changes } = parsed.data;
+      const label = await credentialLabel(capabilityId, id, acting.userId);
+      const needsKey = value !== undefined;
+      const perm = await checkPermissionOrPropose({
+        userId: acting.userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        workspaceId: null,
+        subjectType: "capability",
+        action: "update_credential",
+        reasoning: needsKey
+          ? "Replace this credential's key: add the new key on this request, then approve."
+          : "Change this credential's settings.",
+        data: {
+          id,
+          credentialId: id,
+          capabilityId,
+          needsKey,
+          changes,
+          ...(label ? { name: label } : {}),
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            needsKey
+              ? "Replacing this credential's key was proposed. The value you sent was not kept: its owner adds the new key on the request, then approves it."
+              : "Changing this credential was proposed: it is applied once its owner approves it."
+          ),
+        });
+      }
       const credential = await updateCredential({
         capabilityId,
         credentialId: id,
@@ -375,15 +494,7 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       // always a proposal (`delete_credential` carries the destructive verb
       // `delete`) and the removal runs when the person approves it
       // (`proposals/executors/capability-credential.ts`).
-      // The review card names the credential: best-effort label (a failed
-      // lookup files the proposal bare, never blocks it).
-      let label: string | null = null;
-      try {
-        const rows = await listCredentials(capabilityId, acting.userId);
-        label = rows.find((r) => r.id === id)?.label ?? null;
-      } catch {
-        label = null;
-      }
+      const label = await credentialLabel(capabilityId, id, acting.userId);
       const perm = await checkPermissionOrPropose({
         userId: acting.userId,
         agentUserId: c.get("agentUserId") as string | undefined,

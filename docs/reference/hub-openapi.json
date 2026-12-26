@@ -27353,7 +27353,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Add a credential to a capability",
-        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write.",
+        "description": "Server-encrypts and stores a new credential (secrets row) for the capability. Promotes it to default when requested or when it is the capability's first credential. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27471,6 +27471,23 @@
               }
             }
           },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Bad request",
             "content": {
@@ -27502,7 +27519,7 @@
       "patch": {
         "tags": ["Capabilities"],
         "summary": "Update a capability credential",
-        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write.",
+        "description": "Updates credential fields; rotates (re-encrypts) when `value` is given; enforces a single default. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`): a `value` it sends is not kept, the person adds the new key on the request and approves it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27579,6 +27596,23 @@
                     "health",
                     "persisted"
                   ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
