@@ -141,9 +141,9 @@ function isoOf(v: unknown): string | null {
 }
 
 /**
- * A decider's name as the card may show it: a display name only. The pod's
- * display-name fallback (`displayNameForUser`) answers a nameless person's
- * email, which never reaches a frame.
+ * A decider's name as the card may show it: a display name only. The pod
+ * calls a nameless person "Member" (`displayNameForUser`); a name that IS an
+ * email, typed as one, never reaches a frame.
  */
 function shownName(name: string | null | undefined): string | null {
   const n = str(name);

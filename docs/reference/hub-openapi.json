@@ -2199,7 +2199,7 @@
           },
           "workspaceId": {
             "type": "string",
-            "description": "Target workspace. Falls back to profile.entityScope and the user's first accessible workspace."
+            "description": "The space to keep the record in. Naming one stores the record in that space, even when its kind is pod-wide (a person, a company). Leave it out and a pod-wide kind is stored pod-wide, any other kind in the user's default space."
           },
           "projectId": {
             "type": "string",
@@ -19477,10 +19477,21 @@
             }
           },
           "429": {
-            "description": "AI limit or budget reached",
+            "description": "AI limit or budget reached; `code` is `rate_limited` and `retryAfterSeconds` the wait when the person's limit refused",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/HubError" }
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/HubError" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": { "type": "string" },
+                        "retryAfterSeconds": { "type": "number" }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },

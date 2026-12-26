@@ -181,6 +181,8 @@ vi.mock(
     >()),
     readableBoardDocuments: async (_userId: string, ids: readonly string[]) =>
       m.docRows.filter((d) => ids.includes(d.id as string)),
+    // Page pictures go through the same read rule: none stored here.
+    readableBoardPagePictures: async () => [],
   })
 );
 vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({

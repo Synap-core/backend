@@ -59,10 +59,41 @@ export class ChatTurnFailureError extends TRPCError {
   }
 }
 
+/**
+ * The refusal of an AI limit (ours, not the provider's): still a tRPC
+ * TOO_MANY_REQUESTS for every existing handler, but it carries its verdict
+ * (class `rate_limit`, retryable) and the seconds to wait, so a turn's error
+ * frame says so instead of "unknown". Read by `readAiFailure` like any carried
+ * verdict (`failure` + `cancelled`).
+ */
+export class AiLimitReachedError extends TRPCError {
+  readonly failure: AiFailureDescription;
+  readonly cancelled = false;
+  readonly retryAfterSeconds: number;
+
+  constructor(opts: {
+    message: string;
+    failure: AiFailureDescription;
+    retryAfterSeconds: number;
+    cause?: unknown;
+  }) {
+    super({
+      code: "TOO_MANY_REQUESTS",
+      message: opts.message,
+      cause: opts.cause,
+    });
+    this.name = "TRPCError"; // keep tRPC's own name-based checks working
+    this.failure = opts.failure;
+    this.retryAfterSeconds = opts.retryAfterSeconds;
+  }
+}
+
 /** What a reporting boundary can honestly say about a thrown value. */
 export interface AiFailureReadout {
   failure: AiFailureDescription | null;
   cancelled: boolean;
+  /** Seconds to wait before the same request can pass, when the refusal said. */
+  retryAfterSeconds?: number;
 }
 
 /**
@@ -97,6 +128,9 @@ export function readAiFailure(error: unknown): AiFailureReadout | undefined {
     return {
       failure: failure as AiFailureDescription,
       cancelled: bag.cancelled,
+      ...(typeof bag.retryAfterSeconds === "number"
+        ? { retryAfterSeconds: bag.retryAfterSeconds }
+        : {}),
     };
   }
   return undefined;

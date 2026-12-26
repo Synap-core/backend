@@ -41,6 +41,7 @@ import {
   eventRepository,
   createDocumentWithContent,
   createHtmlPage,
+  pagePreviewKeys,
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
@@ -894,6 +895,7 @@ export const documentsRouter = router({
       await Promise.allSettled(
         versions
           .map((version) => version.storageKey)
+          .concat(pagePreviewKeys(document.metadata))
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );
