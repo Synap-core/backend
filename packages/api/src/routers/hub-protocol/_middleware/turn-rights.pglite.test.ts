@@ -16,6 +16,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -29,6 +30,10 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: (sql: string, params?: unknown[], o?: unknown) => Promise<unknown>;
   },
+  /** The rate limiter's answer, and every time it was asked. */
+  rateLimit: vi.fn((_bucket: string, _action: string) => true),
+  /** Who the pod-access report named. */
+  reported: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -41,6 +46,21 @@ vi.mock("@synap/database", async (importOriginal) => {
   const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
 });
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap-core/core")>();
+  return {
+    ...actual,
+    createLogger: (opts: { module?: string }) =>
+      opts?.module === "pod-access-floor"
+        ? {
+            warn: (line: { userId?: unknown }) => h.reported.push(line.userId),
+            info: () => undefined,
+            error: () => undefined,
+            debug: () => undefined,
+          }
+        : actual.createLogger(opts as never),
+  };
+});
 vi.mock("@synap/intelligence-client", () => ({
   isIntelligenceServiceOrigin: async (origin: string) => origin === IS_ORIGIN,
 }));
@@ -48,7 +68,7 @@ vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {
     getApiKeyStatus: vi.fn(async () => ({ status: "not_found" })),
     recordKeyUse: vi.fn(),
-    checkRateLimit: () => true,
+    checkRateLimit: h.rateLimit,
   },
 }));
 
@@ -71,18 +91,25 @@ const ALICE_AI = randomUUID();
 const ALICE_PERSONA = randomUUID(); // another agent of hers, not her Synap AI
 const BOB = randomUUID();
 const BOB_AI = randomUUID();
+const OUTSIDER = randomUUID(); // a user nothing lets into the pod
+const GUEST = randomUUID(); // a guest of one project, nothing else
 
 /** The database itself: neither counted nor held. */
 let q: Query;
 let started = 0;
-let gate: Promise<void> = Promise.resolve();
-let release: () => void = () => undefined;
 let failure: Error | null = null;
+let holding: RegExp | null = null;
+/** The queries held now, oldest first: call one to let it through. */
+const held: Array<() => void> = [];
 
-/** Hold every query from here on, until `release()`. */
-function hold(): void {
+/** Hold every query from here on (or those that match), until `release()`. */
+function hold(matching = /./): void {
   started = 0;
-  gate = new Promise<void>((resolve) => (release = resolve));
+  holding = matching;
+}
+function release(): void {
+  holding = null;
+  for (const letThrough of held.splice(0)) letThrough();
 }
 /** Let every request run as far as it can without the database. */
 async function settle(): Promise<void> {
@@ -151,11 +178,26 @@ beforeAll(async () => {
      values ($1,$1 || '@agent.test','agent',$2,false)`,
     [ALICE_PERSONA, ALICE]
   );
+  await q(
+    `insert into users (id, email, user_type)
+     values ($1,$1 || '@x.test','human'), ($2,$2 || '@x.test','human')`,
+    [OUTSIDER, GUEST]
+  );
+  const project = randomUUID();
+  await q(
+    `insert into projects (id, name, workspace_id, status) values ($1,'Shared',$2,'active')`,
+    [project, space]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role) values ($1,$2,'guest')`,
+    [project, GUEST]
+  );
 
   // From here on, what the door asks is counted, and held when a test says so.
   client.query = async (...args) => {
     started++;
-    await gate;
+    if (holding?.test(args[0]))
+      await new Promise<void>((letThrough) => held.push(letThrough));
     if (failure) throw failure;
     return q(...args);
   };
@@ -362,6 +404,34 @@ describe("rule 2: the ticket and the door are judged on every request", () => {
   });
 });
 
+describe("the rate limit counts requests, not checks", () => {
+  it("eight joined reads count eight times", async () => {
+    const token = ticket();
+    h.rateLimit.mockClear();
+    hold();
+    const pending = Array.from({ length: 8 }, () => call(token));
+    await settle();
+    expect(started).toBe(1);
+    expect(h.rateLimit.mock.calls).toEqual(
+      Array.from({ length: 8 }, () => [`is-delegation:${IS_ORIGIN}`, "request"])
+    );
+    release();
+    await Promise.all(pending);
+  });
+
+  it("over it, a read is refused at once though it could join a check", async () => {
+    const token = ticket();
+    hold();
+    const first = call(token);
+    await settle();
+    h.rateLimit.mockReturnValueOnce(false);
+    expect((await call(token)).status).toBe(429); // awaited while held
+    expect(started).toBe(1);
+    release();
+    expect((await first).status).toBe(200);
+  });
+});
+
 describe("rule 3: a write does its own check", () => {
   it.each([
     ["POST", "/entities"],
@@ -382,6 +452,16 @@ describe("rule 3: a write does its own check", () => {
     expect(started).toBe(3); // two writes, and one for both reads
     release();
     await Promise.all(pending);
+  });
+
+  it("a purge is refused before the database is asked anything", async () => {
+    hold();
+    const res = await call(ticket(), `/workspaces/${randomUUID()}/purge`, {
+      method: "POST",
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("AGENT_CANNOT_PURGE");
+    expect(started).toBe(0);
   });
 
   it("CONTROL: the fence's own class would have let those writes join", () => {
@@ -422,6 +502,91 @@ describe("rule 4: a failed or refused check is shared, never kept", () => {
       ALICE_AI,
     ]);
     expect((await call(token)).status).toBe(200);
+  });
+});
+
+describe("joined reads get the guest, unknown-person and no-access answers", () => {
+  /** Three reads at once of a turn of `person` that names no AI. */
+  async function joinedReadsOf(person: string) {
+    const token = ticket({
+      operatorUserId: person,
+      agentUserId: null,
+      ceilingRequired: false,
+    });
+    h.reported.length = 0;
+    hold();
+    const pending = [call(token), call(token), call(token)];
+    await settle();
+    expect(started).toBe(1);
+    release();
+    return (await Promise.all(pending)).map((r) => r.status);
+  }
+
+  it("a guest is refused on each", async () => {
+    expect(await joinedReadsOf(GUEST)).toEqual([403, 403, 403]);
+  });
+  it("a person this pod does not know is refused on each", async () => {
+    expect(await joinedReadsOf(randomUUID())).toEqual([401, 401, 401]);
+  });
+  it("a person with no access to the pod is reported once per check", async () => {
+    expect(await joinedReadsOf(OUTSIDER)).toEqual([200, 200, 200]);
+    expect(h.reported).toEqual([OUTSIDER]);
+  });
+});
+
+describe("a check is joined for one second at most", () => {
+  /** The last query of a check: by then it has read "not paused". */
+  const GRANTS = /from "grants"/;
+  let clock = 0;
+  beforeEach(() => {
+    clock = 5_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+  });
+
+  it("an AI paused while a check stalls is refused once the second is over", async () => {
+    const token = ticket();
+    hold(GRANTS);
+    const stalled = call(token);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await q(`update users set agent_paused_at = now() where id = $1`, [
+      ALICE_AI,
+    ]);
+    try {
+      clock += 1_000;
+      expect((await call(token)).status).toBe(401); // the stalled one still held
+      expect(held).toHaveLength(1);
+    } finally {
+      await q(`update users set agent_paused_at = null where id = $1`, [
+        ALICE_AI,
+      ]);
+    }
+    release();
+    expect((await stalled).status).toBe(200);
+  });
+
+  it("a stalled check that ends late does not remove the one after it", async () => {
+    const token = ticket();
+    hold(GRANTS);
+    const old = call(token);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    clock += 999;
+    const joined = call(token); // still within the second
+    await settle();
+    expect(started).toBe(QUERIES_PER_CHECK);
+    clock += 1;
+    const next = call(token); // the second is over: its own check
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    expect(started).toBe(2 * QUERIES_PER_CHECK);
+
+    held.shift()!();
+    expect((await old).status).toBe(200);
+    expect((await joined).status).toBe(200);
+    const last = call(token); // joins `next`, still running
+    await settle();
+    expect(started).toBe(2 * QUERIES_PER_CHECK);
+    release();
+    expect((await next).status).toBe(200);
+    expect((await last).status).toBe(200);
   });
 });
 

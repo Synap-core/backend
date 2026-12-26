@@ -14,12 +14,12 @@
  * people, agents, grants or turns therefore never share, nor do a token and
  * its refresh. The caller verifies the signature and expiry BEFORE it asks.
  *
- * REMOVED ACCESS: a read that starts its own check sees every removal made
- * before it arrived. A read that joins may be answered from rows read before it
- * arrived, so a removal can be missed for at most the length of the check
- * already running: five short steps, but no statement timeout bounds them, so
- * a stalled database lengthens it. Never longer: the read after that check
- * starts a new one.
+ * REMOVED ACCESS, at most ONE SECOND late: a read that starts its own check
+ * sees every removal made before it arrived. A read joins only a check started
+ * less than {@link JOIN_WINDOW_MS} ago, so it can miss a removal only if that
+ * was made less than one second before it arrived. The window is what bounds
+ * it: no statement timeout does, and the 30 s request guard is mounted after
+ * auth. A stalled check is left behind by the next read, never joined for good.
  *
  * Nothing of a request comes in here (no context, connection, signal or
  * logger), so an aborted request cannot cancel the others, and each caller
@@ -78,8 +78,17 @@ async function readTurnRights({
   };
 }
 
-/** The checks running now, by signed token. Never holds a finished one. */
-const running = new Map<string, Promise<TurnRights>>();
+/** How old a running check may be and still be joined. */
+const JOIN_WINDOW_MS = 1_000;
+
+interface RunningCheck {
+  /** `performance.now()`: a change of the server's clock never stretches it. */
+  startedAt: number;
+  rights: Promise<TurnRights>;
+}
+
+/** The newest check running for each signed token. Never a finished one. */
+const running = new Map<string, RunningCheck>();
 
 /**
  * May this request join a running check? Only a GET or HEAD the fence classes
@@ -103,10 +112,18 @@ export async function turnRights(
   rel: string
 ): Promise<TurnRights> {
   if (!joins(method, rel)) return readTurnRights(principal);
-  let check = running.get(token);
-  if (!check) {
-    check = readTurnRights(principal).finally(() => running.delete(token));
-    running.set(token, check);
+  const now = performance.now();
+  const current = running.get(token);
+  if (current && now - current.startedAt < JOIN_WINDOW_MS) {
+    return structuredClone(await current.rights);
   }
-  return structuredClone(await check);
+  const own: RunningCheck = {
+    startedAt: now,
+    rights: readTurnRights(principal).finally(() => {
+      // A stalled check that ends late must not remove the one after it.
+      if (running.get(token) === own) running.delete(token);
+    }),
+  };
+  running.set(token, own);
+  return structuredClone(await own.rights);
 }
