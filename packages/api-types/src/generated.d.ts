@@ -37107,8 +37107,14 @@ export type InviteAccepted = {
 } | {
 	/** An ownership invite: the person now owns the pod. */
 	becameOwner?: true;
+	/** The spaces open to the pod, which the person is now in. */
+	spaces?: Array<{
+		id: string;
+		name: string;
+	}>;
 	status: "accepted";
 	type: "pod";
+	/** The seats this accept made (one already held is not counted). */
 	workspacesJoined: number;
 } | {
 	projectId: string;
@@ -85256,6 +85262,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 			};
 		}>;
+		podInviteSpaces: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				id: string;
+				name: string;
+			}[];
+		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				definition: Record<string, unknown>;
@@ -85278,6 +85292,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role?: undefined;
+				spaceNames?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
 			} | {
@@ -85289,6 +85304,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				spaceNames?: undefined;
 				type: "workspace";
 				workspaceName: string;
 			} | {
@@ -85303,6 +85319,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				resourceTitle: string | null;
 				role: string;
+				spaceNames?: undefined;
 				type: "project";
 				workspaceName?: undefined;
 			} | {
@@ -85314,6 +85331,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resource?: undefined;
 				resourceTitle?: undefined;
 				role: string;
+				spaceNames: string[] | null;
 				type: "pod";
 				workspaceName?: undefined;
 			} | null;

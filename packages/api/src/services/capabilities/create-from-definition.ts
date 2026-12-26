@@ -338,7 +338,7 @@ export async function loadCapabilityTemplate(
   if (cpDef) return cpDef;
 
   throw new Error(
-    `Capability template "${templateKey}" not found in the Control Plane catalog — is the CP reachable + seeded (pnpm seed:capabilities)?`
+    `Synap's catalog did not give the capability "${templateKey}" to this pod: it does not have it, did not answer, or is switched off here. Nothing of it was added`
   );
 }
 
