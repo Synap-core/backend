@@ -105,6 +105,7 @@ const draw = (
       } as never)
       .ok("capabilities.catalog", [])
       .ok("connectors.providers", [] as never)
+      .ok("connectors.connections", [] as never)
       .ok("preferences.codeHostConnections", [] as never),
     element: (
       <ConsoleRoleProvider role="admin">

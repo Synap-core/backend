@@ -68,6 +68,7 @@ describe("an update's page, for a space that did not get all of it", () => {
       height: 620,
       reads: reads()
         .ok("packageUpdates.get", plan(more))
+        .ok("packageUpdates.getForSpace", plan(more))
         .ok("packageUpdates.list", {
           parts: [],
           updates: [],
